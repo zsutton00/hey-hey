@@ -10133,6 +10133,181 @@ paths:
         "500":
           description: Internal Server Error - An unexpected error occurred
 
+  /organizations/{organizationId}/projects/{projectId}/external-records:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      summary: List and search External Records
+      description: Project-scoped list/search over External Record pointer and discovery fields.
+      operationId: listExternalRecords
+      tags: [Integrations]
+      parameters:
+        - name: provider
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ExternalRecordProvider"
+        - name: recordType
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ExternalRecordType"
+        - name: startDate
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Inclusive lower bound on the record's observed time.
+        - name: endDate
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Inclusive upper bound on the record's observed time.
+        - name: query
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Discovery text matched against the record's display label and external identity.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: Matching External Records
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ExternalRecordListResponseDto"
+        "400":
+          description: Bad Request - Invalid filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Unauthorized
+        "403":
+          description: Forbidden - Insufficient permissions
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: Internal Server Error
+
+  /organizations/{organizationId}/projects/{projectId}/external-records/{externalRecordId}:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ExternalRecordId"
+    get:
+      summary: Get an External Record
+      description: Retrieve one External Record pointer by identity.
+      operationId: findOneExternalRecord
+      tags: [Integrations]
+      responses:
+        "200":
+          description: External Record found
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ExternalRecordDto"
+        "400":
+          description: Bad Request - Invalid input provided
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Unauthorized
+        "403":
+          description: Forbidden - Insufficient permissions
+        "404":
+          description: External Record or project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: Internal Server Error
+
+  /organizations/{organizationId}/projects/{projectId}/external-records/{externalRecordId}/current-source:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ExternalRecordId"
+    get:
+      summary: Get the current provider source for an External Record
+      description: Reads the current provider data live through the record's integration. The response is never persisted.
+      operationId: getExternalRecordCurrentSource
+      tags: [Integrations]
+      responses:
+        "200":
+          description: Current provider data
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ExternalRecordCurrentSourceDto"
+        "400":
+          description: Bad Request - Invalid input provided
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Unauthorized
+        "403":
+          description: Forbidden - Insufficient permissions
+        "404":
+          description: External Record or project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "502":
+          description: Provider read failed; display-safe message with the External Record identity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalRecordRetrievalErrorDto"
+        "500":
+          description: Internal Server Error
+
   /organizations/{organizationId}/projects/{projectId}/integrations/{integrationId}:
     parameters:
       - name: organizationId
@@ -26740,6 +26915,14 @@ components:
         type: string
         format: uuid
       description: Project ID
+    ExternalRecordId:
+      name: externalRecordId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: External Record ID
     StagedContentOrgId:
       name: organizationId
       in: path
@@ -28208,6 +28391,26 @@ components:
       $ref: "../schemas/services.yaml#/UpdateImplementationHintFileReferenceDto"
     QueryImplementationHintFileReferencesDto:
       $ref: "../schemas/services.yaml#/QueryImplementationHintFileReferencesDto"
+
+    # External Record schemas
+    ExternalRecordProvider:
+      $ref: "../schemas/external-records.yaml#/ExternalRecordProvider"
+    ExternalRecordType:
+      $ref: "../schemas/external-records.yaml#/ExternalRecordType"
+    GitHubPullRequestLocator:
+      $ref: "../schemas/external-records.yaml#/GitHubPullRequestLocator"
+    ExternalRecordLocator:
+      $ref: "../schemas/external-records.yaml#/ExternalRecordLocator"
+    ExternalRecordDto:
+      $ref: "../schemas/external-records.yaml#/ExternalRecordDto"
+    ExternalRecordListResponseDto:
+      $ref: "../schemas/external-records.yaml#/ExternalRecordListResponseDto"
+    GitHubPullRequestCurrentSource:
+      $ref: "../schemas/external-record-current-source.yaml#/GitHubPullRequestCurrentSource"
+    ExternalRecordCurrentSourceDto:
+      $ref: "../schemas/external-record-current-source.yaml#/ExternalRecordCurrentSourceDto"
+    ExternalRecordRetrievalErrorDto:
+      $ref: "../schemas/external-record-current-source.yaml#/ExternalRecordRetrievalErrorDto"
 
     # Integration schemas
     IntegrationResponseDto:

@@ -1,0 +1,106 @@
+# Current-source retrieval for External Records. Responses are never persisted.
+
+GitHubPullRequestCurrentSource:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+    - externalRecordId
+    - repositoryName
+    - pullRequestNumber
+    - title
+    - state
+    - merged
+    - authorLogin
+    - headBranch
+    - baseBranch
+    - headSha
+    - createdAt
+    - updatedAt
+    - htmlUrl
+  properties:
+    type:
+      type: string
+      enum:
+        - GITHUB_PULL_REQUEST
+    externalRecordId:
+      $ref: "./common.yaml#/ExternalRecordId"
+    repositoryName:
+      type: string
+      description: Full GitHub repository name in owner/repository form.
+    pullRequestNumber:
+      type: integer
+      minimum: 1
+    title:
+      type: string
+    body:
+      type: string
+      nullable: true
+      description: Current pull-request description, or null when empty.
+    state:
+      type: string
+      enum:
+        - OPEN
+        - CLOSED
+    merged:
+      type: boolean
+    draft:
+      type: boolean
+    authorLogin:
+      type: string
+    mergedByLogin:
+      type: string
+      nullable: true
+    headBranch:
+      type: string
+    baseBranch:
+      type: string
+    headSha:
+      type: string
+    mergeCommitSha:
+      type: string
+      nullable: true
+    createdAt:
+      type: string
+      format: date-time
+    updatedAt:
+      type: string
+      format: date-time
+    mergedAt:
+      type: string
+      format: date-time
+      nullable: true
+    closedAt:
+      type: string
+      format: date-time
+      nullable: true
+    htmlUrl:
+      type: string
+      format: uri
+      description: Canonical GitHub link for the pull request.
+  description: Current GitHub pull-request data read live from GitHub.
+
+ExternalRecordCurrentSourceDto:
+  oneOf:
+    - $ref: "#/GitHubPullRequestCurrentSource"
+  discriminator:
+    propertyName: type
+    mapping:
+      GITHUB_PULL_REQUEST: "#/GitHubPullRequestCurrentSource"
+  description: Closed, provider-specific current-source response. Each record type is an explicit member.
+
+ExternalRecordRetrievalErrorDto:
+  type: object
+  additionalProperties: false
+  required:
+    - externalRecordId
+    - message
+  properties:
+    externalRecordId:
+      $ref: "./common.yaml#/ExternalRecordId"
+    message:
+      type: string
+      enum:
+        - We encountered an error retrieving the data for this external record.
+      description: Exact display-safe message shown to the user. Provider causes stay in server logs.
+  description: Single error shape for every provider-read failure.

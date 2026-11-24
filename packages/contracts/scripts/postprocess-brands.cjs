@@ -20,6 +20,7 @@ const brandNames = new Map([
   ["llm", "LlmId"],
   ["implementation hint", "ImplementationHintId"],
   ["validation session", "ValidationSessionId"],
+  ["external record", "ExternalRecordId"],
 ]);
 
 const generatedRoot = path.resolve(process.argv[2]);
