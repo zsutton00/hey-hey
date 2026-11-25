@@ -1,0 +1,343 @@
+import { HttpException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ExternalRecordDto,
+  IntegrationResponseDto,
+  IntegrationState,
+  IntegrationType,
+} from '@hey-hey/contracts/api/models';
+import { ExternalRecordService } from 'src/modules/external-records/external-record.service';
+import { IntegrationService } from 'src/services/integrations/integration.service';
+import {
+  ExternalRecordId,
+  IntegrationId,
+  OrganizationId,
+  ProjectId,
+} from 'src/types';
+import { ExternalRecordCurrentSourceService } from '../external-record-current-source.service';
+import { GitHubPullRequestSourceService } from '../github-pull-request-source.service';
+import {
+  GitHubReadOutcome,
+  mergedPullRequestPayload,
+  stubGitHubClient,
+} from './github-pull-request.fixture';
+
+const organizationId = 'org-1' as OrganizationId;
+const projectId = 'project-1' as ProjectId;
+const recordId = 'record-1' as ExternalRecordId;
+const integrationId = 'integration-1' as IntegrationId;
+
+const record = {
+  id: recordId,
+  organizationId,
+  projectId,
+  integrationId,
+  externalIdentity: '1934567890',
+  provider: 'GITHUB',
+  recordType: 'GITHUB_PULL_REQUEST',
+  locator: {
+    type: 'GITHUB_PULL_REQUEST',
+    repositoryName: 'acme/widgets',
+    pullRequestNumber: 7,
+  },
+} as unknown as ExternalRecordDto;
+
+function integration(
+  overrides: Partial<IntegrationResponseDto> = {},
+): IntegrationResponseDto {
+  return {
+    id: integrationId,
+    type: IntegrationType.Github,
+    state: IntegrationState.Active,
+    config: { token: 'gh-token' },
+    ...overrides,
+  } as unknown as IntegrationResponseDto;
+}
+
+function setup(outcome: GitHubReadOutcome, found: IntegrationResponseDto) {
+  const github = stubGitHubClient(outcome);
+  const externalRecords = {
+    findOne: jest.fn().mockResolvedValue(record),
+    upsert: jest.fn(),
+  };
+  const integrations = {
+    findActiveGitHubIntegrationForRead: jest.fn().mockResolvedValue(found),
+  };
+  const service = new ExternalRecordCurrentSourceService(
+    externalRecords as unknown as ExternalRecordService,
+    integrations as unknown as IntegrationService,
+    new GitHubPullRequestSourceService(github.factory),
+  );
+
+  return { service, github, externalRecords, integrations };
+}
+
+const failureBody = {
+  externalRecordId: recordId,
+  message:
+    'We encountered an error retrieving the data for this external record.',
+};
+
+async function failureOf(promise: Promise<unknown>): Promise<HttpException> {
+  const error = await promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(HttpException);
+  return error as HttpException;
+}
+
+describe('ExternalRecordCurrentSourceService', () => {
+  it('maps the current pull request through the owning integration, scoped to the caller', async () => {
+    const { service, github, externalRecords, integrations } = setup(
+      { kind: 'success', data: mergedPullRequestPayload },
+      integration(),
+    );
+
+    const result = await service.getCurrentSource(
+      organizationId,
+      projectId,
+      recordId,
+    );
+
+    expect(externalRecords.findOne).toHaveBeenCalledWith(
+      organizationId,
+      projectId,
+      recordId,
+    );
+    expect(
+      integrations.findActiveGitHubIntegrationForRead,
+    ).toHaveBeenCalledWith(organizationId, projectId, integrationId);
+    expect(github.factory).toHaveBeenCalledWith('gh-token');
+    expect(github.get).toHaveBeenCalledWith({
+      owner: 'acme',
+      repo: 'widgets',
+      pull_number: 7,
+    });
+    expect(result).toEqual({
+      type: 'GITHUB_PULL_REQUEST',
+      externalRecordId: recordId,
+      repositoryName: 'acme/widgets',
+      pullRequestNumber: 7,
+      title: 'Add retrieval',
+      body: 'Reads the current pull request.',
+      state: 'CLOSED',
+      merged: true,
+      draft: false,
+      authorLogin: 'octocat',
+      mergedByLogin: 'hubot',
+      headBranch: 'feature/retrieval',
+      baseBranch: 'main',
+      headSha: 'abc123',
+      mergeCommitSha: 'def456',
+      createdAt: '2026-11-20T10:00:00Z',
+      updatedAt: '2026-11-21T10:00:00Z',
+      mergedAt: '2026-11-21T09:00:00Z',
+      closedAt: '2026-11-21T09:00:00Z',
+      htmlUrl: 'https://github.com/acme/widgets/pull/7',
+    });
+  });
+
+  it('does not read the provider for a record outside the caller scope', async () => {
+    const { service, github, externalRecords } = setup(
+      { kind: 'success', data: mergedPullRequestPayload },
+      integration(),
+    );
+    externalRecords.findOne.mockRejectedValue(new NotFoundException());
+
+    await expect(
+      service.getCurrentSource(organizationId, projectId, recordId),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(github.factory).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'authentication',
+      { kind: 'failure', status: 401, message: 'Bad credentials' },
+    ],
+    ['absence', { kind: 'failure', status: 404, message: 'Not Found' }],
+    [
+      'rate limit',
+      {
+        kind: 'failure',
+        status: 403,
+        message: 'rate limit exceeded',
+        headers: { 'x-ratelimit-remaining': '0' },
+      },
+    ],
+    ['provider outage', { kind: 'failure', status: 500, message: 'boom' }],
+    [
+      'DNS failure',
+      {
+        kind: 'transport',
+        cause: Object.assign(new TypeError('fetch failed'), {
+          cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), {
+            code: 'ENOTFOUND',
+          }),
+        }),
+      },
+    ],
+    [
+      'a different pull request now at the stored name',
+      { kind: 'success', data: { ...mergedPullRequestPayload, id: 42 } },
+    ],
+    [
+      'malformed id',
+      {
+        kind: 'success',
+        data: { ...mergedPullRequestPayload, id: '1934567890' },
+      },
+    ],
+    [
+      'malformed response',
+      { kind: 'success', data: { title: 'only a title' } },
+    ],
+    ...Object.entries({
+      'string draft': { draft: 'false' },
+      'non-URL html_url': { html_url: 'not a url' },
+      'mailto html_url': { html_url: 'mailto:x' },
+      'javascript html_url': { html_url: 'javascript:alert(1)' },
+      'http html_url': { html_url: 'http://github.com/acme/widgets/pull/7' },
+      'foreign-host html_url': {
+        html_url: 'https://evil.example/acme/widgets/pull/7',
+      },
+      'lookalike-host html_url': {
+        html_url: 'https://github.com.evil.example/acme/widgets/pull/7',
+      },
+      'other-repository html_url': {
+        html_url: 'https://github.com/acme/other/pull/7',
+      },
+      'other-number html_url': {
+        html_url: 'https://github.com/acme/widgets/pull/8',
+      },
+      'non-pull html_url': {
+        html_url: 'https://github.com/acme/widgets/issues/7',
+      },
+      'impossible created_at': { created_at: '2026-02-31T00:00:00Z' },
+      'impossible merged_at': { merged_at: '2026-04-31T10:00:00Z' },
+      'impossible closed_at': { closed_at: '2026-11-21T24:00:00Z' },
+      'invalid created_at': { created_at: 'yesterday' },
+      'invalid updated_at': { updated_at: '2026-13-45T99:00:00Z' },
+      'invalid merged_at': { merged_at: 'soon' },
+      'invalid closed_at': { closed_at: '2026-11-21' },
+    }).map(
+      ([name, override]) =>
+        [
+          `malformed ${name}`,
+          {
+            kind: 'success',
+            data: { ...mergedPullRequestPayload, ...override },
+          },
+        ] as [string, GitHubReadOutcome],
+    ),
+  ] as [string, GitHubReadOutcome][])(
+    'returns the one display-safe error for %s',
+    async (_name, outcome) => {
+      const { service, externalRecords } = setup(outcome, integration());
+
+      const failure = await failureOf(
+        service.getCurrentSource(organizationId, projectId, recordId),
+      );
+
+      expect(failure.getStatus()).toBe(502);
+      expect(failure.getResponse()).toEqual(failureBody);
+      expect(JSON.stringify(failure.getResponse())).not.toContain('gh-token');
+      expect(externalRecords.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns the display-safe error when the integration lookup rejects, without calling GitHub', async () => {
+    const { service, github, integrations } = setup(
+      { kind: 'success', data: mergedPullRequestPayload },
+      integration(),
+    );
+    integrations.findActiveGitHubIntegrationForRead.mockRejectedValue(
+      new Error('Integration integration-1 is INACTIVE, not active'),
+    );
+
+    const failure = await failureOf(
+      service.getCurrentSource(organizationId, projectId, recordId),
+    );
+
+    expect(failure.getResponse()).toEqual(failureBody);
+    expect(github.factory).not.toHaveBeenCalled();
+  });
+
+  it('returns the display-safe error for an integration without a token', async () => {
+    const { service, github } = setup(
+      { kind: 'success', data: mergedPullRequestPayload },
+      integration({ config: {} }),
+    );
+
+    const failure = await failureOf(
+      service.getCurrentSource(organizationId, projectId, recordId),
+    );
+
+    expect(failure.getResponse()).toEqual(failureBody);
+    expect(github.factory).not.toHaveBeenCalled();
+  });
+
+  it('refuses a record whose stored identity is not a GitHub pull-request id, without calling GitHub', async () => {
+    const { service, github, externalRecords } = setup(
+      { kind: 'success', data: mergedPullRequestPayload },
+      integration(),
+    );
+    externalRecords.findOne.mockResolvedValue({
+      ...record,
+      externalIdentity: 'acme/widgets#7',
+    });
+
+    const failure = await failureOf(
+      service.getCurrentSource(organizationId, projectId, recordId),
+    );
+
+    expect(failure.getResponse()).toEqual(failureBody);
+    expect(github.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'DNS failure',
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), {
+          code: 'ENOTFOUND',
+        }),
+      }),
+      'EXTERNAL_RECORD_TRANSPORT_ENOTFOUND',
+    ],
+    [
+      'connect timeout',
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('Connect Timeout Error'), {
+          code: 'UND_ERR_CONNECT_TIMEOUT',
+        }),
+      }),
+      'EXTERNAL_RECORD_TRANSPORT_UND_ERR_CONNECT_TIMEOUT',
+    ],
+    [
+      'aborted request',
+      Object.assign(new Error('This operation was aborted'), {
+        name: 'AbortError',
+      }),
+      'EXTERNAL_RECORD_TRANSPORT_ABORTERROR',
+    ],
+  ])('logs a distinct cause for a %s', async (_name, cause, code) => {
+    const logged = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const { service } = setup({ kind: 'transport', cause }, integration());
+
+    await failureOf(
+      service.getCurrentSource(organizationId, projectId, recordId),
+    );
+
+    const diagnostics = logged.mock.calls.map((call) => call[1]);
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({ category: 'transport', code }),
+    );
+    expect(diagnostics).not.toContainEqual(
+      expect.objectContaining({ status: 500 }),
+    );
+    logged.mockRestore();
+  });
+});

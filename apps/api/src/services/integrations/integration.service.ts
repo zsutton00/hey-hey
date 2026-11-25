@@ -24,6 +24,14 @@ import {
   IntegrationTestJobData,
 } from '../interfaces/job-enqueuer.interface';
 import { randomBytes } from 'node:crypto';
+import { IntegrationUnavailableException } from './integration-unavailable.exception';
+
+/** Same 400 and message as before; typed so the scoped read can name the reason. */
+export class GitHubRefreshTokenRequiredException extends BadRequestException {
+  constructor() {
+    super('GitHub refresh token is required');
+  }
+}
 
 @Injectable()
 export class IntegrationService {
@@ -248,6 +256,54 @@ export class IntegrationService {
     );
 
     const dto = this.mapToDto(refreshedIntegration);
+    dto.config = decryptedConfig;
+    return dto;
+  }
+
+  /**
+   * Scoped read for live provider reads. Checks type and state on the stored row first,
+   * so an inactive integration is rejected before any OAuth token exchange or credential write.
+   */
+  async findActiveGitHubIntegrationForRead(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    integrationId: IntegrationId,
+  ): Promise<IntegrationResponseDto> {
+    const integration = await this.prisma.integration.findFirst({
+      where: {
+        id: integrationId,
+        projectId,
+        organizationId,
+        deletedAt: null,
+      },
+      include: { project: true, organization: true },
+    });
+
+    if (!integration) {
+      throw new IntegrationUnavailableException('missing');
+    }
+    if (integration.type !== IntegrationType.Github) {
+      throw new IntegrationUnavailableException('wrong_provider_type');
+    }
+    if (integration.state !== IntegrationState.Active) {
+      throw new IntegrationUnavailableException('inactive');
+    }
+
+    const refreshed = await this.refreshGitHubAccessTokenIfNeeded(
+      integration,
+    ).catch((error: unknown) => {
+      throw new IntegrationUnavailableException(
+        error instanceof GitHubRefreshTokenRequiredException
+          ? 'missing_refresh_token'
+          : 'token_refresh_failed',
+      );
+    });
+    const decryptedConfig = await this.configEncryptionService.decryptConfig(
+      refreshed.config as object,
+      IntegrationType.Github,
+      organizationId,
+    );
+    const dto = this.mapToDto(refreshed);
     dto.config = decryptedConfig;
     return dto;
   }
@@ -693,7 +749,7 @@ export class IntegrationService {
         ? decryptedConfig.refreshToken
         : undefined;
     if (!refreshToken) {
-      throw new BadRequestException('GitHub refresh token is required');
+      throw new GitHubRefreshTokenRequiredException();
     }
 
     const refreshBufferMs = 60 * 1000;
