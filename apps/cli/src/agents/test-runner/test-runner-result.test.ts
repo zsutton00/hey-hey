@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TestRunProgressStore, type FinishedTestRun } from './test-run-progress';
+import { testRunnerHandler } from './test-runner.handler';
+import { CreateReportTool } from '../submission-tools/create-report-tool';
+import { makeCreateReportProxy } from '../submission-tools/create-report-proxy.test-support';
+import { createTestRun } from '../../run/run.test-support';
+import { Turn } from '../../turn/turn';
+import { NOOP_LOGGER } from '../../server/logger';
+import type { RunCreatePayloadTestRunner } from '@hey-hey/contracts/agent-bridge';
+import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
+
+import { buildTestRunReports } from './test-runner-result';
+
+const test = {
+  testId: 'baa5a4ad-2782-4a1c-b789-353d8de84f71',
+  testVersion: '2026-11-24T20:00:00.000Z',
+  requirements: [
+    {
+      featureId: '2e9a947d-5265-4600-ab2c-32f62477da14',
+      requirementId: '457282c2-a227-4d40-a6ab-8cbe0bc239ec',
+    },
+  ],
+  guidance: 'Use the seeded test account.',
+  name: 'Checkout',
+  steps: 'Open the cart. Place the order.',
+  expectedOutcome: 'The confirmation shows an order number.',
+};
+
+const actionTexts = ['Open the cart.', 'Place the order.'] as const;
+const checklist = [
+  { id: 'step-1', text: actionTexts[0] },
+  { id: 'step-2', text: actionTexts[1] },
+  { id: 'expected-outcome', text: test.expectedOutcome },
+];
+const results: FinishedTestRun['results'] = [
+  { checkId: 'step-1', outcome: 'PASSED', detail: 'The cart shows one item.' },
+  { checkId: 'step-2', outcome: 'PASSED', detail: 'The order request completed.' },
+  { checkId: 'expected-outcome', outcome: 'PASSED', detail: 'Order number 123 appeared.' },
+];
+const checkoutRun = {
+  target: 'http://localhost:3000 with Chromium',
+  failureReason: null,
+  evidence: [{ label: 'Checkout trace', url: 'https://example.test/results/checkout.zip' }],
+};
+const finished: FinishedTestRun = { version: 1, test, checklist, results, conclusion: checkoutRun };
+
+describe('Test runner reporting', () => {
+  it('accepts the node only after all checks and the expected outcome pass', () => {
+    const { report, verdict } = buildTestRunReports(finished);
+    expect(report).toMatchObject({
+      testId: test.testId,
+      testVersion: test.testVersion,
+      requirements: test.requirements,
+      guidance: test.guidance,
+      ...checkoutRun,
+      reportType: 'TEST_REPORT',
+      outcome: 'PASSED',
+    });
+    expect(report.steps).toHaveLength(3);
+    expect(verdict).toMatchObject({ nodeId: test.testId, outcome: 'ACCEPTED' });
+  });
+
+  it('fails a run that passes every action but omits the final assertion', () => {
+    const { report, verdict } = buildTestRunReports({
+      ...finished,
+      results: results.filter(({ checkId }) => checkId !== 'expected-outcome'),
+    });
+    expect(verdict.outcome).toBe('FAILED');
+    expect(verdict.reason).toContain(test.expectedOutcome);
+    expect(report.steps.at(-1)).toMatchObject({ name: test.expectedOutcome, outcome: 'NOT_RUN' });
+  });
+
+  it('names the failed check and cause in both records', () => {
+    const { report, verdict } = buildTestRunReports({
+      ...finished,
+      results: [
+        { checkId: 'step-1', outcome: 'PASSED', detail: 'The cart shows one item.' },
+        { checkId: 'step-2', outcome: 'FAILED', detail: 'The order request timed out.' },
+      ],
+    });
+    expect(report.outcome).toBe('FAILED');
+    expect(verdict).toMatchObject({
+      outcome: 'FAILED',
+      reason: 'Place the order.: The order request timed out.',
+    });
+    expect(report.failureReason).toBe(verdict.reason);
+  });
+
+  it('records missing Playwright as a failure even with no checklist', () => {
+    const failureReason =
+      'Playwright setup is unavailable: the repository has no Playwright configuration.';
+    const { report, verdict } = buildTestRunReports({
+      ...finished,
+      test: { ...test, guidance: null },
+      checklist: [],
+      results: [],
+      conclusion: { target: null, failureReason, evidence: [] },
+    });
+    expect(report).toMatchObject({ guidance: null, outcome: 'FAILED', failureReason });
+    expect(verdict).toMatchObject({ outcome: 'FAILED', reason: failureReason });
+  });
+});
+
+let storage: string | undefined;
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  if (storage) {
+    await rm(storage, { recursive: true, force: true });
+    storage = undefined;
+  }
+});
+
+it.each([
+  { runResult: 'ACCEPTED', reportOutcome: 'PASSED', observations: results },
+  { runResult: 'FAILED', reportOutcome: 'FAILED', observations: results.slice(0, 2) },
+])(
+  'persists the captured Test and a $runResult verdict through the report tool',
+  async ({ runResult, reportOutcome, observations }) => {
+    storage = await mkdtemp(join(tmpdir(), 'heyhey-test-result-'));
+    vi.stubEnv('HEYHEY_SESSION_DIR', storage);
+    const run = createTestRun({ projectId: 'project', conversationId: 'conversation' });
+    run.session.promptType = 'test_runner';
+    const readTest = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        data: {
+          id: test.testId,
+          name: 'Checkout',
+          projectId: run.session.contextMetadata.projectId,
+          updatedAt: test.testVersion,
+          isTestSuite: false,
+          sections: [
+            { key: 'steps', materializedMarkdown: 'Open the cart. Place the order.' },
+            {
+              key: 'expectedOutcome',
+              materializedMarkdown: 'The confirmation shows an order number.',
+            },
+            {
+              key: 'requirements',
+              materializedMarkdown: JSON.stringify({ citations: test.requirements }),
+            },
+          ],
+        },
+      }),
+    );
+    const config = {
+      apiBaseUrl: 'https://platform.example.test',
+      fetchImpl: readTest,
+      auth: { getAccessToken: async () => 'token' },
+      logger: { error: vi.fn() },
+    } as unknown as PromptTypeHandlerDeps;
+    const payload = {
+      promptType: 'test_runner',
+      testRun: { targetItemId: test.testId, guidance: test.guidance },
+    } satisfies RunCreatePayloadTestRunner;
+    const prepared = await testRunnerHandler.prepare(run.session, payload, config);
+    const prompt = testRunnerHandler.buildPrompt(prepared.payload);
+    expect(prompt).toContain('Open the cart. Place the order.');
+    expect(prompt).toContain('The confirmation shows an order number.');
+    expect(prompt).toContain(test.guidance);
+    expect(readTest).toHaveBeenCalledOnce();
+
+    run.setActiveTurn(
+      new Turn({
+        turnId: 'test-turn',
+        runId: run.runId,
+        handler: testRunnerHandler,
+        payload: prepared.payload,
+        resolvedPrompt: prompt,
+        externalAgentNodeId: null,
+        triggerMessageId: null,
+        runner: { run: async () => {} },
+        platformMcpProxy: null,
+        abortController: new AbortController(),
+        logger: NOOP_LOGGER,
+        owner: run,
+        effectiveRole: 'implementation',
+        effectiveModel: null,
+        effectiveReasoningEffort: null,
+      }),
+    );
+    const [register, record] = testRunnerHandler.submissionTools;
+    const toolContext = { run, runId: run.runId };
+    await expect(
+      register!.execute({ ...toolContext, args: { steps: [actionTexts[0]] } }),
+    ).rejects.toThrow('complete written steps');
+    await register!.execute({ ...toolContext, args: { steps: actionTexts } });
+    await Promise.all(
+      observations.map((result) => record!.execute({ ...toolContext, args: result })),
+    );
+    const restored = await new TestRunProgressStore(() => storage!).read(
+      run.session.agentic_session_id,
+    );
+    expect(restored?.checklist).toEqual(checklist);
+    expect(restored?.results).toEqual(observations);
+    const resumed = await testRunnerHandler.prepare(run.session, payload, config);
+    expect(testRunnerHandler.buildPrompt(resumed.payload)).toContain(
+      'The order request completed.',
+    );
+    expect(readTest).toHaveBeenCalledOnce();
+
+    const proxy = makeCreateReportProxy();
+    vi.mocked(proxy.create)
+      .mockResolvedValueOnce({ content: [], reportId: 'test-report' })
+      .mockRejectedValueOnce(new Error('Verdict storage unavailable'))
+      .mockResolvedValueOnce({ content: [], reportId: 'verdict' });
+    const tool = new CreateReportTool(proxy);
+    const submission = {
+      run,
+      runId: run.runId,
+      args: { reportType: 'TEST_REPORT', audience: 'PROJECT_VISIBLE', payload: checkoutRun },
+    };
+    await Promise.all([
+      expect(tool.execute(submission)).rejects.toThrow('Verdict storage unavailable'),
+      expect(
+        tool.execute({
+          ...submission,
+          args: { reportType: 'MONITOR_NODE_RESULT' },
+        }),
+      ).rejects.toThrow('A Test runner submits TEST_REPORT'),
+    ]);
+    await tool.execute(submission);
+    await tool.execute(submission);
+
+    const writes = vi.mocked(proxy.create).mock.calls.map(([input]) => input.args);
+    expect(writes.map((input) => input['reportType'])).toEqual([
+      'TEST_REPORT',
+      'MONITOR_NODE_RESULT',
+      'MONITOR_NODE_RESULT',
+    ]);
+    const entities = [
+      { entityType: 'TASK', entityId: test.testId, relation: 'PRIMARY' },
+      {
+        entityType: 'AGENT_SESSION',
+        entityId: run.session.agentic_session_id,
+        relation: 'CONTEXT',
+      },
+    ];
+    expect(writes[0]).toMatchObject({
+      entities,
+      neverExpires: true,
+      payload: {
+        testId: test.testId,
+        testVersion: test.testVersion,
+        ...checkoutRun,
+        outcome: reportOutcome,
+        failureReason:
+          runResult === 'FAILED' ? expect.stringContaining(test.expectedOutcome) : null,
+        steps: checklist.map(({ id, text }) => {
+          const observation = observations.find(({ checkId }) => checkId === id);
+          return {
+            name: text,
+            detail: observation?.detail ?? 'No outcome was recorded.',
+            outcome: observation?.outcome ?? 'NOT_RUN',
+          };
+        }),
+      },
+    });
+    expect(writes[2]).toMatchObject({
+      entities,
+      payload: { nodeId: test.testId, outcome: runResult },
+    });
+  },
+);

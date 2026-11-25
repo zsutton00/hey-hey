@@ -1,0 +1,174 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod/v4';
+import { writeJsonFileAtomic } from '../../agent-runtime/credentials/storage/fileUtils';
+import { resolveBaseDir } from '../../session/paths';
+
+const text = z.string().trim().min(1);
+
+const testSnapshot = z.strictObject({
+  testId: z.uuid(),
+  testVersion: z.iso.datetime({ offset: true }),
+  name: z.string(),
+  steps: z.string(),
+  expectedOutcome: z.string(),
+  guidance: z.string().nullable(),
+  requirements: z.array(z.strictObject({ featureId: z.uuid(), requirementId: z.uuid() })),
+});
+
+export type TestSnapshot = z.infer<typeof testSnapshot>;
+
+export const testChecklistInput = z.strictObject({ steps: z.array(text).min(1) });
+export const testCheckResult = z.strictObject({
+  checkId: text,
+  outcome: z.enum(['PASSED', 'FAILED', 'NOT_RUN']),
+  detail: text,
+});
+export const testRunConclusion = z.object({
+  target: text.nullable(),
+  failureReason: text.nullable(),
+  evidence: z.array(z.strictObject({ label: text, url: z.url({ protocol: /^https?$/ }) })),
+});
+
+const checklistEntry = z.strictObject({ id: text, text });
+const progressSchema = z.strictObject({
+  version: z.literal(1),
+  test: testSnapshot,
+  checklist: z.array(checklistEntry),
+  results: z.array(testCheckResult),
+  conclusion: testRunConclusion.nullable(),
+});
+export type TestRunProgress = z.infer<typeof progressSchema>;
+export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof testRunConclusion> };
+
+const normalizeWhitespace = (value: string) => value.trim().replace(/\s+/gu, ' ');
+
+/** Owns the run's captured Test and observations between agent tool calls and across CLI restarts. */
+export class TestRunProgressStore {
+  private readonly pending = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly dataDirectory: () => string = resolveBaseDir) {}
+
+  private pathFor(runId: string): string {
+    const key = createHash('sha256').update(runId).digest('hex');
+    return join(this.dataDirectory(), 'test-run-progress', `${key}.json`);
+  }
+
+  async read(runId: string): Promise<TestRunProgress | null> {
+    try {
+      return progressSchema.parse(JSON.parse(await readFile(this.pathFor(runId), 'utf8')));
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async capture(runId: string, test: TestSnapshot): Promise<TestRunProgress> {
+    return this.update(runId, (existing) => {
+      if (
+        existing &&
+        (existing.test.testId !== test.testId || existing.test.guidance !== test.guidance)
+      ) {
+        throw new Error('A Test run must keep its original Test and guidance.');
+      }
+      return existing ?? { version: 1, test, checklist: [], results: [], conclusion: null };
+    });
+  }
+
+  async register(runId: string, steps: string[]): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const run = this.requireCaptured(current);
+      if (!run.test.steps.trim() || !run.test.expectedOutcome.trim()) {
+        throw new Error('The Test must have written steps and an expected outcome.');
+      }
+      if (normalizeWhitespace(steps.join(' ')) !== normalizeWhitespace(run.test.steps)) {
+        throw new Error(
+          'Copy the complete written steps into the checklist entries in their original order.',
+        );
+      }
+      const checklist = [
+        ...steps.map((step, index) => ({ id: `step-${index + 1}`, text: step })),
+        { id: 'expected-outcome', text: run.test.expectedOutcome.trim() },
+      ];
+      if (!run.checklist.length && !run.conclusion) {
+        return { ...run, checklist };
+      }
+      if (
+        run.checklist.length === checklist.length &&
+        run.checklist.every(
+          (check, index) =>
+            normalizeWhitespace(check.text) === normalizeWhitespace(checklist[index]?.text ?? ''),
+        )
+      ) {
+        return run;
+      }
+      throw new Error('This run already has a fixed checklist or a final result.');
+    });
+  }
+
+  async record(runId: string, result: z.infer<typeof testCheckResult>): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const run = this.requireCaptured(current);
+      if (!run.checklist.some(({ id }) => id === result.checkId)) {
+        throw new Error(
+          `Unknown Test check ${result.checkId}. Use the IDs from the registered checklist.`,
+        );
+      }
+      const previous = run.results.find(({ checkId }) => checkId === result.checkId);
+      if (previous?.outcome === result.outcome && previous.detail === result.detail) {
+        return run;
+      }
+      if (previous || run.conclusion) {
+        throw new Error(`The result for ${result.checkId} is already fixed for this run.`);
+      }
+      return { ...run, results: [...run.results, result] };
+    });
+  }
+
+  async finish(
+    runId: string,
+    conclusion: z.infer<typeof testRunConclusion>,
+  ): Promise<FinishedTestRun> {
+    const run = await this.update(runId, (current) => {
+      const captured = this.requireCaptured(current);
+      return captured.conclusion ? captured : { ...captured, conclusion };
+    });
+    return { ...run, conclusion: run.conclusion ?? conclusion };
+  }
+
+  private requireCaptured(current: TestRunProgress | null): TestRunProgress {
+    if (!current) {
+      throw new Error('This execution has no captured Test.');
+    }
+    return current;
+  }
+
+  private async update(
+    runId: string,
+    apply: (current: TestRunProgress | null) => TestRunProgress,
+  ): Promise<TestRunProgress> {
+    const path = this.pathFor(runId);
+    const previous = this.pending.get(path);
+    const write = (async () => {
+      // A failed operation must not prevent a subsequent valid submission.
+      await previous?.catch(() => undefined);
+      const current = await this.read(runId);
+      const next = apply(current);
+      if (next !== current) {
+        await writeJsonFileAtomic(path, next);
+      }
+      return next;
+    })();
+    this.pending.set(path, write);
+    try {
+      return await write;
+    } finally {
+      if (this.pending.get(path) === write) {
+        this.pending.delete(path);
+      }
+    }
+  }
+}

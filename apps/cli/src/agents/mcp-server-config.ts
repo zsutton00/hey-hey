@@ -43,6 +43,7 @@ export const FUTURE_REVISION_MCP_TOOLS: readonly string[] = [
 
 export type McpToolUseCase =
   | 'local_onboarding'
+  | 'test_runner'
   | 'coding'
   | 'general'
   | 'planning'
@@ -98,7 +99,7 @@ const MCP_TOOL_LIST: readonly McpTool[] = [
   { name: 'get_report_body', useCases: ['coding', 'general'] },
   { name: 'get_proposal', useCases: ['coding', 'general'] },
   { name: 'get_recently_viewed', useCases: ['coding', 'general'] },
-  { name: 'get_report_schema', useCases: ['coding', 'general'] },
+  { name: 'get_report_schema', useCases: ['coding', 'general', 'test_runner'] },
   { name: 'get_recently', useCases: ['coding', 'general'] },
   { name: 'get_tool_guidance', useCases: ['coding', 'general'] },
   { name: 'get_authoring_guidance', useCases: ['coding', 'general'] },

@@ -34029,6 +34029,15 @@ components:
     RepositoryGroundingWorkflowContext:
       $ref: "../schemas/workflows.yaml#/RepositoryGroundingWorkflowContext"
 
+    TestRequirementCitation:
+      $ref: "../schemas/test-items.yaml#/TestRequirementCitation"
+    TestRequirementCitations:
+      $ref: "../schemas/test-items.yaml#/TestRequirementCitations"
+    TestRunStartInput:
+      $ref: "../schemas/test-items.yaml#/TestRunStartInput"
+    TestReportPayload:
+      $ref: "../schemas/reports.yaml#/TestReportPayload"
+
     EvalMeasurementScope:
       $ref: "../schemas/eval-runs.yaml#/EvalMeasurementScope"
     EvalCaseTarget:

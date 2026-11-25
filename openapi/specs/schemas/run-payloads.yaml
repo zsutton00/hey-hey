@@ -28,6 +28,7 @@ LocalPromptType:
     - system_design
     - run_eval
     - local_onboarding
+    - test_runner
     - quick
     - daily_session
     - rollup_proposal
@@ -335,6 +336,7 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadSystemDesign"
     - $ref: "#/RunCreatePayloadRunEval"
     - $ref: "#/RunCreatePayloadLocalOnboarding"
+    - $ref: "#/RunCreatePayloadTestRunner"
     - $ref: "#/RunCreatePayloadQuick"
     - $ref: "#/RunCreatePayloadProjectMode"
     - $ref: "#/RunCreatePayloadDailySession"
@@ -385,6 +387,7 @@ RunCreatePayload:
       system_design: "#/RunCreatePayloadSystemDesign"
       run_eval: "#/RunCreatePayloadRunEval"
       local_onboarding: "#/RunCreatePayloadLocalOnboarding"
+      test_runner: "#/RunCreatePayloadTestRunner"
       quick: "#/RunCreatePayloadQuick"
       project_mode: "#/RunCreatePayloadProjectMode"
       daily_session: "#/RunCreatePayloadDailySession"
@@ -1240,3 +1243,14 @@ RunCreatePayloadLocalOnboarding:
     conversationId:
       type: string
       format: uuid
+
+RunCreatePayloadTestRunner:
+  type: object
+  additionalProperties: false
+  required: [promptType, testRun]
+  properties:
+    promptType:
+      type: string
+      enum: [test_runner]
+    testRun:
+      $ref: "./test-items.yaml#/TestRunStartInput"

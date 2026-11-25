@@ -270,6 +270,8 @@ components:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadResearch
     RunCreatePayloadSystemDesign:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadSystemDesign
+    RunCreatePayloadTestRunner:
+      $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadTestRunner
     RunCreatePayloadLocalOnboarding:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadLocalOnboarding
     RunCreatePayloadRunEval:

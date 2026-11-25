@@ -1,0 +1,45 @@
+TestRequirementCitation:
+  type: object
+  additionalProperties: false
+  description: >
+    One requirement a Test verifies, cited by the durable identity of the
+    Feature that owns it and the requirement itself. The statement is never
+    copied here; readers follow the citation to the Feature.
+  required: [featureId, requirementId]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature that carries the requirement.
+    requirementId:
+      type: string
+      format: uuid
+      description: Durable requirement identity within that Feature's requirements.
+
+TestRequirementCitations:
+  type: object
+  additionalProperties: false
+  description: >
+    Requirements section of a Test: the requirements it verifies, possibly
+    across several Features. Where a Test sits only organizes it; this list
+    says what it verifies.
+  required: [citations]
+  properties:
+    citations:
+      type: array
+      description: Cited requirements in the order the author listed them. A requirement is cited at most once.
+      items:
+        $ref: "#/TestRequirementCitation"
+
+TestRunStartInput:
+  type: object
+  additionalProperties: false
+  required: [targetItemId]
+  properties:
+    targetItemId:
+      type: string
+      format: uuid
+      description: The leaf Test to run.
+    guidance:
+      type: string
+      description: Optional free text passed to the runner agent unchanged.

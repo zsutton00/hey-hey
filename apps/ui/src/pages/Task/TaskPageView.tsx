@@ -50,7 +50,11 @@ import {
   useProposals,
   useWorkItemStatusVocabularies,
 } from "@hey-hey/ui-common/data";
-import { createNavigationLineageEntry, type Stable } from "@hey-hey/ui-common";
+import {
+  createNavigationLineageEntry,
+  testOffersSection,
+  type Stable,
+} from "@hey-hey/ui-common";
 import { WebPathService } from "@hey-hey/ui-common/services";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -95,6 +99,7 @@ import {
 } from "../../types/workItemNavigation";
 import { tabTransitionVariants } from "../../utils/routeTransitions";
 import { SetReadyActionCapsule } from "./SetReadyActionCapsule";
+import { LeafTestRun } from "./LeafTestRun";
 import { TaskAgentSessionsTab } from "./TaskAgentSessionsTab";
 import { TaskDetailSidebar } from "./TaskDetailSidebar";
 
@@ -118,6 +123,8 @@ export interface TaskPageViewProps {
   taskWithServiceRelations: TaskResponseDto | null;
   taskServiceIds: string[];
   workItemTypeDefinition?: WorkItemTypeDefinitionDto;
+  /** The effective type is the built-in Test type, not a project type that reuses its key. */
+  isBuiltInTest: boolean;
   activeChildTypeDefinition?: WorkItemTypeDefinitionDto;
   workItemSectionSelection: WorkItemSectionSelection;
   workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
@@ -206,6 +213,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   taskWithServiceRelations,
   taskServiceIds,
   workItemTypeDefinition,
+  isBuiltInTest,
   activeChildTypeDefinition,
   workItemSectionSelection,
   workItemTypeDefinitions,
@@ -597,6 +605,18 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       disabled={isUpdatingTaskServices}
                       size="small"
                     />
+                    {isBuiltInTest &&
+                      task.isTestSuite === false &&
+                      !isPreviewPresentation && (
+                        <LeafTestRun
+                          key={task.id}
+                          organizationId={organizationId}
+                          projectId={projectId}
+                          taskId={task.id}
+                          taskName={task.name}
+                          preferredServiceIds={taskServiceIds}
+                        />
+                      )}
                   </Box>
                 ) : undefined
               }
@@ -692,8 +712,12 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                               }
                               sectionSelection={workItemSectionSelection}
                               renderSection={(section, value) =>
-                                task.type === "EVAL_CASE" &&
-                                section.key === "coding" ? (
+                                isBuiltInTest &&
+                                !testOffersSection(
+                                  section.key,
+                                  task.isTestSuite,
+                                ) ? null : task.type === "EVAL_CASE" &&
+                                  section.key === "coding" ? (
                                   value && isFreeFormEvalCase(task.sections) ? (
                                     <EvalCaseCodingSection
                                       content={value}

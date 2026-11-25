@@ -217,6 +217,7 @@ type WorkItem {
   hasProposalSupport: Boolean
   id: ID!
   initiativeId: String
+  isTestSuite: Boolean
   name: String!
   organizationId: String!
   parentTaskId: String
