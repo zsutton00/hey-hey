@@ -16,7 +16,7 @@ npm install -g @hey-hey/cli
 heyhey local
 ```
 
-**Requirements:** Docker, Node 20 or newer, and a Claude, Codex or OpenCode subscription of your own. See [Installation](#installation) for setup on macOS, Windows and Linux.
+**Requirements:** Docker, Node 22.13 or newer, and a Claude, Codex or OpenCode subscription of your own. See [Installation](#installation) for setup on macOS, Windows and Linux.
 
 ## Features
 

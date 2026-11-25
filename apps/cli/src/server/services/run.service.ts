@@ -9,6 +9,7 @@ import {
 } from '../../commands/agent-session-starter';
 import { toServiceId, type RepoMappingStore } from '../../repo/index';
 import type { RunStore } from '../../run-store/run-store';
+import type { ConversationWorkflowRuntime } from '../../conversation-workflow';
 import type { AgenticSession, CreateAgenticSessionInput } from '../../session/index';
 import type {
   LocalCreateRunRequest,
@@ -318,9 +319,15 @@ export type RunMaterializationResult =
 
 export class RunService {
   private readonly continuation: RunContinuationMaterializer;
+  private conversationWorkflows: ConversationWorkflowRuntime | null = null;
 
   public constructor(private readonly dependencies: RunServiceDependencies) {
     this.continuation = new RunContinuationMaterializer(dependencies.runStore, dependencies.logger);
+  }
+
+  /** Bound once the workflows exist; they are built after the Run owners they use. */
+  public bindConversationWorkflows(workflows: ConversationWorkflowRuntime): void {
+    this.conversationWorkflows = workflows;
   }
 
   private log(
@@ -410,8 +417,27 @@ export class RunService {
       return;
     }
 
-    const activeRun = this.dependencies.runRegistry.get(located.agenticSession.agentic_session_id);
-    if (!activeRun || !activeRun.isProcessing) {
+    const session = located.agenticSession;
+    // Before the abort, so nothing the stopped work reports can lead to more work.
+    await this.conversationWorkflows?.stopRun(session.agentic_session_id);
+
+    const activeRun = this.dependencies.runRegistry.get(session.agentic_session_id);
+    if (!activeRun) {
+      // Work paused for Service approval before a restart must not resume afterwards.
+      if (session.serviceScopeContinuation || session.serviceScopeContinuationInput) {
+        await this.dependencies.runStore.updateRunServiceScopeContinuation(
+          session.agentic_session_id,
+          null,
+        );
+      }
+      this.log('debug', 'local.service.stop_run.not_active', { runId });
+      return;
+    }
+    if (
+      !activeRun.isProcessing &&
+      activeRun.queueLength === 0 &&
+      !activeRun.serviceScope.hasServiceScopeContinuation()
+    ) {
       this.log('debug', 'local.service.stop_run.not_processing', { runId });
       return;
     }

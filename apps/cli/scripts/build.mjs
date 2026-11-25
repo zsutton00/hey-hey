@@ -2,7 +2,7 @@
 //
 // esbuild handles the whole job in one pass: the .tsx entry, the inlined
 // await import() command modules, CJS-to-ESM interop, Node-platform builtins,
-// hashbang preservation, and node20 targeting.
+// hashbang preservation, and node22.13 targeting.
 //
 // The bundle is ESM because Ink and its yoga-layout engine use top-level
 // await, which CJS output cannot express.
@@ -55,7 +55,7 @@ const buildOptions = {
   entryPoints: [path.join(cliRoot, 'src/index.tsx')],
   bundle: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22.13',
   format: 'esm',
   // Single outfile, no code-splitting: the entry's await import() command
   // modules are inlined into this one file.

@@ -124,6 +124,10 @@ import {
 } from '../agents/submission-tools/types';
 import type { SubmissionToolRegistry } from '../agents/submission-tools/registry';
 import { SubmissionActionPoster } from '../agents/submission-tools/action-poster';
+import {
+  claimWorkflowTurnCompletion,
+  readWorkflowTurnBoundary,
+} from '../conversation-workflow/turn-boundary';
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
 import { ActivePlatformToolCatalog } from '../agents/platform-mcp-proxy/catalog';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
@@ -3886,6 +3890,9 @@ export class Run {
       return;
     }
     this.recordedCompletionTriggers.add(completion.triggerMessageId);
+    if (claimWorkflowTurnCompletion(this.activeTurnInput, completion, this.logger)) {
+      return;
+    }
     this._pendingCompletion = {
       ...completion,
       effectId: completion.effectId ?? randomUUID(),
@@ -4614,6 +4621,7 @@ export class Run {
           state: 'settled',
           outcome: 'ABORTED',
         });
+        await readWorkflowTurnBoundary(input)?.settle(turnId, 'ABORTED');
         const stoppedAdmission = admission ?? readBootstrapInputAdmission(input);
         if (stoppedAdmission) {
           this.clearQueue();
@@ -4629,11 +4637,10 @@ export class Run {
         this.readStateChanged();
       }
     } catch (error) {
-      await this.persistLatestTurn({
-        turnId,
-        state: 'settled',
-        outcome: preparationAbortController.signal.aborted ? 'ABORTED' : 'FAILED',
-      });
+      const outcome = preparationAbortController.signal.aborted ? 'ABORTED' : 'FAILED';
+      await this.persistLatestTurn({ turnId, state: 'settled', outcome });
+      // Delivered while the Run is still held, so any follow-up request queues behind this one.
+      await readWorkflowTurnBoundary(input)?.settle(turnId, outcome);
       if (error instanceof AgentStartupPromptInputError && !this.entityContextLoadFailed) {
         this.entityContextLoadFailed = true;
         this.readStateChanged();
@@ -4767,6 +4774,7 @@ export class Run {
       if (input.promptType === LocalPromptType.CodeReview) {
         this.observeConversationPhase('reviewing');
       }
+      await readWorkflowTurnBoundary(input)?.start();
     } catch (error) {
       await this.persistLatestTurn({
         turnId,
@@ -4774,6 +4782,7 @@ export class Run {
         outcome: 'FAILED',
       });
       this._reportChainStartByTurn.delete(turnId);
+      await readWorkflowTurnBoundary(input)?.settle(turnId, 'FAILED');
       this.settleTurnPreparation(this.activeTurn !== null);
       this.logger.error('local.run.start_turn.begin_failed', {
         turnId,
@@ -5258,6 +5267,7 @@ export class Run {
   }
 
   async onTurnEnded(turn: Turn): Promise<void> {
+    const workflowTurn = readWorkflowTurnBoundary(this.activeTurnInput);
     if (
       this.operationTimeline?.has(turn.turnId) &&
       !this.operationTimeline.hasMark(turn.turnId, 'firstProviderEvent')
@@ -5491,6 +5501,12 @@ export class Run {
       await this.flushPendingCompletion();
     }
 
+    // After the Run's own settlement and before the queue drains, so the Turn a
+    // workflow schedules next joins this Run's queue.
+    await workflowTurn?.settle(turn.turnId, turn.terminalOutcome, {
+      discardResult: turn.completionPublicationFailed,
+    });
+
     await this.compaction.afterTurnEnd();
 
     await this.drainQueue();
@@ -5688,6 +5704,8 @@ export class Run {
         if (readUserMessageBoundary(peeked) !== undefined) break;
         if (readSessionMessageBoundary(head) !== undefined) break;
         if (readSessionMessageBoundary(peeked) !== undefined) break;
+        if (readWorkflowTurnBoundary(head) !== undefined) break;
+        if (readWorkflowTurnBoundary(peeked) !== undefined) break;
         if ((peeked.promptType ?? null) !== headKey) break;
         batch.push(this.dequeue()!);
       }
@@ -7021,6 +7039,10 @@ export class Run {
       priorTriggerContext: this.triggerContext,
     });
     this.setTriggerContext(null);
+    // Work paused for Service approval must not resume once the person has stopped it.
+    if (this.serviceScope.hasServiceScopeContinuation()) {
+      await this.serviceScope.clearServiceScopeContinuation();
+    }
   }
 
   public async persistCodingPlanElement(

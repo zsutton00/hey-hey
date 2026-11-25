@@ -1,0 +1,466 @@
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import { z } from 'zod/v4';
+
+import { version as applicationVersion } from '../../package.json';
+import { CompatibilityValidationError, DurableDataCompatibilityReader } from '../durable-data';
+import type { ServerLogger } from '../server/logger';
+import type { LocalAnyPromptPayload } from '../shared/agent-bridge-contract/contract';
+import { definesWorkflowStep } from './definition';
+import type { ConversationWorkflowRegistry } from './registry';
+
+export const CONVERSATION_WORKFLOW_DATABASE_FILE = 'conversation-workflows.sqlite';
+
+/** Version of the routing payload saved on each workflow row. */
+const ROUTING_SCHEMA_VERSION = 1;
+
+/** Table layout migrations; entry N moves `PRAGMA user_version` from N to N + 1. */
+const LAYOUT_MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE workflows (
+    workflow_id TEXT PRIMARY KEY,
+    workflow_type TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    agent_session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    routing TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX workflows_active_conversation
+    ON workflows (conversation_id) WHERE active = 1;
+  CREATE TABLE consumed_inputs (
+    workflow_id TEXT NOT NULL REFERENCES workflows (workflow_id),
+    input_id TEXT NOT NULL,
+    input_kind TEXT NOT NULL,
+    applied_at TEXT NOT NULL,
+    PRIMARY KEY (workflow_id, input_id)
+  );
+  `,
+];
+
+/** Handler inputs are the handler's to check, when Run builds the Turn. */
+const isPromptPayload = (value: unknown): value is LocalAnyPromptPayload =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const turnRequestSchema = z.strictObject({
+  promptType: z.enum(LocalPromptType),
+  payload: z.custom<LocalAnyPromptPayload>(isPromptPayload),
+});
+
+/**
+ * What is needed to route the next input. Review content stays on its Hey Hey
+ * records, apart from a requested Turn's inputs, held only until it starts.
+ */
+const routingSchema = z.strictObject({
+  step: z.string().min(1),
+  awaitedTurnRequestId: z.string().min(1).nullable(),
+  unstartedTurnRequest: turnRequestSchema.nullable(),
+  references: z.record(z.string(), z.string()),
+});
+export type ConversationWorkflowRouting = z.infer<typeof routingSchema>;
+
+/** The saved envelope; its header is read before the routing it carries is trusted. */
+const savedRoutingSchema = z.object({
+  schemaVersion: z.number().int().positive(),
+  writerApplicationVersion: z.string().nullable(),
+  routing: z.json(),
+});
+
+const layoutVersionSchema = z.object({ user_version: z.number().int().nonnegative() });
+const workflowIdSchema = z.object({ workflow_id: z.string() });
+
+const workflowRowSchema = z.object({
+  workflow_id: z.string(),
+  workflow_type: z.string(),
+  conversation_id: z.string(),
+  agent_session_id: z.string(),
+  run_id: z.string(),
+  active: z.number(),
+  revision: z.number(),
+  routing: z.string(),
+});
+
+export interface ConversationWorkflowBinding {
+  readonly workflowId: string;
+  readonly workflowType: string;
+  readonly conversationId: string;
+  readonly agentSessionId: string;
+  readonly runId: string;
+}
+
+export interface StoredConversationWorkflow extends ConversationWorkflowBinding {
+  readonly active: boolean;
+  readonly revision: number;
+  readonly routing: ConversationWorkflowRouting;
+}
+
+export type ConversationWorkflowRead =
+  | { readonly status: 'ready'; readonly workflow: StoredConversationWorkflow }
+  | {
+      readonly status: 'unavailable';
+      readonly binding: ConversationWorkflowBinding;
+      readonly reason: string;
+    }
+  | { readonly status: 'not_found' };
+
+export type ConversationWorkflowInsert =
+  | { readonly status: 'created' }
+  | { readonly status: 'already_created'; readonly workflowId: string }
+  | { readonly status: 'conversation_busy'; readonly workflowId: string };
+
+export interface ConsumedConversationWorkflowInput {
+  readonly inputId: string;
+  readonly kind: string;
+}
+
+/** The whole database cannot be used. Its file is left as it was found. */
+export class ConversationWorkflowStoreUnavailableError extends Error {
+  public constructor(filePath: string, cause: unknown) {
+    super(
+      `Conversation workflow storage at ${filePath} is unavailable: ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+      { cause },
+    );
+    this.name = 'ConversationWorkflowStoreUnavailableError';
+  }
+}
+
+const encodeRouting = (routing: ConversationWorkflowRouting): string =>
+  JSON.stringify({
+    schemaVersion: ROUTING_SCHEMA_VERSION,
+    writerApplicationVersion: applicationVersion,
+    // Parsed on the way in too, so a definition cannot save what this CLI could not read back.
+    routing: routingSchema.parse(routing),
+  });
+
+const readLayoutVersion = (database: DatabaseSync): number => {
+  const version = layoutVersionSchema.parse(
+    database.prepare('PRAGMA user_version').get(),
+  ).user_version;
+  if (version > LAYOUT_MIGRATIONS.length) {
+    throw new Error(
+      `Database layout version ${String(version)} was written by a newer Hey Hey CLI; this CLI reads up to ${String(LAYOUT_MIGRATIONS.length)}.`,
+    );
+  }
+
+  return version;
+};
+
+const inTransaction = <T>(database: DatabaseSync, operation: () => T): T => {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    database.exec('COMMIT');
+
+    return result;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+};
+
+/** Owns the SQLite file holding each conversation workflow's position and consumed inputs. */
+export class ConversationWorkflowStore {
+  private database: DatabaseSync | null = null;
+
+  public constructor(
+    private readonly filePath: string,
+    private readonly registry: ConversationWorkflowRegistry,
+    private readonly logger: ServerLogger,
+  ) {}
+
+  /** Saves a new binding and its first position together. */
+  public insert(
+    binding: ConversationWorkflowBinding,
+    routing: ConversationWorkflowRouting,
+    active: boolean,
+  ): ConversationWorkflowInsert {
+    const database = this.open();
+
+    return inTransaction(database, (): ConversationWorkflowInsert => {
+      const sameLaunch = database
+        .prepare(
+          `SELECT workflow_id FROM workflows
+           WHERE conversation_id = ? AND agent_session_id = ? AND run_id = ? AND workflow_type = ?`,
+        )
+        .get(binding.conversationId, binding.agentSessionId, binding.runId, binding.workflowType);
+      if (sameLaunch) {
+        return {
+          status: 'already_created',
+          workflowId: workflowIdSchema.parse(sameLaunch).workflow_id,
+        };
+      }
+      const activeWorkflowId = this.findActiveId(binding.conversationId);
+      if (activeWorkflowId) {
+        return { status: 'conversation_busy', workflowId: activeWorkflowId };
+      }
+      database
+        .prepare(
+          `INSERT INTO workflows
+             (workflow_id, workflow_type, conversation_id, agent_session_id, run_id,
+              active, revision, routing)
+           VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+        )
+        .run(
+          binding.workflowId,
+          binding.workflowType,
+          binding.conversationId,
+          binding.agentSessionId,
+          binding.runId,
+          active ? 1 : 0,
+          encodeRouting(routing),
+        );
+
+      return { status: 'created' };
+    });
+  }
+
+  /**
+   * Every unfinished workflow, or only those bound to one Run. A machine that never
+   * saved one gets no database file.
+   */
+  public listActiveIds(runId?: string): string[] {
+    if (!existsSync(this.filePath)) {
+      return [];
+    }
+    const database = this.open();
+    const rows =
+      runId === undefined
+        ? database.prepare('SELECT workflow_id FROM workflows WHERE active = 1').all()
+        : database
+            .prepare('SELECT workflow_id FROM workflows WHERE active = 1 AND run_id = ?')
+            .all(runId);
+
+    return rows.map((row) => workflowIdSchema.parse(row).workflow_id);
+  }
+
+  public findActiveId(conversationId: string): string | null {
+    const row = this.open()
+      .prepare('SELECT workflow_id FROM workflows WHERE conversation_id = ? AND active = 1')
+      .get(conversationId);
+
+    return row ? workflowIdSchema.parse(row).workflow_id : null;
+  }
+
+  /**
+   * Reads one workflow through the durable-data compatibility boundary. A row
+   * this CLI cannot read is reported and left unchanged; other rows are unaffected.
+   */
+  public async read(workflowId: string): Promise<ConversationWorkflowRead> {
+    const database = this.open();
+    const found = database.prepare('SELECT * FROM workflows WHERE workflow_id = ?').get(workflowId);
+    if (!found) {
+      return { status: 'not_found' };
+    }
+    const row = workflowRowSchema.parse(found);
+    const binding: ConversationWorkflowBinding = {
+      workflowId: row.workflow_id,
+      workflowType: row.workflow_type,
+      conversationId: row.conversation_id,
+      agentSessionId: row.agent_session_id,
+      runId: row.run_id,
+    };
+    const sourcePath = `${this.filePath}#workflows/${workflowId}`;
+    const reader = new DurableDataCompatibilityReader(applicationVersion, (diagnostic) =>
+      this.logger.error('local.conversation_workflow.incompatible', {
+        ...binding,
+        familyId: diagnostic.familyId,
+        reason: diagnostic.reason,
+        sourceSchemaVersion: diagnostic.sourceSchemaVersion,
+        currentSchemaVersion: diagnostic.currentSchemaVersion,
+        writerApplicationVersion: diagnostic.writerApplicationVersion,
+        readerApplicationVersion: diagnostic.readerApplicationVersion,
+        error: diagnostic.errorMessage,
+        preserved: true,
+      }),
+    );
+    const result = await reader.open<ConversationWorkflowRouting>({
+      familyId: `conversation-workflow:${workflowId}`,
+      currentSchemaVersion: ROUTING_SCHEMA_VERSION,
+      readSource: () =>
+        Promise.resolve({
+          paths: [sourcePath],
+          bytesByPath: new Map([[sourcePath, Buffer.from(row.routing, 'utf8')]]),
+        }),
+      decodeSource: (source) => {
+        const saved = savedRoutingSchema.parse(JSON.parse(row.routing));
+
+        return {
+          source,
+          sourceSchemaVersion: saved.schemaVersion,
+          writerApplicationVersion: saved.writerApplicationVersion,
+          payload: saved.routing,
+        };
+      },
+      migrations: new Map(),
+      validateCurrent: (payload) => {
+        const routing = routingSchema.parse(payload);
+        const definition = this.registry.get(row.workflow_type);
+        if (!definition || !definesWorkflowStep(definition, routing.step)) {
+          throw new CompatibilityValidationError(
+            'production_codec_rejected',
+            `No registered "${row.workflow_type}" workflow has step "${routing.step}".`,
+          );
+        }
+
+        return routing;
+      },
+      promoteAtomically: ({ value }) =>
+        new Promise<void>((resolve) => {
+          inTransaction(database, () => {
+            const promoted = database
+              .prepare('UPDATE workflows SET routing = ? WHERE workflow_id = ? AND routing = ?')
+              .run(encodeRouting(value), workflowId, row.routing);
+            if (promoted.changes !== 1) {
+              throw new Error('The workflow changed while it was being migrated.');
+            }
+          });
+          resolve();
+        }),
+    });
+    if (result.status !== 'ready') {
+      return {
+        status: 'unavailable',
+        binding,
+        reason: result.status === 'incompatible' ? result.diagnostic.reason : 'absent',
+      };
+    }
+
+    return {
+      status: 'ready',
+      workflow: {
+        ...binding,
+        active: row.active === 1,
+        revision: row.revision,
+        routing: result.value,
+      },
+    };
+  }
+
+  public hasConsumed(workflowId: string, inputId: string): boolean {
+    return (
+      this.open()
+        .prepare('SELECT 1 FROM consumed_inputs WHERE workflow_id = ? AND input_id = ?')
+        .get(workflowId, inputId) !== undefined
+    );
+  }
+
+  /** Writes the new position and the input that produced it in one transaction. */
+  public apply(change: {
+    workflow: StoredConversationWorkflow;
+    input: ConsumedConversationWorkflowInput;
+    routing: ConversationWorkflowRouting;
+    active: boolean;
+  }): 'applied' | 'duplicate' {
+    const database = this.open();
+    const { workflowId } = change.workflow;
+
+    return inTransaction(database, () => {
+      if (this.hasConsumed(workflowId, change.input.inputId)) {
+        return 'duplicate';
+      }
+      this.writeRouting(change.workflow, change.routing, change.active);
+      database
+        .prepare(
+          `INSERT INTO consumed_inputs (workflow_id, input_id, input_kind, applied_at)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(workflowId, change.input.inputId, change.input.kind, new Date().toISOString());
+
+      return 'applied';
+    });
+  }
+
+  /** Rewrites an unfinished workflow's routing without consuming an input. */
+  public update(workflow: StoredConversationWorkflow, routing: ConversationWorkflowRouting): void {
+    this.writeRouting(workflow, routing, workflow.active);
+  }
+
+  public close(): void {
+    this.database?.close();
+    this.database = null;
+  }
+
+  /** Replaces the routing read at `workflow.revision`, refusing if it has since changed. */
+  private writeRouting(
+    workflow: StoredConversationWorkflow,
+    routing: ConversationWorkflowRouting,
+    active: boolean,
+  ): void {
+    const updated = this.open()
+      .prepare(
+        `UPDATE workflows SET routing = ?, active = ?, revision = revision + 1
+         WHERE workflow_id = ? AND revision = ?`,
+      )
+      .run(encodeRouting(routing), active ? 1 : 0, workflow.workflowId, workflow.revision);
+    if (updated.changes !== 1) {
+      throw new Error(`Workflow ${workflow.workflowId} changed while it was being saved.`);
+    }
+  }
+
+  /** Opens on first use. A failure is not cached: the next operation tries again. */
+  private open(): DatabaseSync {
+    if (this.database) {
+      return this.database;
+    }
+    try {
+      this.database = this.openDatabase();
+    } catch (error) {
+      this.logger.error('local.conversation_workflow.store.unavailable', {
+        filePath: this.filePath,
+        nodeVersion: process.versions.node,
+        readerApplicationVersion: applicationVersion,
+        error,
+        preserved: true,
+      });
+      throw new ConversationWorkflowStoreUnavailableError(this.filePath, error);
+    }
+
+    return this.database;
+  }
+
+  private openDatabase(): DatabaseSync {
+    // Loaded only when a workflow needs it, so the rest of the CLI never depends on it.
+    const { DatabaseSync: Database } = process.getBuiltinModule('node:sqlite');
+    mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+    if (existsSync(this.filePath)) {
+      // Read-only, so a database from a newer CLI is refused before anything can write to it.
+      const probe = new Database(this.filePath, { readOnly: true });
+      try {
+        readLayoutVersion(probe);
+      } finally {
+        probe.close();
+      }
+    }
+    const database = new Database(this.filePath);
+    try {
+      chmodSync(this.filePath, 0o600);
+      database.exec('PRAGMA busy_timeout = 5000');
+      database.exec('PRAGMA journal_mode = WAL');
+      inTransaction(database, () => {
+        const version = readLayoutVersion(database);
+        if (version === LAYOUT_MIGRATIONS.length) {
+          return;
+        }
+        for (const migration of LAYOUT_MIGRATIONS.slice(version)) {
+          database.exec(migration);
+        }
+        database.exec(`PRAGMA user_version = ${String(LAYOUT_MIGRATIONS.length)}`);
+        this.logger.info('local.conversation_workflow.store.migrated', {
+          filePath: this.filePath,
+          fromLayoutVersion: version,
+          toLayoutVersion: LAYOUT_MIGRATIONS.length,
+        });
+      });
+    } catch (error) {
+      database.close();
+      throw error;
+    }
+
+    return database;
+  }
+}

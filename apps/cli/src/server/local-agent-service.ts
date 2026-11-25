@@ -6,6 +6,7 @@ import type {
   CliReadWorkspaceSkillsListEnvelopeBody,
   CliReadResponseDto,
 } from '@hey-hey/contracts/agent-bridge';
+import type { ConversationWorkflowRuntime } from '../conversation-workflow';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
 import type { RepoMappingStore } from '../repo/index';
 import type { RunRegistry } from '../run/run-registry';
@@ -94,6 +95,9 @@ export interface LocalAgentServiceDependencies {
 /** Owns the internal Run, message, and monitor services. */
 export class LocalAgentService {
   private inputAdmissionLifecycle: InputAdmissionLifecycle | null = null;
+  public bindConversationWorkflows(workflows: ConversationWorkflowRuntime): void {
+    this.runService.bindConversationWorkflows(workflows);
+  }
   public bindInputAdmission(owner: InputAdmissionLifecycle): void {
     if (this.inputAdmissionLifecycle) throw new Error('Input admission is already bound.');
     this.inputAdmissionLifecycle = owner;
