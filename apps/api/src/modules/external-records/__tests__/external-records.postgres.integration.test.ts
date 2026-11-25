@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Server } from 'node:http';
 import { ExecutionContext, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
@@ -30,7 +31,11 @@ import {
   stubGitHubClient,
 } from 'src/services/external-records/__tests__/github-pull-request.fixture';
 import { IntegrationService } from 'src/services/integrations/integration.service';
+import { EVENT_TYPES } from 'src/core/events/types/event.types';
+import { NotificationGenerationProcessor } from 'src/core/processing/notification-generation-processor.service';
+import { ExternalRecordAssociationService } from '../external-record-association.service';
 import { ExternalRecordController } from '../external-record.controller';
+import { GitHubMergeProjector } from '../github-merge-projector.service';
 import {
   ExternalRecordService,
   ExternalRecordUpsertInput,
@@ -95,7 +100,7 @@ describe('External Records on PostgreSQL', () => {
   let database: InMemoryPostgres | undefined;
   let prisma: PrismaService;
   let records: ExternalRecordService;
-  let app: INestApplication;
+  let app: INestApplication<Server>;
   let tenant: Tenant;
 
   const seedUser = async (organizationId: OrganizationId | null) => {
@@ -387,6 +392,85 @@ describe('External Records on PostgreSQL', () => {
       expect(noMatch.body.records).toEqual([]);
     });
 
+    it('pages through records that share an observation time without skipping or repeating any', async () => {
+      const pageTenant = await seedTenant();
+      const shared = new Date('2026-09-01T12:00:00.000Z');
+      const created: string[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const { record } = await records.upsert(
+          upsertInput(pageTenant, {
+            providerExternalId: `page-${index}`,
+            displayLabel: `hey-hey/api #${index}: Shared time`,
+            // Three records share one instant, so it straddles both page boundaries.
+            observedAt:
+              index < 3 ? shared : new Date(shared.getTime() - index * 1000),
+          }),
+        );
+        created.push(record.id);
+      }
+
+      interface ListPage {
+        records: { id: string }[];
+        nextCursor: string | null;
+      }
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: request.Response = await request(app.getHttpServer())
+          .get(
+            `/api/v1/organizations/${pageTenant.organizationId}/projects/${pageTenant.projectId}/external-records`,
+          )
+          .query({ limit: 2, ...(cursor ? { cursor } : {}) })
+          .set('x-test-user', pageTenant.memberId)
+          .expect(200);
+        const body: ListPage = page.body;
+        seen.push(...body.records.map((r) => r.id));
+        cursor = body.nextCursor;
+      } while (cursor);
+
+      expect(seen).toHaveLength(created.length);
+      expect(new Set(seen)).toEqual(new Set(created));
+    });
+
+    it('reaches and opens the 101st match through the continuation cursor', async () => {
+      const pageTenant = await seedTenant();
+      const base = new Date('2026-09-02T00:00:00.000Z').getTime();
+      for (let index = 0; index < 101; index += 1) {
+        await records.upsert(
+          upsertInput(pageTenant, {
+            providerExternalId: `bulk-${index}`,
+            displayLabel: `hey-hey/api #${index}: Bulk`,
+            observedAt: new Date(base - index * 1000),
+          }),
+        );
+      }
+      const listUrl = `/api/v1/organizations/${pageTenant.organizationId}/projects/${pageTenant.projectId}/external-records`;
+
+      const first = await request(app.getHttpServer())
+        .get(listUrl)
+        .query({ limit: 100, query: 'bulk' })
+        .set('x-test-user', pageTenant.memberId)
+        .expect(200);
+      expect(first.body.records).toHaveLength(100);
+      expect(first.body.nextCursor).toEqual(expect.any(String));
+
+      const second = await request(app.getHttpServer())
+        .get(listUrl)
+        .query({ limit: 100, query: 'bulk', cursor: first.body.nextCursor })
+        .set('x-test-user', pageTenant.memberId)
+        .expect(200);
+      expect(second.body.records).toHaveLength(1);
+      expect(second.body.nextCursor).toBeNull();
+      const last = second.body.records[0];
+      expect(last.displayLabel).toBe('hey-hey/api #100: Bulk');
+
+      await request(app.getHttpServer())
+        .get(`${listUrl}/${last.id}`)
+        .set('x-test-user', pageTenant.memberId)
+        .expect(200)
+        .expect((response) => expect(response.body.id).toBe(last.id));
+    });
+
     it('rejects a user from another organization', async () => {
       const { record } = await records.upsert(
         upsertInput(tenant, { providerExternalId: 'http-2' }),
@@ -466,6 +550,117 @@ describe('External Records on PostgreSQL', () => {
         record.id as ExternalRecordId,
       );
       expect(after.revision).toBe(String(record.revision));
+    });
+  });
+
+  describe('merge notification reload', () => {
+    it('reads a new merge notification with no task back through a fresh request and opens its record', async () => {
+      const mergeTenant = await seedTenant();
+      const projector = new GitHubMergeProjector(
+        records,
+        new ExternalRecordAssociationService(
+          prisma,
+          { create: jest.fn().mockResolvedValue({ id: 'edge' }) } as never,
+          () => 'token',
+        ),
+      );
+      type SystemEvent = Parameters<
+        NotificationService['handleSystemNotificationEvent']
+      >[0];
+      const published: SystemEvent[] = [];
+      const processor = new NotificationGenerationProcessor(
+        prisma,
+        {
+          publish: jest.fn(async (event: Omit<SystemEvent, 'id'>) => {
+            published.push({ id: 'system-event', ...event });
+            return 'outbox';
+          }),
+        } as never,
+        { getMessage: jest.fn() } as never,
+        undefined,
+      );
+      const freshNotificationService = () =>
+        new NotificationService(
+          new ProjectAccessService(prisma),
+          prisma,
+          { emitSystemNotification: jest.fn() } as unknown as WebsocketGateway,
+          { publish: jest.fn() } as unknown as DomainEventPublisher,
+          records,
+        );
+      const inboxId = randomUUID();
+      const event = {
+        id: `github-event-${inboxId}`,
+        type: EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED,
+        aggregateId: inboxId,
+        payload: {
+          organizationId: mergeTenant.organizationId,
+          projectId: mergeTenant.projectId,
+          integrationId: mergeTenant.integrationId,
+          inboxId,
+          deliveryId: `delivery-${inboxId}`,
+          eventName: 'pull_request',
+          action: 'closed',
+          repository: {
+            id: 42,
+            fullName: 'hey-hey/reload',
+            htmlUrl: 'https://github.com/hey-hey/reload',
+          },
+          pullRequest: {
+            id: 900,
+            number: 31,
+            title: 'Reload proof',
+            state: 'closed',
+            merged: true,
+            mergedAt: '2026-09-03T10:00:00.000Z',
+            mergedByLogin: 'octocat',
+            htmlUrl: 'https://github.com/hey-hey/reload/pull/31',
+            headSha: 'abc',
+            baseSha: 'def',
+          },
+          acceptedAt: '2026-09-03T10:01:00.000Z',
+        },
+      } as Parameters<GitHubMergeProjector['projectAcceptedMerge']>[0];
+
+      const projected = await projector.projectAcceptedMerge(event);
+      expect(projected).not.toBeNull();
+      await processor.handleGitHubPullRequestMerged(event, projected!);
+      expect(published).toHaveLength(1);
+      const [systemEvent] = published;
+      await freshNotificationService().handleSystemNotificationEvent(
+        systemEvent!,
+      );
+
+      // A new service instance stands in for the reloaded page's request.
+      const reloaded = await freshNotificationService().listNotifications({
+        organizationId: mergeTenant.organizationId,
+        actorUserId: mergeTenant.memberId,
+        limit: 10,
+        offset: 0,
+      });
+
+      const merge = reloaded.data.find(
+        (entry) => entry.eventType === 'pull_request.merged',
+      );
+      expect(merge?.eventType).toBe('pull_request.merged');
+      if (merge?.eventType !== 'pull_request.merged') {
+        throw new Error('merge notification missing after reload');
+      }
+      expect(merge.payload).not.toHaveProperty('taskId');
+      expect(merge.payload.externalRecordId).toBe(projected!.record.id);
+      expect(merge.affectedEntities).toContainEqual({
+        type: 'PROJECT',
+        id: mergeTenant.projectId,
+      });
+
+      await request(app.getHttpServer())
+        .get(
+          `/api/v1/organizations/${mergeTenant.organizationId}/projects/${mergeTenant.projectId}/external-records/${merge.payload.externalRecordId}`,
+        )
+        .set('x-test-user', mergeTenant.memberId)
+        .expect(200)
+        .expect((response) =>
+          expect(response.body.id).toBe(projected!.record.id),
+        );
     });
   });
 

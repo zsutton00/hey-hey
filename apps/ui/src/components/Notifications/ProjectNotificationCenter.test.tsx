@@ -39,13 +39,15 @@ vi.mock("../../hooks/useProjectNotificationActivity", () => ({
   useProjectNotificationActivity: vi.fn(),
 }));
 
-vi.mock("@hey-hey/ui-common/components/Notifications", () => ({
-  NotificationItem: ({
+vi.mock("@hey-hey/ui-common/components/Notifications", async () => {
+  const actual = await vi.importActual<
+    typeof import("@hey-hey/ui-common/components/Notifications")
+  >("@hey-hey/ui-common/components/Notifications");
+
+  const SessionItemStub = ({
     notification,
     onAcknowledge,
     onPreview,
-    onOpenPullRequest,
-    onOpenTask,
   }: {
     notification: {
       notificationId: string;
@@ -54,8 +56,6 @@ vi.mock("@hey-hey/ui-common/components/Notifications", () => ({
     };
     onAcknowledge: (notificationId: string) => void;
     onPreview?: (sessionId: string) => void;
-    onOpenPullRequest?: (url: string) => void;
-    onOpenTask?: (taskId: string) => void;
   }) => {
     const location = useLocation();
     const navigate = useNavigate();
@@ -88,39 +88,24 @@ vi.mock("@hey-hey/ui-common/components/Notifications", () => ({
             preview
           </button>
         ) : null}
-        {notification.source.eventType === "pull_request.merged" ? (
-          <>
-            <button
-              data-testid={`notification-item-open-pull-request-${notification.notificationId}`}
-              onClick={() =>
-                onOpenPullRequest?.(
-                  (notification.source.payload as { pullRequestUrl: string })
-                    .pullRequestUrl,
-                )
-              }
-              type="button"
-            >
-              open pull request
-            </button>
-            {(notification.source.payload as { taskId?: string }).taskId ? (
-              <button
-                data-testid={`notification-item-open-task-${notification.notificationId}`}
-                onClick={() =>
-                  onOpenTask?.(
-                    (notification.source.payload as { taskId: string }).taskId,
-                  )
-                }
-                type="button"
-              >
-                open linked task
-              </button>
-            ) : null}
-          </>
-        ) : null}
       </>
     );
-  },
-}));
+  };
+
+  // Merge rows render the shipped item so its navigation is what's under test.
+  const NotificationItem = (
+    props: React.ComponentProps<typeof actual.NotificationItem>,
+  ) =>
+    props.notification.source.eventType === "pull_request.merged" ? (
+      <actual.NotificationItem {...props} />
+    ) : (
+      <SessionItemStub
+        {...(props as React.ComponentProps<typeof SessionItemStub>)}
+      />
+    );
+
+  return { ...actual, NotificationItem };
+});
 
 import { useProjectNotificationActivity } from "../../hooks/useProjectNotificationActivity";
 
@@ -220,13 +205,15 @@ const buildHookReturn = (
   ...overrides,
 });
 
+const mergedExternalRecordId =
+  "record-314" as PullRequestMergedToastItem["externalRecordId"];
+
 const buildPullRequestMergedToast = (): PullRequestMergedToastItem => ({
   notificationId: "notif-pr-1",
   projectId: "project-1",
-  pullRequestUrl: "https://github.com/hey-hey/ui/pull/314",
-  taskId: "task-314",
+  externalRecordId: mergedExternalRecordId,
   notification: {
-    id: "notif-pr-1",
+    id: "notif-pr-1" as PullRequestMergedToastItem["notification"]["id"],
     notificationId: "notif-pr-1",
     eventType: "pull_request.merged",
     reportId: null,
@@ -240,14 +227,25 @@ const buildPullRequestMergedToast = (): PullRequestMergedToastItem => ({
     isAcknowledged: false,
     preview: { title: "Pull request merged", summary: "hey-hey/ui · #314" },
     source: {
+      id: "notif-pr-1",
       eventType: "pull_request.merged",
+      entityId: mergedExternalRecordId,
+      entityType: "EXTERNAL_RECORD",
+      entityTitle: "hey-hey/ui #314",
       affectedEntities: [{ type: "PROJECT", id: "project-1" }],
+      createdAt: "2026-08-19T05:30:00.000Z",
+      status: "unread",
       payload: {
+        externalRecordId: mergedExternalRecordId,
+        repositoryName: "hey-hey/ui",
+        pullRequestNumber: 314,
+        pullRequestTitle: "Render merge activity",
         pullRequestUrl: "https://github.com/hey-hey/ui/pull/314",
-        taskId: "task-314",
+        mergedAt: "2026-08-19T05:30:00.000Z",
+        actorLogin: "octocat",
       },
     },
-  } as unknown as PullRequestMergedToastItem["notification"],
+  },
 });
 
 describe("ProjectNotificationCenter", () => {
@@ -413,13 +411,17 @@ describe("ProjectNotificationCenter", () => {
     expect(screen.getByText("Implement reports tab")).toBeInTheDocument();
   });
 
-  it("renders merge attention and supports GitHub and linked-task navigation", () => {
+  it("selecting a merge notification opens its External Record and dismissing leaves the record alone", () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     const resetPullRequestMergedIndicator = vi.fn();
+    const dismissNotification = vi.fn().mockResolvedValue(undefined);
+    const popCurrentPullRequestMergedToast = vi.fn();
     useProjectNotificationActivityMock.mockReturnValue(
       buildHookReturn({
         currentPullRequestMergedToast: buildPullRequestMergedToast(),
+        dismissNotification,
         hasUnseenPullRequestMerged: true,
+        popCurrentPullRequestMergedToast,
         resetPullRequestMergedIndicator,
       }),
     );
@@ -453,24 +455,64 @@ describe("ProjectNotificationCenter", () => {
       color: "rgb(25, 118, 210)",
     });
 
-    fireEvent.click(
-      screen.getByTestId("notification-item-open-pull-request-notif-pr-1"),
-    );
-    expect(openSpy).toHaveBeenCalledWith(
-      "https://github.com/hey-hey/ui/pull/314",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    expect(screen.queryByText("Open pull request")).not.toBeInTheDocument();
+    expect(screen.queryByText("Open linked task")).not.toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByTestId("notification-item-open-task-notif-pr-1"),
-    );
+    fireEvent.click(screen.getByTestId("notification-item-button-notif-pr-1"));
+
     expect(screen.getByTestId("merge-probe")).toHaveTextContent(
-      "/projects/project-1/tasks/task-314",
+      "/projects/project-1/external-records/record-314",
     );
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(popCurrentPullRequestMergedToast).toHaveBeenCalledTimes(1);
+    expect(dismissNotification).toHaveBeenCalledWith("notif-pr-1");
 
     fireEvent.click(screen.getByTestId("coding-link"));
     expect(resetPullRequestMergedIndicator).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a merge notification with no project unhandled and stays put", () => {
+    const dismissNotification = vi.fn().mockResolvedValue(undefined);
+    const popCurrentPullRequestMergedToast = vi.fn();
+    const toast = buildPullRequestMergedToast();
+    useProjectNotificationActivityMock.mockReturnValue(
+      buildHookReturn({
+        currentPullRequestMergedToast: {
+          ...toast,
+          notification: {
+            ...toast.notification,
+            source: { ...toast.notification.source, affectedEntities: [] },
+          },
+        },
+        dismissNotification,
+        popCurrentPullRequestMergedToast,
+      }),
+    );
+
+    const LocationProbe: React.FC = () => (
+      <div data-testid="merge-probe">{useLocation().pathname}</div>
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/projects/project-1"]}>
+        <ProjectNotificationCenter
+          organizationId="org-1"
+          projectId="project-1"
+        />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByTestId("notification-item-button-notif-pr-1"));
+
+    expect(screen.getByTestId("merge-probe")).toHaveTextContent(
+      "/projects/project-1",
+    );
+    expect(screen.getByTestId("merge-probe")).not.toHaveTextContent(
+      "external-records",
+    );
+    expect(popCurrentPullRequestMergedToast).not.toHaveBeenCalled();
+    expect(dismissNotification).not.toHaveBeenCalled();
   });
 
   it("suppresses toast and indicator when the user is currently viewing the session that produced the report", () => {

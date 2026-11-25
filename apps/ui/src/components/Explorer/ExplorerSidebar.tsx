@@ -21,7 +21,7 @@ import {
 import { useAuth, useOrganization, useTheme } from "@hey-hey/ui-common/context";
 import { HeyHeyBranding } from "@hey-hey/ui-common/components/Homepage";
 import { KEYS } from "@hey-hey/ui-common/i18n";
-import { getAuthToken } from "@hey-hey/ui-common/services";
+import { getAuthToken, WebPathService } from "@hey-hey/ui-common/services";
 import { EntityIcon } from "@hey-hey/ui-common/components/Entity";
 import Brightness4Icon from "@mui/icons-material/Brightness4";
 import Brightness7Icon from "@mui/icons-material/Brightness7";
@@ -37,6 +37,7 @@ import {
   CircularProgress,
   Divider,
   IconButton,
+  Link,
   ListSubheader,
   MenuItem,
   Switch,
@@ -46,7 +47,7 @@ import {
 import { parseAsString, useQueryState } from "nuqs";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { DemoLogoutDialog } from "./DemoLogoutDialog";
 import { useExplorerSections } from "../../hooks/useExplorerSections";
 import { ExplorerMinimal } from "./ExplorerMinimal";
@@ -874,6 +875,19 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 data-testid="open-items-features-divider"
                 sx={{ my: 1 }}
               />
+              <Link
+                color="text.secondary"
+                component={RouterLink}
+                data-testid="explorer-external-records-link"
+                sx={{ display: "block", px: 1, py: 0.75 }}
+                to={WebPathService.externalRecords({
+                  projectId: resolvedProjectId,
+                })}
+                underline="hover"
+                variant="body2"
+              >
+                External records
+              </Link>
               <ExplorerTree
                 nodes={filteredNodes}
                 expandedNodes={expandedNodesSet}
