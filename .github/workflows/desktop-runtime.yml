@@ -1,0 +1,33 @@
+name: Apple Silicon desktop runtime
+
+on:
+  pull_request:
+    paths:
+      - "scripts/desktop-runtime/**"
+      - "apps/graph-search/**"
+      - ".github/workflows/desktop-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Rust
+        working-directory: apps/graph-search
+        run: |
+          toolchain="$(awk -F '"' '/^channel/ {print $2}' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal
+      - name: Build and verify relocated runtime
+        run: |
+          workspace="$(mktemp -d /tmp/heyhey-runtime.XXXXXXXX)"
+          bash scripts/desktop-runtime/build.sh "$workspace/runtime"
+          bash apps/graph-search/scripts/fetch-model.sh "$workspace/model"
+          node scripts/desktop-runtime/smoke.mjs "$workspace/runtime" "$workspace/model"
