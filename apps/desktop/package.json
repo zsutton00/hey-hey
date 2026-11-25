@@ -1,0 +1,15 @@
+{
+  "name": "@hey-hey/desktop",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./migrations": "./migrations.mjs"
+  },
+  "scripts": {
+    "test": "node --test migrations.test.mjs"
+  },
+  "dependencies": {
+    "kysely": "0.29.9",
+    "pg": "8.16.3"
+  }
+}

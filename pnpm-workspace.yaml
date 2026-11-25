@@ -2,6 +2,7 @@ packages:
   - apps/ui
   - apps/api
   - apps/cli
+  - apps/desktop
   - apps/graph-search
   - packages/ui-common
   - packages/contracts
