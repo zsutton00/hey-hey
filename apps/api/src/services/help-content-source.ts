@@ -47,7 +47,7 @@ const HELP_ASSET_MEDIA_TYPES: Readonly<Record<string, string>> = {
 
 export const DEFAULT_HELP_CONTENT_DIRECTORY = path.resolve(
   process.cwd(),
-  'content/help',
+  process.env.HELP_CONTENT_DIRECTORY ?? 'content/help',
 );
 export const DEFAULT_HELP_ASSET_DIRECTORY = path.join(
   DEFAULT_HELP_CONTENT_DIRECTORY,

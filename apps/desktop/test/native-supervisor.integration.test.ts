@@ -1,0 +1,497 @@
+// Boots the real native stack from an empty profile, the way Hey Hey.app does, without the
+// Electron window. Needs:
+//   HEYHEY_DESKTOP_RUNTIME  a staged runtime from scripts/desktop-runtime/build.sh
+//   HEYHEY_DESKTOP_MODEL    the pinned model files (apps/graph-search/scripts/fetch-model.sh)
+// plus the built API (apps/api/dist) and UI (apps/ui/dist). Skipped when they are missing.
+import assert from 'node:assert/strict';
+import { ChildProcess, execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { access, readdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
+import { connect } from 'node:net';
+import { createInterface } from 'node:readline';
+import { basename, join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import {
+  BundleInstallation,
+  observeServerLogs,
+  type ClipboardWriter,
+  type ServerLogEntry,
+} from '@hey-hey/cli/local-supervisor';
+import {
+  NativeSupervisor,
+  type NativeSupervisorOptions,
+  type SupervisorState,
+} from '../src/native-supervisor.ts';
+import { QuitCheckpoint, type QuitConversation } from '../src/quit-checkpoint.ts';
+import { repository, temporaryDirectory } from './fake-runtime.ts';
+
+const runtimeDirectory = process.env['HEYHEY_DESKTOP_RUNTIME'];
+const modelSource = process.env['HEYHEY_DESKTOP_MODEL'];
+const apiEntry = join(repository, 'apps/api/dist/main.js');
+const uiDist = join(repository, 'apps/ui/dist');
+const migrations = join(repository, 'apps/api/db/flyway');
+const testBridge = fileURLToPath(new URL('./fixtures/test-bridge.mjs', import.meta.url));
+const crashRunner = fileURLToPath(new URL('./fixtures/run-supervisor.ts', import.meta.url));
+const clipboard: ClipboardWriter = {
+  copy: async () => ({ copied: false, cause: 'test clipboard' }),
+};
+
+async function present(path: string | undefined): Promise<boolean> {
+  return (
+    path !== undefined &&
+    (await access(path).then(
+      () => true,
+      () => false,
+    ))
+  );
+}
+
+const missing = [
+  ...(!(await present(runtimeDirectory)) ? ['HEYHEY_DESKTOP_RUNTIME'] : []),
+  ...(!(await present(modelSource)) ? ['HEYHEY_DESKTOP_MODEL'] : []),
+  ...(!(await present(apiEntry)) ? ['apps/api/dist'] : []),
+  ...(!(await present(uiDist)) ? ['apps/ui/dist'] : []),
+];
+const skip = missing.length > 0 ? `needs ${missing.join(', ')}` : false;
+
+/** Serves the pinned model files and counts downloads; can serve corrupted bytes on request. */
+async function modelFixture(t: TestContext) {
+  const state = { downloads: 0, corrupt: false };
+  const server = createHttpServer(async (request, response) => {
+    state.downloads += 1;
+    try {
+      const content = await readFile(join(modelSource ?? '', basename(request.url ?? '')));
+      response.end(state.corrupt ? Buffer.concat([content, Buffer.from('corrupted')]) : content);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return { state, baseUrl: `http://127.0.0.1:${String(address.port)}` };
+}
+
+function options(profileDirectory: string, modelBaseUrl: string): NativeSupervisorOptions {
+  assert.ok(runtimeDirectory);
+  return {
+    profileDirectory,
+    runtimeDirectory,
+    release: null,
+    nodeExecutable: process.execPath,
+    clipboard,
+    modelBaseUrl,
+    migrationsDirectory: migrations,
+    uiDistDirectory: uiDist,
+    workers: {
+      api: { entrypoint: apiEntry, cwd: join(repository, 'apps/api') },
+      ui: {
+        entrypoint: join(repository, 'apps/ui/docker/server.mjs'),
+        cwd: join(repository, 'apps/ui'),
+      },
+      cli: { entrypoint: testBridge, cwd: join(repository, 'apps/desktop') },
+    },
+  };
+}
+
+function accepts(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
+  });
+}
+
+async function webPort(profile: string): Promise<number> {
+  return JSON.parse(await readFile(join(profile, 'ports.json'), 'utf8')).web;
+}
+
+/** Records every stage, and whether the browser-facing port accepted connections at that stage. */
+function watch(app: NativeSupervisor, profile: string) {
+  const stages: string[] = [];
+  const earlyIngress: Array<Promise<string | null>> = [];
+  app.on('change', (state: SupervisorState) => {
+    if (state.kind !== 'starting' || stages.at(-1) === state.stage) {
+      return;
+    }
+    stages.push(state.stage);
+    if (state.stage !== 'Opening the workspace') {
+      const stage = state.stage;
+      earlyIngress.push(
+        webPort(profile).then(
+          async (port) => ((await accepts(port)) ? stage : null),
+          () => null,
+        ),
+      );
+    }
+  });
+  return {
+    stages,
+    async ingressBeforeReady(): Promise<string[]> {
+      return (await Promise.all(earlyIngress)).filter((stage) => stage !== null);
+    },
+  };
+}
+
+const exec = promisify(execFile);
+
+/** Runs SQL through the runtime's own psql; returns one string per result row. */
+async function sql(
+  profile: string,
+  database: string,
+  query: string,
+  port: number,
+): Promise<string[]> {
+  const secrets = await new BundleInstallation(profile).secrets();
+  const { stdout } = await exec(
+    join(runtimeDirectory ?? '', 'postgres/bin/psql'),
+    [
+      '-XAtq',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-h',
+      '127.0.0.1',
+      '-p',
+      String(port),
+      '-U',
+      'postgres',
+      '-d',
+      database,
+      '-c',
+      query,
+    ],
+    { env: { PATH: '/usr/bin:/bin', PGPASSWORD: secrets.admin } },
+  );
+  return stdout.split('\n').filter((line) => line !== '');
+}
+
+/** The private PostgreSQL port changes every launch; read it from the running process's arguments. */
+async function postgresPort(profile: string): Promise<number> {
+  const pid = await readFile(join(profile, 'postgres', 'postmaster.pid'), 'utf8');
+  return Number(pid.split('\n')[3]);
+}
+
+class Answers implements QuitConversation {
+  readonly asked: number[] = [];
+  private readonly replies: boolean[];
+
+  constructor(replies: boolean[]) {
+    this.replies = replies;
+  }
+
+  async confirmInterrupt(activeCount: number): Promise<boolean> {
+    this.asked.push(activeCount);
+    return this.replies.shift() ?? false;
+  }
+
+  async retryAfterShutdownFailure(message: string): Promise<boolean> {
+    throw new Error(message);
+  }
+
+  async retryAfterInspectionFailure(): Promise<boolean> {
+    return false;
+  }
+}
+
+test(
+  'the native workspace opens, survives restart and quits safely',
+  { skip, timeout: 900_000 },
+  async (t) => {
+    const profile = await temporaryDirectory('heyhey-native-profile-');
+    const model = await modelFixture(t);
+    const first = new NativeSupervisor(options(profile, model.baseUrl));
+    t.after(() => first.shutdown());
+    const progress = watch(first, profile);
+
+    // Empty profile: every phase runs, in order, and the browser-facing port opens last.
+    assert.equal(await first.start(), true, JSON.stringify(first.state));
+    assert.deepEqual(progress.stages, [
+      'Locking the workspace data',
+      'Cleaning up after an earlier run',
+      'Validating the app bundle',
+      'Preparing installation identity',
+      'Initializing the database',
+      'Starting PostgreSQL',
+      'Starting Valkey',
+      'Provisioning the application databases',
+      'Migrating the workspace database',
+      'Downloading the search model',
+      'Starting the private API',
+      'Starting graph and search',
+      'Starting the Agent Bridge',
+      'Opening the workspace',
+    ]);
+    assert.deepEqual(await progress.ingressBeforeReady(), []);
+    assert.equal(first.state.kind, 'ready');
+    assert.ok(model.state.downloads > 0);
+    const { origin, workspaceUrl } = first.state;
+
+    // The shell opens Get Started with an installation-issued, single-use browser session.
+    const setup = new URL(workspaceUrl);
+    assert.equal(setup.origin, origin);
+    assert.equal(setup.pathname, '/local');
+    const handoffToken = new URLSearchParams(setup.hash.slice(1)).get('handoff');
+    assert.ok(handoffToken);
+    const exchange = (fetchSite = 'same-origin') =>
+      fetch(`${origin}/api/v1/auth/local/handoff`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin, 'sec-fetch-site': fetchSite },
+        body: JSON.stringify({ handoffToken }),
+      });
+    assert.equal((await exchange('cross-site')).status, 401);
+    const session = await exchange();
+    assert.equal(session.status, 200);
+    assert.ok(session.headers.getSetCookie().some((cookie) => /httponly/i.test(cookie)));
+    assert.equal((await exchange()).status, 401);
+
+    const page = await fetch(`${origin}/local`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<html/i);
+    assert.equal((await fetch(`${origin}/api/v1/auth/jwks`)).status, 200);
+    assert.equal((await fetch(`${origin}/socket.io/?EIO=4&transport=polling`)).status, 200);
+
+    // Both migration paths finished: the desktop history holds the newest shipped migration.
+    const port = await postgresPort(profile);
+    const newest = (await readdir(migrations, { recursive: true }))
+      .map((file) => basename(file))
+      .filter((file) => /^V.*\.sql$/.test(file))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+      .at(-1);
+    const applied = await sql(
+      profile,
+      'heyhey',
+      'SELECT name FROM heyhey_desktop_migrations.applied',
+      port,
+    );
+    assert.ok(
+      applied.some((name) => name.includes(newest ?? '<none>')),
+      `missing ${String(newest)}`,
+    );
+    await sql(
+      profile,
+      'heyhey',
+      "CREATE TABLE persistence_check (value text); INSERT INTO persistence_check VALUES ('kept')",
+      port,
+    );
+    await sql(
+      profile,
+      'heyhey_graph_search',
+      "CREATE TABLE persistence_check (value text); INSERT INTO persistence_check VALUES ('kept')",
+      port,
+    );
+
+    // A competing instance cannot start against the same data.
+    const competitor = new NativeSupervisor(options(profile, model.baseUrl));
+    t.after(() => competitor.shutdown());
+    assert.equal(await competitor.start(), false);
+    assert.equal(
+      competitor.state.kind === 'failed' && competitor.state.failure.code,
+      'STORAGE_LOCKED',
+    );
+
+    // Quit: cancelling keeps every service; confirming stops them in reverse dependency order.
+    await writeFile(join(profile, 'test-runs.json'), JSON.stringify([randomUUID()]));
+    const cancel = new Answers([false]);
+    assert.equal(await new QuitCheckpoint(first, cancel).run('quit'), 'cancelled');
+    assert.deepEqual(cancel.asked, [1]);
+    assert.equal((await fetch(`${origin}/health`)).status, 200);
+    assert.equal((await fetch(`${origin}/api/v1/auth/jwks`)).status, 200);
+
+    const stopped: string[] = [];
+    const unsubscribe = observeServerLogs({
+      append(entry: ServerLogEntry) {
+        if (entry.event === 'local.native.child_stopped' && typeof entry['service'] === 'string') {
+          stopped.push(entry['service']);
+        }
+      },
+    });
+    assert.equal(await new QuitCheckpoint(first, new Answers([true])).run('quit'), 'stopped');
+    unsubscribe();
+    assert.deepEqual(stopped, ['ui', 'bridge', 'api', 'graph-search', 'valkey', 'postgres']);
+    assert.equal(await accepts(await webPort(profile)), false);
+    await assert.rejects(access(join(profile, 'lifecycle.lock')));
+
+    // Relaunch reuses the verified model and keeps the data.
+    await writeFile(join(profile, 'test-runs.json'), '[]');
+    model.state.downloads = 0;
+    const second = new NativeSupervisor(options(profile, model.baseUrl));
+    t.after(() => second.shutdown());
+    const relaunch = watch(second, profile);
+    assert.equal(await second.start(), true, JSON.stringify(second.state));
+    assert.equal(model.state.downloads, 0);
+    assert.ok(!relaunch.stages.includes('Downloading the search model'));
+    const again = await postgresPort(profile);
+    assert.deepEqual(await sql(profile, 'heyhey', 'SELECT value FROM persistence_check', again), [
+      'kept',
+    ]);
+    assert.deepEqual(
+      await sql(profile, 'heyhey_graph_search', 'SELECT value FROM persistence_check', again),
+      ['kept'],
+    );
+    assert.equal(await new QuitCheckpoint(second, new Answers([])).run('quit'), 'stopped');
+  },
+);
+
+test(
+  'failed startup keeps the workspace closed and retry recovers',
+  { skip, timeout: 900_000 },
+  async (t) => {
+    const profile = await temporaryDirectory('heyhey-native-profile-');
+    const model = await modelFixture(t);
+    const app = new NativeSupervisor(options(profile, model.baseUrl));
+    t.after(() => app.shutdown());
+
+    // A corrupted download fails its checksum.
+    model.state.corrupt = true;
+    assert.equal(await app.start(), false);
+    assert.equal(app.state.kind === 'failed' && app.state.stage, 'Downloading the search model');
+    assert.equal(await accepts(await webPort(profile)), false);
+
+    // Search passes its own readiness check and dies as the next dependency starts.
+    model.state.corrupt = false;
+    const port = await webPort(profile);
+    const admitted: string[] = [];
+    const probes: Promise<void>[] = [];
+    const probe = setInterval(() => {
+      for (const path of ['/local', '/api/v1/health', '/socket.io/?EIO=4&transport=polling']) {
+        probes.push(
+          fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(1_000) }).then(
+            () => {
+              admitted.push(path);
+            },
+            () => undefined,
+          ),
+        );
+      }
+    }, 100);
+    t.after(() => clearInterval(probe));
+    const readyStates: SupervisorState[] = [];
+    const killGraph = (state: SupervisorState) => {
+      if (state.kind === 'ready') {
+        readyStates.push(state);
+      }
+      if (state.kind === 'starting' && state.stage === 'Starting the Agent Bridge') {
+        const children = JSON.parse(readFileSync(join(profile, 'children.json'), 'utf8'));
+        const graph = children.find(
+          (child: { service: string }) => child.service === 'graph-search',
+        );
+        assert.ok(graph);
+        process.kill(graph.pid, 'SIGKILL');
+      }
+    };
+    app.on('change', killGraph);
+    assert.equal(await app.retry(), false);
+    app.off('change', killGraph);
+    clearInterval(probe);
+    await Promise.all(probes);
+    assert.deepEqual(readyStates, []);
+    assert.deepEqual(admitted, []);
+    assert.equal(app.state.kind === 'failed' && app.state.failure.code, 'CHILD_EXITED');
+    assert.equal(await accepts(await webPort(profile)), false);
+    const prompt = await app.troubleshootingPrompt();
+    assert.ok(prompt?.savedPath);
+
+    assert.equal(await app.retry(), true, JSON.stringify(app.state));
+    const saved = await app.profile.readChildren();
+    const ui = saved.find((child) => child.service === 'ui');
+    assert.ok(ui);
+    const signals: string[] = [];
+    const kill = ChildProcess.prototype.kill;
+    const suppressExit = t.mock.method(
+      ChildProcess.prototype,
+      'kill',
+      function (this: ChildProcess, signal?: NodeJS.Signals | number) {
+        if (this.pid === ui.pid) {
+          signals.push(String(signal));
+          return true;
+        }
+        return kill.call(this, signal);
+      },
+    );
+    const shutdownFailures: string[] = [];
+    const checkpoint = new QuitCheckpoint(app, {
+      confirmInterrupt: async () => {
+        throw new Error('No runs are active');
+      },
+      retryAfterInspectionFailure: async (message) => {
+        throw new Error(message);
+      },
+      retryAfterShutdownFailure: async (message) => {
+        shutdownFailures.push(message);
+        return false;
+      },
+    });
+    try {
+      assert.equal(await checkpoint.run('update'), 'stop-failed');
+      assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+      assert.equal(shutdownFailures.length, 1);
+      assert.match(shutdownFailures[0] ?? '', /ui/);
+      assert.ok(app.holdsLock);
+      assert.deepEqual(await app.profile.readChildren(), saved);
+      assert.equal(await accepts(port), false);
+    } finally {
+      suppressExit.mock.restore();
+    }
+    assert.equal(await checkpoint.run('quit'), 'stopped');
+    assert.equal(app.holdsLock, false);
+  },
+);
+
+test(
+  'after a crash the stale lock and leftover services are cleaned up without data loss',
+  { skip, timeout: 900_000 },
+  async (t) => {
+    const profile = await temporaryDirectory('heyhey-native-profile-');
+    const model = await modelFixture(t);
+    const crashed = spawn(
+      process.execPath,
+      [crashRunner, JSON.stringify(options(profile, model.baseUrl))],
+      {
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    );
+    t.after(() => {
+      if (crashed.exitCode === null && crashed.signalCode === null) {
+        crashed.kill('SIGKILL');
+      }
+    });
+    assert.ok(crashed.stdout);
+    const output = createInterface({ input: crashed.stdout });
+    let result: string | undefined;
+    for await (const line of output) {
+      if (line === 'ready' || line.startsWith('failed ')) {
+        result = line;
+        break;
+      }
+    }
+    assert.equal(result, 'ready', result);
+    const port = await postgresPort(profile);
+    await sql(
+      profile,
+      'heyhey',
+      "CREATE TABLE crash_check (value text); INSERT INTO crash_check VALUES ('kept')",
+      port,
+    );
+    crashed.kill('SIGKILL');
+    await new Promise((resolve) => crashed.once('exit', resolve));
+
+    const app = new NativeSupervisor(options(profile, model.baseUrl));
+    t.after(() => app.shutdown());
+    assert.equal(await app.start(), false);
+    assert.equal(app.state.kind === 'failed' && app.state.failure.canCleanUp, true);
+    assert.equal(await app.cleanUpAndRetry(), true, JSON.stringify(app.state));
+    const again = await postgresPort(profile);
+    assert.deepEqual(await sql(profile, 'heyhey', 'SELECT value FROM crash_check', again), [
+      'kept',
+    ]);
+    assert.equal(await new QuitCheckpoint(app, new Answers([])).run('quit'), 'stopped');
+  },
+);
