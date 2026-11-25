@@ -43,6 +43,8 @@ export const buildEntityHref = (
         projectId,
         reportId: target.entityId,
       });
+    case "artifact":
+      return pathService.artifact({ projectId, artifactId: target.entityId });
     case "proposal":
       return pathService.proposal({
         projectId,

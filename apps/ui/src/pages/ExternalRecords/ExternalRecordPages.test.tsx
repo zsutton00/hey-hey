@@ -219,6 +219,13 @@ const relatedTask: UnifiedGraphSearchResult = {
   path: { depth: 1 },
 };
 
+const relatedArtifact: UnifiedGraphSearchResult = {
+  entityId: "artifact-5",
+  entityType: "ARTIFACT",
+  node: { title: "Merge activity implementation" },
+  path: { depth: 1 },
+};
+
 const conversationsResult = (data: ConversationResponseDto[] | null) => ({
   data,
   isLoading: false,
@@ -1143,15 +1150,25 @@ describe("External Record viewer", () => {
   });
 
   it("links one-hop related entities from the project graph", async () => {
+    platform.getTopologyEntityGraph.mockResolvedValue(
+      graphResponse([seedNode, relatedTask, relatedArtifact]),
+    );
     mount(detailPath);
 
-    const related = await screen.findByTestId("external-record-related-entity");
-    expect(related).toHaveAttribute("data-entity-id", "task-9");
-    expect(within(related).getByRole("link")).toHaveAttribute(
+    const [task, artifact] = await screen.findAllByTestId(
+      "external-record-related-entity",
+    );
+    expect(task).toHaveAttribute("data-entity-id", "task-9");
+    expect(within(task).getByRole("link")).toHaveAttribute(
       "href",
       "/projects/project-1/tasks/task-9",
     );
-    expect(related).toHaveTextContent("Define External Record contracts");
+    expect(artifact).toHaveAttribute("data-entity-id", "artifact-5");
+    expect(within(artifact).getByRole("link")).toHaveAttribute(
+      "href",
+      "/projects/project-1/artifacts/artifact-5",
+    );
+    expect(platform.getTopologyEntityGraph).toHaveBeenCalledTimes(1);
     expect(platform.getTopologyEntityGraph).toHaveBeenCalledWith({
       organizationId: "org-1",
       projectId: "project-1",
@@ -1171,8 +1188,8 @@ describe("External Record viewer", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the viewer when relationships fail to load", async () => {
-    platform.getTopologyEntityGraph.mockRejectedValue(httpError(500));
+  it("keeps the viewer when relationships fail and reads again on Retry", async () => {
+    platform.getTopologyEntityGraph.mockRejectedValueOnce(httpError(500));
     mount(detailPath);
 
     await screen.findByTestId("github-pull-request-viewer");
@@ -1181,12 +1198,12 @@ describe("External Record viewer", () => {
         screen.getByTestId("external-record-relationships-error"),
       ).toBeInTheDocument(),
     );
-    await waitFor(() =>
-      expect(platform.getTopologyEntityGraph).toHaveBeenCalledTimes(2),
-    );
+    expect(platform.getTopologyEntityGraph).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("external-record-relationships-retry"));
     expect(
-      await screen.findByTestId("external-record-relationships-error"),
+      await screen.findByTestId("external-record-related-entity"),
     ).toBeInTheDocument();
+    expect(platform.getTopologyEntityGraph).toHaveBeenCalledTimes(2);
     expect(
       screen.getByTestId("github-pull-request-viewer"),
     ).toBeInTheDocument();
