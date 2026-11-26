@@ -4,6 +4,7 @@ export {
   type ConversationWorkflowReferences,
   type ConversationWorkflowTurnRequest,
 } from './definition';
+export { readCliWorkflowLaunch, type CliWorkflowLaunch } from './launch';
 export type { ConversationWorkflowEvent, DeliveredConversationWorkflowEvent } from './events';
 export {
   ConversationWorkflowRuntime,

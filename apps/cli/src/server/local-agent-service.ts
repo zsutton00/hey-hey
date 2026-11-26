@@ -6,7 +6,11 @@ import type {
   CliReadWorkspaceSkillsListEnvelopeBody,
   CliReadResponseDto,
 } from '@hey-hey/contracts/agent-bridge';
-import type { ConversationWorkflowRuntime } from '../conversation-workflow';
+import type {
+  ConversationWorkflowRuntime,
+  CreateConversationWorkflowInput,
+  CreateConversationWorkflowResult,
+} from '../conversation-workflow';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
 import type { RepoMappingStore } from '../repo/index';
 import type { RunRegistry } from '../run/run-registry';
@@ -95,7 +99,9 @@ export interface LocalAgentServiceDependencies {
 /** Owns the internal Run, message, and monitor services. */
 export class LocalAgentService {
   private inputAdmissionLifecycle: InputAdmissionLifecycle | null = null;
+  private conversationWorkflows: ConversationWorkflowRuntime | null = null;
   public bindConversationWorkflows(workflows: ConversationWorkflowRuntime): void {
+    this.conversationWorkflows = workflows;
     this.runService.bindConversationWorkflows(workflows);
   }
   public bindInputAdmission(owner: InputAdmissionLifecycle): void {
@@ -213,6 +219,19 @@ export class LocalAgentService {
   ): Promise<LocalCreateRunResponse> {
     this.assertCapability(capability, 'CONVERSATION_TRIGGER');
     return this.runCreationCoordinator.createRunFromTrigger(input);
+  }
+
+  /** Creates the CLI workflow a verified start names, once its Run is bound. */
+  public createConversationWorkflow(
+    capability: AdmittedHostAction,
+    input: CreateConversationWorkflowInput,
+  ): Promise<CreateConversationWorkflowResult> {
+    this.assertCapability(capability, 'CONVERSATION_TRIGGER');
+    if (!this.conversationWorkflows) {
+      throw new Error('Conversation workflows are not ready.');
+    }
+
+    return this.conversationWorkflows.create(input);
   }
 
   public stopRun(runId: string): Promise<void> {

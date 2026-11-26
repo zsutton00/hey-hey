@@ -20,6 +20,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ApiRuntime } from '../../../shared/runtime/clients/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { assign } from 'xstate';
+import {
+  conversationWorkflowSetup,
+  ConversationWorkflowRuntime,
+  type ConversationWorkflowDefinition,
+} from '../../../conversation-workflow';
 
 import { toCreateRunRequest, TriggerFrameRouter, type ConversationRunBinding } from '../dispatch';
 import { toRunPromptRequestFromStoredEvent } from '../../../test-utils/stored-prompt-request';
@@ -31,6 +37,7 @@ import type {
   MonitorCommandBody1 as MonitorCommandBody,
 } from '@hey-hey/contracts/agent-bridge';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import { WorkflowName } from '@hey-hey/contracts/api/models';
 import type { PermissionDecisionOwner, RunRegistry } from '../../../run/run-registry';
 import { createTestMessagePoster, createTestRunStore } from '../../../run/run.test-support';
 import type { KeyPairStore } from '../../../credentials';
@@ -123,6 +130,8 @@ interface TestRouterDependencies {
   dropSurfacing?: TestDropSurfacingDependencies;
   /** The real admission lifecycle, for cases whose disposition depends on its decision. */
   inputAdmission?: InputAdmissionLifecycle;
+  /** The real CLI workflow runtime, for starts that create a workflow. */
+  conversationWorkflows?: ConversationWorkflowRuntime;
   logger: ServerLogger;
 }
 
@@ -162,6 +171,9 @@ const createTestRouter = (dependencies: TestRouterDependencies): TriggerFrameRou
     } as never);
   }
   const agentService = createTestLocalAgentService({ runStore });
+  if (dependencies.conversationWorkflows) {
+    agentService.bindConversationWorkflows(dependencies.conversationWorkflows);
+  }
   // This router suite substitutes an immediately-ready scheduler at the admission boundary.
   // The real disk-backed owner and restart/race behavior are covered by input-admission tests.
   const admitted = new Map<
@@ -2753,6 +2765,159 @@ describe('createTestRouter', () => {
       serviceIds: ['svc-1'],
       launchServiceId: 'svc-1',
       provider: 'claude',
+    });
+  });
+
+  describe('a start that names a CLI workflow', () => {
+    const AGENT_SESSION_ID = VALID_WORKFLOW_ARM_PAYLOAD.agentSessionId;
+    const CONVERSATION_ID = 'c0000000-0000-4000-8000-000000000001';
+    // Saves the kickoff it was launched with and waits, so the saved position shows it.
+    const launchRecordingWorkflow: ConversationWorkflowDefinition = {
+      workflowType: WorkflowName.FeatureSync,
+      machine: conversationWorkflowSetup.createMachine({
+        context: {},
+        initial: 'starting',
+        states: {
+          starting: {
+            on: {
+              launch: {
+                target: 'waiting',
+                actions: assign(({ event }) =>
+                  event.type === 'launch' && event.kickoffText !== undefined
+                    ? { kickoff: event.kickoffText }
+                    : {},
+                ),
+              },
+            },
+          },
+          waiting: {},
+        },
+      }),
+    };
+
+    const startWith = async (payload: Record<string, unknown>) => {
+      const dataDirectory = await mkdtemp(path.join(tmpdir(), 'cli-workflow-launch-'));
+      const runStore = createTestRunStore();
+      const conversationWorkflows = new ConversationWorkflowRuntime({
+        dataDirectory,
+        definitions: [launchRecordingWorkflow],
+        runRegistry: createTestRunRegistryWiring({ runStore }).runRegistry,
+        runStore,
+        logger: noopLogger(),
+      });
+      let bound = false;
+      const createRun = vi.fn().mockImplementation(async () => {
+        bound = true;
+        return { status: 'started', run: { agentic_session_id: AGENT_SESSION_ID } };
+      });
+      const sendMessage = vi.fn();
+      const router = createTestRouter({
+        verifier: buildVerifier({ ok: true, verified: buildVerifiedStartRun({ payload }) }),
+        resolveConversationRun: () =>
+          bound
+            ? ({
+                runId: AGENT_SESSION_ID,
+                conversationId: asConversationId(CONVERSATION_ID),
+              } as never)
+            : null,
+        sendMessage,
+        createRun,
+        stopRun: vi.fn(),
+        compactRun: vi.fn(),
+        submitPermissionDecision: noopSubmitPermissionDecision(),
+        conversationWorkflows,
+        logger: noopLogger(),
+      });
+
+      try {
+        const acknowledgement = await router.handlePlatformEvent(conversationFrameEvent);
+        const lookup = await conversationWorkflows.findByConversation(
+          CONVERSATION_ID,
+          AGENT_SESSION_ID,
+        );
+
+        return { acknowledgement, lookup, createRun, sendMessage };
+      } finally {
+        conversationWorkflows.close();
+        await rm(dataDirectory, { recursive: true, force: true });
+      }
+    };
+
+    const cliWorkflowStart = (payload?: Record<string, unknown>) => {
+      const { payload: _workflowServicePayload, ...rest } = VALID_WORKFLOW_ARM_PAYLOAD;
+
+      return {
+        ...rest,
+        workflowName: WorkflowName.FeatureSync,
+        workflowOwner: 'CLI',
+        ...(payload ? { payload } : {}),
+      };
+    };
+
+    it('binds the Run, then saves the workflow with the submitted text as its kickoff', async () => {
+      const { acknowledgement, lookup, createRun, sendMessage } = await startWith(
+        cliWorkflowStart({
+          promptType: 'workflow_kickoff',
+          userMessage: 'Plan the billing export',
+        }),
+      );
+
+      expect(acknowledgement?.status).toBe('ACCEPTED');
+      expect(createRun).toHaveBeenCalledOnce();
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(lookup.status).toBe('found');
+      if (lookup.status !== 'found') {
+        return;
+      }
+      expect(lookup.workflow).toMatchObject({
+        workflowType: WorkflowName.FeatureSync,
+        runId: AGENT_SESSION_ID,
+        active: true,
+        routing: { step: 'waiting', references: { kickoff: 'Plan the billing export' } },
+      });
+    });
+
+    it('starts the workflow without kickoff text when none was sent', async () => {
+      const { acknowledgement, lookup } = await startWith(cliWorkflowStart());
+
+      expect(acknowledgement?.status).toBe('ACCEPTED');
+      expect(lookup.status).toBe('found');
+      if (lookup.status !== 'found') {
+        return;
+      }
+      expect(lookup.workflow.routing).toMatchObject({ step: 'waiting', references: {} });
+    });
+
+    it('creates no workflow for a workflow-service launch of the same name', async () => {
+      const { workflowOwner: _owner, ...workflowServiceStart } = cliWorkflowStart();
+
+      const { acknowledgement, lookup, createRun } = await startWith(workflowServiceStart);
+
+      expect(acknowledgement?.status).toBe('ACCEPTED');
+      expect(createRun).toHaveBeenCalledOnce();
+      expect(lookup.status).toBe('not_found');
+    });
+
+    it('creates no workflow for a concrete-handler launch', async () => {
+      const { acknowledgement, lookup, createRun } = await startWith(VALID_START_RUN_PAYLOAD);
+
+      expect(acknowledgement?.status).toBe('ACCEPTED');
+      expect(createRun).toHaveBeenCalledOnce();
+      expect(lookup.status).toBe('not_found');
+    });
+
+    it('does not accept a start naming a workflow this CLI cannot run', async () => {
+      const { acknowledgement, lookup } = await startWith({
+        ...cliWorkflowStart(),
+        workflowName: WorkflowName.RepositoryImport,
+      });
+
+      expect(acknowledgement).toEqual({
+        status: 'REJECTED',
+        stage: 'EXECUTION',
+        reason: 'EXECUTION_FAILED',
+      });
+      expect(lookup.status).toBe('not_found');
     });
   });
 

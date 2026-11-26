@@ -78,6 +78,7 @@ import type { TriggerVerifier, VerificationDropReason, VerifiedTriggerFrame } fr
 import type { HostActionAdmission } from '../controller-authorization/host-action-admission';
 import type { HostActionAdmissionRequest } from '../controller-authorization/types';
 import type { AdmittedHostAction } from '../controller-authorization/types';
+import { readCliWorkflowLaunch } from '../../conversation-workflow';
 import type { ApplicationEffectLaunchBodyV2, ExactActionDeliveryBodyV2 } from './protocol-v2';
 import type { AdmissionEnvelopeAuthorization } from '@hey-hey/contracts/api/models';
 import type { ExecutableEnvelopeAuthorization } from '../controller-authorization/types';
@@ -1168,6 +1169,8 @@ export class TriggerFrameRouter {
       logger.info('trigger-verification.conversation.dispatch_start_run', {
         conversationId,
         handlerPromptType: payload.handlerPromptType,
+        workflowName: payload.workflowName,
+        workflowOwner: payload.workflowOwner,
         agentSessionId: payload.agentSessionId,
         serviceIds: payload.serviceIds,
         launchServiceId: payload.launchServiceId,
@@ -1194,6 +1197,7 @@ export class TriggerFrameRouter {
         ) {
           throw new Error('Materialized Run is not bound to the conversation.');
         }
+        await this.createCliWorkflow(capability, payload, conversationId, operationId);
         await this.operationReceiptStore.complete(operationId, operationFingerprint, true);
         this.beginContinuationStartup(payload, conversationId, operationId);
         this.dependencies.operationTimeline?.recordDurationAt(
@@ -1395,6 +1399,39 @@ export class TriggerFrameRouter {
       session.contextMetadata.agentSessionId,
       event.payload,
     );
+  }
+
+  /**
+   * Creates the CLI workflow a verified start names, after its Run is bound and
+   * before the start is accepted. A redelivered start finds the same workflow.
+   */
+  private async createCliWorkflow(
+    capability: AdmittedHostAction,
+    payload: StartRunTriggerPayload,
+    conversationId: string,
+    operationId: string,
+  ): Promise<void> {
+    const launch = readCliWorkflowLaunch(payload);
+    if (!launch) {
+      return;
+    }
+
+    const created = await this.dependencies.agentService.createConversationWorkflow(capability, {
+      workflowType: launch.workflowType,
+      conversationId,
+      agentSessionId: payload.agentSessionId,
+      runId: payload.agentSessionId,
+      ...(launch.kickoffText !== undefined ? { kickoffText: launch.kickoffText } : {}),
+    });
+    this.dependencies.logger.info('trigger-verification.conversation.cli_workflow_launched', {
+      conversationId,
+      operationId,
+      agentSessionId: payload.agentSessionId,
+      workflowType: launch.workflowType,
+      workflowId: created.workflowId,
+      status: created.status,
+      hasKickoffText: launch.kickoffText !== undefined,
+    });
   }
 
   /** `validatedPayload` is the event payload the wire boundary validated; storage keeps that. */

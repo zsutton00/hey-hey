@@ -45,6 +45,7 @@ import {
   RunEntityReference,
   SystemMessageData,
   UserMessageData,
+  StartRunPromptPayloadWorkflowOwnerEnum,
   WorkflowName,
 } from '@hey-hey/contracts/api/models';
 import { FlowExecutionStatus } from '@prisma/client';
@@ -1954,6 +1955,72 @@ describe('ConversationController', () => {
           },
         }),
       );
+    });
+
+    describe('a workflow the CLI sequences', () => {
+      const startCliWorkflow = async (
+        payload: ConversationStartRunRequestDto['payload'],
+      ) => {
+        jest
+          .spyOn(conversationService, 'getConversationFromAdapter')
+          // No workflow service run exists for a CLI-sequenced conversation.
+          .mockResolvedValue({ ...mockConversation, workflowId: undefined });
+        jest
+          .spyOn(conversationService, 'getOwnerUserId')
+          .mockResolvedValue(ownerUserId);
+        connectionManager.hasCliConnectionForUser.mockReturnValue(true);
+
+        const { handlerPromptType: _handlerPromptType, ...rest } =
+          buildRequestDto();
+        const response = await startConversationRun(
+          testIds.project,
+          testIds.conversation,
+          testIds.organization,
+          callerUserId,
+          {
+            ...rest,
+            workflowName: WorkflowName.FeatureSync,
+            workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
+            payload,
+          },
+        );
+        expect(response.dispatched).toBe(true);
+
+        return agentOperationSubmission.submitPrepared.mock.calls[0]![0];
+      };
+
+      it('saves the submitted text as the one user message and signs the start for the CLI', async () => {
+        const kickoffText = 'Plan the billing export.';
+
+        const submission = await startCliWorkflow(
+          buildWorkflowPayload(kickoffText),
+        );
+
+        expect(submission.userMessage).toEqual(
+          expect.objectContaining({
+            type: 'USER',
+            userId: ownerUserId,
+            data: { comment: kickoffText },
+          }),
+        );
+        expect(submission.workflowKickoffDelivery).toBeUndefined();
+        const signed = (submission.triggerMessage.data as SystemMessageData)
+          .triggersAgent as AgentTriggerStartRun;
+        expect(signed.payload).toEqual(
+          expect.objectContaining({
+            workflowName: WorkflowName.FeatureSync,
+            workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
+            payload: expect.objectContaining({ userMessage: kickoffText }),
+          }),
+        );
+      });
+
+      it('starts without a user message or workflow service kickoff when no text was sent', async () => {
+        const submission = await startCliWorkflow(undefined);
+
+        expect(submission.userMessage).toBeUndefined();
+        expect(submission.workflowKickoffDelivery).toBeUndefined();
+      });
     });
 
     it('commits a CONTROL kickoff when a materialize-only workflow arm has no initial message', async () => {

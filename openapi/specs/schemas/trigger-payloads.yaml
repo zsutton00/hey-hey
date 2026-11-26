@@ -1863,6 +1863,13 @@ StartRunPromptPayload:
           - not:
               required:
                 - workflowName
+      # Only a workflow launch names who sequences it.
+      - allOf:
+          - required:
+              - workflowOwner
+          - not:
+              required:
+                - workflowName
       # The handler arm always carries its first-turn payload.
       - allOf:
           - required:
@@ -1969,6 +1976,17 @@ StartRunPromptPayload:
         `workflow_kickoff` variant. For kickoff launches, the API authors the
         USER opening row from `payload.userMessage`; the CLI uses
         `payload.entity`, when present, as the Run's canonical focal identity.
+    workflowOwner:
+      type: string
+      enum:
+        - CLI
+      description: >
+        Who sequences the named workflow. Omitted, the workflow service owns
+        it as described on `workflowName`. `CLI` means the CLI creates the
+        workflow named by `workflowName` once it has bound the Run, and hands
+        it `payload.userMessage` as its kickoff. The API then writes the USER
+        opening row only when real text was submitted, and records no workflow
+        service kickoff. Allowed only with `workflowName`.
     model:
       type: string
       minLength: 1
