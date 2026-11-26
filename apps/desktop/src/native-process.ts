@@ -20,6 +20,7 @@ const logger = new StructuredServerLogger({}, { component: 'desktop-native' });
 export interface ProcessOptions {
   cwd: string;
   env: Record<string, string>;
+  onMessage?: (message: unknown) => void;
 }
 
 /** A child could not be started at all (missing binary, wrong format, no permission). */
@@ -161,6 +162,18 @@ export class NativeChild {
     this.logPath = logPath;
   }
 
+  send(message: string): boolean {
+    if (!this.process?.connected) {
+      return false;
+    }
+    this.process.send(message, (error) => {
+      if (error) {
+        logger.error('local.native.child_ipc_failed', { service: this.service, error });
+      }
+    });
+    return true;
+  }
+
   get pid(): number | undefined {
     return this.process?.pid;
   }
@@ -182,11 +195,14 @@ export class NativeChild {
         child = spawn(this.command, this.args, {
           cwd: this.options.cwd,
           env: { ...this.options.env, ...childEnvironment(marker) },
-          stdio: ['ignore', fd, fd],
+          stdio: this.options.onMessage ? ['ignore', fd, fd, 'ipc'] : ['ignore', fd, fd],
         });
       } catch (error) {
         logger.error('local.native.child_start_failed', { service: this.service, error });
         throw new ChildStartError(`${this.service} could not be started.`, { cause: error });
+      }
+      if (this.options.onMessage) {
+        child.on('message', this.options.onMessage);
       }
       this.process = child;
       this.exited = new Promise((resolve) => {

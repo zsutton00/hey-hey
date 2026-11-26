@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   BundleInstallation,
@@ -69,6 +69,7 @@ export interface NativeSupervisorOptions {
   /** Runs the API, UI and bridge workers: Electron with ELECTRON_RUN_AS_NODE, or Node in tests. */
   nodeExecutable: string;
   clipboard: ClipboardWriter;
+  onBridgeMessage?: (message: unknown) => void;
   /** Overrides the manifest's worker slots; a staging runtime has none. */
   workers?: Partial<Record<WorkerName, WorkerEntry>>;
   uiDistDirectory?: string;
@@ -345,6 +346,7 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
       this.diagnostics = undefined;
       this.browserHandoff = browserHandoff;
       this.ingress.admit();
+      this.children.get('bridge')?.send('workspace-ready');
       this.logger.info('local.native.ready', { webPort: ports.web, modelDownloaded });
       this.show({
         kind: 'ready',
@@ -835,15 +837,35 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
    * which the supervisor holds on its behalf. Account, machine connection and execution authority
    * are settled later, through Get Started.
    */
+  sendBridgeCommand(command: string): boolean {
+    return this.state.kind === 'ready' && this.children.get('bridge')?.send(command) === true;
+  }
+
   private async startBridge(manifest: RuntimeManifest, endpoints: RunningEndpoints): Promise<void> {
     const worker = this.worker(manifest, 'cli');
+    // Finder's PATH omits common provider install locations. Only the bridge runs user tools.
+    const inheritedPath = (process.env['PATH'] ?? '').split(delimiter).filter(isAbsolute);
+    const bridgePath = [
+      ...new Set([
+        ...inheritedPath,
+        join(homedir(), '.local', 'bin'),
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        '/usr/bin',
+        '/bin',
+        '/usr/sbin',
+        '/sbin',
+      ]),
+    ].join(delimiter);
     const child = new NativeChild(
       'bridge',
       this.options.nodeExecutable,
       [worker.entrypoint],
       {
         cwd: worker.cwd,
+        ...(this.options.onBridgeMessage ? { onMessage: this.options.onBridgeMessage } : {}),
         env: this.nodeEnvironment({
+          PATH: bridgePath,
           HEYHEY_LOCAL_PROFILE: this.profile.directory,
           HEYHEY_SERVER_PORT: String(endpoints.ports.bridge),
           HEYHEY_API_URL: `http://${LOOPBACK}:${String(endpoints.api)}`,

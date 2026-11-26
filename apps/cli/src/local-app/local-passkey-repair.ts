@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { CredentialPrompter } from '../agent-runtime/credentials/cli/interactivePrompt';
 import { LocalPasskeyRepairState } from '../shared/api/index';
 
-const REPAIR_URL = 'http://localhost:3000/api/v1/auth/local/repair';
 const POLL_INTERVAL_MS = 2_000;
 
 // The API wraps every success in the standard ApiResponse envelope; only `data` is ours to validate.
@@ -35,6 +34,7 @@ export class LocalPasskeyRepair {
     private readonly terminal: TerminalReader,
     private readonly log: (message: string) => void = console.log,
     private readonly logError: (message: string) => void = console.error,
+    private readonly apiOrigin = 'http://localhost:3000',
   ) {}
 
   /**
@@ -122,7 +122,8 @@ export class LocalPasskeyRepair {
     path: '/request' | '/decision',
     body?: { approved: boolean },
   ): Promise<LocalPasskeyRepairState> {
-    const response = await fetch(`${REPAIR_URL}${path}`, {
+    const response = await fetch(new URL(`/api/v1/auth/local/repair${path}`, this.apiOrigin).href, {
+      signal: AbortSignal.timeout(10_000),
       method,
       headers: {
         'X-HeyHey-Local-Secret': this.installationSecret,

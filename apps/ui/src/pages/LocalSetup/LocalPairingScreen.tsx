@@ -28,6 +28,7 @@ interface LocalPairingScreenProps {
   sharedPasskeysAllowed?: boolean;
   /** This computer was set up before: the button asks for the existing passkey. */
   returning?: boolean;
+  desktop?: boolean;
   /**
    * False when the terminal confirms this pairing: the passkey then grants no
    * time-boxed access, so no duration is asked for.
@@ -85,6 +86,7 @@ export function LocalPairingScreen({
   onCancel,
   sharedPasskeysAllowed = false,
   returning = false,
+  desktop = false,
   grantsAccess = true,
   repair = null,
 }: LocalPairingScreenProps): React.JSX.Element {
@@ -103,7 +105,11 @@ export function LocalPairingScreen({
         </h3>
         {agents === null ? (
           <p data-testid="local-pairing-agents-unreported">
-            {t("localSetup.pairing.agents.unreported")}
+            {t(
+              desktop
+                ? "desktopBridge.agentsUnavailable"
+                : "localSetup.pairing.agents.unreported",
+            )}
           </p>
         ) : (
           <ul data-testid="local-pairing-agents">
@@ -132,7 +138,11 @@ export function LocalPairingScreen({
         )}
         {noneFound ? (
           <p role="status" data-testid="local-pairing-none-found">
-            {t("localSetup.pairing.agents.noneFound")}
+            {t(
+              desktop
+                ? "desktopBridge.agentsNoneFound"
+                : "localSetup.pairing.agents.noneFound",
+            )}
           </p>
         ) : null}
       </section>
@@ -177,7 +187,11 @@ export function LocalPairingScreen({
         </fieldset>
       ) : (
         <p data-testid="local-pairing-terminal-confirmation">
-          {t("localSetup.pairing.terminalConfirmation")}
+          {t(
+            desktop
+              ? "desktopBridge.confirm"
+              : "localSetup.pairing.terminalConfirmation",
+          )}
         </p>
       )}
 

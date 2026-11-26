@@ -9,7 +9,14 @@ import { join } from 'node:path';
 import { z } from 'zod/v4';
 import { LocalLifecycleApi, type LocalLifecycleWork } from '@hey-hey/contracts/agent-bridge';
 import type { LocalAgentServerRuntime } from '../server/local-agent-server-runtime';
-import { InstallationStore } from './installation-store';
+import type { InstallationIdentity, InstallationStore } from './installation-store';
+
+type BridgeWork = {
+  presentationSources: {
+    sessions: Pick<LocalAgentServerRuntime['presentationSources']['sessions'], 'activeRunIds'>;
+  };
+  close(): Promise<void>;
+};
 
 const validateWork = createAgentBridgeRuntimeValidator<LocalLifecycleWork>(
   'LocalLifecycleWork',
@@ -40,14 +47,47 @@ function alive(pid: number): boolean {
   }
 }
 
+/** The lifecycle lock is held by a live process: a terminal, or a running desktop app. */
+export class LifecycleLockedError extends Error {
+  readonly code = 'STORAGE_LOCKED';
+}
+
+/** A process that held the lifecycle lock ended without releasing it. */
+export class StaleLifecycleLockError extends Error {
+  readonly code = 'STALE_LIFECYCLE_LOCK';
+  constructor(
+    message: string,
+    readonly path: string,
+  ) {
+    super(message);
+  }
+}
+
 /** Serializes bridge registration, update and shutdown across terminals. Never steals a live lock. */
-export class LocalLifecycleOwners {
+export class LocalLifecycleOwners<Store extends InstallationIdentity<unknown> = InstallationStore> {
   private readonly logger = new StructuredServerLogger({}, { component: 'local-lifecycle' });
-  constructor(readonly storage: InstallationStore) {}
+  constructor(readonly storage: Store) {}
+
+  private get lockPath(): string {
+    return join(this.storage.directory, 'lifecycle.lock');
+  }
 
   async exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const release = await this.acquire();
+    try {
+      return await operation();
+    } finally {
+      await release();
+    }
+  }
+
+  /**
+   * Takes the lifecycle lock until the returned release is called. The desktop app holds it for
+   * its whole life, so a competing instance can never touch the same data.
+   */
+  async acquire(): Promise<() => Promise<void>> {
     await mkdir(this.storage.directory, { recursive: true, mode: 0o700 });
-    const path = join(this.storage.directory, 'lifecycle.lock');
+    const path = this.lockPath;
     let handle;
     try {
       handle = await open(path, 'wx', 0o600);
@@ -55,27 +95,59 @@ export class LocalLifecycleOwners {
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
         throw error;
       }
-      const pid = z
-        .number()
-        .int()
-        .positive()
-        .parse(JSON.parse(await readFile(path, 'utf8')));
-      if (alive(pid)) {
-        throw new Error(
+      if (alive(await this.lockHolder())) {
+        throw new LifecycleLockedError(
           'Another terminal is changing the local application. Retry when it finishes.',
         );
       }
-      throw new Error(
+      throw new StaleLifecycleLockError(
         `A previous terminal ended during a local lifecycle operation. Remove only ${path}, then retry. Your application data is preserved.`,
+        path,
       );
     }
     try {
       await handle.writeFile(JSON.stringify(process.pid));
-      return await operation();
-    } finally {
+    } catch (error) {
       await handle.close();
       await unlink(path);
+      throw error;
     }
+    return async () => {
+      await handle.close();
+      await unlink(path);
+    };
+  }
+
+  private async lockHolder(): Promise<number> {
+    return z
+      .number()
+      .int()
+      .positive()
+      .parse(JSON.parse(await readFile(this.lockPath, 'utf8')));
+  }
+
+  /**
+   * Removes the lifecycle lock only after proving the process that recorded it has ended.
+   * Returns false when there was no lock to remove. Application data is never touched.
+   */
+  async reclaimStaleLock(): Promise<boolean> {
+    let holder: number;
+    try {
+      holder = await this.lockHolder();
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return false;
+      }
+      throw error;
+    }
+    if (alive(holder)) {
+      throw new LifecycleLockedError(
+        'The local application is in use by another process. Quit it, then retry.',
+      );
+    }
+    await unlink(this.lockPath);
+    this.logger.info('local.lifecycle.stale_lock_reclaimed', { holder });
+    return true;
   }
 
   private get directory(): string {
@@ -142,10 +214,7 @@ export class LocalLifecycleOwners {
     return (await this.inspect()).length === 0;
   }
 
-  async register(
-    runtime: LocalAgentServerRuntime,
-    onStopping?: () => void,
-  ): Promise<LocalBridgeLifecycle> {
+  async register(runtime: BridgeWork, onStopping?: () => void): Promise<LocalBridgeLifecycle> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const bridge = new LocalBridgeLifecycle(
       this.storage,
@@ -170,8 +239,8 @@ export class LocalBridgeLifecycle {
   private server: Server | undefined;
   private pendingWork: string[] = [];
   constructor(
-    private readonly storage: InstallationStore,
-    private readonly runtime: LocalAgentServerRuntime,
+    private readonly storage: InstallationIdentity<unknown>,
+    private readonly runtime: BridgeWork,
     private readonly file: string,
     private readonly onStopping: () => void = () => undefined,
   ) {}

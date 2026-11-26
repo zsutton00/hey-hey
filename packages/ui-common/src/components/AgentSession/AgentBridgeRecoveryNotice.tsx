@@ -1,3 +1,4 @@
+import { DesktopBridgeActions, useDesktopBridgePresentation } from "../Local";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import LinkOffOutlinedIcon from "@mui/icons-material/LinkOffOutlined";
 import {
@@ -378,7 +379,17 @@ export const AgentBridgeRecoveryNotice = ({
   const [guidanceTarget, setGuidanceTarget] = useState<GuidanceTarget | null>(
     null,
   );
+  const desktop = useDesktopBridgePresentation();
   if (state.type === "loading" || state.type === "ready") return null;
+
+  if (
+    desktop &&
+    (state.type === "no_paired_machines" ||
+      state.type === "status_unavailable" ||
+      state.type === "bound_machine_missing")
+  ) {
+    return <DesktopBridgeActions showBrowser />;
+  }
 
   const openMachineGuidance = (
     unavailableState: AgentBridgeMachineUnavailableState,

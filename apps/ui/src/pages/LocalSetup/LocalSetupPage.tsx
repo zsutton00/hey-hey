@@ -9,6 +9,9 @@ import {
 } from "@hey-hey/ui-common/services";
 import {
   BrandedCard,
+  DesktopBridgeActions,
+  useDesktopBridgePresentation,
+  useDesktopBridgeConnection,
   BrandedHeadline,
   BrandedPage,
   BrandedWordmark,
@@ -131,6 +134,11 @@ const LOGIN_FOR_SETUP = (returnTo: string): string =>
 export function LocalSetupPage(): React.JSX.Element {
   const { t } = useTranslation();
   const session = useSetupSession();
+  const bridgeConnection = useDesktopBridgeConnection();
+  // Outside the app no bridge reports, so the platform's machine status alone decides.
+  const bridgeConnected =
+    !bridgeConnection || bridgeConnection.state === "connected";
+  const desktop = useDesktopBridgePresentation();
   const [status, setStatus] = useState<LocalSetupStatusDto | null>(null);
   const [name, setName] = useState("");
   const [step, setStep] = useState<"loading" | "name" | "error">("loading");
@@ -244,7 +252,11 @@ export function LocalSetupPage(): React.JSX.Element {
           `handoff: failed (${describeFailure(failure)})`,
           diagnosticFailureFacts(failure),
         );
-        setError("Run heyhey local again to restore access to this computer.");
+        setError(
+          desktop
+            ? t("desktopBridge.reopen")
+            : "Run heyhey local again to restore access to this computer.",
+        );
         setStep("error");
         setOpening(false);
       });
@@ -252,7 +264,7 @@ export function LocalSetupPage(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [cliFragment]);
+  }, [cliFragment, desktop, t]);
 
   useEffect(() => {
     if (!hasSession || opening) {
@@ -289,6 +301,7 @@ export function LocalSetupPage(): React.JSX.Element {
         if (
           nextStatus.nameComplete &&
           nextStatus.machineConnected &&
+          bridgeConnected &&
           (!hasPairingHandoff || enrollmentId !== undefined)
         ) {
           recordLocalStartupDiagnostic("setup_redirect", {
@@ -314,7 +327,9 @@ export function LocalSetupPage(): React.JSX.Element {
             diagnosticFailureFacts(failure),
           );
           setError(
-            "Local account status is unavailable. Run heyhey local and retry.",
+            desktop
+              ? t("desktopBridge.reopen")
+              : "Local account status is unavailable. Run heyhey local and retry.",
           );
           setStep("error");
         }
@@ -328,7 +343,15 @@ export function LocalSetupPage(): React.JSX.Element {
       active = false;
       window.clearInterval(interval);
     };
-  }, [hasSession, opening, enrollmentId, hasPairingHandoff]);
+  }, [
+    hasSession,
+    opening,
+    enrollmentId,
+    hasPairingHandoff,
+    desktop,
+    t,
+    bridgeConnected,
+  ]);
 
   const saveName = async () => {
     const displayName = name.trim();
@@ -369,7 +392,11 @@ export function LocalSetupPage(): React.JSX.Element {
         <BrandedWordmark>HEY HEY</BrandedWordmark>
         <BrandedHeadline>LOCAL SETUP NEEDS ATTENTION</BrandedHeadline>
         <p role="alert">{error}</p>
-        <LocalSetupDiagnostics />
+        {desktop ? (
+          <DesktopBridgeActions showBrowser />
+        ) : (
+          <LocalSetupDiagnostics />
+        )}
       </BrandedPage>
     );
   }
@@ -385,7 +412,8 @@ export function LocalSetupPage(): React.JSX.Element {
 
   if (
     status.nameComplete &&
-    ((!hasPairingHandoff && status.machineConnected) || passkeyCreated)
+    ((!hasPairingHandoff && status.machineConnected && bridgeConnected) ||
+      passkeyCreated)
   ) {
     return (
       <BrandedPage className="local-setup">
@@ -396,6 +424,7 @@ export function LocalSetupPage(): React.JSX.Element {
             failed={connectionFailed}
             pairingState={status.pairingState}
             onRetry={handleRetry}
+            desktop={desktop}
             confirmAtTerminal={
               confirmAtTerminal &&
               !status.machineConnected &&
@@ -464,6 +493,7 @@ export function LocalSetupPage(): React.JSX.Element {
             agents={pairing.agents}
             user={session.user}
             returning={returningPasskey.returning}
+            desktop={desktop}
             onPasskeyCreated={handlePasskeyCreated}
             onPasskeyUnavailable={returningPasskey.offerRepair}
             onAccountProofRequired={returningPasskey.requireExistingPasskey}
@@ -472,12 +502,18 @@ export function LocalSetupPage(): React.JSX.Element {
               returningPasskey.repair !== "none" ? (
                 <LocalRepairPanel
                   view={returningPasskey.repair}
+                  desktop={desktop}
                   error={returningPasskey.repairError}
                   onRepair={() => void returningPasskey.requestRepair()}
                 />
               ) : null
             }
           />
+        ) : desktop ? (
+          <>
+            <p>{t("desktopBridge.connecting")}</p>
+            <DesktopBridgeActions showBrowser />
+          </>
         ) : pairingStarted ? (
           <>
             <p role="alert">
@@ -488,6 +524,9 @@ export function LocalSetupPage(): React.JSX.Element {
           </>
         ) : (
           <p>Waiting for the local CLI to connect to Hey Hey…</p>
+        )}
+        {desktop && pairingStarted && pairing && (
+          <DesktopBridgeActions showBrowser />
         )}
       </BrandedCard>
     </BrandedPage>

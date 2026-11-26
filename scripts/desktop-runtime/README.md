@@ -21,13 +21,13 @@ The manifest root is the directory containing `runtime-manifest.json`. Paths are
 
 Before signing, run `node scripts/desktop-runtime/manifest.mjs verify "$runtime"` against the runtime in its packaging location. This checks the native inventory and every staged checksum against the build output.
 
-Packaging copies the API, UI and CLI worker trees into `workers/api`, `workers/ui`, and `workers/cli`. Each tree includes its entrypoint and supporting files, including native addons. After signing nested native artifacts, supply the three entrypoints and the matching release in a descriptor outside the runtime directory. For example:
+Packaging copies the API, UI and CLI worker trees into `workers/api`, `workers/ui`, and `workers/cli`. Each tree includes its entrypoint and supporting files, including native addons. Stage the CLI build’s `dist/desktop-bridge.mjs` with its runtime dependencies `@napi-rs/keyring` and `playwright-core`. After signing nested native artifacts, supply the three entrypoints and the matching release in a descriptor outside the runtime directory. For example:
 
 ```json
 {
   "api": { "release": "1.2.3", "entrypoint": "workers/api/server.js" },
   "ui": { "release": "1.2.3", "entrypoint": "workers/ui/server.js" },
-  "cli": { "release": "1.2.3", "entrypoint": "workers/cli/bridge.js" }
+  "cli": { "release": "1.2.3", "entrypoint": "workers/cli/desktop-bridge.mjs" }
 }
 ```
 

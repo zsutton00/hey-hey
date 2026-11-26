@@ -495,3 +495,72 @@ test(
     assert.equal(await new QuitCheckpoint(app, new Answers([])).run('quit'), 'stopped');
   },
 );
+
+test(
+  'the embedded Bridge is ready for setup before a machine is connected or authorized',
+  {
+    skip:
+      skip ||
+      (!(await present(join(repository, 'apps/cli/dist/desktop-bridge.mjs'))) &&
+        'needs the built desktop bridge'),
+    timeout: 300_000,
+  },
+  async (t) => {
+    const profile = await temporaryDirectory('heyhey-desktop-bridge-profile-');
+    const model = await modelFixture(t);
+    const configuration = options(profile, model.baseUrl);
+    const app = new NativeSupervisor({
+      ...configuration,
+      workers: {
+        ...configuration.workers,
+        cli: {
+          entrypoint: join(repository, 'apps/cli/dist/desktop-bridge.mjs'),
+          cwd: join(repository, 'apps/cli'),
+        },
+      },
+      onBridgeMessage: () => undefined,
+    });
+    t.after(() => app.shutdown());
+
+    assert.equal(await app.start(), true, JSON.stringify(app.state));
+    assert.equal(app.state.kind, 'ready');
+    const setup = new URL(app.state.workspaceUrl);
+    const handoffToken = new URLSearchParams(setup.hash.slice(1)).get('handoff');
+    assert.ok(handoffToken);
+    const session = await fetch(new URL('/api/v1/auth/local/handoff', setup), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: setup.origin,
+        'sec-fetch-site': 'same-origin',
+      },
+      body: JSON.stringify({ handoffToken }),
+    });
+    assert.equal(session.status, 200);
+    const { data } = await session.json();
+    assert.equal(typeof data.accessToken, 'string');
+
+    const saveName = async () => {
+      const response = await fetch(new URL('/api/v1/auth/local/name', setup), {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          origin: setup.origin,
+          'sec-fetch-site': 'same-origin',
+          authorization: `Bearer ${data.accessToken}`,
+        },
+        body: JSON.stringify({ name: 'Sam Example' }),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).data;
+    };
+    const first = await saveName();
+    assert.equal(first.nameComplete, true);
+    assert.equal(first.machineConnected, false);
+    assert.equal(first.executionReady, false);
+    assert.equal(typeof first.setupProjectId, 'string');
+    const retry = await saveName();
+    assert.equal(retry.setupProjectId, first.setupProjectId);
+    assert.equal(await new QuitCheckpoint(app, new Answers([])).run('quit'), 'stopped');
+  },
+);

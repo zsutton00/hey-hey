@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import {
+  safeStartupCause,
   StructuredServerLogger,
   type ClipboardWriter,
   type PreparedPrompt,
@@ -16,6 +17,11 @@ import {
 } from './quit-checkpoint.ts';
 import { STARTUP_CHANNELS, type StartupDetails } from './startup-bridge.ts';
 import { startupView } from './startup-view.ts';
+import {
+  DESKTOP_BRIDGE_CHANNEL,
+  type DesktopBridgeConnection,
+  type DesktopBridgeAction,
+} from './workspace-bridge.ts';
 import { workspaceNavigation } from './workspace-navigation.ts';
 
 const logger = new StructuredServerLogger({}, { component: 'desktop-shell' });
@@ -68,12 +74,11 @@ function supervisorOptions(): NativeSupervisorOptions {
         entrypoint: join(repository, 'apps/ui/docker/server.mjs'),
         cwd: join(repository, 'apps/ui'),
       },
-      // The production bridge worker comes with Get Started enrollment; development uses a stand-in.
       cli: {
         entrypoint:
           process.env['HEYHEY_DESKTOP_BRIDGE_ENTRY'] ??
-          join(repository, 'apps/desktop/test/fixtures/test-bridge.mjs'),
-        cwd: join(repository, 'apps/desktop'),
+          join(repository, 'apps/cli/dist/desktop-bridge.mjs'),
+        cwd: join(repository, 'apps/cli'),
       },
     },
     uiDistDirectory: join(repository, 'apps/ui/dist'),
@@ -154,6 +159,7 @@ class DesktopShell {
   private workspaceWindow: BrowserWindow | undefined;
   private prompt: PreparedPrompt | null = null;
   private quitComplete = false;
+  private bridgeConnection: DesktopBridgeConnection | null = null;
 
   constructor(target: ConnectionTarget) {
     this.target = target;
@@ -167,7 +173,15 @@ class DesktopShell {
     this.showStartupWindow();
     let supervisor: NativeSupervisor;
     try {
-      supervisor = new NativeSupervisor(supervisorOptions());
+      supervisor = new NativeSupervisor({
+        ...supervisorOptions(),
+        onBridgeMessage: (message) =>
+          void this.handleBridgeMessage(message).catch((error: unknown) => {
+            logger.error('local.native.bridge_message_failed', { cause: safeStartupCause(error) });
+            this.workspaceWindow?.webContents.send(DESKTOP_BRIDGE_CHANNEL.failure);
+            this.supervisor?.sendBridgeCommand('decline');
+          }),
+      });
     } catch (error) {
       dialog.showErrorBox(
         'Hey Hey cannot start',
@@ -184,6 +198,12 @@ class DesktopShell {
     );
     supervisor.on('change', (state) => {
       this.startupWindow?.webContents.send(STARTUP_CHANNELS.view, startupView(state));
+      if (state.kind !== 'ready' && state.kind !== 'starting') {
+        this.setBridgeConnection({
+          connected: false,
+          machineId: this.bridgeConnection?.machineId ?? null,
+        });
+      }
       if (state.kind === 'ready') {
         this.openWorkspace(state.origin, state.workspaceUrl);
       }
@@ -295,7 +315,12 @@ class DesktopShell {
       width: 1280,
       height: 860,
       title: 'Hey Hey',
-      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+      webPreferences: {
+        preload: join(here, 'workspace-preload.cjs'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
     });
     this.configureWorkspaceNavigation(window, origin);
     window.on('closed', () => {
@@ -334,7 +359,115 @@ class DesktopShell {
     });
   }
 
+  private setBridgeConnection(connection: DesktopBridgeConnection): void {
+    this.bridgeConnection = connection;
+    this.workspaceWindow?.webContents.send(DESKTOP_BRIDGE_CHANNEL.connection, connection);
+  }
+
+  private async handleBridgeMessage(message: unknown): Promise<void> {
+    if (!message || typeof message !== 'object' || !('kind' in message)) {
+      return;
+    }
+
+    if (
+      message.kind === 'connection' &&
+      'connected' in message &&
+      typeof message.connected === 'boolean' &&
+      'machineId' in message &&
+      (message.machineId === null || typeof message.machineId === 'string')
+    ) {
+      this.setBridgeConnection({ connected: message.connected, machineId: message.machineId });
+      return;
+    }
+
+    if (message.kind === 'bridge-failed') {
+      this.workspaceWindow?.webContents.send(DESKTOP_BRIDGE_CHANNEL.failure);
+      return;
+    }
+
+    if (message.kind === 'confirm' && 'message' in message && typeof message.message === 'string') {
+      const parent = this.workspaceWindow;
+      const options: Electron.MessageBoxOptions = {
+        type: 'warning',
+        message: message.message,
+        buttons: ['Cancel', 'Confirm'],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const result = parent
+        ? await dialog.showMessageBox(parent, options)
+        : await dialog.showMessageBox(options);
+      this.supervisor?.sendBridgeCommand(result.response === 1 ? 'approve' : 'decline');
+      return;
+    }
+
+    if (
+      message.kind !== 'open-enrollment' ||
+      !('url' in message) ||
+      typeof message.url !== 'string'
+    ) {
+      return;
+    }
+
+    const url = URL.parse(message.url);
+    const state = this.supervisor?.state;
+    if (
+      !url ||
+      state?.kind !== 'ready' ||
+      url.origin !== state.origin ||
+      url.pathname !== '/local' ||
+      url.username ||
+      url.password
+    ) {
+      logger.warn('local.native.bridge_invalid_enrollment_url');
+      return;
+    }
+
+    if ('browser' in message && message.browser === true) {
+      await shell.openExternal(url.href);
+    } else if (this.workspaceWindow) {
+      await this.workspaceWindow.loadURL(url.href);
+    } else {
+      this.openWorkspace(url.origin, url.href);
+    }
+  }
+
   private registerIpc(): void {
+    const workspaceFrame = (event: Electron.IpcMainInvokeEvent) => {
+      const state = this.supervisor?.state;
+      const frame = event.senderFrame;
+      return state?.kind === 'ready' &&
+        event.sender === this.workspaceWindow?.webContents &&
+        frame &&
+        frame === event.sender.mainFrame &&
+        URL.parse(frame.url)?.origin === state.origin
+        ? frame
+        : null;
+    };
+    ipcMain.handle(DESKTOP_BRIDGE_CHANNEL.state, (event) =>
+      workspaceFrame(event) ? this.bridgeConnection : null,
+    );
+    ipcMain.handle(DESKTOP_BRIDGE_CHANNEL.action, async (event, action: DesktopBridgeAction) => {
+      const frame = workspaceFrame(event);
+      if (!frame) {
+        logger.warn('local.native.bridge_action_wrong_sender');
+        return false;
+      }
+
+      if (action === 'open-browser') {
+        const url = new URL(frame.url);
+        url.hash = '';
+        url.searchParams.set('desktopBrowser', '1');
+        await shell.openExternal(url.href);
+        return true;
+      }
+      if (action === 'connect' || action === 'connect-in-browser') {
+        return this.supervisor?.sendBridgeCommand(action) ?? false;
+      }
+      logger.warn('local.native.bridge_action_unknown');
+      return false;
+    });
+
     const fromStartup = (event: Electron.IpcMainInvokeEvent) =>
       event.sender === this.startupWindow?.webContents;
     ipcMain.handle(STARTUP_CHANNELS.retry, async (event) => {

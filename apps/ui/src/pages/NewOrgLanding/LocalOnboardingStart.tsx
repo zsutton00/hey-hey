@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Stack } from "@mui/material";
+import { Alert, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
@@ -11,6 +11,9 @@ import {
   AgentSessionMetadata,
   CatalogNotices,
   CatalogUnavailableAlert,
+  DesktopBridgeActions,
+  selectedMachineDesktopState,
+  useDesktopBridgeConnection,
   ModelSelectorMachineSelection,
   RuntimeModelSelector,
   readSurfaceSelection,
@@ -76,15 +79,24 @@ export function LocalOnboardingStart({
     [savedSession, selection],
   );
 
+  const desktopConnection = useDesktopBridgeConnection();
   const machine = useMachineResolution(
     savedSession?.machineId ?? null,
     undefined,
     MACHINE_POLL_MS,
   );
   const machineId = machine.selectedMachine?.machineId ?? null;
+  // Only this Mac's own outage blocks Welcome; another machine answers for itself.
+  const desktopState = selectedMachineDesktopState(
+    desktopConnection,
+    machineId,
+  );
   const catalogSource = useMemo(
-    () => (machineId ? { organizationId, projectId, machineId } : null),
-    [organizationId, projectId, machineId],
+    () =>
+      machineId && desktopState !== "disconnected"
+        ? { organizationId, projectId, machineId }
+        : null,
+    [organizationId, projectId, machineId, desktopState],
   );
   const catalog = useRuntimeModelCatalog(catalogSource);
   const catalogReady = catalog.status === "ready";
@@ -98,7 +110,11 @@ export function LocalOnboardingStart({
   const providerReady =
     !!runtime && !!reconciled && isSameRuntime(runtime, reconciled);
   const readyMachineId =
-    providerReady && access.isDeviceEnabled && !sessions.isLoading
+    providerReady &&
+    access.isDeviceEnabled &&
+    !sessions.isLoading &&
+    desktopState !== "disconnected" &&
+    desktopState !== "unknown"
       ? machineId
       : null;
 
@@ -220,6 +236,15 @@ export function LocalOnboardingStart({
           machineSelection={machineSelection}
           testIdPrefix="onboarding-model"
         />
+      )}
+      {machineId && desktopState === "unknown" && (
+        <Typography data-testid="onboarding-desktop-bridge-waiting">
+          {t("desktopBridge.connecting")}
+        </Typography>
+      )}
+      {desktopState === "disconnected" && <DesktopBridgeActions showBrowser />}
+      {desktopState === "connected" && catalog.status === "error" && (
+        <DesktopBridgeActions browserOnly />
       )}
       {sessions.error && (
         <Alert severity="error">{sessions.error.message}</Alert>

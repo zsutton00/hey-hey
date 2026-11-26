@@ -4,6 +4,7 @@ import { Alert, CircularProgress, Typography } from "@mui/material";
 import {
   BrandedButton,
   BrandedCard,
+  DesktopBridgeActions,
   BrandedHeadline,
   BrandedPage,
   BrandedWordmark,
@@ -91,6 +92,7 @@ export function LocalLogin() {
             ) : (
               <Alert severity="warning">{t("localLogin.unsupported")}</Alert>
             )}
+            <DesktopBridgeActions browserOnly />
           </BrandedCard>
         </>
       )}

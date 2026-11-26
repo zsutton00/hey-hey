@@ -20,10 +20,13 @@ export class CliState {
     readonly directory?: string,
     readonly credentialKey?: string,
     apiBaseUrl?: string,
+    credentials?: CredentialStore,
   ) {
-    this.credentials = directory
-      ? new CredentialStore(new EncryptedCredentialFileStore(join(directory, 'credentials')))
-      : new CredentialStore();
+    this.credentials =
+      credentials ??
+      (directory
+        ? new CredentialStore(new EncryptedCredentialFileStore(join(directory, 'credentials')))
+        : new CredentialStore());
     this.oauthClient = new OAuthClient({
       credentialStore: this.credentials,
       ...(apiBaseUrl ? { config: { baseUrl: apiBaseUrl } } : {}),
