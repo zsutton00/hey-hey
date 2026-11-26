@@ -1,6 +1,7 @@
 import type {
   AgentSessionConfig,
   AgentSessionDto,
+  ConversationStartRunRequestDto,
   ConversationStartRunRequestDtoProviderEnum,
   CreateAgentSessionConversationDto,
   CreateAgentSessionConversationResponseDto,
@@ -67,12 +68,22 @@ export interface AgentSessionLaunchBinding {
     | { kind: "new"; body: CreateAgentSessionConversationDto }
     | { kind: "existingWorkflow"; conversationId: string; workflowId: string };
   start: {
-    handlerPromptType?: string;
-    workflowName?: string;
     /** Builds the typed start payload from the first prompt. */
     payload: (prompt: string, conversationId: string) => RunCreatePayload;
     initialMessage?: boolean;
-  };
+  } & (
+    | {
+        handlerPromptType?: string;
+        workflowName?: never;
+        workflowOwner?: never;
+      }
+    | {
+        handlerPromptType?: never;
+        workflowName: string;
+        /** Who sequences the workflow; omitted, the workflow service does. */
+        workflowOwner?: ConversationStartRunRequestDto["workflowOwner"];
+      }
+  );
 }
 
 export interface AgentSessionLaunchRequest {
@@ -188,6 +199,7 @@ const buildIntent = (
       ? { handlerPromptType: start.handlerPromptType }
       : {}),
     ...(start.workflowName ? { workflowName: start.workflowName } : {}),
+    ...(start.workflowOwner ? { workflowOwner: start.workflowOwner } : {}),
     payload: start.payload(prompt, conversationId),
     provider: runtime.provider,
     model: runtime.model,
