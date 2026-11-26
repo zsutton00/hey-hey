@@ -334,6 +334,24 @@ export const en = {
     "The repair was cancelled in the terminal. Nothing was changed.",
   "localSetup.repair.completed":
     "The repair is done. Create a new passkey for this computer; your projects and work are still here.",
+  "desktopBridge.connect": "Connect this Mac",
+  "desktopBridge.openBrowser": "Continue in your browser",
+  "desktopBridge.actionFailed":
+    "Hey Hey could not connect this Mac. Try again.",
+  "desktopBridge.confirm": "Confirm pairing in the Hey Hey app.",
+  "desktopBridge.confirmRepair": "Confirm repair in the Hey Hey app.",
+  "desktopBridge.connecting": "Waiting for the Agent Bridge on this Mac.",
+  "desktopBridge.statusUnavailable":
+    "Hey Hey can't tell whether this Mac is connected.",
+  "desktopBridge.title": "Agent Bridge on this Mac",
+  "desktopBridge.reopen": "Reopen Hey Hey and try again.",
+  "desktopBridge.connectionFailed":
+    "This Mac did not connect. Try connecting again.",
+  "desktopBridge.repairCancelled": "Repair was cancelled. Your data was kept.",
+  "desktopBridge.agentsNoneFound":
+    "No supported coding agents were found on this Mac.",
+  "desktopBridge.agentsUnavailable":
+    "The list of coding agents is unavailable.",
   "localSetup.progress.confirmInTerminal":
     "Your passkey worked. Now confirm in the terminal where heyhey local is running, and keep it open.",
   "localSetup.progress.title": "Connecting your computer",
