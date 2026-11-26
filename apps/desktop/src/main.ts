@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
 import {
   safeStartupCause,
   StructuredServerLogger,
@@ -8,6 +9,12 @@ import {
   type PreparedPrompt,
 } from '@hey-hey/cli/local-supervisor';
 import { LOCAL_BUNDLED, type ConnectionTarget } from './connection-target.ts';
+import {
+  DesktopUpdate,
+  desktopUpdateUrl,
+  downloadDesktopUpdate,
+  offeredDesktopUpdate,
+} from './desktop-update.ts';
 import { NativeSupervisor, type NativeSupervisorOptions } from './native-supervisor.ts';
 import {
   QuitCheckpoint,
@@ -159,7 +166,47 @@ class DesktopShell {
   private workspaceWindow: BrowserWindow | undefined;
   private prompt: PreparedPrompt | null = null;
   private quitComplete = false;
+  private quitPending = false;
+  private installRequested = false;
   private bridgeConnection: DesktopBridgeConnection | null = null;
+  private readonly updater = new DesktopUpdate({
+    check: async () => {
+      const feed = desktopUpdateUrl(
+        (await readFile(join(process.resourcesPath, 'desktop-update-url'), 'utf8')).trim(),
+      );
+      const response = await fetch(feed, { signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) {
+        throw Object.assign(new Error('The desktop update feed could not be fetched.'), {
+          status: response.status,
+        });
+      }
+      const update = offeredDesktopUpdate(feed, app.getVersion(), await response.json());
+      if (!update) {
+        await dialog.showMessageBox({ message: 'Hey Hey is up to date.' });
+      }
+      return update;
+    },
+    offer: async (version) => {
+      const { response } = await dialog.showMessageBox({
+        type: 'info',
+        message: `Install Hey Hey ${version}?`,
+        detail:
+          'Hey Hey will close the workspace before downloading the update and reopen it after installation.',
+        buttons: ['Keep Working', 'Install and Restart'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    checkpoint: () => this.quitCheckpoint('update'),
+    download: (feed) => downloadDesktopUpdate(autoUpdater, feed),
+    install: () => {
+      this.quitComplete = true;
+      this.installRequested = true;
+      autoUpdater.quitAndInstall();
+    },
+    failed: (error, workspaceStopped) => this.updateFailed(error, workspaceStopped),
+  });
 
   constructor(target: ConnectionTarget) {
     this.target = target;
@@ -196,6 +243,9 @@ class DesktopShell {
       supervisor,
       new DialogConversation(() => this.focusedWindow()),
     );
+    if (app.isPackaged) {
+      this.installApplicationMenu();
+    }
     supervisor.on('change', (state) => {
       this.startupWindow?.webContents.send(STARTUP_CHANNELS.view, startupView(state));
       if (state.kind !== 'ready' && state.kind !== 'starting') {
@@ -224,12 +274,78 @@ class DesktopShell {
       return;
     }
     event.preventDefault();
-    void this.quitCheckpoint('quit').then((outcome) => {
-      if (outcome === 'stopped') {
-        this.quitComplete = true;
-        app.exit(0);
+    if (this.updater.inProgress || this.quitPending) {
+      return;
+    }
+    this.quitPending = true;
+    void this.quitCheckpoint('quit')
+      .then((outcome) => {
+        if (outcome === 'stopped') {
+          this.quitComplete = true;
+          app.exit(0);
+        }
+      })
+      .finally(() => {
+        this.quitPending = false;
+      });
+  }
+
+  private updateFailed(error: unknown, workspaceStopped: boolean): void {
+    this.installRequested = false;
+    const cause = safeStartupCause(error);
+    logger.error('local.native.update_failed', { cause, workspaceStopped });
+    let detail = `Update check or installation failed (${cause.code}).`;
+    if (workspaceStopped && cause.code === 'ETIMEDOUT') {
+      detail = 'The update download timed out. Hey Hey will restart the workspace.';
+    } else if (cause.status) {
+      detail = `The update feed returned HTTP ${cause.status}.`;
+    }
+    dialog.showErrorBox('Hey Hey could not install the update', detail);
+    if (workspaceStopped) {
+      this.quitComplete = true;
+      app.relaunch();
+      // Exit directly so a late native download cannot install during normal quit.
+      app.exit(0);
+    }
+  }
+
+  private installApplicationMenu(): void {
+    autoUpdater.on('error', (error) => {
+      if (this.installRequested) {
+        this.updateFailed(error, true);
+        return;
       }
+      logger.warn('local.native.updater_error', { cause: safeStartupCause(error) });
     });
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          role: 'appMenu',
+          submenu: [
+            { role: 'about' },
+            {
+              label: 'Check for Updates…',
+              click: () => {
+                if (!this.quitPending && !this.quitComplete) {
+                  void this.updater.run();
+                }
+              },
+            },
+            { type: 'separator' },
+            { role: 'services' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' },
+          ],
+        },
+        { role: 'editMenu' },
+        { role: 'viewMenu' },
+        { role: 'windowMenu' },
+      ]),
+    );
   }
 
   /** Clicking the Dock icon after the last window closed brings the right window back. */
