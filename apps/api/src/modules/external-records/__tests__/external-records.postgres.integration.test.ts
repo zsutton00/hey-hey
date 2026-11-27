@@ -1,3 +1,4 @@
+import { OutboxStore } from 'src/services/outbox-store.service';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { ExecutionContext, INestApplication } from '@nestjs/common';
@@ -6,6 +7,7 @@ import {
   ExternalRecordProvider,
   ExternalRecordType,
   GitHubPullRequestLocator,
+  WorkflowName,
 } from '@hey-hey/contracts/api/models';
 import * as request from 'supertest';
 import { ProjectAccessService } from 'src/auth/services/project-access.service';
@@ -33,6 +35,10 @@ import {
 import { IntegrationService } from 'src/services/integrations/integration.service';
 import { EVENT_TYPES } from 'src/core/events/types/event.types';
 import { NotificationGenerationProcessor } from 'src/core/processing/notification-generation-processor.service';
+import { AgentSessionService } from 'src/services/agent-session.service';
+import { ConversationService } from 'src/services/conversation.service';
+import { ConversationWorkflowService } from 'src/services/workflows/conversation-workflow.service';
+import { WorkflowTypeRegistryService } from 'src/services/workflows/workflow-type-registry.service';
 import { ExternalRecordAssociationService } from '../external-record-association.service';
 import { ExternalRecordController } from '../external-record.controller';
 import { GitHubMergeProjector } from '../github-merge-projector.service';
@@ -199,6 +205,7 @@ describe('External Records on PostgreSQL', () => {
     records = new ExternalRecordService(
       prisma,
       new EntityRegistryService(prisma),
+      new OutboxStore(prisma),
     );
     tenant = await seedTenant();
 
@@ -240,6 +247,92 @@ describe('External Records on PostgreSQL', () => {
     app = moduleRef.createNestApplication();
     app.useGlobalFilters(new HttpExceptionFilter());
     await app.init();
+  });
+
+  it('persists the authorized record scope on the attached non-Temporal conversation', async () => {
+    const launchTenant = await seedTenant();
+    const { organizationId, projectId, memberId, otherProjectId } =
+      launchTenant;
+    const { record } = await records.upsert(upsertInput(launchTenant));
+    const registry = new WorkflowTypeRegistryService(undefined!);
+    const eventPublisher = {
+      publishInTransaction: jest.fn().mockResolvedValue(null),
+    } as unknown as DomainEventPublisher;
+    const conversations = new ConversationService(
+      prisma,
+      undefined!,
+      eventPublisher,
+      undefined!,
+      undefined!,
+      undefined!,
+      undefined!,
+      registry,
+    );
+    const workflow = new ConversationWorkflowService(
+      conversations,
+      registry,
+      undefined!,
+      undefined!,
+      undefined!,
+      undefined!,
+      undefined!,
+    );
+    const sessions = new AgentSessionService(
+      prisma,
+      eventPublisher,
+      workflow,
+      new EntityRegistryService(prisma),
+      undefined!,
+      undefined,
+      undefined,
+      conversations,
+      undefined,
+      undefined,
+      records,
+    );
+    const created = await sessions.create(organizationId, projectId, memberId, {
+      projectId,
+      sessionDate: T1.toISOString(),
+      type: 'ENTITY_CONVERSATION',
+      entityType: 'EXTERNAL_RECORD',
+      entityId: record.id,
+      config: {
+        type: 'ENTITY_CONVERSATION',
+        version: 'v1',
+        model: 'gpt-5.6-luna',
+      },
+    });
+    const { conversation } = await sessions.createConversationForSession(
+      organizationId,
+      projectId,
+      created.id,
+      {
+        workflowType: WorkflowName.FeatureSync,
+        workflowAboutType: 'project',
+        workflowAboutId: otherProjectId,
+      },
+    );
+
+    const storedSession = await prisma.db.agentSession.findUniqueOrThrow({
+      where: { id: created.id },
+    });
+    const storedConversation = await prisma.db.conversation.findUniqueOrThrow({
+      where: { id: conversation.id },
+    });
+    expect(storedSession.conversationId).toBe(storedConversation.id);
+    expect(storedSession.config).toMatchObject({
+      type: 'EXTERNAL_RECORD_AGENT',
+      externalRecordId: record.id,
+      recordType: record.recordType,
+      launchRevision: Number(record.revision),
+    });
+    expect(storedConversation).toMatchObject({
+      organizationId,
+      projectId,
+      workflowName: WorkflowName.AgentEntityConversation,
+      workflowAboutType: 'EXTERNAL_RECORD',
+      workflowAboutId: record.id,
+    });
   });
 
   afterAll(async () => {

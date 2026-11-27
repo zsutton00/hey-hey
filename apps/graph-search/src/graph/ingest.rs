@@ -49,6 +49,7 @@ fn entity_label(kind: &str) -> Result<&'static str, IngestError> {
         "TASK" => Ok("Task"),
         "PROJECT" => Ok("Project"),
         "USER" => Ok("User"),
+        "EXTERNAL_RECORD" => Ok("ExternalRecord"),
         "DESIGN_DOC" => Ok("DesignDoc"),
         "SERVICE" => Ok("Service"),
         "AGENT_SESSION" => Ok("AgentSession"),

@@ -34069,6 +34069,7 @@ components:
         - $ref: "../schemas/events.yaml#/components/schemas/ProjectEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/OrganizationEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ArtifactEvents"
+        - $ref: "../schemas/events.yaml#/components/schemas/ExternalRecordEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ImplementationHintEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/AgentSessionEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ReportEvents"
