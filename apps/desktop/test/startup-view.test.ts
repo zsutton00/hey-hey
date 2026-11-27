@@ -42,6 +42,7 @@ test('first launch shows the three First Launch steps as the work moves', () => 
   ]);
   assert.equal(downloading.steps[1]?.note, 'Runs once, needs internet');
   assert.equal(downloading.progress, '12.5 MB of 34.0 MB');
+  assert.equal(downloading.stage, 'Downloading the search model');
 
   const migrating = startupView({
     kind: 'starting',
@@ -54,6 +55,7 @@ test('first launch shows the three First Launch steps as the work moves', () => 
     ['model', 'waiting'],
     ['workspace', 'waiting'],
   ]);
+  assert.equal(migrating.stage, 'Migrating the workspace database');
   const opening = startupView({
     kind: 'starting',
     stage: 'Opening the workspace',

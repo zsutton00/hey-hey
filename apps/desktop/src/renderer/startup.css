@@ -1,0 +1,140 @@
+:root {
+  color-scheme: dark;
+  font-family: 'Atkinson Hyperlegible', Arial, sans-serif;
+  color: #fff;
+  background: #333;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.startup {
+  padding: clamp(2rem, 6vw, 5rem) 1.5rem;
+  text-align: center;
+}
+.wordmark {
+  margin: 0 0 1.5rem;
+  color: #3fa7b5;
+  font-family: Monoton, 'Arial Black', Arial, sans-serif;
+  font-size: 2.2rem;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+}
+h1 {
+  margin: 0 auto 2rem;
+  font-family: 'Work Sans', 'Arial Black', Arial, sans-serif;
+  font-size: clamp(1.6rem, 4vw, 2.4rem);
+  font-weight: 900;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+.card {
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 8%);
+  text-align: left;
+}
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 0.65rem;
+  padding: 0.8rem 0;
+  font-size: 0.9rem;
+}
+.step + .step {
+  border-top: 1px solid rgb(255 255 255 / 16%);
+}
+.step-label {
+  font-weight: 500;
+}
+.step[data-status='current'] .step-label {
+  font-weight: 700;
+}
+.step-status,
+.step-note {
+  color: rgb(255 255 255 / 75%);
+  font-size: 0.77rem;
+}
+.step-note {
+  grid-column: 1 / -1;
+}
+.step[data-status='current'] .step-status {
+  color: #80d5de;
+}
+.step[data-status='failed'] .step-status {
+  color: #ff9d90;
+}
+.details {
+  margin-top: 1rem;
+  font-size: 0.82rem;
+  user-select: text;
+}
+.details[hidden] {
+  display: none;
+}
+.details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+.details dt {
+  color: rgb(255 255 255 / 75%);
+}
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.prompt {
+  max-height: 220px;
+  overflow: auto;
+  padding: 0.5rem;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  font:
+    12px ui-monospace,
+    Menlo,
+    monospace;
+  user-select: text;
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+button {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid rgb(255 255 255 / 55%);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.details-toggle {
+  padding: 0.25rem 0;
+  border: 0;
+  color: rgb(255 255 255 / 80%);
+  font-size: 0.82rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
