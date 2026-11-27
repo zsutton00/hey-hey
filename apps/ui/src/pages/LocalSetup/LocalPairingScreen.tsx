@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 import {
-  ControllerDeviceGrantCadence,
   LocalCodingAgentAvailability,
   type LocalCodingAgentDetectionDto,
 } from "@hey-hey/ui-common/api";
@@ -19,9 +18,6 @@ interface LocalPairingScreenProps {
   ready: boolean;
   busy: boolean;
   retryMessage: string | null;
-  /** How long this browser may drive this computer once the passkey is approved. */
-  cadence: ControllerDeviceGrantCadence;
-  onCadenceChange: (cadence: ControllerDeviceGrantCadence) => void;
   onCreatePasskey: () => void;
   onCancel: () => void;
   /** Only true when the deployment lets this passkey double as the sign-in passkey. */
@@ -31,29 +27,12 @@ interface LocalPairingScreenProps {
   desktop?: boolean;
   /**
    * False when the terminal confirms this pairing: the passkey then grants no
-   * time-boxed access, so no duration is asked for.
+   * access by itself, so the screen says where to confirm instead.
    */
   grantsAccess?: boolean;
   /** The Repair explanation and action, when the existing passkey can't be used here. */
   repair?: React.ReactNode;
 }
-
-const DURATION_OPTIONS = [
-  ControllerDeviceGrantCadence.OneDay,
-  ControllerDeviceGrantCadence.OneWeek,
-  ControllerDeviceGrantCadence.OneMonth,
-  ControllerDeviceGrantCadence.UntilRevoked,
-] as const;
-
-const DURATION_KEYS = {
-  [ControllerDeviceGrantCadence.OneDay]: "localSetup.pairing.duration.ONE_DAY",
-  [ControllerDeviceGrantCadence.OneWeek]:
-    "localSetup.pairing.duration.ONE_WEEK",
-  [ControllerDeviceGrantCadence.OneMonth]:
-    "localSetup.pairing.duration.ONE_MONTH",
-  [ControllerDeviceGrantCadence.UntilRevoked]:
-    "localSetup.pairing.duration.UNTIL_REVOKED",
-} as const satisfies Record<(typeof DURATION_OPTIONS)[number], string>;
 
 const AGENT_KEYS = ["claude", "codex", "opencode", "antigravity"] as const;
 
@@ -80,8 +59,6 @@ export function LocalPairingScreen({
   ready,
   busy,
   retryMessage,
-  cadence,
-  onCadenceChange,
   onCreatePasskey,
   onCancel,
   sharedPasskeysAllowed = false,
@@ -166,25 +143,9 @@ export function LocalPairingScreen({
       ) : null}
 
       {grantsAccess ? (
-        <fieldset data-testid="local-pairing-duration" disabled={busy}>
-          <legend>{t("localSetup.pairing.duration.heading")}</legend>
-          {DURATION_OPTIONS.map((option) => (
-            <label key={option}>
-              <input
-                type="radio"
-                name="local-pairing-duration"
-                value={option}
-                data-testid={`local-pairing-duration-${option}`}
-                checked={cadence === option}
-                onChange={() => onCadenceChange(option)}
-              />
-              {t(DURATION_KEYS[option])}
-            </label>
-          ))}
-          <p data-testid="local-pairing-permission">
-            {t("localSetup.pairing.duration.permission")}
-          </p>
-        </fieldset>
+        <p data-testid="local-pairing-permission">
+          {t("localSetup.pairing.permission")}
+        </p>
       ) : (
         <p data-testid="local-pairing-terminal-confirmation">
           {t(

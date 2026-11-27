@@ -208,8 +208,6 @@ export function LocalPairingClaim({
       returning={returning}
       grantsAccess={approvalSecret !== null}
       repair={repair}
-      cadence={pairing.cadence}
-      onCadenceChange={pairing.changeCadence}
       onCreatePasskey={() => void pairing.createPasskey()}
       onCancel={() => void pairing.cancel()}
     />

@@ -305,14 +305,8 @@ export const en = {
   "localSetup.pairing.technical.account": "Account",
   "localSetup.pairing.technical.organization": "Organization",
   "localSetup.pairing.technical.passkeyName": "Passkey name",
-  "localSetup.pairing.duration.heading":
-    "Allow this browser to use this computer for",
-  "localSetup.pairing.duration.ONE_DAY": "1 day",
-  "localSetup.pairing.duration.ONE_WEEK": "1 week",
-  "localSetup.pairing.duration.ONE_MONTH": "1 month",
-  "localSetup.pairing.duration.UNTIL_REVOKED": "Until I revoke it",
-  "localSetup.pairing.duration.permission":
-    "This browser may drive this computer until this time ends or you revoke access. The same passkey approval connects this computer and grants access for your first project.",
+  "localSetup.pairing.permission":
+    "This browser can use this computer until you revoke access. Your organization may limit how long access lasts.",
   "localSetup.pairing.preparing": "Getting ready…",
   "localSetup.pairing.createPasskey": "Create passkey",
   "localSetup.pairing.tryAgain": "Try creating passkey again",

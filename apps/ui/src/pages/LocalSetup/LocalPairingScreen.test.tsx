@@ -12,7 +12,6 @@ const renderScreen = (
   const handlers = {
     onCreatePasskey: vi.fn(),
     onCancel: vi.fn(),
-    onCadenceChange: vi.fn(),
   };
   render(
     <LocalPairingScreen
@@ -27,7 +26,6 @@ const renderScreen = (
       ready
       busy={false}
       retryMessage={null}
-      cadence="ONE_MONTH"
       {...handlers}
       {...overrides}
     />,
@@ -37,26 +35,25 @@ const renderScreen = (
 };
 
 describe("LocalPairingScreen", () => {
-  it("offers the local durations, shows the chosen one and explains the permission", async () => {
-    const handlers = renderScreen();
+  it.each([false, true])(
+    "asks for no duration and says access lasts until revoked, subject to policy (desktop: %s)",
+    (desktop) => {
+      renderScreen({ desktop });
 
+      expect(screen.queryAllByRole("radio")).toHaveLength(0);
+      expect(screen.getByTestId("local-pairing-permission")).toHaveTextContent(
+        /until you revoke access.*organization may limit/i,
+      );
+    },
+  );
+
+  it("says where to confirm, with no access promise, when the terminal confirms the pairing", () => {
+    renderScreen({ grantsAccess: false });
+
+    expect(screen.queryByTestId("local-pairing-permission")).toBeNull();
     expect(
-      screen
-        .getAllByRole("radio")
-        .map((radio) => (radio as HTMLInputElement).value),
-    ).toEqual(["ONE_DAY", "ONE_WEEK", "ONE_MONTH", "UNTIL_REVOKED"]);
-    expect(screen.getByRole("radio", { name: "1 month" })).toBeChecked();
-    expect(screen.getByTestId("local-pairing-permission")).toHaveTextContent(
-      /until this time ends or you revoke access/i,
-    );
-
-    await userEvent.click(screen.getByRole("radio", { name: "1 week" }));
-    expect(handlers.onCadenceChange).toHaveBeenCalledWith("ONE_WEEK");
-
-    await userEvent.click(
-      screen.getByRole("radio", { name: "Until I revoke it" }),
-    );
-    expect(handlers.onCadenceChange).toHaveBeenCalledWith("UNTIL_REVOKED");
+      screen.getByTestId("local-pairing-terminal-confirmation"),
+    ).toBeVisible();
   });
 
   it("explains the passkey, the privacy promise and lists the agents found", () => {

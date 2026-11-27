@@ -16,7 +16,6 @@ import {
   BeginMachineEnrollmentClaimResponseDto,
   CompleteMachineEnrollmentClaimRequestDto,
   CompleteMachineEnrollmentClaimResponseDto,
-  ControllerDeviceGrantCadence,
   MachineEnrollmentMode,
   MachineEnrollmentWebAuthnRegistrationCredentialDto,
 } from '@hey-hey/contracts/api/models';
@@ -44,6 +43,7 @@ import {
 import { machineEnrollmentDiagnostic } from './machine-enrollment-diagnostics';
 import {
   buildFirstLocalGrantIntent,
+  FIRST_LOCAL_GRANT_CADENCE,
   firstLocalGrantChallenge,
   newFirstLocalGrantNonce,
   resolveFirstLocalGrantIntent,
@@ -954,8 +954,9 @@ export class MachineEnrollmentClaimService {
   }
 
   /**
-   * A first-time local claim's challenge commits to the grant it may create;
-   * any other claim gets a random challenge. Without a default project there is
+   * A first-time local claim's challenge commits to the grant it may create,
+   * which always lasts until revoked: the browser chooses no duration. Any
+   * other claim gets a random challenge. Without a default project there is
    * nothing to grant, so the claim proceeds as an ordinary pairing.
    */
   private async issueChallenge(
@@ -990,14 +991,14 @@ export class MachineEnrollmentClaimService {
       organizationId: params.organizationId,
       projectId,
       controllerInstallationId: params.controllerInstallationId,
-      cadence: params.firstLocalGrant.cadence,
+      cadence: FIRST_LOCAL_GRANT_CADENCE,
       issuedAt: params.issuedAt,
       nonce: newFirstLocalGrantNonce(),
     });
     return {
       challenge: firstLocalGrantChallenge(intent),
       requestedCadence:
-        PrismaControllerAuthorizationCadence[params.firstLocalGrant.cadence],
+        PrismaControllerAuthorizationCadence[FIRST_LOCAL_GRANT_CADENCE],
     };
   }
 
@@ -1353,10 +1354,7 @@ export class MachineEnrollmentClaimService {
     return (
       typeof value === 'object' &&
       value !== null &&
-      this.hasExactKeys(value, ['cadence']) &&
-      Object.values<unknown>(ControllerDeviceGrantCadence).includes(
-        (value as { cadence: unknown }).cadence,
-      )
+      this.hasExactKeys(value, [])
     );
   }
 

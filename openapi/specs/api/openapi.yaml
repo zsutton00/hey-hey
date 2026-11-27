@@ -29309,21 +29309,18 @@ components:
     FirstLocalGrantRequestDto:
       type: object
       additionalProperties: false
-      required:
-        - cadence
-      properties:
-        cadence:
-          $ref: "#/components/schemas/ControllerDeviceGrantCadence"
+      properties: {}
       description: >-
-        First-time `heyhey local` pairing only. The duration the person chose
-        for this browser to drive this computer, or UNTIL_REVOKED for a grant
-        with no expiry. The claim's passkey challenge
-        then commits to a FirstLocalGrantIntent for the account's default
-        project, so the same passkey approval can also create the first grant.
-        Requesting it confers nothing by itself: the grant is issued only if the
-        originating CLI verifies the local approval proof and signs the grant
-        descriptor hash in its confirmation. Repeating begin-claim with a
-        different cadence re-issues the unconsumed challenge.
+        First-time local pairing only, as an empty marker: this claim may also
+        create the first grant for this browser to drive this computer. The
+        browser chooses no duration; the API always commits the claim's passkey
+        challenge to a FirstLocalGrantIntent with cadence UNTIL_REVOKED for the
+        account's default project, so the same passkey approval can also create
+        the first grant, which lasts until revoked. Requesting it confers
+        nothing by itself: the grant is issued only if the originating CLI
+        verifies the local approval proof, accepts the UNTIL_REVOKED intent and
+        signs the grant descriptor hash in its confirmation. Repeating
+        begin-claim with the marker re-issues the unconsumed challenge.
 
     FirstLocalGrantIntent:
       type: object
