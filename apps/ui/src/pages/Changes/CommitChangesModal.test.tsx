@@ -126,13 +126,14 @@ const renderModal = (
     fingerprintMessage: async () => "fingerprint",
   };
   const onCommitted = vi.fn();
+  const onClose = vi.fn();
   renderWithQueryClient(
     <I18nextProvider i18n={i18n}>
       <AgentOperationProvider dependencies={dependencies}>
         <CommitChangesModal
           organizationId="org"
           projectId="project"
-          onClose={vi.fn()}
+          onClose={onClose}
           targets={targets}
           hasMore={false}
           loadFailed={false}
@@ -142,7 +143,7 @@ const renderModal = (
       </AgentOperationProvider>
     </I18nextProvider>,
   );
-  return { onCommitted };
+  return { onCommitted, onClose };
 };
 
 beforeEach(() => {
@@ -343,6 +344,61 @@ describe("Commit changes modal", () => {
     expect(retried).not.toBe(failedAttempt);
   });
 
+  it("cannot be closed while confirmed commits are still on their way", async () => {
+    const user = userEvent.setup();
+    let firstDone = false;
+    globalThis.mswServer.use(
+      http.get("*/reports/changes/commit-outcome", ({ request }) => {
+        const sessionId = new URL(request.url).searchParams.get(
+          "agentSessionId",
+        );
+        return HttpResponse.json({
+          data:
+            sessionId !== "session-task" || firstDone
+              ? { status: "committed", hash: "3ab81c9e1234", branch: "dev" }
+              : { status: "pending" },
+        });
+      }),
+    );
+    const submitMessage = vi.fn<AgentOperationDependencies["submitMessage"]>(
+      async (operation) => ({
+        operationId: operation.operationId,
+        kind: "submit_message",
+        fingerprint: operation.fingerprint,
+        ...accepted(`request-${operation.input.agentSessionId}`),
+      }),
+    );
+    const { onClose } = renderModal(submitMessage);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("bulk-commit-confirm")).toBeEnabled(),
+    );
+    await user.click(screen.getByTestId("bulk-commit-confirm"));
+    await waitFor(() => expect(submitMessage).toHaveBeenCalledTimes(1));
+
+    // The first commit is waiting and the others are not yet sent: no way out.
+    expect(screen.getByTestId("commit-results-close")).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("commit-results")).toBeInTheDocument();
+
+    firstDone = true;
+    await waitFor(
+      () =>
+        expect(
+          screen
+            .getAllByTestId("commit-result-status")
+            .map((node) => node.dataset.status),
+        ).toEqual(["committed", "committed", "committed"]),
+      { timeout: 10_000 },
+    );
+    // Every confirmed target was sent before the dialog could close.
+    expect(submitMessage).toHaveBeenCalledTimes(3);
+
+    await user.click(screen.getByTestId("commit-results-close"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
   it("says when a result cannot be read and checks again without sending the commit again", async () => {
     const user = userEvent.setup();
     let readable = false;
@@ -388,8 +444,10 @@ describe("Commit changes modal", () => {
     expect(readRequestIds.every((id) => id === sentScope?.requestId)).toBe(
       true,
     );
-    // The queue does not move on while the first result is unknown.
+    // The queue does not move on while the first result is unknown, and since
+    // it is stopped the dialog can be closed rather than trap the user.
     expect(submitMessage).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("commit-results-close")).toBeEnabled();
 
     readable = true;
     await user.click(screen.getByTestId("commit-result-check-again"));

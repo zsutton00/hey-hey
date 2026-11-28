@@ -30,6 +30,8 @@ import {
   ReportAudience,
   ProjectChangePlaces,
   ProjectChangesPage,
+  ProjectChangeCommitOutcome,
+  ProjectChangeCommitTargets,
   CreateReportDto,
   CreateReportEntityDto,
   CreateReportResponseDto,
@@ -508,6 +510,59 @@ export class ProjectReportsController {
           ? {}
           : { committed: this.parseBoolean(committed, 'committed') }),
       },
+    );
+  }
+
+  @Get('changes/commit-targets')
+  @ApiOperation({
+    operationId: 'listProjectChangeCommitTargets',
+    summary: 'List the sessions and Services a bulk commit would commit',
+  })
+  async listProjectChangeCommitTargets(
+    @CurrentOrganization() organizationId: OrganizationId,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query('agentSessionId', new ParseUUIDPipe({ optional: true }))
+    agentSessionId?: string,
+    @Query('serviceId', new ParseUUIDPipe({ optional: true }))
+    serviceId?: string,
+    @Query('taskId', new ParseUUIDPipe({ optional: true })) taskId?: string,
+    @Query('featureId', new ParseUUIDPipe({ optional: true }))
+    featureId?: string,
+    @Query('committed') committed?: string,
+    @Query('placeKey') placeKey?: string,
+  ): Promise<ProjectChangeCommitTargets> {
+    return this.reportService.listProjectChangeCommitTargets(
+      organizationId,
+      projectId,
+      {
+        ...(agentSessionId ? { agentSessionId } : {}),
+        ...(serviceId ? { serviceId } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(featureId ? { featureId } : {}),
+        ...(committed === undefined
+          ? {}
+          : { committed: this.parseBoolean(committed, 'committed') }),
+        ...(placeKey ? { placeKey } : {}),
+      },
+    );
+  }
+
+  @Get('changes/commit-outcome')
+  @ApiOperation({
+    operationId: 'getProjectChangeCommitOutcome',
+    summary: 'Read the outcome of one commit request from the Changes page',
+  })
+  async getProjectChangeCommitOutcome(
+    @CurrentOrganization() organizationId: OrganizationId,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query('agentSessionId', ParseUUIDPipe) agentSessionId: string,
+    @Query('serviceId', ParseUUIDPipe) serviceId: string,
+    @Query('requestId', ParseUUIDPipe) requestId: string,
+  ): Promise<ProjectChangeCommitOutcome> {
+    return this.reportService.getProjectChangeCommitOutcome(
+      organizationId,
+      projectId,
+      { agentSessionId, serviceId, requestId },
     );
   }
 

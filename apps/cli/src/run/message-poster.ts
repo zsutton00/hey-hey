@@ -17,6 +17,7 @@ import {
   SystemMessageDataTypeEnum,
 } from '../shared/api/index';
 import type {
+  CommitOutcomeMarker,
   CreateSystemMessage,
   CreateUserMessage,
   SubmitExecutableUserMessageRequestDto,
@@ -247,6 +248,8 @@ export class MessagePoster {
     serviceNames?: readonly string[];
     cause?: string | undefined;
     reference?: string | undefined;
+    /** Present only for a commit Turn that did not commit. */
+    commitOutcome?: CommitOutcomeMarker;
     inert?: boolean;
   }): Promise<void> {
     try {
@@ -268,6 +271,7 @@ export class MessagePoster {
             intentConfidence: 1,
             presentation: SystemMessageDataPresentationEnum.Notice,
             noticeSeverity: SystemMessageDataNoticeSeverityEnum.Warning,
+            ...(args.commitOutcome ? { commitOutcome: args.commitOutcome } : {}),
             ...(args.inert ? { ragEnabled: false } : {}),
           },
         },

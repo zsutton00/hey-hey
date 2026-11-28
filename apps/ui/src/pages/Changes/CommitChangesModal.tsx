@@ -207,9 +207,17 @@ export function CommitChangesModal({
     void readFreshTargets();
   };
 
+  // Closing would drop every target not yet sent, so it waits for the run.
+  const handleResultsClose = () => {
+    if (run.inFlight) {
+      return;
+    }
+    onClose();
+  };
+
   if (run.rows) {
     return (
-      <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <Dialog open onClose={handleResultsClose} maxWidth="md" fullWidth>
         <DialogTitle>{t("changes.bulkCommit.resultsTitle")}</DialogTitle>
         <DialogContent>
           <Stack spacing={1} data-testid="commit-results">
@@ -222,17 +230,23 @@ export function CommitChangesModal({
                 onResolved={run.resolve}
                 onRetry={run.retry}
                 onRefresh={handleRefresh}
+                onReadStateChange={run.markUnreadable}
               />
             ))}
             <Typography variant="caption" color="text.secondary">
-              {t("changes.bulkCommit.resultsNote")}
+              {t(
+                run.inFlight
+                  ? "changes.bulkCommit.resultsInFlightNote"
+                  : "changes.bulkCommit.resultsNote",
+              )}
             </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button
             variant="contained"
-            onClick={onClose}
+            onClick={handleResultsClose}
+            disabled={run.inFlight}
             data-testid="commit-results-close"
           >
             {t("changes.bulkCommit.close")}

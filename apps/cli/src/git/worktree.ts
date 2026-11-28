@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 interface GitCommandOutput {
@@ -383,6 +383,22 @@ export async function readCheckedOutBranch(folder: string): Promise<string | nul
   }
 }
 
+/**
+ * The one spelling of a worktree folder used wherever a place is recorded or
+ * compared: absolute with symlinks followed, matching what git reports as the
+ * top level. A folder that no longer exists keeps its absolute spelling.
+ */
+export async function canonicalWorktreePath(folder: string): Promise<string> {
+  try {
+    return await realpath(folder);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return path.resolve(folder);
+    }
+    throw error;
+  }
+}
+
 export interface CheckedOutPlace {
   kind: 'MAIN_FOLDER' | 'WORKTREE';
   /** Null means detached HEAD. */
@@ -409,7 +425,11 @@ export async function readCheckedOutPlace(folder: string): Promise<CheckedOutPla
     return { kind: 'MAIN_FOLDER', branch };
   }
 
-  return { kind: 'WORKTREE', branch, worktreePath: topLevel ?? folder };
+  return {
+    kind: 'WORKTREE',
+    branch,
+    worktreePath: await canonicalWorktreePath(topLevel ?? folder),
+  };
 }
 
 const isExitCode = (error: unknown, code: number): boolean =>

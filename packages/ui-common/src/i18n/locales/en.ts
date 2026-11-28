@@ -164,6 +164,8 @@ export const en = {
   "changes.bulkCommit.refresh": "Refresh",
   "changes.bulkCommit.retry": "Retry",
   "changes.bulkCommit.close": "Close",
+  "changes.bulkCommit.resultsInFlightNote":
+    "Keep this open until every commit has finished. Closing it would stop the remaining commits from being sent.",
   "changes.bulkCommit.failedUnknown": "The commit did not finish.",
   "changes.bulkCommit.loadFailed": "Unable to load what would be committed.",
   "changes.fileCount_one": "{{count}} file",

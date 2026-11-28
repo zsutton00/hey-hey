@@ -10,7 +10,7 @@ import {
 import type { ResolvedRunWorkspace } from '../agents/run-scope';
 import type { SubmissionToolAuth } from '../agents/submission-tools/submission-tool-auth';
 import type { KeyPairStore } from '../credentials/keypair';
-import { readCheckedOutBranch } from '../git/worktree';
+import { canonicalWorktreePath, readCheckedOutBranch } from '../git/worktree';
 import type { RunStore } from '../run-store/run-store';
 import type { ServerLogger } from '../server/logger';
 import type { AgenticSession } from '../session/types';
@@ -423,7 +423,8 @@ export class ServicePlaceReporter {
         serviceId,
         kind: AgentSessionServicePlaceKind.Worktree,
         branch: worktree.branch,
-        worktreePath: worktree.worktreePath,
+        // Recorded with symlinks followed, the same spelling each edit's place uses.
+        worktreePath: await canonicalWorktreePath(worktree.worktreePath),
       } satisfies ReportedAgentSessionServicePlace;
       logger.debug('local.run.service_places.built', { runId, place });
 

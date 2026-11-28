@@ -1,3 +1,4 @@
+import { AgentSessionServicePlaceKind } from '@hey-hey/contracts/api/models';
 import {
   taskMonitorLaunchConfigSchema,
   startRunWorktreePayloadSchema,
@@ -202,6 +203,24 @@ const runtimeSelectionSchema = z
     model: z.string().min(1),
     reasoningEffort: z.nativeEnum(LocalReasoningEffort).optional(),
     fastMode: z.boolean().optional(),
+  })
+  .strict();
+
+const commitScopeSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    serviceId: z.string().uuid(),
+    implementReportIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, 'implementReportIds must be unique'),
+    place: z
+      .object({
+        kind: z.nativeEnum(AgentSessionServicePlaceKind),
+        branch: z.string().nullable(),
+        worktreePath: z.string().optional(),
+      })
+      .strict(),
   })
   .strict();
 
@@ -615,6 +634,7 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
       taskMonitorPayload: taskMonitorPromptPayloadSchema.optional(),
       featureSyncContext: featureSyncUserMessageContextSchema.optional(),
       runtime: runtimeSelectionSchema.optional(),
+      commitScope: commitScopeSchema.optional(),
     })
     .superRefine((data, ctx) => {
       if (
@@ -696,6 +716,13 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
           code: z.ZodIssueCode.custom,
           path: ['runtime'],
           message: 'runtime is only valid for commit and code_review follow-ups',
+        });
+      }
+      if (data.commitScope !== undefined && data.handlerPromptType !== LocalPromptType.Commit) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['commitScope'],
+          message: 'commitScope is only valid for commit follow-ups',
         });
       }
     });
@@ -1065,6 +1092,9 @@ type _UserMessageUserMessageType = Expect<
 >;
 type _UserMessageRuntimeType = Expect<
   Equal<z.infer<UserMessagePayloadSchema>['runtime'], UserMessagePromptPayload['runtime']>
+>;
+type _UserMessageCommitScopeType = Expect<
+  Equal<z.infer<UserMessagePayloadSchema>['commitScope'], UserMessagePromptPayload['commitScope']>
 >;
 /* eslint-enable @typescript-eslint/no-unused-vars */
 

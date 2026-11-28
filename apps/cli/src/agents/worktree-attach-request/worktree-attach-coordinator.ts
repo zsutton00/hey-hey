@@ -15,6 +15,7 @@ import {
   type SystemMessageData,
 } from '@hey-hey/contracts/api/models';
 import {
+  canonicalWorktreePath,
   getBranchWorktreeState,
   readWorktreeInventory,
   type WorktreeInventory,
@@ -273,7 +274,8 @@ export class WorktreeAttachCoordinator {
       serviceId,
       currentPlace,
       branch,
-      worktreePath: target.worktreePath,
+      // Recorded with symlinks followed, the same spelling each edit's place uses.
+      worktreePath: await canonicalWorktreePath(target.worktreePath),
       reason,
       planBranch: session.contextMetadata.launchPlanId ? (session.worktree?.branch ?? null) : null,
     } satisfies AgentSessionWorktreeAttachRequest;

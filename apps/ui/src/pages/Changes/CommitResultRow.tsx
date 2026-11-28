@@ -28,6 +28,7 @@ export function CommitResultRow({
   onResolved,
   onRetry,
   onRefresh,
+  onReadStateChange,
 }: {
   organizationId: string;
   projectId: string;
@@ -39,6 +40,7 @@ export function CommitResultRow({
   ) => void;
   onRetry: (key: string) => void;
   onRefresh: () => void;
+  onReadStateChange: (key: string, unreadable: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { status } = row;
@@ -66,6 +68,12 @@ export function CommitResultRow({
   }, [onResolved, outcome, row.key, status.kind, t]);
 
   const unreadable = status.kind === "waiting" && readError !== null;
+
+  useEffect(() => {
+    if (status.kind === "waiting") {
+      onReadStateChange(row.key, unreadable);
+    }
+  }, [onReadStateChange, row.key, status.kind, unreadable]);
   const inProgress =
     (status.kind === "running" || status.kind === "waiting") && !unreadable;
 

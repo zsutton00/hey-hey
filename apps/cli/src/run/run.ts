@@ -1,5 +1,12 @@
 import type { AgentProviderId } from '../agents/providers/provider-config';
-import { CommitGitError, CommitReportError } from '../agents/commit/commit-git-error';
+import {
+  CommitGitError,
+  CommitReportError,
+  CommitScopeChangedError,
+  CommitValidationError,
+  NothingToCommitError,
+} from '../agents/commit/commit-git-error';
+import { readCommitScope } from '../agents/commit/commit-scope';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
@@ -131,8 +138,10 @@ import type {
 } from '../session/types';
 import type {
   AgentSessionReviewFileScopeRequest,
+  CommitOutcomeMarker,
   ImplementationReadinessDisposition,
 } from '@hey-hey/contracts/api/models';
+import { CommitOutcomeMarkerStatusEnum } from '@hey-hey/contracts/api/models';
 import {
   MessageType,
   MessageStatus,
@@ -4661,7 +4670,13 @@ export class Run {
         await rejectedAdmission.onRejected(reason === 'STOPPED' ? 'ABORTED' : 'FAILED');
         this.projectedInputStartTurnIds.delete(rejectedAdmission.turnId);
       }
-      await this.postFailureMessage(reason, error);
+      await this.postFailureMessage(
+        reason,
+        error,
+        reason === 'STOPPED'
+          ? undefined
+          : this.commitOutcomeFor(input.promptType, input.payload, error),
+      );
       if (
         error instanceof ProjectAssistantPreparationError ||
         error instanceof AgentStartupPromptInputError
@@ -4745,7 +4760,11 @@ export class Run {
       if (failedAdmission) {
         await failedAdmission.onRejected();
       }
-      await this.postFailureMessage(failureReason, error);
+      await this.postFailureMessage(
+        failureReason,
+        error,
+        this.commitOutcomeFor(input.promptType, input.payload, error),
+      );
       void this.drainQueue();
       return;
     }
@@ -5041,11 +5060,41 @@ export class Run {
     return fallback;
   }
 
-  private readonly terminalCommitFailures = new Map<string, CommitGitError | CommitReportError>();
+  private readonly terminalCommitFailures = new Map<
+    string,
+    CommitGitError | CommitReportError | CommitValidationError
+  >();
+
+  /**
+   * A scoped commit Turn that did not commit says so in a structured outcome on
+   * its notice, stamped with the request and Service it answers.
+   */
+  private commitOutcomeFor(
+    promptType: LocalPromptType,
+    payload: unknown,
+    error: unknown,
+  ): CommitOutcomeMarker | undefined {
+    const scope = promptType === LocalPromptType.Commit ? readCommitScope(payload) : undefined;
+    if (!scope) {
+      return undefined;
+    }
+
+    const status =
+      error instanceof NothingToCommitError
+        ? CommitOutcomeMarkerStatusEnum.Skipped
+        : error instanceof CommitScopeChangedError
+          ? CommitOutcomeMarkerStatusEnum.Changed
+          : CommitOutcomeMarkerStatusEnum.Failed;
+    return { status, requestId: scope.requestId, serviceId: scope.serviceId };
+  }
 
   private readonly terminalFailureReasons = new Map<string, FailureReason>();
 
-  private async postFailureMessage(reason: FailureReason, error?: unknown): Promise<void> {
+  private async postFailureMessage(
+    reason: FailureReason,
+    error?: unknown,
+    commitOutcome?: CommitOutcomeMarker,
+  ): Promise<void> {
     // A Turn aborted to wait for Service approval is paused, not stopped; the approval request
     // already tells the user what is happening.
     if (reason === 'STOPPED' && this.serviceScope.hasServiceScopeContinuation()) {
@@ -5059,9 +5108,12 @@ export class Run {
       reason,
       ...(reason === 'STARTUP_FAILED'
         ? { cause: startupFailureCause(error), reference: `run ${this.runId}` }
-        : error instanceof CommitGitError || error instanceof CommitReportError
+        : error instanceof CommitGitError ||
+            error instanceof CommitReportError ||
+            error instanceof CommitValidationError
           ? { cause: error.message }
           : {}),
+      ...(commitOutcome ? { commitOutcome } : {}),
       inert: this.session.inert === true,
     });
   }
@@ -5114,7 +5166,11 @@ export class Run {
   }
 
   async onTurnRunnerFailed(turn: Turn, error: unknown): Promise<void> {
-    if (error instanceof CommitGitError || error instanceof CommitReportError) {
+    if (
+      error instanceof CommitGitError ||
+      error instanceof CommitReportError ||
+      error instanceof CommitValidationError
+    ) {
       this.terminalCommitFailures.set(turn.turnId, error);
     }
     this.terminalFailureReasons.set(turn.turnId, this.failureReasonFor(error, 'EXECUTION_FAILED'));
@@ -5218,7 +5274,14 @@ export class Run {
           turn.terminalOutcome === 'ABORTED'
             ? 'STOPPED'
             : (this.terminalFailureReasons.get(turn.turnId) ?? 'EXECUTION_FAILED');
-        await this.postFailureMessage(reason, this.terminalCommitFailures.get(turn.turnId));
+        const commitFailure = this.terminalCommitFailures.get(turn.turnId);
+        await this.postFailureMessage(
+          reason,
+          commitFailure,
+          turn.terminalOutcome === 'ABORTED'
+            ? undefined
+            : this.commitOutcomeFor(turn.handler.promptType, turn.payload, commitFailure),
+        );
         const bootstrapAdmission =
           !settledAdmission && this.activeTurnInput
             ? readBootstrapInputAdmission(this.activeTurnInput)

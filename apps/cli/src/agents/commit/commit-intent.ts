@@ -13,6 +13,8 @@ export const commitIntentSchema = z.object({
   summary: z.string(),
   versions: z.record(z.string(), z.string().nullable()),
   implementReportIds: z.array(z.string()),
+  /** The scoped commit request this attempt answers; absent for an unscoped commit. */
+  requestId: z.string().uuid().optional(),
 });
 export type CommitIntent = z.infer<typeof commitIntentSchema>;
 

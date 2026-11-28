@@ -18,7 +18,8 @@ import {
 export type CommitRowStatus =
   | { kind: "queued" }
   | { kind: "running" }
-  | { kind: "waiting"; requestId: string }
+  /** `unreadable` when its result could not be read; the queue stays stopped behind it. */
+  | { kind: "waiting"; requestId: string; unreadable?: boolean }
   | { kind: "committed"; hash: string }
   | { kind: "skipped"; reason: string }
   /** The records changed after the user confirmed; nothing was staged. */
@@ -205,6 +206,20 @@ export function useBulkCommitRun({
     [onCommitted, setStatus],
   );
 
+  const markUnreadable = useCallback((key: string, unreadable: boolean) => {
+    setRows((current) =>
+      current
+        ? current.map((row) =>
+            row.key === key &&
+            row.status.kind === "waiting" &&
+            Boolean(row.status.unreadable) !== unreadable
+              ? { ...row, status: { ...row.status, unreadable } }
+              : row,
+          )
+        : current,
+    );
+  }, []);
+
   const retry = useCallback(
     (key: string) => setStatus(key, { kind: "queued" }),
     [setStatus],
@@ -216,5 +231,23 @@ export function useBulkCommitRun({
     setRows(null);
   }, []);
 
-  return { rows, start, resolve, retry, reset };
+  /**
+   * True while confirmed work is still being sent or awaited. Closing would drop
+   * every target not yet sent, so the dialog cannot close meanwhile. A queue
+   * stopped behind a result that cannot be read is not progressing, so the
+   * user may close it rather than be trapped.
+   */
+  const inFlight =
+    rows !== null &&
+    rows.some(
+      (row) =>
+        row.status.kind === "queued" ||
+        row.status.kind === "running" ||
+        (row.status.kind === "waiting" && !row.status.unreadable),
+    ) &&
+    !rows.some(
+      (row) => row.status.kind === "waiting" && row.status.unreadable === true,
+    );
+
+  return { rows, start, resolve, retry, reset, markUnreadable, inFlight };
 }
