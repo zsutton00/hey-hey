@@ -209,7 +209,7 @@ export function CommitChangesModal({
 
   // Closing would drop every target not yet sent, so it waits for the run.
   const handleResultsClose = () => {
-    if (run.inFlight) {
+    if (running) {
       return;
     }
     onClose();
@@ -230,12 +230,11 @@ export function CommitChangesModal({
                 onResolved={run.resolve}
                 onRetry={run.retry}
                 onRefresh={handleRefresh}
-                onReadStateChange={run.markUnreadable}
               />
             ))}
             <Typography variant="caption" color="text.secondary">
               {t(
-                run.inFlight
+                running
                   ? "changes.bulkCommit.resultsInFlightNote"
                   : "changes.bulkCommit.resultsNote",
               )}
@@ -246,7 +245,7 @@ export function CommitChangesModal({
           <Button
             variant="contained"
             onClick={handleResultsClose}
-            disabled={run.inFlight}
+            disabled={running}
             data-testid="commit-results-close"
           >
             {t("changes.bulkCommit.close")}

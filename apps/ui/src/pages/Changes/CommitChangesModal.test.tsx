@@ -444,10 +444,9 @@ describe("Commit changes modal", () => {
     expect(readRequestIds.every((id) => id === sentScope?.requestId)).toBe(
       true,
     );
-    // The queue does not move on while the first result is unknown, and since
-    // it is stopped the dialog can be closed rather than trap the user.
+    // A read failure does not mean the commit has finished.
     expect(submitMessage).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("commit-results-close")).toBeEnabled();
+    expect(screen.getByTestId("commit-results-close")).toBeDisabled();
 
     readable = true;
     await user.click(screen.getByTestId("commit-result-check-again"));
