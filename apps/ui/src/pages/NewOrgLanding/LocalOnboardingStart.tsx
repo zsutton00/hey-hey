@@ -242,10 +242,7 @@ export function LocalOnboardingStart({
           {t("desktopBridge.connecting")}
         </Typography>
       )}
-      {desktopState === "disconnected" && <DesktopBridgeActions showBrowser />}
-      {desktopState === "connected" && catalog.status === "error" && (
-        <DesktopBridgeActions browserOnly />
-      )}
+      {desktopState === "disconnected" && <DesktopBridgeActions />}
       {sessions.error && (
         <Alert severity="error">{sessions.error.message}</Alert>
       )}

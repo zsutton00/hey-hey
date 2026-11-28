@@ -392,11 +392,7 @@ export function LocalSetupPage(): React.JSX.Element {
         <BrandedWordmark>HEY HEY</BrandedWordmark>
         <BrandedHeadline>LOCAL SETUP NEEDS ATTENTION</BrandedHeadline>
         <p role="alert">{error}</p>
-        {desktop ? (
-          <DesktopBridgeActions showBrowser />
-        ) : (
-          <LocalSetupDiagnostics />
-        )}
+        {desktop ? <DesktopBridgeActions /> : <LocalSetupDiagnostics />}
       </BrandedPage>
     );
   }
@@ -510,10 +506,7 @@ export function LocalSetupPage(): React.JSX.Element {
             }
           />
         ) : desktop ? (
-          <>
-            <p>{t("desktopBridge.connecting")}</p>
-            <DesktopBridgeActions showBrowser />
-          </>
+          <DesktopBridgeActions automatic={!status.machineConnected} />
         ) : pairingStarted ? (
           <>
             <p role="alert">
@@ -524,9 +517,6 @@ export function LocalSetupPage(): React.JSX.Element {
           </>
         ) : (
           <p>Waiting for the local CLI to connect to Hey Hey…</p>
-        )}
-        {desktop && pairingStarted && pairing && (
-          <DesktopBridgeActions showBrowser />
         )}
       </BrandedCard>
     </BrandedPage>

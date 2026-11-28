@@ -1,7 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
+import {
+  app,
+  autoUpdater,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  session,
+  shell,
+} from 'electron';
 import {
   safeStartupCause,
   StructuredServerLogger,
@@ -16,6 +26,13 @@ import {
   offeredDesktopUpdate,
 } from './desktop-update.ts';
 import { NativeSupervisor, type NativeSupervisorOptions } from './native-supervisor.ts';
+import {
+  chooseAccount,
+  passkeyOutcome,
+  touchIdConfiguration,
+  WEBAUTHN_ACCESS_GROUP_RESOURCE,
+  type PasskeyAccount,
+} from './passkeys.ts';
 import {
   QuitCheckpoint,
   type QuitConversation,
@@ -34,6 +51,7 @@ import { workspaceNavigation } from './workspace-navigation.ts';
 const logger = new StructuredServerLogger({}, { component: 'desktop-shell' });
 const here = fileURLToPath(new URL('.', import.meta.url));
 const profileDirectory = join(app.getPath('appData'), 'HeyHey');
+const initialWindowSize = { width: 1280, height: 860 };
 
 /** Electron's own clipboard; success is confirmed by reading the text back. */
 const electronClipboard: ClipboardWriter = {
@@ -217,6 +235,7 @@ class DesktopShell {
       throw new Error('Only the bundled local workspace is available in this release.');
     }
     this.registerIpc();
+    await this.configurePasskeys();
     this.showStartupWindow();
     let supervisor: NativeSupervisor;
     try {
@@ -259,6 +278,109 @@ class DesktopShell {
       }
     });
     await supervisor.start();
+  }
+
+  /**
+   * Turns on the Touch ID platform authenticator before the workspace opens. Without it the
+   * page's passkey request has nothing to answer it, so a build that cannot hold passkeys logs
+   * why and the page reports approval as unavailable instead of waiting.
+   */
+  private async configurePasskeys(): Promise<void> {
+    let accessGroup: string | null = null;
+    if (app.isPackaged) {
+      try {
+        accessGroup = (
+          await readFile(join(process.resourcesPath, WEBAUTHN_ACCESS_GROUP_RESOURCE), 'utf8')
+        ).trim();
+      } catch (error) {
+        logger.warn('local.desktop.passkey', {
+          stage: 'configure',
+          outcome: 'unavailable',
+          cause: safeStartupCause(error),
+        });
+        return;
+      }
+    }
+
+    const configuration = touchIdConfiguration(accessGroup);
+    if (configuration.kind === 'unavailable') {
+      logger.warn('local.desktop.passkey', {
+        stage: 'configure',
+        outcome: 'unavailable',
+        cause: configuration.cause,
+      });
+      return;
+    }
+    try {
+      app.configureWebAuthn(configuration.options);
+    } catch (error) {
+      logger.error('local.desktop.passkey', {
+        stage: 'configure',
+        outcome: 'unavailable',
+        cause: safeStartupCause(error),
+      });
+      return;
+    }
+
+    session.defaultSession.on('select-webauthn-account', (_event, details, callback) => {
+      void this.selectPasskeyAccount(details)
+        .then(callback)
+        .catch((error: unknown) => {
+          logger.error('local.desktop.passkey', {
+            stage: 'get',
+            outcome: 'failed',
+            cause: safeStartupCause(error),
+          });
+          callback();
+        });
+    });
+    logger.info('local.desktop.passkey', { stage: 'configure', outcome: 'succeeded' });
+  }
+
+  /** Answers a discoverable sign-in for the workspace page only. */
+  private async selectPasskeyAccount(
+    details: Electron.SelectWebauthnAccountDetails,
+  ): Promise<string | undefined> {
+    const state = this.supervisor?.state;
+    const workspaceFrame = this.workspaceWindow?.webContents.mainFrame;
+    const frameOrigin =
+      workspaceFrame && details.frame === workspaceFrame
+        ? (URL.parse(workspaceFrame.url)?.origin ?? null)
+        : null;
+    const choice = chooseAccount(
+      { relyingPartyId: details.relyingPartyId, accounts: details.accounts, frameOrigin },
+      state?.kind === 'ready' ? state.origin : null,
+    );
+    if (choice.kind === 'refuse') {
+      logger.warn('local.desktop.passkey', {
+        stage: 'get',
+        outcome: 'failed',
+        cause: choice.cause,
+      });
+      return undefined;
+    }
+    if (choice.kind === 'select') {
+      return choice.credentialId;
+    }
+    return this.askForAccount(choice.accounts);
+  }
+
+  private async askForAccount(accounts: PasskeyAccount[]): Promise<string | undefined> {
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      message: 'Choose the passkey to sign in with.',
+      buttons: [
+        ...accounts.map((account) => account.displayName || account.name || 'Passkey'),
+        'Cancel',
+      ],
+      defaultId: 0,
+      cancelId: accounts.length,
+    };
+    const parent = this.workspaceWindow;
+    const { response } = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    return accounts[response]?.credentialId;
   }
 
   /** The explicit-quit checkpoint, reused by updates before the bundle is replaced. */
@@ -397,8 +519,7 @@ class DesktopShell {
       return;
     }
     const window = new BrowserWindow({
-      width: 520,
-      height: 600,
+      ...initialWindowSize,
       title: 'Hey Hey',
       resizable: false,
       webPreferences: {
@@ -428,8 +549,7 @@ class DesktopShell {
       return;
     }
     const window = new BrowserWindow({
-      width: 1280,
-      height: 860,
+      ...initialWindowSize,
       title: 'Hey Hey',
       webPreferences: {
         preload: join(here, 'workspace-preload.cjs'),
@@ -437,6 +557,22 @@ class DesktopShell {
         sandbox: true,
         nodeIntegration: false,
       },
+    });
+    window.webContents.on('console-message', (details) => {
+      // Never persist arbitrary renderer text or a URL containing a handoff secret.
+      const match =
+        /^\[desktop-pairing\] (passkey_registration_(?:started|succeeded|failed)) (none|[A-Za-z]{1,35}Error)$/.exec(
+          details.message,
+        );
+      if (match) logger.info('local.desktop.pairing', { stage: match[1], errorName: match[2] });
+      const passkey = passkeyOutcome(details.message);
+      if (passkey) {
+        if (passkey.outcome === 'succeeded') {
+          logger.info('local.desktop.passkey', { ...passkey });
+        } else {
+          logger.warn('local.desktop.passkey', { ...passkey });
+        }
+      }
     });
     this.configureWorkspaceNavigation(window, origin);
     window.on('closed', () => {

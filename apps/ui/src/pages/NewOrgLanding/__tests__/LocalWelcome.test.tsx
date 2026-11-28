@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -215,6 +215,29 @@ function renderWelcome() {
   );
 }
 
+interface DesktopReport {
+  connected: boolean;
+  machineId: string | null;
+}
+
+/** The bundled app's preload channel: silent until `report` is called, like a bridge still starting. */
+function stubDesktopApp() {
+  const listeners = new Set<(report: DesktopReport) => void>();
+  vi.stubGlobal("heyHeyDesktop", {
+    action: vi.fn(async () => true),
+    connection: async () => null,
+    onConnection: (listener: (report: DesktopReport) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    onFailure: () => () => undefined,
+  });
+  return {
+    report: (report: DesktopReport) =>
+      act(() => listeners.forEach((listener) => listener(report))),
+  };
+}
+
 const enabledStart = async () => {
   const start = await screen.findByTestId("local-onboarding-launch");
   await waitFor(() => expect(start).toBeEnabled());
@@ -259,6 +282,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   delete window.__HEY_HEY_RUNTIME_CONFIG__;
   cleanup();
   vi.clearAllMocks();
@@ -409,5 +433,60 @@ describe("local /welcome", () => {
     ).not.toBeInTheDocument();
     expect(createProject).not.toHaveBeenCalled();
     expect(platform.state.events).toEqual([]);
+  });
+
+  describe("in the Mac app", () => {
+    it("waits for this Mac's first bridge report instead of offering reconnect", async () => {
+      const desktop = stubDesktopApp();
+      renderWelcome();
+
+      expect(
+        await screen.findByTestId("onboarding-desktop-bridge-waiting"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("desktop-bridge-actions"),
+      ).not.toBeInTheDocument();
+      expect(
+        await screen.findByTestId("local-onboarding-launch"),
+      ).toBeDisabled();
+
+      await desktop.report({ connected: true, machineId });
+
+      await userEvent.click(await enabledStart());
+      await screen.findByTestId("destination");
+    });
+
+    it("blocks launch and offers reconnect when the selected machine is this offline Mac", async () => {
+      const desktop = stubDesktopApp();
+      renderWelcome();
+      await desktop.report({ connected: false, machineId });
+
+      expect(
+        await screen.findByTestId("desktop-bridge-actions"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("local-onboarding-launch"),
+      ).not.toBeInTheDocument();
+      expect(platform.state.starts).toEqual([]);
+    });
+
+    it("still launches on another machine while this Mac's bridge is offline", async () => {
+      const desktop = stubDesktopApp();
+      renderWelcome();
+      await desktop.report({
+        connected: false,
+        machineId: "5f0e2c1a-7d3b-4c9e-8a61-2b4d6f8e0a13",
+      });
+
+      await userEvent.click(await enabledStart());
+
+      await screen.findByTestId("destination");
+      expect(
+        screen.queryByTestId("desktop-bridge-actions"),
+      ).not.toBeInTheDocument();
+      expect(platform.state.starts).toEqual([
+        expect.objectContaining({ machineId }),
+      ]);
+    });
   });
 });

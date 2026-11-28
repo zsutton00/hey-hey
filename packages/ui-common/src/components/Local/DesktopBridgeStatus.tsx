@@ -44,7 +44,7 @@ export function DesktopBridgeStatus({ connected }: DesktopBridgeStatusProps) {
           {t("desktopBridge.statusUnavailable")}
         </p>
       )}
-      <DesktopBridgeActions showBrowser />
+      <DesktopBridgeActions />
     </>
   );
 }
