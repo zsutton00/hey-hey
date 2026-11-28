@@ -41,8 +41,8 @@ export const getDiagramElementRect = ({
   data,
 }: DrawingNode): DiagramRect => ({
   ...position,
-  width: data.sizeConfig.nodeSize,
-  height: data.sizeConfig.nodeSize,
+  width: data.cardSize.width,
+  height: data.cardSize.height,
 });
 
 /** The smallest rectangle holding every given one. */
@@ -80,43 +80,43 @@ export const getDiagramGroupRects = (
 /** Where a connection meets an element, matching the element's handles. */
 const getHandleAnchor = (node: DrawingNode, handleId: string): HandleAnchor => {
   const { x, y } = node.position;
-  const { sizeConfig, handles } = node.data;
-  const size = sizeConfig.nodeSize;
-  const spread = (ids: readonly string[]) =>
-    (size * (ids.indexOf(handleId) + 1)) / (ids.length + 1);
+  const { cardSize, handles } = node.data;
+  const { width, height } = cardSize;
+  const spread = (length: number, ids: readonly string[]) =>
+    (length * (ids.indexOf(handleId) + 1)) / (ids.length + 1);
 
   if (handleId === "left") {
-    return { x, y: y + size / 2, side: Position.Left };
+    return { x, y: y + height / 2, side: Position.Left };
   }
   if (handleId === "right") {
-    return { x: x + size, y: y + size / 2, side: Position.Right };
+    return { x: x + width, y: y + height / 2, side: Position.Right };
   }
   if (handleId === "cross-band-target") {
-    return { x: x + size / 2, y, side: Position.Top };
+    return { x: x + width / 2, y, side: Position.Top };
   }
   if (handles.forwardSourceHandleIds.includes(handleId)) {
     return {
-      x: x + size,
-      y: y + spread(handles.forwardSourceHandleIds),
+      x: x + width,
+      y: y + spread(height, handles.forwardSourceHandleIds),
       side: Position.Right,
     };
   }
   if (handles.returnSourceHandleIds.includes(handleId)) {
     return {
-      x: x + spread(handles.returnSourceHandleIds),
-      y: y + size,
+      x: x + spread(width, handles.returnSourceHandleIds),
+      y: y + height,
       side: Position.Bottom,
     };
   }
   if (handles.returnTargetHandleIds.includes(handleId)) {
     return {
-      x: x + spread(handles.returnTargetHandleIds),
-      y: y + size,
+      x: x + spread(width, handles.returnTargetHandleIds),
+      y: y + height,
       side: Position.Bottom,
     };
   }
   const loopOffset = handleId === "loop-source" ? 0.35 : 0.65;
-  return { x: x + size * loopOffset, y: y + size, side: Position.Bottom };
+  return { x: x + width * loopOffset, y: y + height, side: Position.Bottom };
 };
 
 const stubEnd = ({ x, y, side }: HandleAnchor): DiagramRect => {

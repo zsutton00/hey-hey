@@ -54,7 +54,11 @@ export function DiagramElementHoverFace({
     screen.kind === "ready"
       ? getDiagramScreenPlacement(size.nodeSize, screen)
       : undefined;
-  const { content } = getDiagramCardGeometry("medium", size.nodeSize, notation);
+  const { content } = getDiagramCardGeometry(
+    "medium",
+    { width: size.nodeSize, height: size.nodeSize },
+    notation,
+  );
   const frame = notation === "frame" && !showsScreen;
   const borderWidth = frame ? 3 : 1;
   const titleLink = (
@@ -131,6 +135,7 @@ export function DiagramElementHoverFace({
           title={titleLink}
           summary={null}
           textColor={undefined}
+          titleFontFamily={undefined}
           text={DIAGRAM_CARD_TEXT.medium}
           isSmall={false}
           isScreenUnavailable={screen.kind === "unavailable"}

@@ -27,6 +27,10 @@ import {
   savedToDisplayPosition,
   type SavedPositionSizeMode,
 } from "../workflowGraphSavedPositions";
+import {
+  getDiagramPositionSpread,
+  getDiagramPresentation,
+} from "../diagramArchitecturePresentation";
 
 const SIZES: SavedPositionSizeMode[] = ["small", "medium", "large"];
 const NODE_SIZE = { small: 104, medium: 140, large: 280 };
@@ -175,6 +179,35 @@ describe("saved position conversion", () => {
       expect(back.x).toBeCloseTo(123);
       expect(back.y).toBeCloseTo(-45);
     }
+  });
+});
+
+describe("Architecture position spread", () => {
+  const LEVELS = ["SYSTEM_CONTEXT", "CONTAINER", "COMPONENT", "CODE"] as const;
+
+  it("round-trips every Architecture level at every size and leaves other kinds unspread", () => {
+    for (const level of LEVELS) {
+      const spread = getDiagramPositionSpread(
+        getDiagramPresentation({ kind: "ARCHITECTURE", level }),
+      );
+      expect(spread.x).toBeGreaterThanOrEqual(1);
+      expect(spread.y).toBeGreaterThanOrEqual(1);
+      for (const size of SIZES) {
+        const back = displayToSavedPosition(
+          savedToDisplayPosition({ x: 123, y: -45 }, size, spread),
+          size,
+          spread,
+        );
+        expect(back.x).toBeCloseTo(123);
+        expect(back.y).toBeCloseTo(-45);
+      }
+    }
+
+    expect(
+      getDiagramPositionSpread(
+        getDiagramPresentation({ kind: "PROCESS", level: "OVERVIEW" }),
+      ),
+    ).toEqual({ x: 1, y: 1 });
   });
 });
 

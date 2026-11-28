@@ -4,7 +4,13 @@ import { getFallbackEntityColors } from "../../utils/entityIcons";
 
 export const DIAGRAM_ROLE_BADGE_SIZE = 20;
 
-export const getDiagramRoleBadgeSx = () => ({
+/** A translucent white tile that stays legible on a solid colored card. */
+const ON_SOLID_BADGE_COLORS = {
+  background: "rgba(255, 255, 255, 0.2)",
+  color: "#FFFFFF",
+};
+
+export const getDiagramRoleBadgeSx = (onSolid = false) => ({
   display: "inline-flex",
   alignItems: "center",
   justifyContent: "center",
@@ -12,8 +18,12 @@ export const getDiagramRoleBadgeSx = () => ({
   width: DIAGRAM_ROLE_BADGE_SIZE,
   height: DIAGRAM_ROLE_BADGE_SIZE,
   borderRadius: "2px",
-  bgcolor: getFallbackEntityColors().background,
-  color: getFallbackEntityColors().color,
+  bgcolor: onSolid
+    ? ON_SOLID_BADGE_COLORS.background
+    : getFallbackEntityColors().background,
+  color: onSolid
+    ? ON_SOLID_BADGE_COLORS.color
+    : getFallbackEntityColors().color,
   lineHeight: 0,
 });
 
@@ -21,12 +31,15 @@ export const getDiagramRoleBadgeSx = () => ({
 export function DiagramRoleIconBadge({
   Icon,
   iconTestId,
+  onSolid = false,
 }: {
   Icon: ComponentType<SvgIconProps>;
   iconTestId?: string;
+  /** Drawn on a solid Architecture block. */
+  onSolid?: boolean;
 }) {
   return (
-    <Box component="span" sx={getDiagramRoleBadgeSx()}>
+    <Box component="span" sx={getDiagramRoleBadgeSx(onSolid)}>
       <Icon aria-hidden data-testid={iconTestId} sx={{ fontSize: "1rem" }} />
     </Box>
   );

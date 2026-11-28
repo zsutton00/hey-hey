@@ -1,4 +1,8 @@
 import type { DiagramElementRoleDefinition } from "../../api";
+import type {
+  ArchitectureTier,
+  DiagramCardSize,
+} from "./diagramArchitecturePresentation";
 
 /**
  * Room on a plain Diagram Element card: text sizes, how far content sits from
@@ -40,6 +44,32 @@ export const DIAGRAM_CARD_TEXT: Record<DiagramCardSizeMode, DiagramCardText> = {
   },
 };
 
+/**
+ * System context and container blocks are the largest Architecture blocks, so
+ * they get a larger title and more room around their content.
+ */
+const ARCHITECTURE_SYSTEM_TITLE_GROWTH = 2;
+const ARCHITECTURE_SYSTEM_EXTRA_INSET: Record<DiagramCardSizeMode, number> = {
+  small: 2,
+  medium: 3,
+  large: 5,
+};
+
+export const getDiagramCardText = (
+  sizeMode: DiagramCardSizeMode,
+  tier: ArchitectureTier | undefined,
+): DiagramCardText => {
+  const text = DIAGRAM_CARD_TEXT[sizeMode];
+  if (tier !== "system") {
+    return text;
+  }
+  return {
+    ...text,
+    titleFontSize: text.titleFontSize + ARCHITECTURE_SYSTEM_TITLE_GROWTH,
+    titleLineHeight: text.titleLineHeight + ARCHITECTURE_SYSTEM_TITLE_GROWTH,
+  };
+};
+
 /** Border plus padding, so text does not move when the border thickens. */
 const CONTENT_INSET: Record<DiagramCardSizeMode, number> = {
   small: 7,
@@ -67,21 +97,24 @@ export interface DiagramCardGeometry {
 
 export const getDiagramCardGeometry = (
   sizeMode: DiagramCardSizeMode,
-  nodeSize: number,
+  { width, height }: DiagramCardSize,
   notation: DiagramElementRoleDefinition["notation"] | undefined,
+  tier?: ArchitectureTier,
 ): DiagramCardGeometry => {
-  const inset = CONTENT_INSET[sizeMode];
+  const inset =
+    CONTENT_INSET[sizeMode] +
+    (tier === "system" ? ARCHITECTURE_SYSTEM_EXTRA_INSET[sizeMode] : 0);
 
   if (notation === "cylinder") {
     return {
       content: {
-        top: Math.round(nodeSize * CYLINDER_TOP_RATIO),
+        top: Math.round(height * CYLINDER_TOP_RATIO),
         side: inset + CYLINDER_EXTRA_SIDE_INSET,
         bottom: inset,
       },
       row: {
-        side: Math.round(nodeSize * CYLINDER_ROW_SIDE_RATIO),
-        bottom: Math.round(nodeSize * CYLINDER_ROW_BOTTOM_RATIO),
+        side: Math.round(width * CYLINDER_ROW_SIDE_RATIO),
+        bottom: Math.round(height * CYLINDER_ROW_BOTTOM_RATIO),
       },
     };
   }
@@ -109,11 +142,11 @@ export const getDiagramCardRowReserve = ({
 /** Width of the linked-item strip, stopping short of the open-reference icon. */
 export const getDiagramCardLinkStripWidth = (
   { row }: DiagramCardGeometry,
-  nodeSize: number,
+  cardWidth: number,
   hasOpenReference: boolean,
 ): number => {
   const openReferenceWidth = hasOpenReference
     ? DIAGRAM_CARD_ICON_BUTTON_SIZE + DIAGRAM_CARD_GAP
     : 0;
-  return nodeSize - row.side * 2 - openReferenceWidth;
+  return cardWidth - row.side * 2 - openReferenceWidth;
 };

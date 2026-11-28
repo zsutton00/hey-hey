@@ -45,6 +45,8 @@ interface DiagramElementCardFaceProps {
   title: React.ReactNode;
   summary: React.ReactNode;
   textColor: string | undefined;
+  /** Code-level Architecture blocks set their names in monospace. */
+  titleFontFamily: string | undefined;
   text: DiagramCardText;
   isSmall: boolean;
   isScreenUnavailable: boolean;
@@ -61,6 +63,7 @@ export function DiagramElementCardFace({
   title,
   summary,
   textColor,
+  titleFontFamily,
   text,
   isSmall,
   isScreenUnavailable,
@@ -103,6 +106,7 @@ export function DiagramElementCardFace({
             // Centres a single line on the role icon.
             mt: "2px",
             color: textColor ?? "text.primary",
+            ...(titleFontFamily ? { fontFamily: titleFontFamily } : {}),
             fontSize: `${text.titleFontSize}px`,
             lineHeight: `${text.titleLineHeight}px`,
           }}

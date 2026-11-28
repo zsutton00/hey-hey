@@ -82,7 +82,7 @@ const graph = ({
   elementSections = {},
 }: {
   saved?: boolean;
-  kind?: "UX_FLOW";
+  kind?: "UX_FLOW" | "ARCHITECTURE";
   elementSections?: Record<string, TaskResponseDto["sections"]>;
 } = {}) => ({
   workflow: item("diagram", "DIAGRAM", [
@@ -359,5 +359,23 @@ describe("DiagramCloseup", () => {
         screen.getByTestId("ux-flow-highlighted-screen"),
       ).toHaveTextContent("decide page"),
     );
+  });
+
+  it("draws an Architecture Diagram's elements as the opened Diagram does", async () => {
+    const closeup = await renderCloseup(graph({ kind: "ARCHITECTURE" }));
+
+    const decide = closeup.querySelector<HTMLElement>(
+      '.react-flow__node[data-id="decide"]',
+    )!;
+    const frame = decide.querySelector<HTMLElement>(
+      "[data-testid='workflow-inline-step-frame']",
+    )!;
+    expect(frame.dataset.diagramPresentation).toBe("architecture");
+    expect(getComputedStyle(frame).width).toBe("224px");
+    expect(getComputedStyle(frame).height).toBe("150px");
+    // Saved positions are spread for the larger blocks, as on the full view.
+    const [x, y] = decide.style.transform.match(/-?\d+(\.\d+)?/g)!.map(Number);
+    expect(x).toBeCloseTo(SAVED.decide!.x * 1.6, 3);
+    expect(y).toBeCloseTo((SAVED.decide!.y * 150) / 140, 3);
   });
 });

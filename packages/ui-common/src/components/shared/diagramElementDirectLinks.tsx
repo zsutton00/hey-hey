@@ -120,6 +120,7 @@ const DIRECT_ENTITY_PREVIEW_CLOSE_DELAY_MS = 150;
 const WorkflowGraphDirectEntityLinkButton: React.FC<{
   link: WorkflowGraphRenderedEntityLink;
   size: number;
+  onSolid: boolean;
   expanded: boolean;
   organizationId: string;
   projectId: string;
@@ -135,6 +136,7 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
 }> = ({
   link,
   size,
+  onSolid,
   expanded,
   organizationId,
   projectId,
@@ -194,6 +196,9 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
         borderRadius: "2px",
         bgcolor: colors.background,
         color: colors.color,
+        ...(onSolid
+          ? { boxShadow: "0 0 0 1px rgba(255, 255, 255, 0.85)" }
+          : {}),
         "&:hover": { bgcolor: colors.background, opacity: 0.85 },
       }}
     >
@@ -216,6 +221,8 @@ export const WorkflowGraphDirectEntityLinkStrip: React.FC<{
   /** Bounds the overlaid row; icons past it are reached by scrolling. */
   maxWidth?: number;
   buttonSize?: number;
+  /** Outlines each icon so it stays distinct on a solid Architecture block. */
+  onSolid?: boolean;
 }> = ({
   links,
   organizationId,
@@ -223,6 +230,7 @@ export const WorkflowGraphDirectEntityLinkStrip: React.FC<{
   inset,
   maxWidth,
   buttonSize = DEFAULT_LINK_BUTTON_SIZE,
+  onSolid = false,
 }) => {
   const hasScope = Boolean(organizationId && projectId);
   const [hoveredTarget, setHoveredTarget] = useState<{
@@ -356,6 +364,7 @@ export const WorkflowGraphDirectEntityLinkStrip: React.FC<{
             key={`${link.targetEntityId}:${link.relationshipType}`}
             link={link}
             size={buttonSize}
+            onSolid={onSolid}
             expanded={
               hoveredTarget?.link.targetEntityId === link.targetEntityId &&
               hoveredTarget.link.relationshipType === link.relationshipType
