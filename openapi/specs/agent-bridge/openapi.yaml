@@ -402,6 +402,8 @@ components:
       $ref: ../schemas/trigger-payloads.yaml#/TaskMonitorPromptPayload
     UserMessagePromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/UserMessagePromptPayload
+    WorkflowInputPromptPayload:
+      $ref: ../schemas/trigger-payloads.yaml#/WorkflowInputPromptPayload
     RepositoryFeatureEnrichmentPromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/RepositoryFeatureEnrichmentPromptPayload
     RepositoryFeatureEnrichmentRequest:
@@ -518,6 +520,8 @@ components:
       $ref: ../schemas/conversations.yaml#/AgentTriggerStartRun
     AgentTriggerUserMessage:
       $ref: ../schemas/conversations.yaml#/AgentTriggerUserMessage
+    AgentTriggerWorkflowInput:
+      $ref: ../schemas/conversations.yaml#/AgentTriggerWorkflowInput
     ExternalAgentActionSchemas:
       $ref: ../schemas/conversations.yaml#/ExternalAgentActionSchemas
     PlanShapingProposedStagesCompletionPayload:

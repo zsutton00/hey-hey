@@ -1,4 +1,7 @@
-import { StartRunPromptPayloadWorkflowOwnerEnum } from '@hey-hey/contracts/api/models';
+import {
+  ConversationWorkflowOwner,
+  type AgentTriggerStartRun,
+} from '@hey-hey/contracts/api/models';
 
 import type { StartRunTriggerPayload } from '../server/conversation-dispatch/trigger-payload-schemas';
 
@@ -10,16 +13,15 @@ export interface CliWorkflowLaunch {
 
 /**
  * The CLI workflow a verified start names, or null for an ordinary or
- * workflow-service launch. Empty kickoff text counts as none: a workflow whose
- * first step needs no prompt starts without it.
+ * workflow-service launch. The API stamps the owner on the signed envelope.
+ * Empty kickoff text counts as none: a workflow whose first step needs no
+ * prompt starts without it.
  */
 export const readCliWorkflowLaunch = (
+  workflowOwner: AgentTriggerStartRun['workflowOwner'],
   payload: StartRunTriggerPayload,
 ): CliWorkflowLaunch | null => {
-  if (
-    payload.workflowOwner !== StartRunPromptPayloadWorkflowOwnerEnum.Cli ||
-    payload.workflowName === undefined
-  ) {
+  if (workflowOwner !== ConversationWorkflowOwner.Cli || payload.workflowName === undefined) {
     return null;
   }
 

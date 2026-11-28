@@ -85,7 +85,6 @@ import {
 import {
   AgentSessionConfig,
   StartRunPromptPayload,
-  StartRunPromptPayloadWorkflowOwnerEnum,
   UserMessagePromptPayload,
   WorkflowName,
 } from '@hey-hey/contracts/api/models';
@@ -542,6 +541,10 @@ export const USER_MESSAGE_TRIGGER_SENTINEL = 'user_message' as const;
 // `payload.handlerPromptType`, mirroring the user-message sentinel pattern.
 export const START_RUN_TRIGGER_SENTINEL = 'start_run' as const;
 
+// Sentinel `promptType` for an accepted user input addressed to the CLI
+// workflow bound to the conversation. It never selects a handler.
+export const WORKFLOW_INPUT_TRIGGER_SENTINEL = 'workflow_input' as const;
+
 const taskMonitorJudgmentResponseShape = {
   requestMessageId: z.string().uuid().transform(toOpenApiMessageId),
   label: z.string().min(1).max(240),
@@ -788,8 +791,6 @@ const startRunPayloadSchema = z
         errorMap: () => ({ message: 'workflowName must be a known WorkflowName' }),
       })
       .optional(),
-    // Present only with `workflowName`: the CLI, not the workflow service, sequences it.
-    workflowOwner: z.nativeEnum(StartRunPromptPayloadWorkflowOwnerEnum).optional(),
     model: z.string().min(1, { message: 'model must be a non-empty string' }),
     // Optional: providers like OpenCode do not support reasoning effort controls
     reasoningEffort: z
@@ -1007,10 +1008,6 @@ const startRunPayloadSchema = z
       path: ['workflowName'],
     },
   )
-  .refine((data) => data.workflowOwner === undefined || data.workflowName != null, {
-    message: 'workflowOwner is allowed only with workflowName',
-    path: ['workflowOwner'],
-  })
   // On the turn-firing arm the envelope routing key must match the payload's
   // own discriminator. The materialize-only arm has no handler routing key;
   // its optional payload was validated as `workflow_kickoff` above.

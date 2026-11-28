@@ -13,7 +13,6 @@ import {
   type ConversationStartRunRequestDtoAllOfInitialMessage,
   type AgentSkillSelection,
   type AgentSessionConfig,
-  type ConversationStartRunRequestDto,
   type RunContextMetadata,
   type RunCreatePayload,
   type RunAttachmentReference,
@@ -161,8 +160,6 @@ export type StartRunInput =
   | (StartRunInputCommon & {
       kind: "workflow";
       workflowName: WorkflowName;
-      /** Who sequences the workflow; omitted, the workflow service does. */
-      workflowOwner?: ConversationStartRunRequestDto["workflowOwner"];
       /**
        * Optional `workflow_kickoff` payload carrying launch text and, for a
        * scoped launch, the canonical entity. Omitted for bind-only workflow
@@ -178,7 +175,6 @@ export type StartRunInput =
       payload: RunCreatePayload;
       attachments?: RunAttachmentReference[];
       workflowName?: never;
-      workflowOwner?: never;
     });
 
 export type StartRunDispatchResult =
@@ -295,9 +291,6 @@ export const useLaunchRunOrchestration = ({
         input.kind === "workflow"
           ? {
               workflowName: input.workflowName,
-              ...(input.workflowOwner
-                ? { workflowOwner: input.workflowOwner }
-                : {}),
               ...(input.payload ? { payload: input.payload } : {}),
             }
           : {

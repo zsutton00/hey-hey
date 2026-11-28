@@ -8,6 +8,8 @@ export type ConversationWorkflowEvent =
   | {
       readonly type: 'review_answer';
       readonly messageId: string;
+      /** The step the answer was accepted for; at any other step it is refused. */
+      readonly step: string;
       readonly action: SubmissionToolAction['action'];
       readonly payload?: SubmissionToolAction['payload'];
     }

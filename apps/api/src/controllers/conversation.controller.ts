@@ -1,3 +1,4 @@
+import { ConversationWorkflowOwnership } from '../services/workflows/conversation-workflow-ownership';
 import { isLocalApplication } from '../deployment-environment';
 import { assertLaunchServicePlaceChoices } from '../services/service-place-choices.validator';
 import { startControllerInputs } from '../generated/controller-action-contract';
@@ -78,7 +79,7 @@ import {
   SystemMessageData,
   UpdateConversationDto,
   UserMessageData,
-  StartRunPromptPayloadWorkflowOwnerEnum,
+  ConversationWorkflowOwner,
   WorkflowName,
   RunCreatePayload,
   RunCreatePayloadWorkflowKickoff,
@@ -291,6 +292,7 @@ export class ConversationController implements IConversationControllerSpec {
     private readonly projectReportLaunchService: ProjectReportLaunchService,
     private readonly evalRunService: EvalRunService,
     private readonly proposalAgentFixService: ProposalAgentFixService,
+    private readonly workflowOwnership: ConversationWorkflowOwnership,
     @Optional()
     private readonly agentOperationSubmission?: AgentOperationSubmissionService,
     @Optional()
@@ -1259,9 +1261,10 @@ export class ConversationController implements IConversationControllerSpec {
 
       const isWorkflowArm = requestDto.workflowName != null;
       // The CLI sequences this workflow itself, so the workflow service gets no kickoff.
-      const isCliWorkflow =
-        isWorkflowArm &&
-        requestDto.workflowOwner === StartRunPromptPayloadWorkflowOwnerEnum.Cli;
+      const workflowOwner = isWorkflowArm
+        ? this.workflowOwnership.ownerOf(requestDto.workflowName)
+        : undefined;
+      const isCliWorkflow = workflowOwner === ConversationWorkflowOwner.Cli;
       const startRunBinding =
         await this.agentSessionService.resolveStartRunConversationBinding({
           organizationId,
@@ -1555,6 +1558,7 @@ export class ConversationController implements IConversationControllerSpec {
         operationId: requestDto.operationId,
         operationFingerprint: requestDto.operationFingerprint,
         triggerMessageId: pregeneratedMessageId,
+        ...(workflowOwner !== undefined ? { workflowOwner } : {}),
         payload: triggerPayload,
       };
 

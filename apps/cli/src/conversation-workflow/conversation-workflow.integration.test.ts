@@ -300,7 +300,7 @@ const startCli = (logger: ServerLogger = NOOP_LOGGER) => {
 };
 
 const approve = (messageId: string) =>
-  ({ type: 'review_answer', messageId, action: 'APPROVED' }) as const;
+  ({ type: 'review_answer', messageId, step: 'review', action: 'APPROVED' }) as const;
 
 beforeEach(async () => {
   dataDirectory = await mkdtemp(path.join(tmpdir(), 'heyhey-conversation-workflow-'));
@@ -434,6 +434,7 @@ describe('CLI conversation workflows', () => {
       cli.workflows.deliver(workflowId, {
         type: 'review_answer',
         messageId: 'answer-dismiss',
+        step: 'review',
         action: 'DISMISSED',
       }),
     ).resolves.toBe('applied');

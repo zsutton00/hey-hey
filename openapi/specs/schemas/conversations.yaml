@@ -3253,6 +3253,15 @@ AgentTriggerStartRun:
         and the signed envelope's `event` carry the same id, allowing the
         bridge to validate that the wire frame matches the row it loaded
         before signing. See Trigger Payload Context design doc.
+    workflowOwner:
+      $ref: "./trigger-payloads.yaml#/ConversationWorkflowOwner"
+      description: >-
+        Present only on a workflow launch whose workflow the CLI sequences. The
+        API derives it from `payload.workflowName`. The CLI then creates that
+        workflow once it has bound the Run and hands it `payload.userMessage`
+        as its kickoff; the API writes the USER opening row only when real text
+        was submitted and records no workflow service kickoff. Omitted, the
+        workflow service owns the named workflow.
     admittedServiceScope:
       $ref: "./trigger-payloads.yaml#/UserMessageAdmittedServiceScope"
       description: >-
@@ -3463,6 +3472,52 @@ AgentTriggerUserMessage:
       $ref: "./trigger-payloads.yaml#/UserMessagePromptPayload"
   additionalProperties: false
 
+AgentTriggerWorkflowInput:
+  type: object
+  required:
+    - promptType
+    - operationId
+    - operationFingerprint
+    - triggerMessageId
+    - sourceUserMessageId
+    - payload
+  description: >-
+    Trigger variant emitted when the API accepts a workflow answer for a
+    conversation whose workflow the CLI sequences. It carries the accepted
+    action and payload to the addressed CLI, which delivers them to the
+    workflow bound to the conversation instead of selecting a handler. The
+    operation is settled by the CLI's acknowledgement: accepted when the
+    workflow took the input (or already had), rejected when no matching
+    workflow or step can take it.
+  properties:
+    inputExecution:
+      $ref: "./agent-operation.yaml#/InputExecutionIdentity"
+    operationId:
+      $ref: "./agent-operation.yaml#/AgentOperationId"
+    operationFingerprint:
+      $ref: "./agent-operation.yaml#/AgentOperationFingerprint"
+    promptType:
+      type: string
+      enum:
+        - workflow_input
+      description: Sentinel discriminator value for the workflow-input variant.
+    nodeId:
+      type: string
+      description: The review step the answer was accepted for.
+    triggerMessageId:
+      type: string
+      description: >-
+        Id of the SYSTEM message this trigger was minted onto, matching the
+        persisted `data.triggersAgent` the bridge signs.
+    sourceUserMessageId:
+      type: string
+      description: >-
+        Id of the accepted USER answer message. The CLI workflow applies each
+        input identity at most once.
+    payload:
+      $ref: "./trigger-payloads.yaml#/WorkflowInputPromptPayload"
+  additionalProperties: false
+
 AgentTrigger:
   oneOf:
     - $ref: "#/AgentTriggerStartupSession"
@@ -3488,6 +3543,7 @@ AgentTrigger:
     - $ref: "#/AgentTriggerSessionMonitor"
     - $ref: "#/AgentTriggerUserMessage"
     - $ref: "#/AgentTriggerStartRun"
+    - $ref: "#/AgentTriggerWorkflowInput"
   discriminator:
     propertyName: promptType
     mapping:
@@ -3514,6 +3570,7 @@ AgentTrigger:
       session_monitor: "#/AgentTriggerSessionMonitor"
       user_message: "#/AgentTriggerUserMessage"
       start_run: "#/AgentTriggerStartRun"
+      workflow_input: "#/AgentTriggerWorkflowInput"
   description: >-
     Structured marker that a conversation message is a trigger for the CLI
     to dispatch a PromptHandler. Attachable to any message author (SYSTEM

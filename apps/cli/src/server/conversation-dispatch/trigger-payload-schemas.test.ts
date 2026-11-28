@@ -1384,26 +1384,6 @@ describe('validateTriggerPayload', () => {
       expect(caught?.message).toContain('workflowName');
     });
 
-    it('accepts a CLI-owned workflow launch and rejects a CLI owner on a handler launch', () => {
-      expect(
-        validateTriggerPayload(
-          START_RUN_TRIGGER_SENTINEL,
-          buildWorkflowArmEnvelope({ workflowOwner: 'CLI' }),
-        ),
-      ).toMatchObject({ workflowOwner: 'CLI' });
-
-      const handlerLaunch = buildEnvelope(LocalPromptType.DailySession, {
-        promptType: LocalPromptType.DailySession,
-        payloadVersion: 1,
-      });
-      expect(() =>
-        validateTriggerPayload(START_RUN_TRIGGER_SENTINEL, {
-          ...handlerLaunch,
-          workflowOwner: 'CLI',
-        }),
-      ).toThrow(TriggerPayloadValidationError);
-    });
-
     it('rejects a partial turn-firing arm (handlerPromptType without payload, no workflowName)', () => {
       const envelope = buildEnvelope(LocalPromptType.DailySession, {
         promptType: LocalPromptType.DailySession,

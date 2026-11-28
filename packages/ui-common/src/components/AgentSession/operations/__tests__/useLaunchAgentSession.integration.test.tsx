@@ -12,7 +12,6 @@ import {
   ConversationStartRunRequestDtoReasoningEffortEnum,
   CurrentControllerMachineEligibilityState,
   MachineExecutionReadinessState,
-  StartRunPromptPayloadWorkflowOwnerEnum,
   WorkflowName,
   type AgentSessionConfigV2,
   type MachineDto,
@@ -441,93 +440,5 @@ describe("useLaunchAgentSession through real controller authorization", () => {
     expect(denied).toMatchObject({ ok: false, stage: "start" });
     expect(again).toMatchObject({ ok: false, stage: "start" });
     expect(platform.state.starts).toHaveLength(1);
-  });
-
-  it("approves and submits a CLI-owned workflow start for a new launch", async () => {
-    const { result } = renderLaunch({
-      ...workflowBinding,
-      start: {
-        workflowName: WorkflowName.PlanFromDesignDoc,
-        workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
-        payload: (prompt) => ({
-          promptType: "workflow_kickoff",
-          userMessage: prompt,
-        }),
-        initialMessage: true,
-      },
-    });
-
-    await act(async () => {
-      await result.current.launch({ machineId: MACHINE_ID, prompt: "Go" });
-    });
-
-    const owned = {
-      workflowName: WorkflowName.PlanFromDesignDoc,
-      workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
-    };
-    expect(platform.state.approvals).toEqual([
-      { kind: "START_RUN", payload: expect.objectContaining(owned) },
-    ]);
-    expect(platform.state.starts).toEqual([expect.objectContaining(owned)]);
-  });
-
-  it("approves and submits a CLI-owned workflow start on an existing session", async () => {
-    platform.state.sessions.set("session-existing", {
-      id: "session-existing",
-      projectId: "project-1",
-      machineId: MACHINE_ID,
-      conversationId: "conversation-workflow",
-      provider: "claude",
-      config,
-    });
-    const apollo = new ApolloClient({
-      cache: new InMemoryCache(),
-      link: ApolloLink.empty(),
-    });
-    const { result } = renderHook(
-      () =>
-        useLaunchRunOrchestration({
-          organizationId: "organization-1",
-          projectId: "project-1",
-          agentSessionId: "session-existing",
-        }),
-      {
-        wrapper: ({ children }: PropsWithChildren) => (
-          <ApolloProvider client={apollo}>
-            {wrapper({ children })}
-          </ApolloProvider>
-        ),
-      },
-    );
-
-    await act(async () => {
-      await result.current.startRun({
-        kind: "workflow",
-        workflowName: WorkflowName.PlanFromDesignDoc,
-        workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
-        conversationId: "conversation-workflow",
-        machineId: MACHINE_ID,
-        provider: "claude",
-        model: "claude-opus-4-8",
-        context: { projectId: "project-1" },
-        contextMetadata: {
-          capturedAt: "2026-11-25T00:00:00.000Z",
-          organizationId: "organization-1",
-          projectId: "project-1",
-          agentSessionId: "session-existing",
-          userComments: [],
-          fileReferences: { resolved: [], unresolved: [] },
-        },
-      });
-    });
-
-    const owned = {
-      workflowName: WorkflowName.PlanFromDesignDoc,
-      workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
-    };
-    expect(platform.state.approvals).toEqual([
-      { kind: "START_RUN", payload: expect.objectContaining(owned) },
-    ]);
-    expect(platform.state.starts).toEqual([expect.objectContaining(owned)]);
   });
 });

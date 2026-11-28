@@ -9,6 +9,10 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import {
+  CLI_SEQUENCED_WORKFLOW_NAMES,
+  ConversationWorkflowOwnership,
+} from '../../services/workflows/conversation-workflow-ownership';
 import { ConversationController } from '../conversation.controller';
 import { AgentSessionService } from '../../services/agent-session.service';
 import { EvalRunService } from '../../services/eval-runs/eval-run.service';
@@ -45,7 +49,7 @@ import {
   RunEntityReference,
   SystemMessageData,
   UserMessageData,
-  StartRunPromptPayloadWorkflowOwnerEnum,
+  ConversationWorkflowOwner,
   WorkflowName,
 } from '@hey-hey/contracts/api/models';
 import { FlowExecutionStatus } from '@prisma/client';
@@ -276,6 +280,11 @@ describe('ConversationController', () => {
         {
           provide: AgentOperationSubmissionService,
           useValue: mockAgentOperationSubmission,
+        },
+        ConversationWorkflowOwnership,
+        {
+          provide: CLI_SEQUENCED_WORKFLOW_NAMES,
+          useValue: new Set([WorkflowName.FeatureSync]),
         },
       ],
     })
@@ -1980,7 +1989,6 @@ describe('ConversationController', () => {
           {
             ...rest,
             workflowName: WorkflowName.FeatureSync,
-            workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
             payload,
           },
         );
@@ -2006,10 +2014,10 @@ describe('ConversationController', () => {
         expect(submission.workflowKickoffDelivery).toBeUndefined();
         const signed = (submission.triggerMessage.data as SystemMessageData)
           .triggersAgent as AgentTriggerStartRun;
+        expect(signed.workflowOwner).toBe(ConversationWorkflowOwner.Cli);
         expect(signed.payload).toEqual(
           expect.objectContaining({
             workflowName: WorkflowName.FeatureSync,
-            workflowOwner: StartRunPromptPayloadWorkflowOwnerEnum.Cli,
             payload: expect.objectContaining({ userMessage: kickoffText }),
           }),
         );
