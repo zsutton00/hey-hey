@@ -2013,6 +2013,8 @@ export const en = {
     "Project Assistant research (not in the figures above)",
   "eval.results.work.TARGET_HANDLER": "Handler (the tested work)",
   "eval.results.toolCalls.title": "Tool calls the agent made",
+  "eval.results.toolCalls.titleWithCount":
+    "Tool calls the agent made ({{count}})",
   "eval.results.toolCalls.unavailable":
     "Tool calls could not be collected for this attempt. That does not mean the agent made none.",
   "eval.results.toolCalls.truncated": "arguments cut",

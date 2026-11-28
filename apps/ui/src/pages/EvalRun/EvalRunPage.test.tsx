@@ -770,7 +770,7 @@ describe("EvalRunPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the tool calls an attempt made, and says so when they could not be collected", () => {
+  it("keeps an attempt's tool calls collapsed under their total, and says so when they could not be collected", () => {
     const withCalls = attempt("with-calls", "case-1", setupA, {
       status: "COMPLETED",
       recordedToolCalls: {
@@ -796,11 +796,24 @@ describe("EvalRunPage", () => {
       status: "COMPLETED",
       recordedToolCalls: { state: "UNAVAILABLE", calls: [] },
     });
-    givenRun(run("FINISHED"), [withCalls, unreadable]);
+    const unrecorded = attempt("unrecorded", "case-2", setupA, {
+      status: "COMPLETED",
+    });
+    givenRun(run("FINISHED"), [withCalls, unreadable, unrecorded]);
     render(<EvalRunPage />);
 
     fireEvent.click(screen.getByTestId("eval-case-toggle-with-calls"));
     const detail = screen.getByTestId("eval-attempt-detail-with-calls");
+    const section = within(detail).getByTestId("eval-attempt-tool-calls");
+    const toggle = within(section).getByTestId("eval-tool-calls-toggle");
+    expect(section).not.toHaveAttribute("open");
+    // Two saved calls plus the three left out of the record.
+    expect(toggle).toHaveTextContent('{"count":5}');
+    fireEvent.click(toggle);
+    expect(section).toHaveAttribute("open");
+    fireEvent.click(toggle);
+    expect(section).not.toHaveAttribute("open");
+
     const calls = within(detail).getAllByTestId("eval-tool-call");
     expect(calls).toHaveLength(2);
     expect(calls[0]).toHaveTextContent("1. unified_search");
@@ -818,6 +831,16 @@ describe("EvalRunPage", () => {
     expect(within(unavailable).queryAllByTestId("eval-tool-call")).toHaveLength(
       0,
     );
+    expect(
+      within(unavailable).queryByTestId("eval-tool-calls-toggle"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("eval-case-toggle-unrecorded"));
+    expect(
+      within(
+        screen.getByTestId("eval-attempt-detail-unrecorded"),
+      ).queryByTestId("eval-attempt-tool-calls"),
+    ).not.toBeInTheDocument();
   });
 
   it("saves a person's review beside the automated assessment", async () => {
