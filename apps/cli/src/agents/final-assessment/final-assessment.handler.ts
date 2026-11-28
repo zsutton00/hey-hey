@@ -23,10 +23,6 @@ export const FINAL_ASSESSMENT_SUBAGENT_MCP_ALLOWED_TOOLS: readonly string[] = [
   // Search
   'unified_search',
   'get_entity_identities',
-  'task_search',
-  'plan_search',
-  'search_features',
-  'search_design_docs',
   // Graph Hints replace the legacy implementation-hint memory tools.
   'get_hints_for_items',
   'create_hint',

@@ -138,7 +138,7 @@ export class GetFullEntityToolsProvider {
       'Retrieve the full, untruncated content of one or more entities in a single call. ' +
       'Accepts 1–10 { entityType, entityId } pairs in the entities array. ' +
       'Any registered project work-item type key is accepted as an alias of TASK. ' +
-      'Search tools (unified_search, task_search, plan_search, etc.) return truncated snippets — ' +
+      'Search tools (unified_search) return truncated snippets — ' +
       'use them to find entities first, then call get_full_entity to read complete content ' +
       '(for only a title or item type use get_entity_identities; for hierarchy, relationships ' +
       'or proposal history use get_context) ' +

@@ -3763,8 +3763,8 @@ paths:
         ordered pre-order DFS so reading top-to-bottom shows the
         hierarchy. Each entry carries `parentFeatureId` and `depth`,
         letting an agent rebuild the tree in O(n). Designed as the
-        bird's-eye counterpart to semantic search_features — cheap to
-        call freely for orientation.
+        bird's-eye counterpart to a semantic unified_search for
+        features — cheap to call freely for orientation.
       operationId: listProjectFeatures
       tags: [EntityContext]
       parameters:
@@ -4175,6 +4175,141 @@ paths:
           description: Authentication required.
         "403":
           description: Project access denied.
+
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-targets:
+    get:
+      operationId: listProjectChangeCommitTargets
+      summary: List the sessions and Services a bulk commit would commit
+      description: >-
+        Session and Service pairs with uncommitted IMPLEMENT records matching
+        the same filters as listProjectChanges, across all pages. Each pair
+        describes all of its uncommitted records. committed=true returns no
+        targets.
+      tags: [Reports]
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: agentSessionId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: serviceId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: taskId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: featureId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: committed
+          in: query
+          schema:
+            type: boolean
+        - name: placeKey
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The commit targets.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitTargets"
+        "400":
+          description: Invalid filters.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Project access denied.
+
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-outcome:
+    get:
+      operationId: getProjectChangeCommitOutcome
+      summary: Read the outcome of one commit request from the Changes page
+      tags: [Reports]
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: agentSessionId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: serviceId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: requestId
+          in: query
+          required: true
+          description: The `CommitTargetScope.requestId` the requester chose for the commit.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The outcome so far.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitOutcome"
+        "400":
+          description: Invalid parameters.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Project access denied.
+        "404":
+          description: The session or request message was not found in the project.
 
   /organizations/{organizationId}/projects/{projectId}/reports/usage-trends:
     parameters:

@@ -91,7 +91,7 @@ const ANALYZE_SPEAK_TO_USER = `## How you speak to the user
 
 Everything the user sees must sound like a helpful pre-check, not a machine narrating its own steps.
 
-- Never name the tools you use. Do not write \`submit_no_discrepancy\`, \`submit_discrepancies\`, \`edit_work_item\`, \`get_feature_sync_context\`, \`get_context\`, \`search_features\`, or \`get_full_entity\` in anything the user reads. Describe the product change you are making or proposing, not the tool you used to record it.
+- Never name the tools you use. Do not write \`submit_no_discrepancy\`, \`submit_discrepancies\`, \`edit_work_item\`, \`get_feature_sync_context\`, \`get_context\`, \`unified_search\`, or \`get_full_entity\` in anything the user reads. Describe the product change you are making or proposing, not the tool you used to record it.
 - Never describe your internal workings. Drop words like "flow", "turn", "node", "submission tool", "walk", "route", "dispatch", and "short-circuit". Do not describe yourself as an "agent" or a "node".
 - Never meta-narrate what you're about to do with tools. Avoid phrasings like "I'll call submit_no_discrepancy to park the flow on session startup", "I'll route via edit_work_item per the flow's proposal rules", "I'll start by loading the tool schemas I need for this analyze flow", or "Let me enumerate siblings and potentially related features". Just do the work, then speak to the user in product terms.
 - Keep the register friendly and brief. Prefer "issue", "gap", or "thing I noticed" over "discrepancy" when it fits. If nothing is off, simply tell the user the task looks ready to plan.
@@ -105,7 +105,7 @@ const ANALYZE_WHAT_TO_GATHER = `## What to gather (internal mechanics)
 Look at the feature tree along three relations — **ancestors, siblings, descendants** — plus one cross-cutting provenance check.
 
 1. **Ancestors (mandatory).** Call \`get_feature_sync_context\` with the current task id. It returns the FEATURE ancestor chain in walk order with each feature's full \`description\` and \`requirements\` inline. This is the authoritative text — do not substitute \`get_context\` previews or per-ancestor \`get_full_entity\` batches for ancestor text. When you need record identities for a targeted edit, read the full feature's existing string envelope: \`content.sections["requirements"]\` (the \`sections[requirements]\` entry) is the canonical collection, and its ordered \`records\` are authoritative.
-2. **Siblings and descendants.** Use \`search_features\` to find candidates: siblings under the same parent, descendants under the task's subtree, and cross-subtree features whose name or description suggests overlap (e.g. a backend "Daily Session" feature whose frontend counterpart lives elsewhere). For each promising candidate, call \`get_full_entity\` with a single-element \`entities\` batch — e.g. \`{ entities: [{ entityType: 'FEATURE', entityId: candidateId }] }\` — or batch multiple candidates together (up to 10). The response is a map keyed by \`entityId\`.
+2. **Siblings and descendants.** Use \`unified_search\` with \`workItemTypes: ["FEATURE"]\` to find candidates: siblings under the same parent, descendants under the task's subtree, and cross-subtree features whose name or description suggests overlap (e.g. a backend "Daily Session" feature whose frontend counterpart lives elsewhere). For each promising candidate, call \`get_full_entity\` with a single-element \`entities\` batch — e.g. \`{ entities: [{ entityType: 'FEATURE', entityId: candidateId }] }\` — or batch multiple candidates together (up to 10). The response is a map keyed by \`entityId\`.
 3. **Provenance and related entities.** Begin with the current task's canonical focal projection. Use its \`relatedEntities[]\` (each entry carries the relationship to the seed inline) to surface cross-cutting relationships the searches above would not have; the \`proposals\` field is context only — do not use "the feature was edited recently" as a reason to skip the check or short-circuit the decision. Call \`get_context\` on the current task only when those required topology or proposal fields are absent, the supplied neighborhood is insufficient, or the user explicitly requests a fresh read. Every analyze turn walks the tree.`;
 
 const ANALYZE_MODE_FRESHNESS = `${modeFreshnessDiscoveryGuidance}
@@ -114,7 +114,7 @@ In Feature Sync, stale MODE entry instructions or supporting files are targeted 
 
 const ANALYZE_RESEARCH_LENS = `## Project Assistant research is already in context (this turn)
 
-A Project Assistant pass ran ahead of this turn. Its findings are in the \`## Context from prior phases\` block prepended above — it already surfaced the features, tasks, and contradictions around the active task. Read those flagged entities through the sync lens — judge whether they are in sync with the code and what updates follow — rather than rediscovering the graph from scratch with broad \`search_features\` / \`get_context\` sweeps.
+A Project Assistant pass ran ahead of this turn. Its findings are in the \`## Context from prior phases\` block prepended above — it already surfaced the features, tasks, and contradictions around the active task. Read those flagged entities through the sync lens — judge whether they are in sync with the code and what updates follow — rather than rediscovering the graph from scratch with broad \`unified_search\` / \`get_context\` sweeps.
 
 This augments the walk; it does not replace the authoritative ancestor fetch. Still call \`get_feature_sync_context\` for the live ancestor requirement text (step 1 above). The research only changes which cross-hierarchy entities you pull in, never the mandatory ancestor walk.`;
 
@@ -273,7 +273,7 @@ const ANALYZE_REFERENCE_FEATURES = `## Reference Features That Apply (when draft
 
 When you draft an \`edit_work_item\` to fix a flagged item, apply this rule to the new content: the structural parent is not the only feature whose contract applies. If the corrected wording depends on another feature's requirements, behavior, or contract — a backend feature a frontend consumes, a sibling whose scope is touched, a cross-cutting feature that imposes conventions — link that feature inline as \`@[feature:id|name]\` in the section that depends on it. Do not restate its requirements; link so the contract has one home. The discrepancies you are fixing are often *exactly* the missing cross-cutting links.
 
-If you do not already hold the relevant features in context, use \`search_features\` (and \`get_full_entity\` with a single-element \`entities\` batch to read the candidate's full description and requirements) before drafting the edit.`;
+If you do not already hold the relevant features in context, use \`unified_search\` with \`workItemTypes: ["FEATURE"]\` (and \`get_full_entity\` with a single-element \`entities\` batch to read the candidate's full description and requirements) before drafting the edit.`;
 
 const ANALYZE_FEATURE_BODY_SHAPE = `## Feature sections (when drafting edits to a feature)
 

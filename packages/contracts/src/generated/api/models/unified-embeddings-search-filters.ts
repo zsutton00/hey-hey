@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { DesignDocTemplate } from './design-doc-template.js';
 /* tslint:disable */
 /* eslint-disable */
 /**
@@ -14,6 +15,9 @@
  */
 
 
+// May contain unused imports in some cases
+// @ts-ignore
+import type { DesignDocTemplate } from './design-doc-template.js';
 
 /**
  * Metadata filters forwarded to the embeddings service.
@@ -196,6 +200,12 @@ export interface UnifiedEmbeddingsSearchFilters {
      */
     'tags'?: Array<string>;
     /**
+     * Design document templates forwarded to the embeddings service. Only design documents carry a template.
+     * @type {Array<DesignDocTemplate>}
+     * @memberof UnifiedEmbeddingsSearchFilters
+     */
+    'templates'?: Array<DesignDocTemplate>;
+    /**
      * Task type filter forwarded to the embeddings service.
      * @type {Array<string>}
      * @memberof UnifiedEmbeddingsSearchFilters
@@ -237,4 +247,9 @@ export interface UnifiedEmbeddingsSearchFilters {
      * @memberof UnifiedEmbeddingsSearchFilters
      */
     'updated_before'?: string;
+}
+
+export namespace UnifiedEmbeddingsSearchFilters {
+    export const TemplatesEnum = DesignDocTemplate;
+    export type TemplatesEnum = DesignDocTemplate;
 }

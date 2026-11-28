@@ -272,10 +272,6 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
     // search
     'unified_search',
     'get_entity_identities',
-    'task_search',
-    'search_features',
-    'plan_search',
-    'search_design_docs',
     // context
     'get_context',
     'get_agent_sessions',

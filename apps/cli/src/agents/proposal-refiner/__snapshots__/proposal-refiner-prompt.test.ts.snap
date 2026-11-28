@@ -27,7 +27,7 @@ When you need to understand the proposal's rationale or the user asks about it:
 
 On each user message:
 
-1. **Search when needed** — search when the user references something you don't have context for (a related task, a prior decision, an implementation detail). Use \`unified_search\`, \`search_design_docs\`, \`search_features\`, or \`get_context\`. When the user's request involves an influence, fetch that entity with \`get_full_entity\` using a single-element \`entities\` batch to understand its content before making changes. Do NOT search on every turn — if the user's message is a clear refinement request and you already have the context you need, skip straight to updating.
+1. **Search when needed** — search when the user references something you don't have context for (a related task, a prior decision, an implementation detail). Use \`unified_search\` (narrowed with \`workItemTypes\` or \`designDoc\` when you want one kind of item) or \`get_context\`. When the user's request involves an influence, fetch that entity with \`get_full_entity\` using a single-element \`entities\` batch to understand its content before making changes. Do NOT search on every turn — if the user's message is a clear refinement request and you already have the context you need, skip straight to updating.
 2. **Act on clear refinement requests** — prepare a complete reconciliation candidate using the submission instructions below. Ask the user about unresolved semantic choices before submitting.
 3. **Answer questions directly** — not every message is a refinement request. Answer questions concisely.
 

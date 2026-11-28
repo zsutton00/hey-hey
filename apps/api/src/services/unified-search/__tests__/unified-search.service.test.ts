@@ -2417,6 +2417,67 @@ describe('UnifiedSearchService', () => {
     );
   });
 
+  it('passes PLAN and project-defined common.taskTypes to graph search unchanged', async () => {
+    graphsClient.searchGraph.mockResolvedValue({
+      results: [],
+      totalElements: 0,
+      totalPages: 0,
+      page: 0,
+      size: 20,
+    } as any);
+
+    const request: UnifiedSearchRequest = {
+      intent: 'relationship',
+      common: {
+        types: [ApiEntityType.Task],
+        taskTypes: [WORK_ITEM_TYPE_KEYS.Plan, 'MODE', 'decision'],
+      },
+      graph: { seedEntityIds: ['entity-1'] },
+    };
+
+    await service.search(organizationId, projectId, request, userToken);
+
+    const graphRequest = graphsClient.searchGraph.mock.calls[0]![2];
+    expect(graphRequest.filters?.taskTypes).toEqual([
+      WORK_ITEM_TYPE_KEYS.Plan,
+      'MODE',
+      'decision',
+    ]);
+  });
+
+  it('keeps design doc templates in the embeddings filters when common.types is set', async () => {
+    embeddingsClient.searchEmbeddingsWithUserTokenPost.mockResolvedValue({
+      success: true,
+      query: 'test',
+      results: 0,
+      data: [],
+    } as any);
+
+    const request: UnifiedSearchRequest = {
+      intent: 'semantic',
+      query: 'test',
+      common: { types: [ApiEntityType.DesignDoc] },
+      embeddings: { filters: { templates: ['ADR'], tags: ['auth'] } },
+    };
+
+    await service.search(organizationId, projectId, request, userToken);
+
+    expect(
+      embeddingsClient.searchEmbeddingsWithUserTokenPost,
+    ).toHaveBeenCalledWith(
+      organizationId,
+      projectId,
+      expect.objectContaining({
+        filters: expect.objectContaining({
+          types: ['design_doc'],
+          templates: ['ADR'],
+          tags: ['auth'],
+        }),
+      }),
+      userToken,
+    );
+  });
+
   describe('buildWorkItemContent', () => {
     const buildContent = (
       sections:

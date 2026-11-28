@@ -66,7 +66,6 @@ export class ProjectAssistantHandler implements PromptTypeHandler<ProjectAssista
     'get_report_schema',
     'list_reports_by_entity',
     'list_services',
-    'plan_search',
   ];
   // No built-in tools. The agent has no file-reading surface — Read, Bash,
   // Glob, Grep are all absent. The project graph (via MCP) is the only

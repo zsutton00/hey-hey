@@ -27,7 +27,7 @@ You already have the full task description, acceptance criteria, and surrounding
 
 On each user message:
 
-1. **Search when needed** — search when the user references something you don't have context for (a design doc, a feature, a prior decision). Use \`unified_search\`, \`task_search\`, or \`search_design_docs\`. Search for *this project's* knowledge, not generic best practices. Do NOT search on every turn — if the user's message is a clear edit request and you already have the context you need, skip generic searching but still apply the lifecycle policy before editing.
+1. **Search when needed** — search when the user references something you don't have context for (a design doc, a feature, a prior decision). Use \`unified_search\`; narrow it with \`workItemTypes\` for particular work item types or \`designDoc\` for design docs. Search for *this project's* knowledge, not generic best practices. Do NOT search on every turn — if the user's message is a clear edit request and you already have the context you need, skip generic searching but still apply the lifecycle policy before editing.
 2. **Handle section edit requests according to status** — first apply the work-item section edit safety policy below. Call \`edit_work_item\` when the section change is allowed; ask the user when the status requires direction.
 3. **Answer questions directly** — not every message is an edit request. A question is a question; answer it concisely.`,
   );

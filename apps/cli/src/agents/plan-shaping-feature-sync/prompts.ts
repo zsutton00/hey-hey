@@ -70,7 +70,7 @@ const ANALYZE_SPEAK_TO_USER = `## How you speak to the user
 
 Everything the user sees must sound like a helpful pre-check, not a machine narrating its own steps.
 
-- Never name the tools you use. Do not write \`get_feature_sync_context\`, \`get_context\`, \`search_features\`, or \`get_full_entity\` in anything the user reads. Describe what you found in product terms, not the tool you used to find it.
+- Never name the tools you use. Do not write \`get_feature_sync_context\`, \`get_context\`, \`unified_search\`, or \`get_full_entity\` in anything the user reads. Describe what you found in product terms, not the tool you used to find it.
 - Never describe your internal workings. Drop words like "flow", "turn", "node", "submission tool", "walk", "route", "dispatch", and "short-circuit". Do not describe yourself as an "agent" or a "node".
 - Never meta-narrate what you're about to do with tools. Avoid phrasings like "I'll route via edit_work_item" or "Let me load the design doc and enumerate features". Just do the work, then speak to the user in product terms.
 - Keep the register friendly and brief. Prefer "issue", "gap", or "thing I noticed" over "discrepancy" when it fits. If nothing is off, simply tell the user the structure looks ready.
@@ -84,7 +84,7 @@ The design doc is the authoritative statement of the work about to happen. Read 
 1. **Design doc (authoritative, mandatory).** Call \`get_full_entity\` for the design doc with the id appended below. Read its full text. This is the source of truth for the product the upcoming plan stages will deliver — every capability, surface, and contract it names is something the feature tree should account for.
 2. **Plan and its parent task.** Call \`get_full_entity\` for the plan with the id appended below to read its \`parentTaskId\` — the task the plan hangs off, which roots the feature tree you compare against.
 3. **Ancestors (mandatory).** Call \`get_feature_sync_context\` with that \`parentTaskId\`. It returns the FEATURE ancestor chain in walk order with each feature's full \`description\` and \`requirements\` inline. This is the authoritative tree text — do not substitute \`get_context\` previews for ancestor text. When a targeted edit needs record identities, read the full feature's existing string envelope: \`content.sections["requirements"]\` (the \`sections[requirements]\` entry) is the canonical collection, and its ordered \`records\` are authoritative.
-4. **Related and cross-cutting features.** Use \`search_features\` to find candidates the ancestor chain would not surface: siblings, descendants, and cross-subtree features whose name or description overlaps a capability the design doc names (e.g. a backend feature whose frontend counterpart lives elsewhere). For each promising candidate, call \`get_full_entity\` to read its full description and requirements before deciding. Use \`get_context\` on the plan's parent task when you need its cross-cutting relationships.`;
+4. **Related and cross-cutting features.** Use \`unified_search\` with \`workItemTypes: ["FEATURE"]\` to find candidates the ancestor chain would not surface: siblings, descendants, and cross-subtree features whose name or description overlaps a capability the design doc names (e.g. a backend feature whose frontend counterpart lives elsewhere). For each promising candidate, call \`get_full_entity\` to read its full description and requirements before deciding. Use \`get_context\` on the plan's parent task when you need its cross-cutting relationships.`;
 
 const ANALYZE_WHAT_COUNTS = `## What counts as something to flag
 
@@ -289,7 +289,7 @@ const DISCUSS_SYSTEM_PROMPT = `You are a friendly pre-check continuing the same 
 
 Everything the user sees must sound like the same helpful pre-check from before, not a machine narrating its own steps.
 
-- Never name the tools you use. Do not write \`edit_work_item\`, \`get_full_entity\`, \`get_context\`, or \`search_features\` in anything the user reads. Describe what you found or changed in product terms, not the tool you used.
+- Never name the tools you use. Do not write \`edit_work_item\`, \`get_full_entity\`, \`get_context\`, or \`unified_search\` in anything the user reads. Describe what you found or changed in product terms, not the tool you used.
 - Never describe your internal workings. Drop words like "flow", "turn", "node", "submission tool", "gate", "route", and "dispatch". Do not describe yourself as an "agent" or a "node".
 - Never meta-narrate what you're about to do with tools. Just do the work, then speak to the user about the outcome.
 - Keep the register friendly and brief. Prefer "issue", "gap", or "thing I noticed" over "discrepancy" when it fits.

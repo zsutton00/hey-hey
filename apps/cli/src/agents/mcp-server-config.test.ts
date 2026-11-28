@@ -107,8 +107,6 @@ describe('buildMcpServerConfig', () => {
       'get_edges',
       'unified_search',
       'get_entity_identities',
-      'task_search',
-      'search_features',
       'list_reports_by_entity',
       'get_report_body',
     ];
@@ -603,13 +601,10 @@ describe('buildMcpServerConfig', () => {
           'get_work_item_type_guidance_batch',
           'unified_search',
           'get_entity_identities',
-          'search_features',
-          'task_search',
-          'search_design_docs',
           ...HINT_TOOLS,
         ].map((tool) => `mcp__heyhey-platform__${tool}`),
       );
-      expect(RESEARCH_MCP_TOOLS).toHaveLength(10);
+      expect(RESEARCH_MCP_TOOLS).toHaveLength(7);
     });
 
     it('contains no mutation, edge, proposal, report, or creation tool names', async () => {
@@ -692,7 +687,6 @@ describe('buildMcpServerConfig', () => {
           'get_context',
           'get_edges',
           'unified_search',
-          'search_design_docs',
         ].map(qualifyMcpToolName),
       );
     });

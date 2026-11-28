@@ -76,7 +76,7 @@ export class SearchReceiptStore {
     scope: SearchReceiptScope,
   ): Promise<string | null> {
     if (!id) {
-      return 'A recent project-graph search is required before creating a work item. Run unified_search, task_search, search_features, search_goals, search_design_docs, plan_search, or get_context, then pass its searchReceiptId.';
+      return 'A recent project-graph search is required before creating a work item. Run unified_search or get_context, then pass its searchReceiptId.';
     }
 
     const value = await this.redisService

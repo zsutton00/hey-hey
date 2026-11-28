@@ -14,7 +14,7 @@ import { FUTURE_REVISION_MCP_TOOLS } from '../mcp-server-config';
  * reconciliation options, then calls `submit_discrepancies` with the full
  * discrepancies list on the same turn as the findings table. No `prepare` is
  * needed — `get_full_entity`, `get_feature_sync_context`, and
- * `search_features` are all in the base provider tool list.
+ * `unified_search` are all in the base provider tool list.
  * Settled undelivered knowledge remediations are drafted as non-live futures.
  *
  * Analyze and iterate are distinct logical agents. A transition between them

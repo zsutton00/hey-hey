@@ -329,7 +329,7 @@ export const EntityContextApiAxiosParamCreator = function (configuration?: Confi
             };
         },
         /**
-         * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to semantic search_features — cheap to call freely for orientation.
+         * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to a semantic unified_search for features — cheap to call freely for orientation.
          * @summary List every FEATURE-typed task in the project
          * @param {string} organizationId Organization ID
          * @param {string} projectId Project ID
@@ -476,7 +476,7 @@ export const EntityContextApiFp = function(configuration?: Configuration) {
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
-         * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to semantic search_features — cheap to call freely for orientation.
+         * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to a semantic unified_search for features — cheap to call freely for orientation.
          * @summary List every FEATURE-typed task in the project
          * @param {string} organizationId Organization ID
          * @param {string} projectId Project ID
@@ -552,7 +552,7 @@ export const EntityContextApiFactory = function (configuration?: Configuration, 
             return localVarFp.listActiveGoals(requestParameters.organizationId, requestParameters.projectId, requestParameters.userId, requestParameters.windowDays, options).then((request) => request(axios, basePath));
         },
         /**
-         * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to semantic search_features — cheap to call freely for orientation.
+         * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to a semantic unified_search for features — cheap to call freely for orientation.
          * @summary List every FEATURE-typed task in the project
          * @param {EntityContextApiListProjectFeaturesRequest} requestParameters Request parameters.
          * @param {*} [options] Override http request option.
@@ -621,7 +621,7 @@ export interface EntityContextApiInterface {
     listActiveGoals(requestParameters: EntityContextApiListActiveGoalsRequest, options?: RawAxiosRequestConfig): AxiosPromise<ListActiveGoals200Response>;
 
     /**
-     * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to semantic search_features — cheap to call freely for orientation.
+     * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to a semantic unified_search for features — cheap to call freely for orientation.
      * @summary List every FEATURE-typed task in the project
      * @param {EntityContextApiListProjectFeaturesRequest} requestParameters Request parameters.
      * @param {*} [options] Override http request option.
@@ -945,7 +945,7 @@ export class EntityContextApi extends BaseAPI implements EntityContextApiInterfa
     }
 
     /**
-     * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to semantic search_features — cheap to call freely for orientation.
+     * Returns a flat list of all FEATURE-typed tasks in the project, ordered pre-order DFS so reading top-to-bottom shows the hierarchy. Each entry carries `parentFeatureId` and `depth`, letting an agent rebuild the tree in O(n). Designed as the bird\'s-eye counterpart to a semantic unified_search for features — cheap to call freely for orientation.
      * @summary List every FEATURE-typed task in the project
      * @param {EntityContextApiListProjectFeaturesRequest} requestParameters Request parameters.
      * @param {*} [options] Override http request option.

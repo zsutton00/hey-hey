@@ -1898,7 +1898,7 @@ export class EntityContextService {
    *
    * Optional `statuses` filters down to a specific set of WorkStatus
    * values; the MCP provider does the simplified-status → WorkStatus[]
-   * mapping before calling this method, mirroring how task_search
+   * mapping before calling this method, mirroring how unified_search
    * normalizes filters.
    */
   async listGoals(

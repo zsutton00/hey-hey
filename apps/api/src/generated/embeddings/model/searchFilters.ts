@@ -103,6 +103,10 @@ export interface SearchFilters {
   priority?: string;
   tags?: SearchFiltersTags;
   /**
+   * Design document templates (for example ADR or DECISION). Only design documents carry a template, so setting it limits the search to design documents. Matches any of the listed templates.
+   */
+  templates?: Array<string>;
+  /**
    * Task type filter. When provided, only task documents whose taskType metadata matches are returned.
    */
   taskTypes?: Array<string>;

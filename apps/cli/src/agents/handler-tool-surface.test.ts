@@ -28,8 +28,6 @@ const PLATFORM_TOOLS = [
   'get_report_body',
   'get_report_schema',
   'list_reports_by_entity',
-  'search_features',
-  'task_search',
   'update_proposal',
 ];
 

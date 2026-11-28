@@ -19,7 +19,7 @@
 import type { FeatureListItemDto } from './feature-list-item-dto.js';
 
 /**
- * Project-wide flat list of FEATURE-typed tasks ordered pre-order DFS (root, then each child\'s subtree). Designed as the bird\'s-eye counterpart to semantic search_features: cheap to call freely for orientation, structure preserved via parentFeatureId + depth so the caller can rebuild the tree in O(n) without nesting in the wire format.
+ * Project-wide flat list of FEATURE-typed tasks ordered pre-order DFS (root, then each child\'s subtree). Designed as the bird\'s-eye counterpart to a semantic unified_search for features: cheap to call freely for orientation, structure preserved via parentFeatureId + depth so the caller can rebuild the tree in O(n) without nesting in the wire format.
  * @export
  * @interface ListFeaturesResponseDto
  */

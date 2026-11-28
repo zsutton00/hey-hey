@@ -54,10 +54,6 @@ export const REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS: readonly string[] = [
   // Search
   'unified_search',
   'get_entity_identities',
-  'task_search',
-  'plan_search',
-  'search_features',
-  'search_design_docs',
   'get_hints_for_items',
   'get_hints_by_session',
   // Hints are the one thing Review may change: it corrects or deletes the target session's hints.

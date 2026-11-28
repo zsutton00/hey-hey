@@ -117,7 +117,8 @@ export class ListFeaturesToolsProvider {
       'hierarchy. Each entry carries id, name, parentFeatureId (null ' +
       'for roots), and depth — enough to rebuild the tree in O(n) ' +
       "without a nested wire format. Designed as the bird's-eye " +
-      'counterpart to semantic search_features: cheap to call freely ' +
+      'counterpart to a semantic unified_search with ' +
+      'workItemTypes: ["FEATURE"]: cheap to call freely ' +
       'for orientation, planning, and cross-feature reasoning. ' +
       'Project is inferred from the session — no projectId parameter ' +
       'needed in normal use.',

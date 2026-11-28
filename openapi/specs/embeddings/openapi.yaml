@@ -1300,6 +1300,14 @@ components:
               items:
                 type: string
           description: Tag filters applied to the results
+        templates:
+          type: array
+          items:
+            type: string
+          description: >-
+            Design document templates (for example ADR or DECISION). Only design
+            documents carry a template, so setting it limits the search to
+            design documents. Matches any of the listed templates.
         taskTypes:
           type: array
           items:

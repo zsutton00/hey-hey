@@ -115,7 +115,8 @@ export class ListGoalsToolsProvider {
       'hierarchy and have no parent/child links), so the listing has no ' +
       'depth or parent fields. Items are ordered by dueDate ascending ' +
       'then name, with undated Goals after dated Goals. ' +
-      "Designed as the bird's-eye counterpart to semantic search_goals: " +
+      "Designed as the bird's-eye counterpart to a semantic unified_search " +
+      'with workItemTypes: ["GOAL"]: ' +
       'cheap to call freely for orientation, status sweeps, and ' +
       'cross-goal reasoning. Project is inferred from the session — no ' +
       'projectId parameter needed in normal use.',
