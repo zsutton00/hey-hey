@@ -12,16 +12,12 @@ export const featureRequirementGroupSchema = z
     /^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$/,
     'must contain only letters, digits, spaces, and hyphens, and start and end with a letter or digit',
   )
-  .describe(
-    'Feature-local grouping label using alphanumeric characters, spaces, and hyphens',
-  );
+  .describe('Feature-local group label');
 
 export const featureRequirementCiteSchema = z
   .object({
-    entityType: z
-      .string()
-      .describe('Entity type of the cited entity (e.g. TASK, DESIGN_DOC)'),
-    entityId: z.string().uuid().describe('UUID of the cited entity'),
+    entityType: z.string(),
+    entityId: z.string().uuid(),
   })
   .strict();
 
@@ -77,24 +73,20 @@ const featureRequirementContractCitationPatchSchema = citePatchSchema(
 
 export const featureRequirementInputSchema = z
   .object({
-    statement: z.string().describe('Requirement statement text'),
+    statement: z.string().describe('Requirement statement'),
     group: featureRequirementGroupSchema.optional(),
     designedBy: z
       .array(featureRequirementDesignCitationSchema)
       .optional()
-      .describe(
-        'DESIGN_DOC, MOCKUP, or DIAGRAM cites that designed this requirement',
-      ),
+      .describe('Design cites'),
     fulfilledBy: z
       .array(featureRequirementFulfillmentCitationSchema)
       .optional()
-      .describe('TASK or PLAN cites that fulfill this requirement'),
+      .describe('Fulfillment cites'),
     contracts: z
       .array(featureRequirementContractCitationSchema)
       .optional()
-      .describe(
-        'CONTRACT cites that formalize the boundary this requirement establishes',
-      ),
+      .describe('Contract cites'),
   })
   .strict();
 
@@ -102,35 +94,19 @@ export const featureRequirementAddOperationSchema = z
   .object({
     op: z.literal('add'),
     value: featureRequirementInputSchema,
-    before: z
-      .string()
-      .optional()
-      .describe(
-        'Durable UUID of the requirement to insert before; appends when absent or not found',
-      ),
+    before: z.string().optional().describe('Requirement ID to insert before'),
   })
   .strict();
 
 export const featureRequirementUpdateOperationSchema = z
   .object({
     op: z.literal('update'),
-    targetId: z
-      .string()
-      .describe(
-        'Durable UUID of the requirement to update (preserved when statement changes)',
-      ),
-    statement: z
-      .string()
-      .optional()
-      .describe(
-        'Replacement statement text. Changing the text preserves the durable ID',
-      ),
+    targetId: z.string().describe('Durable requirement ID'),
+    statement: z.string().optional().describe('Replacement statement'),
     group: featureRequirementGroupSchema
       .nullable()
       .optional()
-      .describe(
-        'Optional group change: omit to preserve the current group, provide a valid label to set or rename it, or provide null to clear it',
-      ),
+      .describe('Omit to keep; null clears'),
     designedBy: featureRequirementDesignCitationPatchSchema.optional(),
     fulfilledBy: featureRequirementFulfillmentCitationPatchSchema.optional(),
     contracts: featureRequirementContractCitationPatchSchema.optional(),
@@ -140,7 +116,7 @@ export const featureRequirementUpdateOperationSchema = z
 export const featureRequirementDeleteOperationSchema = z
   .object({
     op: z.literal('delete'),
-    targetId: z.string().describe('Durable UUID of the requirement to remove'),
+    targetId: z.string().describe('Durable requirement ID'),
   })
   .strict();
 
