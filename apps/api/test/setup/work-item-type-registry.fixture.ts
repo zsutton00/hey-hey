@@ -672,9 +672,12 @@ export function buildBuiltInWorkItemTypeRows(
  * The snapshot is populated before the service is returned, so callers can use
  * it immediately without awaiting a separate refresh.
  */
-export async function createWarmWorkItemTypeRegistry(): Promise<WorkItemTypeRegistryService> {
+export async function createWarmWorkItemTypeRegistry(
+  additionalTemplates: WorkItemType[] = [],
+): Promise<WorkItemTypeRegistryService> {
   return warmRegistry([
     ...buildBuiltInWorkItemTypeRows(),
+    ...additionalTemplates,
     ...DEFAULT_PROJECT_IDS.flatMap(buildProjectOwnedBuiltInRows),
   ]);
 }

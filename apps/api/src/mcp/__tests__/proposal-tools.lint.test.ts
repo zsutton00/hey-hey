@@ -1,15 +1,43 @@
+import { SearchReceiptStore } from '../tools/search-receipt.store';
 import { ProposalToolsProvider } from '../tools/proposal-tools.provider';
 import type { LintRecoveryStore } from '../tools/lint-recovery.store';
 import type { ProposalService } from '../../services/proposal/proposal.service';
 import type { TaskService } from '../../services/tasks/task.service';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
-import { createWarmWorkItemTypeRegistry } from '../../../test/setup/work-item-type-registry.fixture';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  buildBuiltInWorkItemTypeRows,
+  createWarmWorkItemTypeRegistry,
+} from '../../../test/setup/work-item-type-registry.fixture';
 import { guidanceTokenForType } from '../tools/work-item-guidance-token';
 import { AUTHORING_ROOT_PROOF } from '../tools/authoring-guidance';
 
 let workItemTypeRegistry: WorkItemTypeRegistryService;
 beforeAll(async () => {
-  workItemTypeRegistry = await createWarmWorkItemTypeRegistry();
+  const migration = readFileSync(
+    join(
+      __dirname,
+      '../../../db/flyway/V2026.11.24.100000__register_canonical_test_type.sql',
+    ),
+    'utf8',
+  );
+  const sections = migration.match(/^  '(\[\{"key":"purpose".*)'::jsonb,$/m);
+  if (!sections) {
+    throw new Error('Could not load canonical Test sections from migration.');
+  }
+  workItemTypeRegistry = await createWarmWorkItemTypeRegistry([
+    {
+      ...buildBuiltInWorkItemTypeRows()[0]!,
+      id: 'c1a70000-0000-0000-0000-000000000015',
+      typeKey: 'TEST',
+      name: 'Test',
+      sectionDefinitions: JSON.parse(sections[1]!),
+      requiredScalars: [],
+      forbiddenScalars: ['tag', 'dueDate'],
+      allowedParentTypes: ['FEATURE', 'TEST'],
+    },
+  ]);
 });
 
 const ORG_ID = '00000000-0000-4000-8000-000000000001';
@@ -78,11 +106,13 @@ function createProvider(
     taskFindOne?: jest.Mock;
     markNeedsRevision?: jest.Mock;
     consumeRecovery?: jest.Mock;
-    searchReceipts?: {
-      resolveScope: jest.Mock;
-      validate: jest.Mock;
-      missingSessionError: jest.Mock;
-    };
+    searchReceipts?:
+      | SearchReceiptStore
+      | {
+          resolveScope: jest.Mock;
+          validate: jest.Mock;
+          missingSessionError: jest.Mock;
+        };
   } = {},
 ) {
   const proposalCreate = opts.proposalCreate ?? jest.fn();
@@ -349,6 +379,54 @@ describe('proposal-tool lint v1 — clean path returns status:"proposed"', () =>
 });
 
 describe('project-graph search receipt gate', () => {
+  it('accepts the first Test proposal with the selected Feature context receipt', async () => {
+    const records = new Map<string, string>();
+    const store = new SearchReceiptStore(
+      { getClient: () => records } as never,
+      { get: () => 300 } as never,
+    );
+    const request = makeRequest();
+    const receipt = await store.issue(
+      store.resolveScope(request, PROJECT_ID)!,
+      'get_context',
+      {
+        entityType: 'TASK',
+        entityId: FEATURE_ID,
+      },
+    );
+    const { provider } = createProvider({
+      proposalCreate: jest.fn().mockResolvedValue(makeProposal()),
+      searchReceipts: store,
+    });
+    const result = await provider.createWorkItem(
+      {
+        type: 'TEST',
+        name: 'Saved title',
+        eli5: 'Checks the saved title.',
+        parentTaskId: FEATURE_ID,
+        authoringRootProof: AUTHORING_ROOT_PROOF,
+        guidanceToken: guidanceTokenForType('TEST', PROJECT_ID),
+        searchReceiptId: receipt,
+        sections: [
+          { key: 'steps', content: 'Save the title Draft.' },
+          { key: 'expectedOutcome', content: 'The title reads Draft.' },
+          {
+            key: 'requirements',
+            content: {
+              citations: [{ featureId: FEATURE_ID, requirementId: TASK_ID }],
+            },
+          },
+        ],
+      },
+      {} as any,
+      request,
+    );
+    expect(result).toMatchObject({
+      status: 'proposed',
+      proposalId: PROPOSAL_ID,
+    });
+  });
+
   it('rejects missing receipts and keeps the guidance-token gate independent', async () => {
     const searchReceipts = {
       resolveScope: jest.fn().mockReturnValue({
