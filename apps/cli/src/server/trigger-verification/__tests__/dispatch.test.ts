@@ -3036,6 +3036,8 @@ describe('createTestRouter', () => {
         deliveries?: number;
         /** Later deliveries of the same answer, re-signed, after the first ones. */
         redeliveries?: ReadonlyArray<{ frame?: VerifiedTriggerFrame; authorityExpired?: boolean }>;
+        /** Deliveries sent together, none awaited before the next is sent. */
+        overlapping?: ReadonlyArray<VerifiedTriggerFrame>;
       } = {},
     ) => {
       const dataDirectory = await mkdtemp(path.join(tmpdir(), 'cli-workflow-input-'));
@@ -3089,6 +3091,18 @@ describe('createTestRouter', () => {
             admit.mockResolvedValueOnce({ admitted: false, reason: 'AUTHORIZATION_EXPIRED' });
           }
           acknowledgements.push(await router.handlePlatformEvent(conversationFrameEvent));
+        }
+        if (options.overlapping) {
+          for (const overlapping of options.overlapping) {
+            vi.mocked(verifier.verifyTriggerFrame).mockReturnValueOnce(
+              secureVerifyResult({ ok: true, verified: overlapping }),
+            );
+          }
+          acknowledgements.push(
+            ...(await Promise.all(
+              options.overlapping.map(() => router.handlePlatformEvent(conversationFrameEvent)),
+            )),
+          );
         }
         const lookup = await conversationWorkflows.findByConversation(
           CONVERSATION_ID,
@@ -3167,6 +3181,26 @@ describe('createTestRouter', () => {
         expect.objectContaining({ status: 'ACCEPTED', replayed: false }),
         { status: 'REJECTED', stage: 'ADMISSION', reason: 'OPERATION_FINGERPRINT_MISMATCH' },
       ]);
+    });
+
+    it('acknowledges only the operation it applied when two operations deliver one answer at once', async () => {
+      const { acknowledgements, lookup } = await withWorkflow(reviewAnswer({}), {
+        deliveries: 0,
+        overlapping: [reviewAnswer({}), reviewAnswer({ operationFingerprint: '2'.repeat(64) })],
+      });
+
+      expect(acknowledgements).toEqual([
+        expect.objectContaining({
+          status: 'ACCEPTED',
+          replayed: false,
+          operationFingerprint: '1'.repeat(64),
+        }),
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'OPERATION_FINGERPRINT_MISMATCH' },
+      ]);
+      expect(lookup).toMatchObject({
+        status: 'found',
+        workflow: { routing: { step: 'approved' } },
+      });
     });
 
     it('rejects an answer when no workflow on this CLI holds the conversation', async () => {

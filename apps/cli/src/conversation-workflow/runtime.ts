@@ -23,6 +23,7 @@ import {
   type ConversationWorkflowRead,
   type ConversationWorkflowRouting,
   type StoredConversationWorkflow,
+  isDifferentOperation,
 } from './store';
 import { withWorkflowTurnBoundary, WorkflowTurnBoundary } from './turn-boundary';
 
@@ -49,6 +50,8 @@ export type ConversationWorkflowLookup =
 export type ConversationWorkflowDelivery =
   | 'applied'
   | 'ignored_duplicate'
+  /** The input was already applied under a different signed operation. */
+  | 'ignored_operation_mismatch'
   | 'ignored_not_accepted'
   | 'ignored_foreign_turn'
   | 'not_found'
@@ -409,7 +412,14 @@ export class ConversationWorkflowRuntime {
 
       return { delivery };
     };
-    if (this.store.hasConsumed(workflowId, inputId)) {
+    // Checked here, inside serialized delivery, so two overlapping deliveries of one
+    // input cannot both see it unapplied and the later one be acknowledged for the
+    // earlier one's operation.
+    const consumed = this.store.findConsumed(workflowId, inputId);
+    if (consumed && operation && isDifferentOperation(consumed.operation, operation)) {
+      return ignore('ignored_operation_mismatch', 'input_was_applied_under_another_operation');
+    }
+    if (consumed) {
       // A repeat never moves the workflow, but it does retry a Turn that never reached Run.
       const unsent = this.takeUnstartedTurn(workflow);
 
@@ -467,6 +477,12 @@ export class ConversationWorkflowRuntime {
       active: !next.finished,
     });
     if (written === 'duplicate') {
+      // Another writer of this database applied it between the check above and this write.
+      const winner = this.store.findConsumed(workflowId, inputId);
+      if (winner && operation && isDifferentOperation(winner.operation, operation)) {
+        return ignore('ignored_operation_mismatch', 'input_was_applied_under_another_operation');
+      }
+
       return ignore('ignored_duplicate', 'this_identity_was_already_applied');
     }
 

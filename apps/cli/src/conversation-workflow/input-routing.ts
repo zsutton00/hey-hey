@@ -1,7 +1,7 @@
 import type { ServerLogger } from '../server/logger';
 import { conversationWorkflowInputId, type DeliveredConversationWorkflowEvent } from './events';
 import type { ConversationWorkflowRuntime } from './runtime';
-import type { ConversationWorkflowInputConsumer, ConversationWorkflowOperation } from './store';
+import { isDifferentOperation, type ConversationWorkflowOperation } from './store';
 
 /** An accepted user input addressed to the workflow bound to a conversation. */
 export interface ConversationWorkflowInput {
@@ -28,15 +28,6 @@ export type ConversationWorkflowInputRouting =
   | { readonly status: 'operation_mismatch' }
   | { readonly status: 'unavailable' };
 
-/** A saved operation that differs from the one now delivering the same input. */
-const isDifferentOperation = (
-  consumer: ConversationWorkflowInputConsumer,
-  operation: ConversationWorkflowOperation,
-): boolean =>
-  consumer.operation !== null &&
-  (consumer.operation.operationId !== operation.operationId ||
-    consumer.operation.operationFingerprint !== operation.operationFingerprint);
-
 /**
  * Finds the conversation's workflow for the owning Agent Session and gives it the input.
  * An input this session's workflow already applied is acknowledged again first, even
@@ -60,7 +51,9 @@ export async function routeConversationWorkflowInput(
     input.agentSessionId,
     conversationWorkflowInputId(input.event),
   );
-  if (consumer && isDifferentOperation(consumer, input.operation)) {
+  // A finished workflow is never delivered to again, so its operation is compared here.
+  // Delivery to an active workflow compares it again, serialized with other deliveries.
+  if (consumer && isDifferentOperation(consumer.operation, input.operation)) {
     logger.warn('local.conversation_workflow.input.operation_mismatch', {
       ...identity,
       workflowId: consumer.workflowId,
@@ -111,6 +104,8 @@ export async function routeConversationWorkflowInput(
       return { status: 'delivered', replayed: false };
     case 'ignored_duplicate':
       return { status: 'delivered', replayed: true };
+    case 'ignored_operation_mismatch':
+      return { status: 'operation_mismatch' };
     case 'ignored_not_accepted':
     case 'ignored_foreign_turn':
       return { status: 'step_mismatch' };

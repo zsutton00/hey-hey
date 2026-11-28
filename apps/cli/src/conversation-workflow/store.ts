@@ -137,6 +137,31 @@ export interface ConversationWorkflowInputConsumer {
   readonly operation: ConversationWorkflowOperation | null;
 }
 
+/**
+ * Whether an input already applied under one signed operation is now arriving under
+ * another. An input saved before operations were recorded matches any operation.
+ */
+export const isDifferentOperation = (
+  applied: ConversationWorkflowOperation | null,
+  arriving: ConversationWorkflowOperation,
+): boolean =>
+  applied !== null &&
+  (applied.operationId !== arriving.operationId ||
+    applied.operationFingerprint !== arriving.operationFingerprint);
+
+const toOperation = (row: {
+  operation_id: string | null;
+  operation_fingerprint: string | null;
+}): ConversationWorkflowOperation | null =>
+  row.operation_id !== null && row.operation_fingerprint !== null
+    ? { operationId: row.operation_id, operationFingerprint: row.operation_fingerprint }
+    : null;
+
+const consumedOperationRowSchema = z.object({
+  operation_id: z.string().nullable(),
+  operation_fingerprint: z.string().nullable(),
+});
+
 const consumerRowSchema = z.object({
   workflow_id: z.string(),
   active: z.number(),
@@ -370,11 +395,22 @@ export class ConversationWorkflowStore {
   }
 
   public hasConsumed(workflowId: string, inputId: string): boolean {
-    return (
-      this.open()
-        .prepare('SELECT 1 FROM consumed_inputs WHERE workflow_id = ? AND input_id = ?')
-        .get(workflowId, inputId) !== undefined
-    );
+    return this.findConsumed(workflowId, inputId) !== null;
+  }
+
+  /** The record of an input this workflow already applied, with the operation that carried it. */
+  public findConsumed(
+    workflowId: string,
+    inputId: string,
+  ): { readonly operation: ConversationWorkflowOperation | null } | null {
+    const found = this.open()
+      .prepare(
+        `SELECT operation_id, operation_fingerprint FROM consumed_inputs
+          WHERE workflow_id = ? AND input_id = ?`,
+      )
+      .get(workflowId, inputId);
+
+    return found ? { operation: toOperation(consumedOperationRowSchema.parse(found)) } : null;
   }
 
   /**
@@ -402,12 +438,8 @@ export class ConversationWorkflowStore {
     }
 
     const row = consumerRowSchema.parse(found);
-    const operation =
-      row.operation_id !== null && row.operation_fingerprint !== null
-        ? { operationId: row.operation_id, operationFingerprint: row.operation_fingerprint }
-        : null;
 
-    return { workflowId: row.workflow_id, active: row.active === 1, operation };
+    return { workflowId: row.workflow_id, active: row.active === 1, operation: toOperation(row) };
   }
 
   /** Writes the new position and the input that produced it in one transaction. */
