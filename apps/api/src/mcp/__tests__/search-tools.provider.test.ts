@@ -1999,12 +1999,12 @@ describe('SearchToolsProvider', () => {
       expect(mockSearchService.search).not.toHaveBeenCalled();
     });
 
-    it('turns a status group into the status names that mean it for each requested type', async () => {
+    it('sends status names exactly as given, for any searched type', async () => {
       await provider.unifiedSearch(
         {
           query: 'q',
           workItemTypes: ['FEATURE', 'STANDARD', 'decision'],
-          status: 'DONE',
+          status: ['DELIVERED', 'COMPLETED', 'Adopted', 'COMPLETED'],
           limit: 10,
           offset: 0,
         },
@@ -2012,32 +2012,25 @@ describe('SearchToolsProvider', () => {
         request(),
       );
 
-      expect(sentRequests()[0]!.common?.statuses?.sort()).toEqual(
-        ['Adopted', 'COMPLETED', 'DELIVERED'].sort(),
-      );
-    });
-
-    it('reads a status group against every project type when no type is given', async () => {
-      await provider.unifiedSearch(
-        { query: 'q', status: 'IN_PROGRESS', limit: 10, offset: 0 },
-        dummyContext as any,
-        request(),
-      );
-
       const sent = sentRequests()[0]!;
-      expect(sent.common).toMatchObject({
-        types: ['TASK'],
-        statuses: ['ACTIVE'],
-      });
-      expect(sent.common?.taskTypes).toBeUndefined();
+      expect(sent.common?.statuses).toEqual([
+        'DELIVERED',
+        'COMPLETED',
+        'Adopted',
+      ]);
+      expect(sent.common?.taskTypes).toEqual([
+        'FEATURE',
+        'STANDARD',
+        'decision',
+      ]);
     });
 
-    it('returns an empty page without searching when no status means the group', async () => {
+    it('rejects a status no searched type defines, listing the ones they do', async () => {
       const result = (await provider.unifiedSearch(
         {
           query: 'q',
           workItemTypes: ['FEATURE'],
-          status: 'CANCELLED',
+          status: ['COMPLETED'],
           limit: 10,
           offset: 0,
         },
@@ -2045,8 +2038,9 @@ describe('SearchToolsProvider', () => {
         request(),
       )) as any;
 
-      expect(result).toMatchObject({ results: [], total: 0, hasMore: false });
-      expect(result.searchReceiptId).toBeDefined();
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('"COMPLETED"');
+      expect(result.content[0].text).toContain('FEATURE: PLANNED, DELIVERED');
       expect(mockSearchService.search).not.toHaveBeenCalled();
     });
 
@@ -2095,7 +2089,7 @@ describe('SearchToolsProvider', () => {
 
     it.each([
       [{ workItemTypes: ['FEATURE'], designDoc: {} }],
-      [{ status: 'DONE' as const, designDoc: { status: 'READY' as const } }],
+      [{ status: ['COMPLETED'], designDoc: { status: 'READY' as const } }],
       [{ workItemTypes: ['FEATURE'], entityTypes: ['DESIGN_DOC' as const] }],
       [{ designDoc: {}, entityTypes: ['TASK' as const] }],
     ])(
@@ -2119,8 +2113,8 @@ describe('SearchToolsProvider', () => {
       const full = (await provider.unifiedSearch(
         {
           query: 'q',
-          workItemTypes: ['FEATURE'],
-          status: 'DONE',
+          workItemTypes: ['STANDARD'],
+          priority: 'HIGH',
           limit: 3,
           offset: 0,
         },
@@ -2128,7 +2122,10 @@ describe('SearchToolsProvider', () => {
         request(),
       )) as SearchResult;
 
-      expect(sentRequests()[0]!.embeddings?.maxResults).toBe(4);
+      expect(sentRequests()[0]!.embeddings).toMatchObject({
+        maxResults: 4,
+        offset: 0,
+      });
       expect(full.results.map((hit) => hit.id)).toEqual([
         'text-0',
         'text-1',
@@ -2142,8 +2139,8 @@ describe('SearchToolsProvider', () => {
       const last = (await provider.unifiedSearch(
         {
           query: 'q',
-          workItemTypes: ['FEATURE'],
-          status: 'DONE',
+          workItemTypes: ['STANDARD'],
+          priority: 'HIGH',
           limit: 3,
           offset: 3,
         },
@@ -2151,8 +2148,66 @@ describe('SearchToolsProvider', () => {
         request(),
       )) as SearchResult;
 
+      expect(sentRequests()[1]!.embeddings).toMatchObject({
+        maxResults: 4,
+        offset: 3,
+      });
       expect(last.total).toBe(3);
       expect(last.hasMore).toBe(false);
+    });
+
+    it('pages text hits and linked-only items so each appears exactly once', async () => {
+      // A backend holding 4 text hits and 4 items reached only by links,
+      // answering each request with the window it asks for.
+      const allText = textHits(4);
+      const allLinked = Array.from({ length: 4 }, (_, index) =>
+        makeResult({
+          entityId: `linked-${index}`,
+          score: 0.5 - index / 100,
+          sources: ['graph'],
+        }),
+      );
+      (mockSearchService.search as jest.Mock).mockImplementation(
+        async (_org, _project, searchRequest: UnifiedSearchRequest) => {
+          const textStart = searchRequest.embeddings?.offset ?? 0;
+          const textEnd =
+            textStart + (searchRequest.embeddings?.maxResults ?? 0);
+          const linkSize = searchRequest.graph?.size ?? 0;
+          const linkStart = (searchRequest.graph?.page ?? 0) * linkSize;
+          return makeSearchResponse([
+            ...allText.slice(textStart, textEnd),
+            ...allLinked.slice(linkStart, linkStart + linkSize),
+          ]);
+        },
+      );
+
+      const seen: string[] = [];
+      let hasMore = true;
+      for (let offset = 0; hasMore; offset += 3) {
+        const page = (await provider.unifiedSearch(
+          { query: 'q', workItemTypes: ['FEATURE'], limit: 3, offset },
+          dummyContext as any,
+          request(),
+        )) as SearchResult;
+        expect(page.results.length).toBeGreaterThan(0);
+        seen.push(...page.results.map((hit) => hit.id));
+        hasMore = page.hasMore;
+      }
+
+      expect(seen.sort()).toEqual(
+        [...allText, ...allLinked].map((hit) => hit.entityId).sort(),
+      );
+    });
+
+    it('rejects a page past the first results a linked search can rebuild', async () => {
+      const result = (await provider.unifiedSearch(
+        { query: 'q', workItemTypes: ['FEATURE'], limit: 10, offset: 90 },
+        dummyContext as any,
+        request(),
+      )) as any;
+
+      expect(result.isError).toBe(true);
+      expect(mockSearchService.search).not.toHaveBeenCalled();
     });
 
     it('keys the cache by every new filter', async () => {
@@ -2163,7 +2218,7 @@ describe('SearchToolsProvider', () => {
         {},
         { workItemTypes: ['FEATURE'] },
         { workItemTypes: ['GOAL'] },
-        { workItemTypes: ['FEATURE'], status: 'DONE' as const },
+        { workItemTypes: ['FEATURE'], status: ['DELIVERED'] },
         { workItemTypes: ['FEATURE'], priority: 'HIGH' as const },
         { workItemTypes: ['FEATURE'], initiativeId: OWNER_ID },
         { designDoc: {} },
@@ -2257,7 +2312,7 @@ describe('SearchToolsProvider', () => {
         {
           query: 'q',
           workItemTypes: ['FEATURE'],
-          status: 'DONE',
+          status: ['DELIVERED'],
           limit: 10,
           offset: 0,
         },

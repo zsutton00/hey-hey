@@ -24,11 +24,6 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { SearchProjection } from '../../generated/graphs';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
-import {
-  MCP_STATUS_GROUPS,
-  statusGroupOf,
-  type McpStatusGroup,
-} from '../../services/tasks/work-item-status-groups';
 import { HelpService } from '../../services/help.service';
 import { ProjectId } from '../../types';
 import {
@@ -101,6 +96,15 @@ const DESIGN_DOC_TEMPLATES = [
 ] as const;
 const DESIGN_DOC_STATUSES = ['DRAFTING', 'IN_REVIEW', 'READY'] as const;
 const MAX_WORK_ITEM_TYPES = 20;
+const MAX_STATUS_NAMES = 20;
+const MAX_TYPES_LISTED_IN_STATUS_ERROR = 5;
+/**
+ * A search that returns items reached only by following links rebuilds its
+ * list from the first result on every call, so each item keeps one position
+ * across pages. The embeddings request returns at most 100 results, one of
+ * which is held back to tell whether more exist.
+ */
+const MAX_LINKED_LIST_END = 99;
 
 /** Order-independent digest of a resolved exclusion, so cache keys stay small and stable. */
 const fingerprintEntityIds = (entityIds: readonly string[]): string =>
@@ -216,12 +220,15 @@ export const unifiedSearchParameters = z.object({
         'every query in a batch.',
     ),
   status: z
-    .enum(MCP_STATUS_GROUPS)
+    .array(z.string().min(1))
+    .min(1)
+    .max(MAX_STATUS_NAMES)
     .optional()
     .describe(
-      "Work item status group, matched by each status's meaning in its " +
-        "type's definition, so custom statuses match too. Limits the search " +
-        'to work items. Applies to every query in a batch.',
+      'Work item status names, matched exactly as the types define them, ' +
+        'e.g. ["IN_PROGRESS", "IN_REVIEW"]. Types can name their statuses ' +
+        'differently, so list the name each type you search uses. Limits ' +
+        'the search to work items. Applies to every query in a batch.',
     ),
   priority: z
     .enum(WORK_ITEM_PRIORITIES)
@@ -682,6 +689,50 @@ function isTextHit(item: UnifiedSearchResult): boolean {
   return item.sources?.includes('embeddings') ?? false;
 }
 
+type PageCut = {
+  paged: UnifiedSearchResult[];
+  linkedOnlyCount: number;
+  hasMore: boolean;
+};
+
+/** A page of text hits, which the text search already offset. */
+function pageTextHits(items: UnifiedSearchResult[], limit: number): PageCut {
+  const textHits = items.filter(isTextHit);
+
+  return {
+    paged: textHits.slice(0, limit),
+    linkedOnlyCount: 0,
+    // The one extra text hit requested says whether another page exists.
+    hasMore: textHits.length > limit,
+  };
+}
+
+/**
+ * A page cut from one list: every text hit in rank order, then the items
+ * reached only through links. Both were fetched from the first result, so
+ * an item keeps its position across calls: linked-only items fill the room
+ * text hits leave, and no text hit is pushed off a page and skipped by the
+ * next offset. The page itself is shown in score order.
+ */
+function pageTextThenLinked(
+  items: UnifiedSearchResult[],
+  offset: number,
+  limit: number,
+): PageCut {
+  const textHits = items.filter(isTextHit);
+  const linkedOnly = items.filter((item) => !isTextHit(item));
+  const list = [...textHits, ...linkedOnly];
+  const page = list.slice(offset, offset + limit);
+
+  return {
+    paged: [...page].sort(
+      (left, right) => (right.score ?? 0) - (left.score ?? 0),
+    ),
+    linkedOnlyCount: page.filter((item) => !isTextHit(item)).length,
+    hasMore: list.length > offset + limit,
+  };
+}
+
 const EMPTY_PAGE: SearchResultOutput = {
   results: [],
   total: 0,
@@ -854,6 +905,20 @@ export class SearchToolsProvider {
       );
     }
 
+    const searchedTypes =
+      taskTypes ?? this.workItemTypeRegistry.getActiveTypeKeys(projectId);
+    const statuses = status ? [...new Set(status)] : undefined;
+    if (statuses) {
+      const unknownStatusError = this.checkStatusNames(
+        statuses,
+        searchedTypes,
+        projectId,
+      );
+      if (unknownStatusError) {
+        return unknownStatusError;
+      }
+    }
+
     const textFilters = {
       ...(priority ? { priority } : {}),
       ...(initiativeId ? { initiativeId } : {}),
@@ -863,16 +928,7 @@ export class SearchToolsProvider {
     return {
       entityTypes: ['TASK'],
       ...(taskTypes ? { taskTypes } : {}),
-      ...(status
-        ? {
-            statuses: this.statusNamesInGroup(
-              status,
-              taskTypes ??
-                this.workItemTypeRegistry.getActiveTypeKeys(projectId),
-              projectId,
-            ),
-          }
-        : {}),
+      ...(statuses ? { statuses } : {}),
       ...(hasTextFilters ? { textFilters } : {}),
       // Link-following applies work item types, statuses and dates itself,
       // but not priority or initiative.
@@ -881,58 +937,43 @@ export class SearchToolsProvider {
   }
 
   /**
-   * Status names in `group` across the given types, read from each type's
-   * effective definition so custom statuses are grouped by their meaning.
+   * Status names are matched exactly. A name no searched type defines can
+   * never match, so reject it with the names those types do define.
    */
-  private statusNamesInGroup(
-    group: McpStatusGroup,
+  private checkStatusNames(
+    statuses: readonly string[],
     typeKeys: readonly string[],
     projectId: ProjectId,
-  ): string[] {
-    const groupsByName = new Map<string, Map<McpStatusGroup, string[]>>();
-
-    for (const typeKey of typeKeys) {
-      const rules = this.workItemTypeRegistry.getRulesForProject(
-        typeKey,
-        projectId,
-      );
-      if (!rules) {
-        this.logger.warn('Work item type not resolved for status filter', {
-          typeKey,
-          projectId,
-        });
-        continue;
-      }
-
-      for (const definedStatus of rules.statuses) {
-        const groups = groupsByName.get(definedStatus.name) ?? new Map();
-        const groupTypes = groups.get(statusGroupOf(definedStatus)) ?? [];
-        groups.set(statusGroupOf(definedStatus), [...groupTypes, typeKey]);
-        groupsByName.set(definedStatus.name, groups);
-      }
+  ): CallToolResult | undefined {
+    const namesByType = typeKeys.map((typeKey) => ({
+      typeKey,
+      names:
+        this.workItemTypeRegistry
+          .getRulesForProject(typeKey, projectId)
+          ?.statuses.map((definedStatus) => definedStatus.name) ?? [],
+    }));
+    const definedNames = new Set(namesByType.flatMap(({ names }) => names));
+    const unknownStatuses = statuses.filter((name) => !definedNames.has(name));
+    if (unknownStatuses.length === 0) {
+      return undefined;
     }
 
-    const names = [...groupsByName]
-      .filter(([, groups]) => groups.has(group))
-      .map(([name]) => name);
-
-    for (const name of names) {
-      const groups = groupsByName.get(name)!;
-      if (groups.size > 1) {
-        this.logger.warn(
-          'Status name belongs to different groups in different types; ' +
-            'matching it for every type',
-          {
-            status: name,
-            requestedGroup: group,
-            typeKeysByGroup: Object.fromEntries(groups),
-            projectId,
-          },
-        );
-      }
-    }
-
-    return names;
+    this.logger.warn('unified_search rejected unknown status names', {
+      unknownStatuses,
+      typeKeys,
+      projectId,
+    });
+    const defined =
+      namesByType.length <= MAX_TYPES_LISTED_IN_STATUS_ERROR
+        ? namesByType
+            .map(({ typeKey, names }) => `${typeKey}: ${names.join(', ')}`)
+            .join('; ')
+        : [...definedNames].join(', ');
+    return mcpError(
+      `No searched work item type has status ` +
+        `${unknownStatuses.map((name) => `"${name}"`).join(', ')}. Status ` +
+        `names are matched exactly. Defined statuses: ${defined}.`,
+    );
   }
 
   @Tool({
@@ -1019,9 +1060,10 @@ export class SearchToolsProvider {
       'Narrow by type: pass `workItemTypes` to search only those work item ' +
       'types, e.g. { query, workItemTypes: ["FEATURE", "GOAL"] } or a ' +
       'project-defined key such as ["MODE"]; no entityTypes is needed. ' +
-      'Narrow work items further with `status` (BACKLOG, IN_PROGRESS, ' +
-      'IN_REVIEW, DONE, CANCELLED, matched by meaning so custom statuses ' +
-      'count), `priority` and `initiativeId`; each of these alone also ' +
+      'Narrow work items further with `status` (status names matched ' +
+      'exactly, e.g. ["IN_PROGRESS"]; types can name statuses differently, ' +
+      'so list the name each searched type uses), `priority` and ' +
+      '`initiativeId`; each of these alone also ' +
       'limits the search to work items. Pass `designDoc` to search design ' +
       'docs, optionally by `template`, `status` and `tags`, e.g. { query, ' +
       'designDoc: { status: "READY" } }. Work item filters and designDoc ' +
@@ -1083,6 +1125,24 @@ export class SearchToolsProvider {
 
     const typedScope = this.resolveTypedScope(params, projectId);
     if (isToolError(typedScope)) return typedScope;
+
+    const listEnd = offset + limit;
+    if (
+      typedScope.includeLinkedOnly &&
+      match !== 'exact' &&
+      listEnd > MAX_LINKED_LIST_END
+    ) {
+      this.logger.warn('unified_search rejected a page past the typed limit', {
+        offset,
+        limit,
+        maxListEnd: MAX_LINKED_LIST_END,
+      });
+      return mcpError(
+        `This search pages through its first ${MAX_LINKED_LIST_END} ` +
+          `results only, and offset ${offset} with limit ${limit} goes past ` +
+          'them. Narrow the query or filters instead of paging further.',
+      );
+    }
 
     const hasSingle = typeof query === 'string' && query.length > 0;
     const hasMulti = Array.isArray(queries) && queries.length > 0;
@@ -1265,8 +1325,6 @@ export class SearchToolsProvider {
       return cached;
     }
 
-    const graphPage = Math.floor(offset / limit);
-
     // Only attach a range when at least one bound is supplied so an
     // unfiltered call produces exactly the same request as before. Routing
     // through common filters reaches both retrieval services.
@@ -1288,6 +1346,16 @@ export class SearchToolsProvider {
       ...(excludeEntityIds ? { excludeEntityIds } : {}),
     };
     const embeddingsFilters = textFilters ? { filters: textFilters } : {};
+
+    // With linked-only items the page is cut from a list built from the first
+    // result, so the same items hold the same positions on every call.
+    // Otherwise the text search pages itself.
+    const textWindow = includeLinkedOnly
+      ? { maxResults: offset + limit + 1, offset: 0 }
+      : { maxResults: limit + 1, offset };
+    const linkWindow = includeLinkedOnly
+      ? { page: 0, size: offset + limit + 1 }
+      : { page: Math.floor(offset / limit), size: limit };
 
     // Exact mode is embeddings-only: graph traversal would add entities that
     // do not contain the phrase, and a score cutoff would drop literal hits.
@@ -1316,14 +1384,10 @@ export class SearchToolsProvider {
           embeddings: {
             queryMode: 'default',
             // One extra text hit tells us whether another page exists.
-            maxResults: limit + 1,
-            offset,
+            ...textWindow,
             ...embeddingsFilters,
           },
-          graph: {
-            page: graphPage,
-            size: limit,
-          },
+          graph: linkWindow,
         };
 
     const response = await this.unifiedSearchService.search(
@@ -1335,22 +1399,10 @@ export class SearchToolsProvider {
     );
 
     const items = response.results ?? [];
-    // Text hits are the paged stream: `offset` and `limit` count them, and
-    // the extra one requested says whether another page exists. Items reached
-    // only through links join the page in the room text hits leave, so no
-    // text hit is ever pushed off a page and skipped by the next offset.
-    const textHits = items.filter(isTextHit);
-    const pageTextHits = textHits.slice(0, limit);
-    const linkedOnly = includeLinkedOnly
-      ? items
-          .filter((item) => !isTextHit(item))
-          .slice(0, limit - pageTextHits.length)
-      : [];
-    const paged = [...pageTextHits, ...linkedOnly].sort(
-      (left, right) => (right.score ?? 0) - (left.score ?? 0),
-    );
+    const { paged, linkedOnlyCount, hasMore } = includeLinkedOnly
+      ? pageTextThenLinked(items, offset, limit)
+      : pageTextHits(items, limit);
     const mapped = paged.map(mapResult);
-    const hasMore = textHits.length > limit;
 
     const result: SearchResultOutput = {
       results: mapped,
@@ -1365,7 +1417,7 @@ export class SearchToolsProvider {
       limit,
       offset,
       rawCount: items.length,
-      linkedOnlyCount: linkedOnly.length,
+      linkedOnlyCount,
       returnedCount: mapped.length,
       hasMore,
     });
