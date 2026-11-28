@@ -788,6 +788,7 @@ describe('settled eval usage evidence', () => {
       const recorded = attempt('agent_search');
       recorded.configuration.target.provider = provider;
       h.runPrompt.mockImplementationOnce(async () => {
+        h.execution.recordPreparation(recorded.targetSessionId, 0.25);
         await recordProviderUsage(h.runStore, recorded.targetSessionId, {
           inputTokens: 120,
           outputTokens: 8,
@@ -846,6 +847,7 @@ describe('settled eval usage evidence', () => {
         outputTokens: 8,
         cacheReadInputTokens: 500000,
       });
+      expect(Number.isInteger(usage?.elapsedMs)).toBe(true);
       expect(usage?.cost).toEqual({ state: 'available', amount: 1.25, currency: 'USD' });
       expect(measurements?.some((entry) => entry.scope === 'JUDGE')).toBe(false);
       if (provider === 'codex') {
