@@ -105,7 +105,12 @@ function parseChecks(markdown: string): EvalCheckDefinition[] {
 
 function parseRubric(markdown: string): EvalRubricDimension[] {
   const used = new Set<string>();
-  return parseListItems(markdown).map((entry, index) => {
+  const entries = parseListItems(markdown);
+  if (entries.length === 0 && markdown) {
+    return [{ key: 'overall', name: 'Overall quality', description: markdown }];
+  }
+
+  return entries.map((entry, index) => {
     const separator = entry.search(/[:—]|\s-\s/);
     const name = (separator > 0 ? entry.slice(0, separator) : entry)
       .replace(/[*_`]/g, '')

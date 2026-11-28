@@ -60,6 +60,7 @@ import {
 import { emitNormalizedSubagentEvent } from '../agents/subagent-event-pipe';
 import { buildSubmissionToolsMcpConfig } from '../agents/submission-tools/mcp-config';
 import { summarizeClaudeInitToolExposure } from '../agents/providers/claude/init-tool-exposure';
+import type { PassThroughSubmissionToolDeclaration } from '../agents/submission-tools/types';
 import type { SubmissionToolRegistry } from '../agents/submission-tools/registry';
 import type { LocalAgentEndpoint } from '../server/local-base-url';
 import type { ServerLogger } from '../server/logger';
@@ -307,6 +308,7 @@ const applyCodexWorkspaceContainment = (
 
 export interface SubAgentArgs {
   usageExecution?: ReportUsageExecution;
+  childSubmissionTool?: PassThroughSubmissionToolDeclaration;
   onProviderSessionId?: (id: string) => Promise<void>;
   reportProxy?: CreateReportProxy;
   session: AgenticSession;
@@ -682,21 +684,25 @@ export class SubAgent {
       config.submissionTools !== 'none' &&
       runRegistration &&
       cliBaseUrl &&
-      runRegistration.tools.length > 0
+      (runRegistration.tools.length > 0 || this.args.childSubmissionTool)
     ) {
-      const childTools = config.submissionToolNames
-        ? runRegistration.tools.filter((tool) => config.submissionToolNames?.includes(tool.name))
+      const availableTools = this.args.childSubmissionTool
+        ? [...runRegistration.tools, this.args.childSubmissionTool]
         : runRegistration.tools;
-      const childRegistration = this.args.usageExecution
-        ? submissionToolRegistry.registerChild(
-            {
-              ...runRegistration,
-              tools: childTools,
-              activeToolNames: childTools.map((tool) => tool.name),
-            },
-            this.args.usageExecution.executionId,
-          )
-        : runRegistration;
+      const childTools = config.submissionToolNames
+        ? availableTools.filter((tool) => config.submissionToolNames?.includes(tool.name))
+        : availableTools;
+      const childRegistration =
+        this.args.usageExecution || this.args.childSubmissionTool
+          ? submissionToolRegistry.registerChild(
+              {
+                ...runRegistration,
+                tools: childTools,
+                activeToolNames: childTools.map((tool) => tool.name),
+              },
+              this.args.usageExecution?.executionId,
+            )
+          : runRegistration;
       if (childRegistration !== runRegistration) {
         this.releaseSubmissionContext = () =>
           submissionToolRegistry.releaseChild(childRegistration.token);

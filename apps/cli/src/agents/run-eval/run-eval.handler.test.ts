@@ -1,3 +1,4 @@
+import { EvalAssessmentSubmission } from './eval-judge.handler';
 import { oneMessageInputs } from './eval-case-inputs.fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { LocalPromptType, type LocalRunEvalPromptPayload } from '@hey-hey/contracts/agent-bridge';
@@ -111,16 +112,20 @@ describe('runEvalHandler', () => {
           if (typeof onIdentity === 'function') {
             await onIdentity(providerSessionId);
           }
-          return {
-            providerSessionId,
-            assistantCompleted: true,
-            outputText: JSON.stringify({
-              checkResults: [{ checkId: 'c1', passed: true, explanation: 'ok' }],
-              recognition: { recognized: true, explanation: 'noticed' },
-              quality: [{ key: 'relevance', name: 'Relevance', score: 4, explanation: 'good' }],
-            }),
-            usage: {},
-          };
+          if (
+            handlerId === 'eval_judge' &&
+            request['childSubmissionTool'] instanceof EvalAssessmentSubmission
+          ) {
+            request['childSubmissionTool'].execute({
+              runId: 'run',
+              args: {
+                checkResults: [{ checkId: 'c1', passed: true, explanation: 'ok' }],
+                recognition: { recognized: true, explanation: 'noticed' },
+                quality: [{ key: 'relevance', name: 'Relevance', score: 4, explanation: 'good' }],
+              },
+            });
+          }
+          return { providerSessionId, assistantCompleted: true, outputText: 'Done.', usage: {} };
         },
       );
       const reports = new Map<string, Record<string, unknown>>([

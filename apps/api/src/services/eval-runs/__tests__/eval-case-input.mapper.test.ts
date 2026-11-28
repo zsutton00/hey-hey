@@ -97,6 +97,20 @@ describe('toEvalRunCaseInput', () => {
     expect(JSON.stringify(input.target)).not.toContain('mockup proposal');
   });
 
+  it('carries a reviewed prose rubric into the judge input', () => {
+    const prose =
+      'Is the explanation correct and complete without padding? Does it separate what the CLI does from what the browser does?';
+    const input = toEvalRunCaseInput({
+      ...completeCase,
+      sections: completeCase.sections.map((entry) =>
+        entry.key === 'rubric' ? section('rubric', prose) : entry,
+      ),
+    });
+    expect(input.grading.rubric).toEqual([
+      { key: 'overall', name: 'Overall quality', description: prose },
+    ]);
+  });
+
   it.each([
     ['feature', 'TASK'],
     ['goal', 'TASK'],
