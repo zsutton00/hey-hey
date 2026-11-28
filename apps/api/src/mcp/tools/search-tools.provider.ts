@@ -214,10 +214,10 @@ export const unifiedSearchParameters = z.object({
     .optional()
     .describe(
       'Work item type keys to search, exactly as the project defines them: ' +
-        'FEATURE, GOAL, PLAN, STANDARD (a task), BUG, CONTRACT, DIAGRAM, or a ' +
-        'project-defined key such as "MODE" or "decision". Limits the search ' +
-        'to work items of these types; no entityTypes needed. Applies to ' +
-        'every query in a batch.',
+        'FEATURE, GOAL, PLAN, STANDARD (a task), BUG, CONTRACT, DIAGRAM, ' +
+        'DIAGRAM_ELEMENT, or a project-defined key such as "MODE" or ' +
+        '"decision". Limits the search to work items of these types; no ' +
+        'entityTypes needed. Applies to every query in a batch.',
     ),
   status: z
     .array(z.string().min(1))
@@ -1058,7 +1058,7 @@ export class SearchToolsProvider {
       'every query of a batch, and every filter is applied before results ' +
       'are paged.\n\n' +
       'Narrow by type: pass `workItemTypes` to search only those work item ' +
-      'types, e.g. { query, workItemTypes: ["FEATURE", "GOAL"] } or a ' +
+      'types, e.g. { query, workItemTypes: ["DIAGRAM"] } or a ' +
       'project-defined key such as ["MODE"]; no entityTypes is needed. ' +
       'Narrow work items further with `status` (status names matched ' +
       'exactly, e.g. ["IN_PROGRESS"]; types can name statuses differently, ' +
