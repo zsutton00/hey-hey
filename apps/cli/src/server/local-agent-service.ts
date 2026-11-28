@@ -6,10 +6,14 @@ import type {
   CliReadWorkspaceSkillsListEnvelopeBody,
   CliReadResponseDto,
 } from '@hey-hey/contracts/agent-bridge';
-import type {
-  ConversationWorkflowRuntime,
-  CreateConversationWorkflowInput,
-  CreateConversationWorkflowResult,
+import {
+  routeConversationWorkflowInput,
+  type ConversationWorkflowInput,
+  type ConversationWorkflowInputConsumer,
+  type ConversationWorkflowInputRouting,
+  type ConversationWorkflowRuntime,
+  type CreateConversationWorkflowInput,
+  type CreateConversationWorkflowResult,
 } from '../conversation-workflow';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
 import type { RepoMappingStore } from '../repo/index';
@@ -232,6 +236,33 @@ export class LocalAgentService {
     }
 
     return this.conversationWorkflows.create(input);
+  }
+
+  /** Gives an accepted user input to the workflow bound to its conversation. */
+  public routeConversationWorkflowInput(
+    capability: AdmittedHostAction,
+    input: ConversationWorkflowInput,
+  ): Promise<ConversationWorkflowInputRouting> {
+    this.assertCapability(capability, 'CONVERSATION_TRIGGER');
+    if (!this.conversationWorkflows) {
+      throw new Error('Conversation workflows are not ready.');
+    }
+
+    return routeConversationWorkflowInput(this.conversationWorkflows, input, this.logger);
+  }
+
+  /**
+   * Evidence that this session's workflow already applied an input, for a re-signed
+   * retry whose original authority expired. It reads only; nothing is delivered.
+   */
+  public findConsumedWorkflowInput(
+    conversationId: string,
+    agentSessionId: string,
+    inputId: string,
+  ): ConversationWorkflowInputConsumer | null {
+    return (
+      this.conversationWorkflows?.findConsumer(conversationId, agentSessionId, inputId) ?? null
+    );
   }
 
   public stopRun(runId: string): Promise<void> {

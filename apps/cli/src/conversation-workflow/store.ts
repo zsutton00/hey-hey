@@ -39,6 +39,12 @@ const LAYOUT_MIGRATIONS: readonly string[] = [
     PRIMARY KEY (workflow_id, input_id)
   );
   `,
+  // The signed operation that delivered a person's input, so a re-signed retry can be
+  // matched to it. Turn outcomes, and inputs saved before this layout, have none.
+  `
+  ALTER TABLE consumed_inputs ADD COLUMN operation_id TEXT;
+  ALTER TABLE consumed_inputs ADD COLUMN operation_fingerprint TEXT;
+  `,
 ];
 
 /** Handler inputs are the handler's to check, when Run builds the Turn. */
@@ -111,10 +117,32 @@ export type ConversationWorkflowInsert =
   | { readonly status: 'already_created'; readonly workflowId: string }
   | { readonly status: 'conversation_busy'; readonly workflowId: string };
 
+/** The signed operation that carried a person's input to this CLI. */
+export interface ConversationWorkflowOperation {
+  readonly operationId: string;
+  readonly operationFingerprint: string;
+}
+
 export interface ConsumedConversationWorkflowInput {
   readonly inputId: string;
   readonly kind: string;
+  readonly operation?: ConversationWorkflowOperation;
 }
+
+/** A workflow of the conversation and session that already applied an input, finished or not. */
+export interface ConversationWorkflowInputConsumer {
+  readonly workflowId: string;
+  readonly active: boolean;
+  /** Null for an input saved before operations were recorded. */
+  readonly operation: ConversationWorkflowOperation | null;
+}
+
+const consumerRowSchema = z.object({
+  workflow_id: z.string(),
+  active: z.number(),
+  operation_id: z.string().nullable(),
+  operation_fingerprint: z.string().nullable(),
+});
 
 /** The whole database cannot be used. Its file is left as it was found. */
 export class ConversationWorkflowStoreUnavailableError extends Error {
@@ -349,6 +377,39 @@ export class ConversationWorkflowStore {
     );
   }
 
+  /**
+   * The workflow, active or finished, that already applied this input for this
+   * conversation and Agent Session. Another session's workflows are never read.
+   */
+  public findConsumer(
+    conversationId: string,
+    agentSessionId: string,
+    inputId: string,
+  ): ConversationWorkflowInputConsumer | null {
+    if (!existsSync(this.filePath)) {
+      return null;
+    }
+    const found = this.open()
+      .prepare(
+        `SELECT w.workflow_id, w.active, c.operation_id, c.operation_fingerprint
+           FROM consumed_inputs c
+           JOIN workflows w ON w.workflow_id = c.workflow_id
+          WHERE w.conversation_id = ? AND w.agent_session_id = ? AND c.input_id = ?`,
+      )
+      .get(conversationId, agentSessionId, inputId);
+    if (!found) {
+      return null;
+    }
+
+    const row = consumerRowSchema.parse(found);
+    const operation =
+      row.operation_id !== null && row.operation_fingerprint !== null
+        ? { operationId: row.operation_id, operationFingerprint: row.operation_fingerprint }
+        : null;
+
+    return { workflowId: row.workflow_id, active: row.active === 1, operation };
+  }
+
   /** Writes the new position and the input that produced it in one transaction. */
   public apply(change: {
     workflow: StoredConversationWorkflow;
@@ -366,10 +427,18 @@ export class ConversationWorkflowStore {
       this.writeRouting(change.workflow, change.routing, change.active);
       database
         .prepare(
-          `INSERT INTO consumed_inputs (workflow_id, input_id, input_kind, applied_at)
-           VALUES (?, ?, ?, ?)`,
+          `INSERT INTO consumed_inputs
+             (workflow_id, input_id, input_kind, applied_at, operation_id, operation_fingerprint)
+           VALUES (?, ?, ?, ?, ?, ?)`,
         )
-        .run(workflowId, change.input.inputId, change.input.kind, new Date().toISOString());
+        .run(
+          workflowId,
+          change.input.inputId,
+          change.input.kind,
+          new Date().toISOString(),
+          change.input.operation?.operationId ?? null,
+          change.input.operation?.operationFingerprint ?? null,
+        );
 
       return 'applied';
     });

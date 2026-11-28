@@ -43,6 +43,9 @@ import type {
 import {
   LocalPromptType,
   type AgentTrigger,
+  type AgentTriggerStartRun,
+  type AgentTriggerUserMessage,
+  type AgentTriggerWorkflowInput,
   type MonitorCommandAcknowledgement,
 } from '@hey-hey/contracts/agent-bridge';
 import type {
@@ -56,6 +59,7 @@ import { buildCodeReviewRequest } from '../../agents/review-subagent/review-requ
 import {
   START_RUN_TRIGGER_SENTINEL,
   USER_MESSAGE_TRIGGER_SENTINEL,
+  WORKFLOW_INPUT_TRIGGER_SENTINEL,
   validateTriggerPayload,
   validateUserMessageTriggerPayload,
   type StartRunTriggerPayload,
@@ -78,7 +82,10 @@ import type { TriggerVerifier, VerificationDropReason, VerifiedTriggerFrame } fr
 import type { HostActionAdmission } from '../controller-authorization/host-action-admission';
 import type { HostActionAdmissionRequest } from '../controller-authorization/types';
 import type { AdmittedHostAction } from '../controller-authorization/types';
-import { readCliWorkflowLaunch } from '../../conversation-workflow';
+import {
+  readCliWorkflowLaunch,
+  type ConversationWorkflowInputRouting,
+} from '../../conversation-workflow';
 import type { ApplicationEffectLaunchBodyV2, ExactActionDeliveryBodyV2 } from './protocol-v2';
 import type { AdmissionEnvelopeAuthorization } from '@hey-hey/contracts/api/models';
 import type { ExecutableEnvelopeAuthorization } from '../controller-authorization/types';
@@ -181,6 +188,34 @@ export interface TriggerFrameRouterDependencies {
 /** The disposition the admission commit recorded, never the record's current state. */
 const acknowledgedDisposition = (record: ReadableInputRecord): AgentInputDisposition =>
   record.admissionDisposition === 'immediate' ? 'IMMEDIATE' : 'QUEUED';
+
+/**
+ * Settles a routed workflow input. Accepted means the workflow took it now or
+ * already had; a rejection is final; no acknowledgement means try again.
+ */
+const workflowInputAcknowledgement = (
+  body: Pick<AgentTriggerWorkflowInput, 'operationId' | 'operationFingerprint'>,
+  routing: ConversationWorkflowInputRouting,
+): AgentOperationDispatchAcknowledgement | undefined => {
+  switch (routing.status) {
+    case 'delivered':
+      return {
+        status: 'ACCEPTED',
+        operationId: body.operationId,
+        operationFingerprint: body.operationFingerprint,
+        replayed: routing.replayed,
+        inputDisposition: 'NONE',
+      };
+    case 'not_bound':
+      return { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_NOT_BOUND' };
+    case 'step_mismatch':
+      return { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_STEP_MISMATCH' };
+    case 'operation_mismatch':
+      return { status: 'REJECTED', stage: 'ADMISSION', reason: 'OPERATION_FINGERPRINT_MISMATCH' };
+    case 'unavailable':
+      return undefined;
+  }
+};
 
 const logDropped = (logger: ServerLogger, fields: Record<string, unknown>): void => {
   logger.warn('trigger-verification.frame.dropped', fields);
@@ -1057,6 +1092,12 @@ export class TriggerFrameRouter {
     // `localAgentService.createRun` — it short-circuits when the persisted
     // run already exists for `payload.agentSessionId`, so the dispatcher
     // always invokes `createRun` and lets the service no-op.
+    // An accepted review answer goes to the conversation's workflow before any
+    // handler is selected; the workflow store, not Run, records it.
+    if (verified.body.promptType === WORKFLOW_INPUT_TRIGGER_SENTINEL) {
+      return this.deliverReviewAnswer(capability, verified.body, conversationId);
+    }
+
     if (verified.body.promptType === START_RUN_TRIGGER_SENTINEL) {
       const bodyWithPayload = verified.body as unknown as { payload?: unknown };
       let payload: StartRunTriggerPayload;
@@ -1170,7 +1211,7 @@ export class TriggerFrameRouter {
         conversationId,
         handlerPromptType: payload.handlerPromptType,
         workflowName: payload.workflowName,
-        workflowOwner: payload.workflowOwner,
+        workflowOwner: verified.body.workflowOwner,
         agentSessionId: payload.agentSessionId,
         serviceIds: payload.serviceIds,
         launchServiceId: payload.launchServiceId,
@@ -1197,7 +1238,13 @@ export class TriggerFrameRouter {
         ) {
           throw new Error('Materialized Run is not bound to the conversation.');
         }
-        await this.createCliWorkflow(capability, payload, conversationId, operationId);
+        await this.createCliWorkflow(
+          capability,
+          verified.body.workflowOwner,
+          payload,
+          conversationId,
+          operationId,
+        );
         await this.operationReceiptStore.complete(operationId, operationFingerprint, true);
         this.beginContinuationStartup(payload, conversationId, operationId);
         this.dependencies.operationTimeline?.recordDurationAt(
@@ -1318,6 +1365,19 @@ export class TriggerFrameRouter {
           reason: 'SCHEMA_INVALID',
         } satisfies AgentOperationDispatchAcknowledgement;
       }
+      // Workflow-defined text belongs to a CLI workflow when one holds the
+      // conversation; otherwise the workflow service resolves it as before.
+      if (payload.handlerPromptType === LocalPromptType.WorkflowDefined) {
+        const routed = await this.routeWorkflowText(
+          capability,
+          verified.body,
+          conversationId,
+          payload.userMessage,
+        );
+        if (routed.routed) {
+          return routed.acknowledgement;
+        }
+      }
     }
 
     const bindingResolution = this.conversationRunResolver.resolveForDispatch(conversationId);
@@ -1401,17 +1461,88 @@ export class TriggerFrameRouter {
     );
   }
 
+  private async deliverReviewAnswer(
+    capability: AdmittedHostAction,
+    body: AgentTriggerWorkflowInput,
+    conversationId: string,
+  ): Promise<AgentOperationDispatchAcknowledgement | void> {
+    const { agentSessionId, input } = body.payload;
+    const routing = await this.dependencies.agentService.routeConversationWorkflowInput(
+      capability,
+      {
+        conversationId,
+        agentSessionId,
+        operation: {
+          operationId: body.operationId,
+          operationFingerprint: body.operationFingerprint,
+        },
+        event: {
+          type: 'review_answer',
+          messageId: body.sourceUserMessageId,
+          step: input.nodeId,
+          action: input.action,
+          ...(input.payload !== undefined ? { payload: input.payload } : {}),
+        },
+      },
+    );
+
+    return workflowInputAcknowledgement(body, routing);
+  }
+
+  /** Routes workflow-defined text to the conversation's CLI workflow, if it has one. */
+  private async routeWorkflowText(
+    capability: AdmittedHostAction,
+    body: AgentTriggerUserMessage,
+    conversationId: string,
+    text: string,
+  ): Promise<
+    | { readonly routed: false }
+    | {
+        readonly routed: true;
+        readonly acknowledgement: AgentOperationDispatchAcknowledgement | void;
+      }
+  > {
+    const resolution = this.conversationRunResolver.resolveForDispatch(conversationId);
+    if (resolution.status !== 'resolved') {
+      return { routed: false };
+    }
+    const run = await this.dependencies.runStore.getRun(resolution.runId);
+    const agentSessionId = run?.contextMetadata.agentSessionId;
+    if (!agentSessionId) {
+      return { routed: false };
+    }
+
+    const routing = await this.dependencies.agentService.routeConversationWorkflowInput(
+      capability,
+      {
+        conversationId,
+        agentSessionId,
+        operation: {
+          operationId: body.operationId,
+          operationFingerprint: body.operationFingerprint,
+        },
+        event: { type: 'text_reply', messageId: body.sourceUserMessageId, text },
+      },
+    );
+    if (routing.status === 'not_bound' && routing.reason === 'not_found') {
+      return { routed: false };
+    }
+
+    return { routed: true, acknowledgement: workflowInputAcknowledgement(body, routing) };
+  }
+
   /**
    * Creates the CLI workflow a verified start names, after its Run is bound and
    * before the start is accepted. A redelivered start finds the same workflow.
    */
   private async createCliWorkflow(
     capability: AdmittedHostAction,
+    workflowOwner: AgentTriggerStartRun['workflowOwner'],
     payload: StartRunTriggerPayload,
     conversationId: string,
     operationId: string,
   ): Promise<void> {
-    const launch = readCliWorkflowLaunch(payload);
+    const launch = readCliWorkflowLaunch(workflowOwner, payload);
     if (!launch) {
       return;
     }
@@ -1701,7 +1832,9 @@ export class TriggerFrameRouter {
     if (verified.kind !== 'trigger.conversation') return null;
     const body = verified.body;
     const operation =
-      body.promptType === 'start_run' || body.promptType === 'user_message'
+      body.promptType === 'start_run' ||
+      body.promptType === 'user_message' ||
+      body.promptType === WORKFLOW_INPUT_TRIGGER_SENTINEL
         ? body
         : body.inputExecution;
     if (!operation) return null;
@@ -1715,6 +1848,13 @@ export class TriggerFrameRouter {
       this.dependencies.logger,
     );
     if (resolution.status !== 'resolved') return null;
+    // A person's input to a CLI workflow is recorded by the workflow, not by Run.
+    if (body.promptType === WORKFLOW_INPUT_TRIGGER_SENTINEL || body.promptType === 'user_message') {
+      const applied = this.reconcileWorkflowInput(body, conversationId, resolution.agentSessionId);
+      if (applied || body.promptType === WORKFLOW_INPUT_TRIGGER_SENTINEL) {
+        return applied;
+      }
+    }
     const record = (
       await this.dependencies.agentService.inputAdmission.owner.session(resolution.agentSessionId)
     ).find((input) => input.key === operation.operationId);
@@ -1743,6 +1883,49 @@ export class TriggerFrameRouter {
       operationFingerprint: operation.operationFingerprint,
       replayed: true,
       inputDisposition: acknowledgedDisposition(record),
+    };
+  }
+
+  /**
+   * Proof that this session's CLI workflow already applied the input under this
+   * exact signed operation. It reads only: a workflow is never moved here.
+   */
+  private reconcileWorkflowInput(
+    body: AgentTriggerWorkflowInput | AgentTriggerUserMessage,
+    conversationId: string,
+    agentSessionId: string,
+  ): AgentOperationDispatchAcknowledgement | null {
+    if (
+      body.promptType === WORKFLOW_INPUT_TRIGGER_SENTINEL &&
+      body.payload.agentSessionId !== agentSessionId
+    ) {
+      return null;
+    }
+    const consumer = this.dependencies.agentService.findConsumedWorkflowInput(
+      conversationId,
+      agentSessionId,
+      body.sourceUserMessageId,
+    );
+    if (
+      consumer?.operation?.operationId !== body.operationId ||
+      consumer.operation.operationFingerprint !== body.operationFingerprint
+    ) {
+      return null;
+    }
+    this.dependencies.logger.info('trigger-verification.workflow_input.reconciled', {
+      conversationId,
+      agentSessionId,
+      operationId: body.operationId,
+      workflowId: consumer.workflowId,
+      workflowActive: consumer.active,
+    });
+
+    return {
+      status: 'ACCEPTED',
+      operationId: body.operationId,
+      operationFingerprint: body.operationFingerprint,
+      replayed: true,
+      inputDisposition: 'NONE',
     };
   }
 

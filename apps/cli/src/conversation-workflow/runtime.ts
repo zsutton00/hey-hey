@@ -18,6 +18,8 @@ import {
   CONVERSATION_WORKFLOW_DATABASE_FILE,
   ConversationWorkflowStore,
   type ConversationWorkflowBinding,
+  type ConversationWorkflowInputConsumer,
+  type ConversationWorkflowOperation,
   type ConversationWorkflowRead,
   type ConversationWorkflowRouting,
   type StoredConversationWorkflow,
@@ -206,14 +208,27 @@ export class ConversationWorkflowRuntime {
     return { status: 'found', workflow: read.workflow };
   }
 
-  /** Applies one input or Turn outcome, then schedules any Turn the new step asks for. */
+  /** The workflow of this conversation and session that already applied an input, finished or not. */
+  public findConsumer(
+    conversationId: string,
+    agentSessionId: string,
+    inputId: string,
+  ): ConversationWorkflowInputConsumer | null {
+    return this.store.findConsumer(conversationId, agentSessionId, inputId);
+  }
+
+  /**
+   * Applies one input or Turn outcome, then schedules any Turn the new step asks for.
+   * `operation` is the signed operation that carried a person's input, saved with it.
+   */
   public async deliver(
     workflowId: string,
     event: DeliveredConversationWorkflowEvent,
+    operation?: ConversationWorkflowOperation,
   ): Promise<ConversationWorkflowDelivery> {
     // The Turn request stays outside the serialized application, because Run may
     // start or settle a Turn (and report back here) before the request returns.
-    const applied = await this.serialize(() => this.applyOnce(workflowId, event));
+    const applied = await this.serialize(() => this.applyOnce(workflowId, event, operation));
 
     if (applied.next) {
       await this.requestTurn(applied.next.binding, applied.next.turn);
@@ -365,6 +380,7 @@ export class ConversationWorkflowRuntime {
   private async applyOnce(
     workflowId: string,
     event: DeliveredConversationWorkflowEvent,
+    operation?: ConversationWorkflowOperation,
   ): Promise<AppliedEvent> {
     const inputId = conversationWorkflowInputId(event);
     const identity = { workflowId, eventType: event.type, inputId };
@@ -411,6 +427,9 @@ export class ConversationWorkflowRuntime {
     ) {
       return ignore('ignored_foreign_turn', 'step_is_not_waiting_on_this_turn_request');
     }
+    if (event.type === 'review_answer' && event.step !== workflow.routing.step) {
+      return ignore('ignored_not_accepted', 'answer_was_accepted_for_another_step');
+    }
 
     const definition = this.registry.require(workflow.workflowType);
     const next = applyWorkflowEvent(definition, workflow.routing, event);
@@ -439,7 +458,7 @@ export class ConversationWorkflowRuntime {
         : { awaitedTurnRequestId: null, unstartedTurnRequest: null };
     const written = this.store.apply({
       workflow,
-      input: { inputId, kind: event.type },
+      input: { inputId, kind: event.type, ...(operation ? { operation } : {}) },
       routing: {
         ...next.position,
         awaitedTurnRequestId: turn?.turnRequestId ?? carried.awaitedTurnRequestId,

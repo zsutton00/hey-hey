@@ -2221,11 +2221,17 @@ describe('createTestRouter', () => {
   };
 
   const buildVerifiedStartRun = (
-    overrides: { payload?: unknown; nonce?: string; triggerMessageId?: string } = {},
+    overrides: {
+      payload?: unknown;
+      nonce?: string;
+      triggerMessageId?: string;
+      workflowOwner?: 'CLI';
+    } = {},
   ): VerifiedTriggerFrame => {
     const payload = overrides.payload ?? VALID_START_RUN_PAYLOAD;
     const triggerMessageId = overrides.triggerMessageId ?? 'trigger-msg-start';
     const nonce = overrides.nonce ?? 'n-start-run';
+    const owner = overrides.workflowOwner ? { workflowOwner: overrides.workflowOwner } : {};
     return {
       kind: 'trigger.conversation',
       frame: {
@@ -2244,6 +2250,7 @@ describe('createTestRouter', () => {
           operationFingerprint: '0'.repeat(64),
           promptType: 'start_run',
           triggerMessageId,
+          ...owner,
           payload,
         } as unknown as never,
       },
@@ -2252,6 +2259,7 @@ describe('createTestRouter', () => {
         operationFingerprint: '0'.repeat(64),
         promptType: 'start_run',
         triggerMessageId,
+        ...owner,
         payload,
       } as never,
     };
@@ -2795,7 +2803,10 @@ describe('createTestRouter', () => {
       }),
     };
 
-    const startWith = async (payload: Record<string, unknown>) => {
+    const startWith = async (
+      payload: Record<string, unknown>,
+      workflowOwner: 'CLI' | null = 'CLI',
+    ) => {
       const dataDirectory = await mkdtemp(path.join(tmpdir(), 'cli-workflow-launch-'));
       const runStore = createTestRunStore();
       const conversationWorkflows = new ConversationWorkflowRuntime({
@@ -2812,7 +2823,13 @@ describe('createTestRouter', () => {
       });
       const sendMessage = vi.fn();
       const router = createTestRouter({
-        verifier: buildVerifier({ ok: true, verified: buildVerifiedStartRun({ payload }) }),
+        verifier: buildVerifier({
+          ok: true,
+          verified: buildVerifiedStartRun({
+            payload,
+            ...(workflowOwner ? { workflowOwner } : {}),
+          }),
+        }),
         resolveConversationRun: () =>
           bound
             ? ({
@@ -2849,7 +2866,6 @@ describe('createTestRouter', () => {
       return {
         ...rest,
         workflowName: WorkflowName.FeatureSync,
-        workflowOwner: 'CLI',
         ...(payload ? { payload } : {}),
       };
     };
@@ -2889,9 +2905,7 @@ describe('createTestRouter', () => {
     });
 
     it('creates no workflow for a workflow-service launch of the same name', async () => {
-      const { workflowOwner: _owner, ...workflowServiceStart } = cliWorkflowStart();
-
-      const { acknowledgement, lookup, createRun } = await startWith(workflowServiceStart);
+      const { acknowledgement, lookup, createRun } = await startWith(cliWorkflowStart(), null);
 
       expect(acknowledgement?.status).toBe('ACCEPTED');
       expect(createRun).toHaveBeenCalledOnce();
@@ -2899,7 +2913,7 @@ describe('createTestRouter', () => {
     });
 
     it('creates no workflow for a concrete-handler launch', async () => {
-      const { acknowledgement, lookup, createRun } = await startWith(VALID_START_RUN_PAYLOAD);
+      const { acknowledgement, lookup, createRun } = await startWith(VALID_START_RUN_PAYLOAD, null);
 
       expect(acknowledgement?.status).toBe('ACCEPTED');
       expect(createRun).toHaveBeenCalledOnce();
@@ -2918,6 +2932,293 @@ describe('createTestRouter', () => {
         reason: 'EXECUTION_FAILED',
       });
       expect(lookup.status).toBe('not_found');
+    });
+  });
+
+  describe('an accepted input for a CLI workflow', () => {
+    const AGENT_SESSION_ID = VALID_WORKFLOW_ARM_PAYLOAD.agentSessionId;
+    const CONVERSATION_ID = 'c0000000-0000-4000-8000-000000000001';
+    const ANSWER_MESSAGE_ID = 'a0000000-0000-4000-8000-000000000001';
+    const OTHER_AGENT_SESSION_ID = 'e0000000-0000-4000-8000-000000000009';
+    // Waits at a review; APPROVED moves on, DISMISSED finishes it, and a text reply is kept as a reference.
+    const reviewWorkflow: ConversationWorkflowDefinition = {
+      workflowType: WorkflowName.FeatureSync,
+      machine: conversationWorkflowSetup.createMachine({
+        context: {},
+        initial: 'starting',
+        states: {
+          starting: { on: { launch: { target: 'review' } } },
+          review: {
+            on: {
+              review_answer: [
+                {
+                  guard: ({ event }) => event.action === 'APPROVED',
+                  target: 'approved',
+                  actions: assign(({ event }) =>
+                    event.type === 'review_answer' && typeof event.payload?.['note'] === 'string'
+                      ? { note: event.payload['note'] }
+                      : {},
+                  ),
+                },
+                { guard: ({ event }) => event.action === 'DISMISSED', target: 'dismissed' },
+              ],
+              text_reply: {
+                target: 'review',
+                actions: assign(({ event }) =>
+                  event.type === 'text_reply' ? { lastReply: event.text } : {},
+                ),
+              },
+            },
+          },
+          approved: {},
+          dismissed: { type: 'final' },
+        },
+      }),
+    };
+
+    const verifiedFrame = (body: Record<string, unknown>): VerifiedTriggerFrame => ({
+      kind: 'trigger.conversation',
+      frame: {
+        organizationId: asOrganizationId('org-1'),
+        projectId: asProjectId('proj-1'),
+        conversationId: asConversationId(CONVERSATION_ID),
+      },
+      envelope: {
+        machineId: asMachineId('m-1'),
+        userId: asUserId('u-1'),
+        nonce: 'n-workflow-input',
+        timestampMs: 0,
+        signature: 'sig',
+        event: body as unknown as never,
+      },
+      body: body as never,
+    });
+
+    const reviewAnswer = (input: {
+      nodeId?: string;
+      action?: string;
+      agentSessionId?: string;
+      operationFingerprint?: string;
+    }) =>
+      verifiedFrame({
+        operationId: '66666666-6666-4666-8666-666666666666',
+        operationFingerprint: input.operationFingerprint ?? '1'.repeat(64),
+        promptType: 'workflow_input',
+        nodeId: input.nodeId ?? 'review',
+        triggerMessageId: 'trigger-msg-answer',
+        sourceUserMessageId: ANSWER_MESSAGE_ID,
+        payload: {
+          agentSessionId: input.agentSessionId ?? AGENT_SESSION_ID,
+          workflowName: WorkflowName.FeatureSync,
+          input: {
+            kind: 'review_answer',
+            nodeId: input.nodeId ?? 'review',
+            action: input.action ?? 'APPROVED',
+            payload: { note: 'Ship it' },
+          },
+        },
+      });
+
+    const workflowDefinedText = (handlerPromptType: string) =>
+      verifiedFrame({
+        operationId: 'd0000000-0000-4000-8000-000000000002',
+        operationFingerprint: 'f'.repeat(64),
+        promptType: 'user_message',
+        triggerMessageId: 'trigger-msg-text',
+        sourceUserMessageId: asMessageId('b0000000-0000-4000-8000-000000000001'),
+        payload: { handlerPromptType, userMessage: 'Keep the export daily', attachments: [] },
+      });
+
+    const withWorkflow = async (
+      frame: VerifiedTriggerFrame,
+      options: {
+        launched?: boolean;
+        deliveries?: number;
+        /** Later deliveries of the same answer, re-signed, after the first ones. */
+        redeliveries?: ReadonlyArray<{ frame?: VerifiedTriggerFrame; authorityExpired?: boolean }>;
+      } = {},
+    ) => {
+      const dataDirectory = await mkdtemp(path.join(tmpdir(), 'cli-workflow-input-'));
+      const runStore = createTestRunStore();
+      const conversationWorkflows = new ConversationWorkflowRuntime({
+        dataDirectory,
+        definitions: [reviewWorkflow],
+        runRegistry: createTestRunRegistryWiring({ runStore }).runRegistry,
+        runStore,
+        logger: noopLogger(),
+      });
+      const sendMessage = vi.fn().mockResolvedValue(undefined);
+      const verifier = buildVerifier({ ok: true, verified: frame });
+      const admit = vi.fn().mockResolvedValue({
+        admitted: true,
+        authorizationId: 'test-authorization',
+        capability: TEST_ADMITTED_HOST_ACTION,
+      });
+      const router = createTestRouter({
+        verifier,
+        hostActionAdmission: { admit, admitReduction: admit } as unknown as HostActionAdmission,
+        resolveConversationRun: () =>
+          ({ runId: AGENT_SESSION_ID, conversationId: asConversationId(CONVERSATION_ID) }) as never,
+        sendMessage,
+        createRun: vi.fn(),
+        stopRun: vi.fn(),
+        compactRun: vi.fn(),
+        submitPermissionDecision: noopSubmitPermissionDecision(),
+        conversationWorkflows,
+        logger: noopLogger(),
+      });
+
+      try {
+        if (options.launched !== false) {
+          await conversationWorkflows.create({
+            workflowType: WorkflowName.FeatureSync,
+            conversationId: CONVERSATION_ID,
+            agentSessionId: AGENT_SESSION_ID,
+            runId: AGENT_SESSION_ID,
+          });
+        }
+        const acknowledgements = [];
+        for (let delivery = 0; delivery < (options.deliveries ?? 1); delivery += 1) {
+          acknowledgements.push(await router.handlePlatformEvent(conversationFrameEvent));
+        }
+        for (const redelivery of options.redeliveries ?? []) {
+          vi.mocked(verifier.verifyTriggerFrame).mockReturnValue(
+            secureVerifyResult({ ok: true, verified: redelivery.frame ?? frame }),
+          );
+          if (redelivery.authorityExpired) {
+            admit.mockResolvedValueOnce({ admitted: false, reason: 'AUTHORIZATION_EXPIRED' });
+          }
+          acknowledgements.push(await router.handlePlatformEvent(conversationFrameEvent));
+        }
+        const lookup = await conversationWorkflows.findByConversation(
+          CONVERSATION_ID,
+          AGENT_SESSION_ID,
+        );
+
+        return { acknowledgements, lookup, sendMessage };
+      } finally {
+        conversationWorkflows.close();
+        await rm(dataDirectory, { recursive: true, force: true });
+      }
+    };
+
+    it('gives the accepted action and payload to the bound workflow once, including when delivered again', async () => {
+      const { acknowledgements, lookup, sendMessage } = await withWorkflow(reviewAnswer({}), {
+        deliveries: 2,
+      });
+
+      expect(acknowledgements).toEqual([
+        expect.objectContaining({ status: 'ACCEPTED', replayed: false, inputDisposition: 'NONE' }),
+        expect.objectContaining({ status: 'ACCEPTED', replayed: true, inputDisposition: 'NONE' }),
+      ]);
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(lookup).toMatchObject({
+        status: 'found',
+        workflow: {
+          routing: { step: 'approved', references: { note: 'Ship it' } },
+        },
+      });
+    });
+
+    it('acknowledges a redelivered answer again after it finished the workflow, and only for its session', async () => {
+      const dismiss = reviewAnswer({ action: 'DISMISSED' });
+      const { acknowledgements, lookup } = await withWorkflow(dismiss, {
+        redeliveries: [
+          {},
+          { authorityExpired: true },
+          { frame: reviewAnswer({ action: 'DISMISSED', agentSessionId: OTHER_AGENT_SESSION_ID }) },
+        ],
+      });
+
+      expect(acknowledgements).toEqual([
+        expect.objectContaining({ status: 'ACCEPTED', replayed: false }),
+        expect.objectContaining({ status: 'ACCEPTED', replayed: true, inputDisposition: 'NONE' }),
+        expect.objectContaining({ status: 'ACCEPTED', replayed: true, inputDisposition: 'NONE' }),
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_NOT_BOUND' },
+      ]);
+      expect(lookup).toEqual({ status: 'not_found' });
+    });
+
+    it('proves an applied answer when its retry arrives after the original authority expired', async () => {
+      const { acknowledgements, lookup } = await withWorkflow(reviewAnswer({}), {
+        redeliveries: [
+          { authorityExpired: true },
+          { frame: reviewAnswer({ operationFingerprint: '2'.repeat(64) }), authorityExpired: true },
+        ],
+      });
+
+      expect(acknowledgements).toEqual([
+        expect.objectContaining({ status: 'ACCEPTED', replayed: false }),
+        expect.objectContaining({ status: 'ACCEPTED', replayed: true, inputDisposition: 'NONE' }),
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'AUTHORIZATION_REJECTED' },
+      ]);
+      expect(lookup).toMatchObject({
+        status: 'found',
+        workflow: { routing: { step: 'approved' } },
+      });
+    });
+
+    it('refuses an applied answer delivered again under a different operation', async () => {
+      const { acknowledgements } = await withWorkflow(reviewAnswer({}), {
+        redeliveries: [{ frame: reviewAnswer({ operationFingerprint: '2'.repeat(64) }) }],
+      });
+
+      expect(acknowledgements).toEqual([
+        expect.objectContaining({ status: 'ACCEPTED', replayed: false }),
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'OPERATION_FINGERPRINT_MISMATCH' },
+      ]);
+    });
+
+    it('rejects an answer when no workflow on this CLI holds the conversation', async () => {
+      const { acknowledgements } = await withWorkflow(reviewAnswer({}), { launched: false });
+
+      expect(acknowledgements).toEqual([
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_NOT_BOUND' },
+      ]);
+    });
+
+    it('rejects an answer from another Agent Session without moving the workflow', async () => {
+      const { acknowledgements, lookup } = await withWorkflow(
+        reviewAnswer({ agentSessionId: OTHER_AGENT_SESSION_ID }),
+      );
+
+      expect(acknowledgements).toEqual([
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_NOT_BOUND' },
+      ]);
+      expect(lookup).toMatchObject({ status: 'found', workflow: { routing: { step: 'review' } } });
+    });
+
+    it('rejects an answer accepted for a step the workflow is not at', async () => {
+      const { acknowledgements, lookup } = await withWorkflow(
+        reviewAnswer({ nodeId: 'an-earlier-review' }),
+      );
+
+      expect(acknowledgements).toEqual([
+        { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_STEP_MISMATCH' },
+      ]);
+      expect(lookup).toMatchObject({ status: 'found', workflow: { routing: { step: 'review' } } });
+    });
+
+    it('gives workflow-defined text to the bound workflow instead of selecting a handler', async () => {
+      const { acknowledgements, lookup, sendMessage } = await withWorkflow(
+        workflowDefinedText(LocalPromptType.WorkflowDefined),
+      );
+
+      expect(acknowledgements).toEqual([expect.objectContaining({ status: 'ACCEPTED' })]);
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(lookup).toMatchObject({
+        status: 'found',
+        workflow: { routing: { references: { lastReply: 'Keep the export daily' } } },
+      });
+    });
+
+    it('still sends a message that names a concrete handler straight to Run', async () => {
+      const { lookup, sendMessage } = await withWorkflow(
+        workflowDefinedText(LocalPromptType.CodingFreeform),
+      );
+
+      expect(sendMessage).toHaveBeenCalledOnce();
+      expect(lookup).toMatchObject({ status: 'found', workflow: { routing: { references: {} } } });
     });
   });
 

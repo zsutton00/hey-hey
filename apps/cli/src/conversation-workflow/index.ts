@@ -4,6 +4,11 @@ export {
   type ConversationWorkflowReferences,
   type ConversationWorkflowTurnRequest,
 } from './definition';
+export {
+  routeConversationWorkflowInput,
+  type ConversationWorkflowInput,
+  type ConversationWorkflowInputRouting,
+} from './input-routing';
 export { readCliWorkflowLaunch, type CliWorkflowLaunch } from './launch';
 export type { ConversationWorkflowEvent, DeliveredConversationWorkflowEvent } from './events';
 export {
@@ -13,3 +18,4 @@ export {
   type CreateConversationWorkflowInput,
   type CreateConversationWorkflowResult,
 } from './runtime';
+export type { ConversationWorkflowInputConsumer, ConversationWorkflowOperation } from './store';
