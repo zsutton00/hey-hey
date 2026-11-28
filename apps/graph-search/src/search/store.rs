@@ -500,6 +500,21 @@ fn vector_literal(vector: &[f32]) -> String {
 }
 
 /// Deployed conversation deletion removes messages and retains the empty root.
+pub async fn delete_project_external_records(
+    pool: &PgPool,
+    organization_id: &str,
+    project_id: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM search.unit WHERE organization_id=$1 AND project_id=$2 AND type='external_record'",
+    )
+    .bind(organization_id)
+    .bind(project_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn delete_conversation_content(
     pool: &PgPool,
     organization: &str,
