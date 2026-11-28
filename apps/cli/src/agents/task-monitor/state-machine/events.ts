@@ -129,6 +129,8 @@ export interface TaskMonitorConversationDeliveryFailedEvent {
  */
 export interface TaskMonitorAgentSupervisionDecisionEvent {
   readonly type: 'AGENT_SUPERVISION_DECISION';
+  readonly coordinatorRunId?: string;
+  readonly coordinatorProviderSessionId?: string | null | undefined;
   readonly taskMonitorId: string;
   readonly correlationId: string;
   readonly coordinatorAttemptId: string;
@@ -138,6 +140,7 @@ export interface TaskMonitorAgentSupervisionDecisionEvent {
 /** The monitor agent's ruling on the pending permission request it holds. */
 export interface TaskMonitorAgentPermissionDecisionEvent {
   readonly type: 'AGENT_PERMISSION_DECISION';
+  readonly decidedAt?: string;
   readonly taskMonitorId: string;
   readonly interventionId: string;
   readonly fingerprint: string;
@@ -736,7 +739,26 @@ interface TaskMonitorTaskStartedProjectionFailedEvent {
   readonly reason: string;
 }
 
+export type TaskMonitorCoordinatorTurnFallback = Extract<
+  TaskMonitorMachineEvent,
+  {
+    type:
+      | 'COORDINATOR_DECISION_INVALID'
+      | 'SUPERVISION_FAILED'
+      | 'COORDINATION_FAILED'
+      | 'MONITOR_PERMISSION_ESCALATED';
+  }
+>;
+
+export interface TaskMonitorCoordinatorTurnEndedEvent {
+  readonly type: 'COORDINATOR_TURN_ENDED';
+  readonly taskMonitorId: string;
+  readonly attemptId: string;
+  readonly fallback?: TaskMonitorCoordinatorTurnFallback | undefined;
+}
+
 export type TaskMonitorMachineEvent =
+  | TaskMonitorCoordinatorTurnEndedEvent
   | TaskMonitorAgentSupervisionDecisionEvent
   | TaskMonitorAgentPermissionDecisionEvent
   | TaskMonitorStartEvent
@@ -896,6 +918,9 @@ export type TaskMonitorAgentAnswer =
 /** One decision the monitor agent sent through its tool, addressed to its monitor. */
 export interface VerifiedTaskMonitorAgentEventInput extends AddressedTaskMonitorInput {
   readonly source: 'AGENT_EVENT';
+  readonly decidedAt?: string;
+  readonly coordinatorRunId?: string;
+  readonly coordinatorProviderSessionId?: string | null | undefined;
   readonly taskMonitorId: string;
   readonly coordinatorAttemptId: string;
   readonly answer: TaskMonitorAgentAnswer;
@@ -920,6 +945,7 @@ export const taskMonitorAgentEventFromInput = (
       taskMonitorId: input.taskMonitorId,
       interventionId: answer.interventionId,
       fingerprint: answer.fingerprint,
+      ...(input.decidedAt ? { decidedAt: input.decidedAt } : {}),
       coordinatorAttemptId: input.coordinatorAttemptId,
       decision,
     };
@@ -932,6 +958,10 @@ export const taskMonitorAgentEventFromInput = (
     type: 'AGENT_SUPERVISION_DECISION',
     taskMonitorId: input.taskMonitorId,
     correlationId: answer.correlationId,
+    ...(input.coordinatorRunId ? { coordinatorRunId: input.coordinatorRunId } : {}),
+    ...(input.coordinatorProviderSessionId !== undefined
+      ? { coordinatorProviderSessionId: input.coordinatorProviderSessionId }
+      : {}),
     coordinatorAttemptId: input.coordinatorAttemptId,
     decision,
   };
@@ -1068,6 +1098,7 @@ export type { TaskMonitorMachineEffect } from './effects';
  * commands; runtime events are effect outcomes and verified provider inputs no caller sends.
  */
 export const taskMonitorEventActors = {
+  COORDINATOR_TURN_ENDED: 'runtime',
   AGENT_SUPERVISION_DECISION: 'agent',
   AGENT_PERMISSION_DECISION: 'agent',
   START: 'user',

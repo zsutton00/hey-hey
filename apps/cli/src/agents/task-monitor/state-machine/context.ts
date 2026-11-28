@@ -216,6 +216,9 @@ export interface TaskMonitorPendingIntervention {
 /** One admitted agent ruling on a pending request, keyed by the coordinator attempt that sent it. */
 export interface TaskMonitorMonitorRuling {
   readonly coordinatorAttemptId: string;
+  readonly ruling?:
+    | import('../task-monitor-permission-decision').TaskMonitorPermissionDecision
+    | undefined;
   readonly action: TaskMonitorPermissionDecision['action'];
 }
 
@@ -328,6 +331,8 @@ export interface TaskMonitorMachineContext {
    * admitted for it. Absent while no agent coordination is pending, and in state persisted before
    * agent events.
    */
+  readonly acceptedSupervisionAttemptId?: string | undefined;
+  readonly acceptedPermissionAttemptId?: string | undefined;
   readonly coordinatorDecision?: TaskMonitorCoordinatorDecisionRecord | null | undefined;
 }
 
@@ -336,4 +341,8 @@ export interface TaskMonitorCoordinatorDecisionRecord {
   readonly correlationId: string;
   readonly coordinatorAttemptId: string | null;
   readonly action: TaskMonitorCoordinationDecision['action'] | null;
+  readonly decision?: TaskMonitorCoordinationDecision | undefined;
+  readonly evaluation?:
+    | import('./effects').ApplyTaskMonitorSupervisionDecisionEffect['evaluation']
+    | undefined;
 }

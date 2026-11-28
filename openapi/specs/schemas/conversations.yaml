@@ -1047,6 +1047,14 @@ CreateSystemMessage:
       required: [data]
       properties:
         data: { $ref: "#/SystemMessageData" }
+        idempotencyKey:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: >-
+            Optional key scoped to the organization and project for passive SYSTEM
+            message creation. Repeating the key returns the original message.
+            Reusing it with different data or a different conversation is a conflict.
         proposalIds:
           type: array
           items:

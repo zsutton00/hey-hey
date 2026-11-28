@@ -198,6 +198,42 @@ export const acceptsAgentPermissionDecision = ({
   holdsRequestForAgent(context, event) &&
   context.pendingIntervention?.monitorRuling?.coordinatorAttemptId !== event.coordinatorAttemptId;
 
+export const permissionRulingOutcome = ({
+  context,
+  event,
+}: InterventionArguments): TaskMonitorMachineEvent => {
+  const request = context.pendingIntervention;
+  if (event.type !== 'AGENT_PERMISSION_DECISION' || request === null) {
+    throw new Error('Expected an agent ruling for the pending permission request.');
+  }
+
+  const common = {
+    taskMonitorId: event.taskMonitorId,
+    interventionId: request.interventionId,
+    providerActionId: request.providerActionId,
+  };
+  const decidedAt = event.decidedAt ?? request.createdAt;
+  if (event.decision.action === 'ESCALATE_PERMISSION') {
+    return {
+      ...common,
+      type: 'MONITOR_PERMISSION_ESCALATED',
+      reason: event.decision.rationale,
+      escalatedAt: decidedAt,
+    };
+  }
+
+  const approved = event.decision.action === 'APPROVE_PERMISSION';
+  return {
+    ...common,
+    type: 'MONITOR_PERMISSION_DECIDED',
+    fingerprint: event.fingerprint,
+    resolution: approved ? 'APPROVE' : 'DENY',
+    providerDecision: approved ? 'approve' : 'deny',
+    rationale: event.decision.rationale,
+    decidedAt,
+  };
+};
+
 export const STOP_ESCALATION_REASON =
   'The Task Monitor was stopped, so this request is waiting for a person.';
 
@@ -733,7 +769,7 @@ export const taskMonitorInterventionStates = {
       on: {
         AGENT_PERMISSION_DECISION: {
           guard: 'acceptsAgentPermissionDecision',
-          actions: 'storeMonitorRuling',
+          actions: ['storeMonitorRuling', 'applyMonitorRuling'],
         },
         EXACT_ACTION_REQUIRED: queueExactAction,
         INTERVENTION_PROJECTED: {

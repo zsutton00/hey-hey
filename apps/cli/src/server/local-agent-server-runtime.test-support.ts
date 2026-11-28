@@ -253,6 +253,7 @@ export const createTestLocalAgentServerRuntimeOwners = (
     monitorRuntime,
     infrastructure,
     taskMonitorDecisionStore: agentRuntime.taskMonitorDecisionStore,
+    taskMonitorManagedTurnRuntime,
     agentService: runRuntime.agentService,
     messagePoster: runRuntime.messagePoster,
     localAgentEndpoint: runRuntime.localAgentEndpoint,

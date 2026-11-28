@@ -1,3 +1,4 @@
+import type { LocalTaskMonitorCoordinatorDecision } from '@hey-hey/contracts/agent-bridge';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +33,8 @@ import {
   createFirstLaunchFixture,
   drainDurableTaskMonitorWork,
   MONITOR_ID,
+  CONVERSATION_ID,
+  COORDINATOR_CONVERSATION_ID,
   NOW,
   type FirstLaunchOwners,
 } from './task-monitor-first-launch.integration.test-support';
@@ -82,7 +85,10 @@ const admitRequest = (
   });
 
 /** A new process over the same durable files: fresh store, runtime, effect runner and recovery. */
-const restart = async (owners: FirstLaunchOwners) => {
+const restart = async (
+  owners: FirstLaunchOwners,
+  beforeRestore?: (registry: FirstLaunchOwners['machineRegistry']) => void,
+) => {
   const store = new MachineStateStore<
     string,
     TaskMonitorMachineState,
@@ -117,10 +123,40 @@ const restart = async (owners: FirstLaunchOwners) => {
   deadlines.dispose();
   deadlines.connectInput(adapter);
   await deadlines.rearm(store);
+  owners.monitorRuntime.taskMonitorMachineEffectHandler.connectStateStore(store);
+  beforeRestore?.(registry);
   await new MachineRecovery(store, registry, runner).restore();
 
   return { store, runner, adapter };
 };
+
+const admitAgentDecision = (
+  registry: FirstLaunchOwners['machineRegistry'],
+  attemptId: string,
+  answer: Extract<VerifiedTaskMonitorInput, { source: 'AGENT_EVENT' }>['answer'],
+  decision: LocalTaskMonitorCoordinatorDecision,
+) => {
+  const identity = { machineType: 'TASK_MONITOR', instanceId: MONITOR_ID } as const;
+  const ingressId = `agent-ruling:${attemptId}`;
+  return registry.admit(identity, ingressId, {
+    identity,
+    ingressId,
+    source: 'AGENT_EVENT',
+    taskMonitorId: MONITOR_ID,
+    coordinatorRunId: COORDINATOR_RUN_ID,
+    coordinatorAttemptId: attemptId,
+    decidedAt: new Date(clock).toISOString(),
+    answer,
+    decision,
+  });
+};
+
+const permissionAnswer = (request: (typeof requests)[keyof typeof requests]) =>
+  ({
+    kind: 'PERMISSION',
+    interventionId: request.interventionId,
+    fingerprint: `sha256:${request === requests.first ? 'first' : 'second'}`,
+  }) as const;
 
 /** Starts the interrupted ruling's effect, as a process does just before it dies. */
 const interruptRuling = async (owners: FirstLaunchOwners) => {
@@ -195,15 +231,27 @@ describe('Task Monitor permission requests across a restart', () => {
 
     clock = NOW + 60_000;
     vi.spyOn(TaskMonitorDecisionStore.prototype, 'wait').mockResolvedValue({
-      status: 'DECISION',
-      decision: { action: 'APPROVE_PERMISSION', rationale: 'The Task edits this file.' },
+      status: 'TURN_SETTLED',
+      terminalOutcome: 'COMPLETED',
     } as never);
     submit.mockResolvedValue({
       outcome: 'delivered',
       callbackType: 'codex_exec_approval_response',
     });
 
-    const restarted = await restart(owners);
+    const restarted = await restart(owners, (registry) => {
+      ruling.mockImplementation(async (command) => {
+        await expect(
+          admitAgentDecision(
+            registry,
+            command.coordinatorAttemptId!,
+            permissionAnswer(requests.first),
+            { action: 'APPROVE_PERMISSION', rationale: 'The Task edits this file.' },
+          ),
+        ).resolves.toMatchObject({ status: 'accepted' });
+        return { runId: COORDINATOR_RUN_ID, coordinatorAgentSessionId: COORDINATOR_RUN_ID };
+      });
+    });
     await drainDurableTaskMonitorWork(restarted.runner);
 
     expect(ruling).toHaveBeenCalledOnce();
@@ -229,6 +277,42 @@ describe('Task Monitor permission requests across a restart', () => {
         state: { RUNNING: { intervention: 'CLEAR' } },
         context: { pendingIntervention: null },
       },
+    });
+  });
+
+  it('applies an already accepted ruling after restart even after the hand-off deadline', async () => {
+    const { owners, activeRunAgentSessionId, post, submit, ruling } = await setUp();
+    await admitRequest(
+      owners.taskMonitorStateMachineInputAdapter,
+      'first',
+      activeRunAgentSessionId,
+    );
+    const stored = await owners.machineStore.findByInstanceId(MONITOR_ID);
+    const coordinator = stored!.effects.find(
+      ({ effect }) => effect.type === 'DECIDE_TASK_MONITOR_PERMISSION',
+    )!;
+    await owners.machineStore.claimEffect(MONITOR_ID, coordinator.effectId);
+    await expect(
+      admitAgentDecision(
+        owners.machineRegistry,
+        coordinator.effectId,
+        permissionAnswer(requests.first),
+        { action: 'APPROVE_PERMISSION', rationale: 'The Task edits this file.' },
+      ),
+    ).resolves.toMatchObject({ status: 'accepted' });
+
+    clock = NOW + FIVE_MINUTES + 1000;
+    submit.mockResolvedValue({
+      outcome: 'delivered',
+      callbackType: 'codex_exec_approval_response',
+    });
+    const restarted = await restart(owners);
+    await drainDurableTaskMonitorWork(restarted.runner);
+    expect(ruling).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(interventionCards(post)).toHaveLength(0);
+    expect((await restarted.store.findByInstanceId(MONITOR_ID))?.snapshot.state).toMatchObject({
+      RUNNING: { intervention: 'CLEAR' },
     });
   });
 
@@ -278,14 +362,25 @@ describe('Task Monitor permission request whose answer cannot be delivered', () 
   ] as const)(
     'keeps the %s outcome, never resends it, and leaves the other request answerable',
     async (_kind, reason) => {
-      const { owners, activeRunAgentSessionId, post, submit } = await setUp();
-      const rulings = [
-        { action: 'APPROVE_PERMISSION', rationale: 'The Task edits this file.' },
-        { action: 'ESCALATE_PERMISSION', rationale: 'Deploying needs a person.' },
-      ];
-      vi.spyOn(TaskMonitorDecisionStore.prototype, 'wait').mockImplementation(() =>
-        Promise.resolve({ status: 'DECISION', decision: rulings.shift() } as never),
-      );
+      const { owners, activeRunAgentSessionId, post, submit, ruling } = await setUp();
+      ruling.mockImplementation(async (command) => {
+        const first = command.correlationId === requests.first.interventionId;
+        await expect(
+          admitAgentDecision(
+            owners.machineRegistry,
+            command.coordinatorAttemptId!,
+            permissionAnswer(first ? requests.first : requests.second),
+            first
+              ? { action: 'APPROVE_PERMISSION', rationale: 'The Task edits this file.' }
+              : { action: 'ESCALATE_PERMISSION', rationale: 'Deploying needs a person.' },
+          ),
+        ).resolves.toMatchObject({ status: 'accepted' });
+        return { runId: COORDINATOR_RUN_ID, coordinatorAgentSessionId: COORDINATOR_RUN_ID };
+      });
+      vi.spyOn(TaskMonitorDecisionStore.prototype, 'wait').mockResolvedValue({
+        status: 'TURN_SETTLED',
+        terminalOutcome: 'COMPLETED',
+      });
       submit
         .mockResolvedValueOnce({ outcome: 'failed', reason })
         .mockResolvedValue({ outcome: 'delivered', callbackType: 'codex_exec_approval_response' });
@@ -353,6 +448,166 @@ describe('Task Monitor permission request whose answer cannot be delivered', () 
           context: { pendingIntervention: null },
         },
       });
+    },
+  );
+});
+
+describe('accepted supervision decisions across a restart', () => {
+  it.each([
+    [{ action: 'WAIT', rationale: 'Wait for an external check.' }, 'OBSERVING_RUN', false],
+    [
+      {
+        action: 'REQUEST_JUDGMENT',
+        rationale: 'Ask which option to use.',
+        guidance: 'Choose the compatible option.',
+      },
+      'OUTCOME_JUDGMENT',
+      false,
+    ],
+    [
+      {
+        action: 'REQUEST_CHANGES',
+        rationale: 'The check is missing.',
+        guidance: 'Add the missing check.',
+      },
+      'OBSERVING_RUN',
+      false,
+    ],
+    [
+      {
+        action: 'HALT',
+        rationale: 'The dependency is unavailable.',
+        failureContext: 'Dependency unavailable.',
+      },
+      'HALTED',
+      false,
+    ],
+    [
+      {
+        action: 'REQUEST_CHANGES',
+        rationale: 'The check is missing.',
+        guidance: 'Add the missing check.',
+      },
+      'OBSERVING_RUN',
+      true,
+    ],
+  ] as const)(
+    'carries out %j from its saved payload (%s, replay after delivery: %s)',
+    async (decision, nextState, replay) => {
+      const { owners, activeRunAgentSessionId, startRun } = await createFirstLaunchFixture();
+      temporaryDirectories.push(owners.dataDir);
+      vi.spyOn(owners.infrastructure.agentSessionReader, 'readAgentSession').mockResolvedValue({
+        conversationId: CONVERSATION_ID,
+        config: { type: 'CODING_SESSION', version: 'v2', taskMonitorId: MONITOR_ID },
+      } as never);
+      vi.spyOn(owners.infrastructure.runStore, 'getRun').mockResolvedValue({
+        conversationId: COORDINATOR_CONVERSATION_ID,
+        provider_session_id: null,
+      } as never);
+      vi.spyOn(owners.infrastructure.runStore, 'lookupByAgentSessionId').mockReturnValue(null);
+      const post = vi
+        .spyOn(owners.messagePoster, 'createOutOfBand')
+        .mockResolvedValue('24000000-0000-4000-8000-000000000024');
+      startRun.mockClear();
+      startRun.mockImplementation(async () =>
+        Response.json({
+          data: { messageId: '24000000-0000-4000-8000-000000000025' },
+        }),
+      );
+      const turnId = 'settled-coding-turn';
+      const identity = { machineType: 'TASK_MONITOR', instanceId: MONITOR_ID } as const;
+      await expect(
+        owners.machineRegistry.admit(identity, turnId, {
+          identity,
+          ingressId: turnId,
+          taskMonitorId: MONITOR_ID,
+          source: 'EXECUTION_TURN_RELEASED',
+          runId: RUN_ID,
+          agentSessionId: activeRunAgentSessionId,
+          turnId,
+          settledAt: new Date(NOW).toISOString(),
+          phase: 'IMPLEMENTATION',
+          terminalOutcome: 'COMPLETED',
+          completedAssistantMessageId: null,
+          reports: [],
+        }),
+      ).resolves.toMatchObject({ status: 'accepted' });
+
+      const stored = await owners.machineStore.findByInstanceId(MONITOR_ID);
+      const coordinator = stored!.effects.find(
+        ({ effect }) => effect.type === 'EVALUATE_TASK_MONITOR_SETTLED_RUN',
+      )!;
+      await owners.machineStore.claimEffect(MONITOR_ID, coordinator.effectId);
+      await expect(
+        admitAgentDecision(
+          owners.machineRegistry,
+          coordinator.effectId,
+          { kind: 'SUPERVISION', correlationId: turnId },
+          decision,
+        ),
+      ).resolves.toMatchObject({ status: 'accepted' });
+      expect(post).not.toHaveBeenCalled();
+
+      const postedKeys = new Set<string>();
+      const deliveredGuidanceKeys = new Set<string>();
+      let applyEffectId: string | undefined;
+      if (replay) {
+        post.mockImplementation(async ({ dto }) => {
+          if ('idempotencyKey' in dto && dto.idempotencyKey) {
+            postedKeys.add(dto.idempotencyKey);
+          }
+          return '24000000-0000-4000-8000-000000000024';
+        });
+        const accepted = await owners.machineStore.findByInstanceId(MONITOR_ID);
+        const application = accepted!.effects.find(
+          ({ effect }) => effect.type === 'APPLY_TASK_MONITOR_SUPERVISION_DECISION',
+        )!;
+        applyEffectId = application.effectId;
+        expect(applyEffectId).not.toBe(coordinator.effectId);
+        await owners.machineStore.claimEffect(MONITOR_ID, application.effectId);
+        await expect(
+          owners.monitorRuntime.taskMonitorEffectHandlers.APPLY_TASK_MONITOR_SUPERVISION_DECISION.execute(
+            application.effect,
+            {
+              machineType: identity.machineType,
+              instanceId: identity.instanceId,
+              effectId: application.effectId,
+            },
+          ),
+        ).resolves.toMatchObject({ status: 'succeeded' });
+      }
+      const restarted = await restart(owners);
+      await drainDurableTaskMonitorWork(restarted.runner);
+      const expectedAttempts = replay ? 2 : 1;
+      expect(post).toHaveBeenCalledTimes(expectedAttempts);
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dto: expect.objectContaining({
+            idempotencyKey: expect.stringMatching(/^task-monitor-decision:/),
+            data: expect.objectContaining({ rationale: decision.rationale }),
+          }),
+        }),
+      );
+      expect(startRun).toHaveBeenCalledTimes(
+        decision.action === 'REQUEST_CHANGES' ? expectedAttempts : 0,
+      );
+      if (replay) {
+        for (const [, requestInput] of startRun.mock.calls) {
+          const { proof } = JSON.parse(String(requestInput?.body));
+          deliveredGuidanceKeys.add(proof.effectId);
+        }
+        expect([...postedKeys]).toEqual([`task-monitor-decision:${applyEffectId}`]);
+        expect([...deliveredGuidanceKeys]).toEqual([applyEffectId]);
+      }
+      const storedAfter = await restarted.store.findByInstanceId(MONITOR_ID);
+      if (nextState === 'HALTED') {
+        expect(storedAfter?.snapshot.state).toBe(nextState);
+      } else {
+        expect(storedAfter?.snapshot.state).toMatchObject({ RUNNING: { work: nextState } });
+      }
+      const afterSecondRestart = await restart(owners);
+      await drainDurableTaskMonitorWork(afterSecondRestart.runner);
+      expect(post).toHaveBeenCalledTimes(expectedAttempts);
     },
   );
 });

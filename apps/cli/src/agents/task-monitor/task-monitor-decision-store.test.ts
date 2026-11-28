@@ -23,18 +23,25 @@ const settle = (
   });
 
 describe('Task Monitor decision store', () => {
-  it('resolves a waiter with the parsed decision, not merely Run completion', async () => {
-    const { store } = createStore();
-    const waiting = store.wait('coordinator-run');
-
-    store.publish('coordinator-run', {
-      status: 'DECISION',
-      decision: { action: 'ACCEPT_TASK', rationale: 'Canonical evidence supports acceptance.' },
+  it('settles from the current Turn even after the machine accepts a decision', async () => {
+    const { store, managedTurns } = createStore();
+    store.bind('coordinator-run', 'released-turn', 'attempt-1');
+    store.bindTurn('coordinator-run', 'attempt-1', 'coordinator-turn');
+    let resolved = false;
+    const waiting = store.wait('coordinator-run').then((result) => {
+      resolved = true;
+      return result;
     });
 
+    store.markAccepted('coordinator-run', 'attempt-1');
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(store.hasAccepted('coordinator-run', 'attempt-1')).toBe(true);
+
+    await settle(managedTurns, 'COMPLETED');
     await expect(waiting).resolves.toEqual({
-      status: 'DECISION',
-      decision: { action: 'ACCEPT_TASK', rationale: 'Canonical evidence supports acceptance.' },
+      status: 'TURN_SETTLED',
+      terminalOutcome: 'COMPLETED',
     });
   });
 
@@ -45,27 +52,6 @@ describe('Task Monitor decision store', () => {
     await expect(store.wait('coordinator-run')).resolves.toEqual({
       status: 'INVALID',
       reason: 'INVALID_JSON',
-    });
-  });
-
-  it('keeps a decision eligible beyond the former deadline until output arrives', async () => {
-    const { store } = createStore();
-    const waiting = store.wait('coordinator-run');
-    let resolved = false;
-    void waiting.then(() => {
-      resolved = true;
-    });
-
-    await Promise.resolve();
-    expect(resolved).toBe(false);
-
-    store.publish('coordinator-run', {
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'The coordinator is still working.' },
-    });
-    await expect(waiting).resolves.toEqual({
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'The coordinator is still working.' },
     });
   });
 
@@ -81,34 +67,13 @@ describe('Task Monitor decision store', () => {
     },
   );
 
-  it('preserves a validated decision published before completed settlement', async () => {
-    const { managedTurns, store } = createStore();
-    store.publish('coordinator-run', {
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'Use the validated decision.' },
-    });
-
-    settle(managedTurns, 'COMPLETED');
-
-    await expect(store.wait('coordinator-run')).resolves.toEqual({
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'Use the validated decision.' },
-    });
-  });
-
   it('ignores settlement for an unbound, unwaited session', async () => {
     const { managedTurns, store } = createStore();
 
     settle(managedTurns, 'FAILED');
-    store.publish('coordinator-run', {
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'The unrelated settlement was not claimed.' },
-    });
-
-    await expect(store.wait('coordinator-run')).resolves.toEqual({
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'The unrelated settlement was not claimed.' },
-    });
+    const waiting = store.wait('coordinator-run');
+    store.publish('coordinator-run', { status: 'INVALID', reason: 'current input rejected' });
+    await expect(waiting).resolves.toEqual({ status: 'INVALID', reason: 'current input rejected' });
   });
 
   it('keeps a repeated publication idempotent', async () => {
@@ -122,16 +87,6 @@ describe('Task Monitor decision store', () => {
     });
   });
 
-  it('reserves one durable publication per run correlation and releases failed attempts', () => {
-    const { store } = createStore();
-    store.bind('coordinator-run', 'report-1');
-
-    expect(store.reservePublication('coordinator-run')).toBe(true);
-    expect(store.reservePublication('coordinator-run')).toBe(false);
-    store.releasePublication('coordinator-run');
-    expect(store.reservePublication('coordinator-run')).toBe(true);
-  });
-
   it('does not replay a prior result when a coordinator Run is reused for a new correlation', async () => {
     const { store } = createStore();
     store.bind('coordinator-run', 'report-1');
@@ -140,21 +95,13 @@ describe('Task Monitor decision store', () => {
     store.bind('coordinator-run', 'report-2');
     const waiting = store.wait('coordinator-run');
     store.publish('coordinator-run', {
-      status: 'DECISION',
-      decision: {
-        action: 'REQUEST_CHANGES',
-        rationale: 'The new report is settled.',
-        guidance: 'Address the remaining gap.',
-      },
+      status: 'INVALID',
+      reason: 'retry result',
     });
 
     await expect(waiting).resolves.toEqual({
-      status: 'DECISION',
-      decision: {
-        action: 'REQUEST_CHANGES',
-        rationale: 'The new report is settled.',
-        guidance: 'Address the remaining gap.',
-      },
+      status: 'INVALID',
+      reason: 'retry result',
     });
   });
 
@@ -170,13 +117,13 @@ describe('Task Monitor decision store', () => {
 
     store.bind('coordinator-run', 'report-1');
     store.publish('coordinator-run', {
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'The retry produced a valid decision.' },
+      status: 'INVALID',
+      reason: 'retry result',
     });
 
     await expect(store.wait('coordinator-run')).resolves.toEqual({
-      status: 'DECISION',
-      decision: { action: 'WAIT', rationale: 'The retry produced a valid decision.' },
+      status: 'INVALID',
+      reason: 'retry result',
     });
   });
 });
@@ -201,21 +148,13 @@ it('ignores a prior coordinator settlement and output while a correction is pend
     return result;
   });
   await settle(managedTurns, 'COMPLETED');
-  store.publish(
-    'coordinator-run',
-    { status: 'DECISION', decision: { action: 'ACCEPT_TASK', rationale: 'Old output' } },
-    'attempt-1',
-  );
+  store.publish('coordinator-run', { status: 'INVALID', reason: 'Old output' }, 'attempt-1');
   await Promise.resolve();
   expect(resolved).toBe(false);
   store.bindTurn('coordinator-run', 'attempt-2', 'corrected-turn');
-  store.publish(
-    'coordinator-run',
-    { status: 'DECISION', decision: { action: 'WAIT', rationale: 'Corrected output' } },
-    'attempt-2',
-  );
+  store.publish('coordinator-run', { status: 'INVALID', reason: 'Corrected output' }, 'attempt-2');
   await expect(waiting).resolves.toMatchObject({
-    status: 'DECISION',
-    decision: { action: 'WAIT' },
+    status: 'INVALID',
+    reason: 'Corrected output',
   });
 });

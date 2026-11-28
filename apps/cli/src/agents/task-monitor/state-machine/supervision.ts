@@ -129,6 +129,31 @@ export const acceptsAgentSettledRunDecision = (arguments_: SupervisionArguments)
   acceptsAgentSupervisionDecision(arguments_) &&
   settledRunAdmits(arguments_.context, arguments_.event.decision.action);
 
+export const applySupervisionDecisionParameters = ({ context, event }: SupervisionArguments) => {
+  if (event.type !== 'AGENT_SUPERVISION_DECISION') {
+    throw new Error('Expected AGENT_SUPERVISION_DECISION.');
+  }
+
+  const evaluation = context.coordinatorDecision?.evaluation;
+  if (!evaluation) {
+    // Older snapshots could store an action without the originating evaluation.
+    // They still restore and take the existing interrupted-coordination path.
+    return null;
+  }
+
+  return {
+    type: 'APPLY_TASK_MONITOR_SUPERVISION_DECISION',
+    taskMonitorId: event.taskMonitorId,
+    coordinatorAttemptId: event.coordinatorAttemptId,
+    ...(event.coordinatorRunId ? { coordinatorRunId: event.coordinatorRunId } : {}),
+    ...(event.coordinatorProviderSessionId !== undefined
+      ? { coordinatorProviderSessionId: event.coordinatorProviderSessionId }
+      : {}),
+    decision: event.decision,
+    evaluation,
+  } as const;
+};
+
 export const matchesCommittedReviewRequest = ({ context, event }: SupervisionArguments): boolean =>
   event.type === 'REVIEW_REQUEST_COMMITTED' &&
   context.settledRun !== null &&
@@ -312,7 +337,10 @@ export const taskMonitorSupervisionStates = {
     on: {
       AGENT_SUPERVISION_DECISION: {
         guard: and(['acceptsAgentSettledRunDecision', agentMayAct]),
-        actions: 'storeCoordinatorDecision',
+        actions: [
+          'storeCoordinatorDecision',
+          { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
+        ],
       },
       COORDINATOR_DECISION_INVALID: coordinatorInvalidTransitions,
       COORDINATOR_CORRECTION_DEFERRED: {

@@ -326,7 +326,7 @@ export class TaskMonitorHandler implements PromptTypeHandler<TaskMonitorPromptIn
     }
 
     return (
-      this.decisionStore.acceptedDecision(runId, attemptId) === null &&
+      !this.decisionStore.hasAccepted(runId, attemptId) &&
       !this.decisionStore.isRequestClosed(runId, attemptId)
     );
   }
@@ -338,7 +338,7 @@ export class TaskMonitorHandler implements PromptTypeHandler<TaskMonitorPromptIn
     if (!runId || !attemptId) return false;
 
     return (
-      this.decisionStore.acceptedDecision(runId, attemptId) === null &&
+      !this.decisionStore.hasAccepted(runId, attemptId) &&
       this.decisionStore.isRequestClosed(runId, attemptId)
     );
   }

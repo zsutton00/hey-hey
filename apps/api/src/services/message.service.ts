@@ -84,7 +84,8 @@ import {
   isAgentSystemMessageData,
   isQuestionSystemMessageData,
 } from 'src/utils/type-checks';
-import { v4 as uuidv4, validate as isUuid } from 'uuid';
+import { v4 as uuidv4, v5 as uuidv5, validate as isUuid } from 'uuid';
+import { isDeepStrictEqual } from 'node:util';
 import { MessageQueryResult } from './types';
 import { EvalOutputAdmissionService } from './eval/eval-output-admission.service';
 import { MentionProcessingService } from './mentions/mention-processing.service';
@@ -148,7 +149,7 @@ type MessageWithProposalReferences = MessageQueryResult & {
   }>;
 };
 type CreateSystemMessageInput = CreateMessageBaseInput &
-  Pick<CreateSystemMessage, 'proposalIds' | 'reportIds'> & {
+  Pick<CreateSystemMessage, 'proposalIds' | 'reportIds' | 'idempotencyKey'> & {
     type: 'SYSTEM';
     data: SystemMessageData;
   };
@@ -2383,6 +2384,17 @@ export class MessageService {
         currentContext.conversationId = createMessageDto.conversationId;
       }
 
+      const idempotencyKey =
+        createMessageDto.type === 'SYSTEM'
+          ? createMessageDto.idempotencyKey
+          : undefined;
+      const keyedMessageId =
+        idempotencyKey === undefined
+          ? undefined
+          : uuidv5(
+              JSON.stringify([organizationId, projectId, idempotencyKey]),
+              'fa830374-754e-48b5-801a-04ab1b5dbe5f',
+            );
       let messageData: CreateMessageInput =
         createMessageDto.type === 'SYSTEM'
           ? ({
@@ -2482,28 +2494,60 @@ export class MessageService {
         );
 
         try {
-          const msg = (await tx.message.create({
-            data: {
-              ...(messageData.id ? { id: messageData.id } : {}),
-              projectId: messageData.projectId,
-              type: messageData.type,
-              status: messageData.status,
-              userId: messageData.userId as UserId,
-              data: messageData.data as Prisma.InputJsonValue,
-              conversationId: messageData.conversationId,
-              parentMessageId: messageData.parentMessageId,
-              createdAt: new Date(messageData.createdAt ?? new Date()),
-            },
-            include: {
-              responses: true,
-              parentMessage: true,
-              conversation: {
-                select: {
-                  workflowId: true,
-                },
-              },
-            },
-          })) as unknown as MessageQueryResult;
+          const data = {
+            ...(messageData.id ? { id: messageData.id } : {}),
+            projectId: messageData.projectId,
+            type: messageData.type,
+            status: messageData.status,
+            userId: messageData.userId as UserId,
+            data: messageData.data as Prisma.InputJsonValue,
+            conversationId: messageData.conversationId,
+            parentMessageId: messageData.parentMessageId,
+            createdAt: new Date(messageData.createdAt ?? new Date()),
+          };
+          const include = {
+            responses: true,
+            parentMessage: true,
+            conversation: { select: { workflowId: true } },
+          } as const;
+          let msg: MessageQueryResult;
+          if (keyedMessageId !== undefined) {
+            const inserted = await tx.message.createMany({
+              data: { ...data, id: keyedMessageId },
+              skipDuplicates: true,
+            });
+            msg = (await tx.message.findUniqueOrThrow({
+              where: { id: keyedMessageId },
+              include,
+            })) as unknown as MessageQueryResult;
+            if (inserted.count === 0) {
+              if (
+                msg.conversationId !== data.conversationId ||
+                msg.projectId !== data.projectId ||
+                msg.type !== data.type ||
+                !isDeepStrictEqual(msg.data, data.data)
+              ) {
+                this.logger.warn('MESSAGE_IDEMPOTENCY_KEY_REUSED', {
+                  organizationId,
+                  projectId,
+                  idempotencyKey,
+                  reason:
+                    'The original message has different conversation, type or data.',
+                });
+                throw new ConflictException({
+                  code: 'MESSAGE_IDEMPOTENCY_KEY_REUSED',
+                  message:
+                    'The idempotency key belongs to a different message.',
+                });
+              }
+              return msg;
+            }
+          } else {
+            msg = (await tx.message.create({
+              data,
+              include,
+            })) as unknown as MessageQueryResult;
+          }
 
           this.logger.debug(`[addMessage] created message in tx`);
 

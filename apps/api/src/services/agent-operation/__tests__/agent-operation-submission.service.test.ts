@@ -334,6 +334,17 @@ describe('AgentOperationSubmissionService', () => {
 
   it.each([
     [
+      'Task Monitor guidance',
+      {
+        promptType: 'user_message',
+        sourceUserMessageId: 'message-id',
+        payload: {
+          handlerPromptType: 'coding_freeform',
+          userMessage: 'Address the failed check.',
+        },
+      },
+    ],
+    [
       'follow-up USER message',
       {
         promptType: 'user_message',
@@ -363,7 +374,7 @@ describe('AgentOperationSubmissionService', () => {
     ],
   ])(
     'commits admitted Service links before persisting or dispatching the %s trigger',
-    async (_label, trigger) => {
+    async (label, trigger) => {
       const eventOrder: string[] = [];
       const operation = {
         operationId: 'direct-operation-id',
@@ -434,6 +445,7 @@ describe('AgentOperationSubmissionService', () => {
         ),
       };
       const registry = {
+        beginInTransaction: jest.fn(),
         reservedMessageIds: jest.fn().mockReturnValue({
           messageId: 'message-id',
           triggerMessageId: 'trigger-message-id',
@@ -525,15 +537,62 @@ describe('AgentOperationSubmissionService', () => {
         } as CreateMessageInput,
         executionOwner: 'execution-owner',
       };
+      if (label === 'Task Monitor guidance') {
+        messageService.addMessageInTransaction.mockRejectedValueOnce(
+          new Error('guidance save failed'),
+        );
+        await expect(service.submitPrepared(input)).rejects.toThrow(
+          'guidance save failed',
+        );
+        expect(messageService.addMessageInTransaction).toHaveBeenCalledTimes(1);
+        expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
+        expect(tx.message.update).not.toHaveBeenCalled();
+        eventOrder.length = 0;
+        messageService.addMessageInTransaction.mockClear();
+      }
       await service.submitPrepared(input);
 
       expect(eventOrder).toEqual([
-        'anchor',
-        'links',
+        ...(label === 'Task Monitor guidance' ? [] : ['anchor', 'links']),
         'message:message-id',
         'message:trigger-message-id',
         'dispatch',
       ]);
+      if (label === 'Task Monitor guidance') {
+        const recorded = {
+          ...operation,
+          state: AgentOperationState.DISPATCH_PENDING,
+          messageId: 'message-id',
+          triggerMessageId: 'trigger-message-id',
+        };
+        registry.beginInTransaction.mockResolvedValueOnce({
+          disposition: 'RETURN',
+          operation: recorded,
+        });
+        registry.toSnapshot.mockImplementationOnce(
+          ({ state, messageId, triggerMessageId }) => ({
+            state,
+            messageId,
+            triggerMessageId,
+          }),
+        );
+
+        await expect(service.submit(input)).resolves.toMatchObject({
+          messageId: 'message-id',
+          triggerMessageId: 'trigger-message-id',
+        });
+        expect(registry.beginInTransaction).toHaveBeenCalledWith(
+          tx,
+          expect.objectContaining({
+            operationId: input.operationId,
+            fingerprint: input.operationFingerprint,
+            conversationId: input.conversationId,
+          }),
+        );
+        expect(messageService.addMessageInTransaction).toHaveBeenCalledTimes(2);
+        expect(tx.agentOperationDispatch.create).toHaveBeenCalledTimes(1);
+        return;
+      }
       expect(messageService.addMessageInTransaction).toHaveBeenNthCalledWith(
         2,
         expect.anything(),

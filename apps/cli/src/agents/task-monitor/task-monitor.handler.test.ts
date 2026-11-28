@@ -245,11 +245,7 @@ describe('a coordination turn is decided only by an accepted monitor event', () 
     const decisionStore = createDecisionStore();
     const handler = createHandler(decisionStore);
     decisionStore.bind('run-1', 'released-turn', 'attempt-1');
-    decisionStore.publish(
-      'run-1',
-      { status: 'DECISION', decision: { action: 'WAIT', rationale: 'Waiting on the user.' } },
-      'attempt-1',
-    );
+    decisionStore.markAccepted('run-1', 'attempt-1');
 
     expect(handler.validateCompletion(finalMessage, decisionPayload)).toEqual({ ok: true });
     expect(handler.transformCompletionOutput(finalMessage, decisionPayload)).toMatchObject({

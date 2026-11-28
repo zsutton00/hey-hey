@@ -254,7 +254,7 @@ describe('Task Monitor machine definition', () => {
         context: { launch: { planGuidance: { step: Record<string, unknown> } } };
       }>;
     };
-    expect(promoted.instances[0]?.payloadSchemaVersion).toBe(3);
+    expect(promoted.instances[0]?.payloadSchemaVersion).toBe(4);
     expect(promoted.instances[0]?.context.launch.planGuidance.step).not.toHaveProperty('rationale');
     expect(restored?.effects[0]?.effect).toMatchObject({
       type: 'DELIVER_TASK_MONITOR_REVIEW',

@@ -21,6 +21,7 @@ import {
 import type { TaskMonitorMachineEvent } from './events';
 import {
   agentMayAct,
+  applySupervisionDecisionParameters,
   coordinatorInvalidTransitions,
   matchesCoordinationOutcome,
   taskMonitorSupervisionStates,
@@ -138,7 +139,10 @@ export const taskMonitorWorkStates = {
       on: {
         AGENT_SUPERVISION_DECISION: {
           guard: and(['acceptsAgentSupervisionDecision', agentMayAct]),
-          actions: 'storeCoordinatorDecision',
+          actions: [
+            'storeCoordinatorDecision',
+            { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
+          ],
         },
         COORDINATOR_DECISION_INVALID: coordinatorInvalidTransitions,
         COORDINATOR_CORRECTION_DEFERRED: {

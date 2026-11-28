@@ -1,3 +1,4 @@
+import { matchesAppliedDecisionStatus } from '../task-monitor-coordination';
 import { z } from 'zod';
 import {
   AgentSessionStatus,
@@ -41,6 +42,7 @@ import type {
 import type {
   DeliverTaskMonitorReviewEffect,
   EvaluateTaskMonitorSettledRunEffect,
+  ApplyTaskMonitorSupervisionDecisionEffect,
 } from './effects';
 import type { TaskMonitorMachineEffectOutcome } from './events';
 import type { TaskMonitorKind } from '../kinds/task-monitor-kind';
@@ -199,6 +201,8 @@ class TaskMonitorSupervisionOwners {
     auth: PlatformAuth,
     coordinatorRunId: string,
     decision: LocalTaskMonitorCoordinatorDecision,
+    effectId: string,
+    providerSessionId: string | null | undefined,
   ): Promise<string> {
     const run = await this.dependencies.runStore.getRun(coordinatorRunId);
     if (!run) throw new Error('Task Monitor coordinator Run is unavailable for publication.');
@@ -206,9 +210,13 @@ class TaskMonitorSupervisionOwners {
       organizationId: auth.organizationId,
       projectId: auth.projectId,
       conversationId: run.conversationId,
-      dto: toTaskMonitorSupervisionMessage(auth.projectId, decision),
+      dto: {
+        ...toTaskMonitorSupervisionMessage(auth.projectId, decision),
+        idempotencyKey: `task-monitor-decision:${effectId}`,
+      },
       stamp: {
-        providerSessionId: run.provider_session_id ?? null,
+        providerSessionId:
+          providerSessionId === undefined ? (run.provider_session_id ?? null) : providerSessionId,
         promptHandler: LocalPromptType.TaskMonitor,
       },
     });
@@ -708,64 +716,9 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
           },
         };
       }
-      if (result.status !== 'DECISION') {
-        const reason = `Task Monitor coordinator settled without a decision (${result.terminalOutcome}).`;
-        return this.failed(effect, reason);
-      }
-
-      const current = await this.dependencies.taskMonitorStartRuntime.readMonitor({
-        monitorId: effect.taskMonitorId,
-        organizationId: effect.organizationId,
-        projectId: effect.projectId,
-      });
-      const currentEntry = current.definition.executionPlan[current.definition.cursor];
-      if (
-        current.status !== WorkStatus.Active ||
-        current.definition.cursor !== executionIndex ||
-        currentEntry?.taskId !== entry.taskId ||
-        currentEntry.agentSessionId !== effect.agentSessionId
-      ) {
-        return this.failed(
-          effect,
-          'Task Monitor changed while settled-Run supervision was active.',
-        );
-      }
-
-      const refusal = supervisionPolicyRefusal(
-        current.definition.launchPolicy.terminalSupervision.mode,
+      return this.failed(
         effect,
-        result.decision,
-      );
-      if (refusal) {
-        this.dependencies.logger.warn('task_monitor.supervision.decision_refused', {
-          ...logContext,
-          action: result.decision.action,
-          reason: refusal,
-        });
-        return {
-          status: 'succeeded',
-          outcome: {
-            type: 'COORDINATOR_DECISION_INVALID',
-            taskMonitorId: effect.taskMonitorId,
-            runId: effect.runId,
-            agentSessionId: effect.agentSessionId,
-            attemptId: execution.effectId,
-            evaluation: effect,
-            failure: decisionRejectionFailure(refusal),
-          },
-        };
-      }
-
-      return await this.applyDecision(
-        effect,
-        execution,
-        auth,
-        evaluation.runId,
-        launchConfig,
-        entry.taskId,
-        session.conversationId,
-        current.definition.launchPolicy.terminalSupervision,
-        result.decision,
+        `Task Monitor coordinator settled without a decision (${result.terminalOutcome}).`,
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Task Monitor supervision failed.';
@@ -777,10 +730,83 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     }
   }
 
-  public applyDecisionForCoordination(
+  public async applyAcceptedEvaluation(
+    accepted: ApplyTaskMonitorSupervisionDecisionEffect,
+    effect: EvaluateTaskMonitorSettledRunEffect,
+    execution: EffectExecutionIdentity,
+  ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
+    const auth = await this.dependencies.authContext.resolve(effect.projectId);
+    if (
+      auth === null ||
+      auth.organizationId !== effect.organizationId ||
+      auth.projectId !== effect.projectId
+    ) {
+      return this.failed(effect, 'Task Monitor supervision owner scope is unavailable or stale.');
+    }
+    const current = await this.dependencies.taskMonitorStartRuntime.readMonitor({
+      monitorId: effect.taskMonitorId,
+      organizationId: effect.organizationId,
+      projectId: effect.projectId,
+    });
+    const entry = current.definition.executionPlan[current.definition.cursor];
+    const decision = accepted.decision;
+    const alreadyAppliedStatus = matchesAppliedDecisionStatus(current.status, decision.action);
+    const session = await this.dependencies.agentSessionReader.readAgentSession(
+      effect.agentSessionId,
+      effect.projectId,
+    );
+    if (
+      (current.status !== WorkStatus.Active && !alreadyAppliedStatus) ||
+      entry?.agentSessionId !== effect.agentSessionId ||
+      !session?.conversationId ||
+      session.config?.type !== 'CODING_SESSION' ||
+      session.config.version !== 'v2' ||
+      session.config.taskMonitorId !== effect.taskMonitorId
+    ) {
+      return this.failed(effect, 'Task Monitor changed while settled-Run supervision was active.');
+    }
+
+    const policy = current.definition.launchPolicy.terminalSupervision;
+    const refusal = supervisionPolicyRefusal(policy.mode, effect, decision);
+    if (refusal) {
+      this.dependencies.logger.warn('task_monitor.supervision.decision_refused', {
+        taskMonitorId: effect.taskMonitorId,
+        effectId: execution.effectId,
+        action: decision.action,
+        reason: refusal,
+      });
+      return {
+        status: 'succeeded',
+        outcome: {
+          type: 'COORDINATOR_DECISION_INVALID',
+          taskMonitorId: effect.taskMonitorId,
+          runId: effect.runId,
+          agentSessionId: effect.agentSessionId,
+          attemptId: accepted.coordinatorAttemptId,
+          evaluation: effect,
+          failure: decisionRejectionFailure(refusal),
+        },
+      };
+    }
+
+    return this.applyDecision(
+      effect,
+      execution,
+      auth,
+      accepted.coordinatorRunId ?? effect.taskMonitorId,
+      accepted.coordinatorProviderSessionId,
+      entry.taskId,
+      session.conversationId,
+      policy,
+      decision,
+    );
+  }
+
+  public applyCanonicalCoordinationDecision(
     effect: TaskMonitorCoordinationDecisionEffect,
     decision: LocalTaskMonitorCoordinatorDecision,
     coordinatorRunId: string,
+    coordinatorProviderSessionId: string | null | undefined,
     execution: EffectExecutionIdentity,
     auth: PlatformAuth,
     taskId: string,
@@ -793,7 +819,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       execution,
       auth,
       coordinatorRunId,
-      undefined,
+      coordinatorProviderSessionId,
       taskId,
       conversationId,
       terminalPolicy,
@@ -807,7 +833,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     execution: EffectExecutionIdentity,
     auth: PlatformAuth,
     coordinatorRunId: string,
-    launchConfig: TaskMonitorLaunchConfig | undefined,
+    coordinatorProviderSessionId: string | null | undefined,
     taskId: string,
     conversationId: string | null,
     terminalPolicy: TaskMonitorTerminalSupervisionPolicy,
@@ -818,6 +844,14 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     // The Review runtime is saved intent for required Review only.
     const reviewRuntime =
       reviewMode === TaskMonitorReviewMode.RequireReview ? terminalPolicy.reviewRuntime : undefined;
+    const publishDecision = () =>
+      this.owners.publishDecision(
+        auth,
+        coordinatorRunId,
+        decision,
+        execution.effectId,
+        coordinatorProviderSessionId,
+      );
     switch (decision.action) {
       case 'APPROVE_PERMISSION':
       case 'DENY_PERMISSION':
@@ -859,17 +893,13 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
           decision.guidance,
           execution.effectId,
         );
-        await this.owners.publishDecision(auth, coordinatorRunId, decision);
+        await publishDecision();
         return this.continues(effect);
       case 'WAIT':
-        await this.owners.publishDecision(auth, coordinatorRunId, decision);
+        await publishDecision();
         return this.continues(effect);
       case 'REQUEST_JUDGMENT': {
-        const requestMessageId = await this.owners.publishDecision(
-          auth,
-          coordinatorRunId,
-          decision,
-        );
+        const requestMessageId = await publishDecision();
         return {
           status: 'succeeded',
           outcome: this.judgment(effect, decision.guidance, requestMessageId),
@@ -877,7 +907,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       }
       case 'HALT':
         await this.owners.halt(effect, auth, decision.failureContext);
-        await this.owners.publishDecision(auth, coordinatorRunId, decision);
+        await publishDecision();
         return {
           status: 'succeeded',
           outcome: {
@@ -901,8 +931,13 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
           { nodeId: taskId, agentSessionId: effect.agentSessionId },
           coordinatorRunId,
         );
-        return this.settleAcceptedNode(effect, auth, kind, taskId, completeAgentSession, () =>
-          this.owners.publishDecision(auth, coordinatorRunId, decision),
+        return this.settleAcceptedNode(
+          effect,
+          auth,
+          kind,
+          taskId,
+          completeAgentSession,
+          publishDecision,
         );
       }
     }

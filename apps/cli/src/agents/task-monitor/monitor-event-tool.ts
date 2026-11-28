@@ -10,8 +10,6 @@
  */
 
 import { createHash } from 'node:crypto';
-import Ajv, { type ValidateFunction } from 'ajv';
-import addFormats from 'ajv-formats';
 import {
   taskMonitorCoordinatorDecisionJsonSchema,
   taskMonitorEventToolInputJsonSchema,
@@ -32,7 +30,10 @@ import {
   type SubmissionToolPassThroughResult,
 } from '../submission-tools/types';
 import type { TaskMonitorDecisionStore } from './task-monitor-decision-store';
-import { decisionActionAllowedForCause } from './task-monitor-permission-decision';
+import {
+  decisionActionAllowedForCause,
+  isTaskMonitorCoordinatorDecision,
+} from './task-monitor-permission-decision';
 import {
   taskMonitorCoordinatorTurn,
   type TaskMonitorCoordinatorTurn,
@@ -63,17 +64,6 @@ type RejectionCode =
   | 'unknown_machine_type'
   | 'unsupported_initial_event'
   | 'transition_rejected';
-
-const ajv = new Ajv({ allErrors: true, strict: false, coerceTypes: false, useDefaults: false });
-addFormats(ajv);
-const validateDecision: ValidateFunction<LocalTaskMonitorCoordinatorDecision> = ajv.compile(
-  taskMonitorCoordinatorDecisionJsonSchema,
-);
-
-/** The agent's event is model output: validated once against the generated decision schema. */
-const isTaskMonitorCoordinatorDecision = (
-  value: unknown,
-): value is LocalTaskMonitorCoordinatorDecision => validateDecision(value);
 
 /** SEND's input with `event` narrowed to one schema, so a rejection reports only that shape. */
 const sendSchemaFor = (event: SubmissionToolInputSchema): SubmissionToolInputSchema => ({
@@ -224,8 +214,10 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     const context = stored.snapshot.context;
     const recordedForAttempt =
       attemptId !== null &&
-      ((context.coordinatorDecision?.coordinatorAttemptId === attemptId &&
-        context.coordinatorDecision.action !== null) ||
+      (context.acceptedSupervisionAttemptId === attemptId ||
+        context.acceptedPermissionAttemptId === attemptId ||
+        (context.coordinatorDecision?.coordinatorAttemptId === attemptId &&
+          context.coordinatorDecision.action !== null) ||
         context.pendingIntervention?.monitorRuling?.coordinatorAttemptId === attemptId);
 
     const requestClosed =
@@ -288,6 +280,9 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       taskMonitorId: turn.monitorId,
       coordinatorAttemptId: attemptId,
       answer: turn.answer,
+      coordinatorRunId: ctx.runId,
+      coordinatorProviderSessionId: ctx.run?.providerSessionId ?? null,
+      decidedAt: new Date().toISOString(),
       decision,
     });
     if (result.status === 'rejected') {
@@ -298,7 +293,7 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       });
     }
 
-    this.decisionStore.publish(ctx.runId, { status: 'DECISION', decision }, attemptId);
+    this.decisionStore.markAccepted(ctx.runId, attemptId);
     this.logger.info('task_monitor.monitor_event.accepted', {
       taskMonitorId: turn.monitorId,
       runId: ctx.runId,

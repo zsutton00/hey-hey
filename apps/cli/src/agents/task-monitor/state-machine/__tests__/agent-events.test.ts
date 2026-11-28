@@ -318,6 +318,7 @@ describe('the monitor agent sends its decision as a machine event', () => {
       correlationId: 'settled-turn-1',
       coordinatorAttemptId: 'attempt-1',
       action: 'WAIT',
+      decision: { action: 'WAIT', rationale: 'Waiting on the user.' },
     });
     expect(
       accepts(
@@ -336,6 +337,30 @@ describe('the monitor agent sends its decision as a machine event', () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  it('accepts a late coordinator settlement without changing the next work state', () => {
+    const observing = running('OBSERVING_RUN');
+    const context = baseContext({ acceptedSupervisionAttemptId: 'attempt-1' });
+    const settled = {
+      type: 'COORDINATOR_TURN_ENDED',
+      taskMonitorId: MONITOR_ID,
+      attemptId: 'attempt-1',
+      fallback: {
+        type: 'SUPERVISION_FAILED',
+        taskMonitorId: MONITOR_ID,
+        runId: 'prior-run',
+        agentSessionId: 'agent-session-1',
+        reason: 'The coordinator ended.',
+      },
+    } as const;
+    const resolved = definition.machine.resolveState({ value: observing, context });
+    const [next, actions] = transition(definition.machine, resolved, settled);
+
+    expect(accepts(observing, context, settled)).toBe(true);
+    expect(next.value).toEqual(observing);
+    expect(next.context).toEqual(context);
+    expect(actions).toHaveLength(0);
   });
 
   it('rejects a stale decision that answers an earlier coordination', () => {
@@ -391,7 +416,7 @@ describe('the monitor agent sends its decision as a machine event', () => {
       completedAssistantMessageId: null,
       reports: [],
     });
-    expect(evaluatingSnapshot.context.coordinatorDecision).toEqual({
+    expect(evaluatingSnapshot.context.coordinatorDecision).toMatchObject({
       correlationId: 'settled-turn-2',
       coordinatorAttemptId: null,
       action: null,
@@ -439,7 +464,9 @@ describe('the monitor agent rules only on requests it holds', () => {
     expect(next.context.pendingIntervention?.monitorRuling).toEqual({
       coordinatorAttemptId: 'attempt-1',
       action: 'APPROVE_PERMISSION',
+      ruling: { action: 'APPROVE_PERMISSION', rationale: 'The Task needs its tests run.' },
     });
+    expect(next.value).toMatchObject({ RUNNING: { intervention: 'APPLYING_DECISION' } });
     expect(accepts(pending, next.context, ruling())).toBe(false);
   });
 
