@@ -14,6 +14,8 @@ import { KEYS } from "../keys";
 import { compose, patterns } from "../compose";
 
 export const en = {
+  "workItem.versions": "Versions",
+  "workItem.versionsEmpty": "No revisions are waiting on this item.",
   "changeWalkthrough.inTheDesign": "In the design",
   "changeWalkthrough.showMore": "Show {{count}} more",
   "changeWalkthrough.openPreview":
@@ -93,6 +95,77 @@ export const en = {
   "changes.pageRange": "{{from}}\u2013{{to}}",
   "changes.viewSession": "View session",
   "changes.commitHashTooltip": "Git commit hash: {{hash}}",
+  "changes.bulkCommit.button": "Commit changes",
+  "changes.bulkCommit.buttonUnavailable":
+    "No uncommitted changes in the current list",
+  "changes.bulkCommit.title": "Commit changes",
+  "changes.bulkCommit.lead":
+    "Commits the uncommitted changes in the current list, one commit per session and Service, for one machine and one branch or worktree.",
+  "changes.bulkCommit.machineHeading": "Machine and commit agent",
+  "changes.bulkCommit.placeHeading": "Branch / worktree",
+  "changes.bulkCommit.placeLabel": "Choose one branch or one worktree",
+  "changes.bulkCommit.noPlaces":
+    "No listed work on this machine has a single recorded branch or worktree.",
+  "changes.bulkCommit.targetsHeading": "Will be committed",
+  "changes.bulkCommit.sessionCount": "{{count}} sessions",
+  "changes.bulkCommit.noTargets":
+    "Nothing in the current list can be committed with this machine and branch or worktree.",
+  "changes.bulkCommit.entityConversation": "Entity Conversation",
+  "changes.bulkCommit.fileCount": "{{count}} files",
+  "changes.bulkCommit.tooMany":
+    "Only the first 200 sessions and Services are shown. Narrow the filters to see the rest.",
+  "changes.bulkCommit.externalHeading": "External work",
+  "changes.bulkCommit.externalCount":
+    "{{count}} sessions, not part of this request",
+  "changes.bulkCommit.externalNote":
+    "These stay uncommitted. Change the machine or branch / worktree above to commit them in another request.",
+  "changes.bulkCommit.reason.machineUnknown":
+    "The machine that ran this session was not recorded",
+  "changes.bulkCommit.reason.machineUnavailable":
+    "Its machine is not ready: {{machine}}",
+  "changes.bulkCommit.reason.otherMachine": "Another machine: {{machine}}",
+  "changes.bulkCommit.reason.unknownMachineName": "unknown machine",
+  "changes.bulkCommit.reason.noConversation":
+    "This session has no conversation to commit through",
+  "changes.bulkCommit.reason.placeUnknown":
+    "Some of its changes have no recorded branch or worktree",
+  "changes.bulkCommit.reason.placeMixed":
+    "Its changes span more than one branch or worktree",
+  "changes.bulkCommit.reason.otherPlace": "Made in {{place}}",
+  "changes.bulkCommit.reason.activePlaceMismatch":
+    "The session now works in {{place}}",
+  "changes.bulkCommit.reason.activePlaceUnknown":
+    "Where the session works now was not recorded",
+  "changes.bulkCommit.reason.alreadyCommitted":
+    "Already committed since the list was shown",
+  "changes.bulkCommit.reason.changed":
+    "Changes were made since you confirmed, so nothing was staged. Refresh and confirm again.",
+  "changes.bulkCommit.instructionsHeading": "Instructions for the commit agent",
+  "changes.bulkCommit.optional": "Optional",
+  "changes.bulkCommit.instructionsPlaceholder":
+    "For example: keep subject lines under 60 characters and mention the task name.",
+  "changes.bulkCommit.instructionsHelp":
+    "Applied to every commit message. It cannot change which files are committed.",
+  "changes.bulkCommit.cancel": "Cancel",
+  "changes.bulkCommit.confirm": "Commit {{count}} sessions",
+  "changes.bulkCommit.resultsTitle": "Commit results",
+  "changes.bulkCommit.resultsNote":
+    "Each session is committed on its own. One skipped or failed session does not stop the others. External work was not committed and remains uncommitted.",
+  "changes.bulkCommit.status.queued": "Waiting",
+  "changes.bulkCommit.status.running": "Committing",
+  "changes.bulkCommit.status.committed": "Committed",
+  "changes.bulkCommit.status.skipped": "Skipped",
+  "changes.bulkCommit.status.failed": "Failed",
+  "changes.bulkCommit.status.changed": "Changed",
+  "changes.bulkCommit.status.unreadable": "Unknown",
+  "changes.bulkCommit.resultUnreadable":
+    "Couldn't read the result. The commit may still be running.",
+  "changes.bulkCommit.checkAgain": "Check again",
+  "changes.bulkCommit.refresh": "Refresh",
+  "changes.bulkCommit.retry": "Retry",
+  "changes.bulkCommit.close": "Close",
+  "changes.bulkCommit.failedUnknown": "The commit did not finish.",
+  "changes.bulkCommit.loadFailed": "Unable to load what would be committed.",
   "changes.fileCount_one": "{{count}} file",
   "changes.fileCount_other": "{{count}} files",
   "changes.editCount_one": "{{count}} edit",

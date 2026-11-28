@@ -281,7 +281,10 @@ let mockWorkItemTypes: WorkItemTypeSummaryDto[];
 let mockWorkItemTypesFetched = true;
 let mockVisibleChildren: TaskResponseDto[] = [];
 
+let mockVersionsCount = 0;
+
 vi.mock("@hey-hey/ui-common/data", () => ({
+  useProposals: () => ({ pagination: { total: mockVersionsCount } }),
   useWorkItemStatusVocabularies: () => ({
     definitions: new Map(),
     statusOptions: [],
@@ -644,6 +647,7 @@ const LocationProbe = () => {
 describe("TaskPage data debug tab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockVersionsCount = 0;
     mockActiveTab = "data-debug";
     mockIsPlatformAdmin = true;
     mockHierarchyTask = createTask();
@@ -821,14 +825,24 @@ describe("TaskPage data debug tab", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Feature Tree")).toBeInTheDocument();
     expect(screen.getByText("Related Card")).toBeInTheDocument();
-    expect(screen.getByTestId("dependent-futures")).toHaveAttribute(
-      "data-task-id",
-      "task-1",
-    );
+    expect(
+      screen.getByRole("button", { name: "Versions" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("dependent-futures")).not.toBeInTheDocument();
+  });
+
+  it("shows the total number of linked revisions on the Versions tab", () => {
+    mockVersionsCount = 23;
+    mockActiveTab = "task";
+    renderTaskPage("/projects/project-1/initiatives/initiative-1/tasks/task-1");
+
+    expect(
+      screen.getByRole("button", { name: "Versions (23)" }),
+    ).toBeInTheDocument();
   });
 
   it("supplies the canonical Bug identity to dependent future navigation", () => {
-    mockActiveTab = "task";
+    mockActiveTab = "versions";
     mockHierarchyTask = createTask({ type: "BUG" });
     mockWorkItemTask = mockHierarchyTask;
     mockWorkItemTypeDefinition = createDefinition({ key: "BUG", name: "Bug" });
@@ -1242,7 +1256,7 @@ describe("TaskPage dynamic children tabs", () => {
       "agent-sessions",
       WorkItemTypeRole.WorkItem,
       "files",
-      "documents",
+      "versions",
     ]);
   });
 

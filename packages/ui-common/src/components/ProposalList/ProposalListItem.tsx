@@ -40,12 +40,14 @@ const proposalTypeLabel: Record<string, string> = {
 
 export interface ProposalListItemProps {
   proposal: ProposalResponseDto;
+  targetName?: string;
   approvalProgress?: ApprovalProgress;
 }
 
 export const ProposalListItem: React.FC<ProposalListItemProps> = ({
   proposal,
   approvalProgress,
+  targetName,
 }) => {
   const proposalTitle = getProposalDisplayTitle(proposal);
   const row = (
@@ -126,7 +128,7 @@ export const ProposalListItem: React.FC<ProposalListItemProps> = ({
           </Typography>
         )}
         <Typography variant="body2" color="text.secondary" noWrap>
-          {formatLabel(proposal.targetEntityType)}
+          {targetName || formatLabel(proposal.targetEntityType)}
         </Typography>
       </Box>
 
