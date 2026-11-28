@@ -1,4 +1,8 @@
-import { z } from 'zod';
+import {
+  SubmissionToolCorrectableError,
+  type PassThroughSubmissionToolDeclaration,
+} from '../submission-tools/types';
+import { z } from 'zod/v4';
 import { SessionRole, LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import {
   EvalCaseCodingTargetKindEnum,
@@ -59,23 +63,29 @@ const sameIds = (expected: readonly string[], answered: readonly string[]): bool
   [...expected].sort().join('\n') === [...answered].sort().join('\n');
 
 /**
- * Reads the judge's final JSON object. Every recorded check must be answered
+ * Validates the submitted assessment. Every recorded check must be answered
  * exactly once; anything else is a judge failure, not a partial assessment.
  */
 export const parseEvalJudgeOutput = (
-  outputText: string,
+  input: unknown,
   caseInput: EvalRunCaseInput,
   createdAt: string,
 ): Omit<EvalAutomatedAssessment, 'judgeSessionId'> => {
-  const start = outputText.indexOf('{');
-  const end = outputText.lastIndexOf('}');
-  if (start < 0 || end < start) throw new Error('The judge returned no JSON assessment.');
-  const parsed = judgeOutputSchema.parse(JSON.parse(outputText.slice(start, end + 1)));
+  const parsed = judgeOutputSchema.parse(input);
   const { checklistResults, regressions, ...assessed } = parsed;
   const expected = caseInput.grading.checks.map((check) => check.id);
   const answered = parsed.checkResults.map((result) => result.checkId);
   if (!sameIds(expected, answered)) {
     throw new Error('The judge did not answer each recorded check exactly once.');
+  }
+
+  if (
+    !sameIds(
+      caseInput.grading.rubric.map((d) => d.key),
+      parsed.quality.map((d) => d.key),
+    )
+  ) {
+    throw new Error('The judge must score each recorded rubric dimension exactly once.');
   }
 
   const checklist = caseInput.coding?.mockupChecklist;
@@ -101,6 +111,37 @@ export const parseEvalJudgeOutput = (
     createdAt,
   };
 };
+
+const assessmentInputSchema = z.toJSONSchema(judgeOutputSchema, { target: 'draft-7' });
+
+export class EvalAssessmentSubmission implements PassThroughSubmissionToolDeclaration {
+  readonly kind = 'pass_through';
+  readonly name = 'submit_eval_assessment';
+  readonly description = 'Submit the completed assessment for this attempt.';
+  readonly inputSchema = assessmentInputSchema;
+  assessment?: ReturnType<typeof parseEvalJudgeOutput>;
+
+  constructor(private readonly caseInput: EvalRunCaseInput) {}
+
+  execute({ args }: Parameters<PassThroughSubmissionToolDeclaration['execute']>[0]) {
+    try {
+      this.assessment = parseEvalJudgeOutput(args, this.caseInput, new Date().toISOString());
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new SubmissionToolCorrectableError({
+        reason,
+        findings: [
+          {
+            identity: this.name,
+            reason,
+            correction: 'Submit a complete assessment using the identifiers in the case.',
+          },
+        ],
+      });
+    }
+    return { content: [{ type: 'text', text: 'Assessment accepted.' }] };
+  }
+}
 
 const fenced = (text: string): string[] => {
   const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
@@ -249,12 +290,12 @@ const buildEvalJudgePrompt = (payload: EvalJudgePayload): string => {
     '- If the output lacks what a judgment needs, say so in that explanation rather than guessing.',
     ...buildCodingJudgeSections(caseInput),
     '',
-    'Reply with one JSON object and nothing else:',
+    'Call submit_eval_assessment with these fields. Correct any rejected submission and finish once accepted:',
     `{"checkResults":[{"checkId":"","passed":true,"explanation":""}],"recognition":{"recognized":true,"explanation":""},"quality":[{"key":"","name":"","score":0,"explanation":""}]${checklistShape(caseInput)}}`,
   ].join('\n');
 };
 
-/** Child-only judge for eval attempts: may record uncertainty, returns one JSON assessment. */
+/** Child-only judge for eval attempts: submits its assessment through its own tool registration. */
 export const evalJudgeHandler: PromptTypeHandler<EvalJudgePayload> = {
   id: EVAL_JUDGE_HANDLER_ID,
   sessionRole: SessionRole.Review,
@@ -272,7 +313,7 @@ export const evalJudgeHandler: PromptTypeHandler<EvalJudgePayload> = {
   childConfig: {
     adapterId: 'eval-judge-subagent',
     submissionTools: 'run-registered',
-    submissionToolNames: ['raise_uncertainty'],
+    submissionToolNames: ['raise_uncertainty', 'submit_eval_assessment'],
     mcpAllowedTools: [],
     builtinAllowedTools: [],
     codexSandboxMode: 'read-only',

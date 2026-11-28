@@ -87,9 +87,13 @@ export class SubmissionToolRegistry {
 
   public registerChild(
     parent: SubmissionToolRegistration,
-    executionId: string,
+    executionId?: string,
   ): SubmissionToolRegistration {
-    const registration = { ...parent, token: generateToken(), usageExecutionId: executionId };
+    const registration = {
+      ...parent,
+      token: generateToken(),
+      ...(executionId ? { usageExecutionId: executionId } : {}),
+    };
     this.registrations.set(registration.token, registration);
     return registration;
   }

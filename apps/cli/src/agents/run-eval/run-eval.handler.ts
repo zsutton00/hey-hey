@@ -11,7 +11,7 @@ import {
   type ProceduralRunContext,
   type UserLaunchablePromptTypeHandler,
 } from '../prompt-type-handler';
-import { EVAL_JUDGE_HANDLER_ID, parseEvalJudgeOutput } from './eval-judge.handler';
+import { EVAL_JUDGE_HANDLER_ID, EvalAssessmentSubmission } from './eval-judge.handler';
 import { EvalCaseSearchScope } from './eval-case-search-scope';
 import { EvalReportRecorder } from './eval-report-recorder';
 import { runEvalAttempts, type EvalRunnerPorts, type EvalRunTally } from './eval-runner';
@@ -88,9 +88,11 @@ const runRecordedAttempts = async (
     },
     async judge(attempt, output, judgeSignal) {
       let judgeSessionId: string | undefined;
+      const submission = new EvalAssessmentSubmission(attempt.caseInput);
       const result = await launcher
         .launchRegistered(EVAL_JUDGE_HANDLER_ID, {
           parentSession: session,
+          childSubmissionTool: submission,
           onProviderSessionId: async (id) => {
             if (!id.startsWith('pending_')) {
               await recorder.updateAttempt(attempt.attemptId, { judgeProviderSessionId: id });
@@ -114,12 +116,12 @@ const runRecordedAttempts = async (
           });
           throw error;
         });
-      if (!result.assistantCompleted || !result.outputText) {
+      if (!result.assistantCompleted || !submission.assessment) {
         throw new Error('The judge ended without an assessment.');
       }
       return {
         assessment: {
-          ...parseEvalJudgeOutput(result.outputText, attempt.caseInput, new Date().toISOString()),
+          ...submission.assessment,
           ...(judgeSessionId ? { judgeSessionId } : {}),
         },
       };

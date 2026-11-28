@@ -31,7 +31,7 @@ describe('evalJudgeHandler', () => {
       mcpAllowedTools: [],
       builtinAllowedTools: [],
       submissionTools: 'run-registered',
-      submissionToolNames: ['raise_uncertainty'],
+      submissionToolNames: ['raise_uncertainty', 'submit_eval_assessment'],
     });
     const prompt = evalJudgeHandler.buildPrompt({ caseInput, outputText: 'THE-OUTPUT' });
     expect(prompt).toContain('finds-mockup: Finds the existing mockup');
@@ -135,21 +135,17 @@ describe('coding judgments', () => {
       ...codingOutput,
       checklistResults: codingOutput.checklistResults.slice(0, 1),
     };
-    expect(() =>
-      parseEvalJudgeOutput(JSON.stringify(missing), codingCase('EXISTING'), 'now'),
-    ).toThrow('checklist item');
+    expect(() => parseEvalJudgeOutput(missing, codingCase('EXISTING'), 'now')).toThrow(
+      'checklist item',
+    );
   });
 
   it('records checklist results and keeps regressions for an update only', () => {
-    const updated = parseEvalJudgeOutput(
-      JSON.stringify(codingOutput),
-      codingCase('EXISTING'),
-      'now',
-    );
+    const updated = parseEvalJudgeOutput(codingOutput, codingCase('EXISTING'), 'now');
     expect(updated.checklistResults).toEqual(codingOutput.checklistResults);
     expect(updated.regressions).toEqual(['Sorting no longer works']);
 
-    const created = parseEvalJudgeOutput(JSON.stringify(codingOutput), codingCase('NEW'), 'now');
+    const created = parseEvalJudgeOutput(codingOutput, codingCase('NEW'), 'now');
     expect(created.checklistResults).toEqual(codingOutput.checklistResults);
     expect(created).not.toHaveProperty('regressions');
   });
@@ -157,20 +153,22 @@ describe('coding judgments', () => {
 
 describe('parseEvalJudgeOutput', () => {
   it('reads the assessment, with recognition apart from quality', () => {
-    expect(parseEvalJudgeOutput(`Here:\n${JSON.stringify(valid)}`, caseInput, 'now')).toEqual({
+    expect(parseEvalJudgeOutput(valid, caseInput, 'now')).toEqual({
       ...valid,
       createdAt: 'now',
     });
   });
 
   it('rejects an assessment that skips a recorded check', () => {
-    expect(() =>
-      parseEvalJudgeOutput(JSON.stringify({ ...valid, checkResults: [] }), caseInput, 'now'),
-    ).toThrow('each recorded check');
+    expect(() => parseEvalJudgeOutput({ ...valid, checkResults: [] }, caseInput, 'now')).toThrow(
+      'each recorded check',
+    );
   });
 
-  it('rejects output with no JSON', () => {
-    expect(() => parseEvalJudgeOutput('looks fine', caseInput, 'now')).toThrow('no JSON');
+  it('rejects an assessment that omits a rubric score', () => {
+    expect(() => parseEvalJudgeOutput({ ...valid, quality: [] }, caseInput, 'now')).toThrow(
+      'rubric dimension',
+    );
   });
 });
 
