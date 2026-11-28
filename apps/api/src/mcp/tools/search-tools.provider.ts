@@ -1,11 +1,18 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { Tool, Context } from '@rekog/mcp-nest';
+import { ConfigService } from '@nestjs/config';
+import {
+  Tool,
+  Context,
+  MCP_TOOL_METADATA_KEY,
+  type ToolOptions,
+} from '@rekog/mcp-nest';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Request } from 'express';
 import { UnifiedSearchService } from '../../services/unified-search/unified-search.service';
 import {
+  CanonicalDesignDocMetadata,
   CanonicalTaskMetadata,
   EntityType,
   HelpDemoDsl,
@@ -16,9 +23,9 @@ import {
   UnifiedSearchResult,
 } from '@hey-hey/contracts/api/models';
 import { SearchProjection } from '../../generated/graphs';
-import { WORK_ITEM_TYPE_KEYS } from '../../services/tasks/work-item-type-keys';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
 import {
+  MCP_STATUS_GROUPS,
   statusGroupOf,
   type McpStatusGroup,
 } from '../../services/tasks/work-item-status-groups';
@@ -48,24 +55,52 @@ const MAX_SNIPPET_LENGTH = 300;
 const MAX_HELP_SEARCH_RESULTS = 50;
 
 /**
- * Over-fetch multiplier used when client-side filters are active.
- * We request more results from the backend to compensate for
- * post-filtering, which would otherwise break pagination.
- */
-const FILTER_OVER_FETCH_MULTIPLIER = 3;
-
-/**
  * Upper bound on the number of queries a single `unified_search` call may
  * batch. Bounds blast radius: each query fans out to the graph and embeddings
  * services, so the worst-case backend load scales with this cap.
  */
 const MAX_UNIFIED_SEARCH_QUERIES = 5;
 
+/** Most results one batched `unified_search` call returns across its queries. */
+const BATCH_RESULT_LIMIT_VARIABLE = 'MCP_UNIFIED_SEARCH_BATCH_RESULT_LIMIT';
+const DEFAULT_BATCH_RESULT_LIMIT = 25;
+
+/**
+ * Read the batch result limit, failing startup on a value that cannot be
+ * honored: every query of a full batch keeps at least one result.
+ */
+function readBatchResultLimit(config: ConfigService): number {
+  const configured = config.get<string | number>(
+    BATCH_RESULT_LIMIT_VARIABLE,
+    DEFAULT_BATCH_RESULT_LIMIT,
+  );
+  const limit = Number(configured);
+
+  if (!Number.isInteger(limit) || limit < MAX_UNIFIED_SEARCH_QUERIES) {
+    throw new Error(
+      `${BATCH_RESULT_LIMIT_VARIABLE} must be an integer of at least ` +
+        `${MAX_UNIFIED_SEARCH_QUERIES}; received "${configured}".`,
+    );
+  }
+
+  return limit;
+}
+
 export const UNIFIED_SEARCH_ENTITY_TYPES = [
   'TASK',
   'DESIGN_DOC',
   'MESSAGE',
 ] as const;
+
+const WORK_ITEM_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+const DESIGN_DOC_TEMPLATES = [
+  'ADR',
+  'DECISION',
+  'BRAINSTORM',
+  'PLAN_DOCUMENT',
+] as const;
+const DESIGN_DOC_STATUSES = ['DRAFTING', 'IN_REVIEW', 'READY'] as const;
+const MAX_WORK_ITEM_TYPES = 20;
 
 /** Order-independent digest of a resolved exclusion, so cache keys stay small and stable. */
 const fingerprintEntityIds = (entityIds: readonly string[]): string =>
@@ -103,9 +138,10 @@ export const unifiedSearchParameters = z.object({
     .optional()
     .describe(
       'Optional list of entity types to scope the search to. When omitted, ' +
-        'returns hits across tasks, design docs, plans, and messages. ' +
-        'Provide a subset (e.g. ["MESSAGE"]) to scope results. Applies to ' +
-        'every query in a batch.',
+        'returns hits across work items (TASK), design docs and messages. ' +
+        'Provide a subset (e.g. ["MESSAGE"]) to scope results. To narrow ' +
+        'work items by type use workItemTypes instead. Applies to every ' +
+        'query in a batch.',
     ),
   downrankUnreviewed: z
     .boolean()
@@ -167,6 +203,67 @@ export const unifiedSearchParameters = z.object({
         'evaluation runs to hide results connected to the given entities. ' +
         'Applies to every query in a batch.',
     ),
+  workItemTypes: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(MAX_WORK_ITEM_TYPES)
+    .optional()
+    .describe(
+      'Work item type keys to search, exactly as the project defines them: ' +
+        'FEATURE, GOAL, PLAN, STANDARD (a task), BUG, CONTRACT, DIAGRAM, or a ' +
+        'project-defined key such as "MODE" or "decision". Limits the search ' +
+        'to work items of these types; no entityTypes needed. Applies to ' +
+        'every query in a batch.',
+    ),
+  status: z
+    .enum(MCP_STATUS_GROUPS)
+    .optional()
+    .describe(
+      "Work item status group, matched by each status's meaning in its " +
+        "type's definition, so custom statuses match too. Limits the search " +
+        'to work items. Applies to every query in a batch.',
+    ),
+  priority: z
+    .enum(WORK_ITEM_PRIORITIES)
+    .optional()
+    .describe(
+      'Work item priority. Limits the search to work items. Applies to ' +
+        'every query in a batch.',
+    ),
+  initiativeId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      'Only work items in this initiative. Limits the search to work items. ' +
+        'Applies to every query in a batch.',
+    ),
+  designDoc: z
+    .object({
+      template: z
+        .enum(DESIGN_DOC_TEMPLATES)
+        .optional()
+        .describe(
+          'ADR = Architecture Decision Record, DECISION = standalone ' +
+            'decision, BRAINSTORM = brainstorming session, PLAN_DOCUMENT = ' +
+            'plan-linked document.',
+        ),
+      status: z
+        .enum(DESIGN_DOC_STATUSES)
+        .optional()
+        .describe('Document lifecycle status.'),
+      tags: z
+        .array(z.string().min(1))
+        .min(1)
+        .optional()
+        .describe('Documents carrying any of these tags.'),
+    })
+    .optional()
+    .describe(
+      'Design doc filters. Setting this (even to {}) limits the search to ' +
+        'design docs. Cannot be combined with work item filters. Applies to ' +
+        'every query in a batch.',
+    ),
   match: z
     .enum(['semantic', 'exact'])
     .optional()
@@ -178,75 +275,6 @@ export const unifiedSearchParameters = z.object({
         'result means no entity contains the phrase. Queries must be at ' +
         'least 3 characters. Applies to every query in a batch.',
     ),
-  ...paginationFields,
-});
-
-export const taskSearchParameters = z.object({
-  query: z.string().min(1).describe('Search query for tasks'),
-  status: z
-    .enum(['BACKLOG', 'IN_PROGRESS', 'IN_REVIEW', 'DONE', 'CANCELLED'])
-    .optional()
-    .describe('Filter tasks by status'),
-  priority: z
-    .enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
-    .optional()
-    .describe('Filter tasks by priority'),
-  initiativeId: z
-    .string()
-    .uuid()
-    .optional()
-    .describe('Filter tasks belonging to a specific initiative'),
-  taskType: z.string().optional().describe('Filter tasks by task type'),
-  downrankUnreviewed: z
-    .boolean()
-    .optional()
-    .describe(
-      'When true, deprioritizes system-generated tasks that have not been ' +
-        'reviewed by a human (e.g. tasks still in a refining state). Use this ' +
-        'when searching for evidence or background context where human-reviewed ' +
-        'content should be preferred. Do NOT set this when looking up a specific ' +
-        'task by name.',
-    ),
-  ...paginationFields,
-});
-
-export const featureSearchParameters = taskSearchParameters.omit({
-  taskType: true,
-});
-
-// Goals share the same wire shape as features for search — the dispatch
-// pre-binds taskType so callers never see it.
-export const goalSearchParameters = taskSearchParameters.omit({
-  taskType: true,
-});
-
-export const planSearchParameters = taskSearchParameters.omit({
-  taskType: true,
-});
-
-export const designDocSearchParameters = z.object({
-  query: z
-    .string()
-    .min(1)
-    .describe('Natural language search query for design documents'),
-  template: z
-    .enum(['ADR', 'DECISION', 'BRAINSTORM', 'PLAN_DOCUMENT'])
-    .optional()
-    .describe(
-      'Filter by design doc template type. ' +
-        'ADR = Architecture Decision Record, ' +
-        'DECISION = standalone decision, ' +
-        'BRAINSTORM = brainstorming session, ' +
-        'PLAN_DOCUMENT = plan-linked document.',
-    ),
-  status: z
-    .enum(['DRAFTING', 'IN_REVIEW', 'READY'])
-    .optional()
-    .describe('Filter by document lifecycle status'),
-  tags: z
-    .array(z.string())
-    .optional()
-    .describe('Filter to documents matching ALL specified tags'),
   ...paginationFields,
 });
 
@@ -388,6 +416,17 @@ const unifiedSearchGroup = z.object({
         'hasMore is then true. Read the cut results by repeating the query ' +
         'with limit no larger than total and offset a multiple of that limit.',
     ),
+  omittedForCount: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Number of ranked results cut from the end of this group to keep the ' +
+        'batch within its total result limit. Present only when results were ' +
+        'cut; hasMore is then true. Read them by repeating this query alone ' +
+        '(`query`) with the same limit and offset.',
+    ),
 });
 
 export const unifiedSearchResultOutput = z.object({
@@ -450,47 +489,76 @@ type SearchPage = {
   total: number;
   hasMore: boolean;
   omittedForSize?: number;
+  omittedForCount?: number;
 };
 
 /**
- * Cut ranked results from the end of the largest page, one at a time, until
- * the response fits the size budget. Every page keeps its first result. A cut
- * page reports how many results were cut and is marked as having more. Each
- * result is measured once; the cut results are the lowest-ranked of their
- * page, so they are read by paging with a smaller `limit`.
+ * Cut ranked results from the end of the largest page, one at a time, while the
+ * pages hold more than `maxTotalResults` together or the response exceeds the
+ * size budget. Every page keeps its first result. A cut page is marked as having
+ * more and reports how many results each limit cut. The count limit is met
+ * first, so what it cuts does not depend on result sizes. Each result is
+ * measured once.
  */
-function fitSearchPagesToBudget<T extends SearchPage>(pages: T[]): T[] {
+function fitSearchPages<T extends SearchPage>(
+  pages: T[],
+  { maxTotalResults = Infinity }: { maxTotalResults?: number } = {},
+): T[] {
   const sizes = pages.map((page) =>
     page.results.map((result) => JSON.stringify(result).length + 1),
   );
   const kept = sizes.map((pageSizes) => pageSizes.length);
-  let total =
+  const cutForCount = pages.map(() => 0);
+  let count = kept.reduce((sum, pageCount) => sum + pageCount, 0);
+  let size =
     ENVELOPE_ALLOWANCE +
-    pages.reduce(
-      (sum, page, index) =>
+    pages.reduce((sum, page, index) => {
+      // Reserve room for the cut counts a shortened page reports.
+      const emptyPage = {
+        ...page,
+        results: [],
+        omittedForSize: page.results.length,
+        omittedForCount: page.results.length,
+      };
+      return (
         sum +
-        JSON.stringify({ ...page, results: [] }).length +
-        sizes[index]!.reduce((pageSum, size) => pageSum + size, 0),
-      0,
-    );
-  while (total > SEARCH_RESPONSE_CHARACTER_BUDGET) {
+        JSON.stringify(emptyPage).length +
+        sizes[index]!.reduce((pageSum, entry) => pageSum + entry, 0)
+      );
+    }, 0);
+
+  while (count > maxTotalResults || size > SEARCH_RESPONSE_CHARACTER_BUDGET) {
     const largest = Math.max(...kept);
-    if (largest <= 1) break;
+    if (largest <= 1) {
+      break;
+    }
+
     const index = kept.lastIndexOf(largest);
+    if (count > maxTotalResults) {
+      cutForCount[index]!++;
+    }
     kept[index]!--;
-    total -= sizes[index]![kept[index]!]!;
+    count--;
+    size -= sizes[index]![kept[index]!]!;
   }
+
   return pages.map((page, index): T => {
     const omitted = page.results.length - kept[index]!;
-    return omitted === 0
-      ? page
-      : {
-          ...page,
-          results: page.results.slice(0, kept[index]),
-          total: kept[index]!,
-          hasMore: true,
-          omittedForSize: omitted,
-        };
+    if (omitted === 0) {
+      return page;
+    }
+
+    const omittedForCount = cutForCount[index]!;
+    const omittedForSize = omitted - omittedForCount;
+
+    return {
+      ...page,
+      results: page.results.slice(0, kept[index]),
+      total: kept[index]!,
+      hasMore: true,
+      ...(omittedForSize > 0 ? { omittedForSize } : {}),
+      ...(omittedForCount > 0 ? { omittedForCount } : {}),
+    };
   });
 }
 
@@ -503,8 +571,21 @@ function mapResult(item: UnifiedSearchResult) {
     : truncate(item.content, MAX_SNIPPET_LENGTH) ||
       truncate(item.topologySummary, MAX_SNIPPET_LENGTH);
 
+  const isTask = item.entityType === EntityType.Task;
+  const isDesignDoc = item.entityType === EntityType.DesignDoc;
   const meta = item.embeddings?.metadata as CanonicalTaskMetadata | undefined;
-  const isFeature = meta?.taskType === 'FEATURE';
+  // A hit reached only by following links has no embeddings metadata; its
+  // graph node still carries the work item's type and priority.
+  const graphProperties = item.graph?.node?.['properties'] as
+    | { type?: string; priority?: string }
+    | undefined;
+  const taskType = isTask
+    ? (meta?.taskType ?? graphProperties?.type)
+    : undefined;
+  const isFeature = taskType === 'FEATURE';
+  const designDocMeta = item.embeddings?.metadata as
+    | CanonicalDesignDocMetadata
+    | undefined;
 
   return {
     id: item.entityId ?? '',
@@ -516,7 +597,7 @@ function mapResult(item: UnifiedSearchResult) {
     // Surface the task subtype straight from the search metadata so callers
     // can tell a feature/bug/goal hit from a standard one without a follow-up
     // lookup; omit it entirely when the search data carries no subtype.
-    ...(meta?.taskType ? { taskType: meta.taskType } : {}),
+    ...(taskType ? { taskType } : {}),
     metadata: {
       // Features have no meaningful work status; omit it so search results
       // mirror the get_context invariant (FEATURE entries never carry status).
@@ -524,6 +605,18 @@ function mapResult(item: UnifiedSearchResult) {
       sources: item.sources ?? [],
       graphScore: item.graphScore ?? null,
       semanticScore: item.semanticScore ?? null,
+      ...(isTask
+        ? {
+            priority: meta?.priority ?? graphProperties?.priority ?? null,
+            initiativeId: meta?.initiativeId ?? null,
+          }
+        : {}),
+      ...(isDesignDoc
+        ? {
+            template: designDocMeta?.template ?? null,
+            tags: designDocMeta?.tags ?? null,
+          }
+        : {}),
     },
   };
 }
@@ -554,17 +647,80 @@ const MCP_TO_DESIGN_DOC_STATUSES: Record<string, string[]> = {
   READY: ['READY'],
 };
 
+type UnifiedSearchParams = z.infer<typeof unifiedSearchParameters>;
+
+/**
+ * What a call's type and per-type filters resolve to. Every field is applied
+ * inside the search request, before results are paged.
+ */
+type TypedSearchScope = {
+  entityTypes?: (typeof UNIFIED_SEARCH_ENTITY_TYPES)[number][];
+  taskTypes?: string[];
+  /** Concrete status names; an empty list means nothing can match. */
+  statuses?: string[];
+  textFilters?: {
+    priority?: string;
+    initiativeId?: string;
+    tags?: string[];
+    templates?: (typeof DESIGN_DOC_TEMPLATES)[number][];
+  };
+  /**
+   * Whether items reached only by following links may be returned. Only when
+   * the link-following search can apply every filter of the call itself.
+   */
+  includeLinkedOnly: boolean;
+};
+
+function isToolError(
+  value: TypedSearchScope | CallToolResult,
+): value is CallToolResult {
+  return 'content' in value;
+}
+
+/** Whether the text search found this hit, as opposed to link-following alone. */
+function isTextHit(item: UnifiedSearchResult): boolean {
+  return item.sources?.includes('embeddings') ?? false;
+}
+
+const EMPTY_PAGE: SearchResultOutput = {
+  results: [],
+  total: 0,
+  hasMore: false,
+};
+
 @Injectable()
 export class SearchToolsProvider {
   private readonly logger = new Logger(SearchToolsProvider.name);
+  private readonly batchResultLimit: number;
 
   constructor(
     private readonly unifiedSearchService: UnifiedSearchService,
     private readonly searchCache: SearchCacheService,
     private readonly helpService: HelpService,
     private readonly workItemTypeRegistry: WorkItemTypeRegistryService,
+    config: ConfigService,
     @Optional() private readonly searchReceipts?: SearchReceiptStore,
-  ) {}
+  ) {
+    this.batchResultLimit = readBatchResultLimit(config);
+    this.describeBatchResultLimit();
+  }
+
+  /**
+   * `@Tool` descriptions are fixed before configuration is injected, so state
+   * the configured batch limit in the registered `unified_search` description.
+   */
+  private describeBatchResultLimit(): void {
+    const tool = Reflect.getMetadata(
+      MCP_TOOL_METADATA_KEY,
+      // Only the method's decorator metadata is read; it is never called.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      SearchToolsProvider.prototype.unifiedSearch,
+    ) as ToolOptions;
+    tool.description = tool.description?.replace(
+      /at most \d+ results in total/,
+      `at most ${this.batchResultLimit} results in total`,
+    );
+  }
 
   private async addSearchReceipt<T extends object>(
     result: T,
@@ -603,40 +759,180 @@ export class SearchToolsProvider {
   }
 
   /**
-   * Whether a search hit's status belongs to `group` under its type's
-   * effective definition. A hit without type metadata (for example one found
-   * only through the graph, which carries a status but no embedding metadata)
-   * cannot be attributed to a type, so it is read against the default
-   * Standard definition, as the fixed status-name groups did. A hit whose
-   * status is not in its definition (for example a removed status) belongs to
-   * no group.
+   * Resolve a call's work item and design doc filters into filters the search
+   * applies before paging, or an error naming what the caller must change.
    */
-  private isInStatusGroup(
-    item: UnifiedSearchResult,
-    group: McpStatusGroup,
+  private resolveTypedScope(
+    params: UnifiedSearchParams,
     projectId: ProjectId,
-  ): boolean {
-    const meta = item.embeddings?.metadata as CanonicalTaskMetadata | undefined;
-    const typeKey = meta?.taskType ?? WORK_ITEM_TYPE_KEYS.Standard;
-    if (!item.status) {
-      return false;
+  ): TypedSearchScope | CallToolResult {
+    const {
+      entityTypes,
+      workItemTypes,
+      status,
+      priority,
+      initiativeId,
+      designDoc,
+    } = params;
+    const hasWorkItemFilters = !!(
+      workItemTypes?.length ||
+      status ||
+      priority ||
+      initiativeId
+    );
+
+    if (hasWorkItemFilters && designDoc) {
+      return mcpError(
+        'Work item filters (workItemTypes, status, priority, initiativeId) ' +
+          'and designDoc filters cannot be combined in one call. Run two ' +
+          'searches: one with the work item filters, one with designDoc.',
+      );
     }
 
-    const rules = this.workItemTypeRegistry.getRulesForProject(
-      typeKey,
-      projectId,
+    if (hasWorkItemFilters) {
+      return this.resolveWorkItemScope(params, projectId);
+    }
+
+    if (designDoc) {
+      if (entityTypes?.some((type) => type !== 'DESIGN_DOC')) {
+        return mcpError(
+          'designDoc filters search design docs only. Drop entityTypes, or ' +
+            'search the other entity types in a separate call.',
+        );
+      }
+
+      const textFilters = {
+        ...(designDoc.tags ? { tags: designDoc.tags } : {}),
+        ...(designDoc.template ? { templates: [designDoc.template] } : {}),
+      };
+      const hasTextFilters = Object.keys(textFilters).length > 0;
+
+      return {
+        entityTypes: ['DESIGN_DOC'],
+        ...(designDoc.status
+          ? { statuses: MCP_TO_DESIGN_DOC_STATUSES[designDoc.status] }
+          : {}),
+        ...(hasTextFilters ? { textFilters } : {}),
+        // Link-following can apply the design doc type and status, not tags
+        // or templates.
+        includeLinkedOnly: !hasTextFilters,
+      };
+    }
+
+    return { includeLinkedOnly: false };
+  }
+
+  private resolveWorkItemScope(
+    params: UnifiedSearchParams,
+    projectId: ProjectId,
+  ): TypedSearchScope | CallToolResult {
+    const { entityTypes, workItemTypes, status, priority, initiativeId } =
+      params;
+
+    if (entityTypes?.some((type) => type !== 'TASK')) {
+      return mcpError(
+        'workItemTypes, status, priority and initiativeId search work items ' +
+          'only. Drop entityTypes, or search the other entity types in a ' +
+          'separate call.',
+      );
+    }
+
+    const taskTypes = workItemTypes ? [...new Set(workItemTypes)] : undefined;
+    const unknownTypes = (taskTypes ?? []).filter(
+      (typeKey) =>
+        !this.workItemTypeRegistry.getRulesForProject(typeKey, projectId),
     );
-    if (!rules) {
-      this.logger.warn('Work item type not resolved for status filter', {
-        typeKey,
+    if (unknownTypes.length > 0) {
+      this.logger.warn('unified_search rejected unknown work item types', {
+        unknownTypes,
         projectId,
       });
-      return false;
+      const known = this.workItemTypeRegistry.getActiveTypeKeys(projectId);
+      return mcpError(
+        `Unknown work item type ${unknownTypes.map((key) => `"${key}"`).join(', ')} ` +
+          `for this project. Use one of: ${known.join(', ')}.`,
+      );
     }
 
-    const status = rules.statuses.find(({ name }) => name === item.status);
+    const textFilters = {
+      ...(priority ? { priority } : {}),
+      ...(initiativeId ? { initiativeId } : {}),
+    };
+    const hasTextFilters = Object.keys(textFilters).length > 0;
 
-    return status !== undefined && statusGroupOf(status) === group;
+    return {
+      entityTypes: ['TASK'],
+      ...(taskTypes ? { taskTypes } : {}),
+      ...(status
+        ? {
+            statuses: this.statusNamesInGroup(
+              status,
+              taskTypes ??
+                this.workItemTypeRegistry.getActiveTypeKeys(projectId),
+              projectId,
+            ),
+          }
+        : {}),
+      ...(hasTextFilters ? { textFilters } : {}),
+      // Link-following applies work item types, statuses and dates itself,
+      // but not priority or initiative.
+      includeLinkedOnly: !hasTextFilters,
+    };
+  }
+
+  /**
+   * Status names in `group` across the given types, read from each type's
+   * effective definition so custom statuses are grouped by their meaning.
+   */
+  private statusNamesInGroup(
+    group: McpStatusGroup,
+    typeKeys: readonly string[],
+    projectId: ProjectId,
+  ): string[] {
+    const groupsByName = new Map<string, Map<McpStatusGroup, string[]>>();
+
+    for (const typeKey of typeKeys) {
+      const rules = this.workItemTypeRegistry.getRulesForProject(
+        typeKey,
+        projectId,
+      );
+      if (!rules) {
+        this.logger.warn('Work item type not resolved for status filter', {
+          typeKey,
+          projectId,
+        });
+        continue;
+      }
+
+      for (const definedStatus of rules.statuses) {
+        const groups = groupsByName.get(definedStatus.name) ?? new Map();
+        const groupTypes = groups.get(statusGroupOf(definedStatus)) ?? [];
+        groups.set(statusGroupOf(definedStatus), [...groupTypes, typeKey]);
+        groupsByName.set(definedStatus.name, groups);
+      }
+    }
+
+    const names = [...groupsByName]
+      .filter(([, groups]) => groups.has(group))
+      .map(([name]) => name);
+
+    for (const name of names) {
+      const groups = groupsByName.get(name)!;
+      if (groups.size > 1) {
+        this.logger.warn(
+          'Status name belongs to different groups in different types; ' +
+            'matching it for every type',
+          {
+            status: name,
+            requestedGroup: group,
+            typeKeysByGroup: Object.fromEntries(groups),
+            projectId,
+          },
+        );
+      }
+    }
+
+    return names;
   }
 
   @Tool({
@@ -707,31 +1003,50 @@ export class SearchToolsProvider {
   @Tool({
     name: 'unified_search',
     description:
-      'Search across content types (tasks, design docs, plans, and messages) ' +
-      'in a project. Returns ranked results with relevance scores and text ' +
-      'matched text excerpts (a snippet only for hits without them) for context. Provide EITHER `query` (a single search, ' +
-      'returning a flat { results, total, hasMore }) OR `queries` (a batch of ' +
-      'up to 5 searches run in one call, returning { groups } — one ordered ' +
-      'group per input query so you can correlate results back to the query ' +
-      'that produced them). Exactly one of `query`/`queries` is required. Use ' +
-      '`queries` to fan out related discovery searches without multiple ' +
-      'round-trips. Shared filters ' +
-      '(`entityTypes`, `downrankUnreviewed`, `createdAfter`, `createdBefore`, ' +
-      '`updatedAfter`, `updatedBefore`, `match`) ' +
-      'and `limit` apply to every query. Pass `entityTypes` to scope to a ' +
-      'subset (e.g. ["MESSAGE"] to search conversation history only). Pass ' +
-      '`createdAfter` and/or `createdBefore` (ISO-8601 date-times) to scope ' +
-      'results to an entity creation-time window. Pass `updatedAfter` and/or ' +
-      "`updatedBefore` to scope results to each entity's own update-time " +
-      'window. Both time ranges can be combined. Set `match: "exact"` to ' +
-      'look up identifiers, symbol names, error strings, file paths, or to ' +
-      'check whether a phrase exists: results are only entities containing ' +
-      'the literal query (no near matches), and an empty result means none ' +
-      'does; matched positions are returned in the result spans. The response stays within ' +
-      'a 12,000-token estimated budget shared across the batch: when it would not fit, ranked ' +
-      'results are cut from the end, hasMore is true, and omittedForSize ' +
-      'says how many were cut — repeat the query with limit no larger than ' +
-      'total and page through it with offset in steps of that limit.',
+      'Search the project: work items (features, goals, plans, tasks, bugs, ' +
+      'contracts, diagrams and project-defined types), design docs and ' +
+      'messages. Returns ranked results with relevance scores and matched ' +
+      'text excerpts (a snippet only for hits without them). Each search ' +
+      'finds text matches and follows links from them, so a related item ' +
+      'can rank or appear even when its own text does not match. Provide ' +
+      'EITHER `query` (a single search, returning a flat { results, total, ' +
+      'hasMore }) OR `queries` (a batch of up to 5 searches run in one call, ' +
+      'returning { groups } — one ordered group per input query so you can ' +
+      'correlate results back to the query that produced them). Exactly one ' +
+      'of `query`/`queries` is required. Every filter and `limit` apply to ' +
+      'every query of a batch, and every filter is applied before results ' +
+      'are paged.\n\n' +
+      'Narrow by type: pass `workItemTypes` to search only those work item ' +
+      'types, e.g. { query, workItemTypes: ["FEATURE", "GOAL"] } or a ' +
+      'project-defined key such as ["MODE"]; no entityTypes is needed. ' +
+      'Narrow work items further with `status` (BACKLOG, IN_PROGRESS, ' +
+      'IN_REVIEW, DONE, CANCELLED, matched by meaning so custom statuses ' +
+      'count), `priority` and `initiativeId`; each of these alone also ' +
+      'limits the search to work items. Pass `designDoc` to search design ' +
+      'docs, optionally by `template`, `status` and `tags`, e.g. { query, ' +
+      'designDoc: { status: "READY" } }. Work item filters and designDoc ' +
+      'cannot be combined in one call; run two searches. Pass `entityTypes` ' +
+      'to scope an unfiltered search (e.g. ["MESSAGE"] for conversation ' +
+      'history only). Work item hits carry taskType, status (omitted for ' +
+      'features), priority and initiativeId; design doc hits carry template ' +
+      'and tags.\n\n' +
+      'Pass `createdAfter` and/or `createdBefore` (ISO-8601 date-times) to ' +
+      'scope results to an entity creation-time window, and `updatedAfter` ' +
+      "and/or `updatedBefore` for each entity's own update-time window. Set " +
+      '`match: "exact"` to look up identifiers, symbol names, error strings, ' +
+      'file paths, or to check whether a phrase exists: results are only ' +
+      'entities containing the literal query (no near matches, no linked ' +
+      'items), and an empty result means none does; matched positions are ' +
+      'returned in the result spans. The response stays within a ' +
+      '12,000-token estimated budget shared across the batch: when it would ' +
+      'not fit, ranked results are cut from the end, hasMore is true, and ' +
+      'omittedForSize says how many were cut — repeat the query with limit ' +
+      'no larger than total and page through it with offset in steps of ' +
+      `that limit. A \`queries\` batch also returns at most ${DEFAULT_BATCH_RESULT_LIMIT} results in total ` +
+      'across its queries, and every query that matched keeps at least one: ' +
+      'a group cut for this has hasMore true and omittedForCount, and ' +
+      'repeating that query alone (`query`) with the same limit and offset ' +
+      'returns the cut results.',
     parameters: unifiedSearchParameters,
     outputSchema: unifiedSearchResultOutput,
   })
@@ -766,6 +1081,9 @@ export class SearchToolsProvider {
       offset,
     } = params;
 
+    const typedScope = this.resolveTypedScope(params, projectId);
+    if (isToolError(typedScope)) return typedScope;
+
     const hasSingle = typeof query === 'string' && query.length > 0;
     const hasMulti = Array.isArray(queries) && queries.length > 0;
     if (hasSingle === hasMulti) {
@@ -794,7 +1112,8 @@ export class SearchToolsProvider {
         : undefined;
 
       const shared = {
-        entityTypes,
+        entityTypes: typedScope.entityTypes ?? entityTypes,
+        typedScope,
         downrankUnreviewed,
         createdAfter,
         createdBefore,
@@ -827,7 +1146,11 @@ export class SearchToolsProvider {
           totalsByQuery: groups.map((group) => group.total),
         });
         return this.addSearchReceipt(
-          { groups: fitSearchPagesToBudget(groups) },
+          {
+            groups: fitSearchPages(groups, {
+              maxTotalResults: this.batchResultLimit,
+            }),
+          },
           receiptScope,
           'unified_search',
           params,
@@ -836,7 +1159,7 @@ export class SearchToolsProvider {
 
       // `hasSingle` (mutually exclusive with `hasMulti`, checked above)
       // guarantees `query` is a non-empty string here.
-      const [page] = fitSearchPagesToBudget([
+      const [page] = fitSearchPages([
         await this.runUnifiedQuery(query as string, shared, auth, projectId),
       ]);
       return this.addSearchReceipt(
@@ -864,6 +1187,7 @@ export class SearchToolsProvider {
     query: string,
     shared: {
       entityTypes?: (typeof UNIFIED_SEARCH_ENTITY_TYPES)[number][];
+      typedScope: TypedSearchScope;
       downrankUnreviewed?: boolean;
       createdAfter?: string;
       createdBefore?: string;
@@ -879,6 +1203,7 @@ export class SearchToolsProvider {
   ): Promise<SearchResultOutput> {
     const {
       entityTypes,
+      typedScope,
       downrankUnreviewed,
       createdAfter,
       createdBefore,
@@ -890,6 +1215,11 @@ export class SearchToolsProvider {
       offset,
     } = shared;
     const isExact = match === 'exact';
+    const { taskTypes, statuses, textFilters } = typedScope;
+    if (statuses?.length === 0) {
+      return EMPTY_PAGE;
+    }
+    const includeLinkedOnly = typedScope.includeLinkedOnly && !isExact;
 
     const resolvedTypes: EntityType[] = entityTypes?.length
       ? (entityTypes as EntityType[])
@@ -920,6 +1250,11 @@ export class SearchToolsProvider {
       // The shared key lowercases and trims `query`, but an exact phrase is
       // literal (surrounding whitespace included), so key it untouched.
       ...(isExact ? { exactPhrase: query } : {}),
+      // Present only when set, so untyped searches keep their exact cache keys.
+      ...(taskTypes ? { taskTypes } : {}),
+      ...(statuses ? { statuses } : {}),
+      ...(textFilters ? { textFilters } : {}),
+      ...(includeLinkedOnly ? { includeLinkedOnly } : {}),
       limit,
       offset,
     };
@@ -961,10 +1296,13 @@ export class SearchToolsProvider {
 
     const common = {
       types: resolvedTypes,
+      ...(taskTypes ? { taskTypes } : {}),
+      ...(statuses ? { statuses } : {}),
       ...(dateRange ? { dateRange } : {}),
       ...(updatedAtRange ? { updatedAtRange } : {}),
       ...(excludeEntityIds ? { excludeEntityIds } : {}),
     };
+    const embeddingsFilters = textFilters ? { filters: textFilters } : {};
 
     // Exact mode is embeddings-only: graph traversal would add entities that
     // do not contain the phrase, and a score cutoff would drop literal hits.
@@ -981,18 +1319,21 @@ export class SearchToolsProvider {
             // One extra verified hit tells us whether another page exists.
             maxResults: limit + 1,
             offset,
+            ...embeddingsFilters,
           },
         }
       : {
           intent: 'hybrid',
           query,
-          excludeContentless: true,
+          excludeContentless: !includeLinkedOnly,
           downrankUnreviewed: downrankUnreviewed ?? false,
           common,
           embeddings: {
             queryMode: 'default',
-            maxResults: limit,
+            // One extra text hit tells us whether another page exists.
+            maxResults: limit + 1,
             offset,
+            ...embeddingsFilters,
           },
           graph: {
             page: graphPage,
@@ -1009,9 +1350,22 @@ export class SearchToolsProvider {
     );
 
     const items = response.results ?? [];
-    const paged = items.slice(0, limit);
+    // Text hits are the paged stream: `offset` and `limit` count them, and
+    // the extra one requested says whether another page exists. Items reached
+    // only through links join the page in the room text hits leave, so no
+    // text hit is ever pushed off a page and skipped by the next offset.
+    const textHits = items.filter(isTextHit);
+    const pageTextHits = textHits.slice(0, limit);
+    const linkedOnly = includeLinkedOnly
+      ? items
+          .filter((item) => !isTextHit(item))
+          .slice(0, limit - pageTextHits.length)
+      : [];
+    const paged = [...pageTextHits, ...linkedOnly].sort(
+      (left, right) => (right.score ?? 0) - (left.score ?? 0),
+    );
     const mapped = paged.map(mapResult);
-    const hasMore = items.length > limit;
+    const hasMore = textHits.length > limit;
 
     const result: SearchResultOutput = {
       results: mapped,
@@ -1026,472 +1380,12 @@ export class SearchToolsProvider {
       limit,
       offset,
       rawCount: items.length,
+      linkedOnlyCount: linkedOnly.length,
       returnedCount: mapped.length,
       hasMore,
     });
 
     this.searchCache.set(cacheKey, query, scopeKey, filterFp, result);
     return result;
-  }
-
-  @Tool({
-    name: 'task_search',
-    description:
-      'Search for tasks within a project with optional filtering ' +
-      'by status, priority, and initiative. Returns tasks ranked ' +
-      'by relevance with content snippets.',
-    parameters: taskSearchParameters,
-    outputSchema: searchResultOutput,
-  })
-  async taskSearch(
-    params: z.infer<typeof taskSearchParameters>,
-    _context: Context,
-    request: Request,
-    toolNameOverride?: string,
-  ): Promise<SearchResultOutput | CallToolResult> {
-    const toolName = toolNameOverride ?? 'task_search';
-    this.logger.debug(`${toolName} called`, { params });
-
-    const auth = extractAuthContext({}, request);
-    if (!isAuthContext(auth)) return auth;
-
-    const resolved = resolveProjectId({}, request);
-    if (!isProjectId(resolved)) return resolved;
-    const projectId = resolved;
-    const receiptScope = this.resolveSearchReceiptScope(request, projectId);
-    if (isSearchReceiptError(receiptScope)) return receiptScope;
-
-    const {
-      query,
-      status,
-      priority,
-      initiativeId,
-      taskType,
-      downrankUnreviewed,
-      limit,
-      offset,
-    } = params;
-
-    const scopeKey = this.searchCache.buildScopeKey(
-      auth.organizationId,
-      projectId,
-    );
-    const cacheParams = {
-      tool: toolName,
-      query,
-      projectId,
-      organizationId: auth.organizationId,
-      status,
-      priority,
-      initiativeId,
-      taskType,
-      downrankUnreviewed,
-      limit,
-      offset,
-    };
-    const cacheKey = this.searchCache.generateKey(cacheParams);
-    const filterFp = this.searchCache.buildFilterFingerprint(cacheParams);
-
-    const cached =
-      this.searchCache.get<SearchResultOutput>(cacheKey) ??
-      this.searchCache.findSimilar<SearchResultOutput>(
-        query,
-        scopeKey,
-        filterFp,
-      );
-    if (cached) {
-      this.logger.debug(`${toolName} cache hit`, {
-        query,
-        total: cached.total,
-      });
-      return this.addSearchReceipt(cached, receiptScope, toolName, params);
-    }
-
-    const hasPostFetchFilters = !!(status || priority || initiativeId);
-    const hasFilters = hasPostFetchFilters || !!taskType;
-    const fetchLimit = hasPostFetchFilters
-      ? Math.min(limit * FILTER_OVER_FETCH_MULTIPLIER, 50)
-      : taskType
-        ? limit + 1
-        : limit;
-
-    try {
-      const searchRequest: UnifiedSearchRequest = {
-        intent: 'semantic',
-        query,
-        downrankUnreviewed: downrankUnreviewed ?? false,
-        common: {
-          types: [EntityType.Task],
-          ...(taskType ? { taskTypes: [taskType] } : {}),
-        },
-        embeddings: {
-          queryMode: 'default',
-          maxResults: fetchLimit,
-          offset: hasPostFetchFilters ? 0 : offset,
-        },
-      };
-
-      const response = await this.unifiedSearchService.search(
-        auth.organizationId,
-        projectId as ProjectId,
-        searchRequest,
-        auth.token,
-        SearchProjection.CompactRanked,
-      );
-
-      let items = response.results ?? [];
-      const rawCount = items.length;
-
-      this.logger.debug(`${toolName} raw results`, {
-        query,
-        rawCount,
-        hasFilters,
-        fetchLimit,
-        results: items.map((item) => {
-          const meta = item.embeddings?.metadata as
-            | CanonicalTaskMetadata
-            | undefined;
-          return {
-            entityId: item.entityId,
-            entityType: item.entityType,
-            title: item.title,
-            status: item.status,
-            score: item.score,
-            sources: item.sources,
-            taskType: meta?.taskType,
-            priority: meta?.priority,
-            initiativeId: meta?.initiativeId,
-            name: meta?.name,
-            metadataType: meta?.type,
-          };
-        }),
-      });
-
-      if (status) {
-        const before = items.length;
-        items = items.filter((item) =>
-          this.isInStatusGroup(item, status, projectId as ProjectId),
-        );
-        this.logger.debug(`${toolName} status filter`, {
-          filter: status,
-          before,
-          after: items.length,
-        });
-      }
-
-      if (priority) {
-        const before = items.length;
-        items = items.filter((item) => {
-          const meta = item.embeddings?.metadata as
-            | CanonicalTaskMetadata
-            | undefined;
-          return meta?.priority === priority;
-        });
-        this.logger.debug(`${toolName} priority filter`, {
-          filter: priority,
-          before,
-          after: items.length,
-        });
-      }
-
-      if (initiativeId) {
-        const before = items.length;
-        items = items.filter((item) => {
-          const meta = item.embeddings?.metadata as
-            | CanonicalTaskMetadata
-            | undefined;
-          return meta?.initiativeId === initiativeId;
-        });
-        this.logger.debug(`${toolName} initiativeId filter`, {
-          filter: initiativeId,
-          before,
-          after: items.length,
-        });
-      }
-
-      // Filters applied after retrieval need a candidate window from offset 0;
-      // subtype-only searches are already filtered by the API and paginate there.
-      const paged = hasPostFetchFilters
-        ? items.slice(offset, offset + limit)
-        : items.slice(0, limit);
-
-      const mapped = paged.map((item) => {
-        const base = mapResult(item);
-        const meta = item.embeddings?.metadata as
-          | CanonicalTaskMetadata
-          | undefined;
-        return {
-          ...base,
-          metadata: {
-            ...base.metadata,
-            priority: meta?.priority ?? null,
-            initiativeId: meta?.initiativeId ?? null,
-          },
-        };
-      });
-
-      const hasMore =
-        (hasPostFetchFilters
-          ? items.length > offset + limit
-          : items.length > limit) ||
-        (hasPostFetchFilters && !taskType && rawCount >= fetchLimit);
-
-      this.logger.debug(`${toolName} completed`, {
-        query,
-        rawCount,
-        postFilterCount: items.length,
-        returnedCount: mapped.length,
-        hasMore,
-      });
-
-      const result: SearchResultOutput = {
-        results: mapped,
-        total: mapped.length,
-        hasMore,
-      };
-
-      this.searchCache.set(cacheKey, query, scopeKey, filterFp, result);
-      return this.addSearchReceipt(result, receiptScope, toolName, params);
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      const stack = error instanceof Error ? error.stack : undefined;
-      this.logger.warn(`${toolName} failed: ${message}`, stack);
-      return mcpError(`${toolName} failed: ${message}`);
-    }
-  }
-
-  @Tool({
-    name: 'search_features',
-    description:
-      'Search for FEATURE-type tasks within a project. Pre-filters to ' +
-      'features only — callers never need to specify task type. Supports ' +
-      'optional filtering by status, priority, and initiative. Returns ' +
-      'features ranked by relevance with content snippets.',
-    parameters: featureSearchParameters,
-    outputSchema: searchResultOutput,
-  })
-  async searchFeatures(
-    params: z.infer<typeof featureSearchParameters>,
-    _context: Context,
-    request: Request,
-  ): Promise<SearchResultOutput | CallToolResult> {
-    this.logger.debug('search_features called', { params });
-    return this.taskSearch(
-      { ...params, taskType: 'FEATURE' },
-      _context,
-      request,
-      'search_features',
-    );
-  }
-
-  @Tool({
-    name: 'search_goals',
-    description:
-      'Search for GOAL-type tasks within a project. Pre-filters to goals ' +
-      'only — callers never need to specify task type. Supports optional ' +
-      'filtering by status, priority, and initiative. Returns goals ranked ' +
-      'by relevance with content snippets.',
-    parameters: goalSearchParameters,
-    outputSchema: searchResultOutput,
-  })
-  async searchGoals(
-    params: z.infer<typeof goalSearchParameters>,
-    _context: Context,
-    request: Request,
-  ): Promise<SearchResultOutput | CallToolResult> {
-    this.logger.debug('search_goals called', { params });
-    return this.taskSearch(
-      { ...params, taskType: 'GOAL' },
-      _context,
-      request,
-      'search_goals',
-    );
-  }
-
-  @Tool({
-    name: 'plan_search',
-    description:
-      'Search for plans within a project with optional filtering ' +
-      'by status and owner. Returns plans ranked by relevance ' +
-      'with content snippets and plan metadata.',
-    parameters: planSearchParameters,
-    outputSchema: searchResultOutput,
-  })
-  async planSearch(
-    params: z.infer<typeof planSearchParameters>,
-    context: Context,
-    request: Request,
-  ): Promise<SearchResultOutput | CallToolResult> {
-    return this.taskSearch(
-      { ...params, taskType: 'PLAN' },
-      context,
-      request,
-      'plan_search',
-    );
-  }
-
-  @Tool({
-    name: 'search_design_docs',
-    description:
-      'Search for design documents (ADRs, decisions, brainstorms, plan documents) ' +
-      'within a project. Supports filtering by template type, lifecycle status, ' +
-      'and tags. Returns documents ranked by relevance with content excerpts.',
-    parameters: designDocSearchParameters,
-    outputSchema: searchResultOutput,
-  })
-  async designDocSearch(
-    params: z.infer<typeof designDocSearchParameters>,
-    _context: Context,
-    request: Request,
-  ): Promise<SearchResultOutput | CallToolResult> {
-    this.logger.debug('search_design_docs called', { params });
-
-    const auth = extractAuthContext({}, request);
-    if (!isAuthContext(auth)) return auth;
-
-    const resolved = resolveProjectId({}, request);
-    if (!isProjectId(resolved)) return resolved;
-    const projectId = resolved;
-    const receiptScope = this.resolveSearchReceiptScope(request, projectId);
-    if (isSearchReceiptError(receiptScope)) return receiptScope;
-
-    const { query, template, status, tags, limit, offset } = params;
-
-    const scopeKey = this.searchCache.buildScopeKey(
-      auth.organizationId,
-      projectId,
-    );
-    const cacheParams = {
-      tool: 'search_design_docs',
-      query,
-      projectId,
-      organizationId: auth.organizationId,
-      template,
-      status,
-      tags,
-      limit,
-      offset,
-    };
-    const cacheKey = this.searchCache.generateKey(cacheParams);
-    const filterFp = this.searchCache.buildFilterFingerprint(cacheParams);
-
-    const cached =
-      this.searchCache.get<SearchResultOutput>(cacheKey) ??
-      this.searchCache.findSimilar<SearchResultOutput>(
-        query,
-        scopeKey,
-        filterFp,
-      );
-    if (cached) {
-      this.logger.debug('search_design_docs cache hit', {
-        query,
-        total: cached.total,
-      });
-      return this.addSearchReceipt(
-        cached,
-        receiptScope,
-        'search_design_docs',
-        params,
-      );
-    }
-
-    const mappedStatuses = status
-      ? MCP_TO_DESIGN_DOC_STATUSES[status]
-      : undefined;
-    const hasClientFilters = !!mappedStatuses;
-    const fetchLimit = hasClientFilters
-      ? Math.min(limit * FILTER_OVER_FETCH_MULTIPLIER, 50)
-      : limit;
-
-    try {
-      const graphPage = Math.floor(offset / limit);
-      const searchRequest: UnifiedSearchRequest = {
-        intent: 'hybrid',
-        query,
-        excludeContentless: true,
-        common: {
-          types: [EntityType.DesignDoc],
-        },
-        embeddings: {
-          queryMode: 'default',
-          maxResults: fetchLimit,
-          offset: hasClientFilters ? 0 : offset,
-          filters: {
-            ...(template ? { docTypes: [template] } : {}),
-            ...(tags?.length ? { tags } : {}),
-          },
-        },
-        graph: {
-          page: graphPage,
-          size: fetchLimit,
-        },
-      };
-
-      const response = await this.unifiedSearchService.search(
-        auth.organizationId,
-        projectId as ProjectId,
-        searchRequest,
-        auth.token,
-        SearchProjection.CompactRanked,
-      );
-
-      let items = response.results ?? [];
-      const rawCount = items.length;
-
-      if (mappedStatuses) {
-        const statusSet = new Set(mappedStatuses);
-        items = items.filter(
-          (item) => item.status && statusSet.has(item.status),
-        );
-      }
-
-      const paged = hasClientFilters
-        ? items.slice(offset, offset + limit)
-        : items.slice(0, limit);
-
-      const mapped = paged.map((item) => {
-        const base = mapResult(item);
-        return {
-          ...base,
-          metadata: {
-            ...base.metadata,
-            template: item.graph?.node?.['template'] ?? null,
-            tags: item.graph?.node?.['tags'] ?? null,
-          },
-        };
-      });
-
-      const hasMore =
-        (hasClientFilters
-          ? items.length > offset + limit
-          : items.length > limit) || rawCount >= fetchLimit;
-
-      const result: SearchResultOutput = {
-        results: mapped,
-        total: mapped.length,
-        hasMore,
-      };
-
-      this.logger.debug('search_design_docs completed', {
-        query,
-        rawCount,
-        postFilterCount: items.length,
-        returnedCount: mapped.length,
-        hasMore,
-      });
-
-      this.searchCache.set(cacheKey, query, scopeKey, filterFp, result);
-      return this.addSearchReceipt(
-        result,
-        receiptScope,
-        'search_design_docs',
-        params,
-      );
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      const stack = error instanceof Error ? error.stack : undefined;
-      this.logger.warn(`search_design_docs failed: ${message}`, stack);
-      return mcpError(`Design doc search failed: ${message}`);
-    }
   }
 }
