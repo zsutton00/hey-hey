@@ -1,7 +1,6 @@
-import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
-import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
-import { Box, ButtonBase, CircularProgress } from "@mui/material";
+import { ButtonBase, CircularProgress } from "@mui/material";
 import React from "react";
+import { StartDiscussionIcon } from "../../../utils/icons/StartDiscussion";
 
 export interface DiscussCircleControlProps {
   /** Accessible name and tooltip. */
@@ -9,11 +8,11 @@ export interface DiscussCircleControlProps {
   testId: string;
   onDiscuss: () => void;
   disabled?: boolean;
-  /** Shows progress in the circle and blocks a second start. */
+  /** Shows progress in place of the icon and blocks a second start. */
   isStarting?: boolean;
 }
 
-/** Inline blue chat circle plus arrow, placed right after a card's lead text. */
+/** Inline blue new-discussion icon, placed right after a card's lead text. */
 export const DiscussCircleControl: React.FC<DiscussCircleControlProps> = ({
   label,
   testId,
@@ -31,17 +30,13 @@ export const DiscussCircleControl: React.FC<DiscussCircleControlProps> = ({
     sx={(theme) => ({
       display: "inline-flex",
       alignItems: "center",
-      gap: 0.25,
+      justifyContent: "center",
+      width: 24,
+      height: 24,
       ml: 1,
       verticalAlign: "middle",
-      borderRadius: 999,
+      borderRadius: "50%",
       color: theme.palette.actionable.main,
-      "& .discuss-circle": {
-        backgroundColor: theme.palette.actionable.main,
-        color: theme.palette.actionable.contrastText,
-        transition: "filter 120ms ease",
-      },
-      "&:hover .discuss-circle": { filter: "brightness(1.12)" },
       "&:hover, &:focus-visible": {
         backgroundColor: theme.palette.action.hover,
       },
@@ -49,34 +44,19 @@ export const DiscussCircleControl: React.FC<DiscussCircleControlProps> = ({
         outline: `2px solid ${theme.palette.actionable.main}`,
         outlineOffset: 2,
       },
-      "&.Mui-disabled": { color: theme.palette.action.disabled },
-      "&.Mui-disabled:not([aria-busy='true']) .discuss-circle": {
-        backgroundColor: theme.palette.action.disabledBackground,
+      "&.Mui-disabled:not([aria-busy='true'])": {
         color: theme.palette.action.disabled,
       },
     })}
   >
-    <Box
-      className="discuss-circle"
-      sx={{
-        width: 24,
-        height: 24,
-        borderRadius: "50%",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {isStarting ? (
-        <CircularProgress
-          aria-label="Starting discussion"
-          color="inherit"
-          size={14}
-        />
-      ) : (
-        <ChatBubbleOutlineIcon sx={{ fontSize: 14 }} />
-      )}
-    </Box>
-    <ArrowForwardIcon aria-hidden sx={{ fontSize: 16 }} />
+    {isStarting ? (
+      <CircularProgress
+        aria-label="Starting discussion"
+        color="inherit"
+        size={14}
+      />
+    ) : (
+      <StartDiscussionIcon sx={{ fontSize: 24 }} />
+    )}
   </ButtonBase>
 );
