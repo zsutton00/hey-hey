@@ -1225,10 +1225,6 @@ export class SearchToolsProvider {
       ? (entityTypes as EntityType[])
       : DEFAULT_TYPES;
 
-    const scopeKey = this.searchCache.buildScopeKey(
-      auth.organizationId,
-      projectId,
-    );
     const cacheParams = {
       tool: 'unified_search',
       query,
@@ -1259,19 +1255,8 @@ export class SearchToolsProvider {
       offset,
     };
     const cacheKey = this.searchCache.generateKey(cacheParams);
-    const filterFp = this.searchCache.buildFilterFingerprint(cacheParams);
 
-    // A "similar" query has a different literal result set, so exact mode
-    // only ever reuses an identical cached query.
-    const cached =
-      this.searchCache.get<SearchResultOutput>(cacheKey) ??
-      (isExact
-        ? undefined
-        : this.searchCache.findSimilar<SearchResultOutput>(
-            query,
-            scopeKey,
-            filterFp,
-          ));
+    const cached = this.searchCache.get<SearchResultOutput>(cacheKey);
     if (cached) {
       this.logger.debug('unified_search cache hit', {
         query,
@@ -1385,7 +1370,7 @@ export class SearchToolsProvider {
       hasMore,
     });
 
-    this.searchCache.set(cacheKey, query, scopeKey, filterFp, result);
+    this.searchCache.set(cacheKey, result);
     return result;
   }
 }

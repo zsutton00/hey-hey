@@ -29,10 +29,7 @@ const mockSearchService = {
 
 const mockCacheService = {
   generateKey: jest.fn().mockReturnValue('mock-cache-key'),
-  buildScopeKey: jest.fn().mockReturnValue('mock-scope'),
-  buildFilterFingerprint: jest.fn().mockReturnValue('mock-filter-fp'),
   get: jest.fn().mockReturnValue(undefined),
-  findSimilar: jest.fn().mockReturnValue(undefined),
   set: jest.fn(),
 } as unknown as jest.Mocked<SearchCacheService>;
 
@@ -755,9 +752,6 @@ describe('SearchToolsProvider', () => {
 
     it('includes entityTypes in the cache key params', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([]),
       );
@@ -1384,7 +1378,6 @@ describe('SearchToolsProvider', () => {
       )) as any;
     }
 
-    // Distinct enough that the cache never treats one as similar to another.
     const QUERIES = [
       'authentication',
       'billing',
@@ -1476,6 +1469,21 @@ describe('SearchToolsProvider', () => {
         expect(searchedAgain).toBe(_source === 'a cached page' ? 0 : 1);
       },
     );
+
+    it('answers a query only with its own results, never with a similar wording cached just before', async () => {
+      serveHits();
+      const target = makeProvider(new SearchCacheService());
+
+      await search(target, { query: 'authentication flow issues' });
+      const similar = await search(target, {
+        query: 'authentication flow problems',
+      });
+
+      expect(idsOf(similar.results)).toEqual(
+        expectedIds('authentication flow problems', 10),
+      );
+      expect(mockSearchService.search).toHaveBeenCalledTimes(2);
+    });
 
     it('gives a single query the limit it asked for', async () => {
       serveHits();
@@ -1603,9 +1611,6 @@ describe('SearchToolsProvider', () => {
 
     it('includes createdAfter/createdBefore in the cache key params', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([]),
       );
@@ -2504,48 +2509,8 @@ describe('SearchToolsProvider', () => {
       expect(mockSearchService.search).not.toHaveBeenCalled();
     });
 
-    it('returns cached result on similar-query hit', async () => {
-      const similarResult: SearchResult = {
-        results: [
-          {
-            id: 'similar-1',
-            type: 'TASK',
-            title: 'Similar',
-            snippet: 'From similar cache',
-            score: 0.8,
-          },
-        ],
-        total: 1,
-        hasMore: false,
-      };
-      (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        similarResult,
-      );
-
-      const result = await provider.unifiedSearch(
-        {
-          query: 'authentication issues',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect(result).toMatchObject({
-        ...similarResult,
-        searchReceiptId: expect.any(String),
-      });
-      expect(mockSearchService.search).not.toHaveBeenCalled();
-    });
-
     it('stores result in cache on miss', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([makeResult()]),
       );
@@ -2563,18 +2528,12 @@ describe('SearchToolsProvider', () => {
 
       expect(mockCacheService.set).toHaveBeenCalledWith(
         'mock-cache-key',
-        'auth',
-        'mock-scope',
-        'mock-filter-fp',
         expect.objectContaining({ results: expect.any(Array) }),
       );
     });
 
     it('does not cache errors', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockRejectedValue(
         new Error('fail'),
       );

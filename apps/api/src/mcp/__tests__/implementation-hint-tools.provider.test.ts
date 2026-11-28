@@ -107,10 +107,7 @@ const mockSearchService = {
 
 const mockCacheService = {
   generateKey: jest.fn().mockReturnValue('mock-cache-key'),
-  buildScopeKey: jest.fn().mockReturnValue('mock-scope'),
-  buildFilterFingerprint: jest.fn().mockReturnValue('mock-filter-fp'),
   get: jest.fn().mockReturnValue(undefined),
-  findSimilar: jest.fn().mockReturnValue(undefined),
   set: jest.fn(),
 } as unknown as jest.Mocked<SearchCacheService>;
 
@@ -255,11 +252,6 @@ describe('ImplementationHintToolsProvider', () => {
         'tok',
       );
       expect(mockCacheService.generateKey).toHaveBeenCalledWith(
-        expect.objectContaining({
-          serviceIds: [SERVICE_ID, SERVICE_ID_2],
-        }),
-      );
-      expect(mockCacheService.buildFilterFingerprint).toHaveBeenCalledWith(
         expect.objectContaining({
           serviceIds: [SERVICE_ID, SERVICE_ID_2],
         }),
