@@ -167,6 +167,37 @@ export const matchesPendingMonitorDecision = ({ context, event }: InterventionAr
   matchesMonitorPermissionOutcome({ context, event }) &&
   event.fingerprint === context.pendingIntervention?.fingerprint;
 
+/**
+ * Whether the monitor still holds this exact request for the agent: undecided, not USER_REQUIRED
+ * and with the action the agent was asked about. A USER_REQUIRED request is the user's.
+ */
+export const holdsRequestForAgent = (
+  context: TaskMonitorMachineContext,
+  asked: { readonly interventionId: string; readonly fingerprint: string },
+): boolean => {
+  const pending = context.pendingIntervention;
+
+  return (
+    pending !== null &&
+    pending.decision === null &&
+    pending.owner === 'MONITOR' &&
+    pending.userRequired !== true &&
+    context.settledRun === null &&
+    asked.interventionId === pending.interventionId &&
+    asked.fingerprint === pending.fingerprint
+  );
+};
+
+/** The monitor agent rules on a request it holds once per coordinator attempt. */
+export const acceptsAgentPermissionDecision = ({
+  context,
+  event,
+}: InterventionArguments): boolean =>
+  event.type === 'AGENT_PERMISSION_DECISION' &&
+  event.taskMonitorId === context.taskMonitorId &&
+  holdsRequestForAgent(context, event) &&
+  context.pendingIntervention?.monitorRuling?.coordinatorAttemptId !== event.coordinatorAttemptId;
+
 export const STOP_ESCALATION_REASON =
   'The Task Monitor was stopped, so this request is waiting for a person.';
 
@@ -700,6 +731,10 @@ export const taskMonitorInterventionStates = {
     },
     PENDING: {
       on: {
+        AGENT_PERMISSION_DECISION: {
+          guard: 'acceptsAgentPermissionDecision',
+          actions: 'storeMonitorRuling',
+        },
         EXACT_ACTION_REQUIRED: queueExactAction,
         INTERVENTION_PROJECTED: {
           guard: 'matchesPendingInterventionProjection',

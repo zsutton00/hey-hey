@@ -22,6 +22,13 @@ import type {
 } from './context';
 import type { ReportType } from '@hey-hey/contracts/api/models';
 import type { PermissionDecision } from '../../permission-response-routing';
+import type { LocalTaskMonitorEventActor } from '@hey-hey/contracts/agent-bridge';
+import {
+  isTaskMonitorPermissionDecision,
+  type TaskMonitorCoordinationDecision,
+  type TaskMonitorPermissionDecision,
+} from '../task-monitor-permission-decision';
+import type { LocalTaskMonitorCoordinatorDecision } from '@hey-hey/contracts/agent-bridge';
 
 export type VerifiedTaskMonitorCommand = MonitorCommandBody;
 
@@ -114,6 +121,33 @@ export interface TaskMonitorConversationDeliveryFailedEvent {
   readonly messageId: string;
   readonly reason: string;
 }
+
+/**
+ * The monitor agent's decision on the coordination the machine is waiting on: a settled Run's
+ * evaluation, or a Resume or judgment coordination. The machine admits it only for that
+ * coordination and records it; the waiting supervision effect applies it.
+ */
+export interface TaskMonitorAgentSupervisionDecisionEvent {
+  readonly type: 'AGENT_SUPERVISION_DECISION';
+  readonly taskMonitorId: string;
+  readonly correlationId: string;
+  readonly coordinatorAttemptId: string;
+  readonly decision: TaskMonitorCoordinationDecision;
+}
+
+/** The monitor agent's ruling on the pending permission request it holds. */
+export interface TaskMonitorAgentPermissionDecisionEvent {
+  readonly type: 'AGENT_PERMISSION_DECISION';
+  readonly taskMonitorId: string;
+  readonly interventionId: string;
+  readonly fingerprint: string;
+  readonly coordinatorAttemptId: string;
+  readonly decision: TaskMonitorPermissionDecision;
+}
+
+export type TaskMonitorAgentEvent =
+  | TaskMonitorAgentSupervisionDecisionEvent
+  | TaskMonitorAgentPermissionDecisionEvent;
 
 export type TaskMonitorExternalMachineEvent =
   | TaskMonitorStartEvent
@@ -703,6 +737,8 @@ interface TaskMonitorTaskStartedProjectionFailedEvent {
 }
 
 export type TaskMonitorMachineEvent =
+  | TaskMonitorAgentSupervisionDecisionEvent
+  | TaskMonitorAgentPermissionDecisionEvent
   | TaskMonitorStartEvent
   | TaskMonitorContinueEvent
   | TaskMonitorPauseEvent
@@ -852,6 +888,55 @@ export interface VerifiedTaskMonitorPermissionDeadlineInput extends AddressedTas
   readonly escalatedAt: string;
 }
 
+/** What a monitor agent decision answers: a pending coordination or a pending permission request. */
+export type TaskMonitorAgentAnswer =
+  | { readonly kind: 'SUPERVISION'; readonly correlationId: string }
+  | { readonly kind: 'PERMISSION'; readonly interventionId: string; readonly fingerprint: string };
+
+/** One decision the monitor agent sent through its tool, addressed to its monitor. */
+export interface VerifiedTaskMonitorAgentEventInput extends AddressedTaskMonitorInput {
+  readonly source: 'AGENT_EVENT';
+  readonly taskMonitorId: string;
+  readonly coordinatorAttemptId: string;
+  readonly answer: TaskMonitorAgentAnswer;
+  readonly decision: LocalTaskMonitorCoordinatorDecision;
+}
+
+/**
+ * Maps an agent decision to its typed event, or null when the decision does not answer what it
+ * names: a permission ruling for a coordination, or a supervision decision for a permission request.
+ */
+export const taskMonitorAgentEventFromInput = (
+  input: VerifiedTaskMonitorAgentEventInput,
+): TaskMonitorAgentEvent | null => {
+  const { answer, decision } = input;
+  if (answer.kind === 'PERMISSION') {
+    if (!isTaskMonitorPermissionDecision(decision)) {
+      return null;
+    }
+
+    return {
+      type: 'AGENT_PERMISSION_DECISION',
+      taskMonitorId: input.taskMonitorId,
+      interventionId: answer.interventionId,
+      fingerprint: answer.fingerprint,
+      coordinatorAttemptId: input.coordinatorAttemptId,
+      decision,
+    };
+  }
+  if (isTaskMonitorPermissionDecision(decision)) {
+    return null;
+  }
+
+  return {
+    type: 'AGENT_SUPERVISION_DECISION',
+    taskMonitorId: input.taskMonitorId,
+    correlationId: answer.correlationId,
+    coordinatorAttemptId: input.coordinatorAttemptId,
+    decision,
+  };
+};
+
 interface VerifiedTaskMonitorConversationInput extends AddressedTaskMonitorInput {
   readonly source: 'CONVERSATION_MESSAGE';
   readonly taskMonitorId: string;
@@ -868,10 +953,11 @@ export type VerifiedTaskMonitorInput =
   | VerifiedTaskMonitorLaunchFailureInput
   | VerifiedTaskMonitorHumanDecisionInput
   | VerifiedTaskMonitorPermissionDeadlineInput
-  | VerifiedTaskMonitorConversationInput;
+  | VerifiedTaskMonitorConversationInput
+  | VerifiedTaskMonitorAgentEventInput;
 
 export const taskMonitorEventFromVerifiedInput = (
-  input: Exclude<VerifiedTaskMonitorInput, MonitorCommandBody>,
+  input: Exclude<VerifiedTaskMonitorInput, MonitorCommandBody | VerifiedTaskMonitorAgentEventInput>,
 ):
   | TaskMonitorExactActionRequiredEvent
   | TaskMonitorRunSettledEvent
@@ -958,6 +1044,8 @@ export const taskMonitorEventFromVerifiedInput = (
 
 export type TaskMonitorMachineEffectOutcome = Exclude<
   TaskMonitorMachineEvent,
+  | TaskMonitorAgentSupervisionDecisionEvent
+  | TaskMonitorAgentPermissionDecisionEvent
   | TaskMonitorStartEvent
   | TaskMonitorContinueEvent
   | TaskMonitorPauseEvent
@@ -973,3 +1061,89 @@ export type TaskMonitorMachineEffectOutcome = Exclude<
 >;
 
 export type { TaskMonitorMachineEffect } from './effects';
+
+/**
+ * Who may send each machine event, beside the event definitions so a new event cannot be added
+ * without one. The monitor agent's tool offers only agent events; user events are signed user
+ * commands; runtime events are effect outcomes and verified provider inputs no caller sends.
+ */
+export const taskMonitorEventActors = {
+  AGENT_SUPERVISION_DECISION: 'agent',
+  AGENT_PERMISSION_DECISION: 'agent',
+  START: 'user',
+  CONTINUE: 'user',
+  PAUSE: 'user',
+  RESUME: 'user',
+  GUIDANCE_CHANGED: 'user',
+  STOP: 'user',
+  JUDGMENT_RESOLVED: 'user',
+  HUMAN_DECISION: 'user',
+  CONVERSATION_MESSAGE_RECEIVED: 'runtime',
+  CONVERSATION_TURN_STARTED: 'runtime',
+  CONVERSATION_RESPONSE_PERSISTED: 'runtime',
+  CONVERSATION_DELIVERY_FAILED: 'runtime',
+  EXACT_ACTION_REQUIRED: 'runtime',
+  MONITOR_PERMISSION_DECIDED: 'runtime',
+  MONITOR_PERMISSION_ESCALATED: 'runtime',
+  PERMISSION_DECISION_RECORDED: 'runtime',
+  PERMISSION_DEADLINE_ARMED: 'runtime',
+  PERMISSION_DECISION_RECORD_FAILED: 'runtime',
+  INTERVENTION_PROJECTED: 'runtime',
+  INTERVENTION_PROJECTION_FAILED: 'runtime',
+  DECISION_APPLIED: 'runtime',
+  DECISION_APPLICATION_STALE: 'runtime',
+  DECISION_APPLICATION_FAILED: 'runtime',
+  DECISION_APPLICATION_CANCELLED: 'runtime',
+  DECISION_APPLICATION_UNCERTAIN: 'runtime',
+  RUN_SETTLED: 'runtime',
+  TASK_MONITOR_CONTROL_STATUS_PROJECTED: 'runtime',
+  TASK_MONITOR_CONTROL_STATUS_PROJECTION_FAILED: 'runtime',
+  TASK_MONITOR_CONTROL_STATUS_PROJECTION_CANCELLED: 'runtime',
+  TASK_MONITOR_CONTROL_STATUS_PROJECTION_UNCERTAIN: 'runtime',
+  SUPERVISION_CONTINUES_OBSERVING: 'runtime',
+  REVIEW_REQUEST_COMMITTED: 'runtime',
+  REVIEW_REQUEST_ACCEPTED: 'runtime',
+  REVIEW_REQUEST_FAILED: 'runtime',
+  COORDINATION_CONTINUES: 'runtime',
+  LAUNCH_JUDGMENT_REQUIRED: 'runtime',
+  COORDINATOR_CORRECTION_DEFERRED: 'runtime',
+  COORDINATOR_DECISION_INVALID: 'runtime',
+  OUTCOME_JUDGMENT_PROJECTED: 'runtime',
+  OUTCOME_JUDGMENT_PROJECTION_FAILED: 'runtime',
+  OUTCOME_JUDGMENT_REQUIRED: 'runtime',
+  SUPERVISION_FAILED: 'runtime',
+  SUPERVISION_HALTED: 'runtime',
+  SUPERVISION_COMPLETED: 'runtime',
+  MONITOR_LOADED: 'runtime',
+  MONITOR_LOAD_FAILED: 'runtime',
+  WORK_SELECTED: 'runtime',
+  WORK_EXHAUSTED: 'runtime',
+  COORDINATION_FAILED: 'runtime',
+  LAUNCH_VALIDATED: 'runtime',
+  LAUNCH_VALIDATION_FAILED: 'runtime',
+  LAUNCH_VALIDATION_UNCERTAIN: 'runtime',
+  LAUNCH_FAILURE_REPORTED: 'runtime',
+  AGENT_SESSION_CREATED: 'runtime',
+  CONVERSATION_CREATED: 'runtime',
+  RUN_STARTED: 'runtime',
+  TASK_MONITOR_LAUNCH_PERSISTED: 'runtime',
+  LAUNCH_RETRY_ADMITTED: 'runtime',
+  LAUNCH_RETRY_REJECTED: 'runtime',
+  TASK_MONITOR_LAUNCH_PERSISTENCE_FAILED: 'runtime',
+  TASK_MONITOR_STOP_SUCCEEDED: 'runtime',
+  TASK_MONITOR_STOP_FAILED: 'runtime',
+  TASK_MONITOR_STOP_CANCELLED: 'runtime',
+  TASK_MONITOR_STOP_UNCERTAIN: 'runtime',
+  LAUNCH_OPERATION_FAILED: 'runtime',
+  LAUNCH_OPERATION_CANCELLED: 'runtime',
+  LAUNCH_OPERATION_UNCERTAIN: 'runtime',
+  LAUNCH_RECOVERY_PROJECTED: 'runtime',
+  LAUNCH_RECOVERY_PROJECTION_FAILED: 'runtime',
+  OPERATION_FOUND: 'runtime',
+  OPERATION_ABSENT: 'runtime',
+  RECONCILIATION_FAILED: 'runtime',
+  TASK_STARTED_PROJECTED: 'runtime',
+  TASK_STARTED_PROJECTION_FAILED: 'runtime',
+} as const satisfies Record<TaskMonitorMachineEvent['type'], LocalTaskMonitorEventActor>;
+
+export type TaskMonitorEventType = TaskMonitorMachineEvent['type'];

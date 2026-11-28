@@ -79,9 +79,11 @@ import {
   type TaskMonitorCoordinationSnapshot,
 } from '../task-monitor-coordination';
 import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
-import type {
-  TaskMonitorReviewDeliveryEffectHandler,
-  TaskMonitorSettledRunEvaluationEffectHandler,
+import {
+  decisionRejectionFailure,
+  supervisionPolicyRefusal,
+  type TaskMonitorReviewDeliveryEffectHandler,
+  type TaskMonitorSettledRunEvaluationEffectHandler,
 } from './supervision-effect-handlers';
 
 const reasonFrom = (error: unknown): string =>
@@ -333,7 +335,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
             agentSessionId: sessionId,
             attemptId: execution.effectId,
             evaluation: effect,
-            failure: { ...prior.error, issues: [...(prior.error.issues ?? [])] },
+            failure: prior,
           },
         };
       if (effect.cause !== 'RESUME' && effect.cause !== 'JUDGMENT_RESOLVED') {
@@ -626,15 +628,33 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       evidence,
       localState: coordination ?? null,
     };
-    const validation = validateTaskMonitorDecision(snapshot, result.decision);
-    if (!validation.ok) {
+    const refuse = (reason: string): EffectSettlement<TaskMonitorMachineEffectOutcome> => {
       this.logger.warn('task_monitor.machine.coordination.decision_rejected', {
         monitorId: effect.taskMonitorId,
         correlationId: effect.correlationId,
-        reason: validation.reason,
+        reason,
         action: result.decision.action,
       });
-      return this.failed(effect, validation.reason);
+      if (!activeRunId || !coordination?.activeRunAgentSessionId) {
+        return this.failed(effect, reason);
+      }
+      // The agent's admitted decision is refused by canonical evidence: it corrects, bounded.
+      return {
+        status: 'succeeded',
+        outcome: {
+          type: 'COORDINATOR_DECISION_INVALID',
+          taskMonitorId: effect.taskMonitorId,
+          runId: activeRunId,
+          agentSessionId: coordination.activeRunAgentSessionId,
+          attemptId: execution.effectId,
+          evaluation: effect,
+          failure: decisionRejectionFailure(reason),
+        },
+      };
+    };
+    const validation = validateTaskMonitorDecision(snapshot, result.decision);
+    if (!validation.ok) {
+      return refuse(validation.reason);
     }
     const selectedSession = evidence.selectedSession;
     const agentSessionId = selectedSession?.id ?? coordination?.activeRunAgentSessionId ?? null;
@@ -650,20 +670,29 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       return this.failed(effect, 'Task Monitor Resume decision has no active Run identity.');
     }
     const conversationId = selectedSession?.conversationId ?? coordination?.conversationId ?? null;
+    const decisionEffect = {
+      type: 'TASK_MONITOR_COORDINATION_DECISION',
+      taskMonitorId: effect.taskMonitorId,
+      organizationId: effect.organizationId,
+      projectId: effect.projectId,
+      kindKey: effect.kindKey,
+      ...(effect.authorityCommandId ? { authorityCommandId: effect.authorityCommandId } : {}),
+      runId,
+      agentSessionId,
+      promptType: evidence.releasedTurn?.promptType ?? null,
+      terminalOutcome: evidence.releasedTurn?.terminalOutcome ?? null,
+      reviewRequestId: coordination?.reviewRequestId ?? null,
+    } as const;
+    const refusal = supervisionPolicyRefusal(
+      evidence.monitor.reviewMode,
+      decisionEffect,
+      validation.value,
+    );
+    if (refusal) {
+      return refuse(refusal);
+    }
     return dependencies.supervision.applyDecisionForCoordination(
-      {
-        type: 'TASK_MONITOR_COORDINATION_DECISION',
-        taskMonitorId: effect.taskMonitorId,
-        organizationId: effect.organizationId,
-        projectId: effect.projectId,
-        kindKey: effect.kindKey,
-        ...(effect.authorityCommandId ? { authorityCommandId: effect.authorityCommandId } : {}),
-        runId,
-        agentSessionId,
-        promptType: evidence.releasedTurn?.promptType ?? null,
-        terminalOutcome: evidence.releasedTurn?.terminalOutcome ?? null,
-        reviewRequestId: coordination?.reviewRequestId ?? null,
-      },
+      decisionEffect,
       validation.value,
       coordinator.runId,
       execution,

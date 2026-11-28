@@ -29,7 +29,7 @@ interface PendingWaiter {
 
 /**
  * The coordinator Run is only an execution container. This store is the
- * narrow handoff that resolves from either typed assistant output or the
+ * narrow handoff that resolves from either the monitor agent's admitted event or the
  * canonical terminal lifecycle. Keeping those outcomes explicit prevents a
  * completed coordinator Turn from being mistaken for a valid decision.
  */
@@ -40,6 +40,7 @@ export class TaskMonitorDecisionStore {
   private readonly currentAttemptIds = new Map<string, string>();
   private readonly expectedTurns = new Map<string, string | null>();
   private readonly publicationReservations = new Set<string>();
+  private readonly closedRequests = new Set<string>();
   private readonly unsubscribe: () => void;
 
   public constructor(
@@ -62,6 +63,7 @@ export class TaskMonitorDecisionStore {
     if (attemptId) this.expectedTurns.set(key, null);
     const priorResult = this.results.delete(key);
     this.publicationReservations.delete(key);
+    this.closedRequests.delete(key);
     this.currentKeys.set(runId, key);
     this.logger.debug('task_monitor.decision_store.bound', {
       runId,
@@ -130,6 +132,32 @@ export class TaskMonitorDecisionStore {
 
   public isCurrentAttempt(runId: string, attemptId: string): boolean {
     return this.currentAttemptIds.get(runId) === attemptId;
+  }
+
+  /** The decision the monitor agent's tool handed over for the current attempt, if any. */
+  public acceptedDecision(
+    runId: string,
+    attemptId: string,
+  ): LocalTaskMonitorCoordinatorDecision | null {
+    if (!this.isCurrentAttempt(runId, attemptId)) return null;
+    const result = this.results.get(this.keyFor(runId));
+    return result?.status === 'DECISION' ? result.decision : null;
+  }
+
+  /**
+   * The machine no longer asks what the current attempt's turn was opened to answer, so the turn
+   * may end without a decision. The waiting effect still settles from the Turn's own lifecycle.
+   */
+  public closeRequest(runId: string, attemptId: string): void {
+    if (!this.isCurrentAttempt(runId, attemptId)) return;
+    const key = this.keyFor(runId);
+    if (this.closedRequests.has(key)) return;
+    this.closedRequests.add(key);
+    this.logger.info('task_monitor.decision_store.request_closed', { runId, attemptId });
+  }
+
+  public isRequestClosed(runId: string, attemptId: string): boolean {
+    return this.isCurrentAttempt(runId, attemptId) && this.closedRequests.has(this.keyFor(runId));
   }
 
   public bindTurn(runId: string, attemptId: string, turnId: string): void {

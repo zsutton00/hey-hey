@@ -12,6 +12,7 @@ import {
 import {
   LocalPromptType,
   type LocalTaskMonitorCoordinatorDecision,
+  type TaskMonitorCoordinatorValidationFailure,
 } from '@hey-hey/contracts/agent-bridge';
 import { buildCodeReviewRequest } from '../../review-subagent/review-request';
 import { reviewRuntimeCatalogIssue, reviewTurnRuntime } from '../coordinator-runtime';
@@ -508,6 +509,37 @@ const acceptsTaskUnderReviewPolicy = (
     effect.promptType === LocalPromptType.CodeReview &&
     effect.terminalOutcome === 'COMPLETED');
 
+/**
+ * Review-policy refusals of an admitted decision, checked before any owner applies it. They go
+ * back to the agent as a bounded correction, so a refused decision never parks the monitor.
+ */
+export const supervisionPolicyRefusal = (
+  mode: TaskMonitorReviewMode,
+  effect: Pick<TaskMonitorSupervisionEffect, 'promptType' | 'terminalOutcome' | 'reviewRequestId'>,
+  decision: LocalTaskMonitorCoordinatorDecision,
+): string | null => {
+  if (
+    decision.action === 'REQUEST_REVIEW' &&
+    (effect.terminalOutcome !== 'COMPLETED' || effect.promptType === LocalPromptType.CodeReview)
+  ) {
+    return 'Review request does not match terminal supervision policy.';
+  }
+  if (decision.action === 'ACCEPT_TASK' && !acceptsTaskUnderReviewPolicy(mode, effect)) {
+    return 'Task acceptance requires a successful Review bound to the current selected work.';
+  }
+
+  return null;
+};
+
+/** The correction the agent receives when canonical evidence refuses its admitted decision. */
+export const decisionRejectionFailure = (
+  reason: string,
+): TaskMonitorCoordinatorValidationFailure => ({
+  code: 'DECISION_REJECTED',
+  message: reason,
+  issues: [`/event ${reason}`],
+});
+
 /** Executes one already-committed settled-Run evaluation and emits one typed result. */
 export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandler<
   EvaluateTaskMonitorSettledRunEffect,
@@ -534,7 +566,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
             agentSessionId: effect.agentSessionId,
             attemptId: execution.effectId,
             evaluation: effect,
-            failure: { ...prior.error, issues: [...(prior.error.issues ?? [])] },
+            failure: prior,
           },
         };
       return {
@@ -697,6 +729,31 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
           effect,
           'Task Monitor changed while settled-Run supervision was active.',
         );
+      }
+
+      const refusal = supervisionPolicyRefusal(
+        current.definition.launchPolicy.terminalSupervision.mode,
+        effect,
+        result.decision,
+      );
+      if (refusal) {
+        this.dependencies.logger.warn('task_monitor.supervision.decision_refused', {
+          ...logContext,
+          action: result.decision.action,
+          reason: refusal,
+        });
+        return {
+          status: 'succeeded',
+          outcome: {
+            type: 'COORDINATOR_DECISION_INVALID',
+            taskMonitorId: effect.taskMonitorId,
+            runId: effect.runId,
+            agentSessionId: effect.agentSessionId,
+            attemptId: execution.effectId,
+            evaluation: effect,
+            failure: decisionRejectionFailure(refusal),
+          },
+        };
       }
 
       return await this.applyDecision(

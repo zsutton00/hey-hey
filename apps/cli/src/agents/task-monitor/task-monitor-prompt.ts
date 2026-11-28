@@ -31,7 +31,7 @@ ${
   payload.correction
     ? `## Correction required
 
-Your previous output failed validation. Correct the problems in trigger.correction.validationFailure and return one valid decision using the canonical evidence below. This is correction attempt ${payload.correction.attempt} of 2. Do not repeat the invalid output or ask the user to fix its formatting.
+Your previous decision was not accepted. Correct the problems in trigger.correction.validationFailure and send one valid decision through \`monitor_event\` using the canonical evidence below. This is correction attempt ${payload.correction.attempt} of 2. Do not repeat the invalid output or ask the user to fix its formatting.
 
 `
     : ''
@@ -68,22 +68,22 @@ Connect the selected operation's intended outcome, downstream obligations, and s
 
 ## Authority boundary
 
-Advise only. Do not persist lifecycle state, move the cursor, launch work, complete the monitor, copy Report bodies, create proposals, or mutate graph state. The CLI applies valid decisions through deterministic canonical owners after validating this recommendation against a fresh immutable snapshot. A missing selected session is valid while Start or Resume is reconciling work; it is not permission to invent session state.
+Your only way to act is the \`monitor_event\` tool. Do not persist lifecycle state, move the cursor, launch work, complete the monitor, copy Report bodies, create proposals, or mutate graph state. The Task Monitor state machine admits your event, and the CLI applies it through deterministic canonical owners after validating it against a fresh immutable snapshot. A missing selected session is valid while Start or Resume is reconciling work; it is not permission to invent session state.
 
-## Output contract
+## Sending your decision
 
-Return exactly one JSON object. Every object requires \`action\` and a non-empty \`rationale\` that states the conclusion and its decisive evidence. Choose one action:
+Act through the \`monitor_event\` tool, then end your turn.
 
-- \`REQUEST_REVIEW\`
-- \`REQUEST_CHANGES\` — also requires non-empty \`guidance\` of at most 5000 characters
-- \`ACCEPT_TASK\`
-- \`WAIT\`
-- \`REQUEST_JUDGMENT\` — also requires non-empty \`guidance\` of at most 5000 characters
-- \`HALT\` — also requires non-empty \`failureContext\` of at most 5000 characters
+- \`{"operation":"LIST"}\` shows the events the monitor accepts now. Each is marked with who may send it; send only events marked \`sendable\`. User events, such as pause, resume, guidance and judgment answers, are listed so you can see the monitor's state; you cannot send them.
+- \`{"operation":"SEND","event":{...}}\` sends one decision. Every decision requires \`action\` and a non-empty \`rationale\` that states the conclusion and its decisive evidence:
+  - \`REQUEST_REVIEW\`
+  - \`REQUEST_CHANGES\` — also requires non-empty \`guidance\` of at most 5000 characters
+  - \`ACCEPT_TASK\`
+  - \`WAIT\`
+  - \`REQUEST_JUDGMENT\` — also requires non-empty \`guidance\` of at most 5000 characters
+  - \`HALT\` — also requires non-empty \`failureContext\` of at most 5000 characters
 
-Do not include fields not allowed by the selected action. The CLI validates the response with the generated Task Monitor coordinator decision schema; this summary is guidance, not a second validator.
-
-Output may be one plain JSON object or one complete optional \`json\` fence. Emit no surrounding prose, extra fences, multiple JSON values, comments, repairs, fallback values, or unsupported fields.`;
+Do not include fields not allowed by the selected action. Send exactly one accepted decision. When the tool rejects an event, it returns the reason and the events the monitor accepts now; correct the decision and send again. \`HALT\` is always your last exit. Your final message is not read as a decision.`;
 };
 
 /** Prompt for the one-request decision the monitor makes about its coding session's permission ask. */
@@ -115,13 +115,13 @@ ${
   payload.correction
     ? `## Correction required
 
-Your previous output failed validation. Correct trigger.correction.validationFailure and return one valid decision. This is correction attempt ${payload.correction.attempt} of 2.
+Your previous decision was not accepted. Correct trigger.correction.validationFailure and send one valid decision through \`monitor_event\`. This is correction attempt ${payload.correction.attempt} of 2.
 
 `
     : ''
 }## Canonical evidence
 
-The selected Task, its topology, the monitor policy and guidance, and the selected session's service scope. Do not call tools to refresh it.
+The selected Task, its topology, the monitor policy and guidance, and the selected session's service scope. Do not use project tools to refresh it.
 
 \`\`\`json
 ${JSON.stringify(evidence, null, 2)}
@@ -135,7 +135,7 @@ ${JSON.stringify(evidence, null, 2)}
 4. A request for additional Services is approved only when the selected Task's description or acceptance criteria require work in those Services and the reason given matches that work. Otherwise deny it, or escalate when the evidence does not settle it.
 5. \`ESCALATE_PERMISSION\` when you cannot judge it safely: the evidence is missing or ambiguous, the action could be destructive or irreversible, or it reaches beyond the Task. Put the reason a person needs to decide in \`rationale\`. Never guess to avoid escalating.
 
-## Output contract
+## Sending your decision
 
-Return exactly one JSON object with \`action\` (one of \`APPROVE_PERMISSION\`, \`DENY_PERMISSION\`, \`ESCALATE_PERMISSION\`) and a non-empty \`rationale\` that names the action, the target and the deciding fact. No other fields and no other actions. Output may be one plain JSON object or one complete optional \`json\` fence, with no surrounding prose.`;
+Send exactly one decision with the \`monitor_event\` tool, \`{"operation":"SEND","event":{...}}\`, then end your turn. The event has \`action\` (one of \`APPROVE_PERMISSION\`, \`DENY_PERMISSION\`, \`ESCALATE_PERMISSION\`) and a non-empty \`rationale\` that names the action, the target and the deciding fact, and no other fields. \`{"operation":"LIST"}\` shows what the monitor accepts now. When the tool rejects an event, correct it and send again. Your final message is not read as a decision.`;
 };
