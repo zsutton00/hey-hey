@@ -21,6 +21,7 @@ import { repositoryOutlineRefinementHandler } from '../../agents/repository-outl
 import type { RepositoryOutlineRefinementRequest } from '@hey-hey/contracts/api/models';
 import { asConversationId, asProjectId, asWorkflowId } from '../../test-utils/contract-ids';
 import { PromptTypeRegistry } from '../../agents/prompt-type-registry';
+import { toRunPromptRequest } from '../trigger-verification/dispatch';
 import { PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES } from '../../agents/prompt-type-registry.test-support';
 
 const promptTypeRegistry = new PromptTypeRegistry(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES);
@@ -558,6 +559,37 @@ describe('validateTriggerPayload', () => {
       const payload = validPayload();
       const result = validateUserMessageTriggerPayload(payload, promptTypeRegistry);
       expect(result).toEqual(payload);
+    });
+
+    it('carries a Changes page commit scope on commit follow-ups only', () => {
+      const commitScope = {
+        requestId: '0b9c6a52-4a8e-4c43-9a3e-6f1d2c7b8e90',
+        serviceId: '55555555-5555-4555-8555-555555555555',
+        implementReportIds: ['6b2e1d4f-3c5e-4f70-9bac-1d2e3f4a5b6c'],
+        place: { kind: 'WORKTREE', branch: 'feature-x', worktreePath: '/repos/api/feature-x' },
+      };
+      const payload = {
+        handlerPromptType: LocalPromptType.Commit,
+        userMessage: '',
+        attachments: [],
+        commitScope,
+      };
+
+      expect(validateUserMessageTriggerPayload(payload, promptTypeRegistry)).toEqual(payload);
+      expect(
+        toRunPromptRequest({
+          promptType: USER_MESSAGE_TRIGGER_SENTINEL,
+          payload: payload as never,
+        }).payload,
+      ).toMatchObject({ promptType: LocalPromptType.Commit, commitScope });
+      expectRejection(
+        { ...payload, handlerPromptType: LocalPromptType.CodeReview, userMessage: 'review' },
+        'commitScope',
+      );
+      expectRejection(
+        { ...payload, commitScope: { ...commitScope, files: ['extra.ts'] } },
+        'commitScope',
+      );
     });
 
     it('accepts empty userMessage for Open Items triage guidance', () => {

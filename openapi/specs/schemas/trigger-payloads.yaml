@@ -2390,6 +2390,12 @@ UserMessagePromptPayload:
         Absent when the user made no selection, in which case the sub-agent
         uses the Run's current settings. Valid only for those two
         handlerPromptType values.
+    commitScope:
+      $ref: "./conversations.yaml#/CommitTargetScope"
+      description: >
+        The one Service and confirmed place a `commit` follow-up is limited
+        to, preserved from UserMessageData.agentInput.scope. Absent for a
+        commit of every Service in the Run. Valid only for `commit`.
 
 StagedBrowserTabReference:
   type: object

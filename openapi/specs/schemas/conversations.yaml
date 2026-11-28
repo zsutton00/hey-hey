@@ -4485,7 +4485,15 @@ SystemMessageData:
       description: Severity for AGENT_UNCERTAINTY messages.
     category:
       type: string
-      enum: [lack_of_evidence, conflict, ambiguity, not_implemented, question, feature_sync]
+      enum:
+        [
+          lack_of_evidence,
+          conflict,
+          ambiguity,
+          not_implemented,
+          question,
+          feature_sync,
+        ]
       description: Single category for AGENT_UNCERTAINTY messages.
     statement:
       type: string
@@ -4531,6 +4539,8 @@ SystemMessageData:
         Severity of an automated notice, independent of the notice
         classification. Only meaningful when presentation is "notice"; a
         notice without it renders as info.
+    commitOutcome:
+      $ref: "#/CommitOutcomeMarker"
     compaction:
       $ref: "#/CompactionNoticeMarker"
     reasoning:
@@ -4631,7 +4641,15 @@ AgentUncertaintyToolInput:
       enum: [low, medium, high]
     category:
       type: string
-      enum: [lack_of_evidence, conflict, ambiguity, not_implemented, question, feature_sync]
+      enum:
+        [
+          lack_of_evidence,
+          conflict,
+          ambiguity,
+          not_implemented,
+          question,
+          feature_sync,
+        ]
     statement:
       type: string
       minLength: 1
@@ -4650,7 +4668,15 @@ AgentUncertaintySystemMessageData:
       enum: [low, medium, high]
     category:
       type: string
-      enum: [lack_of_evidence, conflict, ambiguity, not_implemented, question, feature_sync]
+      enum:
+        [
+          lack_of_evidence,
+          conflict,
+          ambiguity,
+          not_implemented,
+          question,
+          feature_sync,
+        ]
     statement:
       type: string
       minLength: 1
@@ -8731,6 +8757,68 @@ UserMessageDataCommit:
             `user_message` trigger payload's `runtime` so the commit sub-agent
             for that one Turn runs on exactly this selection. Absent when the
             user made no selection.
+        scope:
+          $ref: "#/CommitTargetScope"
+          description: >-
+            Limits this commit to one Service of the Run and the place the user
+            confirmed for it. Copied onto the signed trigger payload's
+            `commitScope`, so it is part of the exact authorized action. Absent
+            for a commit of every Service in the Run.
+
+CommitTargetScope:
+  type: object
+  additionalProperties: false
+  required: [requestId, serviceId, place, implementReportIds]
+  description: >-
+    One Service of a Run, the branch or worktree its commit must land in, and
+    the change records the user confirmed. The runtime commits only that
+    Service's canonical Run files, and stops before staging when the
+    Service's active workspace or checked-out branch no longer matches
+    `place`, or when its uncommitted change records are no longer exactly
+    `implementReportIds`.
+  properties:
+    requestId:
+      type: string
+      format: uuid
+      description: >-
+        Chosen by the requester for this one commit request. The runtime
+        stamps it on the COMMIT report hash and on any outcome notice, so the
+        requester reads this request's result and no other.
+    serviceId:
+      type: string
+      format: uuid
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+    implementReportIds:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      description: The uncommitted change records (IMPLEMENT reports) the user confirmed.
+      items:
+        type: string
+        format: uuid
+
+CommitOutcomeMarker:
+  type: object
+  additionalProperties: false
+  required: [status, requestId, serviceId]
+  description: >-
+    Marks a notice as the outcome of a scoped commit request that did not
+    commit. `skipped` means nothing was left to commit; `changed` means the
+    Service's uncommitted change records differ from the confirmed ones and
+    nothing was staged; `failed` means the commit stopped with the reason in
+    the notice text.
+  properties:
+    status:
+      type: string
+      enum: [skipped, changed, failed]
+    requestId:
+      type: string
+      format: uuid
+      description: The `CommitTargetScope.requestId` this outcome answers.
+    serviceId:
+      type: string
+      format: uuid
 
 UserMessageDataCodeReview:
   allOf:

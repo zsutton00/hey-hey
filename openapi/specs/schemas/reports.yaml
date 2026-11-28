@@ -1217,6 +1217,10 @@ CommitReportPayload:
                 items:
                   type: string
                   format: uuid
+              requestId:
+                type: string
+                format: uuid
+                description: The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits.
               service:
                 type: string
                 description: Session service id of the repository this commit landed in.
@@ -3529,6 +3533,127 @@ ProjectChangePlace:
     recordCount:
       type: integer
       minimum: 0
+ProjectChangeCommitTarget:
+  type: object
+  additionalProperties: false
+  description: >-
+    One session and Service with uncommitted change records. A commit takes
+    the whole pending file set of the pair, so `pendingPlace` and the file
+    count cover every uncommitted record of the pair, not only the records
+    the filters matched.
+  required:
+    - agentSessionId
+    - serviceId
+    - serviceName
+    - subject
+    - title
+    - machineId
+    - provider
+    - providerRunId
+    - conversationId
+    - fileCount
+    - implementReportIds
+    - pendingPlace
+    - activePlace
+  properties:
+    agentSessionId:
+      type: string
+      format: uuid
+    serviceId:
+      type: string
+      format: uuid
+    serviceName:
+      type: string
+    subject:
+      type: string
+      enum: [TASK, CONVERSATION]
+      description: TASK for a coding session on a task; CONVERSATION for an Entity Conversation.
+    title:
+      type: string
+      nullable: true
+      description: >-
+        The task name, or the conversation name. Null when an Entity
+        Conversation has no name.
+    machineId:
+      type: string
+      format: uuid
+      nullable: true
+      description: Machine that ran the session. Null when it was not recorded.
+    provider:
+      type: string
+      nullable: true
+    providerRunId:
+      type: string
+      description: Provider session bound to the Run, or the session id when none is bound.
+    conversationId:
+      type: string
+      format: uuid
+      nullable: true
+    fileCount:
+      type: integer
+      minimum: 0
+      description: Distinct files across the pair's uncommitted records.
+    implementReportIds:
+      type: array
+      description: Every uncommitted change record of the pair.
+      items:
+        type: string
+        format: uuid
+    pendingPlace:
+      $ref: "#/ProjectChangeCommitPendingPlace"
+    activePlace:
+      allOf:
+        - $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+      nullable: true
+      description: Where the Service works in the session now. Null when not recorded.
+
+ProjectChangeCommitPendingPlace:
+  type: object
+  additionalProperties: false
+  required: [status]
+  description: >-
+    The place saved with the pair's pending edits. `unknown` when any pending
+    edit has no saved place; `mixed` when they span more than one place.
+  properties:
+    status:
+      type: string
+      enum: [recorded, unknown, mixed]
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+
+ProjectChangeCommitTargets:
+  type: object
+  required: [targets, hasMore]
+  properties:
+    targets:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitTarget"
+    hasMore:
+      type: boolean
+      description: True when more pairs match than were returned.
+
+ProjectChangeCommitOutcome:
+  type: object
+  additionalProperties: false
+  required: [status]
+  description: >-
+    What happened to one commit request, matched by its request id only.
+    `committed` once a COMMIT report records a hash for the Service stamped
+    with the request id; `skipped`, `changed` or `failed` once the session
+    posts a commit outcome notice for the request id and Service; `pending`
+    until either.
+  properties:
+    status:
+      type: string
+      enum: [pending, committed, skipped, changed, failed]
+    hash:
+      type: string
+    branch:
+      type: string
+    reason:
+      type: string
+
 ProjectChangePlaces:
   type: object
   required: [places]

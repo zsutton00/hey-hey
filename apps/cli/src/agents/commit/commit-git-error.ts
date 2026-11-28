@@ -14,6 +14,32 @@ export class CommitReportError extends Error {
   }
 }
 
+/** A commit stopped before any git write, with a reason safe to show the user. */
+export class CommitValidationError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'CommitValidationError';
+  }
+}
+
+/** Nothing was left to commit: the commit is skipped, not failed. */
+export class NothingToCommitError extends CommitValidationError {
+  constructor() {
+    super('Nothing is left to commit for this Service.');
+    this.name = 'NothingToCommitError';
+  }
+}
+
+/** The Service's uncommitted change records are not the ones the user confirmed. */
+export class CommitScopeChangedError extends CommitValidationError {
+  constructor() {
+    super(
+      'Changes were made since you confirmed, so nothing was staged. Refresh the Changes list and confirm again.',
+    );
+    this.name = 'CommitScopeChangedError';
+  }
+}
+
 export class PartialCommitError extends Error {
   constructor(serviceId: string) {
     super(
