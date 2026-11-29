@@ -66,10 +66,6 @@ describe('resolveNodePromptType', () => {
       expect(resolveNodePromptType(null, null, 'debug')).toBe(LocalPromptType.Debug);
     });
 
-    it('falls back to Research for research method when the node is unmapped', () => {
-      expect(resolveNodePromptType(null, null, 'research')).toBe(LocalPromptType.Research);
-    });
-
     it('falls back to Quick for quick method when the node is unmapped', () => {
       expect(resolveNodePromptType(null, null, 'quick')).toBe(LocalPromptType.Quick);
     });

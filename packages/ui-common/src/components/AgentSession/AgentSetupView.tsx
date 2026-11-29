@@ -9,7 +9,6 @@ import BugReportOutlined from "@mui/icons-material/BugReportOutlined";
 import CallSplitOutlined from "@mui/icons-material/CallSplitOutlined";
 import ChatOutlined from "@mui/icons-material/ChatOutlined";
 import ListAltOutlined from "@mui/icons-material/ListAltOutlined";
-import ScienceOutlined from "@mui/icons-material/ScienceOutlined";
 import {
   Alert,
   Box,
@@ -91,7 +90,6 @@ const ICON_BY_KEY: Record<SessionMethodIconKey, SvgIconComponent> = {
   Bolt: BoltOutlined,
   Architecture: ArchitectureOutlined,
   BugReport: BugReportOutlined,
-  Science: ScienceOutlined,
   AccountTree: AccountTreeOutlined,
   CallSplit: CallSplitOutlined,
 };

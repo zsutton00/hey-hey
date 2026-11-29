@@ -9,7 +9,6 @@ import {
   type RunCreatePayloadDebug,
   type RunCreatePayloadFreeForm,
   type RunCreatePayloadQuick,
-  type RunCreatePayloadResearch,
   type RunCreatePayloadSetSplitting,
   type RunCreatePayloadSystemDesign,
   type RunCreatePayloadStartupSession,
@@ -39,7 +38,6 @@ export type SessionMethodIconKey =
   | 'Bolt'
   | 'Architecture'
   | 'BugReport'
-  | 'Science'
   | 'AccountTree'
   | 'CallSplit';
 
@@ -201,8 +199,8 @@ export const SESSION_METHOD_REGISTRY: Readonly<Record<SessionMethod, MethodConfi
     iconKey: 'Architecture',
     label: 'Design',
     description:
-      "Brings this item's Diagrams and Mockups up to date as proposals. No code changes.",
-    steps: [{ name: 'System Design' }],
+      "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
+    steps: [{ name: 'Design' }],
     compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
     dispatch: {
       kind: 'handler',
@@ -228,24 +226,6 @@ export const SESSION_METHOD_REGISTRY: Readonly<Record<SessionMethod, MethodConfi
       buildPayload: (ctx): RunCreatePayloadDebug => ({
         entity: buildTaskEntity(ctx.launch),
         promptType: 'debug',
-        userMessage: ctx.userMessage,
-      }),
-    },
-  },
-  research: {
-    group: 'debug',
-    tone: 'secondary',
-    iconKey: 'Science',
-    label: 'Research',
-    description:
-      'Read-only investigation of the task and its surrounding graph. The agent produces a structured frame and analysis without making changes.',
-    compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
-    dispatch: {
-      kind: 'handler',
-      handlerPromptType: LocalPromptType.Research,
-      buildPayload: (ctx): RunCreatePayloadResearch => ({
-        entity: buildTaskEntity(ctx.launch),
-        promptType: 'research',
         userMessage: ctx.userMessage,
       }),
     },

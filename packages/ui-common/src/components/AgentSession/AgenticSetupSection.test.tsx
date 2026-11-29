@@ -599,7 +599,7 @@ describe("AgenticSetupSection worktree prop threading", () => {
     renderSection(vi.fn(), { taskData: null });
 
     expect(screen.getByTestId("stub-compatible-methods")).toHaveTextContent(
-      "plan,open,quick,debug,research,split_by_service,split_by_function",
+      "plan,open,quick,design,debug,split_by_service,split_by_function",
     );
   });
 });

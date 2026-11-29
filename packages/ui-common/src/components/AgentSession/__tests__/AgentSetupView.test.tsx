@@ -131,7 +131,6 @@ const buildProps = (
     "open",
     "quick",
     "debug",
-    "research",
     "split_by_service",
     "split_by_function",
   ],
@@ -581,13 +580,11 @@ describe("AgentSetupView", () => {
   it("renders only methods allowed by the resolved work-item type", () => {
     render(
       <AgentSetupView
-        {...buildProps({ compatibleSessionMethods: ["research"] })}
+        {...buildProps({ compatibleSessionMethods: ["debug"] })}
       />,
     );
 
-    expect(
-      screen.getByTestId("coding-method-card-research"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("coding-method-card-debug")).toBeInTheDocument();
     expect(
       screen.queryByTestId("coding-method-card-plan"),
     ).not.toBeInTheDocument();

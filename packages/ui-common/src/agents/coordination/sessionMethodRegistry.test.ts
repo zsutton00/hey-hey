@@ -52,6 +52,13 @@ describe("session method work-item compatibility", () => {
     });
   });
 
+  it("offers Debug alone in its group", () => {
+    const listing = SESSION_METHOD_GROUP_LISTINGS.find(
+      ({ group }) => group === "debug",
+    );
+    expect(listing?.methods).toEqual(["debug"]);
+  });
+
   it("fails closed for a type no method declares", () => {
     expect(listCompatibleSessionMethods("EVAL")).toEqual([]);
   });

@@ -25,7 +25,6 @@ SessionMethod:
     - quick
     - design
     - debug
-    - research
     - split_by_service
     - split_by_function
   description: |

@@ -212,7 +212,6 @@ const renderState = (
         "open",
         "quick",
         "debug",
-        "research",
         "split_by_service",
         "split_by_function",
       ],

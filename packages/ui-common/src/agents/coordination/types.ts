@@ -121,7 +121,6 @@ export type SessionMethod =
   | "open"
   | "design"
   | "debug"
-  | "research"
   | "quick";
 
 export type AgentSessionMethod = SessionMethod | "validation";
