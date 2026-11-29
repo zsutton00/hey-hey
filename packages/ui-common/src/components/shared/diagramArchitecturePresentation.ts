@@ -145,23 +145,42 @@ const TIER_MAIN_COLOR: Record<ArchitectureTier, string> = {
   code: DARK_SLATE,
 };
 
+/**
+ * The color a role has of its own, on any Diagram kind. A role drawn as a
+ * cylinder counts as a database. Diagram references and other roles have none.
+ */
+export const getDiagramRoleColors = (
+  roleKey: string | undefined,
+  notation: DiagramElementRoleDefinition["notation"] | undefined,
+): ArchitectureCardColors | undefined => {
+  const known = ARCHITECTURE_ROLE_COLORS[roleKey ?? ""];
+  if (known) {
+    return known;
+  }
+  if (notation === "cylinder" && roleKey !== "DIAGRAM_REFERENCE") {
+    return ARCHITECTURE_ROLE_COLORS.DATABASE;
+  }
+  return undefined;
+};
+
+/** Architecture Diagrams color every element, covered by the palette or not. */
 export const getArchitectureCardColors = (
   tier: ArchitectureTier,
   roleKey: string | undefined,
   notation: DiagramElementRoleDefinition["notation"] | undefined,
 ): ArchitectureCardColors => {
-  const known = ARCHITECTURE_ROLE_COLORS[roleKey ?? ""];
-  if (known) {
-    return known;
+  const own = getDiagramRoleColors(roleKey, notation);
+  if (own) {
+    return own;
   }
   if (roleKey === "DIAGRAM_REFERENCE" || notation === "frame") {
     return { fill: TIER_MAIN_COLOR[tier], dashedBorder: false };
   }
-  if (notation === "cylinder") {
-    return ARCHITECTURE_ROLE_COLORS.DATABASE!;
-  }
   return { fill: UNCOVERED_ROLE_SLATE, dashedBorder: false };
 };
+
+/** Edges an element without a role color on Diagram preview cards. */
+export const DIAGRAM_NEUTRAL_OUTLINE = "#94A3B8";
 
 /** Sharper corners than the default card, stepping with display size. */
 export const ARCHITECTURE_CARD_RADIUS: Record<SavedPositionSizeMode, number> = {

@@ -12,12 +12,37 @@ import { WorkflowMentionInlineRenderer } from "../WorkflowMentionInlineRenderer"
 const ORG = "11111111-1111-4111-8111-111111111111";
 const PROJECT = "22222222-2222-4222-8222-222222222222";
 
-const { graphState } = vi.hoisted(() => ({
+const { graphState, SHIPPED_ROLES } = vi.hoisted(() => ({
   graphState: {
     kind: "ARCHITECTURE",
     level: "CONTAINER",
     role: "CONTAINER",
+    /** Elements by id; the packed three share `role` when unset. */
+    elements: undefined as
+      | Record<string, { role?: string; position: { x: number; y: number } }>
+      | undefined,
+    groups: undefined as unknown[] | undefined,
   },
+  /** The seeded Diagram Element roles, plus a project's own cylinder role. */
+  SHIPPED_ROLES: [
+    ["GENERIC", "box"],
+    ["PERSON", "person"],
+    ["AGENT", "box"],
+    ["START", "box"],
+    ["END", "box"],
+    ["SOFTWARE_SYSTEM", "box"],
+    ["CONTAINER", "box"],
+    ["COMPONENT", "box"],
+    ["CODE", "box"],
+    ["DATABASE", "cylinder"],
+    ["UI", "box"],
+    ["UI_START", "box"],
+    ["PRODUCT", "box"],
+    ["DECISION", "diamond"],
+    ["EXTERNAL_SYSTEM", "box"],
+    ["DIAGRAM_REFERENCE", "frame"],
+    ["QUEUE", "cylinder"],
+  ].map(([key, notation]) => ({ key, label: key, notation })),
 }));
 
 /**
@@ -30,6 +55,15 @@ const PACKED = {
   c: { x: 0, y: 140 },
 };
 
+const elements = () =>
+  graphState.elements ??
+  Object.fromEntries(
+    Object.entries(PACKED).map(([id, position]) => [
+      id,
+      { role: graphState.role, position },
+    ]),
+  );
+
 const element = (id: string) => ({
   id,
   name: `Element ${id}`,
@@ -38,12 +72,14 @@ const element = (id: string) => ({
   organizationId: ORG,
   projectId: PROJECT,
   edges: [],
-  sections: [
-    {
-      key: "diagramElementMetadata",
-      content: JSON.stringify({ role: graphState.role }),
-    },
-  ],
+  sections: elements()[id]!.role
+    ? [
+        {
+          key: "diagramElementMetadata",
+          content: JSON.stringify({ role: elements()[id]!.role }),
+        },
+      ]
+    : [],
 });
 
 vi.mock("../../../data/hooks/useWorkItemGraph", () => ({
@@ -66,13 +102,24 @@ vi.mock("../../../data/hooks/useWorkItemGraph", () => ({
               level: graphState.level,
             }),
           },
+          ...(graphState.groups
+            ? [
+                {
+                  key: "diagramGroups",
+                  content: JSON.stringify({
+                    schemaVersion: "diagram-groups.v1",
+                    groups: graphState.groups,
+                  }),
+                },
+              ]
+            : []),
         ],
       },
-      children: Object.keys(PACKED).map(element),
+      children: Object.keys(elements()).map(element),
       relationships: [],
       participation: null,
       layout: {
-        nodes: Object.entries(PACKED).map(([id, position]) => ({
+        nodes: Object.entries(elements()).map(([id, { position }]) => ({
           node: { kind: "persistedWorkItem", workItemId: id },
           position,
         })),
@@ -97,13 +144,7 @@ vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => ({
             sections: [
               {
                 key: "diagramElementMetadata",
-                diagramElementPolicy: {
-                  roles: [
-                    { key: "CONTAINER", label: "Container", notation: "box" },
-                    { key: "CODE", label: "Code", notation: "box" },
-                    { key: "GENERIC", label: "Generic", notation: "box" },
-                  ],
-                },
+                diagramElementPolicy: { roles: SHIPPED_ROLES },
               },
             ],
           }
@@ -147,7 +188,7 @@ const renderMentionCard = () =>
 const thumbnailBlocks = async () => {
   await waitFor(() =>
     expect(screen.getAllByTestId("workflow-graph-thumbnail-node")).toHaveLength(
-      3,
+      Object.keys(elements()).length,
     ),
   );
   return screen.getAllByTestId("workflow-graph-thumbnail-node").map((rect) => ({
@@ -156,6 +197,7 @@ const thumbnailBlocks = async () => {
     width: Number(rect.getAttribute("width")),
     height: Number(rect.getAttribute("height")),
     fill: rect.getAttribute("fill"),
+    stroke: rect.getAttribute("stroke"),
     presentation: rect.getAttribute("data-diagram-presentation"),
   }));
 };
@@ -168,8 +210,10 @@ const overlaps = (left: Block, right: Block) =>
   left.y < right.y + right.height &&
   right.y < left.y + left.height;
 
-describe("inline Diagram mention card for an Architecture Diagram", () => {
+describe("inline Diagram mention card", () => {
   beforeEach(() => {
+    graphState.elements = undefined;
+    graphState.groups = undefined;
     // The card loads its preview once it nears the viewport.
     vi.stubGlobal("IntersectionObserver", EagerIntersectionObserver);
     const clientWidth = vi
@@ -237,5 +281,208 @@ describe("inline Diagram mention card for an Architecture Diagram", () => {
       });
     }
     expect(blocks.map(({ x, y }) => ({ x, y }))).toEqual(Object.values(PACKED));
+  });
+
+  it("colors roles from the Architecture palette on other kinds", async () => {
+    const colored = {
+      SOFTWARE_SYSTEM: "#1D4ED8",
+      CONTAINER: "#1D4ED8",
+      COMPONENT: "#0F766E",
+      CODE: "#334155",
+      PERSON: "#1E293B",
+      AGENT: "#5B21B6",
+      UI: "#2563EB",
+      DATABASE: "#1E40AF",
+      EXTERNAL_SYSTEM: "#64748B",
+      QUEUE: "#1E40AF",
+    };
+    const neutral = [
+      "GENERIC",
+      "START",
+      "END",
+      "DIAGRAM_REFERENCE",
+      "UI_START",
+      "PRODUCT",
+      "DECISION",
+      "RETIRED_ROLE",
+      undefined,
+    ];
+    const roles = [...Object.keys(colored), ...neutral];
+    graphState.kind = "PROCESS";
+    graphState.level = "OVERVIEW";
+    graphState.elements = Object.fromEntries(
+      roles.map((role, index) => [
+        `element-${index}`,
+        { role, position: { x: index * 200, y: 0 } },
+      ]),
+    );
+    renderMentionCard();
+
+    // Left to right is the order the elements were laid out in.
+    const blocks = (await thumbnailBlocks()).sort((a, b) => a.x - b.x);
+    expect(blocks.map(({ fill, stroke }) => [fill, stroke])).toEqual([
+      ...Object.values(colored).map((color) => [color, color]),
+      ...neutral.map(() => ["#ffffff", "#94A3B8"]),
+    ]);
+    const iconColors = screen
+      .getAllByTestId("diagram-thumbnail-role-icon")
+      .map((icon) => getComputedStyle(icon.parentElement!).color);
+    expect(
+      iconColors.filter((color) => color === "rgb(255, 255, 255)"),
+    ).toHaveLength(Object.keys(colored).length);
+  });
+});
+
+const member = (workItemId: string) => ({
+  kind: "persistedWorkItem",
+  workItemId,
+});
+
+const group = (
+  id: string,
+  label: string,
+  meaning: string,
+  memberIds: string[],
+  extra: { color?: string; parentGroupId?: string } = {},
+) => ({ id, label, meaning, members: memberIds.map(member), ...extra });
+
+const boundaries = () =>
+  screen.getAllByTestId("diagram-thumbnail-boundary").map((boundary) => ({
+    element: boundary,
+    id: boundary.getAttribute("data-group-id"),
+    style: getComputedStyle(boundary),
+  }));
+
+const groupName = (label: string) => screen.getByText(label);
+
+describe("groups on a Diagram preview card", () => {
+  beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", EagerIntersectionObserver);
+    graphState.kind = "SYSTEM";
+    graphState.level = "OVERVIEW";
+    // jsdom measures nothing: a name is 6px a letter on one 14px line.
+    const spies = [
+      vi
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockReturnValue(400),
+      vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockReturnValue({ width: 400 } as DOMRect),
+      vi
+        .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return (this.textContent?.length ?? 0) * 6;
+        }),
+      vi
+        .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+        .mockReturnValue(14),
+    ];
+    onTestFinished(() => {
+      spies.forEach((spy) => spy.mockRestore());
+      vi.unstubAllGlobals();
+    });
+  });
+
+  it("draws nested and association groups, uncut, beneath the elements", async () => {
+    graphState.elements = {
+      a: { role: "CONTAINER", position: { x: 0, y: 0 } },
+      b: { role: "DATABASE", position: { x: 300, y: 0 } },
+      c: { role: "GENERIC", position: { x: 0, y: 400 } },
+    };
+    graphState.groups = [
+      group("region", "Region", "STRUCTURAL_BOUNDARY", ["a", "b"], {
+        parentGroupId: "cloud",
+      }),
+      group("cloud", "Cloud", "DEPLOYMENT_BOUNDARY", []),
+      group("path", "Path", "VISUAL_ASSOCIATION", ["c"], { color: "green" }),
+    ];
+    renderMentionCard();
+    await thumbnailBlocks();
+
+    const drawn = boundaries();
+    expect(
+      drawn.map(({ element, id }) => ({
+        id,
+        depth: element.getAttribute("data-depth"),
+        color: element.getAttribute("data-color"),
+        border: getComputedStyle(element).borderStyle,
+      })),
+    ).toEqual([
+      { id: "cloud", depth: "0", color: "blue", border: "solid" },
+      { id: "path", depth: "0", color: "green", border: "dashed" },
+      { id: "region", depth: "1", color: "orange", border: "solid" },
+    ]);
+    const svg = screen
+      .getAllByTestId("workflow-graph-thumbnail-node")[0]!
+      .closest("svg")!;
+    for (const { element, style } of drawn) {
+      const left = parseFloat(style.left);
+      const top = parseFloat(style.top);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(left + parseFloat(style.width)).toBeLessThanOrEqual(400);
+      // The card's preview area is 242px tall.
+      expect(top + parseFloat(style.height)).toBeLessThanOrEqual(242);
+      expect(
+        element.compareDocumentPosition(svg) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("names a group only where the name fits inside it", async () => {
+    graphState.elements = {
+      a: { role: "UI", position: { x: 0, y: 0 } },
+      b: { role: "UI", position: { x: 220, y: 0 } },
+    };
+    const long = "A boundary name far too long for its own group";
+    graphState.groups = [
+      group("client", "Client", "STRUCTURAL_BOUNDARY", ["a"]),
+      group("long", long, "STRUCTURAL_BOUNDARY", ["b"]),
+    ];
+    renderMentionCard();
+    await thumbnailBlocks();
+
+    await waitFor(() => expect(groupName("Client")).toBeVisible());
+    expect(groupName(long)).not.toBeVisible();
+    expect(boundaries()).toHaveLength(2);
+  });
+
+  it("leaves out a name that would cover an element", async () => {
+    // Far apart, so the scaled band above the members is thinner than a name.
+    graphState.elements = {
+      a: { role: "UI", position: { x: 0, y: 0 } },
+      b: { role: "UI", position: { x: 2000, y: 1200 } },
+    };
+    graphState.groups = [
+      group("client", "Client", "STRUCTURAL_BOUNDARY", ["a", "b"]),
+    ];
+    renderMentionCard();
+    await thumbnailBlocks();
+
+    expect(boundaries()).toHaveLength(1);
+    expect(groupName("Client")).not.toBeVisible();
+  });
+
+  it("leaves out a name that would cover a shown name or cross a border", async () => {
+    graphState.elements = {
+      a: { role: "UI", position: { x: 0, y: 0 } },
+      b: { role: "UI", position: { x: 220, y: 0 } },
+    };
+    graphState.groups = [
+      group("first", "First", "VISUAL_ASSOCIATION", ["a"]),
+      // The same members, so the same boundary and the same name position.
+      group("second", "Second", "VISUAL_ASSOCIATION", ["a"]),
+      group("other", "Other", "VISUAL_ASSOCIATION", ["b"]),
+      // Starts partway along the name of "other".
+      group("crossed", "In", "VISUAL_ASSOCIATION", ["c"]),
+    ];
+    graphState.elements.c = { role: "UI", position: { x: 240, y: -10 } };
+    renderMentionCard();
+    await thumbnailBlocks();
+
+    await waitFor(() => expect(groupName("First")).toBeVisible());
+    expect(groupName("Second")).not.toBeVisible();
+    expect(groupName("Other")).not.toBeVisible();
+    expect(groupName("In")).not.toBeVisible();
   });
 });

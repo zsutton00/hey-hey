@@ -115,13 +115,20 @@ import {
   type ArchitectureCardColors,
   type ArchitectureTier,
   DEFAULT_DIAGRAM_PRESENTATION,
+  DIAGRAM_NEUTRAL_OUTLINE,
   type DiagramCardSize,
   type DiagramPresentation,
   getArchitectureCardColors,
   getDiagramCardSize,
   getDiagramPositionSpread,
   getDiagramPresentation,
+  getDiagramRoleColors,
 } from "./diagramArchitecturePresentation";
+import { getDiagramBoundarySx } from "./diagramBoundaryStyle";
+import {
+  DiagramThumbnailBoundaries,
+  DiagramThumbnailGroupNames,
+} from "./DiagramThumbnailGroups";
 import {
   Box,
   Alert,
@@ -1172,15 +1179,7 @@ const DiagramBoundaryLayer: React.FC<{
                 width: box.width,
                 height: box.height,
                 borderRadius: 2,
-                borderWidth: box.factual ? 1.5 : 1,
-                borderStyle: box.factual ? "solid" : "dashed",
-                borderColor: alpha(color, 0.8),
-                backgroundColor: alpha(
-                  color,
-                  isArchitecture && theme.palette.mode === "light"
-                    ? Math.min(0.045 + box.depth * 0.015, 0.09)
-                    : Math.min(0.08 + box.depth * 0.025, 0.18),
-                ),
+                ...getDiagramBoundarySx(theme, box, isArchitecture),
               }}
             >
               <DiagramBoundaryLabel
@@ -8554,6 +8553,13 @@ const getThumbnailNodeSize = (
   height: node.height ?? node.measured?.height ?? node.data.cardSize.height,
 });
 
+/** The element's role color; without one it is drawn as a neutral box. */
+const getThumbnailElementColors = ({
+  data,
+}: WorkflowGraphNode): ArchitectureCardColors | undefined =>
+  data.architecture?.colors ??
+  getDiagramRoleColors(data.diagramRoleKey, data.diagramNotation);
+
 function DiagramThumbnailName({
   name,
   width,
@@ -8600,7 +8606,8 @@ export interface WorkflowGraphThumbnailProps {
 /**
  * Read-only miniature of a whole Diagram or workflow graph. Saved authored
  * positions win; otherwise the remembered layout engine arranges the graph.
- * The entire graph fits proportionally, with role icons and readable names.
+ * The entire graph fits proportionally, with role colors and icons, group
+ * boundaries and readable names.
  */
 export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
   graphData,
@@ -8692,16 +8699,17 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
               node.type === WORKFLOW_STEP_NODE_TYPE
                 ? node.data.architecture
                 : undefined,
+            colors: getThumbnailElementColors(node),
           },
         ] as const;
       }),
     );
     if (boxes.size === 0) return null;
-    const all = Array.from(boxes.values());
-    const minX = Math.min(...all.map((box) => box.x));
-    const minY = Math.min(...all.map((box) => box.y));
-    const maxX = Math.max(...all.map((box) => box.x + box.width));
-    const maxY = Math.max(...all.map((box) => box.y + box.height));
+    const boundaryBoxes = computeBoundaryBoxes(
+      thumbnailGroups,
+      Array.from(boxes, ([id, box]) => ({ id, ...box })),
+    );
+    const bounds = unionDiagramRects([...boxes.values(), ...boundaryBoxes])!;
     const pad = WORKFLOW_GRAPH_THUMBNAIL_PADDING;
     const lines = graphModel.edges.flatMap((edge) => {
       const source = boxes.get(edge.source);
@@ -8719,15 +8727,16 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
         : [];
     });
     return {
-      x: minX - pad,
-      y: minY - pad,
-      width: maxX - minX + pad * 2,
-      height: maxY - minY + pad * 2,
+      x: bounds.x - pad,
+      y: bounds.y - pad,
+      width: bounds.width + pad * 2,
+      height: bounds.height + pad * 2,
       boxes: Array.from(boxes.entries()),
+      boundaryBoxes,
       lines,
-      strokeScale: Math.max(maxX - minX, maxY - minY) / 300,
+      strokeScale: Math.max(bounds.width, bounds.height) / 300,
     };
-  }, [graphModel.edges, graphModel.nodes]);
+  }, [graphModel.edges, graphModel.nodes, thumbnailGroups]);
 
   if (comparison.pending) {
     return <VisualArtifactPreviewLoading testId="diagram-thumbnail-loading" />;
@@ -8739,15 +8748,46 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
         VISUAL_ARTIFACT_PREVIEW_HEIGHT / shapes.height,
       )
     : 0;
+  // Everything drawn over the picture is placed in the card's own pixels.
+  const toPreviewRect = (rect: DiagramRect): DiagramRect => {
+    const origin = shapes ?? { x: 0, y: 0, width: 0, height: 0 };
+    return {
+      x: (width - origin.width * scale) / 2 + (rect.x - origin.x) * scale,
+      y:
+        (VISUAL_ARTIFACT_PREVIEW_HEIGHT - origin.height * scale) / 2 +
+        (rect.y - origin.y) * scale,
+      width: rect.width * scale,
+      height: rect.height * scale,
+    };
+  };
+  const strokeWidth = Math.max(2, (shapes?.strokeScale ?? 0) * 2);
+  const previewBoundaries =
+    scale > 0
+      ? (shapes?.boundaryBoxes ?? []).map((box) => ({
+          ...box,
+          ...toPreviewRect(box),
+        }))
+      : [];
+  // An element's outline reaches half its width past the element.
+  const previewElementRects = (shapes?.boxes ?? []).map(([, box]) =>
+    toPreviewRect({
+      x: box.x - strokeWidth / 2,
+      y: box.y - strokeWidth / 2,
+      width: box.width + strokeWidth,
+      height: box.height + strokeWidth,
+    }),
+  );
 
   return (
     <VisualArtifactPreviewContent>
       <Box
+        {...DIAGRAM_DRAWING_ATTRIBUTES}
         ref={measureRef}
         data-diagram-preview
         data-testid="workflow-graph-thumbnail"
         aria-hidden
         sx={{
+          ...diagramDrawingFontSx,
           position: "relative",
           width: "100%",
           height: "100%",
@@ -8757,8 +8797,15 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
           bgcolor: canvasColor,
         }}
       >
+        <DiagramThumbnailBoundaries
+          boxes={previewBoundaries}
+          scale={scale}
+          isArchitecture={presentation.kind === "architecture"}
+        />
         {shapes && (
           <svg
+            // Positioned so connections and elements paint above boundaries.
+            style={{ position: "relative" }}
             width="100%"
             height="100%"
             viewBox={`${shapes.x} ${shapes.y} ${shapes.width} ${shapes.height}`}
@@ -8791,14 +8838,9 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
                   Math.min(box.width, box.height) /
                   (box.architecture ? 24 : box.round ? 6 : 10)
                 }
-                fill={
-                  box.architecture?.colors.fill ??
-                  theme.palette.background.paper
-                }
-                stroke={
-                  box.architecture?.colors.fill ?? theme.palette.primary.main
-                }
-                strokeWidth={Math.max(2, shapes.strokeScale * 2)}
+                fill={box.colors?.fill ?? theme.palette.background.paper}
+                stroke={box.colors?.fill ?? DIAGRAM_NEUTRAL_OUTLINE}
+                strokeWidth={strokeWidth}
               />
             ))}
           </svg>
@@ -8811,14 +8853,12 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
             }
 
             const size = getThumbnailNodeSize(node);
-            const left =
-              (width - shapes.width * scale) / 2 +
-              (node.position.x - shapes.x) * scale;
-            const top =
-              (VISUAL_ARTIFACT_PREVIEW_HEIGHT - shapes.height * scale) / 2 +
-              (node.position.y - shapes.y) * scale;
-            const boxWidth = size.width * scale;
-            const boxHeight = size.height * scale;
+            const {
+              x: left,
+              y: top,
+              width: boxWidth,
+              height: boxHeight,
+            } = toPreviewRect({ ...node.position, ...size });
             const iconSize = Math.min(18, boxWidth * 0.65, boxHeight * 0.65);
             const labelWidth = boxWidth - iconSize - 12;
             const labelLeft = node.position.x + (iconSize + 6) / scale;
@@ -8850,7 +8890,7 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
                   justifyContent: "center",
                   alignItems: "center",
                   gap: "4px",
-                  color: node.data.architecture
+                  color: getThumbnailElementColors(node)
                     ? ARCHITECTURE_TEXT_COLOR
                     : "text.primary",
                 }}
@@ -8868,6 +8908,10 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
               </Box>
             );
           })}
+        <DiagramThumbnailGroupNames
+          boxes={previewBoundaries}
+          elementRects={previewElementRects}
+        />
       </Box>
     </VisualArtifactPreviewContent>
   );
