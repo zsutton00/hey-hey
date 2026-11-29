@@ -60,6 +60,7 @@ import { TriggerVerifier } from '../../server/trigger-verification/verify';
 import { toOpenApiMessageId } from '../../shared/api/identifierAdapters';
 import { routeConversationWorkflowInput } from '../input-routing';
 import { ConversationWorkflowRuntime } from '../runtime';
+import { CONVERSATION_WORKFLOW_DATABASE_FILE } from '../store';
 import { CODING_PLAN_STEPS, codingPlanWorkflow } from './coding-plan.workflow';
 
 const RUN_ID = '70000000-0000-4000-8000-000000000001';
@@ -818,62 +819,94 @@ describe('Coding Plan on the CLI workflow', () => {
     expect(cli.notices().some((text) => text.includes('approval was not accepted'))).toBe(true);
   });
 
-  it('keeps the planning workspace and runtime when the approval metadata write fails', async () => {
-    const cli = await startCli();
-    await reachPlanning(cli);
-    const previous = (await runStore.getRun(RUN_ID))!;
-    const rename = fs.rename;
-    let attempted = false;
-    const failRuntimeWrite = vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
-      if (
-        String(target).includes(`/${RUN_ID}/`) &&
-        path.basename(String(target)) === 'metadata.data'
-      ) {
-        const next = JSON.parse(await fs.readFile(source, 'utf8'));
-        if (next.provider === 'codex') {
-          expect(next.services).toContainEqual({
-            id: REQUIRED_SERVICE_ID,
-            path: requiredRepository,
-          });
-          attempted = true;
-          throw new Error('Approval metadata could not be saved');
-        }
+  it.each(['before', 'after', 'commit'] as const)(
+    'recovers one Implement Turn after interrupting approval at %s',
+    async (point) => {
+      const cli = await startCli();
+      await reachPlanning(cli);
+      const answer = approval(randomUUID());
+      const trigger = {
+        ...operation(),
+        promptType: 'workflow_input',
+        payload: {
+          agentSessionId: RUN_ID,
+          workflowName: WorkflowName.FeatureSync,
+          input: {
+            kind: 'review_answer',
+            nodeId: answer.step,
+            action: answer.action,
+            payload: answer.payload,
+            reviewedCodingPlan: answer.reviewedCodingPlan,
+          },
+        },
+      } satisfies AgentTrigger;
+      const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+      const db = new DatabaseSync(path.join(dataDirectory, CONVERSATION_WORKFLOW_DATABASE_FILE));
+      if (point === 'commit') {
+        db.exec(
+          "CREATE TRIGGER interrupt_approval BEFORE DELETE ON pending_approvals BEGIN SELECT RAISE(ABORT, 'interrupted commit'); END",
+        );
       }
-      return rename(source, target);
-    });
-    try {
-      await expect(cli.send(approval(randomUUID()))).resolves.toEqual({ status: 'refused' });
-    } finally {
-      failRuntimeWrite.mockRestore();
-    }
-
-    expect(attempted).toBe(true);
-    expect(await cli.step()).toBe(CODING_PLAN_STEPS.PLANNER);
-    expect(cli.turns).toHaveLength(2);
-    const unchanged = {
-      services: previous.services,
-      launchServiceId: previous.launchServiceId,
-      provider: previous.provider,
-      model: previous.model,
-      reasoningEffort: previous.reasoningEffort,
-      fastMode: previous.fastMode,
-    };
-    const saved = await runStore.getRun(RUN_ID);
-    expect(saved).toMatchObject(unchanged);
-    expect(saved?.worktreeState).toEqual(previous.worktreeState);
-    expect(cli.runRegistry.get(RUN_ID)?.session).toMatchObject(unchanged);
-
-    await expect(
-      cli.send({ type: 'text_reply', messageId: randomUUID(), text: 'Refine the digest plan' }),
-    ).resolves.toEqual({ status: 'delivered', replayed: false });
-    const [priorPlanningTurn, nextPlanningTurn] = [cli.turns[1]!, cli.turns[2]!];
-    expect(nextPlanningTurn.cwd).toBe(priorPlanningTurn.cwd);
-    expect(nextPlanningTurn.workspace?.allowedRepositoryRoots).toEqual(
-      priorPlanningTurn.workspace?.allowedRepositoryRoots,
-    );
-    expect(nextPlanningTurn.effectiveModel).toBe(previous.model);
-    await cli.finishTurn();
-  });
+      const rename = fs.rename;
+      const interrupted = vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+        if (
+          point !== 'commit' &&
+          path.basename(String(target)) === 'metadata.data' &&
+          JSON.parse(await fs.readFile(source, 'utf8')).provider === 'codex'
+        ) {
+          if (point === 'after') {
+            await rename(source, target);
+          }
+          throw new Error('Interrupted approval');
+        }
+        await rename(source, target);
+      });
+      try {
+        expect(await cli.startSignedIngress().deliver(trigger)).toBeUndefined();
+      } finally {
+        interrupted.mockRestore();
+        db.exec('DROP TRIGGER IF EXISTS interrupt_approval');
+        db.close();
+      }
+      expect(await cli.step()).toBe(CODING_PLAN_STEPS.PLANNER);
+      expect((await runStore.getRun(RUN_ID))?.provider).toBe(
+        point === 'before' ? 'claude' : 'codex',
+      );
+      const run = cli.runRegistry.get(RUN_ID)!;
+      expect(run.canAcceptDurableInput).toBe(false);
+      await run.handleMessage({
+        triggerContext: null,
+        promptType: LocalPromptType.FreeForm,
+        payload: { promptType: LocalPromptType.FreeForm, userMessage: 'Review the implementation' },
+        references: { resolved: [], unresolved: [] },
+      });
+      expect(cli.turns).toHaveLength(2);
+      expect(run.queueLength).toBe(1);
+      cli.workflows.close();
+      const reopened = await startCli({ seedRun: false });
+      await reopened.workflows.sendUnstartedTurns();
+      expect(await reopened.startSignedIngress().deliver(trigger)).toMatchObject({
+        status: 'ACCEPTED',
+        replayed: true,
+      });
+      expect(reopened.turns).toHaveLength(1);
+      expect(reopened.turns[0]).toMatchObject({
+        handler: { promptType: LocalPromptType.Implement },
+        cwd: launchRepository,
+        effectiveModel: 'gpt-5-codex',
+        input: { payload: { ...reviewedPlan(), runtime: answer.payload.runtime } },
+      });
+      expect(await runStore.getRun(RUN_ID)).toMatchObject({
+        approvalOperationId: trigger.operationId,
+        launchServiceId: LAUNCH_SERVICE_ID,
+        services: [
+          { id: LAUNCH_SERVICE_ID, path: launchRepository },
+          { id: REQUIRED_SERVICE_ID, path: requiredRepository },
+        ],
+      });
+      await reopened.finishTurn();
+    },
+  );
 
   it('refuses a launch that is not about a task', async () => {
     const cli = await startCli();

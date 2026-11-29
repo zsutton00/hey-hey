@@ -1745,6 +1745,7 @@ export class RunStore {
     input: {
       services: ResolvedServiceBinding[];
       launchServiceId: string;
+      approvalOperationId?: string;
       runtime?: ImplementRuntimeSelection;
       worktreeState?: LocalWorktreeStateByService;
     },
@@ -1783,6 +1784,9 @@ export class RunStore {
         path: servicePath,
       }));
       run.launchServiceId = input.launchServiceId;
+      if (input.approvalOperationId) {
+        run.approvalOperationId = input.approvalOperationId;
+      }
       if (input.worktreeState) {
         run.worktreeState = input.worktreeState;
       }

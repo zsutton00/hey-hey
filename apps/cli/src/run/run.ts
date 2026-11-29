@@ -460,6 +460,8 @@ export interface RunCollaborators {
    * this wherever `canAcceptDurableInput` can become true.
    */
   durableInputReady?: () => void;
+  /** A reviewed approval is being reconciled with the workflow store. */
+  approvalPending?: () => boolean;
   /**
    * Registry-owned signal raised when a fact read by the local session source
    * changes: effective state, active work, or the loaded focal entity context.
@@ -962,6 +964,7 @@ export class Run {
   private readonly workflowDispatchVerdictReader: WorkflowDispatchVerdictReader | null;
   private readonly baseSubmissionTools: SubmissionToolDeclaration[];
   private readonly idleRunReaper: RunRegistry | null;
+  private readonly approvalPending: () => boolean;
   private readonly durableInputReady: (() => void) | null;
   private readonly readStateChanged: () => void;
   /** Set when the last focal entity Context load failed; cleared by a successful load. */
@@ -1112,6 +1115,7 @@ export class Run {
     this.workflowDispatchVerdictReader = collaborators.workflowDispatchVerdictReader ?? null;
     this.baseSubmissionTools = collaborators.baseSubmissionTools ?? [];
     this.idleRunReaper = collaborators.idleRunReaper ?? null;
+    this.approvalPending = collaborators.approvalPending ?? (() => false);
     this.durableInputReady = collaborators.durableInputReady ?? null;
     this.trackToolUsage = collaborators.trackToolUsage ?? true;
     this.taskMonitorManagedTurnRuntime = collaborators.taskMonitorManagedTurnRuntime ?? null;
@@ -1721,7 +1725,11 @@ export class Run {
   private async reconcileApprovedPlanServiceScope(
     requiredServiceIds: readonly string[],
     source: 'implement' | 'plan_execution',
-    approval?: { readonly runtime?: ImplementRuntimeSelection },
+    approval?: {
+      readonly runtime?: ImplementRuntimeSelection;
+      operationId?: string;
+      beforeWrite?: () => void;
+    },
   ): Promise<{
     services: ResolvedServiceBinding[];
     launchServiceId: string;
@@ -1803,7 +1811,9 @@ export class Run {
       );
     }
 
+    approval?.beforeWrite?.();
     await this.runStore.updateRunServices(this.runId, {
+      ...(approval?.operationId ? { approvalOperationId: approval.operationId } : {}),
       services: resolution.services,
       launchServiceId,
       ...(approval?.runtime ? { runtime: approval.runtime } : {}),
@@ -1836,6 +1846,9 @@ export class Run {
       this.refreshSessionFields(approval.runtime);
       this.switchProvider(approval.runtime.provider);
     }
+    if (approval?.operationId) {
+      this.session.approvalOperationId = approval.operationId;
+    }
 
     this.logger.info(`local.run.${source}.scope_reconcile_succeeded`, {
       runId: this.runId,
@@ -1849,9 +1862,14 @@ export class Run {
 
   /** Commits the reviewed workspace and selected runtime before acknowledging approval. */
   async prepareApprovedImplementation(handoff: {
+    operationId?: string;
+    beforeWrite?: () => void;
     readonly requiredServiceIds: readonly string[];
     readonly runtime?: ImplementRuntimeSelection;
   }): Promise<void> {
+    if (handoff.operationId && this.session.approvalOperationId === handoff.operationId) {
+      return;
+    }
     await this.reconcileApprovedPlanServiceScope(handoff.requiredServiceIds, 'implement', handoff);
   }
 
@@ -4122,6 +4140,7 @@ export class Run {
       !this._processing &&
       this.activeTurn === null &&
       this.foregroundSubagentWaits.size === 0 &&
+      !this.approvalPending() &&
       !this.hasPendingScopeReview() &&
       this.queueLength === 0
     );
@@ -4431,6 +4450,10 @@ export class Run {
     if (this.session.inert) {
       this.inertInput = scoped;
     }
+    if (this.approvalPending()) {
+      this.enqueue(scoped);
+      return;
+    }
     if (this.hasPendingScopeReview()) {
       this.logger.warn('local.run.message_blocked_pending_scope_review', {
         runId: this.runId,
@@ -4483,7 +4506,7 @@ export class Run {
       this.refreshSessionFields({ projectAssistantDone: true });
     }
 
-    if (this._processing || this.foregroundSubagentWaits.size > 0) {
+    if (this._processing || this.foregroundSubagentWaits.size > 0 || this.approvalPending()) {
       const position = this.enqueue(stamped);
       this.logger.debug('local.run.message_queued', {
         runId: this.runId,
@@ -4607,6 +4630,11 @@ export class Run {
    * the Run to idle without retrying the failed boundary.
    */
   private async startTurn(input: InternalRunPromptRequest): Promise<void> {
+    if (this.approvalPending()) {
+      this.enqueue(input);
+      this._processing = false;
+      return;
+    }
     this.assertOrdinaryExecution(input);
     if (this.session.inert && input === this.inertInput) {
       this.inertInputStarted = true;
@@ -5561,6 +5589,7 @@ export class Run {
       this._messageQueue.length === 0 &&
       this.foregroundSubagentWaits.size === 0 &&
       !this._processing &&
+      !this.approvalPending() &&
       !this.hasPendingScopeReview() &&
       this._pendingCompletion === null &&
       this._pendingCompletionFlush === null
@@ -5716,7 +5745,7 @@ export class Run {
    * never dropped.
    */
   private async drainQueue(): Promise<void> {
-    if (this.foregroundSubagentWaits.size > 0) {
+    if (this.approvalPending() || this.foregroundSubagentWaits.size > 0) {
       this._processing = false;
       return;
     }
