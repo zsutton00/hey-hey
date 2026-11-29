@@ -527,6 +527,51 @@ export async function mapProposalResponse(
   );
 }
 
+type MaterializationWithCheckpoints = NonNullable<
+  ProposalWithApprovals['workItemChangeSetMaterialization']
+>;
+
+/**
+ * Loads application progress for every proposal that arrived without it, in
+ * one query. Without it, clients cannot tell an approved graph change that was
+ * published from one still being applied.
+ */
+async function withMaterializationProgress<T extends ProposalWithApprovals>(
+  tx: AnyTransactionClient,
+  proposals: readonly T[],
+): Promise<T[]> {
+  const missingIds = proposals
+    .filter(
+      (proposal) => proposal.workItemChangeSetMaterialization === undefined,
+    )
+    .map((proposal) => proposal.id);
+  if (missingIds.length === 0) {
+    return [...proposals];
+  }
+
+  const loaded: MaterializationWithCheckpoints[] =
+    await tx.workItemChangeSetMaterialization.findMany({
+      where: { proposalId: { in: missingIds } },
+      include: { checkpoints: true },
+    });
+  const byProposalId = new Map(
+    loaded.map((materialization) => [
+      materialization.proposalId,
+      materialization,
+    ]),
+  );
+
+  return proposals.map((proposal) => {
+    if (proposal.workItemChangeSetMaterialization !== undefined) {
+      return proposal;
+    }
+    return {
+      ...proposal,
+      workItemChangeSetMaterialization: byProposalId.get(proposal.id) ?? null,
+    };
+  });
+}
+
 export async function mapProposalResponses(
   tx: AnyTransactionClient,
   proposals: readonly ProposalWithApprovals[],
@@ -591,26 +636,27 @@ export async function mapProposalResponses(
       groupMembership: membershipByProposalId.get(proposal.id) ?? null,
     };
   });
+  const withProgress = await withMaterializationProgress(tx, withMembership);
   logger.debug('Mapped proposal responses with one optional membership batch', {
-    proposalCount: withMembership.length,
+    proposalCount: withProgress.length,
     membershipCount: loadedMemberships.length,
-    ungroupedCount: withMembership.filter(
+    ungroupedCount: withProgress.filter(
       (proposal) => proposal.groupMembership === null,
     ).length,
   });
   const policyById = await resolveProposalPolicies(
     tx,
-    withMembership,
+    withProgress,
     projectPolicies,
     options,
   );
   const reviewedFuturesByProposalId = await readProposalReviewedFutures(
     tx,
     options.workItemTypeRegistry,
-    withMembership,
+    withProgress,
   );
 
-  const resolvableProposals = withMembership.filter(
+  const resolvableProposals = withProgress.filter(
     (proposal) => policyById.get(proposal.id) !== null,
   );
   const outOfDateStatuses = await Promise.all(

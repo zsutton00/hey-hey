@@ -75,6 +75,45 @@ function proposal(
   } as unknown as ProposalWithApprovals;
 }
 
+type StoredMaterialization = NonNullable<
+  ProposalWithApprovals['workItemChangeSetMaterialization']
+>;
+
+function materialization(
+  proposalId: string,
+  overrides: Partial<StoredMaterialization> = {},
+): StoredMaterialization {
+  return {
+    id: `materialization-${proposalId}`,
+    proposalId,
+    organizationId: 'organization-1',
+    projectId: 'project-1',
+    rootWorkItemId: null,
+    validationRevision: 'revision-1',
+    status: 'PREPARED',
+    operationSet: {},
+    workItemIdMappings: {},
+    relationshipIdMappings: {},
+    priorProjection: {},
+    targetProjection: {},
+    affectedWorkItemIds: [],
+    affectedRelationshipIds: [],
+    priorProjectionRevision: 'revision-1',
+    attemptCount: 0,
+    lastError: null,
+    lastAttemptedAt: null,
+    completedAt: null,
+    publishedAt: null,
+    fencesReleasedAt: null,
+    claimToken: null,
+    claimExpiresAt: null,
+    createdAt: new Date('2026-07-22T00:00:00.000Z'),
+    updatedAt: new Date('2026-07-22T00:00:00.000Z'),
+    checkpoints: [],
+    ...overrides,
+  };
+}
+
 describe('mapProposalResponses', () => {
   it('carries response-only linked-work identity through single and collection reads', async () => {
     const stored = {
@@ -173,6 +212,9 @@ describe('mapProposalResponses', () => {
     const tx = {
       proposalFuture: { findMany: futureFindMany },
       proposal: { findMany: proposalFindMany },
+      workItemChangeSetMaterialization: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
     } as unknown as AnyTransactionClient;
 
     const result = await mapProposalResponses(
@@ -317,6 +359,9 @@ describe('mapProposalResponses', () => {
     const tx = {
       projectMember: { findMany: projectMemberFindMany },
       proposal: { findMany: jest.fn() },
+      workItemChangeSetMaterialization: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       proposalGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as AnyTransactionClient;
     const approvedAt = new Date('2026-07-22T01:00:00.000Z');
@@ -367,6 +412,9 @@ describe('mapProposalResponses', () => {
           .mockResolvedValue([{ userId: 'user-1' }, { userId: 'user-2' }]),
       },
       proposal: { findMany: jest.fn() },
+      workItemChangeSetMaterialization: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       proposalGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as AnyTransactionClient;
 
@@ -385,6 +433,9 @@ describe('mapProposalResponses', () => {
         findMany: jest.fn().mockResolvedValue([{ userId: 'user-1' }]),
       },
       proposal: { findMany: jest.fn() },
+      workItemChangeSetMaterialization: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       proposalGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
       task: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as AnyTransactionClient;
@@ -413,6 +464,9 @@ describe('mapProposalResponses', () => {
         findMany: jest.fn().mockResolvedValue([{ userId: 'user-1' }]),
       },
       proposal: { findMany: jest.fn() },
+      workItemChangeSetMaterialization: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       proposalGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
       task: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as AnyTransactionClient;
@@ -436,40 +490,76 @@ describe('mapProposalResponses', () => {
     'maps a prepared durable intent with lastError %s to %s',
     (lastError, expectedState) => {
       const stored = proposal('proposal-1', []);
-      stored.workItemChangeSetMaterialization = {
-        id: 'materialization-1',
-        proposalId: 'proposal-1',
-        organizationId: 'organization-1',
-        projectId: 'project-1',
-        rootWorkItemId: null,
-        validationRevision: 'revision-1',
-        status: 'PREPARED',
-        operationSet: {},
-        workItemIdMappings: {},
-        relationshipIdMappings: {},
-        priorProjection: {},
-        targetProjection: {},
-        affectedWorkItemIds: [],
-        affectedRelationshipIds: [],
-        priorProjectionRevision: 'revision-1',
+      stored.workItemChangeSetMaterialization = materialization('proposal-1', {
         attemptCount: lastError ? 1 : 0,
         lastError,
-        lastAttemptedAt: null,
-        completedAt: null,
-        publishedAt: null,
-        fencesReleasedAt: null,
-        claimToken: null,
-        claimExpiresAt: null,
-        createdAt: new Date('2026-07-22T00:00:00.000Z'),
-        updatedAt: new Date('2026-07-22T00:00:00.000Z'),
-        checkpoints: [],
-      };
+      });
 
       expect(toProposalResponseDto(stored, 1).materialization?.state).toBe(
         expectedState,
       );
     },
   );
+
+  it('batch-loads application progress for approved graph proposals read from a conversation', async () => {
+    const approvedGraphProposal = (id: string) =>
+      ({
+        ...proposal(id, [
+          {
+            id: `approval-${id}`,
+            proposalId: id,
+            userId: 'user-1',
+            type: 'APPROVAL',
+            reason: null,
+            createdAt: new Date('2026-07-22T00:00:00.000Z'),
+          },
+        ]),
+        status: 'APPROVED',
+        targetEntityType: 'TASK',
+      }) as unknown as ProposalWithApprovals;
+    const materializationFindMany = jest.fn().mockResolvedValue([
+      materialization('published', {
+        status: 'PUBLISHED',
+        attemptCount: 1,
+        completedAt: new Date('2026-07-22T00:01:00.000Z'),
+        publishedAt: new Date('2026-07-22T00:01:00.000Z'),
+      }),
+      materialization('queued'),
+    ]);
+    const tx = {
+      projectMember: {
+        findMany: jest.fn().mockResolvedValue([{ userId: 'user-1' }]),
+      },
+      proposal: { findMany: jest.fn() },
+      proposalGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
+      workItemChangeSetMaterialization: { findMany: materializationFindMany },
+    } as unknown as AnyTransactionClient;
+
+    const result = await mapProposalResponses(
+      tx,
+      [
+        approvedGraphProposal('published'),
+        approvedGraphProposal('queued'),
+        approvedGraphProposal('ordinary'),
+      ],
+      createDefaultProjectApprovalPolicy(),
+    );
+
+    expect(materializationFindMany).toHaveBeenCalledTimes(1);
+    expect(materializationFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { proposalId: { in: ['published', 'queued', 'ordinary'] } },
+      }),
+    );
+    expect(result.map((item) => item.materialization?.state)).toEqual([
+      'PUBLISHED',
+      'QUEUED',
+      undefined,
+    ]);
+    expect(result[0]?.materialization?.publishedAt).toBe(
+      '2026-07-22T00:01:00.000Z',
+    );
+  });
 
   it('batch-loads optional persisted group membership without changing ungrouped records', async () => {
     const projectMemberFindMany = jest
@@ -492,6 +582,9 @@ describe('mapProposalResponses', () => {
     const tx = {
       projectMember: { findMany: projectMemberFindMany },
       proposal: { findMany: jest.fn() },
+      workItemChangeSetMaterialization: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       proposalGroupMember: { findMany: proposalGroupMemberFindMany },
     } as unknown as AnyTransactionClient;
 
