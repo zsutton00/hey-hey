@@ -6,6 +6,7 @@ import { useProposals } from "../../data/hooks/useProposals";
 import { usePathService } from "../../contexts/PathServiceContext";
 import { normalizeEntityType } from "../entityTypeUtils";
 import { ProposalList } from "../ProposalList";
+import { FutureRevisionRowStatus } from "./FutureRevisionRowStatus";
 
 const PAGE_SIZE = 20;
 
@@ -83,6 +84,15 @@ export function DependentFutures({
         }
         getProposalHref={(proposal) =>
           paths.proposal({ projectId, proposalId: proposal.id })
+        }
+        renderStatusAdornment={
+          inVersionsTab
+            ? (proposal) =>
+                proposal.action === "VERSIONED_UPDATE" &&
+                proposal.status === "APPROVED" ? (
+                  <FutureRevisionRowStatus proposal={proposal} />
+                ) : null
+            : undefined
         }
       />
       <Stack direction="row">

@@ -16,6 +16,13 @@ import { compose, patterns } from "../compose";
 export const en = {
   "workItem.versions": "Versions",
   "workItem.versionsEmpty": "No revisions are waiting on this item.",
+  [KEYS.futureRevisionRow.waiting]: "Waiting for linked work",
+  [KEYS.futureRevisionRow.ready]: "Ready to apply",
+  [KEYS.futureRevisionRow.applied]: "Applied",
+  [KEYS.futureRevisionRow.cancelled]: "Cancelled",
+  [KEYS.futureRevisionRow.blocked]: "Not ready to apply",
+  [KEYS.futureRevisionRow.checking]: "Checking readiness…",
+  [KEYS.futureRevisionRow.unavailable]: "Application status unavailable",
   "changeWalkthrough.inTheDesign": "In the design",
   "changeWalkthrough.showMore": "Show {{count}} more",
   "changeWalkthrough.openPreview":

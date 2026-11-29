@@ -16,6 +16,7 @@ export interface ProposalListProps {
   emptyMessage?: string;
   getTargetName?: (proposal: ProposalResponseDto) => string | undefined;
   getProposalHref?: (proposal: ProposalResponseDto) => string;
+  renderStatusAdornment?: (proposal: ProposalResponseDto) => React.ReactNode;
 }
 
 function computeApprovalProgress(
@@ -31,6 +32,7 @@ export const ProposalList: React.FC<ProposalListProps> = ({
   getProposalHref,
   emptyMessage = "No proposals found",
   getTargetName,
+  renderStatusAdornment,
 }) => {
   const progressMap = useMemo(
     () => new Map(proposals.map((p) => [p.id, computeApprovalProgress(p)])),
@@ -62,6 +64,7 @@ export const ProposalList: React.FC<ProposalListProps> = ({
               proposal={proposal}
               targetName={getTargetName?.(proposal)}
               approvalProgress={progressMap.get(proposal.id)}
+              statusAdornment={renderStatusAdornment?.(proposal)}
             />
           );
 

@@ -8,6 +8,12 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import type {
+  FutureApplicability,
+  FutureRevisionMutation,
+  FutureRevisionResponse,
+} from "../../../api";
+import "../../../i18n";
 import { DependentFutures } from "../DependentFutures";
 
 const proposal = vi.hoisted(() => ({
@@ -62,6 +68,112 @@ vi.mock("../../../contexts/PathServiceContext", () => ({
 
 const proposalsEndpoint =
   "*/api/v1/organizations/org/projects/project/proposals";
+const applicabilityEndpoint = `${proposalsEndpoint}/futures/:futureId/applicability`;
+
+const dependency = {
+  edgeType: "DEPENDS_ON",
+  targetEntityType: "TASK",
+  targetEntityId: "work",
+} satisfies FutureRevisionResponse["dependencies"][number];
+const waiting = {
+  eligible: false,
+  blockers: [{ dependency, reason: "INCOMPLETE", status: "ACTIVE" }],
+} satisfies FutureRevisionResponse["completionEligibility"];
+const ready = {
+  revision: 2,
+  canApply: true,
+  blockers: [],
+  completionEligibility: { eligible: true, blockers: [] },
+} satisfies FutureApplicability;
+
+function approvedFuture(
+  proposalId: string,
+  overrides: Partial<FutureRevisionResponse> = {},
+) {
+  const content = {
+    id: "target",
+    name: "Workspace settings",
+    type: "FEATURE",
+    organizationId: "org",
+    projectId: "project",
+    status: "ACTIVE",
+    source: "user",
+    sections: [],
+  } satisfies FutureRevisionResponse["result"];
+  const id = `future-${proposalId}`;
+  const baseline = {
+    kind: "LIVE",
+    revision: "basis",
+    content,
+  } satisfies FutureRevisionResponse["baseline"];
+  const result = { ...content, name: "Workspace defaults" };
+  const initialReview = {
+    operation: "REVISE",
+    futureId: id,
+    expectedRevision: 0,
+    baseline,
+    result,
+    dependencies: [dependency],
+  } satisfies FutureRevisionMutation;
+  const latestReview: FutureRevisionMutation =
+    overrides.outcome === "CANCELLED"
+      ? { operation: "CANCEL", futureId: id, expectedRevision: 1 }
+      : { ...initialReview, expectedRevision: 1 };
+  const future = {
+    id,
+    organizationId: "org",
+    projectId: "project",
+    targetEntityType: "TASK",
+    targetEntityId: "target",
+    revision: 2,
+    outcome: "STAGED",
+    originatingProposalId: "initial-review",
+    latestProposalId: proposalId,
+    baseline,
+    result,
+    dependencies: [dependency],
+    dependencyPresentation: [],
+    history: [
+      {
+        revision: 1,
+        proposalId: "initial-review",
+        reviewedAt: proposal.createdAt,
+        mutation: initialReview,
+      },
+      {
+        revision: 2,
+        proposalId: overrides.latestProposalId ?? proposalId,
+        reviewedAt: proposal.createdAt,
+        mutation: latestReview,
+      },
+    ],
+    completionEligibility: ready.completionEligibility,
+    ...overrides,
+    outstandingRefinementProposalIds: [],
+  } satisfies Omit<
+    FutureRevisionResponse,
+    "outstandingRefinementProposalIds"
+  > & {
+    outstandingRefinementProposalIds: string[];
+  };
+  return {
+    ...proposal,
+    id: proposalId,
+    title: `Review ${proposalId}`,
+    action: "VERSIONED_UPDATE",
+    status: "APPROVED",
+    organizationId: "org",
+    projectId: "project",
+    updates: latestReview,
+    reviewedFuture: future,
+  };
+}
+
+function revisionLink(proposalId: string) {
+  return screen
+    .getByRole("heading", { name: `Review ${proposalId}` })
+    .closest("a")!;
+}
 
 function versions(taskId: string) {
   return (
@@ -205,13 +317,151 @@ it("explains when no revisions are linked", async () => {
   ).toBeVisible();
 });
 
+it("shows the application state of each approved version and reads only eligible staged revisions", async () => {
+  allowEmptyNameLookup();
+  const requests: string[] = [];
+  const rows = [
+    approvedFuture("waiting", { completionEligibility: waiting }),
+    approvedFuture("ready"),
+    approvedFuture("applied", {
+      outcome: "APPLIED",
+      appliedRevision: 2,
+      completionEligibility: waiting,
+    }),
+    approvedFuture("cancelled", { outcome: "CANCELLED" }),
+    approvedFuture("blocked"),
+    approvedFuture("failed"),
+    approvedFuture("different-revision"),
+    approvedFuture("different-proposal", { latestProposalId: "newer-review" }),
+    approvedFuture("different-application", {
+      outcome: "APPLIED",
+      appliedRevision: 1,
+    }),
+    approvedFuture("terminal-race"),
+    { ...approvedFuture("missing"), reviewedFuture: null },
+    proposal,
+  ];
+  globalThis.mswServer.use(
+    http.get(proposalsEndpoint, () => proposalPage(rows)),
+    http.get(applicabilityEndpoint, ({ params }) => {
+      requests.push(String(params.futureId));
+      if (params.futureId === "future-failed") {
+        return HttpResponse.json({}, { status: 503 });
+      }
+      const response: FutureApplicability = { ...ready };
+      if (params.futureId === "future-different-revision") {
+        response.revision = 3;
+      }
+      if (params.futureId === "future-blocked") {
+        response.canApply = false;
+        response.blockers = ["BASELINE_CHANGED"];
+      }
+      if (params.futureId === "future-terminal-race") {
+        response.canApply = false;
+        response.blockers = ["APPLIED"];
+      }
+      return HttpResponse.json({ data: response });
+    }),
+  );
+
+  render(versions("work"), { wrapper: withQueryClient() });
+  expect(await screen.findByText("Ready to apply")).toBeInTheDocument();
+  const expected = {
+    waiting: "Waiting for linked work",
+    ready: "Ready to apply",
+    applied: "Applied",
+    cancelled: "Cancelled",
+    blocked: "Not ready to apply",
+    failed: "Application status unavailable",
+    "different-revision": "Application status unavailable",
+    "different-proposal": "Application status unavailable",
+    "different-application": "Application status unavailable",
+    "terminal-race": "Application status unavailable",
+    missing: "Application status unavailable",
+  };
+  for (const [id, status] of Object.entries(expected)) {
+    const link = revisionLink(id);
+    expect(link).toHaveAttribute("href", `/projects/project/proposals/${id}`);
+    expect(within(link).getByText("Approved")).toBeInTheDocument();
+    expect(await within(link).findByText(status)).toBeInTheDocument();
+  }
+  expect(requests.sort()).toEqual([
+    "future-blocked",
+    "future-different-revision",
+    "future-failed",
+    "future-ready",
+    "future-terminal-race",
+  ]);
+  expect(screen.getByText("Needs review")).toBeInTheDocument();
+});
+
+it("rechecks readiness when Versions reopens and keeps Applied after linked work reopens", async () => {
+  allowEmptyNameLookup();
+  let selected = approvedFuture("selected", { completionEligibility: waiting });
+  let applicability: FutureApplicability = ready;
+  let finishCheck!: () => void;
+  const check = new Promise<void>((resolve) => {
+    finishCheck = resolve;
+  });
+  let readinessReads = 0;
+  globalThis.mswServer.use(
+    http.get(proposalsEndpoint, () => proposalPage([selected])),
+    http.get(applicabilityEndpoint, async () => {
+      readinessReads++;
+      await check;
+      return HttpResponse.json({ data: applicability });
+    }),
+  );
+  const view = render(versions("work"), { wrapper: withQueryClient() });
+  function reopenVersions() {
+    view.rerender(<div />);
+    view.rerender(versions("work"));
+  }
+
+  expect(
+    await screen.findByText("Waiting for linked work"),
+  ).toBeInTheDocument();
+  expect(readinessReads).toBe(0);
+
+  selected = approvedFuture("selected");
+  reopenVersions();
+  expect(await screen.findByText("Checking readiness…")).toBeInTheDocument();
+  finishCheck();
+  expect(
+    await within(revisionLink("selected")).findByText("Ready to apply"),
+  ).toBeInTheDocument();
+
+  // The applicability read can observe reopened work before the list does.
+  applicability = {
+    ...ready,
+    canApply: false,
+    blockers: ["COMPLETION_INCOMPLETE"],
+    completionEligibility: waiting,
+  };
+  reopenVersions();
+  expect(
+    await screen.findByText("Waiting for linked work"),
+  ).toBeInTheDocument();
+  expect(readinessReads).toBe(2);
+
+  selected = approvedFuture("selected", {
+    outcome: "APPLIED",
+    appliedRevision: 2,
+    completionEligibility: waiting,
+  });
+  reopenVersions();
+  expect(
+    await within(revisionLink("selected")).findByText("Applied"),
+  ).toBeInTheDocument();
+});
+
 it("keeps the Plan caller on the same proposal-specific review route", async () => {
   globalThis.mswServer.use(
     http.get(proposalsEndpoint, ({ request }) => {
       expect(
         new URL(request.url).searchParams.get("completionDependencyId"),
       ).toBe("plan");
-      return proposalPage([proposal]);
+      return proposalPage([approvedFuture("plan")]);
     }),
   );
   render(
@@ -220,7 +470,11 @@ it("keeps the Plan caller on the same proposal-specific review route", async () 
       wrapper: withQueryClient(),
     },
   );
-  expect(
-    (await screen.findByText("Reviewed direction")).closest("a"),
-  ).toHaveAttribute("href", "/projects/project/proposals/proposal");
+  expect((await screen.findByText("Review plan")).closest("a")).toHaveAttribute(
+    "href",
+    "/projects/project/proposals/plan",
+  );
+  expect(screen.getByText("Approved")).toBeInTheDocument();
+  expect(screen.queryByText("Ready to apply")).not.toBeInTheDocument();
+  expect(screen.queryByText("Checking readiness…")).not.toBeInTheDocument();
 });

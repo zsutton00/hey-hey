@@ -42,14 +42,25 @@ export interface ProposalListItemProps {
   proposal: ProposalResponseDto;
   targetName?: string;
   approvalProgress?: ApprovalProgress;
+  statusAdornment?: React.ReactNode;
 }
 
 export const ProposalListItem: React.FC<ProposalListItemProps> = ({
   proposal,
   approvalProgress,
   targetName,
+  statusAdornment,
 }) => {
   const proposalTitle = getProposalDisplayTitle(proposal);
+  const status = (
+    <Chip
+      label={
+        proposalStatusLabel[proposal.status] ?? "Review status unavailable"
+      }
+      color={statusColorMap[proposal.status] ?? "default"}
+      size="small"
+    />
+  );
   const row = (
     <ListItem
       sx={{
@@ -58,6 +69,7 @@ export const ProposalListItem: React.FC<ProposalListItemProps> = ({
         display: "flex",
         alignItems: "center",
         gap: 2,
+        ...(statusAdornment && { flexWrap: "wrap" }),
       }}
       disablePadding
     >
@@ -80,13 +92,19 @@ export const ProposalListItem: React.FC<ProposalListItemProps> = ({
         />
       </Stack>
 
-      <Chip
-        label={
-          proposalStatusLabel[proposal.status] ?? "Review status unavailable"
-        }
-        color={statusColorMap[proposal.status] ?? "default"}
-        size="small"
-      />
+      {statusAdornment ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={1}
+          sx={{ flexWrap: "wrap", maxWidth: "100%" }}
+        >
+          {status}
+          {statusAdornment}
+        </Stack>
+      ) : (
+        status
+      )}
 
       {approvalProgress?.isMultiApproval && !approvalProgress.isMet && (
         <Tooltip title="Multiple approvals are required for this proposal">
@@ -110,7 +128,7 @@ export const ProposalListItem: React.FC<ProposalListItemProps> = ({
         </Tooltip>
       ) : null}
 
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Box sx={{ flex: statusAdornment ? "1 1 12rem" : 1, minWidth: 0 }}>
         <Typography
           variant="subtitle2"
           noWrap
