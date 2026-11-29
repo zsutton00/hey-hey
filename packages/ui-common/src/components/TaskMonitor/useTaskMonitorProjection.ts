@@ -2,7 +2,10 @@ import type { TaskResponseDto } from "../../api/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AgentEdgeEndpointEntityType,
+  AgentEdgeType,
   AgentSessionStatus,
+  UpdateTaskResultStatus,
   WorkStatus,
   type AgentSessionDto,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
@@ -30,7 +33,8 @@ const MAX_DEFINITION_SAVE_ATTEMPTS = 3;
 const EXECUTION_DEFINITION_SECTION = "executionDefinition";
 
 export type TaskMonitorProjectedTask =
-  { kind: "loaded"; task: WorkItemResponseDto } | { kind: "missing" };
+  | { kind: "loaded"; task: WorkItemResponseDto }
+  | { kind: "missing" };
 
 /**
  * A linked session's read is scoped to that session: "loading" and "failed"
@@ -44,7 +48,12 @@ export type TaskMonitorProjectedSession =
   | { kind: "missing" };
 
 export type TaskMonitorNodeVisualStatus =
-  "idle" | "active" | "blocked" | "completed" | "stopped" | "errored";
+  | "idle"
+  | "active"
+  | "blocked"
+  | "completed"
+  | "stopped"
+  | "errored";
 
 export interface TaskMonitorProjectedNode {
   position: number;
@@ -75,6 +84,10 @@ export interface UseTaskMonitorProjectionResult {
   isRefreshingTasks: boolean;
   refreshTasks: () => Promise<unknown>;
   reconcileAfterCommand: () => Promise<void>;
+  appendItem: (
+    taskId: string,
+    configuration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ) => Promise<void>;
   saveLaunchConfiguration: (
     taskId: string,
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
@@ -382,7 +395,7 @@ export const useTaskMonitorProjection = ({
             executionDefinitionSection(latestMonitor)?.contentRevision;
 
           try {
-            await unifiedApiClient.updateTask({
+            const response = await unifiedApiClient.updateTask({
               organizationId,
               projectId,
               taskId: monitorId,
@@ -396,6 +409,11 @@ export const useTaskMonitorProjection = ({
                 ],
               },
             });
+            if (
+              response.data?.data?.status === UpdateTaskResultStatus.Pending
+            ) {
+              throw new Error("The monitor update is awaiting approval.");
+            }
             break;
           } catch (error) {
             const conflict =
@@ -422,6 +440,38 @@ export const useTaskMonitorProjection = ({
       parsed.definition,
       projectId,
     ],
+  );
+  const appendItem = useCallback(
+    async (
+      taskId: string,
+      launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration,
+    ) => {
+      await saveDefinition((current) => {
+        if (current.executionPlan.some((node) => node.taskId === taskId)) {
+          return current;
+        }
+        return {
+          ...current,
+          executionPlan: [
+            ...current.executionPlan,
+            { taskId, launchConfiguration, dependsOnTaskIds: [] },
+          ],
+        };
+      });
+      await unifiedApiClient.createAgentEdge({
+        organizationId,
+        projectId,
+        request: {
+          sourceNodeId: monitorId,
+          sourceEntityType: AgentEdgeEndpointEntityType.Task,
+          targetNodeId: taskId,
+          targetEntityType: AgentEdgeEndpointEntityType.Task,
+          type: AgentEdgeType.RelatedTo,
+          reasoning: "The monitor's selected work includes this item.",
+        },
+      });
+    },
+    [monitorId, organizationId, projectId, saveDefinition],
   );
   const saveLaunchConfiguration = useCallback(
     (
@@ -543,6 +593,7 @@ export const useTaskMonitorProjection = ({
     isRefreshingTasks: tasksQuery.isFetching,
     refreshTasks: tasksQuery.refetch,
     reconcileAfterCommand,
+    appendItem,
     saveLaunchConfiguration,
     saveCoordinatorRuntime,
     saveReviewRuntime,

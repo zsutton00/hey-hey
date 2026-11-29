@@ -110,7 +110,7 @@ function taskMonitorInvariantIssues(
     }
   });
 
-  if (definition.cursor >= definition.executionPlan.length) {
+  if (definition.cursor >= Math.max(1, definition.executionPlan.length)) {
     issues.push('cursor must reference an executionPlan node');
   }
 

@@ -35,6 +35,10 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
     ) as Record<string, unknown>),
     ...policies,
     ...kind,
+    allowAddingAfterStart: dollarQuotedJson(
+      'V2026.11.29.050042__publish_task_monitor_append_policy.sql',
+      'append_policy',
+    ),
     setupSettings: dollarQuotedJson(
       'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
       'settings',

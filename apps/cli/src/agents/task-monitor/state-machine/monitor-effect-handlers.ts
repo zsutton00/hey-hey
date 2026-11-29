@@ -108,7 +108,9 @@ const normalizeFastMode = (
 ): boolean | undefined =>
   fastMode === undefined && supportsFastMode(provider, model) ? false : fastMode;
 
-const toExecutionPlan = (monitor: TaskMonitorStartMonitor): readonly TaskMonitorExecutionNode[] =>
+export const toExecutionPlan = (
+  monitor: TaskMonitorStartMonitor,
+): readonly TaskMonitorExecutionNode[] =>
   monitor.definition.executionPlan.map((entry) => {
     const fastMode = normalizeFastMode(
       entry.launchConfiguration.provider,
@@ -193,10 +195,9 @@ const validationUncertain = (
 };
 
 /** Restores and projects the generated, boundary-validated Task Monitor definition. */
-export class TaskMonitorLoadEffectHandler implements EffectHandler<
-  LoadTaskMonitorEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorLoadEffectHandler
+  implements EffectHandler<LoadTaskMonitorEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = { strategy: 'retry' as const };
 
   public constructor(
@@ -314,10 +315,9 @@ export class TaskMonitorLoadEffectHandler implements EffectHandler<
 }
 
 /** Selects one canonical, dependency-ready Task without mutating product state. */
-export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
-  CoordinateTaskMonitorWorkEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorCoordinationEffectHandler
+  implements EffectHandler<CoordinateTaskMonitorWorkEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: async (
@@ -759,10 +759,9 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
 }
 
 /** Validates launch inputs and commits Task then Task Monitor activation before readiness. */
-export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
-  ValidateTaskMonitorLaunchEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorLaunchValidationEffectHandler
+  implements EffectHandler<ValidateTaskMonitorLaunchEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (effect: ValidateTaskMonitorLaunchEffect) => this.execute(effect),
@@ -952,10 +951,9 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
 }
 
 /** Reads the canonical owner for the one mutation whose result was uncertain. */
-export class TaskMonitorLaunchReconciliationEffectHandler implements EffectHandler<
-  ReconcileTaskMonitorLaunchEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorLaunchReconciliationEffectHandler
+  implements EffectHandler<ReconcileTaskMonitorLaunchEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = { strategy: 'retry' as const };
 
   public constructor(
@@ -1239,10 +1237,9 @@ const buildTaskStartedMessage = (
 };
 
 /** Persists the canonical launched Agent Session on the current execution node. */
-export class TaskMonitorLaunchPersistenceEffectHandler implements EffectHandler<
-  PersistTaskMonitorLaunchEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorLaunchPersistenceEffectHandler
+  implements EffectHandler<PersistTaskMonitorLaunchEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (
@@ -1342,10 +1339,9 @@ export class TaskMonitorLaunchPersistenceEffectHandler implements EffectHandler<
 }
 
 /** Posts STARTED once from a committed effect; message history is never reconstruction authority. */
-export class TaskMonitorStartedProjectionEffectHandler implements EffectHandler<
-  ProjectTaskMonitorStartedEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorStartedProjectionEffectHandler
+  implements EffectHandler<ProjectTaskMonitorStartedEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (
@@ -1418,10 +1414,9 @@ export class TaskMonitorStartedProjectionEffectHandler implements EffectHandler<
 }
 
 /** Preserves concrete feature owners behind the generic runner's union-shaped registration seam. */
-export class TaskMonitorMachineEffectHandler implements EffectHandler<
-  TaskMonitorMachineEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorMachineEffectHandler
+  implements EffectHandler<TaskMonitorMachineEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (effect: TaskMonitorMachineEffect, execution: EffectExecutionIdentity) =>

@@ -27,6 +27,7 @@ import {
   reconcileDiagramGroups,
   validateDiagramGroups,
 } from './diagram-groups';
+import { isBuiltInTestType, isTestSuite } from './test-suite';
 import {
   WORK_ITEM_TYPE_KEYS,
   type WorkItemTypeKey,
@@ -261,6 +262,8 @@ type ChildCounts = {
   done: number;
   inProgress: number;
   backlog: number;
+  /** Direct children that are Tests; decides whether a Test is a suite. */
+  testChildren: number;
 };
 
 const INCIDENT_AGENT_EDGE_TYPES = new Set<string>(Object.values(AgentEdgeType));
@@ -354,6 +357,7 @@ export class TaskService {
       done: 0,
       inProgress: 0,
       backlog: 0,
+      testChildren: 0,
     };
   }
 
@@ -1384,8 +1388,13 @@ export class TaskService {
       updateKeys.includes(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY);
     // Holding the row keeps the stored content read below current until this
     // write commits, for the revision check and the monitor's own rules.
+    let monitorStatus: string | undefined;
     if (revisionChecks.length > 0 || writesMonitorDefinition) {
-      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId} FOR UPDATE`;
+      const [locked] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId}
+        FOR UPDATE
+      `;
+      monitorStatus = locked?.status;
     }
     const sections = await tx.taskSection.findMany({
       where: {
@@ -1420,21 +1429,58 @@ export class TaskService {
           ?.materializedMarkdown,
       );
     }
+    const monitorDefinitionUpdate = writesMonitorDefinition
+      ? updates
+          .filter(
+            (update) =>
+              update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+          )
+          .at(-1)
+      : undefined;
+    const storedMonitorDefinition = sectionMap.get(
+      TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+    )?.materializedMarkdown;
+
+    // A runtime writer may have read the list immediately before an append.
+    // Preserve the saved suffix when that writer updates the running prefix.
+    if (monitorDefinitionUpdate && monitorStatus === WorkStatus.Active) {
+      const stored = validateTaskMonitorExecutionDefinitionContent(
+        storedMonitorDefinition,
+      );
+      const incoming = validateTaskMonitorExecutionDefinitionContent(
+        monitorDefinitionUpdate.content,
+      );
+      const kind = stored.success
+        ? this.workItemTypeRegistry
+            .getDefinition(projectId, effectiveTaskType)
+            ?.definition.capabilities?.monitorKinds?.find(
+              (candidate) => candidate.key === stored.value.kind,
+            )
+        : undefined;
+      if (stored.success && incoming.success && kind?.allowAddingAfterStart) {
+        const prior = stored.value.executionPlan;
+        const next = incoming.value.executionPlan;
+        if (
+          next.length > 0 &&
+          next.length < prior.length &&
+          next.every((node, index) => node.taskId === prior[index]?.taskId)
+        ) {
+          monitorDefinitionUpdate.content = JSON.stringify({
+            ...incoming.value,
+            executionPlan: [...next, ...prior.slice(next.length)],
+          });
+        }
+      }
+    }
+
     await this.assertMonitorNodesMatchKind(tx, {
       organizationId,
       projectId,
       monitorId: taskId,
       type: effectiveTaskType,
-      // The entry persisted for a key is the last one written.
-      executionDefinitionContent: updates
-        .filter(
-          (update) =>
-            update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
-        )
-        .at(-1)?.content,
-      storedExecutionDefinitionContent: sectionMap.get(
-        TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
-      )?.materializedMarkdown,
+      executionDefinitionContent: monitorDefinitionUpdate?.content,
+      storedExecutionDefinitionContent: storedMonitorDefinition,
+      storedStatus: monitorStatus,
     });
     const sectionDefinitions = this.workItemTypeRegistry.getSectionDefinitions(
       effectiveTaskType,
@@ -1596,6 +1642,15 @@ export class TaskService {
     };
   }
 
+  private isBuiltInTest(task: Pick<TaskEntity, 'projectId' | 'type'>): boolean {
+    const summary = this.workItemTypeRegistry.getDefinition(
+      task.projectId,
+      task.type,
+    );
+
+    return isBuiltInTestType(task.type, summary?.effectiveSource);
+  }
+
   private toTaskResponse(
     task: TaskEntity,
     childCounts?: ChildCounts,
@@ -1607,6 +1662,13 @@ export class TaskService {
     trackedEntities?: TrackedEntitySnapshot[],
     trackedWorkSummary?: GoalTrackedWorkSummary,
   ): TaskResponseDto {
+    // Test-child counts are known only when the caller counted children; a
+    // response built without them leaves the suite flag unknown, never false.
+    const { testChildren, ...publicChildCounts } = childCounts ?? {
+      ...this.createEmptyChildCounts(),
+      testChildren: undefined,
+    };
+
     return {
       ...task,
       parentTaskId: task.parentTaskId || null,
@@ -1618,7 +1680,10 @@ export class TaskService {
         ? { config: readWorkItemConfig(task.config) }
         : {}),
       tag: task.tag ?? undefined,
-      childCounts: childCounts ?? this.createEmptyChildCounts(),
+      childCounts: publicChildCounts,
+      ...(testChildren !== undefined && this.isBuiltInTest(task)
+        ? { isTestSuite: isTestSuite(testChildren) }
+        : {}),
       designDocCount: designDocCount ?? null,
       codingSessionCount: agentSessionCounts?.codingSessionCount ?? null,
       agentSessionCount: agentSessionCounts?.agentSessionCount ?? null,
@@ -1698,6 +1763,9 @@ export class TaskService {
       }
 
       counts.total += row._count._all;
+      if (row.type === WORK_ITEM_TYPE_KEYS.Test) {
+        counts.testChildren += row._count._all;
+      }
 
       const meaning = this.findStatusDefinition(row)?.meaning;
       if (isFinishedMeaning(meaning)) {
@@ -2828,7 +2896,7 @@ export class TaskService {
       );
       return this.toTaskResponse(
         task,
-        countsMap.get(task.id),
+        countsMap.get(task.id) ?? this.createEmptyChildCounts(),
         designDocCountsMap?.get(task.id),
         agentSessionCountsMap?.get(task.id),
         sectionsByTaskId.get(task.id),
@@ -4013,9 +4081,9 @@ export class TaskService {
 
     const findManyArgs: Prisma.TaskFindManyArgs = {
       where: restrictTaskWhere(where),
-      orderBy: {
-        [prismaSortBy]: sortDir,
-      },
+      // The id breaks ties so pages never overlap or skip rows that share a
+      // sort value, such as siblings created in one transaction.
+      orderBy: [{ [prismaSortBy]: sortDir }, { id: sortDir }],
       skip,
       take: limit,
     };
@@ -5801,6 +5869,7 @@ export class TaskService {
       type: string;
       executionDefinitionContent: unknown;
       storedExecutionDefinitionContent?: unknown;
+      storedStatus?: string;
     },
   ): Promise<void> {
     if (
@@ -5822,6 +5891,7 @@ export class TaskService {
       kinds: effectiveKinds,
       executionDefinitionContent: params.executionDefinitionContent,
       storedExecutionDefinitionContent: params.storedExecutionDefinitionContent,
+      storedStatus: params.storedStatus,
     });
   }
 

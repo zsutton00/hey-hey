@@ -546,10 +546,19 @@ describe('Task Monitor settled-Run evaluation', () => {
           },
         );
 
-        await expect(handler.execute(settledWithResult, execution)).resolves.toMatchObject({
+        const settlement = await handler.execute(settledWithResult, execution);
+        expect(settlement).toMatchObject({
           status: 'succeeded',
           outcome: { type: outcome },
         });
+        if (outcome === 'COORDINATION_CONTINUES') {
+          expect(settlement.outcome).toMatchObject({
+            executionPlan: [
+              expect.objectContaining({ taskId: settledNode }),
+              expect.objectContaining({ taskId: nextNode, agentSessionId: null }),
+            ],
+          });
+        }
         expect(runTaskMonitor).not.toHaveBeenCalled();
         expect(createOutOfBand).not.toHaveBeenCalled();
         expect(completeMonitor).toHaveBeenCalledTimes(completes);

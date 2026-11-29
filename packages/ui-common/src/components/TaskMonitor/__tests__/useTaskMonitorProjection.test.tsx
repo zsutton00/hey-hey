@@ -28,10 +28,13 @@ vi.mock("../../../data/hooks", () => ({
   useWorkItems: vi.fn(),
   useAgentSessions: vi.fn(),
 }));
-const updateTask = vi.hoisted(() => vi.fn());
+const { updateTask, createAgentEdge } = vi.hoisted(() => ({
+  updateTask: vi.fn(),
+  createAgentEdge: vi.fn(),
+}));
 const applyTaskMonitorUnstartedLaunchConfiguration = vi.hoisted(() => vi.fn());
 vi.mock("../../../clients/serviceClients", () => ({
-  unifiedApiClient: { updateTask },
+  unifiedApiClient: { updateTask, createAgentEdge },
   tasksClient: { applyTaskMonitorUnstartedLaunchConfiguration },
 }));
 
@@ -68,6 +71,8 @@ describe("useTaskMonitorProjection", () => {
 
   beforeEach(() => {
     updateTask.mockReset();
+    createAgentEdge.mockReset();
+    createAgentEdge.mockResolvedValue(undefined);
     updateTask.mockResolvedValue({ data: { data: {} } });
     refetchMonitor.mockReset();
     refetchMonitor.mockResolvedValue(monitor());
@@ -97,6 +102,61 @@ describe("useTaskMonitorProjection", () => {
       isFetched: true,
       error: null,
     } as ReturnType<typeof useAgentSessions>);
+  });
+
+  it("appends to the latest saved order and refreshes from it without duplicating an item", async () => {
+    const seeded = createTaskMonitorDefinition();
+    const node = seeded.executionPlan[1]!;
+    const stored = {
+      ...seeded,
+      executionPlan: seeded.executionPlan.slice(0, 1),
+    };
+    const appended = {
+      ...stored,
+      executionPlan: [
+        ...stored.executionPlan,
+        {
+          taskId: node.taskId,
+          launchConfiguration: node.launchConfiguration,
+          dependsOnTaskIds: [],
+        },
+      ],
+    };
+    refetchMonitor
+      .mockResolvedValueOnce(monitor(stored))
+      .mockResolvedValue(monitor(appended));
+    const { result } = renderHook(() =>
+      useTaskMonitorProjection({
+        organizationId: "org-1",
+        projectId: "project-1",
+        monitorId: "monitor-1",
+      }),
+    );
+
+    await act(() =>
+      result.current.appendItem(node.taskId, node.launchConfiguration),
+    );
+    expect(updateTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        updateTaskDto: {
+          sections: [{ key: "executionDefinition", content: appended }],
+        },
+      }),
+    );
+    expect(createAgentEdge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          sourceNodeId: "monitor-1",
+          targetNodeId: node.taskId,
+          type: "RELATED_TO",
+        }),
+      }),
+    );
+
+    await act(() =>
+      result.current.appendItem(node.taskId, node.launchConfiguration),
+    );
+    expect(updateTask).toHaveBeenCalledTimes(1);
   });
 
   it("strictly rejects the legacy execution definition", () => {

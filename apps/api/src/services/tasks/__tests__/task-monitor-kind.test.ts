@@ -450,6 +450,46 @@ describe('task monitor kind', () => {
     await expect(rejection).rejects.toThrow(/reasoning effort "high"/);
   });
 
+  it.each([
+    ['empty', 'BACKLOG', false, [], true],
+    ['seeded', 'BACKLOG', false, [firstNode], true],
+    ['running Task', 'ACTIVE', false, [firstNode], false],
+    ['running opted-in kind', 'ACTIVE', true, [firstNode], true],
+  ] as const)(
+    'enforces append policy for a %s monitor',
+    async (_name, status, allowAddingAfterStart, seed, accepted) => {
+      const stored = {
+        ...populatedMonitor,
+        executionPlan: seed.map((node) => ({
+          ...node,
+          agentSessionId:
+            status === 'ACTIVE' ? '55555555-5555-4555-8555-555555555555' : null,
+        })),
+      };
+      const appended = {
+        ...(seed.length ? secondNode : firstNode),
+        agentSessionId: null,
+      };
+      const write = assertTaskMonitorMatchesKind({
+        db: dbWithNodeTypes(() => 'STANDARD'),
+        organizationId: 'org',
+        projectId: 'project',
+        kinds: [{ ...TASK_KIND, allowAddingAfterStart }],
+        storedStatus: status,
+        storedExecutionDefinitionContent: stored,
+        executionDefinitionContent: {
+          ...stored,
+          executionPlan: [...stored.executionPlan, appended],
+        },
+      });
+      if (accepted) {
+        await expect(write).resolves.toBeUndefined();
+      } else {
+        await expect(write).rejects.toThrow('Items cannot be added');
+      }
+    },
+  );
+
   describe('editing a monitor that is already running', () => {
     function edit(
       next: TaskMonitorExecutionDefinition,

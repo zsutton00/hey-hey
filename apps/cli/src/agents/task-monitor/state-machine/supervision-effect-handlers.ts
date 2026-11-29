@@ -49,6 +49,7 @@ import type {
   ApplyTaskMonitorSupervisionDecisionEffect,
 } from './effects';
 import type { TaskMonitorMachineEffectOutcome } from './events';
+import { toExecutionPlan } from './monitor-effect-handlers';
 import type { TaskMonitorKind } from '../kinds/task-monitor-kind';
 
 const guidanceEffectResponseSchema = z
@@ -266,10 +267,9 @@ class TaskMonitorSupervisionOwners {
 }
 
 /** Owns delivery and stable-identity recovery for one committed Review request. */
-export class TaskMonitorReviewDeliveryEffectHandler implements EffectHandler<
-  DeliverTaskMonitorReviewEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorReviewDeliveryEffectHandler
+  implements EffectHandler<DeliverTaskMonitorReviewEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (effect: DeliverTaskMonitorReviewEffect) => this.reconcile(effect),
@@ -545,10 +545,9 @@ export const decisionRejectionFailure = (
 });
 
 /** Executes one already-committed settled-Run evaluation and emits one typed result. */
-export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandler<
-  EvaluateTaskMonitorSettledRunEffect,
-  TaskMonitorMachineEffectOutcome
-> {
+export class TaskMonitorSettledRunEvaluationEffectHandler
+  implements EffectHandler<EvaluateTaskMonitorSettledRunEffect, TaskMonitorMachineEffectOutcome>
+{
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: async (
@@ -1037,12 +1036,20 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     await publishDecision?.();
     return {
       status: 'succeeded',
-      outcome: {
-        type: allDone ? 'SUPERVISION_COMPLETED' : 'COORDINATION_CONTINUES',
-        taskMonitorId: effect.taskMonitorId,
-        runId: effect.runId,
-        agentSessionId: effect.agentSessionId,
-      },
+      outcome: allDone
+        ? {
+            type: 'SUPERVISION_COMPLETED',
+            taskMonitorId: effect.taskMonitorId,
+            runId: effect.runId,
+            agentSessionId: effect.agentSessionId,
+          }
+        : {
+            type: 'COORDINATION_CONTINUES',
+            taskMonitorId: effect.taskMonitorId,
+            runId: effect.runId,
+            agentSessionId: effect.agentSessionId,
+            executionPlan: toExecutionPlan(latestMonitor),
+          },
     };
   }
 

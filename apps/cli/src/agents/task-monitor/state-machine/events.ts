@@ -393,6 +393,7 @@ interface TaskMonitorReviewRequestFailedEvent {
 
 interface TaskMonitorCoordinationContinuesEvent {
   readonly type: 'COORDINATION_CONTINUES';
+  readonly executionPlan?: readonly TaskMonitorExecutionNode[];
   readonly taskMonitorId: string;
   readonly runId: string;
   readonly agentSessionId: string;
@@ -623,15 +624,18 @@ interface TaskMonitorControlStatusProjectionFailure {
   readonly reason: string;
 }
 
-interface TaskMonitorControlStatusProjectionFailedEvent extends TaskMonitorControlStatusProjectionFailure {
+interface TaskMonitorControlStatusProjectionFailedEvent
+  extends TaskMonitorControlStatusProjectionFailure {
   readonly type: 'TASK_MONITOR_CONTROL_STATUS_PROJECTION_FAILED';
 }
 
-interface TaskMonitorControlStatusProjectionCancelledEvent extends TaskMonitorControlStatusProjectionFailure {
+interface TaskMonitorControlStatusProjectionCancelledEvent
+  extends TaskMonitorControlStatusProjectionFailure {
   readonly type: 'TASK_MONITOR_CONTROL_STATUS_PROJECTION_CANCELLED';
 }
 
-interface TaskMonitorControlStatusProjectionUncertainEvent extends TaskMonitorControlStatusProjectionFailure {
+interface TaskMonitorControlStatusProjectionUncertainEvent
+  extends TaskMonitorControlStatusProjectionFailure {
   readonly type: 'TASK_MONITOR_CONTROL_STATUS_PROJECTION_UNCERTAIN';
 }
 

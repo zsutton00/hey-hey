@@ -219,6 +219,7 @@ export const TaskMonitor = ({
               onSaveCoordinatorRuntime={projection.saveCoordinatorRuntime}
               onSaveReviewRuntime={projection.saveReviewRuntime}
               onSaveLaunchPolicy={projection.saveLaunchPolicy}
+              onAppendItem={projection.appendItem}
               onApplyToUnstartedTasks={projection.applyToUnstartedTasks}
               startMessage={userMessage ?? ""}
               onChangeStartMessage={(message) => {

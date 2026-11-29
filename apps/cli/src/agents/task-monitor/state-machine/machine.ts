@@ -1524,6 +1524,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('COORDINATION_CONTINUES'),
+      executionPlan: z.array(executionNodeSchema).optional(),
       taskMonitorId: z.string(),
       runId: z.string(),
       agentSessionId: z.string(),
@@ -2432,6 +2433,10 @@ const taskMonitorMachine = setup({
       coordinationCorrelationId: null,
     }),
     prepareContinuedCoordination: assign({
+      executionPlan: ({ context, event }) =>
+        event.type === 'COORDINATION_CONTINUES'
+          ? (event.executionPlan ?? context.executionPlan)
+          : context.executionPlan,
       coordinatorRecovery: null,
       selectedTaskId: null,
       launch: null,

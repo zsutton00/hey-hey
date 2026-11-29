@@ -1,3 +1,4 @@
+import { TaskMonitorAddItems } from "./TaskMonitorAddItems";
 import type { TaskResponseDto } from "../../api/api";
 import {
   Alert,
@@ -128,6 +129,10 @@ export interface TaskMonitorWorkspaceProps {
   /** Saves Review mode and the shared worktree; editable only before Start. */
   onSaveLaunchPolicy: (launchPolicy: TaskMonitorLaunchPolicy) => Promise<void>;
   /** Replaces the session setup on every task whose session does not exist yet. */
+  onAppendItem: (
+    taskId: string,
+    configuration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ) => Promise<void>;
   onApplyToUnstartedTasks: (
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
   ) => Promise<ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto>;
@@ -337,6 +342,7 @@ export const TaskMonitorWorkspace = ({
   onSaveCoordinatorRuntime,
   onSaveReviewRuntime,
   onSaveLaunchPolicy,
+  onAppendItem,
   onApplyToUnstartedTasks,
   startMessage,
   onChangeStartMessage,
@@ -1002,6 +1008,22 @@ export const TaskMonitorWorkspace = ({
                 flexDirection: "column",
               }}
             >
+              {monitorKind &&
+                !monitorFinished &&
+                (setup ||
+                  (monitorKind.allowAddingAfterStart &&
+                    (savedStatus === WorkStatus.Active ||
+                      savedStatus === WorkStatus.OnHold))) && (
+                  <TaskMonitorAddItems
+                    organizationId={organizationId}
+                    projectId={projectId}
+                    kind={monitorKind}
+                    definition={definition}
+                    disabled={isSavingLaunchConfiguration}
+                    catalogSource={catalogSource}
+                    onAppend={onAppendItem}
+                  />
+                )}
               <TaskMonitorStepsPane
                 nodes={nodes}
                 results={results}
