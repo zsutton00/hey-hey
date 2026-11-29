@@ -15,8 +15,13 @@ import {
   type AgentSessionDto,
   type CreateUserMessage,
   type LocalGoalPmConversationInventoryItem,
+  type RunCreatePayload,
   type RunCreatePayloadGoalPm,
 } from "../../api";
+import {
+  getHandlerDispatch,
+  getMethodConfig,
+} from "../../agents/coordination/sessionMethodRegistry";
 import { apiClient } from "../../clients/client.js";
 import { useCreateAgentSessionConversation } from "../../data/hooks/useCreateAgentSessionConversation";
 import { useLatestMessage } from "../../data/hooks/useLatestMessage";
@@ -321,57 +326,69 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
 
   // userMessage is absent here — lifecycle merges the actual text into the
   // payload via sendUserMessage before the start-run hits the wire.
-  const verifyFeature = readEntityConversationSessionConfig(
+  const sessionConfig = readEntityConversationSessionConfig(
     agentSession.config,
-  )?.verifyFeature;
+  );
+  const verifyFeature = sessionConfig?.verifyFeature;
+  // A conversation started in a mode keeps that mode's handler for every
+  // reply, whether or not Discuss still offers the mode for new starts.
+  const sessionMethod = sessionConfig?.method;
+  const modeDispatch = sessionMethod ? getHandlerDispatch(sessionMethod) : null;
+  const modeUnavailable = sessionMethod !== undefined && modeDispatch === null;
   const payload = useMemo<
     | RunCreatePayloadEntityConversation
     | RunCreatePayloadGoalPm
     | RunCreatePayloadVerifyFeature
+    | RunCreatePayload
     | null
   >(
     () =>
       entityId
-        ? verifyFeature
-          ? {
-              entity: buildRunEntityReference(EntityType.Task, entityId),
-              promptType: "verify_feature",
-              concern: verifyFeature.concern,
-              parentAgentSessionId: verifyFeature.parentAgentSessionId,
-              impactedEntities: verifyFeature.impactedEntities,
+        ? modeDispatch
+          ? modeDispatch.buildPayload({
+              launch: { taskId: entityId },
               userMessage: "",
-            }
-          : goalPm
+            })
+          : verifyFeature
             ? {
-                entity: {
-                  entityType: EntityType.Task,
-                  entityId,
-                  taskType: "GOAL" as const,
-                  ...(effectiveGoalSnapshot
-                    ? buildGoalEntityFields(effectiveGoalSnapshot)
-                    : {}),
-                },
-                promptType: "goal_pm" as const,
+                entity: buildRunEntityReference(EntityType.Task, entityId),
+                promptType: "verify_feature",
+                concern: verifyFeature.concern,
+                parentAgentSessionId: verifyFeature.parentAgentSessionId,
+                impactedEntities: verifyFeature.impactedEntities,
                 userMessage: "",
-                activeConversationId: conversationId ?? "",
-                conversationInventory: goalPm.conversationInventory,
               }
-            : {
-                entity: {
-                  ...buildRunEntityReference(
-                    legacyRunWorkItemType ? EntityType.Task : entityType,
+            : goalPm
+              ? {
+                  entity: {
+                    entityType: EntityType.Task,
                     entityId,
-                  ),
-                  ...(effectiveWorkItemType
-                    ? { taskType: effectiveWorkItemType }
-                    : {}),
-                  ...(effectiveGoalSnapshot
-                    ? buildGoalEntityFields(effectiveGoalSnapshot)
-                    : {}),
-                },
-                promptType: "entity_conversation",
-                userMessage: "",
-              }
+                    taskType: "GOAL" as const,
+                    ...(effectiveGoalSnapshot
+                      ? buildGoalEntityFields(effectiveGoalSnapshot)
+                      : {}),
+                  },
+                  promptType: "goal_pm" as const,
+                  userMessage: "",
+                  activeConversationId: conversationId ?? "",
+                  conversationInventory: goalPm.conversationInventory,
+                }
+              : {
+                  entity: {
+                    ...buildRunEntityReference(
+                      legacyRunWorkItemType ? EntityType.Task : entityType,
+                      entityId,
+                    ),
+                    ...(effectiveWorkItemType
+                      ? { taskType: effectiveWorkItemType }
+                      : {}),
+                    ...(effectiveGoalSnapshot
+                      ? buildGoalEntityFields(effectiveGoalSnapshot)
+                      : {}),
+                  },
+                  promptType: "entity_conversation",
+                  userMessage: "",
+                }
         : null,
     [
       conversationId,
@@ -379,6 +396,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
       entityId,
       entityType,
       goalPm,
+      modeDispatch,
       verifyFeature,
       effectiveWorkItemType,
       legacyRunWorkItemType,
@@ -427,15 +445,17 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
             : {}),
         }
       : {}),
-    ...(payload
+    ...(payload && !modeUnavailable
       ? {
           arm: {
             kind: "handler" as const,
-            promptType: verifyFeature
-              ? LocalPromptType.VerifyFeature
-              : goalPm
-                ? LocalPromptType.GoalPm
-                : LocalPromptType.EntityConversation,
+            promptType: modeDispatch
+              ? modeDispatch.handlerPromptType
+              : verifyFeature
+                ? LocalPromptType.VerifyFeature
+                : goalPm
+                  ? LocalPromptType.GoalPm
+                  : LocalPromptType.EntityConversation,
             payload,
           },
         }
@@ -722,6 +742,14 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
           Retry first message
         </Button>
       </Stack>
+    );
+  }
+
+  if (sessionMethod !== undefined && modeDispatch === null) {
+    return (
+      <SessionErrorAlert
+        error={`This conversation was started in ${getMethodConfig(sessionMethod).label}, which can no longer take replies here.`}
+      />
     );
   }
 

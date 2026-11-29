@@ -292,6 +292,13 @@ AgentSessionConfigEntityConversationV1:
         fresh provider thread is started. False or omission preserves the
         existing initial-prefix delivery mode. The persisted value remains
         authoritative when the AgentSession is resumed.
+    method:
+      $ref: "#/SessionMethod"
+      description: |
+        Built-in mode chosen when the conversation was started from Discuss.
+        Its handler owns every turn of the conversation, including replies
+        after the session is reopened. Omission means an ordinary Entity
+        Conversation.
     verifyFeature:
       type: object
       additionalProperties: false

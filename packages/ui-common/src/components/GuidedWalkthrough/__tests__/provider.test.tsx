@@ -119,6 +119,7 @@ function FakeDiscussModal({
         entity: feature,
         modalInstanceId,
         promptReady: false,
+        selectedModeLabel: null,
         suggestion,
         guidanceContainer: container,
         offerSuggestion: (text) => setSuggestion({ status: "available", text }),

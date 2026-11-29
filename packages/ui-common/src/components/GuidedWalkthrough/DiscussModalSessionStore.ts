@@ -18,6 +18,8 @@ export interface DiscussModalSession {
   modalInstanceId: DiscussModalInstanceId;
   /** A suggestion was accepted or the prompt holds non-empty text. */
   promptReady: boolean;
+  /** Name of the mode Start Conversation will start; null for Conversation. */
+  selectedModeLabel: string | null;
   suggestion: DiscussSuggestionView;
   guidanceContainer: HTMLElement | null;
   /** Makes (or updates) the suggestion offered for this instance. */

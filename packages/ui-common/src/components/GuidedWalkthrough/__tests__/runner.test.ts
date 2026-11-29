@@ -107,6 +107,7 @@ function openModal(
       entity,
       modalInstanceId,
       promptReady: suggestion.status === "accepted" || prompt.trim() !== "",
+      selectedModeLabel: null,
       suggestion,
       guidanceContainer,
       offerSuggestion,

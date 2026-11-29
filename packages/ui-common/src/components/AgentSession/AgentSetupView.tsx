@@ -1,14 +1,8 @@
 import { AttachmentDropZone } from "./AttachmentDropZone";
 import { AttachmentChips } from "./AttachmentChips";
+import { SESSION_METHOD_ICONS } from "./sessionMethodIcons";
 import type { useFileAttachments } from "./runtime/hooks/useFileAttachments";
-import AccountTreeOutlined from "@mui/icons-material/AccountTreeOutlined";
 import type { SvgIconComponent } from "@mui/icons-material";
-import BoltOutlined from "@mui/icons-material/BoltOutlined";
-import ArchitectureOutlined from "@mui/icons-material/ArchitectureOutlined";
-import BugReportOutlined from "@mui/icons-material/BugReportOutlined";
-import CallSplitOutlined from "@mui/icons-material/CallSplitOutlined";
-import ChatOutlined from "@mui/icons-material/ChatOutlined";
-import ListAltOutlined from "@mui/icons-material/ListAltOutlined";
 import {
   Alert,
   Box,
@@ -45,7 +39,6 @@ import {
   SESSION_METHOD_GROUP_LISTINGS,
   SESSION_METHOD_REGISTRY,
   type SessionMethodGroup as RegistrySessionMethodGroup,
-  type SessionMethodIconKey,
   type SessionMethodStep,
   type SessionMethodTone,
 } from "../../agents/coordination/sessionMethodRegistry";
@@ -84,16 +77,6 @@ interface SessionMethodGroupUi {
   options: readonly SessionMethodOption[];
 }
 
-const ICON_BY_KEY: Record<SessionMethodIconKey, SvgIconComponent> = {
-  ListAlt: ListAltOutlined,
-  Chat: ChatOutlined,
-  Bolt: BoltOutlined,
-  Architecture: ArchitectureOutlined,
-  BugReport: BugReportOutlined,
-  AccountTree: AccountTreeOutlined,
-  CallSplit: CallSplitOutlined,
-};
-
 const GROUP_LABEL: Record<RegistrySessionMethodGroup, string> = {
   work: "Work",
   design: "Design",
@@ -109,7 +92,7 @@ const SESSION_METHOD_GROUPS: readonly SessionMethodGroupUi[] =
         value: method,
         label: config.label,
         description: config.description,
-        Icon: ICON_BY_KEY[config.iconKey],
+        Icon: SESSION_METHOD_ICONS[config.iconKey],
         ...(config.steps ? { steps: config.steps } : {}),
       };
     });

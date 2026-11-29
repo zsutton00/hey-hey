@@ -500,3 +500,145 @@ describe("initial Skill selection", () => {
     },
   );
 });
+
+describe("useEntityConversationLauncher in a Discuss mode", () => {
+  const designInput = {
+    ...launchInput,
+    prompt: "Sketch the onboarding screens",
+    context: {
+      entityId: "feature-1",
+      entityType: TargetEntityType.Task,
+      entitySubtype: "FEATURE",
+    },
+    provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+    model: "gpt-5.6-sol",
+    reasoningEffort: "high" as const,
+    machineId: "machine-2",
+    fastMode: true,
+    disableCodexSystemPrompt: true,
+    attachments: [{ attachmentId: "att-1", fileName: "flow.png" }],
+    stagedBrowserTab: { stagedTabId: "tab-1" },
+    skillSelection: {
+      provider: "codex" as const,
+      name: "personal",
+      catalogScope: "user" as const,
+    },
+    sessionMethod: "design" as const,
+  };
+
+  beforeEach(() => {
+    startConversationRunMutate.mockResolvedValue({
+      ok: true,
+      dispatched: true,
+      triggerMessageId: "trigger-1",
+    });
+  });
+
+  it("starts the Design agent in a Discuss conversation with everything prepared", async () => {
+    const { result } = renderLauncher();
+
+    await act(async () => {
+      await result.current.launch({
+        ...designInput,
+        serviceId: "service-1",
+        servicePlaceChoices: [
+          {
+            serviceId: "service-1",
+            kind: "WORKTREE" as const,
+            branch: "feat/onboarding",
+            newBranch: false,
+          },
+        ],
+      });
+    });
+
+    const [{ agentSession }] = createSessionMutate.mock.calls[0]!;
+    expect(agentSession).toMatchObject({
+      type: "ENTITY_CONVERSATION",
+      provider: "codex",
+      serviceIds: ["service-1"],
+      config: {
+        type: "ENTITY_CONVERSATION",
+        version: "v1",
+        model: "gpt-5.6-sol",
+        effort: "high",
+        disableCodexSystemPrompt: true,
+        method: "design",
+      },
+    });
+    expect(agentSession.config).not.toHaveProperty("projectAssistant");
+
+    expect(bindAgentSessionMachineMock).toHaveBeenCalledWith(
+      expect.objectContaining({ machineId: "machine-2" }),
+    );
+    expect(
+      bindAgentSessionMachineMock.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      createSessionConversationMutate.mock.invocationCallOrder[0]!,
+    );
+    expect(createSessionConversationMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          workflowType: "agent-entity-conversation",
+          workflowAboutId: "feature-1",
+        }),
+      }),
+    );
+
+    const [{ request }] = startConversationRunMutate.mock.calls[0]!;
+    expect(request).toMatchObject({
+      machineId: "machine-2",
+      handlerPromptType: "system_design",
+      payload: {
+        entity: { entityType: "TASK", entityId: "feature-1" },
+        promptType: "system_design",
+        userMessage: "Sketch the onboarding screens",
+      },
+      provider: "codex",
+      model: "gpt-5.6-sol",
+      reasoningEffort: "high",
+      fastMode: true,
+      attachments: designInput.attachments,
+      stagedBrowserTab: designInput.stagedBrowserTab,
+      skillSelection: designInput.skillSelection,
+      config: agentSession.config,
+      serviceIds: ["service-1"],
+      launchServiceId: "service-1",
+      worktree: { enabled: true, branch: "feat/onboarding" },
+      initialMessage: { role: "USER" },
+    });
+    expect(navigateMock).toHaveBeenCalledWith("/conversation/route");
+  });
+
+  it("starts Design with no Service", async () => {
+    const { result } = renderLauncher();
+
+    await act(async () => {
+      await result.current.launch(designInput);
+    });
+
+    const [{ request }] = startConversationRunMutate.mock.calls[0]!;
+    expect(request.handlerPromptType).toBe("system_design");
+    expect(request).not.toHaveProperty("serviceIds");
+    expect(request).not.toHaveProperty("servicePlaceChoices");
+  });
+
+  it("reports a mode that cannot start for this subject before creating a session", async () => {
+    const { result } = renderLauncher();
+
+    let launched = true;
+    await act(async () => {
+      launched = await result.current.launch({
+        ...designInput,
+        context: { entityId: "proj-1", entityType: "PROJECT" },
+      });
+    });
+
+    expect(launched).toBe(false);
+    expect(result.current.error).toEqual({
+      code: "MODE_UNAVAILABLE",
+      message: "Design can't start from Discuss for this item.",
+    });
+    expect(createSessionMutate).not.toHaveBeenCalled();
+  });
+});

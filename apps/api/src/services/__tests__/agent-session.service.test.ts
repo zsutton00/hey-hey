@@ -6472,6 +6472,69 @@ describe('AgentSessionService', () => {
       },
     );
 
+    it.each([
+      ['a Design conversation with Codex base instructions', 'design', true],
+      ['a Design conversation keeping Codex instructions', 'design', false],
+      [
+        'an ordinary conversation from before either field',
+        undefined,
+        undefined,
+      ],
+    ] as const)(
+      'stores and reloads %s',
+      async (_case, method, disableCodexSystemPrompt) => {
+        const config: AgentSessionConfigEntityConversationV1 = {
+          type: AgentSessionConfigEntityConversationV1.TypeEnum
+            .EntityConversation,
+          version: AgentSessionConfigEntityConversationV1.VersionEnum.V1,
+          model: 'gpt-5.6-luna',
+          ...(method === undefined ? {} : { method }),
+          ...(disableCodexSystemPrompt === undefined
+            ? {}
+            : { disableCodexSystemPrompt }),
+        };
+        prisma.db.project.findFirst.mockResolvedValue({ id: 'proj-1' });
+        prisma.db.task.findFirst.mockResolvedValue({
+          id: buildAgentSession({}).entityId,
+          type: 'STANDARD',
+          parentTaskId: null,
+          projectId: 'proj-1',
+        });
+        prisma.db.agentSession.create.mockImplementation(
+          async (args: { data: { config?: Prisma.JsonValue } }) =>
+            buildAgentSession({
+              type: 'ENTITY_CONVERSATION',
+              config: args.data.config ?? null,
+            }),
+        );
+
+        const created = await service.create(
+          'org-1' as any,
+          'proj-1' as any,
+          'user-1' as any,
+          {
+            projectId: 'proj-1' as any,
+            sessionDate: now.toISOString(),
+            type: 'ENTITY_CONVERSATION',
+            config,
+          },
+        );
+        expect(created.config).toEqual(config);
+
+        const createCall = prisma.db.agentSession.create.mock.calls[0]?.[0] as
+          | { data: { config?: Prisma.JsonValue } }
+          | undefined;
+        prisma.db.agentSession.findFirst.mockResolvedValue(
+          buildAgentSession({
+            type: 'ENTITY_CONVERSATION',
+            config: createCall?.data.config ?? null,
+          }),
+        );
+        const reloaded = await service.findOne('org-1' as any, 'cs-1');
+        expect(reloaded.config).toEqual(config);
+      },
+    );
+
     it('validates and round-trips Task Monitor ownership on create', async () => {
       const config: AgentSessionConfigV2 = {
         type: AgentSessionConfigV2.TypeEnum.CodingSession,

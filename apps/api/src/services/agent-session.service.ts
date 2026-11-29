@@ -3431,6 +3431,9 @@ export class AgentSessionService {
           config.projectAssistant,
         );
       }
+      if (config.disableCodexSystemPrompt !== undefined) {
+        serialized.disableCodexSystemPrompt = config.disableCodexSystemPrompt;
+      }
     }
     if (config.type === AgentSessionConfigV2.TypeEnum.CodingSession) {
       serialized.model = config.model;
@@ -4238,6 +4241,14 @@ export class AgentSessionService {
         );
       }
       this.assertValidProjectAssistantConfig(config.projectAssistant);
+      if (
+        config.disableCodexSystemPrompt !== undefined &&
+        typeof config.disableCodexSystemPrompt !== 'boolean'
+      ) {
+        throw new BadRequestException(
+          'config.disableCodexSystemPrompt must be a boolean when present',
+        );
+      }
       return config;
     }
     if (config.version !== AgentSessionConfigV2.VersionEnum.V2) {
@@ -4586,6 +4597,25 @@ export class AgentSessionService {
       );
       if (projectAssistant !== undefined) {
         result.projectAssistant = projectAssistant;
+      }
+      if (typeof record.disableCodexSystemPrompt === 'boolean') {
+        result.disableCodexSystemPrompt = record.disableCodexSystemPrompt;
+      } else if (record.disableCodexSystemPrompt !== undefined) {
+        this.logger.warn(
+          'Entity Conversation config has invalid disableCodexSystemPrompt; dropping',
+          { disableCodexSystemPrompt: record.disableCodexSystemPrompt },
+        );
+      }
+      if (
+        typeof record.method === 'string' &&
+        SESSION_METHOD_VALUES.has(record.method)
+      ) {
+        result.method = record.method as SessionMethod;
+      } else if (record.method !== undefined && record.method !== null) {
+        this.logger.warn(
+          'Entity Conversation config has unrecognized method; dropping',
+          { method: record.method },
+        );
       }
       return result;
     }

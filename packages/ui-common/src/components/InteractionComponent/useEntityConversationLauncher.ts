@@ -7,6 +7,7 @@ import {
   ConversationStartRunRequestDtoProviderEnum,
   ConversationStartRunRequestDtoReasoningEffortEnum,
   EntityType,
+  LocalPromptType,
   MessageType,
   WorkflowName,
   type AgentSessionConfigEntityConversationV1,
@@ -31,6 +32,10 @@ import {
   type LineageFieldMapping,
 } from "./entityTypeRegistry";
 import { bindGraphConversationAgentSessionMachine } from "./bindGraphConversationAgentSessionMachine";
+import {
+  getHandlerDispatch,
+  getMethodConfig,
+} from "../../agents/coordination/sessionMethodRegistry";
 
 // Defaults used when the caller omits model / reasoningEffort.
 const DEFAULT_MODEL = "claude-opus-4-7";
@@ -106,6 +111,7 @@ export const useEntityConversationLauncher = ({
       fastMode,
       projectAssistant,
       disableCodexSystemPrompt,
+      sessionMethod,
       onLaunched,
     }: EntityConversationLaunchInput): Promise<boolean> => {
       setIsLoading(true);
@@ -125,6 +131,21 @@ export const useEntityConversationLauncher = ({
         const mapping: LineageFieldMapping | undefined =
           config?.lineageFieldMapping;
         const normalisedEntityType = mapping?.entityType ?? context.entityType;
+        const isTaskSubject =
+          normalisedEntityType.toUpperCase() === EntityType.Task;
+        // A mode's own handler runs the conversation. Only handler-dispatched
+        // modes about a work item can start here; anything else is reported
+        // before a session exists.
+        const modeDispatch = sessionMethod
+          ? getHandlerDispatch(sessionMethod)
+          : null;
+        if (sessionMethod && (!modeDispatch || !isTaskSubject)) {
+          setError({
+            code: "MODE_UNAVAILABLE",
+            message: `${getMethodConfig(sessionMethod).label} can't start from Discuss for this item.`,
+          });
+          return false;
+        }
         const selectedModel = model ?? DEFAULT_MODEL;
         const agentSessionConfig = {
           type: AgentSessionConfigEntityConversationV1TypeEnum.EntityConversation,
@@ -135,6 +156,7 @@ export const useEntityConversationLauncher = ({
           ...(disableCodexSystemPrompt === undefined
             ? {}
             : { disableCodexSystemPrompt }),
+          ...(sessionMethod ? { method: sessionMethod } : {}),
         } satisfies AgentSessionConfigEntityConversationV1;
 
         const entityTitle = context.entityTitle?.trim();
@@ -189,11 +211,8 @@ export const useEntityConversationLauncher = ({
         // entity block and the new fields stay absent.
         const goalSnapshot =
           normalisedEntityType === "task" ? context.goalSnapshot : undefined;
-        const taskType =
-          normalisedEntityType.toUpperCase() === EntityType.Task
-            ? context.entitySubtype
-            : undefined;
-        const payload: RunCreatePayloadEntityConversation = {
+        const taskType = isTaskSubject ? context.entitySubtype : undefined;
+        const conversationPayload: RunCreatePayloadEntityConversation = {
           entity: {
             ...buildRunEntityReference(normalisedEntityType, context.entityId),
             ...(taskType ? { taskType } : {}),
@@ -202,6 +221,13 @@ export const useEntityConversationLauncher = ({
           userMessage: prompt,
           promptType: "entity_conversation",
         };
+        const handlerPromptType =
+          modeDispatch?.handlerPromptType ?? LocalPromptType.EntityConversation;
+        const payload =
+          modeDispatch?.buildPayload({
+            launch: { taskId: context.entityId },
+            userMessage: prompt,
+          }) ?? conversationPayload;
 
         const startRunResult =
           await interactionAccess.interactions.startSession({
@@ -212,7 +238,7 @@ export const useEntityConversationLauncher = ({
             intent: {
               attachments,
               stagedBrowserTab,
-              handlerPromptType: "entity_conversation",
+              handlerPromptType,
               payload,
               model: selectedModel,
               config: agentSessionConfig,

@@ -96,13 +96,14 @@ export const buildTaskEntity = ({
  *    in-payload promptType+body are emitted from the same closure here, so
  *    they cannot drift.
  */
+export interface HandlerMethodDispatch {
+  kind: "handler";
+  handlerPromptType: LocalPromptType;
+  buildPayload: (ctx: BuildPayloadCtx) => RunCreatePayload;
+}
+
 type MethodDispatch =
-  | { kind: "workflow"; workflowName: WorkflowName }
-  | {
-      kind: "handler";
-      handlerPromptType: LocalPromptType;
-      buildPayload: (ctx: BuildPayloadCtx) => RunCreatePayload;
-    };
+  { kind: "workflow"; workflowName: WorkflowName } | HandlerMethodDispatch;
 
 export interface MethodConfig {
   group: SessionMethodGroup;
@@ -112,6 +113,12 @@ export interface MethodConfig {
   description: string;
   steps?: readonly SessionMethodStep[];
   compatibleWorkItemTypeKeys: readonly string[];
+  /**
+   * Whether the Discuss modal offers this mode beside Start Conversation for
+   * a subject whose work-item type is in `compatibleWorkItemTypeKeys`. Only
+   * handler-dispatched rows can start from Discuss.
+   */
+  offeredInDiscuss: boolean;
   dispatch: MethodDispatch;
 }
 
@@ -159,6 +166,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
     // Plan binds to FeatureSync; the workflow drives every turn after the
     // start-run materializes the task-scoped Run.
+    offeredInDiscuss: false,
     dispatch: { kind: "workflow", workflowName: WorkflowName.FeatureSync },
   },
   open: {
@@ -172,6 +180,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       { name: "Freeform", gloss: "Responds to your prompt" },
     ],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    offeredInDiscuss: false,
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.FreeForm,
@@ -191,6 +200,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       "Best for quick questions or requests, or when you are certain the task and project are in sync.",
     steps: [{ name: "Freeform", gloss: "Responds to your prompt" }],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    offeredInDiscuss: false,
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.Quick,
@@ -210,6 +220,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
     steps: [{ name: "Design" }],
     compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
+    offeredInDiscuss: true,
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.SystemDesign,
@@ -228,6 +239,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Investigate a specific bug or runtime failure. The agent focuses on reproducing and diagnosing the issue.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    offeredInDiscuss: false,
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.Debug,
@@ -246,6 +258,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Decompose work across services. The agent generates a focused task proposal for each selected service.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    offeredInDiscuss: false,
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.SetSplitting,
@@ -260,6 +273,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Decompose by functional area. The agent generates focused task proposals grouped by feature or capability.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    offeredInDiscuss: false,
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.SetSplitting,
@@ -281,6 +295,29 @@ export const listCompatibleSessionMethods = (
     SESSION_METHOD_REGISTRY[method].compatibleWorkItemTypeKeys.includes(
       workItemTypeKey,
     ),
+  );
+
+/**
+ * The handler dispatch a mode's turns run through, or null for a mode that is
+ * driven by a workflow. Used both to start a mode and to route later replies
+ * in the same conversation, so a reply never depends on whether the mode is
+ * still offered for new starts.
+ */
+export const getHandlerDispatch = (
+  method: SessionMethod,
+): HandlerMethodDispatch | null => {
+  const { dispatch } = SESSION_METHOD_REGISTRY[method];
+  return dispatch.kind === "handler" ? dispatch : null;
+};
+
+/** The modes Discuss offers for a subject of this work-item type, in registry order. */
+export const listDiscussSessionMethods = (
+  workItemTypeKey: string,
+): readonly SessionMethod[] =>
+  listCompatibleSessionMethods(workItemTypeKey).filter(
+    (method) =>
+      SESSION_METHOD_REGISTRY[method].offeredInDiscuss &&
+      getHandlerDispatch(method) !== null,
   );
 
 /**

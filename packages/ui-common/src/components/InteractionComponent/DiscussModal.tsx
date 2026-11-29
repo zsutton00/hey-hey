@@ -72,6 +72,12 @@ import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { getInputBorderSx } from "../../contexts/ThemeContext";
 import { EntityActionButton } from "../EntityActionButton";
 import { TERMS } from "../../i18n/terminology";
+import {
+  getMethodConfig,
+  listDiscussSessionMethods,
+} from "../../agents/coordination/sessionMethodRegistry";
+import type { SessionMethod } from "../../agents/coordination/types";
+import { DiscussModeMenu, DiscussModeName } from "./DiscussModeMenu";
 
 export type DiscussModalSubmitInput = GraphConversationLaunchInput;
 
@@ -99,6 +105,11 @@ export interface DiscussModalProps {
   /** Prefer the machine that owns the source run when the modal opens. */
   preferredMachineId?: string | null;
   fixedServiceScope?: FixedServiceScope;
+  /**
+   * Offer the configured modes beside Start Conversation. Entry points that
+   * already decide how the conversation runs leave this off.
+   */
+  offersModes?: boolean;
   focalEntity: SlashFocalEntityState;
   /** Walkthrough identity of the discussed entity; null when not guidable. */
   walkthroughEntity: GuidableEntity | null;
@@ -135,11 +146,16 @@ const PENDING_SPINNER_NAME = "Starting conversation";
 /** On phones the dialog and footer give up margin so the footer fits one line. */
 const PHONE_FOOTER_SX = {
   "& .MuiDialog-paper": {
-    m: { xs: 2, sm: 4 },
-    width: { xs: "calc(100% - 32px)", sm: "calc(100% - 64px)" },
+    m: { xs: 1.5, sm: 4 },
+    width: { xs: "calc(100% - 24px)", sm: "calc(100% - 64px)" },
   },
-  "& .MuiDialogActions-root": { px: { xs: 2, sm: 3 } },
+  "& .MuiDialogActions-root": {
+    px: { xs: 1.5, sm: 3 },
+    gap: { xs: 1, sm: 1.5 },
+  },
+  "& [data-testid='modal-primary-actions']": { gap: { xs: 0.75, sm: 1 } },
   "& .MuiDialogActions-root .MuiButton-root": { px: { xs: 1, sm: 2 } },
+  "& .MuiDialogActions-root [data-testid='discuss-mode-button']": { px: 0.5 },
   "& .MuiDialogActions-root .MuiButton-startIcon": {
     ml: { xs: 0, sm: -0.5 },
     mr: { xs: 0.5, sm: 1 },
@@ -178,6 +194,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
   projectId,
   preferredMachineId = null,
   fixedServiceScope,
+  offersModes = false,
   focalEntity,
   walkthroughEntity,
   fileReferenceScope,
@@ -222,6 +239,26 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     projectId,
     workItemTypeKey,
   );
+  const discussMethods = useMemo(
+    () =>
+      offersModes && workItemTypeKey
+        ? listDiscussSessionMethods(workItemTypeKey)
+        : [],
+    [offersModes, workItemTypeKey],
+  );
+  const [chosenMethod, setChosenMethod] = useState<SessionMethod | null>(null);
+  // Owners that keep the modal mounted close it through `open`; each fresh
+  // opening starts on Conversation.
+  useEffect(() => {
+    if (!open) {
+      setChosenMethod(null);
+    }
+  }, [open]);
+  // Conversation unless the chosen mode applies to this subject.
+  const selectedMethod =
+    chosenMethod !== null && discussMethods.includes(chosenMethod)
+      ? chosenMethod
+      : null;
 
   useEffect(() => {
     if (wasLoading.current && !isLoading) {
@@ -332,6 +369,8 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     entity: walkthroughEntity,
     prompt,
     fillPrompt,
+    selectedModeLabel:
+      selectedMethod === null ? null : getMethodConfig(selectedMethod).label,
   });
   const { reportStartConversationOutcome } = walkthrough;
 
@@ -411,6 +450,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
               ],
             }),
         ...(projectAssistant === undefined ? {} : { projectAssistant }),
+        ...(selectedMethod === null ? {} : { sessionMethod: selectedMethod }),
         ...(canConfigureCodexSystemPrompt &&
         selection.provider === ConversationStartRunRequestDtoProviderEnum.Codex
           ? { disableCodexSystemPrompt }
@@ -419,9 +459,11 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       if (launched) {
         attachments.clearSubmitted(submittedAttachments);
         stagedBrowser.clearSubmitted(submittedBrowserTab);
+        // The next Discuss opens on Conversation; a failed start keeps the mode.
+        setChosenMethod(null);
       }
-      // Quick Question disables the Project Assistant bootstrap; only the
-      // contextual Start Conversation launch completes the walkthrough.
+      // Quick Question disables the Project Assistant bootstrap; only
+      // Start Conversation, in any mode, completes the walkthrough.
       if (projectAssistant === undefined) {
         reportStartConversationOutcome(launched);
       }
@@ -447,6 +489,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       placeChoice,
       placesUnavailable,
       nameOpen,
+      selectedMethod,
     ],
   );
 
@@ -457,6 +500,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     setEditorReset((prev) => ({ key: prev.key + 1, value: "" }));
     setAttachmentScope((prev) => prev + 1);
     setPendingAction(null);
+    setChosenMethod(null);
     onClearSubmitError();
     onClose();
   }, [isLoading, onClearSubmitError, onClose]);
@@ -829,6 +873,9 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           {stagedBrowser.failure.reason}
         </Typography>
       ) : null}
+      {selectedMethod === null ? null : (
+        <DiscussModeName method={selectedMethod} />
+      )}
       <ModalActions
         disableSpacing
         contextualActions={
@@ -903,24 +950,26 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           </Box>
         }
       >
-        <EntityActionButton
-          variant="outlined"
-          verb="quick"
-          noun={TERMS.Question}
-          loading={quickQuestionPending}
-          loadingSpinnerName={PENDING_SPINNER_NAME}
-          onClick={() =>
-            void handleSubmit(PROJECT_ASSISTANT_DISABLED, "quickQuestion")
-          }
-          disabled={launchDisabled}
-          data-testid="discuss-modal-ask"
-          aria-label={
-            quickQuestionPending
-              ? `Quick ${TERMS.Question}, starting conversation`
-              : undefined
-          }
-          aria-busy={quickQuestionPending}
-        />
+        {selectedMethod === null ? (
+          <EntityActionButton
+            variant="outlined"
+            verb="quick"
+            noun={TERMS.Question}
+            loading={quickQuestionPending}
+            loadingSpinnerName={PENDING_SPINNER_NAME}
+            onClick={() =>
+              void handleSubmit(PROJECT_ASSISTANT_DISABLED, "quickQuestion")
+            }
+            disabled={launchDisabled}
+            data-testid="discuss-modal-ask"
+            aria-label={
+              quickQuestionPending
+                ? `Quick ${TERMS.Question}, starting conversation`
+                : undefined
+            }
+            aria-busy={quickQuestionPending}
+          />
+        ) : null}
         <EntityActionButton
           variant="contained"
           verb="start"
@@ -939,7 +988,22 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
               : undefined
           }
           aria-busy={startPending}
+          // The mode menu beside it carries the conversation icon, which
+          // keeps the phone footer on one line.
+          sx={
+            discussMethods.length > 0
+              ? { "& .MuiButton-startIcon": { display: "none" } }
+              : undefined
+          }
         />
+        {discussMethods.length > 0 ? (
+          <DiscussModeMenu
+            methods={discussMethods}
+            selected={selectedMethod}
+            onSelect={setChosenMethod}
+            disabled={isLoading}
+          />
+        ) : null}
       </ModalActions>
     </Dialog>
   );

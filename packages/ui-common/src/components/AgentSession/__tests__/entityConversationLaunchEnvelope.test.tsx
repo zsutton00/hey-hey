@@ -29,6 +29,7 @@ import {
  */
 
 const startSessionMock = vi.fn();
+const submitMessageMock = vi.fn();
 const createAgentSessionConversationMock = vi.fn();
 const seedConversationGreetingMock = vi.fn(async () => {});
 
@@ -42,13 +43,19 @@ vi.mock("../../../clients/client", () => ({
 vi.mock("../operations/useAgentSessionInteractionAccess", () => ({
   useAgentSessionInteractionAccess: () => ({
     isDeviceEnabled: true,
-    interactions: { startSession: startSessionMock, submitMessage: vi.fn() },
+    interactions: {
+      startSession: startSessionMock,
+      submitMessage: submitMessageMock,
+    },
     unavailable: null,
   }),
   useAgentSessionInteractionAccessResolver: () => ({
     getAccess: () => ({
       isDeviceEnabled: true,
-      interactions: { startSession: startSessionMock, submitMessage: vi.fn() },
+      interactions: {
+        startSession: startSessionMock,
+        submitMessage: submitMessageMock,
+      },
       unavailable: null,
     }),
   }),
@@ -247,7 +254,7 @@ describe("EntityConversationChat start-run envelope", () => {
           }}
           entityId="plan-1"
           entityType="TASK"
-        />
+        />,
       );
     });
     await screen.findByTestId("agent-conversation-view");
@@ -291,7 +298,7 @@ describe("EntityConversationChat start-run envelope", () => {
           agentSession={baseSession}
           entityId="plan-1"
           entityType="TASK"
-        />
+        />,
       );
     });
 
@@ -318,7 +325,7 @@ describe("EntityConversationChat start-run envelope", () => {
 
     // User sends a message through AgentConversationView.
     const input = screen.getByPlaceholderText(
-      "Type your message…"
+      "Type your message…",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "tell me about this plan" } });
     await act(async () => {
@@ -376,13 +383,13 @@ describe("EntityConversationChat start-run envelope", () => {
           agentSession={baseSession}
           entityId="feature-1"
           entityType="feature"
-        />
+        />,
       );
     });
 
     await screen.findByTestId("agent-conversation-view");
     const input = screen.getByPlaceholderText(
-      "Type your message…"
+      "Type your message…",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "continue this feature" } });
     await act(async () => {
@@ -404,7 +411,7 @@ describe("EntityConversationChat start-run envelope", () => {
     expect(createAgentSessionConversationMock).toHaveBeenCalledWith(
       expect.objectContaining({
         body: expect.objectContaining({ workflowAboutType: "task" }),
-      })
+      }),
     );
   });
 
@@ -422,13 +429,13 @@ describe("EntityConversationChat start-run envelope", () => {
             dueDate: "2026-08-31",
             trackedEntities: [],
           }}
-        />
+        />,
       );
     });
 
     await screen.findByTestId("agent-conversation-view");
     const input = screen.getByPlaceholderText(
-      "Type your message…"
+      "Type your message…",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "What should happen next?" } });
     await act(async () => {
@@ -477,7 +484,7 @@ describe("EntityConversationChat start-run envelope", () => {
           entityId="goal-1"
           entityType="TASK"
           goalPm={{ conversationInventory }}
-        />
+        />,
       );
     });
 
@@ -513,13 +520,13 @@ describe("EntityConversationChat start-run envelope", () => {
           agentSession={baseSession}
           entityId="goal-1"
           entityType="TASK"
-        />
+        />,
       );
     });
 
     await screen.findByTestId("agent-conversation-view");
     const input = screen.getByPlaceholderText(
-      "Type your message…"
+      "Type your message…",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "What should happen next?" } });
     await act(async () => {
@@ -562,7 +569,7 @@ describe("EntityConversationChat start-run envelope", () => {
           agentSession={boundSession}
           entityId=""
           entityType="TASK"
-        />
+        />,
       ));
     });
 
@@ -579,7 +586,7 @@ describe("EntityConversationChat start-run envelope", () => {
           agentSession={boundSession}
           entityId="plan-1"
           entityType="TASK"
-        />
+        />,
       );
     });
 
@@ -589,7 +596,7 @@ describe("EntityConversationChat start-run envelope", () => {
     // AgentConversationView is shown with the existing conversation.
     await screen.findByTestId("agent-conversation-view");
     expect(screen.getByTestId("conversation-id")).toHaveTextContent(
-      "conv-existing"
+      "conv-existing",
     );
 
     // Start-run is deferred — fires only when the user sends a message.
@@ -597,7 +604,7 @@ describe("EntityConversationChat start-run envelope", () => {
 
     // User sends → start-run fires with the correctly hydrated entityId.
     const input = screen.getByPlaceholderText(
-      "Type your message…"
+      "Type your message…",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "tell me about this plan" } });
     await act(async () => {
@@ -634,13 +641,13 @@ describe("EntityConversationChat start-run envelope", () => {
           agentSession={selectedServiceSession}
           entityId="plan-1"
           entityType="TASK"
-        />
+        />,
       );
     });
 
     await screen.findByTestId("agent-conversation-view");
     const input = screen.getByPlaceholderText(
-      "Type your message…"
+      "Type your message…",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "use the repository" } });
     await act(async () => {
@@ -655,7 +662,7 @@ describe("EntityConversationChat start-run envelope", () => {
       expect.objectContaining({
         serviceIds: ["service-1"],
         launchServiceId: "service-1",
-      })
+      }),
     );
   });
 });
@@ -663,7 +670,150 @@ describe("EntityConversationChat start-run envelope", () => {
 beforeEach(() => {
   globalThis.mswServer.use(
     http.get("*/api/v1/organizations/org-1/projects/proj-1/messages", () =>
-      HttpResponse.json({ success: true, data: [] })
-    )
+      HttpResponse.json({ success: true, data: [] }),
+    ),
   );
+});
+
+describe("EntityConversationChat in a Discuss mode", () => {
+  const designSession: AgentSessionDto = {
+    ...baseSession,
+    status: AgentSessionStatus.InProgress,
+    conversationId: "design-conversation",
+    config: {
+      type: "ENTITY_CONVERSATION",
+      version: "v1",
+      model: "persisted-model",
+      method: "design",
+    },
+  };
+
+  const reply = async (text: string) => {
+    await act(async () => {
+      await wired.onDirectTrigger?.({
+        type: MessageType.User,
+        projectId: "proj-1",
+        conversationId: "design-conversation",
+        data: {
+          agentInput: { promptType: "coding_freeform", userMessage: text },
+        },
+      });
+    });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    wired.onDirectTrigger = undefined;
+    submitMessageMock.mockResolvedValue({
+      operationId: "operation-2",
+      fingerprint: "fingerprint-2",
+      kind: "direct_trigger",
+      state: "succeeded",
+      messageId: "message-2",
+    });
+  });
+
+  it("sends every reply to the Design agent, including after the conversation is reopened", async () => {
+    const view = render(
+      <EntityConversationChat
+        organizationId="org-1"
+        projectId="proj-1"
+        agentSession={designSession}
+        entityId="feature-1"
+        entityType="TASK"
+      />,
+    );
+    await screen.findByTestId("agent-conversation-view");
+    await reply("Add the empty state");
+    view.unmount();
+
+    render(
+      <EntityConversationChat
+        organizationId="org-1"
+        projectId="proj-1"
+        agentSession={designSession}
+        entityId="feature-1"
+        entityType="TASK"
+      />,
+    );
+    await screen.findByTestId("agent-conversation-view");
+    await reply("Now the error state");
+
+    expect(startSessionMock).not.toHaveBeenCalled();
+    expect(createAgentSessionConversationMock).not.toHaveBeenCalled();
+    expect(submitMessageMock).toHaveBeenCalledTimes(2);
+    const sent = submitMessageMock.mock.calls.map(([input]) => ({
+      agentSessionId: input.agentSessionId,
+      conversationId: input.conversationId,
+      agentInput: input.intent.data.agentInput,
+    }));
+    expect(sent).toEqual([
+      {
+        agentSessionId: "agent-session-1",
+        conversationId: "design-conversation",
+        agentInput: {
+          promptType: "system_design",
+          userMessage: "Add the empty state",
+        },
+      },
+      {
+        agentSessionId: "agent-session-1",
+        conversationId: "design-conversation",
+        agentInput: {
+          promptType: "system_design",
+          userMessage: "Now the error state",
+        },
+      },
+    ]);
+  });
+
+  it("keeps a legacy conversation without a mode on the Conversation agent", async () => {
+    render(
+      <EntityConversationChat
+        organizationId="org-1"
+        projectId="proj-1"
+        agentSession={{
+          ...designSession,
+          config: {
+            type: "ENTITY_CONVERSATION",
+            version: "v1",
+            model: "persisted-model",
+          },
+        }}
+        entityId="feature-1"
+        entityType="TASK"
+      />,
+    );
+    await screen.findByTestId("agent-conversation-view");
+    await reply("What is left?");
+
+    expect(
+      submitMessageMock.mock.calls[0]?.[0].intent.data.agentInput.promptType,
+    ).toBe("entity_conversation");
+  });
+
+  it("says so instead of answering as Conversation when the stored mode cannot take replies", async () => {
+    render(
+      <EntityConversationChat
+        organizationId="org-1"
+        projectId="proj-1"
+        agentSession={{
+          ...designSession,
+          config: {
+            type: "ENTITY_CONVERSATION",
+            version: "v1",
+            model: "persisted-model",
+            method: "plan",
+          },
+        }}
+        entityId="feature-1"
+        entityType="TASK"
+      />,
+    );
+
+    expect(
+      await screen.findByText(/can no longer take replies here/),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-conversation-view")).toBeNull();
+  });
 });

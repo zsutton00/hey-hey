@@ -4,7 +4,9 @@ import {
   SESSION_METHOD_REGISTRY,
   buildDefaultStartupSessionPayload,
   buildTaskEntity,
+  getHandlerDispatch,
   listCompatibleSessionMethods,
+  listDiscussSessionMethods,
   listSessionMethods,
 } from "./sessionMethodRegistry";
 
@@ -65,6 +67,30 @@ describe("session method work-item compatibility", () => {
 
   it("lists the complete catalog for sessions without a work item", () => {
     expect(listSessionMethods()).toEqual(existingMethods);
+  });
+});
+
+describe("modes offered in Discuss", () => {
+  it.each(["STANDARD", "BUG", "FEATURE"])(
+    "offers only Design for %s",
+    (workItemTypeKey) => {
+      expect(listDiscussSessionMethods(workItemTypeKey)).toEqual(["design"]);
+    },
+  );
+
+  it.each(["GOAL", "EVAL", "competitor"])(
+    "offers nothing for %s",
+    (workItemTypeKey) => {
+      expect(listDiscussSessionMethods(workItemTypeKey)).toEqual([]);
+    },
+  );
+
+  it("never offers a workflow-driven mode, since Discuss can only start handlers", () => {
+    for (const method of listSessionMethods()) {
+      if (!SESSION_METHOD_REGISTRY[method].offeredInDiscuss) continue;
+      expect(getHandlerDispatch(method)).not.toBeNull();
+    }
+    expect(getHandlerDispatch("plan")).toBeNull();
   });
 });
 

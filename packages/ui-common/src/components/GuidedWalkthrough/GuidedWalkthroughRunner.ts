@@ -171,6 +171,7 @@ export class GuidedWalkthroughRunner {
       currentPage: this.runtime.currentPage.current(),
       discussModal: run.followedModal,
       promptReady: session?.promptReady ?? false,
+      discussModeLabel: session?.selectedModeLabel ?? null,
       sectionExpanded: this.runtime.explorerSections.current,
       createServiceForm: this.runtime.createServiceForms.current(),
     };

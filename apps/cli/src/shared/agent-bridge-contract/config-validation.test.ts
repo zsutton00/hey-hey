@@ -59,3 +59,15 @@ describe('isAgentSessionConfig Verify Feature marker', () => {
     expect(isAgentSessionConfig({ ...entityConversation, verifyFeature: marker })).toBe(false);
   });
 });
+
+describe('isAgentSessionConfig Discuss mode', () => {
+  const entityConversation = { type: 'ENTITY_CONVERSATION', version: 'v1', model: 'gpt-5.6-sol' };
+
+  it('accepts a conversation started in a built-in mode', () => {
+    expect(isAgentSessionConfig({ ...entityConversation, method: 'design' })).toBe(true);
+  });
+
+  it.each(['architect', 42])('rejects an unknown mode %#', (method) => {
+    expect(isAgentSessionConfig({ ...entityConversation, method })).toBe(false);
+  });
+});
