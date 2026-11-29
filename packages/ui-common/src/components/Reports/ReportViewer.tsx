@@ -2,6 +2,7 @@ import React from "react";
 import {
   ReportType,
   type ChangeWalkthroughReportPayloadV1,
+  type ChangeWalkthroughReportPayloadV2,
   type CodingResearchReportPayload,
   type CommitReportPayload,
   type CompetitiveAnalysisReportPayload,
@@ -25,6 +26,7 @@ import {
   type ValidationWalkthroughReportPayload,
 } from "../../api";
 import {
+  ChangeWalkthroughFlowReport,
   ChangeWalkthroughReport,
   CodingResearchReport,
   CodingResearchUncertaintiesSection,
@@ -225,26 +227,7 @@ const renderReportBody = (
 
   switch (report.reportType) {
     case ReportType.ChangeWalkthrough:
-      // The API pairs each schemaVersion with its payload shape before saving.
-      if (report.schemaVersion !== 1) {
-        return (
-          <Alert
-            severity="info"
-            data-testid={`${reportTestId}-change-walkthrough-unsupported`}
-            data-schema-version={report.schemaVersion}
-          >
-            This change walkthrough uses a newer format that this version of the
-            viewer cannot show yet.
-          </Alert>
-        );
-      }
-      return (
-        <ChangeWalkthroughReport
-          payload={payload as ChangeWalkthroughReportPayloadV1}
-          report={report}
-          reportTestId={reportTestId}
-        />
-      );
+      return renderChangeWalkthroughReport(report, reportTestId);
     case ReportType.EvidencePipeline:
       return (
         <EvidencePipelineReport
@@ -439,6 +422,48 @@ const renderReportBody = (
         <StandardReportContent report={report} reportTestId={reportTestId} />
       );
   }
+};
+
+/**
+ * The one place a walkthrough's payload is narrowed. The API pairs each
+ * schemaVersion with its payload shape before saving; omitted means 1.
+ */
+const renderChangeWalkthroughReport = (
+  report: ReportDto,
+  reportTestId: string,
+): React.ReactElement => {
+  const schemaVersion = report.schemaVersion ?? 1;
+
+  if (schemaVersion === 1) {
+    return (
+      <ChangeWalkthroughReport
+        payload={report.payload as ChangeWalkthroughReportPayloadV1}
+        report={report}
+        reportTestId={reportTestId}
+      />
+    );
+  }
+
+  if (schemaVersion === 2) {
+    return (
+      <ChangeWalkthroughFlowReport
+        payload={report.payload as ChangeWalkthroughReportPayloadV2}
+        report={report}
+        reportTestId={reportTestId}
+      />
+    );
+  }
+
+  return (
+    <Alert
+      severity="info"
+      data-testid={`${reportTestId}-change-walkthrough-unsupported`}
+      data-schema-version={schemaVersion}
+    >
+      This change walkthrough uses a newer format that this version of the
+      viewer cannot show yet.
+    </Alert>
+  );
 };
 
 const renderFeatureSyncDecisionReport = (

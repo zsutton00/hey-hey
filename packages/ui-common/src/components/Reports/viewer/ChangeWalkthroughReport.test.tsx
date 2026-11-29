@@ -15,7 +15,10 @@ import {
   AgentEdgeCategory,
   AgentEdgeDirection,
   AgentEdgeType,
+  type ChangeWalkthroughExcerpt,
   type ChangeWalkthroughReportPayloadV1,
+  type ChangeWalkthroughReportPayloadV2,
+  type ChangeWalkthroughStep,
   type ReportDto,
   ReportType,
 } from "../../../api";
@@ -394,6 +397,35 @@ const payload = {
   ],
 } satisfies ChangeWalkthroughReportPayloadV1;
 
+/** A project with Diagrams to read, laid out at a readable width. */
+const useDiagramProject = () => {
+  beforeEach(() => {
+    pageWidth = 762;
+    openPreview.mockClear();
+    for (const property of ["clientWidth", "offsetWidth"] as const) {
+      const prototype =
+        property === "clientWidth" ? Element.prototype : HTMLElement.prototype;
+      vi.spyOn(prototype as HTMLElement, property, "get").mockImplementation(
+        function (this: HTMLElement) {
+          return this.closest(".react-flow__node") ? 140 : pageWidth;
+        },
+      );
+    }
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(140);
+    globalThis.mswServer.use(
+      answerGraphQL(projectItems()),
+      http.get("*/work-item-types/:typeKey", () =>
+        HttpResponse.json({ data: null }),
+      ),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+};
+
 describe("ChangeWalkthroughReport", () => {
   it("sends the summary and change prose through the Markdown renderer", () => {
     render(<ChangeWalkthroughReport payload={payload} />);
@@ -475,35 +507,7 @@ describe("ChangeWalkthroughReport", () => {
   });
 
   describe("Diagram previews on parts", () => {
-    beforeEach(() => {
-      pageWidth = 762;
-      openPreview.mockClear();
-      for (const property of ["clientWidth", "offsetWidth"] as const) {
-        const prototype =
-          property === "clientWidth"
-            ? Element.prototype
-            : HTMLElement.prototype;
-        vi.spyOn(prototype as HTMLElement, property, "get").mockImplementation(
-          function (this: HTMLElement) {
-            return this.closest(".react-flow__node") ? 140 : pageWidth;
-          },
-        );
-      }
-      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
-        140,
-      );
-      globalThis.mswServer.use(
-        answerGraphQL(projectItems()),
-        http.get("*/work-item-types/:typeKey", () =>
-          HttpResponse.json({ data: null }),
-        ),
-      );
-    });
-
-    afterEach(() => {
-      vi.restoreAllMocks();
-      vi.unstubAllGlobals();
-    });
+    useDiagramProject();
 
     it("regroups linked screens once their measured size is known", async () => {
       // Wide enough for both screens side by side at their assumed height.
@@ -816,5 +820,327 @@ describe("ChangeWalkthroughReport", () => {
         within(blocks()[1]!).queryByTestId("walkthrough-part-diagram-previews"),
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+const RUN_ID = "11111111-1111-4111-8111-111111111111";
+const SERVICE_ID = "22222222-2222-4222-8222-222222222222";
+
+const excerptStep = (
+  file: string,
+  code: string,
+  explanation: string,
+  source: Partial<ChangeWalkthroughExcerpt> = {},
+): ChangeWalkthroughStep => ({
+  excerpt: {
+    serviceId: SERVICE_ID,
+    file,
+    startLine: 4,
+    endLine: 6,
+    code,
+    language: "typescript",
+    // Historical sources ask the local machine for nothing.
+    sourceVersion: { kind: "GIT", revision: "a".repeat(40) },
+    verification: {
+      status: "VERIFIED",
+      checkedAt: "2026-11-29T00:00:00.000Z",
+    },
+    ...source,
+  },
+  explanation,
+});
+
+/** Changed steps with and without Diagrams, one bridge and supporting work. */
+const flowPayload = {
+  reportType: "CHANGE_WALKTHROUGH",
+  summary: "The Run set out to admit inputs in order.",
+  targetRunId: RUN_ID,
+  steps: [
+    {
+      name: "InputAdmission",
+      role: "Decides which input the Run takes next.",
+      diagramElementRefs: [
+        { diagramElementId: DECIDE },
+        { diagramElementId: EXPIRE },
+      ],
+      whatChanged: "The oldest waiting input now goes first.",
+      walkthrough: [
+        excerptStep(
+          "src/admission.ts",
+          "const next = queue.shift();",
+          "Takes from the front of the queue.",
+        ),
+      ],
+      behavioralConsequence: "Inputs run in the order they arrived.",
+    },
+    {
+      name: "RunReporter",
+      role: "Tells the user how the Turn ended.",
+      bridgeBefore: "The Turn then runs as before.",
+      whatChanged: "A refused input now says why.",
+      walkthrough: [
+        excerptStep(
+          "src/reporter.ts",
+          "return failure.reason;",
+          "Passes the reason through.",
+          {
+            verification: {
+              status: "UNRESOLVED",
+              reason: "Unavailable revision",
+            },
+          },
+        ),
+      ],
+      behavioralConsequence: "The user sees the reason.",
+    },
+    {
+      name: "InputExpiry",
+      role: "Drops inputs that waited too long.",
+      diagramElementRefs: [
+        { diagramElementId: "element-retired" },
+        { diagramElementId: "element-deleted" },
+      ],
+      whatChanged: "Expiry is checked before pickup.",
+      walkthrough: [
+        excerptStep("src/expiry.ts", "expire(input);", "Expires it first."),
+      ],
+      behavioralConsequence: "A stale input never runs.",
+    },
+  ],
+  supportingChanges: [
+    {
+      kind: "TESTS",
+      title: "Admission tests",
+      changes: [
+        {
+          title: "Cover ordering",
+          explanation: "Proves the oldest input goes first.",
+          walkthrough: [
+            excerptStep(
+              "src/admission.test.ts",
+              "expect(next).toBe(first);",
+              "Asserts the order.",
+            ),
+          ],
+        },
+        { title: "Update fixtures", explanation: "Adds waiting inputs." },
+      ],
+    },
+  ],
+} satisfies ChangeWalkthroughReportPayloadV2;
+
+const renderSaved = (
+  savedPayload: ReportDto["payload"],
+  schemaVersion?: number,
+) =>
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={createHeyTheme("light")}>
+        <PreviewHostProvider host={{ openPreview }}>
+          <ReportViewer
+            report={
+              {
+                id: "report-1",
+                organizationId: ORG_ID,
+                projectId: PROJECT_ID,
+                reportType: ReportType.ChangeWalkthrough,
+                title: "Walkthrough",
+                schemaVersion,
+                createdAt: "2026-11-29T00:00:00.000Z",
+                payload: savedPayload,
+              } as ReportDto
+            }
+          />
+        </PreviewHostProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+
+const isBefore = (first: Node, second: Node) =>
+  Boolean(
+    first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+
+describe("flow-led change walkthrough (schemaVersion 2)", () => {
+  useDiagramProject();
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  it("tells the changed steps in order, bridging unchanged parts, before the supporting changes", async () => {
+    renderSaved(flowPayload, 2);
+
+    const steps = screen.getAllByTestId("walkthrough-flow-step");
+    expect(
+      steps.map(
+        (step) => within(step).getByRole("heading", { level: 2 }).textContent,
+      ),
+    ).toEqual(["1. InputAdmission", "2. RunReporter", "3. InputExpiry"]);
+    expect(
+      isBefore(screen.getByText(flowPayload.summary), steps[0]!),
+    ).toBeTruthy();
+    expect(steps[0]).toHaveTextContent(
+      /Decides which input.*oldest waiting input.*const next.*Takes from the front.*order they arrived/,
+    );
+
+    // Only the step that skips unchanged parts is bridged, ahead of its card.
+    const bridge = screen.getByTestId("walkthrough-bridge");
+    expect(bridge).toHaveTextContent("The Turn then runs as before.");
+    expect(isBefore(steps[0]!, bridge)).toBe(true);
+    expect(isBefore(bridge, steps[1]!)).toBe(true);
+    expect(steps[1]).not.toContainElement(bridge);
+
+    const supporting = screen.getByTestId("walkthrough-supporting-changes");
+    expect(isBefore(steps[2]!, supporting)).toBe(true);
+    expect(supporting).toHaveTextContent(
+      /Supporting changes.*Admission tests.*Cover ordering.*goes first.*admission\.test\.ts.*Asserts the order.*Update fixtures.*Adds waiting inputs/,
+    );
+    expect(screen.queryByTestId("walkthrough-parts")).not.toBeInTheDocument();
+  });
+
+  it("shows each step's Diagram close-ups on that step, and none where nothing resolves", async () => {
+    renderSaved(flowPayload, 2);
+    const [linked, unlinked, stale] = screen.getAllByTestId(
+      "walkthrough-flow-step",
+    );
+
+    await within(linked!).findByTestId("diagram-closeup");
+    await previewsSettled();
+    expect(previews().map(highlightedIn)).toEqual([[DECIDE]]);
+    for (const step of [unlinked!, stale!]) {
+      expect(
+        within(step).queryByTestId("walkthrough-part-diagram-previews"),
+      ).not.toBeInTheDocument();
+    }
+    expect(stale).toHaveTextContent("A stale input never runs.");
+
+    fireEvent.click(
+      within(linked!).getByRole("button", { name: "Show 1 more" }),
+    );
+    await waitFor(() =>
+      expect(previews().map(highlightedIn)).toEqual([[DECIDE], [EXPIRE]]),
+    );
+    fireEvent.click(
+      within(previews()[1]!).getByRole("button", {
+        name: "Input Queue Lifecycle",
+      }),
+    );
+    expect(openPreview).toHaveBeenCalledExactlyOnceWith({
+      entityType: "task",
+      entityId: DIAGRAM_ID,
+      diagramElementIds: [EXPIRE],
+    });
+  });
+
+  it("highlights excerpts and checks current source against the reviewed Run", async () => {
+    const requested: string[] = [];
+    globalThis.mswServer.use(
+      http.get("*/api/local/repos", () =>
+        HttpResponse.json({
+          machineId: "33333333-3333-4333-8333-333333333333",
+          bindings: [
+            {
+              serviceId: SERVICE_ID,
+              repositoryPath: "/host/checkout",
+              createdAt: "2026-11-29T00:00:00Z",
+              updatedAt: "2026-11-29T00:00:00Z",
+            },
+          ],
+        }),
+      ),
+      http.post(
+        "*/api/local/runs/:runId/walkthrough/source",
+        async ({ params, request }) => {
+          const { excerpt } = (await request.json()) as {
+            excerpt: ChangeWalkthroughExcerpt;
+          };
+          requested.push(`${String(params.runId)} ${excerpt.file}`);
+          return HttpResponse.json({
+            runId: params.runId,
+            serviceId: excerpt.serviceId,
+            file: excerpt.file,
+            path: `/worktrees/review/${excerpt.file}`,
+            line: excerpt.startLine,
+            column: 1,
+          });
+        },
+      ),
+    );
+    const current = (file: string) =>
+      excerptStep(file, "const next = queue.shift();", "Current source.", {
+        sourceVersion: { kind: "WORKSPACE" },
+      });
+    renderSaved(
+      {
+        ...flowPayload,
+        steps: [
+          { ...flowPayload.steps[1]!, walkthrough: [current("src/step.ts")] },
+        ],
+        supportingChanges: [
+          {
+            kind: "TESTS",
+            title: "Admission tests",
+            changes: [
+              {
+                title: "Cover ordering",
+                explanation: "Proves the order.",
+                walkthrough: [current("src/step.test.ts")],
+              },
+            ],
+          },
+        ],
+      },
+      2,
+    );
+
+    for (const code of screen.getAllByTestId("walkthrough-code")) {
+      expect(code.querySelector(".token.keyword")).toHaveTextContent("const");
+    }
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByTestId("walkthrough-source")
+          .map((link) => link.textContent),
+      ).toEqual(["src/step.ts:4–6", "src/step.test.ts:4–6"]),
+    );
+    await waitFor(() =>
+      screen
+        .getAllByTestId("walkthrough-source")
+        .forEach((link) => expect(link).toBeEnabled()),
+    );
+    expect(requested.sort()).toEqual([
+      `${RUN_ID} src/step.test.ts`,
+      `${RUN_ID} src/step.ts`,
+    ]);
+  });
+
+  it("marks historical and unresolved sources", () => {
+    renderSaved(flowPayload, 2);
+
+    expect(
+      screen.getAllByText(`Historical revision: ${"a".repeat(40)}`),
+    ).toHaveLength(4);
+    expect(
+      screen.getByText("Unresolved source: Unavailable revision"),
+    ).toBeInTheDocument();
+  });
+
+  it("says so when the Run changed nothing", () => {
+    renderSaved({ ...flowPayload, steps: [], supportingChanges: undefined }, 2);
+
+    expect(screen.getByTestId("walkthrough-no-changes")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("walkthrough-supporting-changes"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps a report saved without a version on the version 1 viewer", () => {
+    renderSaved(payload);
+
+    expect(screen.getByTestId("walkthrough-group")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("change-walkthrough-flow-report"),
+    ).not.toBeInTheDocument();
   });
 });

@@ -59,3 +59,4 @@ export {
 } from "./rendererContract";
 
 export { ChangeWalkthroughReport } from "./ChangeWalkthroughReport";
+export { ChangeWalkthroughFlowReport } from "./ChangeWalkthroughFlowReport";
