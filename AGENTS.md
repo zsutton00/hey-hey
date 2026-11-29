@@ -7,6 +7,7 @@ This file is pruned periodically. Add a rule only when its absence has demonstra
 ## Commands
 
 - `pnpm bootstrap` installs; `pnpm generate:contracts` regenerates from OpenAPI; `pnpm check` is the repo-wide gate.
+- Generated contracts are not committed. A fresh clone or worktree needs `pnpm generate:contracts` before type-checks, tests or builds.
 - Run a package's own `type-check`/`test` scripts while iterating; run `pnpm check` before calling a change done.
 - Checks are evidence, not a work queue. A failure outside your change is reported, not fixed.
 - If asked only to commit, commit without running checks.

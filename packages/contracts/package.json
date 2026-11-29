@@ -88,8 +88,7 @@
     "generate:agent-bridge": "node ../../scripts/generate-contracts.mjs --target=contracts-agent-bridge",
     "generate:local": "node ../../scripts/generate-contracts.mjs --target=contracts-local",
     "generate:all": "node ../../scripts/generate-contracts.mjs --target=contracts-api,contracts-agent-bridge,contracts-local",
-    "build:unlocked": "tsc -p tsconfig.cjs.json && tsc -p tsconfig.esm.json && node scripts/write-cjs-package.cjs",
-    "generate:check": "node ../../scripts/generate-contracts.mjs --check --target=contracts-api,contracts-agent-bridge,contracts-local"
+    "build:unlocked": "tsc -p tsconfig.cjs.json && tsc -p tsconfig.esm.json && node scripts/write-cjs-package.cjs"
   },
   "devDependencies": {
     "typescript": "~5.8.3"

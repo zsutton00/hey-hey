@@ -1,7 +1,26 @@
 # Build from the repository root: docker build -f apps/graph-search/Dockerfile .
+FROM node:24.16.0-bookworm-slim AS contracts
+RUN corepack enable && corepack prepare pnpm@10.18.1 --activate
+WORKDIR /workspace
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/ui/package.json apps/ui/
+COPY apps/api/package.json apps/api/
+COPY apps/cli/package.json apps/cli/
+COPY apps/graph-search/package.json apps/graph-search/
+COPY packages/ui-common/package.json packages/ui-common/
+COPY packages/contracts/package.json packages/contracts/
+COPY openapi/package.json openapi/
+RUN pnpm install --frozen-lockfile --filter @hey-hey/graph-search --filter hey-hey-openapi
+COPY . .
+# Generated code is not committed: the context must already hold it
+# (pnpm generate:contracts, or CI's restore step). Refuse to compile when it does
+# not match these specifications. No .git in the context, so pin the source root.
+RUN HEY_HEY_OPENAPI_ROOT=/workspace/openapi node scripts/generate-contracts.mjs --verify --target=graph-search
+
 FROM rust:1.97.0-trixie AS build
 WORKDIR /app
 COPY apps/graph-search/ ./
+COPY --from=contracts /workspace/apps/graph-search/src/graph/generated/ ./src/graph/generated/
 RUN cargo build --locked --release
 
 FROM debian:trixie-slim AS runtime

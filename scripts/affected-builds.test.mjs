@@ -50,7 +50,6 @@ for (const file of [
   "package.json",
   ".nvmrc",
   ".dockerignore",
-  "generated-contracts.json",
   "scripts/generate-contracts.mjs",
   ".github/workflows/images.yml",
   "an-unrecognised-root-file",

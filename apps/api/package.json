@@ -90,8 +90,7 @@
     "typesafe:jev:smoke": "ts-node -r tsconfig-paths/register scripts/typesafe-jev-smoke.ts",
     "graphql:publish": "UPDATE_GRAPHQL_SCHEMA=1 NODE_ENV=test jest src/graphql/__tests__/web-ui-read-schema.test.ts",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
-    "build:unlocked": "pnpm run clean && pnpm prisma generate && nest build",
-    "generate:check": "node ../../scripts/generate-contracts.mjs --check --target=api-custom,api-agents,api-embeddings,api-graphs,api-event-schemas"
+    "build:unlocked": "pnpm run clean && pnpm prisma generate && nest build"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.104.2",

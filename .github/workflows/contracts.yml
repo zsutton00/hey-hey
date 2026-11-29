@@ -6,11 +6,20 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  # Runs on pushes to main too, which seeds the cache release branches read.
+  contracts:
+    uses: ./.github/workflows/generate-contracts.yml
+
   generated-contracts:
+    needs: contracts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
       - uses: pnpm/action-setup@v4
         with:
           version: 10.18.1
@@ -25,10 +34,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Resolver tests
         run: pnpm test:scripts
-      - name: Validate specs, regenerate every consumer and check for drift
-        if: github.event_name == 'workflow_dispatch'
-        run: pnpm generate:check
-      - name: Verify recorded contracts and controller schema compatibility
+      - name: Verify generated contracts and controller schema compatibility
         run: pnpm generate:verify
       - name: Check actual controller payload producers
         run: pnpm check:controller-producers

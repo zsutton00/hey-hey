@@ -22,8 +22,8 @@ const checkoutRoot = path.resolve(
 );
 
 // Each target's checks run in CI when it is selected; `image` names the
-// distinct image it builds. OpenAPI validation and generation drift are owned
-// by the Contracts workflow (pnpm generate:check), not repeated here.
+// distinct image it builds. OpenAPI validation and generation are owned by the
+// contracts producer workflow, not repeated here.
 export const TARGETS = [
   {
     id: "ui-common",

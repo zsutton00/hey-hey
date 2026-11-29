@@ -168,13 +168,5 @@ if (formatted.status !== 0) {
   throw new Error(formatted.stderr);
 }
 const destination = "apps/graph-search/src/graph/generated/mod.rs";
-if (process.argv.includes("--check")) {
-  if (fs.readFileSync(destination, "utf8") !== formatted.stdout) {
-    throw new Error(
-      "Graph models are stale; run pnpm generate:graph-contracts",
-    );
-  }
-} else {
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, formatted.stdout);
-}
+fs.mkdirSync(path.dirname(destination), { recursive: true });
+fs.writeFileSync(destination, formatted.stdout);

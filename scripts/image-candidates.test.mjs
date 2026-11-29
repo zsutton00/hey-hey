@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { candidateSelection } from "./image-candidate-selection.mjs";
 import { publicationEvidence } from "./image-publication-evidence.mjs";
+import { imageChanges } from "./require-current-images.mjs";
 const push = {
   event: "push",
   before: "a".repeat(40),
@@ -61,6 +62,24 @@ test("release builds merge both architectures and declare them in the CLI manife
       ),
     );
   }
+});
+
+test("a release reuses candidate images unless something they are built from changed", () => {
+  assert.deepEqual(imageChanges(["apps/cli/package.json", "CHANGELOG.md"]), []);
+  assert.deepEqual(
+    imageChanges([
+      "apps/cli/src/index.tsx",
+      "apps/api/src/main.ts",
+      "openapi/specs/api/openapi.yaml",
+    ]),
+    [
+      { file: "apps/api/src/main.ts", images: ["api"] },
+      {
+        file: "openapi/specs/api/openapi.yaml",
+        images: ["ui", "api", "graph-search"],
+      },
+    ],
+  );
 });
 
 test("CLI publication accepts both release conventions and rejects other refs", () => {
@@ -261,7 +280,7 @@ test("CLI staging requires human npm approval before public verification", () =>
   const jobs = workflow.jobs;
   assert.equal(jobs.approve.if, "inputs.operation == 'stage'");
   assert.equal(jobs.approve.environment, "release");
-  assert.equal(jobs.publish.needs, "approve");
+  assert.deepEqual(jobs.publish.needs, ["approve", "contracts"]);
   assert.equal(jobs.publish.permissions["id-token"], "write");
   assert.equal(jobs["verification-context"].if, "inputs.operation == 'verify'");
   for (const name of ["verify-pull", "verify-install"]) {

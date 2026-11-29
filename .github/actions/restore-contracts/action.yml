@@ -1,0 +1,15 @@
+name: Restore generated contracts
+description: >-
+  Unpacks the contracts this workflow run generated into the checkout. The job
+  must depend on a job that calls .github/workflows/generate-contracts.yml.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: generated-contracts
+        path: ${{ runner.temp }}/generated-contracts
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      run: tar -xzf "$RUNNER_TEMP/generated-contracts/generated-contracts.tar.gz"

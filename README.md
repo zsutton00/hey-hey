@@ -197,30 +197,33 @@ pnpm build                       # UI, then CLI, then API
 pnpm check                       # UI type-check and tests, CLI type-check and tests
 ```
 
+Generated contract code isn't committed, so run `pnpm generate:contracts` after cloning, in each new worktree, and after pulling spec changes. It needs Java 17 or newer for the OpenAPI generator, and Rust with `rustfmt` for the graph and search models. Builds and checks stop with the reason if that output is missing or stale.
+
 To work on a single part, run its scripts with a filter, for example `pnpm --filter ./apps/ui dev`. The web app compiles UI Common straight from `packages/ui-common`, so edits there reload live.
 
 ## Changing the API contract
 
-The specifications in [`openapi`](openapi/README.md) are the single source for the API's server models, the web app's and UI Common's client, and the CLI's clients. After changing a spec, run `pnpm generate:contracts` and commit the spec together with everything it regenerated.
+The specifications in [`openapi`](openapi/README.md) are the single source for the API's server models, the web app's and UI Common's client, and the CLI's clients. After changing a spec, run `pnpm generate:contracts` and commit the spec. The generated files are ignored by Git.
 
-- It validates every spec first and generates nothing if validation fails.
+- Before generating, it validates the specs, and generates nothing if validation fails.
 - Each consumer still uses its own generator version and options, so outputs that look alike are not merged.
 - If one consumer fails to generate, the others still finish and the failed one keeps its previous files.
 - It records which spec content was used in `generated-contracts.json`. `pnpm build` and `pnpm check` refuse to run if the generated files don't match the current specs or a consumer's last generation failed.
-- `pnpm generate:check` regenerates and fails if any committed generated file would change. CI runs it on every push.
+- It reuses earlier output for every consumer whose specs and recipe haven't changed. When nothing needs generating, no generator or spec validation runs.
+- CI generates once per workflow run, hands that output to the jobs that need it, and carries it between runs in the Actions cache.
 
 By default every command uses the `openapi` folder of the checkout you're in, including linked worktrees. To generate from a different copy, set `HEY_HEY_OPENAPI_ROOT` to its `openapi` folder. If that path is wrong, generation stops instead of quietly using another copy.
 
 ## Images
 
-The web app and the API ship as two separate images, `ui-service` and `api-service`. Both build from the repository root:
+The web app and the API ship as two separate images, `ui-service` and `api-service`. Both build from the repository root, after `pnpm generate:contracts`:
 
 ```sh
 docker build -f apps/ui/Dockerfile -t hey-hey-ui:local .
 docker build -f apps/api/Dockerfile -t hey-hey-api:local .
 ```
 
-An image build stops before compiling if the committed generated files don't match the specs, the same check `pnpm build` runs. The root `.dockerignore` keeps dependencies, build output, local state and secrets out of both images.
+An image build stops before compiling if the generated files are missing or don't match the specs, the same check `pnpm build` runs. The root `.dockerignore` keeps dependencies, build output, local state and secrets out of both images.
 
 On every pull request and push, CI works out what a change affects and runs only those checks and image builds:
 

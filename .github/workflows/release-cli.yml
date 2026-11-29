@@ -51,9 +51,11 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: '[[ "$REF" == refs/heads/release/?* || "$REF" == refs/heads/release-?* ]]'
+      # Full history, to compare this commit with the candidate's.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
       - id: version
         run: echo "version=$(node -p "require('./apps/cli/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Refuse to overwrite an existing release
@@ -76,9 +78,19 @@ jobs:
           [ "$(jq -r .path <<<"$run")" = ".github/workflows/publish-images.yml" ] || { echo "Run $RUN_ID is not a Build images run" >&2; exit 1; }
           [ "$(jq -r .conclusion <<<"$run")" = "success" ] || { echo "Run $RUN_ID did not succeed" >&2; exit 1; }
           echo "revision=$(jq -r .head_sha <<<"$run")" >> "$GITHUB_OUTPUT"
+      # A later commit, such as a version bump, ships the candidate's images
+      # without rebuilding them, unless it changed something they are built from.
+      - name: Require the candidate images to be current
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.revision }}
+        run: node scripts/require-current-images.mjs "$CANDIDATE" "$GITHUB_SHA"
+
+  contracts:
+    needs: approve
+    uses: ./.github/workflows/generate-contracts.yml
 
   publish:
-    needs: approve
+    needs: [approve, contracts]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,12 +101,37 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+      - uses: ./.github/actions/restore-contracts
       - uses: actions/download-artifact@v4
         with:
           name: release-manifest-${{ needs.approve.outputs.candidate_revision }}
           path: ${{ runner.temp }}/candidate
           run-id: ${{ inputs.candidate_run_id }}
           github-token: ${{ github.token }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      # Candidate tests are verified during preparation, not rerun at staging.
+      # CLI prepack validates repository-wide generated inputs and typechecks
+      # source imports across workspaces. Install the locked workspace toolchain;
+      # installation does not run OpenAPI generation or build service images.
+      - run: pnpm install --frozen-lockfile
+      # The images must also speak the contracts this package is built with: some
+      # CLI-owned generator inputs change them without changing an image's files.
+      - name: Require the contracts the candidate images were built from
+        env:
+          RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          set -euo pipefail
+          record="$RUNNER_TEMP/candidate/generated-contracts.json"
+          [ -f "$record" ] || { echo "Build images run $RUN_ID recorded no generated contracts; build the images again" >&2; exit 1; }
+          pnpm generate:verify
+          node scripts/generate-contracts.mjs --match-record="$record"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -111,21 +148,8 @@ jobs:
             reference="$(jq -r --arg i "$image" '.images[$i].reference' "$manifest")"
             docker buildx imagetools create -t "${reference%@*}:$VERSION" "$reference"
           done
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.18.1
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
       - name: Install npm with staged publishing support
         run: npm install --global npm@11.21.2
-      # Candidate tests are verified during preparation, not rerun at staging.
-      # CLI prepack validates repository-wide generated inputs and typechecks
-      # source imports across workspaces. Install the locked workspace toolchain;
-      # installation does not run OpenAPI generation or build service images.
-      - run: pnpm install --frozen-lockfile
       - name: Stage on npm with the candidate manifest
         working-directory: apps/cli
         run: |
