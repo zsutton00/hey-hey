@@ -37,9 +37,13 @@ import type { FileTouchServiceHistorySortBy } from '../models.js';
 // @ts-ignore
 import type { FileTouchServiceHistorySortOrder } from '../models.js';
 // @ts-ignore
+import type { GetProjectChangeCommitOutcome200Response } from '../models.js';
+// @ts-ignore
 import type { GetProjectReportUsageTrends200Response } from '../models.js';
 // @ts-ignore
 import type { LaunchEvalRun201Response } from '../models.js';
+// @ts-ignore
+import type { ListProjectChangeCommitTargets200Response } from '../models.js';
 // @ts-ignore
 import type { ListProjectChangePlaces200Response } from '../models.js';
 // @ts-ignore
@@ -154,6 +158,69 @@ export const ReportsApiAxiosParamCreator = function (configuration?: Configurati
             // authentication BearerAuth required
             // http bearer authentication required
             await setBearerAuthToObject(localVarHeaderParameter, configuration)
+
+
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         *
+         * @summary Read the outcome of one commit request from the Changes page
+         * @param {string} organizationId
+         * @param {string} projectId
+         * @param {string} agentSessionId
+         * @param {string} serviceId
+         * @param {string} requestId The &#x60;CommitTargetScope.requestId&#x60; the requester chose for the commit.
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        getProjectChangeCommitOutcome: async (organizationId: string, projectId: string, agentSessionId: string, serviceId: string, requestId: string, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'organizationId' is not null or undefined
+            assertParamExists('getProjectChangeCommitOutcome', 'organizationId', organizationId)
+            // verify required parameter 'projectId' is not null or undefined
+            assertParamExists('getProjectChangeCommitOutcome', 'projectId', projectId)
+            // verify required parameter 'agentSessionId' is not null or undefined
+            assertParamExists('getProjectChangeCommitOutcome', 'agentSessionId', agentSessionId)
+            // verify required parameter 'serviceId' is not null or undefined
+            assertParamExists('getProjectChangeCommitOutcome', 'serviceId', serviceId)
+            // verify required parameter 'requestId' is not null or undefined
+            assertParamExists('getProjectChangeCommitOutcome', 'requestId', requestId)
+            const localVarPath = `/organizations/{organizationId}/projects/{projectId}/reports/changes/commit-outcome`
+                .replace(`{${"organizationId"}}`, encodeURIComponent(String(organizationId)))
+                .replace(`{${"projectId"}}`, encodeURIComponent(String(projectId)));
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'GET', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+            // authentication BearerAuth required
+            // http bearer authentication required
+            await setBearerAuthToObject(localVarHeaderParameter, configuration)
+
+            if (agentSessionId !== undefined) {
+                localVarQueryParameter['agentSessionId'] = agentSessionId;
+            }
+
+            if (serviceId !== undefined) {
+                localVarQueryParameter['serviceId'] = serviceId;
+            }
+
+            if (requestId !== undefined) {
+                localVarQueryParameter['requestId'] = requestId;
+            }
 
 
 
@@ -283,6 +350,78 @@ export const ReportsApiAxiosParamCreator = function (configuration?: Configurati
             // authentication BearerAuth required
             // http bearer authentication required
             await setBearerAuthToObject(localVarHeaderParameter, configuration)
+
+
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * Session and Service pairs with uncommitted IMPLEMENT records matching the same filters as listProjectChanges, across all pages. Each pair describes all of its uncommitted records. committed=true returns no targets.
+         * @summary List the sessions and Services a bulk commit would commit
+         * @param {string} organizationId
+         * @param {string} projectId
+         * @param {string} [agentSessionId]
+         * @param {string} [serviceId]
+         * @param {string} [taskId]
+         * @param {string} [featureId]
+         * @param {boolean} [committed]
+         * @param {string} [placeKey]
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        listProjectChangeCommitTargets: async (organizationId: string, projectId: string, agentSessionId?: string, serviceId?: string, taskId?: string, featureId?: string, committed?: boolean, placeKey?: string, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'organizationId' is not null or undefined
+            assertParamExists('listProjectChangeCommitTargets', 'organizationId', organizationId)
+            // verify required parameter 'projectId' is not null or undefined
+            assertParamExists('listProjectChangeCommitTargets', 'projectId', projectId)
+            const localVarPath = `/organizations/{organizationId}/projects/{projectId}/reports/changes/commit-targets`
+                .replace(`{${"organizationId"}}`, encodeURIComponent(String(organizationId)))
+                .replace(`{${"projectId"}}`, encodeURIComponent(String(projectId)));
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'GET', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+            // authentication BearerAuth required
+            // http bearer authentication required
+            await setBearerAuthToObject(localVarHeaderParameter, configuration)
+
+            if (agentSessionId !== undefined) {
+                localVarQueryParameter['agentSessionId'] = agentSessionId;
+            }
+
+            if (serviceId !== undefined) {
+                localVarQueryParameter['serviceId'] = serviceId;
+            }
+
+            if (taskId !== undefined) {
+                localVarQueryParameter['taskId'] = taskId;
+            }
+
+            if (featureId !== undefined) {
+                localVarQueryParameter['featureId'] = featureId;
+            }
+
+            if (committed !== undefined) {
+                localVarQueryParameter['committed'] = committed;
+            }
+
+            if (placeKey !== undefined) {
+                localVarQueryParameter['placeKey'] = placeKey;
+            }
 
 
 
@@ -1016,6 +1155,23 @@ export const ReportsApiFp = function(configuration?: Configuration) {
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
+         *
+         * @summary Read the outcome of one commit request from the Changes page
+         * @param {string} organizationId
+         * @param {string} projectId
+         * @param {string} agentSessionId
+         * @param {string} serviceId
+         * @param {string} requestId The &#x60;CommitTargetScope.requestId&#x60; the requester chose for the commit.
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async getProjectChangeCommitOutcome(organizationId: string, projectId: string, agentSessionId: string, serviceId: string, requestId: string, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<GetProjectChangeCommitOutcome200Response>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.getProjectChangeCommitOutcome(organizationId, projectId, agentSessionId, serviceId, requestId, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['ReportsApi.getProjectChangeCommitOutcome']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
          * Aggregates the usage snapshots stored on retained, user-visible project reports into per-execution trends. Each execution counts once using its latest snapshot; averages use complete executions only. A parent\'s snapshot already includes the research sub-agents it launched, so their separate reports are not counted again. Provider, model and effort filters select breakdown contributions: an execution matches when one contribution matches every selected filter, and only matching contributions\' figures count. Buckets use UTC boundaries.
          * @summary Get approximate agent usage trends for a project
          * @param {string} organizationId Organization ID
@@ -1048,6 +1204,26 @@ export const ReportsApiFp = function(configuration?: Configuration) {
             const localVarAxiosArgs = await localVarAxiosParamCreator.getReport(organizationId, reportId, options);
             const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
             const localVarOperationServerBasePath = operationServerMap['ReportsApi.getReport']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * Session and Service pairs with uncommitted IMPLEMENT records matching the same filters as listProjectChanges, across all pages. Each pair describes all of its uncommitted records. committed=true returns no targets.
+         * @summary List the sessions and Services a bulk commit would commit
+         * @param {string} organizationId
+         * @param {string} projectId
+         * @param {string} [agentSessionId]
+         * @param {string} [serviceId]
+         * @param {string} [taskId]
+         * @param {string} [featureId]
+         * @param {boolean} [committed]
+         * @param {string} [placeKey]
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async listProjectChangeCommitTargets(organizationId: string, projectId: string, agentSessionId?: string, serviceId?: string, taskId?: string, featureId?: string, committed?: boolean, placeKey?: string, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<ListProjectChangeCommitTargets200Response>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.listProjectChangeCommitTargets(organizationId, projectId, agentSessionId, serviceId, taskId, featureId, committed, placeKey, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['ReportsApi.listProjectChangeCommitTargets']?.[localVarOperationServerIndex]?.url;
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
@@ -1271,6 +1447,16 @@ export const ReportsApiFactory = function (configuration?: Configuration, basePa
             return localVarFp.deleteReport(requestParameters.organizationId, requestParameters.reportId, options).then((request) => request(axios, basePath));
         },
         /**
+         *
+         * @summary Read the outcome of one commit request from the Changes page
+         * @param {ReportsApiGetProjectChangeCommitOutcomeRequest} requestParameters Request parameters.
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        getProjectChangeCommitOutcome(requestParameters: ReportsApiGetProjectChangeCommitOutcomeRequest, options?: RawAxiosRequestConfig): AxiosPromise<GetProjectChangeCommitOutcome200Response> {
+            return localVarFp.getProjectChangeCommitOutcome(requestParameters.organizationId, requestParameters.projectId, requestParameters.agentSessionId, requestParameters.serviceId, requestParameters.requestId, options).then((request) => request(axios, basePath));
+        },
+        /**
          * Aggregates the usage snapshots stored on retained, user-visible project reports into per-execution trends. Each execution counts once using its latest snapshot; averages use complete executions only. A parent\'s snapshot already includes the research sub-agents it launched, so their separate reports are not counted again. Provider, model and effort filters select breakdown contributions: an execution matches when one contribution matches every selected filter, and only matching contributions\' figures count. Buckets use UTC boundaries.
          * @summary Get approximate agent usage trends for a project
          * @param {ReportsApiGetProjectReportUsageTrendsRequest} requestParameters Request parameters.
@@ -1289,6 +1475,16 @@ export const ReportsApiFactory = function (configuration?: Configuration, basePa
          */
         getReport(requestParameters: ReportsApiGetReportRequest, options?: RawAxiosRequestConfig): AxiosPromise<LaunchEvalRun201Response> {
             return localVarFp.getReport(requestParameters.organizationId, requestParameters.reportId, options).then((request) => request(axios, basePath));
+        },
+        /**
+         * Session and Service pairs with uncommitted IMPLEMENT records matching the same filters as listProjectChanges, across all pages. Each pair describes all of its uncommitted records. committed=true returns no targets.
+         * @summary List the sessions and Services a bulk commit would commit
+         * @param {ReportsApiListProjectChangeCommitTargetsRequest} requestParameters Request parameters.
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        listProjectChangeCommitTargets(requestParameters: ReportsApiListProjectChangeCommitTargetsRequest, options?: RawAxiosRequestConfig): AxiosPromise<ListProjectChangeCommitTargets200Response> {
+            return localVarFp.listProjectChangeCommitTargets(requestParameters.organizationId, requestParameters.projectId, requestParameters.agentSessionId, requestParameters.serviceId, requestParameters.taskId, requestParameters.featureId, requestParameters.committed, requestParameters.placeKey, options).then((request) => request(axios, basePath));
         },
         /**
          * Distinct places across IMPLEMENT records, with record counts, plus a not-recorded entry when such records exist. Accepts the same filters as listProjectChanges except placeKey and paging.
@@ -1420,6 +1616,16 @@ export interface ReportsApiInterface {
     deleteReport(requestParameters: ReportsApiDeleteReportRequest, options?: RawAxiosRequestConfig): AxiosPromise<void>;
 
     /**
+     *
+     * @summary Read the outcome of one commit request from the Changes page
+     * @param {ReportsApiGetProjectChangeCommitOutcomeRequest} requestParameters Request parameters.
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ReportsApiInterface
+     */
+    getProjectChangeCommitOutcome(requestParameters: ReportsApiGetProjectChangeCommitOutcomeRequest, options?: RawAxiosRequestConfig): AxiosPromise<GetProjectChangeCommitOutcome200Response>;
+
+    /**
      * Aggregates the usage snapshots stored on retained, user-visible project reports into per-execution trends. Each execution counts once using its latest snapshot; averages use complete executions only. A parent\'s snapshot already includes the research sub-agents it launched, so their separate reports are not counted again. Provider, model and effort filters select breakdown contributions: an execution matches when one contribution matches every selected filter, and only matching contributions\' figures count. Buckets use UTC boundaries.
      * @summary Get approximate agent usage trends for a project
      * @param {ReportsApiGetProjectReportUsageTrendsRequest} requestParameters Request parameters.
@@ -1438,6 +1644,16 @@ export interface ReportsApiInterface {
      * @memberof ReportsApiInterface
      */
     getReport(requestParameters: ReportsApiGetReportRequest, options?: RawAxiosRequestConfig): AxiosPromise<LaunchEvalRun201Response>;
+
+    /**
+     * Session and Service pairs with uncommitted IMPLEMENT records matching the same filters as listProjectChanges, across all pages. Each pair describes all of its uncommitted records. committed=true returns no targets.
+     * @summary List the sessions and Services a bulk commit would commit
+     * @param {ReportsApiListProjectChangeCommitTargetsRequest} requestParameters Request parameters.
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ReportsApiInterface
+     */
+    listProjectChangeCommitTargets(requestParameters: ReportsApiListProjectChangeCommitTargetsRequest, options?: RawAxiosRequestConfig): AxiosPromise<ListProjectChangeCommitTargets200Response>;
 
     /**
      * Distinct places across IMPLEMENT records, with record counts, plus a not-recorded entry when such records exist. Accepts the same filters as listProjectChanges except placeKey and paging.
@@ -1584,6 +1800,48 @@ export interface ReportsApiDeleteReportRequest {
 }
 
 /**
+ * Request parameters for getProjectChangeCommitOutcome operation in ReportsApi.
+ * @export
+ * @interface ReportsApiGetProjectChangeCommitOutcomeRequest
+ */
+export interface ReportsApiGetProjectChangeCommitOutcomeRequest {
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiGetProjectChangeCommitOutcome
+     */
+    readonly organizationId: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiGetProjectChangeCommitOutcome
+     */
+    readonly projectId: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiGetProjectChangeCommitOutcome
+     */
+    readonly agentSessionId: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiGetProjectChangeCommitOutcome
+     */
+    readonly serviceId: string
+
+    /**
+     * The &#x60;CommitTargetScope.requestId&#x60; the requester chose for the commit.
+     * @type {string}
+     * @memberof ReportsApiGetProjectChangeCommitOutcome
+     */
+    readonly requestId: string
+}
+
+/**
  * Request parameters for getProjectReportUsageTrends operation in ReportsApi.
  * @export
  * @interface ReportsApiGetProjectReportUsageTrendsRequest
@@ -1672,6 +1930,69 @@ export interface ReportsApiGetReportRequest {
      * @memberof ReportsApiGetReport
      */
     readonly reportId: string
+}
+
+/**
+ * Request parameters for listProjectChangeCommitTargets operation in ReportsApi.
+ * @export
+ * @interface ReportsApiListProjectChangeCommitTargetsRequest
+ */
+export interface ReportsApiListProjectChangeCommitTargetsRequest {
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly organizationId: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly projectId: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly agentSessionId?: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly serviceId?: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly taskId?: string
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly featureId?: string
+
+    /**
+     *
+     * @type {boolean}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly committed?: boolean
+
+    /**
+     *
+     * @type {string}
+     * @memberof ReportsApiListProjectChangeCommitTargets
+     */
+    readonly placeKey?: string
 }
 
 /**
@@ -2266,6 +2587,18 @@ export class ReportsApi extends BaseAPI implements ReportsApiInterface {
     }
 
     /**
+     *
+     * @summary Read the outcome of one commit request from the Changes page
+     * @param {ReportsApiGetProjectChangeCommitOutcomeRequest} requestParameters Request parameters.
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ReportsApi
+     */
+    public getProjectChangeCommitOutcome(requestParameters: ReportsApiGetProjectChangeCommitOutcomeRequest, options?: RawAxiosRequestConfig) {
+        return ReportsApiFp(this.configuration).getProjectChangeCommitOutcome(requestParameters.organizationId, requestParameters.projectId, requestParameters.agentSessionId, requestParameters.serviceId, requestParameters.requestId, options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
      * Aggregates the usage snapshots stored on retained, user-visible project reports into per-execution trends. Each execution counts once using its latest snapshot; averages use complete executions only. A parent\'s snapshot already includes the research sub-agents it launched, so their separate reports are not counted again. Provider, model and effort filters select breakdown contributions: an execution matches when one contribution matches every selected filter, and only matching contributions\' figures count. Buckets use UTC boundaries.
      * @summary Get approximate agent usage trends for a project
      * @param {ReportsApiGetProjectReportUsageTrendsRequest} requestParameters Request parameters.
@@ -2287,6 +2620,18 @@ export class ReportsApi extends BaseAPI implements ReportsApiInterface {
      */
     public getReport(requestParameters: ReportsApiGetReportRequest, options?: RawAxiosRequestConfig) {
         return ReportsApiFp(this.configuration).getReport(requestParameters.organizationId, requestParameters.reportId, options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * Session and Service pairs with uncommitted IMPLEMENT records matching the same filters as listProjectChanges, across all pages. Each pair describes all of its uncommitted records. committed=true returns no targets.
+     * @summary List the sessions and Services a bulk commit would commit
+     * @param {ReportsApiListProjectChangeCommitTargetsRequest} requestParameters Request parameters.
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ReportsApi
+     */
+    public listProjectChangeCommitTargets(requestParameters: ReportsApiListProjectChangeCommitTargetsRequest, options?: RawAxiosRequestConfig) {
+        return ReportsApiFp(this.configuration).listProjectChangeCommitTargets(requestParameters.organizationId, requestParameters.projectId, requestParameters.agentSessionId, requestParameters.serviceId, requestParameters.taskId, requestParameters.featureId, requestParameters.committed, requestParameters.placeKey, options).then((request) => request(this.axios, this.basePath));
     }
 
     /**

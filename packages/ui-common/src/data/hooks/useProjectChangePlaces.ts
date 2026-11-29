@@ -39,5 +39,6 @@ export function useProjectChangePlaces(
   return {
     ...query.state,
     places: query.result.data?.places ?? [],
+    refetch: query.result.refetch,
   };
 }

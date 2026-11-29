@@ -404,6 +404,9 @@ export const toRunPromptRequest = (event: ConversationPromptEvent): LocalRunProm
         : {
             promptType: handlerPromptType,
             userMessage: message.userMessage,
+            ...(handlerPromptType === LocalPromptType.Commit && message.commitScope
+              ? { commitScope: message.commitScope }
+              : {}),
           }) as LocalAnyPromptPayload,
       attachments: message.attachments,
       references: { resolved: [], unresolved: [] },

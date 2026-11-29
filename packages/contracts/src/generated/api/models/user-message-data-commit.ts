@@ -21,6 +21,9 @@ import { UserMessageDataCommitAllOfPromptTypeEnum } from './user-message-data-co
 import type { AgentSkillSelection } from './agent-skill-selection.js';
 // May contain unused imports in some cases
 // @ts-ignore
+import type { CommitTargetScope } from './commit-target-scope.js';
+// May contain unused imports in some cases
+// @ts-ignore
 import type { ImplementRuntimeSelection } from './implement-runtime-selection.js';
 // May contain unused imports in some cases
 // @ts-ignore

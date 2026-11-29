@@ -10,15 +10,21 @@ import type { ProjectChangeRecord } from "@hey-hey/ui-common/api";
 import { ChangeRecordRow } from "./ChangeRecordRow";
 import { RecordedEditModal } from "./RecordedEditModal";
 
-const { read, changes, placesHook } = vi.hoisted(() => ({
+const { read, changes, placesHook, commitTargetsHook } = vi.hoisted(() => ({
   read: vi.fn(),
   changes: vi.fn(),
   placesHook: vi.fn(() => ({ places: [] as unknown[] })),
+  commitTargetsHook: vi.fn(() => ({
+    targets: [] as unknown[],
+    hasMore: false,
+    refetch: () => Promise.resolve({ data: undefined }),
+  })),
 }));
 vi.mock("@hey-hey/ui-common/data", () => ({
   useRecordedEdit: read,
   useProjectChanges: changes,
   useProjectChangePlaces: placesHook,
+  useProjectChangeCommitTargets: commitTargetsHook,
   useAgentSession: () => ({
     agentSession: { id: "session", title: "History session" },
   }),
@@ -315,6 +321,40 @@ describe("change record places", () => {
 });
 
 describe("change records", () => {
+  it("offers Commit changes only when the filtered list has uncommitted work", () => {
+    changes.mockReturnValue({
+      page: { records: [], hasMore: false },
+      isLoading: false,
+    });
+    const view = () => (
+      <NuqsTestingAdapter searchParams="?taskId=task&placeKey=key&offset=50">
+        <MemoryRouter>
+          <ChangesView organizationId="org" projectId="project" />
+        </MemoryRouter>
+      </NuqsTestingAdapter>
+    );
+    const { unmount } = render(view());
+
+    expect(screen.getByTestId("changes-commit-button")).toBeDisabled();
+    // Every page of the filtered list is considered, not the visible page.
+    expect(commitTargetsHook).toHaveBeenLastCalledWith(
+      expect.objectContaining({ taskId: "task", placeKey: "key" }),
+    );
+    expect(commitTargetsHook).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ offset: expect.anything() }),
+    );
+
+    commitTargetsHook.mockReturnValue({
+      targets: [{ agentSessionId: "session", serviceId: "service" }],
+      hasMore: false,
+      refetch: () => Promise.resolve({ data: undefined }),
+    });
+    unmount();
+    render(view());
+    expect(screen.getByTestId("changes-commit-button")).toBeEnabled();
+    commitTargetsHook.mockReset();
+  });
+
   it("carries combined URL filters and pagination into the project query", () => {
     changes.mockReturnValue({
       page: { records: [], hasMore: false },

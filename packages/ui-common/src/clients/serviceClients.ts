@@ -1127,6 +1127,18 @@ export class UnifiedApiClient {
     return this.clients.reports.listProjectChangePlaces(...args);
   }
 
+  listProjectChangeCommitTargets(
+    ...args: Parameters<ReportsApi["listProjectChangeCommitTargets"]>
+  ) {
+    return this.clients.reports.listProjectChangeCommitTargets(...args);
+  }
+
+  getProjectChangeCommitOutcome(
+    ...args: Parameters<ReportsApi["getProjectChangeCommitOutcome"]>
+  ) {
+    return this.clients.reports.getProjectChangeCommitOutcome(...args);
+  }
+
   listProjectReports(...args: Parameters<ReportsApi["listProjectReports"]>) {
     return this.clients.reports.listProjectReports(...args);
   }

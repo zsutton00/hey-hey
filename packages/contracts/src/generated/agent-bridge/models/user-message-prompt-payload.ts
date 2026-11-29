@@ -19,6 +19,9 @@
 import type { AgentSkillSelection } from './agent-skill-selection.js';
 // May contain unused imports in some cases
 // @ts-ignore
+import type { CommitTargetScope } from './commit-target-scope.js';
+// May contain unused imports in some cases
+// @ts-ignore
 import type { ImplementRuntimeSelection } from './implement-runtime-selection.js';
 // May contain unused imports in some cases
 // @ts-ignore
@@ -78,4 +81,10 @@ export interface UserMessagePromptPayload {
      * @memberof UserMessagePromptPayload
      */
     'runtime'?: ImplementRuntimeSelection;
+    /**
+     *
+     * @type {CommitTargetScope}
+     * @memberof UserMessagePromptPayload
+     */
+    'commitScope'?: CommitTargetScope;
 }

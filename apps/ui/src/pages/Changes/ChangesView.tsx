@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useTranslation } from "react-i18next";
 import {
+  useProjectChangeCommitTargets,
   useProjectChangePlaces,
   useProjectChanges,
 } from "@hey-hey/ui-common/data";
@@ -20,10 +21,13 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
+import CommitIcon from "@mui/icons-material/Commit";
 import { ChangeRecordRow } from "./ChangeRecordRow";
 import { RecordedEditModal } from "./RecordedEditModal";
+import { CommitChangesModal } from "./CommitChangesModal";
 import { groupChangeRecords, placeLabel, toChangePlace } from "./changePlaces";
 
 const PAGE_SIZE = 50;
@@ -70,7 +74,23 @@ export function ChangesView({
     offset: Math.max(0, filters.offset),
     placeKey: filters.placeKey ?? undefined,
   });
-  const { places } = useProjectChangePlaces(scope);
+  const { places, refetch: refetchPlaces } = useProjectChangePlaces(scope);
+  const [commitOpen, setCommitOpen] = useState(false);
+  const commitTargets = useProjectChangeCommitTargets({
+    ...scope,
+    placeKey: filters.placeKey ?? undefined,
+  });
+  const hasCommitTargets = (commitTargets.targets?.length ?? 0) > 0;
+  const refetchCommitTargets = commitTargets.refetch;
+  const refetchChanges = state.refetch;
+  const readFreshCommitTargets = useCallback(async () => {
+    const result = await refetchCommitTargets();
+    return result.data?.targets ?? null;
+  }, [refetchCommitTargets]);
+  const handleCommitted = useCallback(() => {
+    void refetchChanges();
+    void refetchPlaces();
+  }, [refetchChanges, refetchPlaces]);
   const groups =
     filters.groupBy === "place" && state.page
       ? groupChangeRecords(state.page.records, places)
@@ -102,13 +122,32 @@ export function ChangesView({
   };
   return (
     <Stack spacing={2} data-testid="changes-view">
-      <Stack spacing={0.5}>
-        <Typography variant="h5" component="h1">
-          {t("changes.title")}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {t("changes.subtitle")}
-        </Typography>
+      <Stack direction="row" spacing={2} alignItems="flex-start">
+        <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="h5" component="h1">
+            {t("changes.title")}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {t("changes.subtitle")}
+          </Typography>
+        </Stack>
+        <Tooltip
+          title={
+            hasCommitTargets ? "" : t("changes.bulkCommit.buttonUnavailable")
+          }
+        >
+          <span>
+            <Button
+              variant="contained"
+              startIcon={<CommitIcon />}
+              disabled={!hasCommitTargets}
+              onClick={() => setCommitOpen(true)}
+              data-testid="changes-commit-button"
+            >
+              {t("changes.bulkCommit.button")}
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
       <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
         <ServiceSelector
@@ -247,6 +286,21 @@ export function ChangesView({
           {t("changes.next")}
         </Button>
       </Stack>
+      {commitOpen && (
+        <CommitChangesModal
+          organizationId={organizationId}
+          projectId={projectId}
+          onClose={() => {
+            setCommitOpen(false);
+            void refetchCommitTargets();
+          }}
+          targets={commitTargets.targets}
+          hasMore={commitTargets.hasMore}
+          loadFailed={Boolean(commitTargets.error)}
+          readFreshTargets={readFreshCommitTargets}
+          onCommitted={handleCommitted}
+        />
+      )}
       {selection && (
         <RecordedEditModal
           organizationId={organizationId}

@@ -22,6 +22,9 @@ import type { Action } from './action.js';
 import type { AgentTrigger } from './agent-trigger.js';
 // May contain unused imports in some cases
 // @ts-ignore
+import type { CommitOutcomeMarker } from './commit-outcome-marker.js';
+// May contain unused imports in some cases
+// @ts-ignore
 import type { CompactionNoticeMarker } from './compaction-notice-marker.js';
 // May contain unused imports in some cases
 // @ts-ignore
@@ -123,6 +126,12 @@ export interface SystemMessageData {
      * @memberof SystemMessageData
      */
     'noticeSeverity'?: SystemMessageDataNoticeSeverityEnum;
+    /**
+     *
+     * @type {CommitOutcomeMarker}
+     * @memberof SystemMessageData
+     */
+    'commitOutcome'?: CommitOutcomeMarker;
     /**
      *
      * @type {CompactionNoticeMarker}

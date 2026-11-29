@@ -26,6 +26,9 @@ import type { AgentTrigger } from './agent-trigger.js';
 import type { ArtifactInsight } from './artifact-insight.js';
 // May contain unused imports in some cases
 // @ts-ignore
+import type { CommitOutcomeMarker } from './commit-outcome-marker.js';
+// May contain unused imports in some cases
+// @ts-ignore
 import type { CompactionNoticeMarker } from './compaction-notice-marker.js';
 // May contain unused imports in some cases
 // @ts-ignore

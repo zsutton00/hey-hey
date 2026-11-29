@@ -28,6 +28,12 @@ export interface CommitReportPayloadAllOfHashes {
      */
     'implementReportIds'?: Array<string>;
     /**
+     * The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits.
+     * @type {string}
+     * @memberof CommitReportPayloadAllOfHashes
+     */
+    'requestId'?: string;
+    /**
      * Session service id of the repository this commit landed in.
      * @type {string}
      * @memberof CommitReportPayloadAllOfHashes

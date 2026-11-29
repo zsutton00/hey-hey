@@ -129,6 +129,9 @@ export function messageControllerInputs(
       input.runtime
         ? { runtime: input.runtime }
         : {}),
+      ...(input.promptType === "commit" && input.scope
+        ? { commitScope: input.scope }
+        : {}),
     },
   };
 }

@@ -198,4 +198,6 @@ export * from "./hooks/useProviderSessionTranscript";
 export { evalRunStatusLabel } from "./evalRunStatusLabel";
 export * from "./hooks/useProjectChanges";
 export * from "./hooks/useProjectChangePlaces";
+export * from "./hooks/useProjectChangeCommitTargets";
+export * from "./hooks/useProjectChangeCommitOutcome";
 export * from "./hooks/useRecordedEdit";
