@@ -1,16 +1,12 @@
-import {
-  Badge,
-  Box,
-  SvgIcon,
-  type SxProps,
-  type Theme,
-} from "@mui/material";
+import { Badge, Box, SvgIcon, type SxProps, type Theme } from "@mui/material";
 import { AgentSessionOutputAttentionState } from "../../api";
 
 export interface AgentSessionOutputAttentionIndicatorProps {
   state: AgentSessionOutputAttentionState | undefined;
   sx?: SxProps<Theme>;
 }
+
+export const AGENT_SESSION_MESSAGE_READY_LABEL = "New response";
 
 export const AgentSessionOutputAttentionIndicator = ({
   state,
@@ -22,7 +18,7 @@ export const AgentSessionOutputAttentionIndicator = ({
 
   return (
     <Box
-      aria-label="New response"
+      aria-label={AGENT_SESSION_MESSAGE_READY_LABEL}
       aria-live="polite"
       data-output-attention-state={state}
       data-testid="agent-session-output-attention-indicator"

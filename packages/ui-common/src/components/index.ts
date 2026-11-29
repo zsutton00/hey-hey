@@ -106,6 +106,7 @@ export type {
   MentionExpansionSettings,
   MentionPresentation,
 } from "./shared/MentionExpansionContext";
+export { getActivitySpinnerSx } from "./shared/SubtleActivityIcon";
 export { HtmlCssSectionRenderer } from "./shared/HtmlCssSectionRenderer";
 export type { HtmlCssSectionRendererProps } from "./shared/HtmlCssSectionRenderer";
 export { StructuredMockupSectionRenderer } from "./shared/StructuredMockupSectionRenderer";
