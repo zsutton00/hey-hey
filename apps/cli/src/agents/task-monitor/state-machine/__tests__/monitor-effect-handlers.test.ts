@@ -5,6 +5,9 @@ import {
 } from '../../../../shared/runtime/components/AgentSession/capabilityCatalog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buildTaskMonitorRunEffectPayload } from '../../../../commands/agent-session-starter';
+import { taskMonitorStateStoreCodec } from '../machine';
+import { taskMonitorLaunchInputFromDeclaration } from '../launch-effect-handlers';
 import { NOOP_LOGGER } from '../../../../server/logger';
 import { createTestPlatformAuthContext } from '../../../../server/monitors/test-owners.test-support';
 import type { TaskMonitorPlanGuidance } from '@hey-hey/contracts/agent-bridge';
@@ -501,6 +504,59 @@ describe('Task Monitor kinds selected per monitor in one project', () => {
 });
 
 describe('Task Monitor launch validation effect', () => {
+  it('dispatches a fixed mode and rejects an old coding method before activating the node', async () => {
+    const kind = {
+      ...directResultKind(),
+      allowedLaunchMethods: [],
+      fixedAgentMode: 'test_runner',
+    } satisfies WorkItemTypeMonitorKind;
+    const runtime = makeRuntime([kind]);
+    const readNode = vi.spyOn(runtime, 'readNodeItem').mockResolvedValue({
+      ...task(TASK_A_ID, 'ACTIVE'),
+      type: kind.allowedNodeTypes[0]!,
+      serviceIds: [],
+    });
+    vi.spyOn(runtime, 'readMonitor').mockResolvedValue(monitor(0, 'ACTIVE', null, kind.key));
+    const logError = vi.spyOn(NOOP_LOGGER, 'error');
+    const handler = new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER);
+    const effect = { ...validationEffect(0), kindKey: kind.key };
+    const failure = await handler.execute(effect);
+    expect(failure.outcome.type).toBe('LAUNCH_VALIDATION_FAILED');
+    expect(logError).toHaveBeenCalledWith(
+      'task_monitor.machine.launch_validation.failed',
+      expect.objectContaining({
+        reason: expect.stringContaining('fixes agent mode "test_runner"'),
+      }),
+    );
+    expect(readNode).not.toHaveBeenCalled();
+
+    const entry = executionPlan[0]!;
+    const result = await handler.execute({
+      ...effect,
+      executionPlan: [{ ...entry, method: undefined }],
+      requestedLaunchConfig: { ...effect.requestedLaunchConfig, method: undefined },
+    });
+    const outcome = taskMonitorStateStoreCodec.decodeOutcome(
+      JSON.parse(JSON.stringify(result.outcome)),
+    );
+    expect(outcome.type).toBe('LAUNCH_VALIDATED');
+    if (outcome.type !== 'LAUNCH_VALIDATED') {
+      throw new Error('Expected a validated monitor launch.');
+    }
+    const launch = buildTaskMonitorRunEffectPayload(
+      taskMonitorLaunchInputFromDeclaration(outcome.launch),
+      SESSION_A_ID,
+      'paired-machine',
+      COORDINATOR_CONVERSATION_ID,
+      crypto.randomUUID(),
+    );
+    expect(launch).toMatchObject({
+      handlerPromptType: 'test_runner',
+      payload: { promptType: 'test_runner', testRun: { targetItemId: TASK_A_ID } },
+    });
+    expect(launch.config).not.toHaveProperty('method');
+  });
+
   it('accepts a runtime-only model and service tier from the initialized shared catalog', async () => {
     setCapabilityCatalogForTests([
       {

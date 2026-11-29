@@ -29,6 +29,7 @@ import {
   TaskMonitorLaunchMethod,
   TaskMonitorLaunchProvider,
   TaskMonitorReasoningEffort,
+  WorkItemTypeMonitorFixedAgentMode,
   WorkItemTypeMonitorSetupSettingKey,
 } from '../../shared/api/index';
 import { Configuration, WorkItemTypesApi } from '../../shared/api/index';
@@ -397,7 +398,8 @@ const monitorSetupSettingSchema = z
 const monitorKindShape = {
   key: z.string().min(1),
   allowedNodeTypes: z.array(z.string()).min(1),
-  allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)).min(1),
+  allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)),
+  fixedAgentMode: z.nativeEnum(WorkItemTypeMonitorFixedAgentMode).optional(),
   allowedRuntimeProviders: z.array(z.nativeEnum(TaskMonitorLaunchProvider)).min(1),
   allowedReasoningEfforts: z.array(z.nativeEnum(TaskMonitorReasoningEffort)).min(1),
   start: monitorKindStartSchema.optional(),
@@ -418,6 +420,7 @@ const monitorKindSchema = z
       key: value.key,
       allowedNodeTypes: value.allowedNodeTypes,
       allowedLaunchMethods: value.allowedLaunchMethods,
+      ...(value.fixedAgentMode === undefined ? {} : { fixedAgentMode: value.fixedAgentMode }),
       allowedRuntimeProviders: value.allowedRuntimeProviders,
       allowedReasoningEfforts: value.allowedReasoningEfforts,
       ...(value.acceptance !== undefined ? { acceptance: value.acceptance } : {}),

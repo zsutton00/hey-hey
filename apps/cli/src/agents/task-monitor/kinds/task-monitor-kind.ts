@@ -1,5 +1,8 @@
 import { parseEffectiveWorkItemTypeDefinition } from '../../prompts/work-item-type-registry';
-import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
+import {
+  monitorNodeLaunchIssues,
+  monitorOperationPolicyIssues,
+} from '@hey-hey/contracts/monitor-kind-policy';
 import { z } from 'zod';
 import {
   type TaskMonitorLaunchConfig,
@@ -66,9 +69,18 @@ export type TaskMonitorDirectVerdict =
 export type TaskMonitorKindConfiguration = Required<
   Pick<
     WorkItemTypeMonitorKind,
-    'key' | 'allowedNodeTypes' | 'start' | 'done' | 'supervision' | 'acceptance'
+    | 'key'
+    | 'allowedNodeTypes'
+    | 'allowedLaunchMethods'
+    | 'allowedRuntimeProviders'
+    | 'allowedReasoningEfforts'
+    | 'start'
+    | 'done'
+    | 'supervision'
+    | 'acceptance'
   >
->;
+> &
+  Pick<WorkItemTypeMonitorKind, 'fixedAgentMode'>;
 
 /** A monitor's effective kind cannot run; the message names the kind, field, value and cause. */
 export class TaskMonitorKindConfigurationError extends Error {
@@ -109,7 +121,7 @@ export function taskMonitorKindConfiguration(
   if (issues.length > 0) {
     throw new TaskMonitorKindConfigurationError(issues.join('; '));
   }
-  return { key, allowedNodeTypes: kind.allowedNodeTypes, start, done, supervision, acceptance };
+  return { ...kind, key, start, done, supervision, acceptance };
 }
 
 /** Reads current project policy without consumer defaults or policy pinning. */
@@ -222,6 +234,14 @@ export class TaskMonitorKind {
       task: node,
       status: start.status,
     });
+  }
+
+  public get fixedAgentMode(): WorkItemTypeMonitorKind['fixedAgentMode'] {
+    return this.configuration.fixedAgentMode;
+  }
+
+  public launchIssues(launch: Parameters<typeof monitorNodeLaunchIssues>[1]): string[] {
+    return monitorNodeLaunchIssues(this.configuration, launch);
   }
 
   /** Maps the node to its launch conversation: Plan runs FeatureSync, others AgentSession. */

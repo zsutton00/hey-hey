@@ -7,7 +7,11 @@ import type {
 } from '@hey-hey/contracts/api/models';
 import { assertTaskMonitorFollowUpsPreserved } from './task-monitor-follow-ups';
 import { validateTaskMonitorExecutionDefinitionContent } from './task-monitor-execution-definition.validator';
-import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
+import {
+  monitorNodeLaunchIssues,
+  monitorOperationPolicyIssues,
+  monitorSetupSettingUnavailableReason,
+} from '@hey-hey/contracts/monitor-kind-policy';
 
 const logger = new Logger('TaskMonitorKind');
 
@@ -74,7 +78,10 @@ export function resolveMonitorKindsCompatibility(
       resolved.setupSettings === undefined &&
       policySource.setupSettings !== undefined
     ) {
-      resolved.setupSettings = policySource.setupSettings;
+      resolved.setupSettings = policySource.setupSettings.filter(
+        ({ setting }) =>
+          monitorSetupSettingUnavailableReason(resolved, setting) === undefined,
+      );
     }
     return resolved;
   });
@@ -161,22 +168,11 @@ export function taskMonitorKindIssues(
       );
     }
 
-    const launch = node.launchConfiguration;
-    const launchChecks = [
-      ['launch method', launch.method, kind.allowedLaunchMethods],
-      ['runtime provider', launch.provider, kind.allowedRuntimeProviders],
-      [
-        'reasoning effort',
-        launch.reasoningEffort,
-        kind.allowedReasoningEfforts,
-      ],
-    ] as const;
-    for (const [what, value, allowed] of launchChecks) {
-      if (!(allowed as readonly string[]).includes(value)) {
-        issues.push(
-          `${nodeLabel} uses ${what} "${value}", which the "${kind.key}" monitor kind does not allow (allowed: ${allowed.join(', ')})`,
-        );
-      }
+    for (const issue of monitorNodeLaunchIssues(
+      kind,
+      node.launchConfiguration,
+    )) {
+      issues.push(`${nodeLabel} ${issue}`);
     }
   });
 

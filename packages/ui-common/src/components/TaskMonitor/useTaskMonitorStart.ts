@@ -120,7 +120,9 @@ const buildLaunchConfig = (
   const worktree = resolveWorktree(launchPolicy);
   return {
     taskId: launchNode.taskId,
-    method: configuration.method,
+    ...(configuration.method === undefined
+      ? {}
+      : { method: configuration.method }),
     provider: configuration.provider,
     model: configuration.model,
     reasoningEffort: configuration.reasoningEffort,

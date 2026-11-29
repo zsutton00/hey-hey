@@ -2126,7 +2126,6 @@ TaskMonitorLaunchConfig:
   additionalProperties: false
   required:
     - taskId
-    - method
     - provider
     - model
     - reasoningEffort
@@ -2135,6 +2134,7 @@ TaskMonitorLaunchConfig:
       type: string
       format: uuid
     method:
+      description: Required for a kind that offers coding methods. Omitted for a fixed-mode kind.
       $ref: "./work-items.yaml#/TaskMonitorLaunchMethod"
     provider:
       $ref: "./work-items.yaml#/TaskMonitorLaunchProvider"

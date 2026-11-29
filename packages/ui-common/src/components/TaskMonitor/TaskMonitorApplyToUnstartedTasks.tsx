@@ -1,3 +1,4 @@
+import type { RuntimeSettingField } from "../AgentSession/ModelSelector";
 import { Alert, Box, Button } from "@mui/material";
 import isEqual from "lodash/isEqual.js";
 import { useState } from "react";
@@ -7,6 +8,7 @@ import type {
   TaskMonitorLaunchMethod,
 } from "../../api";
 import type { RuntimeModelCatalogSource } from "../AgentSession/useRuntimeModelCatalog";
+import type { RuntimeAllowlist } from "../AgentSession/surfaceSelectionMemory";
 import { useRuntimeModelCatalog } from "../AgentSession/useRuntimeModelCatalog";
 import { getErrorMessage } from "../../utils/errorUtils";
 import logger from "../../utils/logger";
@@ -36,6 +38,9 @@ export function TaskMonitorApplyToUnstartedTasks({
   seed,
   unstartedConfigurations,
   allowedLaunchMethods,
+  runtimeAllowlist,
+  showMethod,
+  visibleRuntimeFields,
   catalogSource,
   onApply,
 }: {
@@ -44,6 +49,9 @@ export function TaskMonitorApplyToUnstartedTasks({
   /** The saved setup of each task that has not started. */
   unstartedConfigurations: readonly TaskMonitorExecutionNodeLaunchConfiguration[];
   allowedLaunchMethods: readonly TaskMonitorLaunchMethod[];
+  runtimeAllowlist: RuntimeAllowlist | undefined;
+  showMethod: boolean;
+  visibleRuntimeFields: ReadonlySet<RuntimeSettingField> | undefined;
   catalogSource: RuntimeModelCatalogSource | null;
   onApply: (
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
@@ -114,6 +122,9 @@ export function TaskMonitorApplyToUnstartedTasks({
           testIdPrefix="task-monitor-apply-unstarted-runtime"
           value={draft}
           allowedLaunchMethods={allowedLaunchMethods}
+          runtimeAllowlist={runtimeAllowlist}
+          showMethod={showMethod}
+          visibleRuntimeFields={visibleRuntimeFields}
           catalogSource={catalogSource}
           disabled={isApplying}
           onChange={(patch) => {

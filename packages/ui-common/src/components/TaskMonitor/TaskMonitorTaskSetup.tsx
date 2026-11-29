@@ -24,6 +24,7 @@ import {
   taskServiceIds,
   type TaskMonitorTaskServicesControl,
 } from "./taskMonitorStartReadiness";
+import { useMonitorKind } from "./useMonitorKind";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 /** What every task card needs to show and change its own session setup. */
@@ -76,7 +77,9 @@ const launchSummary = (
     PROVIDER_LABELS[configuration.provider],
     modelLabel,
     EFFORT_LABELS[configuration.reasoningEffort],
-    LAUNCH_METHOD_LABELS[configuration.method],
+    ...(configuration.method === undefined
+      ? []
+      : [LAUNCH_METHOD_LABELS[configuration.method]]),
     ...(configuration.fastMode ? ["Fast mode"] : []),
   ];
 };
@@ -98,18 +101,25 @@ export function TaskMonitorTaskSetup({
   onOpenSession: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const monitorKind = useMonitorKind(
+    setup.organizationId,
+    projectId,
+    setup.monitorKindKey,
+  );
+  const showsServiceSetup = monitorKind?.fixedAgentMode === undefined;
   const serviceList = useServices(setup.organizationId, {
     projectId,
-    enabled: Boolean(setup.organizationId && projectId),
+    enabled: showsServiceSetup && Boolean(setup.organizationId && projectId),
   });
   const serviceIds = taskServiceIds(node);
   const updating = setup.services.updatingTaskIds.includes(node.taskId);
   const serviceError = setup.services.errorsByTaskId[node.taskId] ?? null;
   const editable = setup.editable && node.session.kind === "none";
   const showsEditor = editable && editing;
-  const needsService = setup.editable && needsServiceBeforeStart(node);
+  const needsService =
+    showsServiceSetup && setup.editable && needsServiceBeforeStart(node);
   const summary = [
-    serviceSummary(serviceIds, serviceList),
+    ...(showsServiceSetup ? [serviceSummary(serviceIds, serviceList)] : []),
     ...launchSummary(node.launchConfiguration),
   ].join(" · ");
 
@@ -176,7 +186,7 @@ export function TaskMonitorTaskSetup({
           )}
         </Box>
       ) : null}
-      {serviceError ? (
+      {showsServiceSetup && serviceError ? (
         <Alert severity="error" data-testid="task-monitor-task-service-error">
           {serviceError}
         </Alert>
@@ -225,9 +235,11 @@ export function TaskMonitorTaskSetup({
       )}
       {showsEditor ? (
         <Stack spacing={1.5} data-testid="task-monitor-task-setup-editor">
-          <Box data-testid="task-monitor-task-setup-service">
-            {serviceSelector}
-          </Box>
+          {showsServiceSetup && (
+            <Box data-testid="task-monitor-task-setup-service">
+              {serviceSelector}
+            </Box>
+          )}
           <TaskMonitorLaunchConfigurationEditor
             organizationId={setup.organizationId}
             projectId={projectId}

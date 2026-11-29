@@ -155,7 +155,7 @@ export interface TaskMonitorCanonicalEvidence {
     /** Saved runtime the Review sub-agent runs on; absent means the task session's runtime. */
     reviewRuntime?: TaskMonitorRuntimeSelection;
     launch: {
-      method: string;
+      method?: string;
       provider: string;
       model: string;
       reasoningEffort: string;
@@ -467,7 +467,9 @@ export const loadTaskMonitorCanonicalEvidence = async (
         ? { reviewRuntime: executionDefinition.launchPolicy.terminalSupervision.reviewRuntime }
         : {}),
       launch: {
-        method: currentNode.launchConfiguration.method,
+        ...(currentNode.launchConfiguration.method === undefined
+          ? {}
+          : { method: currentNode.launchConfiguration.method }),
         provider: currentNode.launchConfiguration.provider,
         model: currentNode.launchConfiguration.model,
         reasoningEffort: currentNode.launchConfiguration.reasoningEffort,

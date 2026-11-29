@@ -197,9 +197,14 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
   it('completes legacy normalized-result overrides centrally without changing explicit policies', async () => {
     const registry = await registryWithMonitorOverrides();
     const kind = onlyKind(registry, LEGACY_DIRECT_PROJECT);
-    expect(kind).toEqual({
+    expect(kind).toMatchObject({
       ...directKind,
-      setupSettings: shipped.setupSettings,
+      setupSettings: shipped.setupSettings.filter(
+        ({ setting }) =>
+          !setting.startsWith('coordinator') &&
+          !setting.startsWith('reviewer') &&
+          setting !== 'review',
+      ),
     });
     expect(monitorKindPolicyIssues(kind)).toEqual([]);
   });

@@ -1,4 +1,7 @@
-import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
+import {
+  monitorOperationPolicyIssues,
+  monitorSetupSettingUnavailableReason,
+} from '@hey-hey/contracts/monitor-kind-policy';
 import { Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { AgentEdgeCategory } from '@hey-hey/contracts/api/models';
@@ -18,7 +21,10 @@ import {
   WorkItemTypeMonitorSetupSettingKey,
 } from '@hey-hey/contracts/api/models';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
-import { TaskMonitorLaunchMethod } from '@hey-hey/contracts/api/models';
+import {
+  TaskMonitorLaunchMethod,
+  WorkItemTypeMonitorFixedAgentMode,
+} from '@hey-hey/contracts/api/models';
 import { TaskMonitorLaunchProvider } from '@hey-hey/contracts/api/models';
 import { TaskMonitorReasoningEffort } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeGraphAction } from '@hey-hey/contracts/api/models';
@@ -225,7 +231,8 @@ const monitorKindShapeSchema = z
   .object({
     key: z.string().min(1),
     allowedNodeTypes: z.array(z.string()).min(1),
-    allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)).min(1),
+    allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)),
+    fixedAgentMode: z.nativeEnum(WorkItemTypeMonitorFixedAgentMode).optional(),
     allowedRuntimeProviders: z
       .array(z.nativeEnum(TaskMonitorLaunchProvider))
       .min(1),
@@ -255,17 +262,6 @@ const monitorKindShapeSchema = z
 
 const logger = new Logger('WorkItemTypeMonitorSetup');
 const Setting = WorkItemTypeMonitorSetupSettingKey;
-const supervisionSettings = new Set<WorkItemTypeMonitorSetupSettingKey>([
-  Setting.CoordinatorProvider,
-  Setting.CoordinatorModel,
-  Setting.CoordinatorEffort,
-  Setting.CoordinatorFastMode,
-  Setting.Review,
-  Setting.ReviewerProvider,
-  Setting.ReviewerModel,
-  Setting.ReviewerEffort,
-  Setting.ReviewerFastMode,
-]);
 const fastModeValues = ['false', 'true'];
 
 const setupSettingSchema: z.ZodType<WorkItemTypeMonitorSetupSetting> = z
@@ -342,14 +338,9 @@ function parseMonitorSetup(
     const { setting, default: initialValue, allowedValues } = parsed.data;
     const domain = domains[setting];
     const effectiveAllowedValues = allowedValues ?? domain;
-    let cause: string | undefined;
+    let cause = monitorSetupSettingUnavailableReason(kind, setting);
     if (seen.has(setting)) {
       cause = 'declared more than once';
-    } else if (
-      kind.supervision?.type === 'DIRECT_ACCEPTANCE' &&
-      supervisionSettings.has(setting)
-    ) {
-      cause = 'unavailable under direct acceptance';
     } else if (
       allowedValues &&
       new Set(allowedValues).size !== allowedValues.length

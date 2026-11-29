@@ -1,3 +1,5 @@
+import { monitorRuntimeFields } from "./taskMonitorSetupFields";
+import { TaskMonitorNodeOutcomes } from "./TaskMonitorNodeOutcomes";
 import { TaskMonitorAddItems } from "./TaskMonitorAddItems";
 import type { TaskResponseDto } from "../../api/api";
 import {
@@ -16,6 +18,9 @@ import {
   MessageType,
   TaskMonitorFollowUpState,
   TaskMonitorReviewMode,
+  WorkStatus,
+  WorkItemTypeMonitorSetupSettingKey,
+  type WorkItemTypeMonitorFixedAgentMode,
   type MachineDto,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
   type SubmitTaskMonitorCommandResponseDto,
@@ -91,6 +96,10 @@ const SIDE_BY_SIDE_BREAKPOINT = "lg";
 
 /** Theme spacing between visible side-by-side panes (12px). */
 const PANE_GAP = 1.5;
+
+const FIXED_MODE_LABELS: Record<WorkItemTypeMonitorFixedAgentMode, string> = {
+  test_runner: "Playwright Test Runner",
+};
 
 export interface TaskMonitorWorkspaceProps {
   organizationId: string;
@@ -392,24 +401,42 @@ export const TaskMonitorWorkspace = ({
     projectId,
     definition.kind,
   );
+  const usesCoordinator =
+    monitorKind?.supervision?.type !== "DIRECT_ACCEPTANCE";
   const coordinator = useTaskMonitorCoordinatorConversation({
     organizationId,
     projectId,
     monitorId,
-    sessionDate: monitorSessionDate,
+    sessionDate: monitorKind && usesCoordinator ? monitorSessionDate : null,
   });
-  const coordinatorSession = coordinator.session;
+  const coordinatorSession = usesCoordinator ? coordinator.session : null;
   const coordinatorConversationId = coordinatorSession?.conversationId?.trim();
   // A started monitor already runs on the machine its coordinator session was
   // bound to; the picker only decides where a monitor that has not started goes.
   const selectedMachineId = coordinatorSession?.machineId ?? pickedMachineId;
 
-  const worktreeBranch = definition.launchPolicy.worktree?.branch ?? null;
+  const settings = new Set(
+    monitorKind?.setupSettings?.map(({ setting }) => setting),
+  );
+  const setting = WorkItemTypeMonitorSetupSettingKey;
+  const coordinatorFields = monitorRuntimeFields(settings, "coordinator");
+  const reviewerFields = monitorRuntimeFields(settings, "reviewer");
+  const runFields = monitorRuntimeFields(settings, "run");
+  const showCoordinatorRuntime = coordinatorFields.size > 0;
+  const showReviewerRuntime = reviewerFields.size > 0;
+  const showRunRuntime = settings.has(setting.RunMethod) || runFields.size > 0;
+  const showMachine = settings.has(setting.Machine);
+  const showWorktree = settings.has(setting.WorktreeBranch);
+  const showReview = settings.has(setting.Review);
+  const worktreeBranch = showWorktree
+    ? (definition.launchPolicy.worktree?.branch ?? null)
+    : null;
   const readiness = resolveTaskMonitorStartReadiness({
     nodes,
+    requiresTaskService: monitorKind?.fixedAgentMode === undefined,
     updatingServiceTaskIds: taskServices.updatingTaskIds,
     worktreeBranch,
-    worktreeBranchPending,
+    worktreeBranchPending: showWorktree && worktreeBranchPending,
   });
 
   const state = resolveTaskMonitorWorkspaceState({
@@ -498,7 +525,7 @@ export const TaskMonitorWorkspace = ({
         void onCommand(command);
         return;
       }
-      if (!selectedMachineId || !coordinatorSession) {
+      if (!selectedMachineId || (usesCoordinator && !coordinatorSession)) {
         setCoordinatorError(
           "The Task Monitor coordinator or its machine is not ready. Try again in a moment.",
         );
@@ -508,12 +535,16 @@ export const TaskMonitorWorkspace = ({
       // Start and Resume run the coordinator on the chosen machine first.
       setCoordinatorError(null);
       setBindingCommand(command);
-      void bindGraphConversationAgentSessionMachine({
-        organizationId,
-        projectId,
-        agentSessionId: coordinatorSession.id,
-        machineId: selectedMachineId,
-      })
+      const bindMachine =
+        usesCoordinator && coordinatorSession
+          ? bindGraphConversationAgentSessionMachine({
+              organizationId,
+              projectId,
+              agentSessionId: coordinatorSession.id,
+              machineId: selectedMachineId,
+            })
+          : Promise.resolve();
+      void bindMachine
         .then(async () => {
           startIntent.current = command === "START" && setup;
           setBindingCommand(null);
@@ -543,6 +574,7 @@ export const TaskMonitorWorkspace = ({
       projectId,
       selectedMachineId,
       setup,
+      usesCoordinator,
     ],
   );
 
@@ -645,124 +677,149 @@ export const TaskMonitorWorkspace = ({
   const waitingNode =
     nodes.find((node) => node.taskId === state.waitingTaskId) ?? null;
 
+  const retainedMonitor =
+    executionState.status === "retained" ? executionState : null;
+  const snapshot = retainedMonitor?.state.projection;
+
   const settingsContent = (
     <>
       <Typography variant="h6" sx={{ px: 2, pt: 1 }}>
         Task Monitor settings
       </Typography>
       <Stack spacing={1.5} sx={{ px: 2, py: 1 }}>
-        <TaskMonitorSettingsSection
-          title="Task Monitor"
-          explanation="The agent that supervises this run. It starts each task's session in order, decides when work needs review and when a task is done, and answers or raises questions from the sessions."
-          testId="task-monitor-agent-section"
-        >
-          <TaskMonitorRuntimeGroup
-            label="Runs on"
-            testId="task-monitor-coordinator-runtime"
-            value={definition.coordinatorRuntime ?? null}
-            catalogSource={catalogSource}
-            editable={editableSetup}
-            isSaving={isSavingLaunchConfiguration}
-            onSave={onSaveCoordinatorRuntime}
-            onBusyChange={setIsSavingSetting}
-            defaultLabel="Default (provider default model and effort)"
-          />
-          <Typography variant="caption" color="text.secondary">
-            Only the supervising agent. Each task&apos;s session is set on its
-            card.
+        {monitorKind?.fixedAgentMode && (
+          <Typography variant="body2">
+            Agent mode: {FIXED_MODE_LABELS[monitorKind.fixedAgentMode]}
           </Typography>
-        </TaskMonitorSettingsSection>
-        <TaskMonitorSettingsSection
-          title="Machine"
-          explanation="Where the task sessions run."
-          testId="task-monitor-machine-section"
-        >
-          {machines.length > 0 ? (
-            <Stack spacing={0.5} data-testid="task-monitor-session-machine">
-              <Typography variant="overline" color="text.secondary">
-                Sessions run on
-              </Typography>
-              <MachinePicker
-                machines={machines}
-                selectedMachineId={selectedMachineId}
-                onSelect={onSelectMachine}
-              />
-            </Stack>
-          ) : (
-            <Alert
-              severity="warning"
-              data-testid="task-monitor-machine-unavailable"
-            >
-              No paired CLI machine is available. Begin pairing locally before
-              controlling the Task Monitor.
-            </Alert>
-          )}
-          {editableSetup ? (
-            <TaskMonitorWorktreeBranchSetting
-              worktreeBranch={worktreeBranch}
-              onChangeWorktreeBranch={(branch) => {
-                const { worktree: _previous, ...launchPolicy } =
-                  definition.launchPolicy;
-                saveLaunchPolicy(
-                  branch === null
-                    ? launchPolicy
-                    : { ...launchPolicy, worktree: { enabled: true, branch } },
-                );
-              }}
-              onWorktreeBranchPendingChange={setWorktreeBranchPending}
+        )}
+        {showCoordinatorRuntime && (
+          <TaskMonitorSettingsSection
+            title="Task Monitor"
+            explanation="The agent that supervises this run. It starts each task's session in order, decides when work needs review and when a task is done, and answers or raises questions from the sessions."
+            testId="task-monitor-agent-section"
+          >
+            <TaskMonitorRuntimeGroup
+              label="Runs on"
+              testId="task-monitor-coordinator-runtime"
+              visibleRuntimeFields={coordinatorFields}
+              value={definition.coordinatorRuntime ?? null}
+              catalogSource={catalogSource}
+              editable={editableSetup}
+              isSaving={isSavingLaunchConfiguration}
+              onSave={onSaveCoordinatorRuntime}
+              onBusyChange={setIsSavingSetting}
+              defaultLabel="Default (provider default model and effort)"
             />
-          ) : null}
-        </TaskMonitorSettingsSection>
-        <TaskMonitorSettingsSection
-          title="Review"
-          optional
-          explanation="Require a review of each task's work before it counts as done. With Agent decides, the Task Monitor chooses when to ask for one."
-          testId="task-monitor-review"
-        >
-          <TaskMonitorReviewModeControl
-            value={definition.launchPolicy.terminalSupervision.mode}
-            disabled={!editableSetup || isSavingLaunchConfiguration}
-            onChange={(mode) => {
-              const { reviewRuntime, ...terminalSupervision } =
-                definition.launchPolicy.terminalSupervision;
-              saveLaunchPolicy({
-                ...definition.launchPolicy,
-                // A Review runtime applies only to required Review, so leaving it drops the choice.
-                terminalSupervision:
-                  mode === TaskMonitorReviewMode.RequireReview && reviewRuntime
-                    ? { ...terminalSupervision, mode, reviewRuntime }
-                    : { ...terminalSupervision, mode },
-              });
-            }}
-          />
-          {definition.launchPolicy.terminalSupervision.mode ===
-          TaskMonitorReviewMode.RequireReview ? (
-            <>
-              <TaskMonitorRuntimeGroup
-                label="Reviewer runs on"
-                testId="task-monitor-review-runtime"
-                value={
-                  definition.launchPolicy.terminalSupervision.reviewRuntime ??
-                  null
-                }
-                catalogSource={catalogSource}
-                editable={editableSetup}
-                isSaving={isSavingLaunchConfiguration}
-                onSave={onSaveReviewRuntime}
-                onClear={() => onSaveReviewRuntime(null)}
-                onBusyChange={setIsSavingSetting}
-                defaultLabel="Each task's session"
+            <Typography variant="caption" color="text.secondary">
+              Only the supervising agent. Each task&apos;s session is set on its
+              card.
+            </Typography>
+          </TaskMonitorSettingsSection>
+        )}
+        {(showMachine || showWorktree) && (
+          <TaskMonitorSettingsSection
+            title="Machine"
+            explanation="Where the task sessions run."
+            testId="task-monitor-machine-section"
+          >
+            {showMachine &&
+              (machines.length > 0 ? (
+                <Stack spacing={0.5} data-testid="task-monitor-session-machine">
+                  <Typography variant="overline" color="text.secondary">
+                    Sessions run on
+                  </Typography>
+                  <MachinePicker
+                    machines={machines}
+                    selectedMachineId={selectedMachineId}
+                    onSelect={onSelectMachine}
+                  />
+                </Stack>
+              ) : (
+                <Alert
+                  severity="warning"
+                  data-testid="task-monitor-machine-unavailable"
+                >
+                  No paired CLI machine is available. Begin pairing locally
+                  before controlling the Task Monitor.
+                </Alert>
+              ))}
+            {editableSetup && showWorktree ? (
+              <TaskMonitorWorktreeBranchSetting
+                worktreeBranch={worktreeBranch}
+                onChangeWorktreeBranch={(branch) => {
+                  const { worktree: _previous, ...launchPolicy } =
+                    definition.launchPolicy;
+                  saveLaunchPolicy(
+                    branch === null
+                      ? launchPolicy
+                      : {
+                          ...launchPolicy,
+                          worktree: { enabled: true, branch },
+                        },
+                  );
+                }}
+                onWorktreeBranchPendingChange={setWorktreeBranchPending}
               />
-              {editableSetup ? (
-                <Typography variant="caption" color="text.secondary">
-                  Optional. Defaults to each task&apos;s own session; the review
-                  runs inside that session.
-                </Typography>
-              ) : null}
-            </>
-          ) : null}
-        </TaskMonitorSettingsSection>
-        {editableSetup ? (
+            ) : null}
+          </TaskMonitorSettingsSection>
+        )}
+        {(showReview || showReviewerRuntime) && (
+          <TaskMonitorSettingsSection
+            title="Review"
+            optional
+            explanation="Require a review of each task's work before it counts as done. With Agent decides, the Task Monitor chooses when to ask for one."
+            testId="task-monitor-review"
+          >
+            {showReview && (
+              <TaskMonitorReviewModeControl
+                value={definition.launchPolicy.terminalSupervision.mode}
+                disabled={!editableSetup || isSavingLaunchConfiguration}
+                onChange={(mode) => {
+                  const { reviewRuntime, ...terminalSupervision } =
+                    definition.launchPolicy.terminalSupervision;
+                  saveLaunchPolicy({
+                    ...definition.launchPolicy,
+                    // A Review runtime applies only to required Review, so leaving it drops the choice.
+                    terminalSupervision:
+                      mode === TaskMonitorReviewMode.RequireReview &&
+                      reviewRuntime
+                        ? { ...terminalSupervision, mode, reviewRuntime }
+                        : { ...terminalSupervision, mode },
+                  });
+                }}
+              />
+            )}
+            {showReviewerRuntime &&
+            definition.launchPolicy.terminalSupervision.mode ===
+              TaskMonitorReviewMode.RequireReview ? (
+              <>
+                <TaskMonitorRuntimeGroup
+                  label="Reviewer runs on"
+                  testId="task-monitor-review-runtime"
+                  visibleRuntimeFields={reviewerFields}
+                  value={
+                    definition.launchPolicy.terminalSupervision.reviewRuntime ??
+                    null
+                  }
+                  catalogSource={catalogSource}
+                  editable={editableSetup}
+                  isSaving={isSavingLaunchConfiguration}
+                  onSave={onSaveReviewRuntime}
+                  onClear={() => onSaveReviewRuntime(null)}
+                  onBusyChange={setIsSavingSetting}
+                  defaultLabel="Each task's session"
+                />
+                {editableSetup ? (
+                  <Typography variant="caption" color="text.secondary">
+                    Optional. Defaults to each task&apos;s own session; the
+                    review runs inside that session.
+                  </Typography>
+                ) : null}
+              </>
+            ) : null}
+          </TaskMonitorSettingsSection>
+        )}
+        {editableSetup && settings.has(setting.Guidance) ? (
           <TaskMonitorSettingsSection
             title="Guidance"
             explanation="Instructions the Task Monitor follows for the whole run."
@@ -785,8 +842,7 @@ export const TaskMonitorWorkspace = ({
       </Stack>
     </>
   );
-
-  const coordinatorContent = coordinator.loading ? (
+  const coordinatorContent = !usesCoordinator ? null : coordinator.loading ? (
     <Stack alignItems="center" spacing={2} sx={{ py: 8 }}>
       <CircularProgress />
       <Typography color="text.secondary">
@@ -1024,6 +1080,21 @@ export const TaskMonitorWorkspace = ({
                     onAppend={onAppendItem}
                   />
                 )}
+              {(definition.executionPlan.some((node) => node.outcome) ||
+                (snapshot?.nodeActions?.length ?? 0) > 0) && (
+                <TaskMonitorNodeOutcomes
+                  organizationId={organizationId}
+                  projectId={projectId}
+                  monitorId={monitorId}
+                  machineId={retainedMonitor?.ownerMachineId ?? null}
+                  definition={definition}
+                  nodes={nodes}
+                  actions={snapshot?.nodeActions ?? []}
+                  doneWithFailures={
+                    snapshot?.execution.lifecycle === "DONE_WITH_FAILURES"
+                  }
+                />
+              )}
               <TaskMonitorStepsPane
                 nodes={nodes}
                 results={results}
@@ -1051,7 +1122,7 @@ export const TaskMonitorWorkspace = ({
                   services: taskServices,
                 }}
                 header={
-                  unstartedNodes[0] && !monitorFinished ? (
+                  showRunRuntime && unstartedNodes[0] && !monitorFinished ? (
                     <TaskMonitorApplyToUnstartedTasks
                       seed={
                         (
@@ -1066,6 +1137,12 @@ export const TaskMonitorWorkspace = ({
                       allowedLaunchMethods={
                         monitorKind?.allowedLaunchMethods ?? []
                       }
+                      visibleRuntimeFields={runFields}
+                      showMethod={
+                        monitorKind?.fixedAgentMode === undefined &&
+                        settings.has(setting.RunMethod)
+                      }
+                      runtimeAllowlist={monitorKind}
                       catalogSource={catalogSource}
                       onApply={onApplyToUnstartedTasks}
                     />

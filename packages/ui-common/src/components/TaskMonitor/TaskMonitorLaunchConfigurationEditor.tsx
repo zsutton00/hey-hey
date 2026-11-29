@@ -9,6 +9,7 @@ import {
 import { TaskMonitorLaunchConfigurationFields } from "./TaskMonitorLaunchConfigurationFields";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
 import { useMonitorKind } from "./useMonitorKind";
+import { monitorRuntimeFields } from "./taskMonitorSetupFields";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 export function TaskMonitorLaunchConfigurationEditor({
@@ -32,6 +33,14 @@ export function TaskMonitorLaunchConfigurationEditor({
   ) => Promise<void>;
 }) {
   const monitorKind = useMonitorKind(organizationId, projectId, monitorKindKey);
+  const settings = monitorKind?.setupSettings;
+  const runtimeFields =
+    settings === undefined
+      ? undefined
+      : monitorRuntimeFields(
+          new Set(settings.map(({ setting }) => setting)),
+          "node",
+        );
   const [launchConfiguration, setLaunchConfiguration] = useState(
     node.launchConfiguration,
   );
@@ -95,6 +104,15 @@ export function TaskMonitorLaunchConfigurationEditor({
           testIdPrefix="task-monitor-node-runtime"
           value={launchConfiguration}
           allowedLaunchMethods={monitorKind?.allowedLaunchMethods ?? []}
+          runtimeAllowlist={monitorKind}
+          visibleRuntimeFields={runtimeFields}
+          showMethod={
+            monitorKind?.fixedAgentMode === undefined &&
+            (monitorKind?.setupSettings?.some(
+              ({ setting }) => setting === "nodeMethod",
+            ) ??
+              true)
+          }
           catalogSource={
             machineId ? { organizationId, projectId, machineId } : null
           }

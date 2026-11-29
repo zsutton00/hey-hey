@@ -39,6 +39,7 @@ import {
   type AgentSessionConfigV2,
   type ConversationStartRunRequestDto,
   type TaskMonitorRunEffectPayload,
+  type WorkItemTypeMonitorFixedAgentMode,
 } from '@hey-hey/contracts/api/models';
 import { canonicalizeJson } from '../server/trigger-verification/jcs';
 
@@ -194,6 +195,7 @@ export interface TaskMonitorCodingSessionLaunchInput {
   planGuidance: TaskMonitorPlanGuidance | null;
   launchConfig: TaskMonitorLaunchConfig;
   method: TaskMonitorLaunchConfig['method'];
+  fixedAgentMode?: WorkItemTypeMonitorFixedAgentMode;
   userMessage: string;
 }
 
@@ -210,7 +212,7 @@ export const toTaskMonitorSessionConfig = (
 ): AgentSessionConfigV2 => ({
   type: AgentSessionConfigV2TypeEnum.CodingSession,
   version: AgentSessionConfigV2VersionEnum.V2,
-  method: input.method,
+  ...(input.method === undefined ? {} : { method: input.method }),
   model: input.launchConfig.model,
   effort: input.launchConfig.reasoningEffort,
   ...(typeof input.launchConfig.fastMode === 'boolean'
@@ -231,18 +233,39 @@ type TaskMonitorMethodDispatch =
       payload: NonNullable<ConversationStartRunRequestDto['payload']>;
     }
   | {
-      handlerPromptType: typeof LocalPromptType.FreeForm | typeof LocalPromptType.Quick;
+      handlerPromptType:
+        | typeof LocalPromptType.FreeForm
+        | typeof LocalPromptType.Quick
+        | typeof LocalPromptType.TestRunner;
       attachments: NonNullable<ConversationStartRunRequestDto['attachments']>;
       payload: NonNullable<ConversationStartRunRequestDto['payload']>;
     };
+
+const fixedMonitorModeDispatch: Record<
+  WorkItemTypeMonitorFixedAgentMode,
+  (nodeId: string) => TaskMonitorMethodDispatch
+> = {
+  test_runner: (targetItemId) => ({
+    attachments: [],
+    handlerPromptType: LocalPromptType.TestRunner,
+    payload: {
+      promptType: LocalPromptType.TestRunner,
+      testRun: { targetItemId },
+    },
+  }),
+};
 
 const resolveTaskMonitorMethodDispatch = (
   method: TaskMonitorLaunchConfig['method'],
   taskId: string,
   userMessage: string,
+  fixedAgentMode: WorkItemTypeMonitorFixedAgentMode | undefined,
 ): TaskMonitorMethodDispatch => {
   if (!taskId) {
     throw new SessionValidationError('Task Monitor launch requires a task identity.');
+  }
+  if (fixedAgentMode !== undefined) {
+    return fixedMonitorModeDispatch[fixedAgentMode](taskId);
   }
   const entity = {
     entityType: RunEntityReferenceEntityTypeEnum.Task,
@@ -278,6 +301,10 @@ const resolveTaskMonitorMethodDispatch = (
           userMessage,
         },
       };
+    default:
+      throw new SessionValidationError(
+        'Task Monitor launch requires a coding method or a fixed agent mode.',
+      );
   }
 };
 
@@ -289,12 +316,17 @@ export const buildTaskMonitorRunEffectPayload = (
   operationId: string,
 ): TaskMonitorRunEffectPayload => {
   const launchServiceId = input.task.serviceIds[0];
-  if (!launchServiceId) {
+  if (!launchServiceId && input.fixedAgentMode === undefined) {
     throw new SessionValidationError('Task Monitor task is missing its launch service.');
   }
   const userMessage = input.userMessage.trim();
   const semanticRequest = {
-    ...resolveTaskMonitorMethodDispatch(input.method, input.task.id, userMessage),
+    ...resolveTaskMonitorMethodDispatch(
+      input.method,
+      input.task.id,
+      userMessage,
+      input.fixedAgentMode,
+    ),
     model: input.launchConfig.model,
     reasoningEffort: input.launchConfig.reasoningEffort,
     provider: toStartProvider(input.launchConfig.provider),
@@ -316,8 +348,7 @@ export const buildTaskMonitorRunEffectPayload = (
       userComments: [],
       fileReferences: { resolved: [], unresolved: [] },
     },
-    serviceIds: [...input.task.serviceIds],
-    launchServiceId,
+    ...(launchServiceId ? { serviceIds: [...input.task.serviceIds], launchServiceId } : {}),
     ...(input.launchConfig.worktree ? { worktree: input.launchConfig.worktree } : {}),
     agentSessionId,
     machineId,

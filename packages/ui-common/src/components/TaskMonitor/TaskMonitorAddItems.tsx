@@ -25,7 +25,10 @@ const launchSeed = (
     definition.executionPlan[definition.cursor]?.launchConfiguration;
   if (
     configured &&
-    kind.allowedLaunchMethods.includes(configured.method) &&
+    (kind.fixedAgentMode === undefined
+      ? configured.method !== undefined &&
+        kind.allowedLaunchMethods.includes(configured.method)
+      : configured.method === undefined) &&
     kind.allowedRuntimeProviders.includes(configured.provider) &&
     kind.allowedReasoningEfforts.includes(configured.reasoningEffort)
   ) {
@@ -33,7 +36,7 @@ const launchSeed = (
   }
 
   const [method] = kind.allowedLaunchMethods;
-  if (!method) {
+  if (method === undefined && kind.fixedAgentMode === undefined) {
     return undefined;
   }
   for (const provider of kind.allowedRuntimeProviders) {
@@ -42,7 +45,12 @@ const launchSeed = (
         kind.allowedReasoningEfforts.includes(effort),
       );
       if (reasoningEffort) {
-        return normalizeFastMode({ method, provider, model, reasoningEffort });
+        return normalizeFastMode({
+          ...(method === undefined ? {} : { method }),
+          provider,
+          model,
+          reasoningEffort,
+        });
       }
     }
   }

@@ -7,6 +7,7 @@ import { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
 import type { TaskMonitorLifecycleCommand } from "./taskMonitorWorkspaceState";
 import { useTaskMonitorProjection } from "./useTaskMonitorProjection";
 import { useTaskMonitorStart } from "./useTaskMonitorStart";
+import { useMonitorKind } from "./useMonitorKind";
 import { useTaskMonitorPauseResume } from "./useTaskMonitorPauseResume";
 import {
   clearTaskMonitorStartMessage,
@@ -111,6 +112,11 @@ export const TaskMonitor = ({
     ? (projection.definition.executionPlan[projection.definition.cursor] ??
       null)
     : null;
+  const monitorKind = useMonitorKind(
+    organizationId,
+    projectId,
+    projection.definition?.kind ?? "",
+  );
   const start = useTaskMonitorStart({
     organizationId,
     projectId,
@@ -119,7 +125,10 @@ export const TaskMonitor = ({
     userMessage,
     launchNode,
     launchPolicy: projection.definition?.launchPolicy ?? null,
-    coordinatorRuntime: projection.definition?.coordinatorRuntime ?? null,
+    coordinatorRuntime:
+      monitorKind?.supervision?.type === "DIRECT_ACCEPTANCE"
+        ? null
+        : (projection.definition?.coordinatorRuntime ?? null),
     reconcileProjection: projection.reconcileAfterCommand,
   });
   const pauseResume = useTaskMonitorPauseResume({

@@ -126,6 +126,7 @@ export const toExecutionPlan = (
       reasoningEffort: entry.launchConfiguration.reasoningEffort,
       ...(fastMode === undefined ? {} : { fastMode }),
       agentSessionId: entry.agentSessionId ?? null,
+      ...(entry.outcome ? { outcome: entry.outcome } : {}),
     };
   });
 
@@ -195,9 +196,10 @@ const validationUncertain = (
 };
 
 /** Restores and projects the generated, boundary-validated Task Monitor definition. */
-export class TaskMonitorLoadEffectHandler
-  implements EffectHandler<LoadTaskMonitorEffect, TaskMonitorMachineEffectOutcome>
-{
+export class TaskMonitorLoadEffectHandler implements EffectHandler<
+  LoadTaskMonitorEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = { strategy: 'retry' as const };
 
   public constructor(
@@ -314,10 +316,11 @@ export class TaskMonitorLoadEffectHandler
   }
 }
 
-/** Selects one canonical, dependency-ready Task without mutating product state. */
-export class TaskMonitorCoordinationEffectHandler
-  implements EffectHandler<CoordinateTaskMonitorWorkEffect, TaskMonitorMachineEffectOutcome>
-{
+/** Records failure progress and selects one canonical, dependency-ready node. */
+export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
+  CoordinateTaskMonitorWorkEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: async (
@@ -422,18 +425,85 @@ export class TaskMonitorCoordinationEffectHandler
         if (!execution) return this.failed(effect, `${effect.cause} has no effect identity.`);
         return await this.executeAgentCoordination(effect, this.resumeDependencies, execution);
       }
-      if (effect.cursor > effect.executionPlan.length) {
+      const target = { id: effect.taskMonitorId, ...effect };
+      let executionPlan = effect.executionPlan;
+      let startCursor = effect.cursor;
+      if (effect.markFailed) {
+        const identity = { monitorId: effect.taskMonitorId, ...effect };
+        let monitor = await this.runtime.readMonitor(identity);
+        const { taskId, reason } = effect.markFailed;
+        const node = monitor.definition.executionPlan[effect.cursor];
+        if (node?.taskId !== taskId) {
+          throw new Error('Mark-as-failed no longer matches the selected monitor node.');
+        }
+        const recorded = node.outcome?.status === 'FAILED' && node.outcome.reason === reason;
+        if (!recorded) {
+          if (monitor.definition.cursor > effect.cursor) {
+            throw new Error('Mark-as-failed arrived after the monitor passed the node.');
+          }
+          if (effect.interruptAgentSessionId) {
+            if (!this.resumeDependencies) {
+              throw new Error('The monitor cannot stop its selected Run.');
+            }
+            const { runStore, agentService } = this.resumeDependencies;
+            const runId = runStore.lookupByAgentSessionId(effect.interruptAgentSessionId);
+            if (runId) {
+              await agentService.stopRun(runId);
+            }
+          }
+          monitor = await this.runtime.persistNodeFailure(monitor, taskId, reason);
+          this.logger.warn('task_monitor.node.mark_failed', {
+            monitorId: target.id,
+            taskId,
+            reason,
+          });
+        }
+        executionPlan = toExecutionPlan(monitor);
+        startCursor = monitor.definition.cursor;
+      }
+      if (effect.retryTaskId) {
+        const monitor = await this.runtime.retryFailedNode(target, effect.retryTaskId);
+        executionPlan = toExecutionPlan(monitor);
+        startCursor = monitor.definition.cursor;
+      }
+      if (startCursor > executionPlan.length) {
         throw new Error('Task Monitor cursor exceeds its executionPlan length.');
       }
       // Exhausted work needs no kind, so a finished monitor never reads its type definition.
-      const kind =
-        effect.cursor < effect.executionPlan.length ? await this.runtime.kindFor(effect) : null;
-      const recordedSessionOf = (nodeId: string) =>
-        effect.executionPlan.find((candidate) => candidate.taskId === nodeId)?.agentSessionId ??
-        null;
-      for (let cursor = effect.cursor; cursor < effect.executionPlan.length; cursor += 1) {
-        const entry = effect.executionPlan[cursor];
+      const kind = startCursor < executionPlan.length ? await this.runtime.kindFor(effect) : null;
+      const nodes = new Map(executionPlan.map((node) => [node.taskId, node]));
+      const blocked = new Map<string, NonNullable<TaskMonitorExecutionNode['outcome']>>();
+      const failureOf = (taskId: string) => blocked.get(taskId) ?? nodes.get(taskId)?.outcome;
+      const persistProgress = async (cursor: number) => {
+        if (blocked.size === 0 && !executionPlan.some((node) => node.outcome)) {
+          return effect.retryTaskId ? executionPlan : undefined;
+        }
+        const monitor = await this.runtime.persistFailureProgress(target, blocked, cursor);
+        return toExecutionPlan(monitor);
+      };
+      for (let cursor = startCursor; cursor < executionPlan.length; cursor += 1) {
+        const entry = executionPlan[cursor];
         if (!entry || !kind) break;
+        if (entry.outcome) continue;
+
+        for (const dependencyId of entry.dependsOnTaskIds) {
+          const failure = failureOf(dependencyId);
+          if (!failure) continue;
+          const failedTaskId = failure.status === 'FAILED' ? dependencyId : failure.failedTaskId;
+          blocked.set(entry.taskId, {
+            status: 'BLOCKED',
+            reason: failure.reason,
+            failedTaskId,
+          });
+          this.logger.warn('task_monitor.node.blocked', {
+            monitorId: effect.taskMonitorId,
+            taskId: entry.taskId,
+            failedTaskId,
+            reason: failure.reason,
+          });
+          break;
+        }
+        if (blocked.has(entry.taskId)) continue;
         const task = await kind.readNode({
           organizationId: effect.organizationId,
           projectId: effect.projectId,
@@ -465,7 +535,7 @@ export class TaskMonitorCoordinationEffectHandler
                 projectId: effect.projectId,
                 nodeId: taskId,
               }),
-              recordedSessionOf(taskId),
+              nodes.get(taskId)?.agentSessionId ?? null,
             ),
           ),
         );
@@ -487,6 +557,7 @@ export class TaskMonitorCoordinationEffectHandler
           taskId: entry.taskId,
           cursor,
         });
+        const updatedPlan = await persistProgress(cursor);
         return {
           status: 'succeeded',
           outcome: {
@@ -494,15 +565,40 @@ export class TaskMonitorCoordinationEffectHandler
             taskMonitorId: effect.taskMonitorId,
             taskId: entry.taskId,
             cursor,
+            ...(updatedPlan ? { executionPlan: updatedPlan } : {}),
           },
         };
+      }
+      const updatedPlan = await persistProgress(executionPlan.length);
+      const coordinateAppended = (cursor: number, plan: readonly TaskMonitorExecutionNode[]) => {
+        const {
+          retryTaskId: _retry,
+          markFailed: _failure,
+          interruptAgentSessionId: _interrupt,
+          ...selection
+        } = effect;
+        return this.execute({ ...selection, cursor, executionPlan: plan }, execution);
+      };
+      if (updatedPlan && updatedPlan.length > executionPlan.length) {
+        return coordinateAppended(executionPlan.length, updatedPlan);
+      }
+      if (effect.retryTaskId && updatedPlan && !updatedPlan.some((node) => node.outcome)) {
+        const monitor = await this.runtime.readMonitor({
+          monitorId: effect.taskMonitorId,
+          ...effect,
+        });
+        const completion = await this.runtime.completeMonitor(monitor);
+        if (completion.status === 'plan-changed') {
+          return coordinateAppended(executionPlan.length, toExecutionPlan(completion.monitor));
+        }
       }
       return {
         status: 'succeeded',
         outcome: {
           type: 'WORK_EXHAUSTED',
           taskMonitorId: effect.taskMonitorId,
-          cursor: effect.executionPlan.length,
+          cursor: executionPlan.length,
+          ...(updatedPlan ? { executionPlan: updatedPlan } : {}),
         },
       };
     } catch (error) {
@@ -759,9 +855,10 @@ export class TaskMonitorCoordinationEffectHandler
 }
 
 /** Validates launch inputs and commits Task then Task Monitor activation before readiness. */
-export class TaskMonitorLaunchValidationEffectHandler
-  implements EffectHandler<ValidateTaskMonitorLaunchEffect, TaskMonitorMachineEffectOutcome>
-{
+export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
+  ValidateTaskMonitorLaunchEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (effect: ValidateTaskMonitorLaunchEffect) => this.execute(effect),
@@ -808,6 +905,10 @@ export class TaskMonitorLaunchValidationEffectHandler
     let planGuidance: TaskMonitorPlanGuidanceProjection | null;
     try {
       kind = await this.runtime.kindFor(effect);
+      const issues = kind.launchIssues(entry);
+      if (issues.length > 0) {
+        return validationFailure(effect, issues.join('; '), this.logger);
+      }
       task = await kind.readNode({
         organizationId: effect.organizationId,
         projectId: effect.projectId,
@@ -817,6 +918,16 @@ export class TaskMonitorLaunchValidationEffectHandler
         return validationFailure(
           effect,
           'Selected Task completed after coordination.',
+          this.logger,
+        );
+      }
+      const failedDependency = entry.dependsOnTaskIds.find((taskId) =>
+        effect.executionPlan.some((node) => node.taskId === taskId && node.outcome),
+      );
+      if (failedDependency) {
+        return validationFailure(
+          effect,
+          `Selected Task depends on a failed or blocked node (${failedDependency}).`,
           this.logger,
         );
       }
@@ -916,6 +1027,7 @@ export class TaskMonitorLaunchValidationEffectHandler
       taskType: task.type,
       taskDescription: task.description,
       taskAcceptanceCriteria: task.acceptanceCriteria,
+      ...(kind.fixedAgentMode === undefined ? {} : { fixedAgentMode: kind.fixedAgentMode }),
       cursor: effect.cursor,
       method: entry.method,
       provider: entry.provider,
@@ -951,9 +1063,10 @@ export class TaskMonitorLaunchValidationEffectHandler
 }
 
 /** Reads the canonical owner for the one mutation whose result was uncertain. */
-export class TaskMonitorLaunchReconciliationEffectHandler
-  implements EffectHandler<ReconcileTaskMonitorLaunchEffect, TaskMonitorMachineEffectOutcome>
-{
+export class TaskMonitorLaunchReconciliationEffectHandler implements EffectHandler<
+  ReconcileTaskMonitorLaunchEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = { strategy: 'retry' as const };
 
   public constructor(
@@ -1237,9 +1350,10 @@ const buildTaskStartedMessage = (
 };
 
 /** Persists the canonical launched Agent Session on the current execution node. */
-export class TaskMonitorLaunchPersistenceEffectHandler
-  implements EffectHandler<PersistTaskMonitorLaunchEffect, TaskMonitorMachineEffectOutcome>
-{
+export class TaskMonitorLaunchPersistenceEffectHandler implements EffectHandler<
+  PersistTaskMonitorLaunchEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (
@@ -1339,9 +1453,10 @@ export class TaskMonitorLaunchPersistenceEffectHandler
 }
 
 /** Posts STARTED once from a committed effect; message history is never reconstruction authority. */
-export class TaskMonitorStartedProjectionEffectHandler
-  implements EffectHandler<ProjectTaskMonitorStartedEffect, TaskMonitorMachineEffectOutcome>
-{
+export class TaskMonitorStartedProjectionEffectHandler implements EffectHandler<
+  ProjectTaskMonitorStartedEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (
@@ -1414,9 +1529,10 @@ export class TaskMonitorStartedProjectionEffectHandler
 }
 
 /** Preserves concrete feature owners behind the generic runner's union-shaped registration seam. */
-export class TaskMonitorMachineEffectHandler
-  implements EffectHandler<TaskMonitorMachineEffect, TaskMonitorMachineEffectOutcome>
-{
+export class TaskMonitorMachineEffectHandler implements EffectHandler<
+  TaskMonitorMachineEffect,
+  TaskMonitorMachineEffectOutcome
+> {
   public readonly recovery = {
     strategy: 'reconcile' as const,
     reconcile: (effect: TaskMonitorMachineEffect, execution: EffectExecutionIdentity) =>
