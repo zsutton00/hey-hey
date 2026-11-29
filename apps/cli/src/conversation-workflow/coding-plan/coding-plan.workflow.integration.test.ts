@@ -692,13 +692,10 @@ describe('Coding Plan on the CLI workflow', () => {
     const cli = await startCli();
     await reachPlanning(cli);
     const { deliver } = cli.startSignedIngress();
-    const answer = approval(randomUUID(), {
-      keepCurrentRuntime: true,
-      reviewed: {
-        ...reviewedPlan(),
-        approvedVersion: { ...approvedVersion, requiredServiceIds: [LAUNCH_SERVICE_ID] },
-      },
-    });
+    const answer = approval(randomUUID(), { keepCurrentRuntime: true });
+    const approvedRoots = await Promise.all(
+      [launchRepository, requiredRepository].map((root) => fs.realpath(root)),
+    );
 
     await expect(deliver(signedApproval(answer))).resolves.toMatchObject({ status: 'ACCEPTED' });
     await vi.waitFor(() =>
@@ -706,6 +703,9 @@ describe('Coding Plan on the CLI workflow', () => {
         handler: { promptType: LocalPromptType.Implement },
         effectiveModel: 'claude-opus',
         cwd: launchRepository,
+        workspaceWriteBoundary: {
+          allowedRepositoryRoots: approvedRoots,
+        },
       }),
     );
     expect(await runStore.getRun(RUN_ID)).toMatchObject({

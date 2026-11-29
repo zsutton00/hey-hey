@@ -1799,19 +1799,26 @@ export class Run {
       this.workspaceWriteBoundary !== null &&
       !this.workspaceWriteBoundary.matchesWorkspace(workspace);
 
-    if (approval?.runtime && this._processing) {
+    if (approval && (approval.runtime || workspaceBoundaryChanged) && this._processing) {
       this.logger.warn('local.run.implement.approval_prepare_refused', {
         runId: this.runId,
         reason: 'turn_in_progress',
       });
       throw new LocalAgentApiError(
         'INVALID_REQUEST',
-        'The approval cannot switch the runtime while a Turn is running.',
+        'The approval cannot change the runtime or workspace while a Turn is running.',
         409,
       );
     }
 
     approval?.beforeWrite?.();
+    if (approval && workspaceBoundaryChanged) {
+      if (this.session.provider_session_agent_id) {
+        await this.discardProviderSessionForScopeChange();
+      } else {
+        await this.resetWorkspaceWriteBoundaryForScopeChange();
+      }
+    }
     await this.runStore.updateRunServices(this.runId, {
       ...(approval?.operationId ? { approvalOperationId: approval.operationId } : {}),
       services: resolution.services,

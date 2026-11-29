@@ -227,15 +227,16 @@ describe('AgentOperationWorkflowAnswerService', () => {
       executionOwner: 'owner-1',
     });
 
-    expect(tx.message.findFirst).toHaveBeenCalledWith({
-      where: {
-        id: 'question-message-1',
-        conversationId: 'conversation-1',
-        projectId: 'project-1',
-        type: 'SYSTEM',
-      },
-      select: { id: true },
-    });
+    expect(tx.message.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: 'question-message-1',
+          conversationId: 'conversation-1',
+          projectId: 'project-1',
+          type: 'SYSTEM',
+        },
+      }),
+    );
     expect(messageService.addMessageInTransaction).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({
@@ -420,15 +421,16 @@ describe('AgentOperationWorkflowAnswerService', () => {
         operationState: 'ROUTING_PENDING',
       });
 
-      expect(tx.message.findFirst).toHaveBeenCalledWith({
-        where: {
-          id: 'question-message-1',
-          conversationId: 'conversation-1',
-          projectId: 'project-1',
-          type: 'SYSTEM',
-        },
-        select: { id: true },
-      });
+      expect(tx.message.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'question-message-1',
+            conversationId: 'conversation-1',
+            projectId: 'project-1',
+            type: 'SYSTEM',
+          },
+        }),
+      );
       expect(messageService.addMessageInTransaction).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({
@@ -1150,20 +1152,28 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
   );
 
   it.each([
-    ['REFINE', { feedback: 'Review the rollback step before advancing.' }],
-    ['DISMISSED', {}],
+    [
+      'plan-shaping-feature-sync-review',
+      'REFINE',
+      { feedback: 'Review the rollback step before advancing.' },
+    ],
+    ['plan-shaping-feature-sync-iterate', 'DISMISSED', {}],
   ] as const)(
-    'forwards a valid From Design Doc %s with its payload',
-    async (action, payload) => {
+    'forwards a valid From Design Doc answer at %s (%s)',
+    async (nodeId, action, payload) => {
       const { service, tx, dispatchService } = buildCliService({
         workflowName: WorkflowName.PlanFromDesignDoc,
         workflowId: 'workflow-1',
+      });
+      tx.message.findFirst.mockResolvedValue({
+        id: 'question-message-1',
+        data: { nodeId },
       });
 
       await service.admit({
         request: answer({
           workflowName: WorkflowName.PlanFromDesignDoc,
-          nodeId: 'plan-shaping-feature-sync-iterate',
+          nodeId,
           action,
           payload,
         }),
@@ -1182,6 +1192,49 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
           answer: expect.objectContaining({ payload }),
         }),
       });
+      expect(dispatchService.nudge).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['plan-shaping-feature-sync-review', 'REFINE', { feedback: '' }],
+    [
+      'plan-shaping-feature-sync-iterate',
+      'DISMISSED',
+      { feedback: 'Ignore this' },
+    ],
+  ] as const)(
+    'rejects an invalid From Design Doc answer at %s (%s) before recording it',
+    async (nodeId, action, payload) => {
+      const { service, tx, addMessageInTransaction, dispatchService } =
+        buildCliService({
+          workflowName: WorkflowName.PlanFromDesignDoc,
+          workflowId: 'workflow-1',
+        });
+      tx.message.findFirst.mockResolvedValue({
+        id: 'question-message-1',
+        data: { nodeId },
+      });
+
+      await expect(
+        service.admit({
+          request: answer({
+            workflowName: WorkflowName.PlanFromDesignDoc,
+            nodeId,
+            action,
+            payload,
+          }),
+          principal,
+          admission,
+          executionOwner: 'owner-1',
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+
+      expect(addMessageInTransaction).not.toHaveBeenCalled();
+      expect(
+        tx.agentOperationWorkflowInputDelivery.create,
+      ).not.toHaveBeenCalled();
+      expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
       expect(dispatchService.nudge).not.toHaveBeenCalled();
     },
   );

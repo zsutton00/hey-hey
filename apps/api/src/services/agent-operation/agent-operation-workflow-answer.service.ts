@@ -5,9 +5,19 @@ import {
   isSerializableWorkflowState,
   WorkflowStep,
 } from '../../workflows/conversation-workflow-state';
-import { REPOSITORY_IMPORT_NODES } from '../../flows/constants';
-import { WorkflowName } from '@hey-hey/contracts/api/models';
-import { CodingPlanWorkflowAnswerSchema } from '../../generated/workflow-review.schemas';
+import {
+  PLAN_SHAPING_NODES,
+  REPOSITORY_IMPORT_NODES,
+} from '../../flows/constants';
+import {
+  WorkflowName,
+  WorkflowReviewAction,
+} from '@hey-hey/contracts/api/models';
+import {
+  CodingPlanWorkflowAnswerSchema,
+  PlanShapingFeatureSyncReviewDismissedWorkflowAnswerSchema,
+  PlanShapingFeatureSyncReviewRefineWorkflowAnswerSchema,
+} from '../../generated/workflow-review.schemas';
 import {
   codingPlanMessagesQuery,
   hasCodingPlanVersion,
@@ -30,6 +40,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import * as crypto from 'node:crypto';
+import type { ZodType } from 'zod';
 import {
   AgentOperationSnapshot,
   AgentTriggerWorkflowInput,
@@ -116,6 +127,20 @@ function responseFromSnapshot(
 }
 
 const EXECUTABLE_USER_MESSAGE_FIELDS = new Set(['agentInput', 'triggersAgent']);
+const DESIGN_DOC_REVIEW_NODES = new Set<string>([
+  PLAN_SHAPING_NODES.FEATURE_SYNC_REVIEW,
+  PLAN_SHAPING_NODES.FEATURE_SYNC_ITERATE,
+]);
+const DESIGN_DOC_REVIEW_ANSWER_SCHEMAS = new Map<string, ZodType<unknown>>([
+  [
+    WorkflowReviewAction.Refine,
+    PlanShapingFeatureSyncReviewRefineWorkflowAnswerSchema,
+  ],
+  [
+    WorkflowReviewAction.Dismissed,
+    PlanShapingFeatureSyncReviewDismissedWorkflowAnswerSchema,
+  ],
+]);
 const WORKFLOW_DISPATCH_BOUND_STATES = new Set<AgentOperationState>([
   AgentOperationState.DISPATCH_PENDING,
   AgentOperationState.SUCCEEDED,
@@ -348,7 +373,7 @@ export class AgentOperationWorkflowAnswerService {
           projectId: principal.projectId,
           type: 'SYSTEM',
         },
-        select: { id: true },
+        select: { id: true, data: true },
       });
       if (!parentMessage) {
         throw new ConflictException({
@@ -356,6 +381,54 @@ export class AgentOperationWorkflowAnswerService {
           message:
             'The workflow answer parent is not a SYSTEM message in the bound conversation.',
         });
+      }
+
+      if (conversation.workflowName === WorkflowName.PlanFromDesignDoc) {
+        const { nodeId, action, payload } = request.input;
+        const data = parentMessage.data;
+        const parentNodeId =
+          data &&
+          typeof data === 'object' &&
+          !Array.isArray(data) &&
+          typeof data.nodeId === 'string'
+            ? data.nodeId
+            : undefined;
+        if (
+          DESIGN_DOC_REVIEW_NODES.has(nodeId) ||
+          (parentNodeId && DESIGN_DOC_REVIEW_NODES.has(parentNodeId))
+        ) {
+          if (parentNodeId && parentNodeId !== nodeId) {
+            this.logger.warn('Design Doc workflow answer rejected', {
+              code: 'WORKFLOW_ANSWER_REVIEW_STEP_MISMATCH',
+              conversationId: request.conversationId,
+              nodeId,
+              parentNodeId,
+            });
+            throw new ConflictException({
+              code: 'WORKFLOW_ANSWER_REVIEW_STEP_MISMATCH',
+              message:
+                'The answer does not match the Design Doc review step on its parent message.',
+            });
+          }
+          const parsed = DESIGN_DOC_REVIEW_ANSWER_SCHEMAS.get(
+            action,
+          )?.safeParse({ action, payload });
+          if (!parsed?.success) {
+            this.logger.warn('Design Doc workflow answer rejected', {
+              code: 'DESIGN_DOC_REVIEW_ANSWER_INVALID',
+              conversationId: request.conversationId,
+              nodeId,
+              issues: parsed?.error.issues.map(({ code, path }) => ({
+                code,
+                path,
+              })),
+            });
+            throw new BadRequestException({
+              code: 'DESIGN_DOC_REVIEW_ANSWER_INVALID',
+              message: 'Invalid Design Doc review action or payload.',
+            });
+          }
+        }
       }
 
       let reviewedCodingPlan: ReviewedCodingPlan | null = null;

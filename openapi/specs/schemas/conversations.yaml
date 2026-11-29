@@ -7804,7 +7804,14 @@ PlanShapingFeatureSyncReviewRefineWorkflowAnswer:
       type: string
       enum: [REFINE]
     payload:
-      $ref: "#/PlanShapingFeatureSyncReviewRefineAnswerPayload"
+      allOf:
+        - $ref: "#/PlanShapingFeatureSyncReviewRefineAnswerPayload"
+        - type: object
+          required: [feedback]
+          properties:
+            feedback:
+              type: string
+              minLength: 1
 
 CodingPromptFinalAssessmentSourceType:
   type: string
