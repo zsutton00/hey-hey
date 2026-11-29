@@ -38,6 +38,34 @@ describe("UncertaintyItem", () => {
     expect(onDiscuss).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["light", "low"],
+    ["light", "high"],
+    ["dark", "low"],
+    ["dark", "medium"],
+  ] as const)(
+    "colors a Feature Sync card project-sync green in the %s theme (%s)",
+    (mode, severity) => {
+      const theme = createHeyTheme(mode);
+      baseRender(
+        <ThemeProvider theme={theme}>
+          <UncertaintyItem
+            category={AgentUncertaintySystemMessageDataCategoryEnum.FeatureSync}
+            severity={severity}
+            statement="The Mockup no longer matches the delivered screen."
+            testId="uncertainty"
+          />
+        </ThemeProvider>,
+      );
+
+      const card = screen.getByTestId("uncertainty");
+      expect(card).toHaveAttribute("data-tone", "projectSync");
+      expect(card).toHaveStyle({
+        borderColor: theme.palette.conversationCard.roles.projectSync.main,
+      });
+    },
+  );
+
   it("marks question uncertainties as needing an answer", () => {
     render(
       <UncertaintyItem

@@ -141,7 +141,7 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
   return (
     <ConversationCard
       data-testid={testId}
-      tone={{ severity: isFeatureSync ? "low" : severity }}
+      tone={isFeatureSync ? { role: "projectSync" } : { severity }}
       icon={<UncertaintyBadge />}
       kindLabel={
         isFeatureSync ? UNCERTAINTY_CATEGORY_LABELS.feature_sync : "Uncertainty"
