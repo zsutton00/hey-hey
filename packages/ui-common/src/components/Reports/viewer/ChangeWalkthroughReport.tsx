@@ -58,13 +58,17 @@ export const ChangeWalkthroughReport: ReportRenderer<
                   data-testid="walkthrough-change"
                   sx={{ minWidth: 0, py: 1.5 }}
                 >
-                  <Typography
-                    component="h3"
-                    variant="subtitle1"
-                    sx={{ fontWeight: 650 }}
-                  >
-                    {change.title}
-                  </Typography>
+                  {/* The group heading already sits directly above the first change. */}
+                  {changeIndex === 0 &&
+                  change.title.trim() === group.title.trim() ? null : (
+                    <Typography
+                      component="h3"
+                      variant="subtitle1"
+                      sx={{ fontWeight: 650 }}
+                    >
+                      {change.title}
+                    </Typography>
+                  )}
                   <Box
                     sx={{
                       "& .MuiTypography-body2": { color: "text.secondary" },

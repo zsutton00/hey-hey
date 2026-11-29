@@ -435,6 +435,38 @@ describe("ChangeWalkthroughReport", () => {
     ).toBeTruthy();
   });
 
+  it("shows a heading once when a group's first change repeats its title", () => {
+    const change = payload.groups[0]!.changes[0]!;
+    render(
+      <ChangeWalkthroughReport
+        payload={{
+          ...payload,
+          groups: [
+            {
+              title: "Identify publication across retries",
+              changes: [
+                { ...change, title: " Identify publication across retries " },
+                { ...change, title: "Reuse the publication" },
+                { ...change, title: "Identify publication across retries" },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByRole("heading")
+        .map((heading) => [heading.tagName, heading.textContent]),
+    ).toEqual([
+      ["H2", "Identify publication across retries"],
+      ["H3", "Reuse the publication"],
+      ["H3", "Identify publication across retries"],
+    ]);
+    expect(screen.getAllByText("Context")).toHaveLength(3);
+  });
+
   it("renders older reports saved without parts and shows no parts section", () => {
     render(<ChangeWalkthroughReport payload={payload} />);
 
@@ -524,6 +556,15 @@ describe("ChangeWalkthroughReport", () => {
       // Nor do the report's text sizes and wrapping reach the element cards.
       expect(declaredStyles(title, "font-size")).not.toContain("1rem");
       expect(declaredStyles(title, "white-space")).not.toContain("pre-wrap");
+      // The Diagram's name above it is in the normal UI font.
+      const name = screen.getByRole("button", {
+        name: "Input Queue Lifecycle",
+      });
+      expect(fontOf(name)).toBe(fontOf(closeup));
+      expect(
+        name.compareDocumentPosition(closeup) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
       // The report around it keeps its own font.
       expect(
         fontOf(screen.getByRole("heading", { name: "Input queue" })),
@@ -568,8 +609,11 @@ describe("ChangeWalkthroughReport", () => {
       );
       // Keyboard selection arrives through the preview's own button.
       fireEvent.click(screen.getByTestId("walkthrough-diagram-preview-open"));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Input Queue Lifecycle" }),
+      );
       expect(openPreview.mock.calls).toEqual(
-        Array(2).fill([
+        Array(3).fill([
           {
             entityType: "task",
             entityId: DIAGRAM_ID,
@@ -604,6 +648,17 @@ describe("ChangeWalkthroughReport", () => {
       await waitFor(() =>
         expect(previews().map(highlightedIn)).toEqual([[ADMIT], [EXPIRE]]),
       );
+      // A revealed preview is headed by its own link, with its own highlight.
+      fireEvent.click(
+        within(previews()[1]!).getByRole("button", {
+          name: "Input Queue Lifecycle",
+        }),
+      );
+      expect(openPreview).toHaveBeenCalledExactlyOnceWith({
+        entityType: "task",
+        entityId: DIAGRAM_ID,
+        diagramElementIds: [EXPIRE],
+      });
     });
 
     it("splits a shared close-up on a narrow screen", async () => {
