@@ -192,6 +192,150 @@ describe('shared report payload validation', () => {
     ]);
   });
 
+  describe('CHANGE_WALKTHROUGH versions', () => {
+    const excerpt = {
+      serviceId: STUB_UUID,
+      file: 'src/policy.ts',
+      startLine: 1,
+      endLine: 1,
+      language: 'typescript',
+      code: 'allow = false;',
+      sourceVersion: { kind: 'WORKSPACE' },
+      verification: {
+        status: 'UNRESOLVED',
+        reason: 'Service workspace unavailable',
+      },
+    };
+    const flowV2 = {
+      reportType: 'CHANGE_WALKTHROUGH',
+      summary: 'Deny access by default.',
+      targetRunId: STUB_UUID,
+      steps: [
+        {
+          name: 'policy',
+          role: 'Decides whether a request is allowed.',
+          whatChanged: 'Requests are denied unless a rule allows them.',
+          walkthrough: [{ excerpt, explanation: 'The new default' }],
+          behavioralConsequence: 'Unmatched requests are refused.',
+        },
+        {
+          name: 'consumer',
+          role: 'Acts on checked requests.',
+          bridgeBefore: 'The request is logged and queued as before.',
+          diagramElementRefs: [{ diagramElementId: STUB_UUID }],
+          whatChanged: 'It asks the policy first.',
+          walkthrough: [{ excerpt, explanation: 'The check' }],
+          behavioralConsequence: 'Refused requests never run.',
+        },
+      ],
+      supportingChanges: [
+        {
+          kind: 'TESTS',
+          title: 'Tests',
+          changes: [{ title: 'Default denial', explanation: 'Guards it.' }],
+        },
+      ],
+    };
+    const legacyWithParts = {
+      ...VALID_PAYLOAD_BY_TYPE.CHANGE_WALKTHROUGH,
+      parts: [
+        {
+          name: 'policy',
+          role: 'Decides access.',
+          relations: 'Used by the consumer.',
+        },
+      ],
+    };
+    const validate = (payload: unknown, schemaVersion: number) => () =>
+      validateReportPayload({
+        reportType: 'CHANGE_WALKTHROUGH',
+        payload,
+        schemaVersion,
+      });
+
+    it('accepts saved V1 walkthroughs with or without parts, and V2 flow walkthroughs', () => {
+      expect(
+        validate(VALID_PAYLOAD_BY_TYPE.CHANGE_WALKTHROUGH, 1),
+      ).not.toThrow();
+      expect(validate(legacyWithParts, 1)).not.toThrow();
+      expect(validate(flowV2, 2)).not.toThrow();
+      expect(
+        validate({ ...flowV2, steps: [], supportingChanges: undefined }, 2),
+      ).not.toThrow();
+    });
+
+    it('rejects a payload whose shape belongs to the other version', () => {
+      expect(
+        failureOf({
+          reportType: 'CHANGE_WALKTHROUGH',
+          payload: flowV2,
+          schemaVersion: 1,
+        }).issues,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'groups' }),
+        ]),
+      );
+      expect(
+        failureOf({
+          reportType: 'CHANGE_WALKTHROUGH',
+          payload: legacyWithParts,
+          schemaVersion: 2,
+        }).issues,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'steps' }),
+        ]),
+      );
+      expect(validate({ ...flowV2, groups: [] }, 2)).toThrow(
+        ReportPayloadValidationException,
+      );
+      expect(validate({ ...flowV2, schemaVersion: 2 }, 2)).toThrow(
+        ReportPayloadValidationException,
+      );
+    });
+
+    it('names missing and empty fields inside a flow step', () => {
+      const [first] = flowV2.steps;
+      const { behavioralConsequence: _dropped, ...withoutConsequence } = first!;
+      const failure = failureOf({
+        reportType: 'CHANGE_WALKTHROUGH',
+        schemaVersion: 2,
+        payload: {
+          ...flowV2,
+          steps: [{ ...withoutConsequence, walkthrough: [] }],
+        },
+      });
+      expect(failure.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/steps/0/behavioralConsequence',
+            keyword: 'required',
+          }),
+          expect.objectContaining({
+            path: '/steps/0/walkthrough',
+            keyword: 'minItems',
+          }),
+        ]),
+      );
+    });
+
+    it('rejects unsupported walkthrough versions and lists the supported ones', () => {
+      expect(
+        failureOf({
+          reportType: 'CHANGE_WALKTHROUGH',
+          payload: flowV2,
+          schemaVersion: 3,
+        }).issues,
+      ).toEqual([
+        expect.objectContaining({
+          path: '/schemaVersion',
+          allowedValues: [1, 2],
+        }),
+      ]);
+    });
+  });
+
   it('keeps accepting any positive version for non-versioned report types', () => {
     expect(() =>
       validateReportPayload({

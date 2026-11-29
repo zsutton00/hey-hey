@@ -40,8 +40,12 @@ const schemas = {
     yaml.load(fs.readFileSync(local, 'utf8')).components.schemas.LocalWalkthroughSourceRequest,
     local,
   ),
-  ChangeWalkthroughReportPayload: resolve(
-    yaml.load(fs.readFileSync(reports, 'utf8')).ChangeWalkthroughReportPayload,
+  ChangeWalkthroughReportPayloadV1: resolve(
+    yaml.load(fs.readFileSync(reports, 'utf8')).ChangeWalkthroughReportPayloadV1,
+    reports,
+  ),
+  ChangeWalkthroughReportPayloadV2: resolve(
+    yaml.load(fs.readFileSync(reports, 'utf8')).ChangeWalkthroughReportPayloadV2,
     reports,
   ),
   ActiveGoalDto: resolve(

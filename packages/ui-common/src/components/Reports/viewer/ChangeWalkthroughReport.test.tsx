@@ -15,7 +15,7 @@ import {
   AgentEdgeCategory,
   AgentEdgeDirection,
   AgentEdgeType,
-  type ChangeWalkthroughReportPayload,
+  type ChangeWalkthroughReportPayloadV1,
   type ReportDto,
   ReportType,
 } from "../../../api";
@@ -236,7 +236,7 @@ let pageWidth = 762;
 
 const openPreview = vi.fn();
 
-const renderReport = (saved: ChangeWalkthroughReportPayload) =>
+const renderReport = (saved: ChangeWalkthroughReportPayloadV1) =>
   render(
     <MemoryRouter>
       <ThemeProvider theme={createHeyTheme("light")}>
@@ -392,7 +392,7 @@ const payload = {
       ],
     },
   ],
-} satisfies ChangeWalkthroughReportPayload;
+} satisfies ChangeWalkthroughReportPayloadV1;
 
 describe("ChangeWalkthroughReport", () => {
   it("sends the summary and change prose through the Markdown renderer", () => {

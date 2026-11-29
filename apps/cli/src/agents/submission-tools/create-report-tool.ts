@@ -39,7 +39,11 @@ import {
   parseProjectReportPreparedEvidence,
   stampProjectReportCoverage,
 } from '../project-report/project-report-submission';
-import type { PassThroughSubmissionToolDeclaration, SubmissionToolExecuteContext } from './types';
+import {
+  SubmissionToolCorrectableError,
+  type PassThroughSubmissionToolDeclaration,
+  type SubmissionToolExecuteContext,
+} from './types';
 import type { Run } from '../../run/run';
 import { parseFeatureSyncDecisionReport } from './feature-sync-decision/schemas';
 import type { ImplementReportDecision } from '../../turn/turn-change-record';
@@ -308,10 +312,27 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       if (run.activeTurn?.handler.promptType !== 'code_review') {
         throw new Error('CHANGE_WALKTHROUGH requires an active Review');
       }
+      if (args['schemaVersion'] !== undefined && args['schemaVersion'] !== 2) {
+        throw new SubmissionToolCorrectableError({
+          reason: 'Review saves CHANGE_WALKTHROUGH with schemaVersion 2',
+          findings: [
+            {
+              field: 'schemaVersion',
+              code: 'schemaVersion',
+              reason: `schemaVersion ${String(args['schemaVersion'])} is not the walkthrough version Review writes`,
+              correction: 'Set schemaVersion to 2 with the V2 flow payload, then submit again.',
+            },
+          ],
+        });
+      }
       const payload = parseChangeWalkthroughPayload(
         withHostOwnedWalkthroughFields(args['payload']),
       );
-      args = { ...args, payload: await verifyChangeWalkthrough(payload, run.session, this.now()) };
+      args = {
+        ...args,
+        schemaVersion: 2,
+        payload: await verifyChangeWalkthrough(payload, run.session, this.now()),
+      };
       this.logger.debug('local.review.walkthrough.sources_checked', { runId: run.runId });
     }
 

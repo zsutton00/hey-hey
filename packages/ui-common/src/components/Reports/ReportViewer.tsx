@@ -1,7 +1,7 @@
 import React from "react";
 import {
   ReportType,
-  type ChangeWalkthroughReportPayload,
+  type ChangeWalkthroughReportPayloadV1,
   type CodingResearchReportPayload,
   type CommitReportPayload,
   type CompetitiveAnalysisReportPayload,
@@ -225,9 +225,22 @@ const renderReportBody = (
 
   switch (report.reportType) {
     case ReportType.ChangeWalkthrough:
+      // The API pairs each schemaVersion with its payload shape before saving.
+      if (report.schemaVersion !== 1) {
+        return (
+          <Alert
+            severity="info"
+            data-testid={`${reportTestId}-change-walkthrough-unsupported`}
+            data-schema-version={report.schemaVersion}
+          >
+            This change walkthrough uses a newer format that this version of the
+            viewer cannot show yet.
+          </Alert>
+        );
+      }
       return (
         <ChangeWalkthroughReport
-          payload={payload as ChangeWalkthroughReportPayload}
+          payload={payload as ChangeWalkthroughReportPayloadV1}
           report={report}
           reportTestId={reportTestId}
         />

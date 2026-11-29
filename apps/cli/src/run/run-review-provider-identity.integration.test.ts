@@ -635,11 +635,12 @@ describe.each(['saved', 'unavailable'] as const)('Review walkthrough persistence
           args: {
             reportType: 'CHANGE_WALKTHROUGH',
             audience: 'PROJECT_VISIBLE',
+            schemaVersion: 2,
             payload: {
               reportType: 'CHANGE_WALKTHROUGH',
               summary: 'Behavior explained',
               targetRunId: '11111111-1111-4111-8111-111111111111',
-              groups: [],
+              steps: [],
             },
           },
         });

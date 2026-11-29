@@ -55,82 +55,83 @@ const makeArgs = (overrides?: Record<string, unknown>): Record<string, unknown> 
 });
 
 describe('createCreateReportTool', () => {
-  it('stamps walkthrough identity and isolates unresolved sources before saving', async () => {
+  const walkthroughExcerpt = {
+    serviceId: '22222222-2222-4222-8222-222222222222',
+    file: 'missing.ts',
+    startLine: 1,
+    endLine: 1,
+    code: 'literal',
+    language: 'typescript',
+    sourceVersion: { kind: 'WORKSPACE' },
+  };
+  const unresolvedWorkspace = {
+    status: 'UNRESOLVED',
+    reason: 'Service workspace unavailable',
+  };
+  const flowWalkthrough = (excerpt: Record<string, unknown>) => ({
+    reportType: 'CHANGE_WALKTHROUGH',
+    summary: 'Deny access by default.',
+    steps: [
+      {
+        name: 'policy',
+        role: 'Decides whether a request is allowed.',
+        whatChanged: 'Requests are denied unless a rule allows them.',
+        walkthrough: [{ explanation: 'Important change', excerpt }],
+        behavioralConsequence: 'Access changes',
+      },
+    ],
+    supportingChanges: [
+      {
+        kind: 'TESTS',
+        title: 'Tests',
+        changes: [
+          {
+            title: 'Default denial',
+            explanation: 'Guards the default',
+            walkthrough: [{ explanation: 'Asserts it', excerpt }],
+          },
+        ],
+      },
+    ],
+  });
+  const makeReviewRun = (): Run => {
     const run = makeRun({ promptType: 'code_review' });
     run.setActiveTurn({ turnId: 'review', handler: reviewHandler } as unknown as Turn);
+    return run;
+  };
+
+  it('stamps walkthrough identity and checks every flow and supporting excerpt before saving', async () => {
+    const run = makeReviewRun();
     const proxy = makeCreateReportProxy();
     vi.mocked(proxy.create).mockResolvedValue({ content: [], reportId: 'walkthrough' });
     const tool = new CreateReportTool(proxy, () => FIXED_NOW);
     const payload = {
-      reportType: 'CHANGE_WALKTHROUGH',
-      summary: 'Changes',
+      ...flowWalkthrough({
+        ...walkthroughExcerpt,
+        verification: { status: 'VERIFIED', checkedAt: FIXED_NOW },
+      }),
       targetRunId: '11111111-1111-4111-8111-111111111111',
-      groups: [
-        {
-          title: 'Behavior',
-          changes: [
-            {
-              title: 'Permission',
-              context: 'Context',
-              walkthrough: [
-                {
-                  explanation: 'Important change',
-                  excerpt: {
-                    serviceId: '22222222-2222-4222-8222-222222222222',
-                    file: 'missing.ts',
-                    startLine: 1,
-                    endLine: 1,
-                    code: 'literal',
-                    language: 'typescript',
-                    sourceVersion: { kind: 'WORKSPACE' },
-                    verification: { status: 'VERIFIED', checkedAt: FIXED_NOW },
-                  },
-                },
-              ],
-              behavioralConsequence: 'Access changes',
-            },
-          ],
-        },
-      ],
     };
     await tool.execute({
       run,
       runId: run.runId,
-      args: makeArgs({ reportType: 'CHANGE_WALKTHROUGH', payload }),
+      args: makeArgs({ reportType: 'CHANGE_WALKTHROUGH', schemaVersion: 2, payload }),
     });
-    expect(proxy.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        args: expect.objectContaining({
-          payload: expect.objectContaining({
-            targetRunId: run.session.agentic_session_id,
-            groups: [
-              expect.objectContaining({
-                changes: [
-                  expect.objectContaining({
-                    walkthrough: [
-                      expect.objectContaining({
-                        excerpt: expect.objectContaining({
-                          verification: {
-                            status: 'UNRESOLVED',
-                            reason: 'Service workspace unavailable',
-                          },
-                        }),
-                      }),
-                    ],
-                  }),
-                ],
-              }),
-            ],
-          }),
-        }),
-      }),
-    );
+    const saved = vi.mocked(proxy.create).mock.calls[0]?.[0].args;
+    expect(saved?.['schemaVersion']).toBe(2);
+    expect(saved?.['payload']).toMatchObject({
+      targetRunId: run.session.agentic_session_id,
+      steps: [{ walkthrough: [{ excerpt: { verification: unresolvedWorkspace } }] }],
+      supportingChanges: [
+        { changes: [{ walkthrough: [{ excerpt: { verification: unresolvedWorkspace } }] }] },
+      ],
+    });
     vi.mocked(proxy.create).mockRejectedValueOnce(new Error('Saving unavailable'));
     await expect(
       tool.execute({
         run,
         runId: run.runId,
-        args: makeArgs({ reportType: 'CHANGE_WALKTHROUGH', payload }),
+        args: makeArgs({ reportType: 'CHANGE_WALKTHROUGH', schemaVersion: 2, payload }),
       }),
     ).rejects.toThrow('Saving unavailable');
     expect(run.activeTurn?.handler).toBe(reviewHandler);
@@ -142,75 +143,54 @@ describe('createCreateReportTool', () => {
     );
   });
 
-  it('saves a walkthrough that omits the host-owned run identity and verification', async () => {
-    const run = makeRun({ promptType: 'code_review' });
-    run.setActiveTurn({ turnId: 'review', handler: reviewHandler } as unknown as Turn);
+  it('saves a V2 walkthrough that omits the host-owned run identity, verification and version', async () => {
+    const run = makeReviewRun();
     const proxy = makeCreateReportProxy();
     vi.mocked(proxy.create).mockResolvedValue({ content: [], reportId: 'walkthrough' });
     const tool = new CreateReportTool(proxy, () => FIXED_NOW);
-    const payload = {
-      reportType: 'CHANGE_WALKTHROUGH',
-      summary: 'Changes',
-      groups: [
-        {
-          title: 'Behavior',
-          changes: [
-            {
-              title: 'Permission',
-              context: 'Context',
-              walkthrough: [
-                {
-                  explanation: 'Important change',
-                  excerpt: {
-                    serviceId: '22222222-2222-4222-8222-222222222222',
-                    file: 'missing.ts',
-                    startLine: 1,
-                    endLine: 1,
-                    code: 'literal',
-                    language: 'typescript',
-                    sourceVersion: { kind: 'WORKSPACE' },
-                  },
-                },
-              ],
-              behavioralConsequence: 'Access changes',
-            },
-          ],
-        },
-      ],
-    };
     await tool.execute({
       run,
       runId: run.runId,
-      args: makeArgs({ reportType: 'CHANGE_WALKTHROUGH', payload }),
-    });
-    expect(proxy.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        args: expect.objectContaining({
-          payload: expect.objectContaining({
-            targetRunId: run.session.agentic_session_id,
-            groups: [
-              expect.objectContaining({
-                changes: [
-                  expect.objectContaining({
-                    walkthrough: [
-                      expect.objectContaining({
-                        excerpt: expect.objectContaining({
-                          verification: {
-                            status: 'UNRESOLVED',
-                            reason: 'Service workspace unavailable',
-                          },
-                        }),
-                      }),
-                    ],
-                  }),
-                ],
-              }),
-            ],
-          }),
-        }),
+      args: makeArgs({
+        reportType: 'CHANGE_WALKTHROUGH',
+        payload: flowWalkthrough(walkthroughExcerpt),
       }),
-    );
+    });
+    const saved = vi.mocked(proxy.create).mock.calls[0]?.[0].args;
+    expect(saved?.['schemaVersion']).toBe(2);
+    expect(saved?.['payload']).toMatchObject({
+      targetRunId: run.session.agentic_session_id,
+      steps: [{ walkthrough: [{ excerpt: { verification: unresolvedWorkspace } }] }],
+    });
   });
+
+  it.each([
+    {
+      name: 'an earlier walkthrough version',
+      schemaVersion: 1,
+      payload: flowWalkthrough(walkthroughExcerpt),
+    },
+    {
+      name: 'the grouped layout instead of flow steps',
+      schemaVersion: 2,
+      payload: { reportType: 'CHANGE_WALKTHROUGH', summary: 'Changes', groups: [] },
+    },
+  ])(
+    'returns a correctable rejection without saving for $name',
+    async ({ schemaVersion, payload }) => {
+      const run = makeReviewRun();
+      const proxy = makeCreateReportProxy();
+      const tool = new CreateReportTool(proxy, () => FIXED_NOW);
+      await expect(
+        tool.execute({
+          run,
+          runId: run.runId,
+          args: makeArgs({ reportType: 'CHANGE_WALKTHROUGH', schemaVersion, payload }),
+        }),
+      ).rejects.toBeInstanceOf(SubmissionToolCorrectableError);
+      expect(proxy.create).not.toHaveBeenCalled();
+    },
+  );
 
   afterEach(() => {
     vi.clearAllMocks();

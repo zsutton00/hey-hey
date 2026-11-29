@@ -4,4 +4,19 @@ describe('shared Review explanation prompt', () => {
   it('keeps the complete prompt stable without prerequisite messages or reports', () => {
     expect(buildReviewPrompt({ touchedFiles: [] })).toMatchSnapshot();
   });
+
+  it('asks for a V2 flow walkthrough of changed parts with bridges and separate supporting changes', () => {
+    const prompt = buildReviewPrompt({ touchedFiles: [] });
+
+    expect(prompt).toContain('CHANGE_WALKTHROUGH report with `schemaVersion: 2`');
+    expect(prompt).toContain('Only changed parts are steps.');
+    expect(prompt).toContain("summarize them in the later step's `bridgeBefore`");
+    expect(prompt).toContain('Put them in `supportingChanges`');
+    expect(prompt).toContain('Never match on similar names or a plausible-looking diagram');
+    expect(prompt).toContain('such a step stays in the flow exactly as it would otherwise');
+    expect(prompt).toContain(
+      'findings, questions and recommended corrections or decisions stay in the reply',
+    );
+    expect(prompt).not.toContain('`parts`');
+  });
 });

@@ -3293,7 +3293,7 @@ ChangeWalkthroughPart:
       description: Diagram Elements the part belongs to, set only when a recorded project link (the originating task, the part's Service or Contracts, Contract participation, or FULFILLED_BY) leads to the element. Empty when no link exists; never guessed from names. Elements that no longer resolve are omitted when the report is shown.
       items:
         $ref: "#/ChangeWalkthroughDiagramElementRef"
-ChangeWalkthroughReportPayload:
+ChangeWalkthroughReportPayloadV1:
   description: Guided behavioral changes in importance order with inspected literal excerpts and immediate explanations. Required Review output, not a repair-authority gate.
   allOf:
     - $ref: "#/BaseReportPayload"
@@ -3319,6 +3319,138 @@ ChangeWalkthroughReportPayload:
           type: array
           items:
             $ref: "#/ChangeWalkthroughGroup"
+
+ChangeWalkthroughFlowStep:
+  description: >
+    One changed part of the system, in the order the changed behavior runs or
+    its data flows. Only changed parts are steps; unchanged parts in between are
+    covered by the next step's `bridgeBefore`.
+  type: object
+  required: [name, role, whatChanged, walkthrough, behavioralConsequence]
+  properties:
+    name:
+      type: string
+      minLength: 1
+      description: The part's name as it appears in the code.
+    role:
+      type: string
+      minLength: 1
+      description: What the part does in the product, for a reader who does not know its name.
+    bridgeBefore:
+      type: string
+      minLength: 1
+      description: >
+        Optional one or two sentences on what happens in the unchanged parts
+        between the previous step (or the start of the flow) and this one.
+        Summarizes them without explaining each.
+    diagramElementRefs:
+      type: array
+      description: Diagram Elements the part belongs to, set only when a recorded project link (the originating task, the part's Service or Contracts, Contract participation, or FULFILLED_BY) leads to the element. Empty or omitted when no link exists; never guessed from names. Elements that no longer resolve are omitted when the report is shown.
+      items:
+        $ref: "#/ChangeWalkthroughDiagramElementRef"
+    whatChanged:
+      type: string
+      minLength: 1
+      description: Plain-language explanation of what changed in this part and why.
+    walkthrough:
+      type: array
+      minItems: 1
+      description: Ordered literal code excerpts, each followed by its explanation.
+      items:
+        $ref: "#/ChangeWalkthroughStep"
+    behavioralConsequence:
+      type: string
+      minLength: 1
+      description: The observable behavior this step's change produces.
+ChangeWalkthroughSupportingChange:
+  type: object
+  required: [title, explanation]
+  properties:
+    title:
+      type: string
+      minLength: 1
+    explanation:
+      type: string
+      minLength: 1
+      description: What this supporting change does for the main story.
+    walkthrough:
+      type: array
+      description: Optional literal excerpts, when the code helps.
+      items:
+        $ref: "#/ChangeWalkthroughStep"
+ChangeWalkthroughSupportingChangeKind:
+  type: string
+  enum: [TESTS, DATABASE, API_CONTRACT, GENERATED, BOOKKEEPING, OTHER]
+  description: >
+    TESTS for tests and fixtures; DATABASE for migrations and schema; API_CONTRACT
+    for API specifications; GENERATED for generated code; BOOKKEEPING for
+    wiring, configuration and other plumbing; OTHER for anything else.
+ChangeWalkthroughSupportingGroup:
+  type: object
+  required: [kind, title, changes]
+  properties:
+    kind:
+      $ref: "#/ChangeWalkthroughSupportingChangeKind"
+    title:
+      type: string
+      minLength: 1
+    changes:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/ChangeWalkthroughSupportingChange"
+ChangeWalkthroughReportPayloadV2:
+  description: >
+    The change told as an ordered flow of the changed parts of the system, with
+    supporting changes kept apart. Set schemaVersion to 2 on the envelope, never
+    inside the payload. Submitters omit targetRunId and each excerpt's
+    verification; the host supplies both. Required Review output, not a
+    repair-authority gate.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, summary, targetRunId, steps]
+      not:
+        type: object
+        anyOf:
+          - required: [groups]
+          - required: [parts]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [CHANGE_WALKTHROUGH]
+        summary:
+          type: string
+          description: One sentence on what the Run set out to do. Takes precedence over the shared 50-100 word handoff guidance; do not put outcomes, decisions or the steps here.
+        targetRunId:
+          type: string
+          format: uuid
+          description: Host-stamped reviewed Run identity whose resolved Service workspaces supply source authority. Submitters omit it.
+        steps:
+          type: array
+          description: Changed parts in execution or data-flow order. Empty only when the Run changed nothing.
+          items:
+            $ref: "#/ChangeWalkthroughFlowStep"
+        supportingChanges:
+          type: array
+          description: Tests, database, API specification, generated and bookkeeping changes, kept out of the main flow.
+          items:
+            $ref: "#/ChangeWalkthroughSupportingGroup"
+
+ChangeWalkthroughReportPayload:
+  x-schema-union: true
+  x-schema-candidates:
+    - model: ChangeWalkthroughReportPayloadV1
+      schema: openapi:/event-schemas/reports.yaml#/ChangeWalkthroughReportPayloadV1
+    - model: ChangeWalkthroughReportPayloadV2
+      schema: openapi:/event-schemas/reports.yaml#/ChangeWalkthroughReportPayloadV2
+  description: >
+    Exclusive versioned walkthrough payloads. Persisted V1 remains readable; new
+    Review walkthroughs use V2 with schemaVersion 2 on the envelope.
+  oneOf:
+    - $ref: "#/ChangeWalkthroughReportPayloadV1"
+    - $ref: "#/ChangeWalkthroughReportPayloadV2"
 
 ReportUsageTrendKind:
   description: Execution kind a usage trend sample is attributed to. CHANGE_WALKTHROUGH reports count as REVIEW.

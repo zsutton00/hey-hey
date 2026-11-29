@@ -1,5 +1,5 @@
 import { Box, Stack, Typography } from "@mui/material";
-import type { ChangeWalkthroughReportPayload } from "../../../api";
+import type { ChangeWalkthroughReportPayloadV1 } from "../../../api";
 import { useProjectContext } from "../../../contexts/ProjectContext";
 import { SyntaxHighlightedCodeBlock } from "../../CodingPlan/SyntaxHighlightedCodeBlock";
 import { ReportItemCard, ReportLabeledText } from "./reportPrimitives";
@@ -9,7 +9,7 @@ import { WalkthroughParts } from "./WalkthroughParts";
 import { WalkthroughSourceLink } from "./WalkthroughSourceLink";
 
 export const ChangeWalkthroughReport: ReportRenderer<
-  ChangeWalkthroughReportPayload
+  ChangeWalkthroughReportPayloadV1
 > = ({ report, payload }) => {
   const projectContext = useProjectContext();
   const organizationId =
