@@ -16,6 +16,7 @@ export interface SettledTurnMonitorEvent {
   readonly turnId: string;
   readonly promptType: string;
   readonly terminalOutcome: ManagedTurnTerminalOutcome;
+  readonly failureReason?: string;
   readonly completedAssistantMessageId: string | null;
   readonly reports: readonly SettledTurnReportReference[];
   readonly settledAt: string;
@@ -40,6 +41,7 @@ export class TaskMonitorManagedTurnRuntime {
     turnId: string;
     promptType: string;
     terminalOutcome: ManagedTurnTerminalOutcome;
+    failureReason?: string;
     completedAssistantMessageId: string | null;
     reports: readonly SettledTurnReportReference[];
     settledAt: string;
@@ -68,6 +70,7 @@ export class TaskMonitorManagedTurnRuntime {
       turnId: input.turnId,
       promptType: input.promptType,
       terminalOutcome: input.terminalOutcome,
+      ...(input.failureReason ? { failureReason: input.failureReason } : {}),
       completedAssistantMessageId: input.completedAssistantMessageId,
       reports: Object.freeze(input.reports.map((report) => Object.freeze({ ...report }))),
       settledAt: input.settledAt,

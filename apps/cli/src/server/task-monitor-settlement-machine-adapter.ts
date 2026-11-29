@@ -145,6 +145,7 @@ export class TaskMonitorSettlementMachineAdapter implements TurnSupervisor {
       turnId: event.turnId,
       settledAt: event.settledAt,
       terminalOutcome: event.terminalOutcome,
+      ...(event.failureReason ? { failureReason: event.failureReason } : {}),
       completedAssistantMessageId: event.completedAssistantMessageId,
       reports: event.reports,
     };

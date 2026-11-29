@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import { TaskMonitorLoadEffectHandler } from '../agents/task-monitor/state-machine/monitor-effect-handlers';
+import {
+  TaskMonitorCoordinationEffectHandler,
+  TaskMonitorLoadEffectHandler,
+  toExecutionPlan,
+} from '../agents/task-monitor/state-machine/monitor-effect-handlers';
+import { fetchServingMonitorKinds } from '../agents/task-monitor/kinds/task-monitor-kind.test-support';
+import type { CoordinateTaskMonitorWorkEffect } from '../agents/task-monitor/state-machine/effects';
 import type {
   TaskMonitorExecutionDefinition,
   TaskMonitorFollowUp,
@@ -143,6 +149,118 @@ describe('Task Monitor persisted execution definition boundary', () => {
       }),
       { status: 200 },
     );
+
+  it('persists transitive blockers, selects independent work, and unlocks the chain on retry', async () => {
+    const [a, b, c] = TASK_IDS;
+    const d = '91000000-0000-4000-8000-000000000010';
+    const e = '92000000-0000-4000-8000-000000000011';
+    const reason = 'The test process exited before writing its output.';
+    const source = definition(1);
+    const executionPlan = [
+      { ...source.executionPlan[0]!, taskId: a },
+      {
+        ...source.executionPlan[1]!,
+        taskId: b,
+        dependsOnTaskIds: [],
+        agentSessionId: AGENT_SESSION_ID,
+      },
+      { ...source.executionPlan[2]!, taskId: c, dependsOnTaskIds: [b] },
+      { ...source.executionPlan[2]!, taskId: d, dependsOnTaskIds: [c] },
+      { ...source.executionPlan[0]!, taskId: e, dependsOnTaskIds: [] },
+    ];
+    let stored: TaskMonitorExecutionDefinition = { ...source, executionPlan };
+    const statusById = new Map<string, string>([
+      [a, 'COMPLETED'],
+      [b, 'ACTIVE'],
+      [e, 'ACTIVE'],
+    ]);
+    const fetchImpl = fetchServingMonitorKinds({}, async (url, init) => {
+      if (init?.method === 'PATCH') {
+        const body: { sections: [{ content: TaskMonitorExecutionDefinition }] } = JSON.parse(
+          String(init.body),
+        );
+        stored = body.sections[0].content;
+        return mutationResponse(MONITOR_ID, 'APPLIED');
+      }
+
+      const id = new URL(String(url)).pathname.split('/').at(-1) ?? '';
+      if (id === MONITOR_ID) {
+        return workItemResponse(stored);
+      }
+      const status = statusById.get(id);
+      if (!status) {
+        throw new Error(`Unexpected node read: ${id}`);
+      }
+      return Response.json({
+        data: {
+          ...mutationTask(id, status),
+          sections: [{ key: 'description', materializedMarkdown: 'Run the selected work.' }],
+        },
+      });
+    });
+    const runtime = new TaskMonitorStartRuntime({
+      apiBaseUrl: 'https://api.example.test',
+      fetchImpl,
+      authContext: createTestPlatformAuthContext(null, 'token'),
+      logger: NOOP_LOGGER,
+    });
+    const coordinate = new TaskMonitorCoordinationEffectHandler(runtime, NOOP_LOGGER);
+    const coordinateFrom = (from: TaskMonitorStartMonitor, cursor: number) =>
+      ({
+        type: 'COORDINATE_TASK_MONITOR_WORK',
+        taskMonitorId: MONITOR_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        kindKey: 'task',
+        executionPlan: toExecutionPlan(from),
+        cursor,
+      }) satisfies CoordinateTaskMonitorWorkEffect;
+    const read = () =>
+      runtime.readMonitor({
+        monitorId: MONITOR_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+      });
+
+    const failed = await runtime.persistNodeFailure(await read(), b, reason);
+    await expect(coordinate.execute(coordinateFrom(failed, 2))).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_SELECTED', taskId: e, cursor: 4 },
+    });
+    expect(stored.executionPlan.map((node) => node.outcome)).toEqual([
+      undefined,
+      { status: 'FAILED', reason },
+      { status: 'BLOCKED', failedTaskId: b, reason },
+      { status: 'BLOCKED', failedTaskId: b, reason },
+      undefined,
+    ]);
+
+    statusById.set(e, 'COMPLETED');
+    await expect(coordinate.execute(coordinateFrom(await read(), 5))).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_EXHAUSTED', cursor: 5 },
+    });
+    await expect(runtime.completeMonitor(await read())).rejects.toThrow('cannot be completed');
+
+    await expect(
+      coordinate.execute({
+        ...coordinateFrom(await read(), 5),
+        retryTaskId: b,
+      }),
+    ).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_SELECTED', taskId: b, cursor: 1 },
+    });
+    expect(stored.executionPlan.some((node) => node.outcome)).toBe(false);
+    expect(stored.executionPlan[1]?.agentSessionId).toBeNull();
+
+    statusById.set(b, 'COMPLETED');
+    statusById.set(c, 'ACTIVE');
+    await expect(coordinate.execute(coordinateFrom(await read(), 2))).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_SELECTED', taskId: c, cursor: 2 },
+    });
+  });
 
   it('accepts the generated definition with monitor-owned launch configuration', async () => {
     const runtime = new TaskMonitorStartRuntime({

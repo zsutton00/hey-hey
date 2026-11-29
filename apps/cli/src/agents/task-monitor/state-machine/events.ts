@@ -58,6 +58,20 @@ interface TaskMonitorContinueEvent {
   readonly taskMonitorId: string;
 }
 
+interface TaskMonitorRetryFailedNodeEvent {
+  readonly type: 'RETRY_FAILED_NODE';
+  readonly taskMonitorId: string;
+  readonly taskId: string;
+  readonly commandId: string;
+}
+
+interface TaskMonitorMarkNodeFailedEvent {
+  readonly type: 'MARK_NODE_FAILED';
+  readonly taskMonitorId: string;
+  readonly taskId: string;
+  readonly reason: string;
+}
+
 interface TaskMonitorGuidanceChangedEvent {
   readonly type: 'GUIDANCE_CHANGED';
   readonly taskMonitorId: string;
@@ -155,6 +169,8 @@ export type TaskMonitorAgentEvent =
 export type TaskMonitorExternalMachineEvent =
   | TaskMonitorStartEvent
   | TaskMonitorContinueEvent
+  | TaskMonitorRetryFailedNodeEvent
+  | TaskMonitorMarkNodeFailedEvent
   | TaskMonitorPauseEvent
   | TaskMonitorResumeEvent
   | TaskMonitorGuidanceChangedEvent
@@ -182,8 +198,23 @@ export const taskMonitorEventFromVerifiedCommand = (
           ? {}
           : { userMessage: input.command.userMessage }),
       };
+    case 'CONTINUE': {
+      const { retryTaskId, markFailed } = input.command;
+      if (retryTaskId && markFailed) return null;
+      if (retryTaskId) {
+        return {
+          type: 'RETRY_FAILED_NODE',
+          ...addressed,
+          taskId: retryTaskId,
+          commandId: input.commandId,
+        };
+      }
+      if (markFailed) {
+        return { type: 'MARK_NODE_FAILED', ...addressed, ...markFailed };
+      }
+      return { type: 'CONTINUE', ...addressed };
+    }
     case 'PAUSE':
-    case 'CONTINUE':
     case 'STOP':
       return { type: input.command.cause, ...addressed };
     case 'RESUME':
@@ -348,6 +379,7 @@ export interface TaskMonitorRunSettledEvent {
   readonly turnId: string;
   readonly promptType: string;
   readonly terminalOutcome: 'COMPLETED' | 'FAILED' | 'ABORTED';
+  readonly failureReason?: string | undefined;
   readonly completedAssistantMessageId: string | null;
   readonly reports: readonly { readonly reportId: string; readonly reportType: ReportType }[];
 }
@@ -393,7 +425,7 @@ interface TaskMonitorReviewRequestFailedEvent {
 
 interface TaskMonitorCoordinationContinuesEvent {
   readonly type: 'COORDINATION_CONTINUES';
-  readonly executionPlan?: readonly TaskMonitorExecutionNode[];
+  readonly executionPlan?: readonly TaskMonitorExecutionNode[] | undefined;
   readonly taskMonitorId: string;
   readonly runId: string;
   readonly agentSessionId: string;
@@ -496,12 +528,14 @@ export interface TaskMonitorWorkSelectedEvent {
   readonly taskMonitorId: string;
   readonly taskId: string;
   readonly cursor: number;
+  readonly executionPlan?: readonly TaskMonitorExecutionNode[] | undefined;
 }
 
 interface TaskMonitorWorkExhaustedEvent {
   readonly type: 'WORK_EXHAUSTED';
   readonly taskMonitorId: string;
   readonly cursor: number;
+  readonly executionPlan?: readonly TaskMonitorExecutionNode[] | undefined;
 }
 
 interface TaskMonitorCoordinationFailedEvent {
@@ -624,18 +658,15 @@ interface TaskMonitorControlStatusProjectionFailure {
   readonly reason: string;
 }
 
-interface TaskMonitorControlStatusProjectionFailedEvent
-  extends TaskMonitorControlStatusProjectionFailure {
+interface TaskMonitorControlStatusProjectionFailedEvent extends TaskMonitorControlStatusProjectionFailure {
   readonly type: 'TASK_MONITOR_CONTROL_STATUS_PROJECTION_FAILED';
 }
 
-interface TaskMonitorControlStatusProjectionCancelledEvent
-  extends TaskMonitorControlStatusProjectionFailure {
+interface TaskMonitorControlStatusProjectionCancelledEvent extends TaskMonitorControlStatusProjectionFailure {
   readonly type: 'TASK_MONITOR_CONTROL_STATUS_PROJECTION_CANCELLED';
 }
 
-interface TaskMonitorControlStatusProjectionUncertainEvent
-  extends TaskMonitorControlStatusProjectionFailure {
+interface TaskMonitorControlStatusProjectionUncertainEvent extends TaskMonitorControlStatusProjectionFailure {
   readonly type: 'TASK_MONITOR_CONTROL_STATUS_PROJECTION_UNCERTAIN';
 }
 
@@ -767,6 +798,8 @@ export type TaskMonitorMachineEvent =
   | TaskMonitorAgentPermissionDecisionEvent
   | TaskMonitorStartEvent
   | TaskMonitorContinueEvent
+  | TaskMonitorRetryFailedNodeEvent
+  | TaskMonitorMarkNodeFailedEvent
   | TaskMonitorPauseEvent
   | TaskMonitorResumeEvent
   | TaskMonitorGuidanceChangedEvent
@@ -876,6 +909,7 @@ interface VerifiedTaskMonitorExecutionTurnReleasedInput extends AddressedTaskMon
   readonly turnId: string;
   readonly settledAt: string;
   readonly terminalOutcome: 'COMPLETED' | 'FAILED' | 'ABORTED';
+  readonly failureReason?: string | undefined;
   readonly completedAssistantMessageId: string | null;
   readonly reports: readonly { readonly reportId: string; readonly reportType: ReportType }[];
 }
@@ -1028,6 +1062,7 @@ export const taskMonitorEventFromVerifiedInput = (
         turnId: input.turnId,
         promptType: input.phase === 'REVIEW' ? 'code_review' : 'implementation',
         terminalOutcome: input.terminalOutcome,
+        ...(input.failureReason ? { failureReason: input.failureReason } : {}),
         completedAssistantMessageId: input.completedAssistantMessageId,
         reports: input.reports,
       };
@@ -1082,6 +1117,8 @@ export type TaskMonitorMachineEffectOutcome = Exclude<
   | TaskMonitorAgentPermissionDecisionEvent
   | TaskMonitorStartEvent
   | TaskMonitorContinueEvent
+  | TaskMonitorRetryFailedNodeEvent
+  | TaskMonitorMarkNodeFailedEvent
   | TaskMonitorPauseEvent
   | TaskMonitorResumeEvent
   | TaskMonitorGuidanceChangedEvent

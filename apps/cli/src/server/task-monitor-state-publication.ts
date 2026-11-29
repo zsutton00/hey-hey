@@ -4,10 +4,11 @@ import {
 } from '../agents/task-monitor/state-machine/context';
 import type { KeyPairStore } from '../credentials';
 import type { TaskMonitorMachineContext } from '../agents/task-monitor/state-machine/context';
-import type {
-  TaskMonitorMachineRuntime,
-  TaskMonitorMachineState,
-  TaskMonitorStateStore,
+import {
+  createTaskMonitorDefinition,
+  type TaskMonitorMachineRuntime,
+  type TaskMonitorMachineState,
+  type TaskMonitorStateStore,
 } from '../agents/task-monitor/state-machine/machine';
 import type { MachineSnapshot } from '../state-machine';
 import type {
@@ -26,6 +27,8 @@ import { legalTaskMonitorEvents } from '../agents/task-monitor/state-machine/leg
 type Snapshot = MachineSnapshot<string, TaskMonitorMachineState, TaskMonitorMachineContext>;
 type LifecycleActions = TaskMonitorStateProjection['availableActions'];
 type RunningRegions = Extract<TaskMonitorMachineState, { RUNNING: unknown }>['RUNNING'];
+
+const monitorMachine = createTaskMonitorDefinition().machine;
 
 const RETRYABLE_LAUNCH_GUIDANCE =
   'Start the monitor to retry the launch after correcting the cause, or stop it.';
@@ -209,6 +212,36 @@ export const taskMonitorStateProjection = (snapshot: Snapshot): TaskMonitorState
         intervention: null,
       };
   const availableActions = admittedActions(snapshot);
+  const nodeActions: NonNullable<TaskMonitorStateProjection['nodeActions']> = [];
+  const taskMonitorId = context.taskMonitorId;
+  const committed = monitorMachine.resolveState({ value: state, context });
+  if (state === 'DONE_WITH_FAILURES') {
+    for (const { taskId, outcome } of context.executionPlan) {
+      if (
+        outcome?.status === 'FAILED' &&
+        committed.can({
+          type: 'RETRY_FAILED_NODE',
+          taskMonitorId,
+          taskId,
+          commandId: 'admission-probe',
+        })
+      ) {
+        nodeActions.push({ kind: 'RETRY_FAILED', taskId });
+      }
+    }
+  }
+  const selectedTaskId = context.selectedTaskId;
+  if (
+    selectedTaskId &&
+    committed.can({
+      type: 'MARK_NODE_FAILED',
+      taskMonitorId,
+      taskId: selectedTaskId,
+      reason: 'admission-probe',
+    })
+  ) {
+    nodeActions.push({ kind: 'MARK_FAILED', taskId: selectedTaskId });
+  }
   const failure =
     coordinatorRecoveryFailure(context, running) ??
     retryableLaunchFailure(context) ??
@@ -229,6 +262,7 @@ export const taskMonitorStateProjection = (snapshot: Snapshot): TaskMonitorState
     execution,
     availableActions,
     activeTaskId: context.selectedTaskId,
+    ...(nodeActions.length ? { nodeActions } : {}),
     outstandingPermissions: requests.map((request) => ({
       interventionId: request.interventionId,
       runId: request.runId,

@@ -5349,14 +5349,16 @@ export class Run {
         reports: finalizedReports.map(({ reportId }) => reportId),
         settledAt: new Date().toISOString(),
       };
-      if (turn.terminalOutcome !== 'COMPLETED') {
-        const reason =
-          turn.terminalOutcome === 'ABORTED'
+      const failureReason =
+        turn.terminalOutcome === 'COMPLETED'
+          ? undefined
+          : turn.terminalOutcome === 'ABORTED'
             ? 'STOPPED'
             : (this.terminalFailureReasons.get(turn.turnId) ?? 'EXECUTION_FAILED');
+      if (failureReason && turn.terminalOutcome !== 'COMPLETED') {
         const authoredFailure = this.terminalAuthoredFailures.get(turn.turnId);
         await this.postFailureMessage(
-          reason,
+          failureReason,
           authoredFailure,
           turn.terminalOutcome === 'ABORTED'
             ? undefined
@@ -5419,6 +5421,7 @@ export class Run {
           turnId: turn.turnId,
           promptType: turn.handler.promptType,
           terminalOutcome: turn.terminalOutcome,
+          ...(failureReason ? { failureReason } : {}),
           completedAssistantMessageId: turn.completedAssistantMessageId,
           reports: finalizedReports.map(({ reportId, reportType }) => ({ reportId, reportType })),
           settledAt: new Date().toISOString(),

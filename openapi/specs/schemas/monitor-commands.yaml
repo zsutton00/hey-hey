@@ -201,6 +201,26 @@ TaskMonitorContinueCommand:
       type: string
       enum:
         - CONTINUE
+    retryTaskId:
+      type: string
+      format: uuid
+      description: Retry this failed node after the monitor has finished processing ready work.
+    markFailed:
+      $ref: "#/TaskMonitorMarkNodeFailed"
+
+TaskMonitorMarkNodeFailed:
+  type: object
+  additionalProperties: false
+  required: [taskId, reason]
+  properties:
+    taskId:
+      type: string
+      format: uuid
+      description: The currently selected node the person is marking failed.
+    reason:
+      type: string
+      minLength: 1
+      maxLength: 5000
 
 TaskMonitorCompleteCommand:
   type: object

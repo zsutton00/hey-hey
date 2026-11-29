@@ -95,6 +95,91 @@ afterEach(async () => {
 });
 
 describe('Task Monitor machine definition', () => {
+  it('admits a reasoned mark-as-failed and reopens an exhausted monitor only for a failed node', () => {
+    const command = startCommand();
+    const definition = createTaskMonitorDefinition();
+    const taskMonitorId = command.target.workItemId;
+    const reason = 'The Run stopped emitting progress.';
+    const context: TaskMonitorMachineContext = {
+      taskMonitorId,
+      organizationId: command.organizationId,
+      projectId: command.projectId,
+      authorityCommandId: command.commandId,
+      requestedLaunchConfig: null,
+      executionPlan,
+      cursor: 0,
+      selectedTaskId: FIRST_TASK_ID,
+      userGuidance: null,
+      worktree: null,
+      terminalPolicy: { mode: 'AGENT_DECIDES' },
+      launch: null,
+      agentSessionId: 'agent-session-1',
+      activeRunAgentSessionId: 'agent-session-1',
+      conversationId: 'implementation-conversation-1',
+      coordinatorConversationId: null,
+      pendingIntervention: null,
+      settledRun: null,
+      reviewRequest: null,
+      input: { queuedMessageIds: [], active: null },
+      failureReason: null,
+    };
+    const observing = definition.machine.resolveState({
+      value: {
+        RUNNING: {
+          control: 'ACTIVE',
+          work: 'OBSERVING_RUN',
+          intervention: 'CLEAR',
+          input: 'WAITING_FOR_INPUT',
+        },
+      },
+      context,
+    });
+    const [coordinating, markActions] = transition(definition.machine, observing, {
+      type: 'MARK_NODE_FAILED',
+      taskMonitorId,
+      taskId: FIRST_TASK_ID,
+      reason,
+    });
+    expect(coordinating.value).toMatchObject({ RUNNING: { work: 'COORDINATING' } });
+    expect(markActions.map(definition.effectFromAction)).toContainEqual(
+      expect.objectContaining({
+        type: 'COORDINATE_TASK_MONITOR_WORK',
+        markFailed: { taskId: FIRST_TASK_ID, reason },
+        interruptAgentSessionId: 'agent-session-1',
+      }),
+    );
+
+    const failedPlan = executionPlan.map((entry) => ({
+      ...entry,
+      outcome: { status: 'FAILED' as const, reason },
+    }));
+    const [done] = transition(definition.machine, coordinating, {
+      type: 'WORK_EXHAUSTED',
+      cursor: failedPlan.length,
+      taskMonitorId,
+      executionPlan: failedPlan,
+    });
+    expect(done.value).toBe('DONE_WITH_FAILURES');
+    expect(done.context.executionPlan).toEqual(failedPlan);
+
+    const retry = {
+      type: 'RETRY_FAILED_NODE',
+      taskMonitorId,
+      taskId: FIRST_TASK_ID,
+      commandId: 'retry-command-1',
+    } as const;
+    expect(done.can({ ...retry, taskId: 'some-other-item' })).toBe(false);
+    const [resumed, retryActions] = transition(definition.machine, done, retry);
+    expect(resumed.value).toMatchObject({ RUNNING: { control: 'ACTIVE', work: 'COORDINATING' } });
+    expect(retryActions.map(definition.effectFromAction)).toContainEqual(
+      expect.objectContaining({
+        type: 'COORDINATE_TASK_MONITOR_WORK',
+        retryTaskId: FIRST_TASK_ID,
+        authorityCommandId: retry.commandId,
+      }),
+    );
+  });
+
   it('decodes legacy Review policy throughout persisted machine records', () => {
     const context = taskMonitorStateStoreCodec.decodeContext({
       taskMonitorId: 'task-monitor-1',

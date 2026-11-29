@@ -276,6 +276,7 @@ const statusOf = (
             cause: "no_execution",
             reason: "The monitor's machine holds no run for this monitor.",
           };
+    case "DONE_WITH_FAILURES":
     case "COMPLETED":
       return { kind: "completed" };
     case "HALTED":

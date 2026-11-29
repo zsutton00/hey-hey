@@ -100,6 +100,32 @@ const coordinationReviewDeliveryParameters = ({ context, event }: ActionParamete
   return deliverTaskMonitorReviewEffect(context, event);
 };
 
+const markSelectedNodeFailed = {
+  guard: and([
+    stateIn({ RUNNING: { control: 'ACTIVE', intervention: 'CLEAR' } }),
+    ({ context, event }: ActionParameters) =>
+      event.type === 'MARK_NODE_FAILED' &&
+      context.pendingIntervention === null &&
+      event.taskMonitorId === context.taskMonitorId &&
+      event.taskId === context.selectedTaskId &&
+      !!event.reason.trim(),
+  ]),
+  target: 'COORDINATING',
+  actions: {
+    type: 'coordinateTaskMonitorWork',
+    params: ({ context, event }: ActionParameters) => {
+      if (event.type !== 'MARK_NODE_FAILED') throw new Error('Expected MARK_NODE_FAILED.');
+      const { taskId, reason } = event;
+      const agentSessionId = context.activeRunAgentSessionId;
+      return {
+        ...coordinateTaskMonitorWorkFromContext(context, { cursor: context.cursor ?? 0 }),
+        markFailed: { taskId, reason },
+        ...(agentSessionId ? { interruptAgentSessionId: agentSessionId } : {}),
+      };
+    },
+  },
+} as const;
+
 /** Task Monitor-owned work-region policy consumed by the top-level parallel machine. */
 export const taskMonitorWorkStates = {
   initial: 'LOADING_MONITOR',
@@ -213,11 +239,23 @@ export const taskMonitorWorkStates = {
             { type: 'validateTaskMonitorLaunch', params: validateParameters },
           ],
         },
-        WORK_EXHAUSTED: {
-          guard: 'matchesExhaustedWork',
-          target: '#task-monitor.COMPLETED',
-          actions: 'storeCursor',
-        },
+        WORK_EXHAUSTED: [
+          {
+            guard: and([
+              'matchesExhaustedWork',
+              ({ context, event }: ActionParameters) =>
+                event.type === 'WORK_EXHAUSTED' &&
+                (event.executionPlan ?? context.executionPlan).some((node) => node.outcome),
+            ]),
+            target: '#task-monitor.DONE_WITH_FAILURES',
+            actions: 'storeCursor',
+          },
+          {
+            guard: 'matchesExhaustedWork',
+            target: '#task-monitor.COMPLETED',
+            actions: 'storeCursor',
+          },
+        ],
         COORDINATION_FAILED: {
           guard: 'matchesTaskMonitor',
           target: 'LAUNCH_JUDGMENT',
@@ -588,7 +626,29 @@ export const taskMonitorWorkStates = {
       },
     },
     ...taskMonitorSupervisionStates,
+    OBSERVING_RUN: {
+      ...taskMonitorSupervisionStates.OBSERVING_RUN,
+      on: {
+        ...taskMonitorSupervisionStates.OBSERVING_RUN.on,
+        MARK_NODE_FAILED: markSelectedNodeFailed,
+      },
+    },
+    OUTCOME_JUDGMENT: {
+      ...taskMonitorSupervisionStates.OUTCOME_JUDGMENT,
+      on: {
+        ...taskMonitorSupervisionStates.OUTCOME_JUDGMENT.on,
+        MARK_NODE_FAILED: markSelectedNodeFailed,
+      },
+    },
+    SUPERVISION_FAILED: {
+      ...taskMonitorSupervisionStates.SUPERVISION_FAILED,
+      on: { MARK_NODE_FAILED: markSelectedNodeFailed },
+    },
+    REVIEW_REQUEST_FAILED: {
+      ...taskMonitorSupervisionStates.REVIEW_REQUEST_FAILED,
+      on: { MARK_NODE_FAILED: markSelectedNodeFailed },
+    },
     MONITOR_LOAD_FAILED: {},
-    LAUNCH_JUDGMENT: {},
+    LAUNCH_JUDGMENT: { on: { MARK_NODE_FAILED: markSelectedNodeFailed } },
   },
 } as const;

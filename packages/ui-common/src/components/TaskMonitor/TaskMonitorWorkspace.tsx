@@ -1,3 +1,4 @@
+import { monitorHasCoordinatorRuntimeSettings } from "@hey-hey/contracts/monitor-kind-policy";
 import { monitorRuntimeFields } from "./taskMonitorSetupFields";
 import { TaskMonitorNodeOutcomes } from "./TaskMonitorNodeOutcomes";
 import { TaskMonitorAddItems } from "./TaskMonitorAddItems";
@@ -422,7 +423,8 @@ export const TaskMonitorWorkspace = ({
   const coordinatorFields = monitorRuntimeFields(settings, "coordinator");
   const reviewerFields = monitorRuntimeFields(settings, "reviewer");
   const runFields = monitorRuntimeFields(settings, "run");
-  const showCoordinatorRuntime = coordinatorFields.size > 0;
+  const showCoordinatorRuntime =
+    monitorHasCoordinatorRuntimeSettings(monitorKind);
   const showReviewerRuntime = reviewerFields.size > 0;
   const showRunRuntime = settings.has(setting.RunMethod) || runFields.size > 0;
   const showMachine = settings.has(setting.Machine);
@@ -1122,7 +1124,10 @@ export const TaskMonitorWorkspace = ({
                   services: taskServices,
                 }}
                 header={
-                  showRunRuntime && unstartedNodes[0] && !monitorFinished ? (
+                  monitorKind &&
+                  showRunRuntime &&
+                  unstartedNodes[0] &&
+                  !monitorFinished ? (
                     <TaskMonitorApplyToUnstartedTasks
                       seed={
                         (
@@ -1134,15 +1139,12 @@ export const TaskMonitorWorkspace = ({
                       unstartedConfigurations={unstartedNodes.map(
                         (node) => node.launchConfiguration,
                       )}
-                      allowedLaunchMethods={
-                        monitorKind?.allowedLaunchMethods ?? []
-                      }
+                      monitorKind={monitorKind}
                       visibleRuntimeFields={runFields}
                       showMethod={
                         monitorKind?.fixedAgentMode === undefined &&
                         settings.has(setting.RunMethod)
                       }
-                      runtimeAllowlist={monitorKind}
                       catalogSource={catalogSource}
                       onApply={onApplyToUnstartedTasks}
                     />
