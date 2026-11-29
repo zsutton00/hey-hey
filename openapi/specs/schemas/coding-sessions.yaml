@@ -23,6 +23,7 @@ SessionMethod:
     - plan
     - open
     - quick
+    - design
     - debug
     - research
     - split_by_service

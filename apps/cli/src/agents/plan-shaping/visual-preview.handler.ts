@@ -11,16 +11,9 @@ import {
 } from '../prompt-type-handler';
 import { visualPreviewSubmissionTools } from './visual-preview.submission-tools';
 import { buildVisualPreviewPrompt } from './visual-preview.prompt';
+import { VISUAL_DRAFTING_ALLOWED_TOOLS } from '../design-artifacts/prompts';
 
-export const VISUAL_PREVIEW_ALLOWED_TOOLS: readonly string[] = [
-  'get_authoring_guidance',
-  'create_work_item',
-  'edit_work_item',
-  'get_proposal',
-  'update_proposal',
-  'delete_proposal',
-  'get_future_revision',
-];
+export const VISUAL_PREVIEW_ALLOWED_TOOLS: readonly string[] = VISUAL_DRAFTING_ALLOWED_TOOLS;
 
 export const planShapingVisualPreviewHandler: UserLaunchablePromptTypeHandler<PlanShapingVisualPreviewPromptPayload> =
   {

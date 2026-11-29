@@ -4,6 +4,7 @@ import type { useFileAttachments } from "./runtime/hooks/useFileAttachments";
 import AccountTreeOutlined from "@mui/icons-material/AccountTreeOutlined";
 import type { SvgIconComponent } from "@mui/icons-material";
 import BoltOutlined from "@mui/icons-material/BoltOutlined";
+import ArchitectureOutlined from "@mui/icons-material/ArchitectureOutlined";
 import BugReportOutlined from "@mui/icons-material/BugReportOutlined";
 import CallSplitOutlined from "@mui/icons-material/CallSplitOutlined";
 import ChatOutlined from "@mui/icons-material/ChatOutlined";
@@ -88,6 +89,7 @@ const ICON_BY_KEY: Record<SessionMethodIconKey, SvgIconComponent> = {
   ListAlt: ListAltOutlined,
   Chat: ChatOutlined,
   Bolt: BoltOutlined,
+  Architecture: ArchitectureOutlined,
   BugReport: BugReportOutlined,
   Science: ScienceOutlined,
   AccountTree: AccountTreeOutlined,
@@ -96,6 +98,7 @@ const ICON_BY_KEY: Record<SessionMethodIconKey, SvgIconComponent> = {
 
 const GROUP_LABEL: Record<RegistrySessionMethodGroup, string> = {
   work: "Work",
+  design: "Design",
   debug: "Debug",
   split: "Split",
 };

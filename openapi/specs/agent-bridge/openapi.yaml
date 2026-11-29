@@ -266,6 +266,8 @@ components:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadDebug
     RunCreatePayloadResearch:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadResearch
+    RunCreatePayloadSystemDesign:
+      $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadSystemDesign
     RunCreatePayloadLocalOnboarding:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadLocalOnboarding
     RunCreatePayloadRunEval:
@@ -1335,6 +1337,16 @@ components:
             this field is ignored by the CLI and will be removed in a later schema revision.
           allOf:
             - $ref: "#/components/schemas/LocalPromptStartupInput"
+        userMessage:
+          type: string
+    LocalSystemDesignPromptPayload:
+      type: object
+      description: >-
+        One System Design turn (promptType=system_design). The focal task, bug or Feature comes from the
+        persisted Run entity; a reply in the session carries only the user's message.
+      required:
+        - userMessage
+      properties:
         userMessage:
           type: string
     LocalResearchPromptPayload:

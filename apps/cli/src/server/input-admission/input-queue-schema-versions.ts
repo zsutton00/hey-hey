@@ -200,6 +200,6 @@ export const SHIPPED_INPUT_QUEUE_VERSIONS: readonly ShippedInputQueueVersion[] =
     fixture: null,
     expectedQuarantinedKeys: [],
     schemas: inputQueueV17Schemas,
-    fingerprint: '230f24068e531bf0efb21ec625475bf51220c97ff504c37d0e6739e0e9cb7bda',
+    fingerprint: 'fa61456e19cddcb98ed288bb55957e5d129e8effa788bbaa059c24bd3107f4c3',
   },
 ];

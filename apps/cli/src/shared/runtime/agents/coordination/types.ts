@@ -117,6 +117,7 @@ export type SessionMethod =
   | 'split_by_service'
   | 'split_by_function'
   | 'open'
+  | 'design'
   | 'debug'
   | 'research'
   | 'quick';

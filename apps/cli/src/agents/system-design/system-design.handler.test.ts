@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { LocalPromptType, SessionRole } from '@hey-hey/contracts/agent-bridge';
+import type { AgenticSession } from '../../session/types';
+import type { InternalRunPromptRequest } from '../../shared/agent-bridge-contract/contract';
+import type { PromptTypeHandlerContext } from '../prompt-type-handler';
+import { createPromptTypeHandlerTestDeps } from '../prompt-type-handler.test-support';
+import { resolveOwnerFollowup } from '../resolve-owner-followup';
+import { systemDesignHandler } from './system-design.handler';
+
+const run = (memos: AgenticSession['memos'] = []): AgenticSession =>
+  ({
+    agentic_session_id: 'design-session-1',
+    entity: { entityType: 'TASK', entityId: 'feature-onboarding' },
+    memos,
+  }) as unknown as AgenticSession;
+
+const turnContext = (startedPromptTypes: string[]): PromptTypeHandlerContext =>
+  ({
+    recentUserReplies: [],
+    triggerParentMessageId: null,
+    startedPromptTypes: new Set(startedPromptTypes),
+  }) as unknown as PromptTypeHandlerContext;
+
+const promptFor = async (
+  session: AgenticSession,
+  startedPromptTypes: string[] = [],
+): Promise<string> => {
+  const prepared = await systemDesignHandler.prepare!(
+    session,
+    { userMessage: 'Check the onboarding screens' },
+    createPromptTypeHandlerTestDeps(),
+    turnContext(startedPromptTypes),
+  );
+  return systemDesignHandler.buildPrompt(prepared.payload);
+};
+
+describe('System Design agent', () => {
+  it('runs read-only with an explicit role and starts from tasks, bugs and Features', () => {
+    expect(systemDesignHandler.readOnlyFilesystem).toBe(true);
+    expect(systemDesignHandler.sessionRole).toBe(SessionRole.Planning);
+    expect(systemDesignHandler.launchEntity).toBe('required');
+    expect(systemDesignHandler.service).toBe('optional');
+    expect(systemDesignHandler.eligibleWorkItemTypeKeys).toEqual(['STANDARD', 'BUG', 'FEATURE']);
+  });
+
+  it('opens with research and a recommendation and drafts nothing in its first reply', async () => {
+    const prompt = await promptFor(run());
+
+    expect(prompt).toContain('## Your first reply: research and recommend, never draft');
+    expect(prompt).toContain('never create, edit, update or delete a proposal');
+    expect(prompt).toContain('This is your first reply in the session.');
+    expect(prompt).not.toContain('your first reply is behind you');
+  });
+
+  it('continues drafting, not researching again, when its prompt is rebuilt mid-session', async () => {
+    const prompt = await promptFor(run(), [LocalPromptType.SystemDesign]);
+
+    expect(prompt).toContain('your first reply is behind you');
+    expect(prompt).toContain('`get_agent_session` (session `design-session-1`)');
+    expect(prompt).not.toContain('This is your first reply in the session.');
+  });
+
+  it('never declares the design complete for the user and raises a missing artifact once', async () => {
+    const prompt = await promptFor(run());
+
+    expect(prompt).toContain('You never declare the design complete');
+    expect(prompt).toContain('Raise each missing Diagram or Mockup once.');
+  });
+
+  it('uses Project Assistant research only when a memo is on the Run', async () => {
+    const withoutMemo = await promptFor(run());
+    const withMemo = await promptFor(
+      run([
+        {
+          source: LocalPromptType.ProjectAssistant,
+          content: 'Research frame',
+          writtenAt: '2026-11-28T00:00:00.000Z',
+        },
+      ]),
+    );
+
+    expect(withoutMemo).not.toContain('Project Assistant research is already in context');
+    expect(withMemo).toContain('Project Assistant research is already in context');
+  });
+
+  it('takes Diagram and Mockup writing standards from type guidance, not its own prompt', async () => {
+    const prompt = await promptFor(run());
+
+    expect(prompt).toContain('`purpose: "maintenance"`');
+    expect(prompt).toContain("read its type's authoring guidance with `get_tool_guidance`");
+    for (const typeRule of [
+      'SYSTEM_CONTEXT',
+      'CONTAINER',
+      'COMPONENT',
+      'DIAGRAM_REFERENCE',
+      'data-hh-id',
+    ]) {
+      expect(prompt).not.toContain(typeRule);
+    }
+  });
+
+  it('keeps every ordinary reply in a Design session with the System Design agent', () => {
+    const reply: InternalRunPromptRequest = {
+      promptType: LocalPromptType.CodingFreeform,
+      payload: { promptType: LocalPromptType.CodingFreeform, userMessage: 'Yes, update both' },
+      triggerContext: null,
+    } as InternalRunPromptRequest;
+
+    const routed = resolveOwnerFollowup(systemDesignHandler, reply);
+
+    expect(routed.promptType).toBe(LocalPromptType.SystemDesign);
+    expect(routed.payload).toEqual({
+      promptType: LocalPromptType.SystemDesign,
+      userMessage: 'Yes, update both',
+    });
+  });
+});

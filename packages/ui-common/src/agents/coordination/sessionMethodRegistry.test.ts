@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  SESSION_METHOD_GROUP_LISTINGS,
   SESSION_METHOD_REGISTRY,
   buildDefaultStartupSessionPayload,
   buildTaskEntity,
@@ -18,6 +19,38 @@ describe("session method work-item compatibility", () => {
       );
     },
   );
+
+  it("offers only Design for a Feature", () => {
+    expect(listCompatibleSessionMethods("FEATURE")).toEqual(["design"]);
+  });
+
+  it("lists Design in its own group, dispatched to the System Design agent", () => {
+    const listing = SESSION_METHOD_GROUP_LISTINGS.find(
+      ({ group }) => group === "design",
+    );
+    expect(listing?.methods).toEqual(["design"]);
+    expect(SESSION_METHOD_GROUP_LISTINGS.map(({ group }) => group)).toEqual([
+      "work",
+      "design",
+      "debug",
+      "split",
+    ]);
+
+    const { dispatch } = SESSION_METHOD_REGISTRY.design;
+    expect(dispatch.kind).toBe("handler");
+    if (dispatch.kind !== "handler") return;
+    expect(dispatch.handlerPromptType).toBe("system_design");
+    expect(
+      dispatch.buildPayload({
+        launch: { taskId: "feature-1" },
+        userMessage: "Check the onboarding screens",
+      }),
+    ).toEqual({
+      entity: { entityType: "TASK", entityId: "feature-1" },
+      promptType: "system_design",
+      userMessage: "Check the onboarding screens",
+    });
+  });
 
   it("fails closed for a type no method declares", () => {
     expect(listCompatibleSessionMethods("EVAL")).toEqual([]);

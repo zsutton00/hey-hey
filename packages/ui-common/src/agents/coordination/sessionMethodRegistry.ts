@@ -11,6 +11,7 @@ import {
   type RunCreatePayloadQuick,
   type RunCreatePayloadResearch,
   type RunCreatePayloadSetSplitting,
+  type RunCreatePayloadSystemDesign,
   type RunCreatePayloadStartupSession,
 } from "../../api";
 import type { SessionMethod, SessionMethodSelection } from "./types";
@@ -24,7 +25,7 @@ import type { SessionMethod, SessionMethodSelection } from "./types";
  * not five.
  */
 
-export type SessionMethodGroup = "work" | "debug" | "split";
+export type SessionMethodGroup = "work" | "design" | "debug" | "split";
 export type SessionMethodTone = "primary" | "secondary" | "info";
 
 /**
@@ -36,6 +37,7 @@ export type SessionMethodIconKey =
   | "ListAlt"
   | "Chat"
   | "Bolt"
+  | "Architecture"
   | "BugReport"
   | "Science"
   | "AccountTree"
@@ -116,6 +118,7 @@ export interface MethodConfig {
 }
 
 const STANDARD_AND_BUG_WORK_ITEM_TYPES = ["STANDARD", "BUG"] as const;
+const DESIGN_WORK_ITEM_TYPES = ["STANDARD", "BUG", "FEATURE"] as const;
 
 // The split arms share a single payload shape and only differ on `splitMode`,
 // so both rows below funnel through this builder.
@@ -196,6 +199,25 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       buildPayload: (ctx): RunCreatePayloadQuick => ({
         entity: buildTaskEntity(ctx.launch),
         promptType: "quick",
+        userMessage: ctx.userMessage,
+      }),
+    },
+  },
+  design: {
+    group: "design",
+    tone: "secondary",
+    iconKey: "Architecture",
+    label: "Design",
+    description:
+      "Brings this item's Diagrams and Mockups up to date as proposals. No code changes.",
+    steps: [{ name: "System Design" }],
+    compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
+    dispatch: {
+      kind: "handler",
+      handlerPromptType: LocalPromptType.SystemDesign,
+      buildPayload: (ctx): RunCreatePayloadSystemDesign => ({
+        entity: buildTaskEntity(ctx.launch),
+        promptType: "system_design",
         userMessage: ctx.userMessage,
       }),
     },
@@ -315,9 +337,15 @@ export interface SessionMethodGroupListing {
   methods: readonly SessionMethod[];
 }
 
-const groupOrder: readonly SessionMethodGroup[] = ["work", "debug", "split"];
+const groupOrder: readonly SessionMethodGroup[] = [
+  "work",
+  "design",
+  "debug",
+  "split",
+];
 const toneByGroup: Record<SessionMethodGroup, SessionMethodTone> = {
   work: "primary",
+  design: "secondary",
   debug: "secondary",
   split: "info",
 };
