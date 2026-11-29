@@ -58,6 +58,10 @@ import {
   validateEvalCaseInputsContent,
 } from './eval-case-inputs.validator';
 import {
+  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+  validateTestRequirementCitationsContent,
+} from './test-requirement-citations.validator';
+import {
   FEATURE_REQUIREMENTS_SCHEMA_REF,
   ungroupedRequirementsMessage,
   validateFeatureRequirementsSection,
@@ -322,6 +326,19 @@ export class TaskSectionSchemaValidatorRegistry {
         EVAL_CASE_INPUTS_SCHEMA_REF,
         (content: unknown): TaskSectionSchemaValidationResult => {
           const result = validateEvalCaseInputsContent(content);
+          return result.success
+            ? { success: true, canonicalContent: result.canonicalContent }
+            : {
+                success: false,
+                code: 'invalid_json_section',
+                message: result.message,
+              };
+        },
+      ],
+      [
+        TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+        (content: unknown): TaskSectionSchemaValidationResult => {
+          const result = validateTestRequirementCitationsContent(content);
           return result.success
             ? { success: true, canonicalContent: result.canonicalContent }
             : {

@@ -40,6 +40,7 @@ export {
 } from "./workItemSections";
 export * from "./structuredRequirements";
 export * from "./featureRequirementsSection";
+export * from "./testItem";
 export {
   getEntityIcon,
   getEntityColors,

@@ -277,6 +277,10 @@ export class WorkItemNode {
   @Field(() => WorkItemChildCountsNode, { nullable: true })
   childCounts?: WorkItemChildCountsNode;
 
+  /** TEST items only: has direct child Tests. Absent means unknown. */
+  @Field({ nullable: true })
+  isTestSuite?: boolean;
+
   @Field({ nullable: true })
   hasProposalSupport?: boolean;
 

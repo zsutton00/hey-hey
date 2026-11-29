@@ -1,7 +1,13 @@
 import type { WorkItemTypeMonitorKind } from "../../api";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 
-const TASK_MONITOR_TYPE_KEY = "TASK_MONITOR";
+export const TASK_MONITOR_TYPE_KEY = "TASK_MONITOR";
+
+export const monitorKindByKey = (
+  kinds: readonly WorkItemTypeMonitorKind[] | undefined,
+  kindKey: string,
+): WorkItemTypeMonitorKind | undefined =>
+  kinds?.find(({ key }) => key === kindKey);
 
 /**
  * The kind a monitor runs: the entry, keyed by the monitor's recorded kind
@@ -21,7 +27,8 @@ export const useMonitorKind = (
     TASK_MONITOR_TYPE_KEY,
   );
 
-  return workItemTypeDefinition?.capabilities?.monitorKinds?.find(
-    (kind) => kind.key === kindKey,
+  return monitorKindByKey(
+    workItemTypeDefinition?.capabilities?.monitorKinds,
+    kindKey,
   );
 };

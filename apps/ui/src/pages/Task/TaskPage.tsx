@@ -46,7 +46,10 @@ import {
   type CanonicalPageComposition,
 } from "@hey-hey/ui-common/context";
 import { WebPathService } from "@hey-hey/ui-common/services";
-import { taskContentToSectionInputs } from "@hey-hey/ui-common/utils";
+import {
+  isBuiltInTestType,
+  taskContentToSectionInputs,
+} from "@hey-hey/ui-common/utils";
 import BackIcon from "@mui/icons-material/ArrowBack";
 
 import { type NewTaskFormData } from "../../components/Tasks";
@@ -180,8 +183,15 @@ export const TaskPage: React.FC<TaskPageProps> = ({
       ? treeVisibilityOverride.visible
       : task?.type !== "mockup";
 
-  const { workItemTypeDefinition, isFetched: isWorkItemTypeFetched } =
-    useWorkItemTypeByKey(organizationId, projectId, task?.type);
+  const {
+    workItemTypeDefinition,
+    workItemTypeSummary,
+    isFetched: isWorkItemTypeFetched,
+  } = useWorkItemTypeByKey(organizationId, projectId, task?.type);
+  const isBuiltInTest = isBuiltInTestType(
+    workItemTypeSummary?.definition.key,
+    workItemTypeSummary?.effectiveSource,
+  );
   const workItemSectionSelection = useMemo(
     () =>
       selectResolvedWorkItemSections({
@@ -882,6 +892,7 @@ export const TaskPage: React.FC<TaskPageProps> = ({
         parent={parent}
         children={childTasksWithEdges as TaskResponseDto[]}
         workItemTypeDefinition={workItemTypeDefinition}
+        isBuiltInTest={isBuiltInTest}
         workItemSectionSelection={workItemSectionSelection}
         workItemTypeDefinitions={workItemTypeDefinitions}
         activeWorkItemTypeDefinitions={activeWorkItemTypeDefinitions}

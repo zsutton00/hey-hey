@@ -1,11 +1,25 @@
 import type { TaskMonitorExecutionNodeLaunchConfiguration } from "./generated/api/models/task-monitor-execution-node-launch-configuration.js";
 import type { WorkItemTypeMonitorKind } from "./generated/api/models/work-item-type-monitor-kind.js";
 
-const coordinatorSetupSettings = new Set([
+const coordinatorRuntimeSettings = new Set<string>([
   "coordinatorProvider",
   "coordinatorModel",
   "coordinatorEffort",
   "coordinatorFastMode",
+]);
+
+export function monitorHasCoordinatorRuntimeSettings(
+  kind: Pick<WorkItemTypeMonitorKind, "setupSettings"> | undefined,
+): boolean {
+  return (
+    kind?.setupSettings?.some(({ setting }) =>
+      coordinatorRuntimeSettings.has(setting),
+    ) ?? false
+  );
+}
+
+const coordinatorSetupSettings = new Set([
+  ...coordinatorRuntimeSettings,
   "review",
   "reviewerProvider",
   "reviewerModel",

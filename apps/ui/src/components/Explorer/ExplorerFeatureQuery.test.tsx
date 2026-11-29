@@ -83,6 +83,7 @@ it("shows a root only when metadata resolves to ACTIVE and uses feature children
       organizationId="org"
       projectId="project"
       definition={{ key: "FEATURE" } as WorkItemTypeDefinitionDto}
+      effectiveSource="CANONICAL"
       enabled
       onStateChange={onStateChange}
     />

@@ -243,14 +243,14 @@ type TaskMonitorMethodDispatch =
 
 const fixedMonitorModeDispatch: Record<
   WorkItemTypeMonitorFixedAgentMode,
-  (nodeId: string) => TaskMonitorMethodDispatch
+  (nodeId: string, guidance: string) => TaskMonitorMethodDispatch
 > = {
-  test_runner: (targetItemId) => ({
+  test_runner: (targetItemId, guidance) => ({
     attachments: [],
     handlerPromptType: LocalPromptType.TestRunner,
     payload: {
       promptType: LocalPromptType.TestRunner,
-      testRun: { targetItemId },
+      testRun: { targetItemId, ...(guidance ? { guidance } : {}) },
     },
   }),
 };
@@ -265,7 +265,7 @@ const resolveTaskMonitorMethodDispatch = (
     throw new SessionValidationError('Task Monitor launch requires a task identity.');
   }
   if (fixedAgentMode !== undefined) {
-    return fixedMonitorModeDispatch[fixedAgentMode](taskId);
+    return fixedMonitorModeDispatch[fixedAgentMode](taskId, userMessage);
   }
   const entity = {
     entityType: RunEntityReferenceEntityTypeEnum.Task,

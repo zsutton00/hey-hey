@@ -1,6 +1,7 @@
 import {
   ConversationStartRunRequestDtoProviderEnum,
   type ConversationStartRunRequestDtoReasoningEffortEnum,
+  type WorkItemTypeMonitorKind,
 } from "../../api";
 import {
   listEfforts,
@@ -106,6 +107,50 @@ export interface SurfaceSelection {
   fastMode?: boolean;
 }
 
+export type RuntimeAllowlist = Pick<
+  WorkItemTypeMonitorKind,
+  "allowedRuntimeProviders" | "allowedReasoningEfforts"
+>;
+
+export const selectableRuntimeEfforts = (
+  provider: SurfaceSelection["provider"],
+  model: string,
+  allowlist: RuntimeAllowlist | undefined,
+) => {
+  const efforts = listEfforts(provider, model);
+  return allowlist
+    ? efforts.filter((effort) =>
+        allowlist.allowedReasoningEfforts.includes(effort),
+      )
+    : efforts;
+};
+
+export const selectableRuntimeModels = (
+  provider: SurfaceSelection["provider"],
+  allowlist: RuntimeAllowlist | undefined,
+) => {
+  const models = listModels(provider);
+  if (!allowlist) {
+    return models;
+  }
+  if (!allowlist.allowedRuntimeProviders.includes(provider)) {
+    return [];
+  }
+  // Monitor launch configurations require a reasoning effort.
+  return models.filter(
+    ({ id }) => selectableRuntimeEfforts(provider, id, allowlist).length > 0,
+  );
+};
+
+export const isRuntimeAllowed = (
+  provider: SurfaceSelection["provider"],
+  effort: SurfaceSelection["reasoningEffort"],
+  allowlist: RuntimeAllowlist,
+) =>
+  allowlist.allowedRuntimeProviders.includes(provider) &&
+  effort !== null &&
+  allowlist.allowedReasoningEfforts.includes(effort);
+
 /**
  * A selection as a surface saved it, before any catalog has been consulted: its
  * model and effort may no longer be offered.
@@ -131,15 +176,18 @@ const selectDefaultReasoningEffort = (
 
 const buildProviderDefaultSurfaceSelection = (
   provider: ConversationStartRunRequestDtoProviderEnum,
+  allowlist: RuntimeAllowlist | undefined,
 ): SurfaceSelection | null => {
-  const model = listModels(provider)[0]?.id;
+  const model = selectableRuntimeModels(provider, allowlist)[0]?.id;
   if (!model) {
     return null;
   }
   return {
     provider,
     model,
-    reasoningEffort: selectDefaultReasoningEffort(listEfforts(provider, model)),
+    reasoningEffort: selectDefaultReasoningEffort(
+      selectableRuntimeEfforts(provider, model, allowlist),
+    ),
   };
 };
 
@@ -153,15 +201,16 @@ const buildProviderDefaultSurfaceSelection = (
  */
 export const buildDefaultSurfaceSelection = (
   preferredProvider?: ConversationStartRunRequestDtoProviderEnum,
+  allowlist?: RuntimeAllowlist,
 ): SurfaceSelection | null => {
   const preferred = preferredProvider
-    ? buildProviderDefaultSurfaceSelection(preferredProvider)
+    ? buildProviderDefaultSurfaceSelection(preferredProvider, allowlist)
     : null;
   if (preferred) {
     return preferred;
   }
   for (const provider of listProviders()) {
-    const selection = buildProviderDefaultSurfaceSelection(provider);
+    const selection = buildProviderDefaultSurfaceSelection(provider, allowlist);
     if (selection) {
       return selection;
     }
@@ -182,12 +231,13 @@ const getLocalStorage = (): Storage | null => {
 
 export const reconcileSurfaceSelection = (
   value: StoredSurfaceSelection,
+  allowlist?: RuntimeAllowlist,
 ): SurfaceSelection | null => {
   if (!listProviders().includes(value.provider)) {
     return null;
   }
 
-  const models = listModels(value.provider);
+  const models = selectableRuntimeModels(value.provider, allowlist);
   const model = models.some((row) => row.id === value.model)
     ? value.model
     : models[0]?.id;
@@ -195,7 +245,7 @@ export const reconcileSurfaceSelection = (
     return null;
   }
 
-  const efforts = listEfforts(value.provider, model);
+  const efforts = selectableRuntimeEfforts(value.provider, model, allowlist);
   const rememberedEffort =
     value.reasoningEffort === null
       ? undefined

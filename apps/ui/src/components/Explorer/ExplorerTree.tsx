@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   Box,
   Typography,
@@ -21,14 +21,16 @@ import type { ExplorerTreeProps, ExplorerNode, ExplorerSection } from "./types";
 import { ExplorerTreeNode } from "./ExplorerTreeNode";
 import { ExplorerSectionDisclosure } from "./ExplorerSectionDisclosure";
 import { FeatureChildren } from "./FeatureChildren";
+import { compareExplorerSiblings } from "./explorerSiblingOrder";
+import type { TestChildrenByParent } from "./TestChildren";
 
 function getSectionLabel(section: ExplorerSection): string {
   const displayCount =
     section.count !== undefined
       ? section.count
       : section.isLoading
-      ? "…"
-      : section.nodes.length;
+        ? "…"
+        : section.nodes.length;
 
   return `${section.label.toUpperCase()} (${displayCount})`;
 }
@@ -59,12 +61,36 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   const projectId =
     projectIdProp ?? window.location.pathname.split("/")[2] ?? "";
 
+  // Tests nest under a Feature or another Test; the section holds every Test
+  // with its parent, so the children of any parent come from one pass.
+  const testChildrenByParent = useMemo<TestChildrenByParent>(() => {
+    const byParent = new Map<string, ExplorerNode[]>();
+    for (const node of sections.flatMap((section) => section.nodes)) {
+      if (!node.isBuiltInTest || !node.parentId) {
+        continue;
+      }
+      byParent.set(node.parentId, [
+        ...(byParent.get(node.parentId) ?? []),
+        node,
+      ]);
+    }
+    for (const children of byParent.values()) {
+      children.sort(compareExplorerSiblings);
+    }
+
+    return byParent;
+  }, [sections]);
+
   // Render tree nodes with children support
   const renderTreeNodes = (
     nodesToRender: ExplorerNode[],
-    allNodes: ExplorerNode[] = nodes
+    allNodes: ExplorerNode[] = nodes,
   ) => {
-    return nodesToRender.map((node) => {
+    return nodesToRender.map((listedNode) => {
+      const node: ExplorerNode =
+        listedNode.type === "feature" && testChildrenByParent.has(listedNode.id)
+          ? { ...listedNode, hasChildren: true }
+          : listedNode;
       const isExpanded = expandedNodes.has(node.id);
       const isFeature = node.type === "feature";
 
@@ -73,11 +99,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
         !isFeature && isExpanded && node.hasChildren
           ? allNodes
               .filter((n) => n.parentId === node.id)
-              .sort((a, b) =>
-                a.name.localeCompare(b.name, undefined, {
-                  sensitivity: "base",
-                })
-              )
+              .sort(compareExplorerSiblings)
           : [];
 
       return (
@@ -108,6 +130,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                 onToggleNode={onToggleNode}
                 onSelectNode={onSelectNode}
                 parentDepth={node.depth}
+                testChildrenByParent={testChildrenByParent}
               />
             )}
 
@@ -125,7 +148,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
   const renderSection = (
     section: ExplorerSection,
     index: number,
-    searchMode: boolean
+    searchMode: boolean,
   ) => {
     const isGroupExpanded = searchMode || expandedEntityGroups.has(section.key);
     const sectionNodes = searchMode
@@ -167,8 +190,8 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                     section.previewCollection === "features"
                       ? MINI_DEMO_TARGETS.featuresNavLink
                       : section.previewCollection === "services"
-                      ? MINI_DEMO_TARGETS.servicesNavLink
-                      : undefined
+                        ? MINI_DEMO_TARGETS.servicesNavLink
+                        : undefined
                   }
                   sx={{
                     display: "flex",
@@ -243,8 +266,8 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
                     event.stopPropagation();
                     previewHost.openPreview(
                       createProjectCollectionPreviewRequest(
-                        section.previewCollection!
-                      )
+                        section.previewCollection!,
+                      ),
                     );
                   }}
                   sx={{ color: headerColor, flexShrink: 0 }}
@@ -286,7 +309,7 @@ export const ExplorerTree: React.FC<ExplorerTreeProps> = ({
     >
       <Stack spacing={0}>
         {sections.map((section, index) =>
-          renderSection(section, index, Boolean(isSearching))
+          renderSection(section, index, Boolean(isSearching)),
         )}
       </Stack>
     </Box>

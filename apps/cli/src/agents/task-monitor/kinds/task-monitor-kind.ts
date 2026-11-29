@@ -1,5 +1,6 @@
 import { parseEffectiveWorkItemTypeDefinition } from '../../prompts/work-item-type-registry';
 import {
+  monitorHasCoordinatorRuntimeSettings,
   monitorNodeLaunchIssues,
   monitorOperationPolicyIssues,
 } from '@hey-hey/contracts/monitor-kind-policy';
@@ -80,7 +81,7 @@ export type TaskMonitorKindConfiguration = Required<
     | 'acceptance'
   >
 > &
-  Pick<WorkItemTypeMonitorKind, 'fixedAgentMode'>;
+  Pick<WorkItemTypeMonitorKind, 'fixedAgentMode' | 'setupSettings'>;
 
 /** A monitor's effective kind cannot run; the message names the kind, field, value and cause. */
 export class TaskMonitorKindConfigurationError extends Error {
@@ -179,6 +180,10 @@ export class TaskMonitorKind {
   /** `COORDINATOR_REVIEW` runs the coordinator under Review; `DIRECT_ACCEPTANCE` starts none. */
   public get supervision(): WorkItemTypeMonitorKindSupervisionPolicy['type'] {
     return this.configuration.supervision.type;
+  }
+
+  public get showsCoordinatorRuntime(): boolean {
+    return monitorHasCoordinatorRuntimeSettings(this.configuration);
   }
 
   public async readNode(scope: TaskMonitorNodeScope): Promise<TaskMonitorStartTask> {

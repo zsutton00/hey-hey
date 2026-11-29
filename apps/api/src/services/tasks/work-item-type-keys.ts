@@ -18,6 +18,7 @@ export const WORK_ITEM_TYPE_KEYS = {
   EvalCase: 'EVAL_CASE',
   Decision: 'decision',
   Mockup: 'mockup',
+  Test: 'TEST',
 } as const;
 
 export type BuiltInWorkItemTypeKey =

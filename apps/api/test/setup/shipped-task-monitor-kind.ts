@@ -23,7 +23,7 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
   const kind = dollarQuotedJson(
     'V2026.11.13.064226__publish_task_monitor_task_kind.sql',
     'kind',
-  ) as Record<string, unknown>;
+  ) as { allowedRuntimeProviders: string[] };
   const policies = dollarQuotedJson(
     'V2026.11.15.224545__publish_task_monitor_kind_policies.sql',
     'policies',
@@ -35,6 +35,13 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
     ) as Record<string, unknown>),
     ...policies,
     ...kind,
+    allowedRuntimeProviders: [
+      ...kind.allowedRuntimeProviders,
+      ...(dollarQuotedJson(
+        'V2026.11.29.054821__allow_antigravity_for_task_monitors.sql',
+        'providers',
+      ) as string[]),
+    ],
     allowAddingAfterStart: dollarQuotedJson(
       'V2026.11.29.050042__publish_task_monitor_append_policy.sql',
       'append_policy',

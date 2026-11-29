@@ -18,6 +18,7 @@ fragment WorkItemFields on WorkItem {
   archivedAt
   hasProposalSupport
   config
+  isTestSuite
   childCounts {
     total
     done

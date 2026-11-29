@@ -1,3 +1,4 @@
+import { monitorHasCoordinatorRuntimeSettings } from "@hey-hey/contracts/monitor-kind-policy";
 import { Alert, Stack } from "@mui/material";
 import { useCallback, useState } from "react";
 import { useWorkItemExecutionState } from "../../data/hooks/useWorkItemExecutionState";
@@ -125,10 +126,9 @@ export const TaskMonitor = ({
     userMessage,
     launchNode,
     launchPolicy: projection.definition?.launchPolicy ?? null,
-    coordinatorRuntime:
-      monitorKind?.supervision?.type === "DIRECT_ACCEPTANCE"
-        ? null
-        : (projection.definition?.coordinatorRuntime ?? null),
+    coordinatorRuntime: monitorHasCoordinatorRuntimeSettings(monitorKind)
+      ? (projection.definition?.coordinatorRuntime ?? null)
+      : null,
     reconcileProjection: projection.reconcileAfterCommand,
   });
   const pauseResume = useTaskMonitorPauseResume({

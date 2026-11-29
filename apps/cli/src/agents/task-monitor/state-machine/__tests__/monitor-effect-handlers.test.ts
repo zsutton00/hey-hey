@@ -511,12 +511,26 @@ describe('Task Monitor launch validation effect', () => {
       fixedAgentMode: 'test_runner',
     } satisfies WorkItemTypeMonitorKind;
     const runtime = makeRuntime([kind]);
-    const readNode = vi.spyOn(runtime, 'readNodeItem').mockResolvedValue({
-      ...task(TASK_A_ID, 'ACTIVE'),
+    const readNode = vi.spyOn(runtime, 'readNodeItem').mockImplementation(async ({ taskId }) => ({
+      ...task(taskId, 'ACTIVE'),
       type: kind.allowedNodeTypes[0]!,
       serviceIds: [],
+    }));
+    const executionPlanWithoutMethods = executionPlan.map((entry) => ({
+      ...entry,
+      dependsOnTaskIds: [],
+      method: undefined,
+    }));
+    const storedMonitor = monitor(0, 'ACTIVE', null, kind.key);
+    for (const node of storedMonitor.definition.executionPlan) {
+      delete node.launchConfiguration.method;
+      node.dependsOnTaskIds = [];
+    }
+    vi.spyOn(runtime, 'readMonitor').mockResolvedValue(storedMonitor);
+    vi.spyOn(runtime, 'persistCursor').mockImplementation(async ({ cursor }) => {
+      storedMonitor.definition.cursor = cursor;
+      return storedMonitor;
     });
-    vi.spyOn(runtime, 'readMonitor').mockResolvedValue(monitor(0, 'ACTIVE', null, kind.key));
     const logError = vi.spyOn(NOOP_LOGGER, 'error');
     const handler = new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER);
     const effect = { ...validationEffect(0), kindKey: kind.key };
@@ -530,31 +544,35 @@ describe('Task Monitor launch validation effect', () => {
     );
     expect(readNode).not.toHaveBeenCalled();
 
-    const entry = executionPlan[0]!;
-    const result = await handler.execute({
-      ...effect,
-      executionPlan: [{ ...entry, method: undefined }],
-      requestedLaunchConfig: { ...effect.requestedLaunchConfig, method: undefined },
-    });
-    const outcome = taskMonitorStateStoreCodec.decodeOutcome(
-      JSON.parse(JSON.stringify(result.outcome)),
-    );
-    expect(outcome.type).toBe('LAUNCH_VALIDATED');
-    if (outcome.type !== 'LAUNCH_VALIDATED') {
-      throw new Error('Expected a validated monitor launch.');
+    const guidance = 'Run against staging at https://staging.example.com.';
+    for (const [cursor, entry] of executionPlanWithoutMethods.entries()) {
+      const nextEffect = validationEffect(cursor);
+      const result = await handler.execute({
+        ...nextEffect,
+        kindKey: kind.key,
+        userGuidance: guidance,
+        executionPlan: executionPlanWithoutMethods,
+        requestedLaunchConfig: { ...nextEffect.requestedLaunchConfig, method: undefined },
+      });
+      const outcome = taskMonitorStateStoreCodec.decodeOutcome(
+        JSON.parse(JSON.stringify(result.outcome)),
+      );
+      if (outcome.type !== 'LAUNCH_VALIDATED') {
+        throw new Error(`Expected a validated monitor launch: ${JSON.stringify(outcome)}`);
+      }
+      const launch = buildTaskMonitorRunEffectPayload(
+        taskMonitorLaunchInputFromDeclaration(outcome.launch),
+        cursor === 0 ? SESSION_A_ID : SESSION_B_ID,
+        'paired-machine',
+        COORDINATOR_CONVERSATION_ID,
+        crypto.randomUUID(),
+      );
+      expect(launch).toMatchObject({
+        handlerPromptType: 'test_runner',
+        payload: { promptType: 'test_runner', testRun: { targetItemId: entry.taskId, guidance } },
+      });
+      expect(launch.config).not.toHaveProperty('method');
     }
-    const launch = buildTaskMonitorRunEffectPayload(
-      taskMonitorLaunchInputFromDeclaration(outcome.launch),
-      SESSION_A_ID,
-      'paired-machine',
-      COORDINATOR_CONVERSATION_ID,
-      crypto.randomUUID(),
-    );
-    expect(launch).toMatchObject({
-      handlerPromptType: 'test_runner',
-      payload: { promptType: 'test_runner', testRun: { targetItemId: TASK_A_ID } },
-    });
-    expect(launch.config).not.toHaveProperty('method');
   });
 
   it('accepts a runtime-only model and service tier from the initialized shared catalog', async () => {
