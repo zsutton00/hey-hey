@@ -13,6 +13,7 @@ import type {
   TaskResponseDto,
   WorkItemGraphAggregateResponseDto,
 } from "../../api";
+import { DIAGRAM_TASK_TYPE } from "../../constants/taskTypes";
 import { extractErrorCode, extractErrorMessage } from "../../utils/errorUtils";
 import { workItemGraphRead } from "../collections/workItemGraphs";
 import { workItemDetailRead } from "../collections/workItemLists";
@@ -125,7 +126,13 @@ const resolveInDiagram = (
   if (diagram.state === "loading" || graph.state === "loading") {
     return { state: "loading" };
   }
-  if (isArchived(diagram.data)) {
+  if (
+    diagram.data.type.toUpperCase() !== DIAGRAM_TASK_TYPE ||
+    graph.data.root.id !== diagram.data.id
+  ) {
+    return omitted("parent is not the Diagram returned by the graph read");
+  }
+  if (isArchived(diagram.data) || isArchived(graph.data.root)) {
     return omitted("Diagram is archived");
   }
   const isDrawn = graph.data.children.some(
@@ -207,7 +214,7 @@ export function useDiagramElementReferences(
 
   useWebsocketSubscriptions(
     { projectIds: [projectId], initiativeIds: [] },
-    { enabled: true },
+    { enabled: key !== "[]" },
   );
 
   useEffect(() => {

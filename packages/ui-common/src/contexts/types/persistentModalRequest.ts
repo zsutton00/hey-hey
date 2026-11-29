@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { EntityType, TargetEntityType } from "../../api";
-import { PROJECT_COLLECTION_KINDS } from "../PreviewHostContext";
+import {
+  PROJECT_COLLECTION_KINDS,
+  VISUAL_PREVIEW_KINDS,
+} from "../PreviewHostContext";
 import { OPEN_ITEM_ENTITY_TYPES } from "../../types/openItems";
 
 const scope = {
@@ -28,6 +31,15 @@ const preview = z
     type: z.literal("preview"),
     ...scope,
     target: z.union([
+      z
+        .object({
+          entityType: z.literal("task"),
+          entityId: z.string().min(1),
+          presentation: z.literal("content"),
+          visual: z.enum(VISUAL_PREVIEW_KINDS),
+          title: z.string(),
+        })
+        .strict(),
       z
         .object({
           entityType: z.enum(OPEN_ITEM_ENTITY_TYPES),
@@ -108,6 +120,9 @@ export function persistentModalIdentity(
     case "preview": {
       if ("kind" in request.target) {
         return `${prefix}:collection:${request.target.collection}`;
+      }
+      if ("presentation" in request.target) {
+        return `${prefix}:content:${request.target.visual}:${request.target.entityId}`;
       }
       const { entityType, entityId, diagramElementIds } = request.target;
       const identity = `${prefix}:${entityType}:${entityId}`;

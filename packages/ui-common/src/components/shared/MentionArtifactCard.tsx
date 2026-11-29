@@ -52,6 +52,7 @@ export const MentionArtifactCard: React.FC<{
           typeKey,
           displayName: mention.entityName,
         }}
+        previewPresentation="content"
         organizationId={organizationId}
         projectId={projectId}
       />

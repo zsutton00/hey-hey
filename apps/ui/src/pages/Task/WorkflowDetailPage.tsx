@@ -51,12 +51,12 @@ import {
   getReadableGraphEdgeTypes,
   selectGraphWorkItemRoute,
   type GraphRootInput,
-} from "./graphWorkItemRouting";
+} from "../../utils/graphWorkItemRouting";
 import {
   buildWorkflowGraphDataFromAggregate,
   isWorkflowStepTask,
   isWorkflowTask,
-} from "./workflowStepEdges";
+} from "../../utils/workflowStepEdges";
 import { useFeatureAncestors } from "../../components/useFeatureAncestors";
 
 export const WorkflowDetailPage: React.FC<{

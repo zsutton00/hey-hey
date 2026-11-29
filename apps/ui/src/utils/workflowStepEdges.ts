@@ -1,4 +1,4 @@
-import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
+import { WORK_ITEM_TYPE_KEYS } from "../types/workItemTypes";
 import type {
   AgentEdgeResponseDto,
   MaterializedWorkItemSection,

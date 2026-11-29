@@ -9,7 +9,7 @@ import {
   IconButton,
   Link,
 } from "@mui/material";
-import React, { type ReactNode, useEffect, useState } from "react";
+import React, { type ReactNode, useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -36,6 +36,7 @@ export interface PreviewModalProps {
   openTitle?: string;
   /** Arbitrary content rendered inside the overlay. */
   children?: ReactNode;
+  presentation?: "content";
   /**
    * `viewport` fills ~80vw/80vh with a floating close button. `dialog` is a
    * content-height dialog whose content renders its own header and close
@@ -110,6 +111,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   openHref,
   openTitle,
   children,
+  presentation,
   layout = "viewport",
   dialogWidth = 720,
   dialogHeight,
@@ -118,6 +120,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const headerTitleId = useId();
+  const dialogTitleId =
+    labelledBy ?? (layout === "viewport" ? headerTitleId : undefined);
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(
     null,
   );
@@ -167,7 +172,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           workTitle ??
           (layout === "viewport" ? (openTitle ?? "Preview") : undefined)
         }
-        aria-labelledby={labelledBy}
+        aria-labelledby={dialogTitleId}
         aria-describedby={describedBy}
         data-testid="preview-modal"
         maxWidth={false}
@@ -222,9 +227,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             }}
           >
             {openHref === undefined ? (
-              <DialogTitle sx={{ p: 0 }}>{workTitle ?? "Preview"}</DialogTitle>
+              <DialogTitle id={headerTitleId} sx={{ p: 0 }}>
+                {workTitle ?? "Preview"}
+              </DialogTitle>
             ) : (
               <Link
+                id={headerTitleId}
                 data-testid="preview-modal-open"
                 href={openHref}
                 onClick={handleOpenClick}
@@ -260,9 +268,10 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             flexDirection: "column",
             flex: 1,
             minHeight: 0,
+            minWidth: 0,
             overflow: "auto",
             overscrollBehavior: "contain",
-            p: layout === "viewport" ? 3 : 2.5,
+            p: presentation === "content" ? 0 : layout === "viewport" ? 3 : 2.5,
           }}
         >
           {children}

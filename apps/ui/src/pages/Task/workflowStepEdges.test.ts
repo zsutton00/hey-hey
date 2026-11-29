@@ -15,7 +15,7 @@ import {
   isWorkflowStepType,
   isWorkflowType,
   normalizeWorkflowStepEdges,
-} from "./workflowStepEdges";
+} from "../../utils/workflowStepEdges";
 
 const edge = (
   overrides: Partial<AgentEdgeResponseDto> & { type: string },

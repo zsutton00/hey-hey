@@ -918,3 +918,5 @@ export { useProjectApprovalPolicy } from "./useProjectApprovalPolicy";
 export { useEvalSessionStatuses } from "./useEvalSessionStatuses";
 
 export { useOpenItemSessionRename } from "./useOpenItemSessionRename";
+
+export { useDiagramElementReferences } from "./useDiagramElementReferences";

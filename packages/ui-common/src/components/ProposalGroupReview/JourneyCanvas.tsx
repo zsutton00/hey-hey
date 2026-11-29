@@ -157,6 +157,7 @@ export const JourneyCanvas: React.FC<{
   renderScreen: (step: Step) => React.ReactNode;
   /** Static presentation at natural size: no scrolling, dragging or grab cursor. */
   readOnly?: boolean;
+  sizing?: "container";
   /** Reviewed change state per screen and transition id; absent means neutral. */
   changeStates?: {
     steps: ReadonlyMap<string, JourneyChangeState>;
@@ -176,6 +177,7 @@ export const JourneyCanvas: React.FC<{
   savedPositions,
   renderScreen,
   readOnly = false,
+  sizing,
   changeStates,
   onLayout,
 }) => {
@@ -300,6 +302,8 @@ export const JourneyCanvas: React.FC<{
           ? { width: "max-content" }
           : {
               overflow: "auto",
+              height: sizing === "container" ? "100%" : undefined,
+              boxSizing: sizing === "container" ? "border-box" : undefined,
               cursor: dragScroll.dragging ? "grabbing" : "grab",
               userSelect: dragScroll.dragging ? "none" : undefined,
             }),

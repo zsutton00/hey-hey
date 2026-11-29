@@ -1,5 +1,6 @@
 import {
   isProjectCollectionPreviewRequest,
+  isContentPreviewRequest,
   type PreviewRequest,
 } from "@hey-hey/ui-common/context";
 import { EntityType } from "@hey-hey/contracts/api";
@@ -12,6 +13,7 @@ import { WebPathService } from "@hey-hey/ui-common/services";
 import React, { useMemo } from "react";
 import { CanonicalEntityPreview } from "./CanonicalEntityPreview";
 import { CanonicalCollectionPreview } from "./CanonicalCollectionPreview";
+import { VisualContentPreview } from "./VisualContentPreview";
 import { PreviewModal } from "./PreviewModal";
 import { PreviewPresentationProvider } from "../contexts/PreviewPresentationContext";
 
@@ -109,12 +111,17 @@ export const OpenItemsPreviewInstance: React.FC<{
     projectId: projectId ?? undefined,
     enabled: workItemId !== "" && projectId !== null,
   });
+  const contentRequest = isContentPreviewRequest(previewTarget)
+    ? previewTarget
+    : undefined;
   const openTitle =
     (nameLookups[0]
       ? names.get(
           entityNameKey(nameLookups[0].entityId, nameLookups[0].entityType),
         )
-      : undefined) ?? (workItemId !== "" ? workItem?.name : undefined);
+      : undefined) ??
+    (workItemId !== "" ? workItem?.name : undefined) ??
+    contentRequest?.title;
 
   return (
     <>
@@ -124,10 +131,17 @@ export const OpenItemsPreviewInstance: React.FC<{
         onClose={closePreview}
         openHref={previewOpenHref(previewTarget, projectId)}
         openTitle={openTitle}
+        presentation={contentRequest?.presentation}
       >
         {previewTarget && projectId ? (
           <PreviewPresentationProvider>
-            {isProjectCollectionPreviewRequest(previewTarget) ? (
+            {isContentPreviewRequest(previewTarget) ? (
+              <VisualContentPreview
+                request={previewTarget}
+                organizationId={organizationId}
+                projectId={projectId}
+              />
+            ) : isProjectCollectionPreviewRequest(previewTarget) ? (
               <CanonicalCollectionPreview
                 collection={previewTarget.collection}
                 organizationId={organizationId}

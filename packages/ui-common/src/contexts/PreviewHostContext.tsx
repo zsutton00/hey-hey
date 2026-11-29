@@ -22,8 +22,27 @@ export type EntityPreviewRequest = OpenItemEntity & {
    */
   diagramElementIds?: string[];
 };
+export const VISUAL_PREVIEW_KINDS = [
+  "diagram",
+  "diagram_element",
+  "mockup",
+] as const;
+export type VisualPreviewKind = (typeof VISUAL_PREVIEW_KINDS)[number];
+
+export type ContentPreviewRequest = OpenItemEntity<"task"> & {
+  presentation: "content";
+  visual: VisualPreviewKind;
+  title: string;
+};
+
 export type PreviewRequest =
-  EntityPreviewRequest | ProjectCollectionPreviewRequest;
+  | EntityPreviewRequest
+  | ContentPreviewRequest
+  | ProjectCollectionPreviewRequest;
+
+export const isContentPreviewRequest = (
+  request: PreviewRequest,
+): request is ContentPreviewRequest => "presentation" in request;
 
 export const createProjectCollectionPreviewRequest = (
   collection: ProjectCollectionKind,

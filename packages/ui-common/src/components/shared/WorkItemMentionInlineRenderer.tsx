@@ -38,7 +38,6 @@ import {
   type MentionPresentation,
   useMentionExpansion,
 } from "./MentionExpansionContext";
-import { isVisualArtifactTypeKey } from "./visualArtifacts";
 import { WorkItemReadView } from "./WorkItemReadView";
 import { useOptionalConversationScrollPolicy } from "../Conversation/hooks/useConversationScrolling";
 
@@ -162,8 +161,22 @@ const ExpandedWorkItemMention: React.FC<
     !typeQuery.error &&
     typeQuery.workItemTypeDefinition?.key === workItemTypeKey &&
     typeQuery.workItemTypeDefinition.capabilities?.rendersInline === true;
+  const selection = useMemo(
+    () =>
+      selectInlineWorkItemSections(
+        selectWorkItemSections({
+          typeKey: workItemTypeKey,
+          definition: typeQuery.workItemTypeDefinition,
+          isFetched: typeQuery.isFetched,
+        }),
+      ),
+    [workItemTypeKey, typeQuery.isFetched, typeQuery.workItemTypeDefinition],
+  );
   const showsCard =
-    presentation === "card" && isVisualArtifactTypeKey(workItemTypeKey);
+    presentation === "card" &&
+    resolvedInlineDefinition &&
+    (workItemTypeKey === DIAGRAM_TASK_TYPE ||
+      (selection.status === "resolved" && selection.sections.length > 0));
   // Inline types the card cannot draw keep the inline preview in card mode.
   const rendersDeferredPreview =
     !showsCard &&
@@ -228,17 +241,6 @@ const ExpandedWorkItemMention: React.FC<
     };
   }, [canLoad, rendersDeferredPreview, isHydrationEligible, scrollOwnerRef]);
 
-  const selection = useMemo(
-    () =>
-      selectInlineWorkItemSections(
-        selectWorkItemSections({
-          typeKey: workItemTypeKey,
-          definition: typeQuery.workItemTypeDefinition,
-          isFetched: typeQuery.isFetched,
-        }),
-      ),
-    [workItemTypeKey, typeQuery.isFetched, typeQuery.workItemTypeDefinition],
-  );
   const activeSelection = useMemo(
     () =>
       selection.status === "resolved"

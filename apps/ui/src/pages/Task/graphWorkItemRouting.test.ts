@@ -5,7 +5,7 @@ import {
   INSTALLED_GRAPH_EDITOR_KEY,
   INSTALLED_GRAPH_RENDERER_KEY,
   selectGraphWorkItemRoute,
-} from "./graphWorkItemRouting";
+} from "../../utils/graphWorkItemRouting";
 
 const definition = (
   key: string,

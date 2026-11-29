@@ -43,8 +43,6 @@ import {
   getDiagramCardLinkStripWidth,
   getDiagramCardRowReserve,
 } from "./diagramElementCardGeometry";
-import { DIAGRAM_TASK_TYPE } from "../../constants/taskTypes";
-import { MentionArtifactCard } from "./MentionArtifactCard";
 import { useMentionExpansion } from "./MentionExpansionContext";
 import { useAutomaticDiagramLayout } from "./useAutomaticDiagramLayout";
 import {
@@ -399,7 +397,7 @@ type WorkflowGraphFlowInstance = ReactFlowInstance<
   WorkflowGraphNode,
   WorkflowGraphEdge
 >;
-type WorkflowGraphSurfaceVariant = "inline" | "fullscreen";
+type WorkflowGraphSurfaceVariant = "inline" | "fullscreen" | "container";
 
 export type WorkflowGraphPresentationState = "added" | "authored";
 
@@ -791,6 +789,7 @@ export interface WorkItemGraphEmptyCanvasDrop {
 
 interface WorkflowGraphSurfaceProps {
   graphData?: WorkflowGraphSurfaceData;
+  sizing?: "container";
   projection?: WorkItemGraphProjectionData;
   allowFullscreen?: boolean;
   disableLinks?: boolean;
@@ -6306,10 +6305,10 @@ const WorkflowGraphViewportSurface: React.FC<
   );
   const testIdPrefix = getGraphTestIdPrefix(variant);
   const hasGraphNodes = graphModel.nodes.length > 0;
-  const isFullscreen = variant === "fullscreen";
+  const fillsViewport = variant !== "inline";
   const canCreateEmptyCanvas =
     isEditing && Boolean(interaction?.onEmptyCanvasContextMenu);
-  const startsFitToView = isFullscreen;
+  const startsFitToView = fillsViewport;
   const [groupLabelWidths, setGroupLabelWidths] = useState<
     ReadonlyMap<string, number>
   >(() => new Map());
@@ -6761,13 +6760,14 @@ const WorkflowGraphViewportSurface: React.FC<
         ...diagramDrawingFontSx,
         display: "flex",
         flexDirection: "column",
-        border: (theme) => `1px solid ${theme.palette.divider}`,
-        borderRadius: 1,
-        my: isFullscreen ? 0 : 1,
+        border: (theme) =>
+          variant === "container" ? 0 : `1px solid ${theme.palette.divider}`,
+        borderRadius: variant === "container" ? 0 : 1,
+        my: fillsViewport ? 0 : 1,
         bgcolor: canvasColor,
         overflow: "hidden",
         width: "100%",
-        height: isFullscreen ? "100%" : "auto",
+        height: fillsViewport ? "100%" : "auto",
         maxWidth: "none",
       }}
     >
@@ -6782,11 +6782,13 @@ const WorkflowGraphViewportSurface: React.FC<
           py: 1,
         }}
       >
-        <WorkflowGraphTitle
-          graphData={graphData}
-          testId={`${testIdPrefix}-title-link`}
-          workflowHref={workflowHref}
-        />
+        {variant !== "container" && (
+          <WorkflowGraphTitle
+            graphData={graphData}
+            testId={`${testIdPrefix}-title-link`}
+            workflowHref={workflowHref}
+          />
+        )}
         <Stack
           direction="row"
           spacing={0.5}
@@ -6796,7 +6798,7 @@ const WorkflowGraphViewportSurface: React.FC<
           <WorkflowGraphControls
             disabled={!hasGraphNodes}
             graphSizeMode={graphSizeMode}
-            showFullscreenToggle={allowFullscreen && !isFullscreen}
+            showFullscreenToggle={allowFullscreen && !fillsViewport}
             testIdPrefix={testIdPrefix}
             onFitToView={fitGraphToViewport}
             onSizeModeChange={onSizeModeChange}
@@ -6930,12 +6932,12 @@ const WorkflowGraphViewportSurface: React.FC<
           display: "block",
           // A flexible basis would size the inline window to its content and
           // ignore the height limit.
-          flex: isFullscreen ? 1 : "none",
-          height: isFullscreen ? "100%" : inlineWindowHeight,
-          minHeight: isFullscreen ? 0 : WORKFLOW_GRAPH_MIN_VIEWPORT_HEIGHT,
+          flex: fillsViewport ? 1 : "none",
+          height: fillsViewport ? "100%" : inlineWindowHeight,
+          minHeight: fillsViewport ? 0 : WORKFLOW_GRAPH_MIN_VIEWPORT_HEIGHT,
           bgcolor: canvasColor,
-          overflowX: isFullscreen ? "hidden" : "auto",
-          overflowY: isFullscreen
+          overflowX: fillsViewport ? "hidden" : "auto",
+          overflowY: fillsViewport
             ? "hidden"
             : canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE >
                 inlineWindowHeight
@@ -6953,8 +6955,8 @@ const WorkflowGraphViewportSurface: React.FC<
             sx={{
               position: "relative",
               width: "100%",
-              minWidth: isFullscreen ? "100%" : canvasWidth,
-              height: isFullscreen ? "100%" : canvasHeight,
+              minWidth: fillsViewport ? "100%" : canvasWidth,
+              height: fillsViewport ? "100%" : canvasHeight,
               minHeight: "100%",
             }}
           >
@@ -6967,7 +6969,7 @@ const WorkflowGraphViewportSurface: React.FC<
                 nodeTypes={workflowNodeTypes}
                 edgeTypes={workflowEdgeTypes}
                 defaultViewport={
-                  isFullscreen ? undefined : { ...canvasOffset, zoom: 1 }
+                  fillsViewport ? undefined : { ...canvasOffset, zoom: 1 }
                 }
                 minZoom={minZoom}
                 maxZoom={WORKFLOW_GRAPH_MAX_ZOOM}
@@ -7507,6 +7509,7 @@ const UxFlowSavedView: React.FC<{
   savedPositions: ReadonlyMap<string, { x: number; y: number }>;
   walkthroughPositions: ReadonlyMap<string, { x: number; y: number }>;
   currentStepId: string | null;
+  sizing?: "container";
   highlightedStepId?: DiagramHighlight;
   /** Set only when reviewing a proposal; a saved flow has no change state. */
   createdElements?: WorkflowGraphCreatedElements;
@@ -7517,6 +7520,7 @@ const UxFlowSavedView: React.FC<{
   savedPositions,
   walkthroughPositions,
   currentStepId,
+  sizing,
   highlightedStepId,
   createdElements,
   diffElements,
@@ -7635,6 +7639,7 @@ const UxFlowSavedView: React.FC<{
         steps={graphData.steps}
         edges={graphData.edges}
         savedPositions={savedPositions}
+        sizing={sizing}
         changeStates={journeyChangeStates}
         renderScreen={(step) => renderScreen(step)}
       />
@@ -7743,6 +7748,7 @@ const useHydratedDiagramData = (
 
 export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   graphData,
+  sizing,
   projection,
   allowFullscreen = false,
   disableLinks = false,
@@ -7850,6 +7856,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         savedPositions={savedPositions}
         walkthroughPositions={walkthroughPositions}
         currentStepId={currentUxFlowStepId ?? null}
+        sizing={sizing}
         highlightedStepId={highlightedStepId}
         createdElements={createdElements}
         diffElements={diffElements}
@@ -7881,7 +7888,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         diffElements={diffElements}
         presentationState={presentationState}
         workflowHref={resolvedDisableLinks ? undefined : workflowHref}
-        variant="inline"
+        variant={sizing ?? "inline"}
         allowFullscreen={allowFullscreen}
         interaction={{ mode, ...interaction }}
         directEntityLinks={directEntityLinks}
@@ -8416,28 +8423,9 @@ export const WorkflowMentionInlineRenderer: React.FC<
   // The shared card draws Diagram graphs only; legacy workflow tokens keep the
   // inline graph surface.
   if (presentation === "card" && isDiagramMention(props.mention)) {
-    return <DiagramMentionCard {...props} />;
+    return <WorkItemMentionInlineRenderer {...props} />;
   }
   return <ExpandedWorkflowMention {...props} />;
-};
-
-const DiagramMentionCard: React.FC<WorkflowMentionInlineRendererProps> = ({
-  mention,
-  mode,
-}) => {
-  const editorContext = useContext(MentionEditorContext);
-  const projectContext = useProjectContext();
-  const context = editorContext ?? projectContext;
-  return context ? (
-    <MentionArtifactCard
-      mention={mention}
-      typeKey={DIAGRAM_TASK_TYPE}
-      organizationId={context.organizationId}
-      projectId={context.projectId}
-    />
-  ) : (
-    <MentionBadgeInner mention={mention} mode={mode} />
-  );
 };
 
 const ExpandedWorkflowMention: React.FC<WorkflowMentionInlineRendererProps> = ({

@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { WorkflowStepPageView } from "./WorkflowStepPageView";
-import type { NormalizedWorkflowStepEdge } from "./workflowStepEdges";
+import type { NormalizedWorkflowStepEdge } from "../../utils/workflowStepEdges";
 
 const { mockDataDebugTab } = vi.hoisted(() => ({
   mockDataDebugTab: vi.fn(),

@@ -40,7 +40,7 @@ import {
   isWorkflowTask,
   isWorkflowStepTask,
   normalizeWorkflowStepEdges,
-} from "./workflowStepEdges";
+} from "../../utils/workflowStepEdges";
 import { useFeatureAncestors } from "../../components/useFeatureAncestors";
 
 export const WorkflowStepPage: React.FC = () => {

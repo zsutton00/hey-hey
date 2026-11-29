@@ -168,7 +168,8 @@ const FULLSCREEN_HEIGHT = 700;
 let resizeNotifiers: Array<() => void> = [];
 
 const windowHeightOf = (viewport: Element) =>
-  viewport.getAttribute("data-testid") === `${FULLSCREEN}-viewport`
+  viewport.getAttribute("data-testid") === `${FULLSCREEN}-viewport` ||
+  getComputedStyle(viewport).height === "100%"
     ? FULLSCREEN_HEIGHT
     : parseFloat(getComputedStyle(viewport).height);
 
@@ -317,7 +318,7 @@ const expectWholeDrawingInWindow = (prefix: string, groupIds = ["api"]) => {
 
 const renderSurface = async (
   graphData: ReturnType<typeof diagram>,
-  props: { allowFullscreen?: boolean } = {},
+  props: { allowFullscreen?: boolean; sizing?: "container" } = {},
 ) => {
   const view = render(
     <WorkflowGraphSurface graphData={graphData} disableLinks {...props} />,
@@ -476,6 +477,27 @@ describe("Fit to view and fullscreen", () => {
     await settle();
     expect(camera().zoom).toBeCloseTo(fitted.zoom, 4);
   });
+
+  it.each([1200, 280])(
+    "fits the saved drawing in a %ipx Preview viewport",
+    async (width) => {
+      screenSize.width = width;
+      await renderSurface(diagram(), { sizing: "container" });
+      expectWholeDrawingInWindow(INLINE);
+      expect(
+        screen.queryByTestId(`${INLINE}-title-link`),
+      ).not.toBeInTheDocument();
+
+      const fitted = camera();
+      fireEvent.click(screen.getByTestId(`${INLINE}-zoom-in`));
+      await settle();
+      expect(camera().zoom).toBeGreaterThan(fitted.zoom);
+
+      fireEvent.click(screen.getByTestId(`${INLINE}-fit-to-view`));
+      await settle();
+      expect(camera()).toEqual(fitted);
+    },
+  );
 
   it("opens fullscreen fitted, keeps the user's zoom through hover and fits again on request", async () => {
     await renderSurface(diagram(), { allowFullscreen: true });
