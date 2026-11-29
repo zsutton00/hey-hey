@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LocalPromptType, SessionRole } from '@hey-hey/contracts/agent-bridge';
@@ -28,7 +28,7 @@ import { RunLifecycleEvents } from '../server/run-lifecycle-events';
 import { RunService } from '../server/services/run.service';
 import { conversationWorkflowSetup, type ConversationWorkflowDefinition } from './definition';
 import { ConversationWorkflowRuntime } from './runtime';
-import { CONVERSATION_WORKFLOW_DATABASE_FILE } from './store';
+import { CONVERSATION_WORKFLOW_DATABASE_FILE, ConversationWorkflowStore } from './store';
 
 const RUN_ID = 'run-workflow';
 const CONVERSATION_ID = 'conversation-workflow';
@@ -148,6 +148,29 @@ const queryDatabase = <T>(sql: string, ...values: string[]): T[] => {
     database.close();
   }
 };
+
+async function reopenAtLayoutTwo(): Promise<void> {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const legacyPath = path.join(dataDirectory, 'version-two.sqlite');
+  const legacy = new DatabaseSync(legacyPath);
+  try {
+    const schema = queryDatabase<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema
+       WHERE name IN ('workflows', 'consumed_inputs', 'workflows_active_conversation')
+       ORDER BY type DESC`,
+    );
+    legacy.exec(schema.map(({ sql }) => sql).join(';\n'));
+    legacy.prepare('ATTACH DATABASE ? AS current_store').run(databasePath());
+    legacy.exec(`
+      INSERT INTO workflows SELECT * FROM current_store.workflows;
+      INSERT INTO consumed_inputs SELECT * FROM current_store.consumed_inputs;
+      PRAGMA user_version = 2;
+    `);
+  } finally {
+    legacy.close();
+  }
+  await rename(legacyPath, databasePath());
+}
 
 const savedRow = (conversationId = CONVERSATION_ID): SavedRow | undefined => {
   const [row] = queryDatabase<{ routing: string }>(
@@ -506,43 +529,71 @@ describe('CLI conversation workflows', () => {
     expect(cli.turns).toHaveLength(2);
   });
 
-  it('sends approved work that never started again after a restart, only once', async () => {
-    const before = startCli();
-    const { workflowId } = await before.create();
-    await before.submitReady();
-    await before.finishTurn();
-    // Other work occupies the Run, so the approved work is still queued when the CLI quits.
-    await before.runRegistry.get(RUN_ID)!.handleMessage({
-      promptType: LocalPromptType.Quick,
-      payload: { promptType: 'quick', userMessage: 'Other work' },
-      references: { resolved: [], unresolved: [] },
-      triggerContext: null,
-    });
-    await before.workflows.deliver(workflowId, approve('answer-1'));
-    const queued = savedRow()!;
-    expect(queued.unstartedTurnRequest).toMatchObject({
-      payload: { userMessage: 'Implement it' },
-    });
-    before.workflows.close();
+  it.each([0, 1000])(
+    'recovers one request from a legacy store with %i idle workflows',
+    async (idleCount) => {
+      const before = startCli();
+      const { workflowId } = await before.create();
+      await before.submitReady();
+      await before.finishTurn();
+      // Other work occupies the Run, so the approved work is still queued when the CLI quits.
+      await before.runRegistry.get(RUN_ID)!.handleMessage({
+        promptType: LocalPromptType.Quick,
+        payload: { promptType: 'quick', userMessage: 'Other work' },
+        references: { resolved: [], unresolved: [] },
+        triggerContext: null,
+      });
+      await before.workflows.deliver(workflowId, approve('answer-1'));
+      const queued = savedRow()!;
+      expect(queued.unstartedTurnRequest).toMatchObject({
+        payload: { userMessage: 'Implement it' },
+      });
+      before.workflows.close();
 
-    const after = startCli();
-    await after.workflows.sendUnstartedTurns();
-    await expect(after.workflows.deliver(workflowId, approve('answer-1'))).resolves.toBe(
-      'ignored_duplicate',
-    );
+      // Layout 2 stored the binding and consumed inputs, before the recovery index.
+      await reopenAtLayoutTwo();
+      queryDatabase(
+        `WITH RECURSIVE idle(n) AS (
+         SELECT 1 WHERE 1 <= CAST(? AS INTEGER)
+         UNION ALL SELECT n + 1 FROM idle WHERE n < CAST(? AS INTEGER)
+       )
+       INSERT INTO workflows
+       SELECT 'idle-' || n, workflow_type, 'conversation-idle-' || n, agent_session_id,
+              run_id, active, revision,
+              json_set(routing, '$.routing.step', 'review',
+                       '$.routing.awaitedTurnRequestId', NULL, '$.routing.unstartedTurnRequest', NULL)
+       FROM workflows CROSS JOIN idle WHERE workflow_id = ?`,
+        String(idleCount),
+        String(idleCount),
+        workflowId,
+      );
 
-    expect(after.turns.map((turn) => turn.context.input.payload)).toEqual([
-      { promptType: 'quick', userMessage: 'Implement it' },
-    ]);
-    expect(savedRow()).toMatchObject({
-      awaitedTurnRequestId: queued.awaitedTurnRequestId,
-      unstartedTurnRequest: null,
-    });
-    after.workflows.close();
-    const later = startCli();
-    await later.workflows.sendUnstartedTurns();
-    expect(later.turns).toHaveLength(0);
-  });
+      const after = startCli();
+      const read = vi.spyOn(ConversationWorkflowStore.prototype, 'read');
+      try {
+        await after.workflows.sendUnstartedTurns();
+        // One routing read to recover the request and one to record that it started.
+        expect(read.mock.calls).toEqual([[workflowId], [workflowId]]);
+      } finally {
+        read.mockRestore();
+      }
+      await expect(after.workflows.deliver(workflowId, approve('answer-1'))).resolves.toBe(
+        'ignored_duplicate',
+      );
+
+      expect(after.turns.map((turn) => turn.context.input.payload)).toEqual([
+        { promptType: 'quick', userMessage: 'Implement it' },
+      ]);
+      expect(savedRow()).toMatchObject({
+        awaitedTurnRequestId: queued.awaitedTurnRequestId,
+        unstartedTurnRequest: null,
+      });
+      after.workflows.close();
+      const later = startCli();
+      await later.workflows.sendUnstartedTurns();
+      expect(later.turns).toHaveLength(0);
+    },
+  );
 
   it('keeps work the Run could not take, for a repeated input or the next start', async () => {
     const cli = startCli();

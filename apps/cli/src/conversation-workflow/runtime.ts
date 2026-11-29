@@ -114,6 +114,7 @@ export class ConversationWorkflowRuntime {
     this.runRegistry = dependencies.runRegistry;
     this.runStore = dependencies.runStore;
     this.registry = new ConversationWorkflowRegistry(dependencies.definitions, this.logger);
+    this.runRegistry.approvalPending = (runId) => this.store.hasPendingApproval(runId);
     this.store = new ConversationWorkflowStore(
       path.join(dependencies.dataDirectory, CONVERSATION_WORKFLOW_DATABASE_FILE),
       this.registry,
@@ -247,7 +248,21 @@ export class ConversationWorkflowRuntime {
   ): Promise<ConversationWorkflowDelivery> {
     // The Turn request stays outside the serialized application, because Run may
     // start or settle a Turn (and report back here) before the request returns.
-    const applied = await this.serialize(() => this.applyOnce(workflowId, event, operation));
+    const applied = await this.serialize(async (): Promise<AppliedEvent> => {
+      try {
+        return await this.applyOnce(workflowId, event, operation);
+      } catch (error) {
+        if (!operation) {
+          throw error;
+        }
+        this.logger.error('local.conversation_workflow.delivery.unavailable', {
+          workflowId,
+          operationId: operation?.operationId,
+          error,
+        });
+        return { delivery: 'unavailable' };
+      }
+    });
 
     if (applied.notices) {
       await this.postNotices(applied.notices.binding, applied.notices.notices);
@@ -267,8 +282,21 @@ export class ConversationWorkflowRuntime {
 
   /** Requests again every saved Turn that never started, as after a restart. */
   public async sendUnstartedTurns(): Promise<void> {
+    for (const workflowId of this.store.listPendingApprovals()) {
+      try {
+        const pending = this.store.pendingApproval(workflowId);
+        if (pending) {
+          await this.deliver(workflowId, pending.event, pending.operation);
+        }
+      } catch (error) {
+        this.logger.error('local.conversation_workflow.approval.recovery_failed', {
+          workflowId,
+          error,
+        });
+      }
+    }
     await Promise.all(
-      this.store.listActiveIds().map(async (workflowId) => {
+      this.store.listRecoverableIds().map(async (workflowId) => {
         try {
           await this.sendUnstartedTurn(workflowId);
         } catch (error) {
@@ -460,6 +488,17 @@ export class ConversationWorkflowRuntime {
       return ignore('ignored_not_accepted', 'answer_was_accepted_for_another_step');
     }
 
+    const pending = this.store.pendingApproval(workflowId);
+    if (pending) {
+      if (
+        !operation ||
+        isDifferentOperation(pending.operation, operation) ||
+        inputId !== pending.event.messageId
+      ) {
+        return ignore('unavailable', 'approval_reconciliation_pending');
+      }
+      event = pending.event;
+    }
     const definition = this.registry.require(workflow.workflowType);
     const next = applyWorkflowEvent(definition, workflow.routing, event);
     if (!next) {
@@ -476,7 +515,11 @@ export class ConversationWorkflowRuntime {
     }
     const handoff = definition.approvalHandoff?.(event, next.position) ?? null;
     if (handoff) {
-      const refusal = await this.applyHandoff(workflow, handoff);
+      const refusal = await this.applyHandoff(workflow, handoff, operation, () => {
+        if (operation && !pending) {
+          this.store.saveApproval(workflow, event, operation);
+        }
+      });
       if (refusal) {
         this.logger.warn('local.conversation_workflow.delivery.refused_handoff', {
           ...context,
@@ -497,7 +540,10 @@ export class ConversationWorkflowRuntime {
         };
       }
     }
-    const turn = this.newTurn(stopped ? null : next.turnRequest);
+    const turn =
+      !stopped && next.turnRequest
+        ? { turnRequestId: randomUUID(), request: next.turnRequest }
+        : null;
     // A step that stays put keeps waiting on its Turn; an outcome or a new step ends that wait.
     const keepsWaiting =
       event.type !== 'turn_outcome' && next.position.step === workflow.routing.step;
@@ -528,6 +574,10 @@ export class ConversationWorkflowRuntime {
       return ignore('ignored_duplicate', 'this_identity_was_already_applied');
     }
 
+    if (turn) {
+      this.knownTurnRequests.add(turn.turnRequestId);
+      this.heldTurnRequests.add(turn.turnRequestId);
+    }
     this.logger.info('local.conversation_workflow.delivery.applied', {
       ...context,
       nextStep: next.position.step,
@@ -549,10 +599,20 @@ export class ConversationWorkflowRuntime {
   private async applyHandoff(
     workflow: StoredConversationWorkflow,
     handoff: ConversationWorkflowApprovalHandoff,
+    operation: ConversationWorkflowOperation | undefined,
+    beforeWrite: () => void,
   ): Promise<string | null> {
+    let validated = false;
     try {
       const run = await this.requireRun(workflow.runId);
-      await run.prepareApprovedImplementation(handoff);
+      await run.prepareApprovedImplementation({
+        ...handoff,
+        ...(operation ? { operationId: operation.operationId } : {}),
+        beforeWrite: () => {
+          validated = true;
+          beforeWrite();
+        },
+      });
 
       return null;
     } catch (error) {
@@ -566,6 +626,9 @@ export class ConversationWorkflowRuntime {
         error,
       });
 
+      if (operation && (validated || this.store.hasPendingApproval(workflow.runId))) {
+        throw error;
+      }
       return error instanceof LocalAgentApiError
         ? error.message
         : 'the approved plan could not be applied to this session.';

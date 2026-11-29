@@ -1,13 +1,15 @@
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import { LocalPromptType, type ReviewedCodingPlan } from '@hey-hey/contracts/agent-bridge';
 import { z } from 'zod/v4';
 
 import { version as applicationVersion } from '../../package.json';
 import { CompatibilityValidationError, DurableDataCompatibilityReader } from '../durable-data';
 import type { ServerLogger } from '../server/logger';
 import type { LocalAnyPromptPayload } from '../shared/agent-bridge-contract/contract';
+import { CodingPlanVersionSchema } from '../generated/coding-plan.schemas';
+import type { DeliveredConversationWorkflowEvent } from './events';
 import { definesWorkflowStep } from './definition';
 import type { ConversationWorkflowRegistry } from './registry';
 
@@ -15,6 +17,14 @@ export const CONVERSATION_WORKFLOW_DATABASE_FILE = 'conversation-workflows.sqlit
 
 /** Version of the routing payload saved on each workflow row. */
 const ROUTING_SCHEMA_VERSION = 1;
+
+// Keep unreadable rows eligible for the compatibility reader's diagnostics.
+// The CASE also keeps malformed JSON from breaking index creation or writes.
+const RECOVERABLE_WORKFLOW = `active = 1 AND CASE
+  WHEN NOT json_valid(routing) THEN 1
+  WHEN json_extract(routing, '$.schemaVersion') IS NOT ${ROUTING_SCHEMA_VERSION} THEN 1
+  ELSE json_type(routing, '$.routing.unstartedTurnRequest') IS NOT 'null'
+END`;
 
 /** Table layout migrations; entry N moves `PRAGMA user_version` from N to N + 1. */
 const LAYOUT_MIGRATIONS: readonly string[] = [
@@ -45,7 +55,33 @@ const LAYOUT_MIGRATIONS: readonly string[] = [
   ALTER TABLE consumed_inputs ADD COLUMN operation_id TEXT;
   ALTER TABLE consumed_inputs ADD COLUMN operation_fingerprint TEXT;
   `,
+  `
+  CREATE INDEX workflows_recoverable ON workflows (workflow_id)
+    WHERE ${RECOVERABLE_WORKFLOW};
+  `,
+  `CREATE TABLE pending_approvals (
+    operation_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
+    workflow_id TEXT NOT NULL UNIQUE REFERENCES workflows(workflow_id),
+    run_id TEXT NOT NULL UNIQUE, event TEXT NOT NULL
+  );`,
 ];
+
+const approvalEventSchema = z.object({
+  type: z.literal('review_answer'),
+  messageId: z.string(),
+  step: z.string(),
+  action: z.string(),
+  payload: z.record(z.string(), z.unknown()).optional(),
+  reviewedCodingPlan: z
+    .object({
+      versionMessageId: z.string(),
+      approvedVersion: z.custom<ReviewedCodingPlan['approvedVersion']>(
+        (value) => CodingPlanVersionSchema.safeParse(value).success,
+      ),
+      planningDiscussion: z.string(),
+    })
+    .optional(),
+});
 
 /** Handler inputs are the handler's to check, when Run builds the Turn. */
 const isPromptPayload = (value: unknown): value is LocalAnyPromptPayload =>
@@ -291,6 +327,17 @@ export class ConversationWorkflowStore {
     return rows.map((row) => workflowIdSchema.parse(row).workflow_id);
   }
 
+  public listRecoverableIds(): string[] {
+    if (!existsSync(this.filePath)) {
+      return [];
+    }
+
+    const rows = this.open()
+      .prepare(`SELECT workflow_id FROM workflows WHERE ${RECOVERABLE_WORKFLOW}`)
+      .all();
+    return rows.map((row) => workflowIdSchema.parse(row).workflow_id);
+  }
+
   public findActiveId(conversationId: string): string | null {
     const row = this.open()
       .prepare('SELECT workflow_id FROM workflows WHERE conversation_id = ? AND active = 1')
@@ -442,6 +489,58 @@ export class ConversationWorkflowStore {
     return { workflowId: row.workflow_id, active: row.active === 1, operation: toOperation(row) };
   }
 
+  public listPendingApprovals(): string[] {
+    return this.open()
+      .prepare('SELECT workflow_id FROM pending_approvals')
+      .all()
+      .map((row) => workflowIdSchema.parse(row).workflow_id);
+  }
+
+  public pendingApproval(workflowId: string) {
+    const row = this.open()
+      .prepare(
+        'SELECT operation_id, fingerprint, event FROM pending_approvals WHERE workflow_id = ?',
+      )
+      .get(workflowId);
+    if (!row) {
+      return null;
+    }
+    const saved = z
+      .object({ operation_id: z.string(), fingerprint: z.string(), event: z.string() })
+      .parse(row);
+    const { reviewedCodingPlan, ...event } = approvalEventSchema.parse(JSON.parse(saved.event));
+    return {
+      operation: { operationId: saved.operation_id, operationFingerprint: saved.fingerprint },
+      event: { ...event, ...(reviewedCodingPlan ? { reviewedCodingPlan } : {}) },
+    };
+  }
+
+  public saveApproval(
+    workflow: StoredConversationWorkflow,
+    event: DeliveredConversationWorkflowEvent,
+    operation: ConversationWorkflowOperation,
+  ): void {
+    const inserted = this.open()
+      .prepare(
+        `INSERT INTO pending_approvals (operation_id, fingerprint, workflow_id, run_id, event)
+         SELECT ?, ?, workflow_id, run_id, ? FROM workflows WHERE workflow_id = ? AND revision = ? AND active = 1`,
+      )
+      .run(
+        operation.operationId,
+        operation.operationFingerprint,
+        JSON.stringify(event),
+        workflow.workflowId,
+        workflow.revision,
+      );
+    if (inserted.changes !== 1) {
+      throw new Error(`Workflow ${workflow.workflowId} changed before approval could be reserved.`);
+    }
+  }
+
+  public hasPendingApproval(runId: string): boolean {
+    return !!this.open().prepare('SELECT 1 FROM pending_approvals WHERE run_id = ?').get(runId);
+  }
+
   /** Writes the new position and the input that produced it in one transaction. */
   public apply(change: {
     workflow: StoredConversationWorkflow;
@@ -471,6 +570,18 @@ export class ConversationWorkflowStore {
           change.input.operation?.operationId ?? null,
           change.input.operation?.operationFingerprint ?? null,
         );
+
+      if (change.input.operation) {
+        database
+          .prepare(
+            'DELETE FROM pending_approvals WHERE workflow_id = ? AND operation_id = ? AND fingerprint = ?',
+          )
+          .run(
+            workflowId,
+            change.input.operation.operationId,
+            change.input.operation.operationFingerprint,
+          );
+      }
 
       return 'applied';
     });
