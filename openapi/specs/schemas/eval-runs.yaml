@@ -94,6 +94,7 @@ EvalTargetHandlerKey:
     - project_assistant
     - feature_sync_analyze
     - free_form
+    - system_design
 
 EvalConsumerHandlerKey:
   type: string

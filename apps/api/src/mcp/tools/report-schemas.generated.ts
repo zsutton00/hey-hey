@@ -633,6 +633,12 @@ export const REPORT_SCHEMAS = {
                       format: 'uuid',
                     },
                   },
+                  requestId: {
+                    type: 'string',
+                    format: 'uuid',
+                    description:
+                      'The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits.',
+                  },
                   service: {
                     type: 'string',
                     description:
@@ -890,6 +896,7 @@ export const REPORT_SCHEMAS = {
                                 'project_assistant',
                                 'feature_sync_analyze',
                                 'free_form',
+                                'system_design',
                               ],
                             },
                           ],
@@ -961,6 +968,7 @@ export const REPORT_SCHEMAS = {
                                     'project_assistant',
                                     'feature_sync_analyze',
                                     'free_form',
+                                    'system_design',
                                   ],
                                 },
                               ],
@@ -1035,6 +1043,7 @@ export const REPORT_SCHEMAS = {
                         'project_assistant',
                         'feature_sync_analyze',
                         'free_form',
+                        'system_design',
                       ],
                     },
                     consumerHandler: {
@@ -1911,6 +1920,7 @@ export const REPORT_SCHEMAS = {
                             'project_assistant',
                             'feature_sync_analyze',
                             'free_form',
+                            'system_design',
                           ],
                         },
                       ],
@@ -2076,6 +2086,7 @@ export const REPORT_SCHEMAS = {
                           'project_assistant',
                           'feature_sync_analyze',
                           'free_form',
+                          'system_design',
                         ],
                       },
                       consumerHandler: {
@@ -2309,6 +2320,7 @@ export const REPORT_SCHEMAS = {
                                   'project_assistant',
                                   'feature_sync_analyze',
                                   'free_form',
+                                  'system_design',
                                 ],
                               },
                             ],
@@ -2380,6 +2392,7 @@ export const REPORT_SCHEMAS = {
                                       'project_assistant',
                                       'feature_sync_analyze',
                                       'free_form',
+                                      'system_design',
                                     ],
                                   },
                                 ],

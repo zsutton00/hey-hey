@@ -5627,6 +5627,26 @@
           "properties": {
             "promptType": {
               "type": "string",
+              "const": "system_design"
+            },
+            "entity": {
+              "$ref": "#/definitions/RunEntityReference"
+            },
+            "userMessage": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "entity",
+            "promptType",
+            "userMessage"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "promptType": {
+              "type": "string",
               "const": "task_monitor"
             },
             "entity": {
@@ -8229,6 +8249,10 @@
           "type": "string",
           "const": "free_form"
         },
+        {
+          "type": "string",
+          "const": "system_design"
+        },
         {}
       ],
       "description": "Registry key of a handler an Eval Case or an eval run may execute. Each key must be a registered handler the Hey Hey CLI can start directly as the first agent; the CLI refuses to start when one is not registered."
@@ -9745,6 +9769,10 @@
         },
         {
           "type": "string",
+          "const": "design"
+        },
+        {
+          "type": "string",
           "const": "debug"
         },
         {
@@ -11061,6 +11089,9 @@
         },
         "runtime": {
           "$ref": "#/definitions/ImplementRuntimeSelection"
+        },
+        "commitScope": {
+          "$ref": "#/definitions/CommitTargetScope"
         }
       },
       "required": [
@@ -11168,6 +11199,71 @@
         "decisions"
       ],
       "description": "The plan-shaping feature-sync iterate fields copied from the active flow context for a follow-up turn. The handler is selected by the enclosing `handlerPromptType`; outstanding discrepancies remain in their existing order and every explicit decision is preserved. Empty arrays are valid when the flow explicitly has no findings or pending choices."
+    },
+    "CommitTargetScope": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Chosen by the requester for this one commit request. The runtime stamps it on the COMMIT report hash and on any outcome notice, so the requester reads this request\\'s result and no other."
+        },
+        "serviceId": {
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/definitions/AgentSessionServiceLocation"
+        },
+        "implementReportIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The uncommitted change records (IMPLEMENT reports) the user confirmed."
+        }
+      },
+      "required": [
+        "requestId",
+        "serviceId",
+        "place",
+        "implementReportIds"
+      ],
+      "description": "One Service of a Run, the branch or worktree its commit must land in, and the change records the user confirmed. The runtime commits only that Service\\'s canonical Run files, and stops before staging when the Service\\'s active workspace or checked-out branch no longer matches `place`, or when its uncommitted change records are no longer exactly `implementReportIds`."
+    },
+    "AgentSessionServiceLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/AgentSessionServicePlaceKind"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "branch"
+      ],
+      "description": "A recorded location a Service works in: the main folder (branch as checked out, or null) or a worktree with its branch and folder. Used for the launch place and for the place a worktree-attach request would change."
+    },
+    "AgentSessionServicePlaceKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "MAIN_FOLDER"
+        },
+        {
+          "type": "string",
+          "const": "WORKTREE"
+        },
+        {}
+      ],
+      "description": "Whether a Service works in its main folder or in a worktree."
     },
     "WorkTrackerImportRequest": {
       "type": "object",
@@ -11513,6 +11609,9 @@
         },
         "runtime": {
           "$ref": "#/definitions/ImplementRuntimeSelection"
+        },
+        "scope": {
+          "$ref": "#/definitions/CommitTargetScope"
         },
         "userMessage": {
           "type": "string",
@@ -13434,6 +13533,9 @@
           "$ref": "#/definitions/SystemMessageDataNoticeSeverityEnum",
           "description": "Severity of an automated notice, independent of the notice classification. Only meaningful when presentation is \\\"notice\\\"; a notice without it renders as info."
         },
+        "commitOutcome": {
+          "$ref": "#/definitions/CommitOutcomeMarker"
+        },
         "compaction": {
           "$ref": "#/definitions/CompactionNoticeMarker"
         },
@@ -13643,6 +13745,44 @@
         {
           "type": "string",
           "const": "warning"
+        },
+        {}
+      ]
+    },
+    "CommitOutcomeMarker": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/definitions/CommitOutcomeMarkerStatusEnum"
+        },
+        "requestId": {
+          "type": "string",
+          "description": "The `CommitTargetScope.requestId` this outcome answers."
+        },
+        "serviceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "requestId",
+        "serviceId"
+      ],
+      "description": "Marks a notice as the outcome of a scoped commit request that did not commit. `skipped` means nothing was left to commit; `changed` means the Service\\'s uncommitted change records differ from the confirmed ones and nothing was staged; `failed` means the commit stopped with the reason in the notice text."
+    },
+    "CommitOutcomeMarkerStatusEnum": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "skipped"
+        },
+        {
+          "type": "string",
+          "const": "changed"
+        },
+        {
+          "type": "string",
+          "const": "failed"
         },
         {}
       ]
@@ -15702,42 +15842,6 @@
         "reason"
       ],
       "description": "Reviewable request to attach an existing worktree as one Service\\'s place mid-session"
-    },
-    "AgentSessionServiceLocation": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "$ref": "#/definitions/AgentSessionServicePlaceKind"
-        },
-        "branch": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "worktreePath": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "branch"
-      ],
-      "description": "A recorded location a Service works in: the main folder (branch as checked out, or null) or a worktree with its branch and folder. Used for the launch place and for the place a worktree-attach request would change."
-    },
-    "AgentSessionServicePlaceKind": {
-      "anyOf": [
-        {
-          "type": "string",
-          "const": "MAIN_FOLDER"
-        },
-        {
-          "type": "string",
-          "const": "WORKTREE"
-        },
-        {}
-      ],
-      "description": "Whether a Service works in its main folder or in a worktree."
     },
     "AgentRequestWorktreeAttachPayloadDecisionEnum": {
       "anyOf": [
@@ -26323,6 +26427,10 @@
             "type": "string"
           },
           "description": "Previously unclaimed IMPLEMENT reports from this Run and Service. Absent on historical reports."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits."
         },
         "service": {
           "type": "string",

@@ -198,12 +198,31 @@ const makeHarness = async () => {
   const postMessage = vi.fn(() => Promise.resolve({ id: 'message' }));
   const updateMessage = vi.fn<MessagePosterApiClient['updateMessage']>(() => Promise.resolve({}));
   const execution = executionFor(runStore);
+  const handlerDeps = createPromptTypeHandlerTestDeps({
+    runStore,
+    evalAttemptExecution: execution,
+    fetchImpl: () => Promise.resolve(Response.json({ data: [] })),
+  });
+  const resolveStartupInput = vi.mocked(handlerDeps.startupPromptInput.resolve);
+  const defaultStartupInput = resolveStartupInput.getMockImplementation()!;
+  resolveStartupInput.mockImplementation(async (request, options) => {
+    const result = await defaultStartupInput(request, options);
+    if (request.runEntity.entityType === 'TASK' && result.loadedEntityContext.kind === 'entity') {
+      result.loadedEntityContext.entity = {
+        id: request.runEntity.entityId,
+        organizationId: request.organizationId,
+        projectId: request.projectId,
+        name: 'Review the onboarding screens',
+        type: 'STANDARD',
+        status: 'ACTIVE',
+        source: 'user',
+      };
+    }
+
+    return result;
+  });
   const wiring = createTestRunRegistryWiring({
-    handlerDeps: createPromptTypeHandlerTestDeps({
-      runStore,
-      evalAttemptExecution: execution,
-      fetchImpl: () => Promise.resolve(Response.json({ data: [] })),
-    }),
+    handlerDeps,
     poster: new MessagePoster({
       apiClient: { postMessage, updateMessage },
       logger: NOOP_LOGGER,
@@ -351,7 +370,7 @@ const CASE_SEARCH_SCOPE = {
 const coordinator = { contextMetadata: startRunPayload({}).contextMetadata } as AgenticSession;
 
 describe('eval attempts through ordinary Runs', () => {
-  it.each(['agent_search', 'entity_conversation', 'project_assistant'] as const)(
+  it.each(['agent_search', 'entity_conversation', 'project_assistant', 'system_design'] as const)(
     'creates and prepares the actual %s handler',
     async (handler) => {
       const harness = await makeHarness();
@@ -377,6 +396,11 @@ describe('eval attempts through ordinary Runs', () => {
       expect(JSON.stringify(postMessage.mock.calls)).not.toContain('SECRET-');
       if (handler === 'project_assistant') {
         expect(JSON.stringify(runPrompt.mock.calls)).toContain('project_assistant');
+      }
+      if (handler === 'system_design') {
+        expect((await runStore.getRunMetadata(AGENT_SESSION_ID))?.startedPromptTypes).toEqual([
+          'system_design',
+        ]);
       }
     },
   );

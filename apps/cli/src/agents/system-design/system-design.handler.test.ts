@@ -49,15 +49,23 @@ describe('System Design agent', () => {
     expect(prompt).toContain('## Your first reply: research and recommend, never draft');
     expect(prompt).toContain('never create, edit, update or delete a proposal');
     expect(prompt).toContain('This is your first reply in the session.');
-    expect(prompt).not.toContain('your first reply is behind you');
+    expect(prompt).not.toContain('A prior Design turn started');
   });
 
-  it('continues drafting, not researching again, when its prompt is rebuilt mid-session', async () => {
+  it('requires conversation evidence when the opening turn started but may have been interrupted', async () => {
     const prompt = await promptFor(run(), [LocalPromptType.SystemDesign]);
 
-    expect(prompt).toContain('your first reply is behind you');
     expect(prompt).toContain('`get_agent_session` (session `design-session-1`)');
-    expect(prompt).not.toContain('This is your first reply in the session.');
+    expect(prompt).toContain('`data.actionHint: task_complete`');
+    expect(prompt).toContain(
+      'If the history cannot establish both delivery and a subsequent response, draft nothing.',
+    );
+    expect(prompt).toContain(
+      'If it shows that the opening reply never reached the user, research and recommend now.',
+    );
+    expect(prompt).toContain(
+      'If the user responded to a delivered recommendation, use their latest direction',
+    );
   });
 
   it('never declares the design complete for the user and raises a missing artifact once', async () => {

@@ -1,26 +1,26 @@
 {
   "source": {
-    "closureDigest": "sha256:f9493744a9731dc4415c2a59b06935d55987fd76075e4053015a408a4c1435a5",
+    "closureDigest": "sha256:17635bc34417bc3d8413f785cda7174b2dd3310c8fec6bd410f2375992925cd8",
     "closureFileCount": 125
   },
   "targets": {
     "ui-common": {
       "status": "generated",
-      "inputDigest": "sha256:8d59e230f2f89899c59ca09c7ad214263aba01434ba3a857c4c74e9243096d12",
+      "inputDigest": "sha256:c8b1c51ff031b47804effd28496252e9b4ece81d36598b5b85c0d84c04ef3811",
       "outputDigest": "sha256:4d8f778cd56505f2c8f9f25805de462fa3d4952360c8795f5765d8a909a1fd86",
       "dependencyDigests": {
-        "contracts-api": "sha256:190eb40b0719ffe82eafa70339a3348ea52fab35fc39c2a75244787c48cecdfb",
-        "contracts-agent-bridge": "sha256:b8daf0e9124a369450ad5c2b624fb242c35b01ad12e7f1fbed147a0fb3d2e0ef",
+        "contracts-api": "sha256:85375c8575df2339ec453580c8d35a8d39e2358a8bfd3e616728506f5267e3f6",
+        "contracts-agent-bridge": "sha256:a360a43688321280d8bc35938d0d135a27bc149f835a324ed010d12dba7339f5",
         "contracts-local": "sha256:af5ed6a9a5ad35796dcbe9cbd259781c27b3c0ad2c7301a7cfbbbb915955ccff"
       }
     },
     "cli": {
       "status": "generated",
-      "inputDigest": "sha256:657a037efde7d3c2cf8b5c7467af4e9bae79d5b605c9950413ae945849a615af",
-      "outputDigest": "sha256:b4dfc1883606fa447c36bd1f8fd2177bb2c4ce29c75132c93332e0d9c4d7a863",
+      "inputDigest": "sha256:983e884c5679b24eb7e5ad8d2e5d3174c0532ee2af1cc2381fc299bd4d20893d",
+      "outputDigest": "sha256:82dde934e1d6d03d27d16dfa5be492488ef9ea7f60083ce928e9829279b4d3e9",
       "dependencyDigests": {
-        "contracts-api": "sha256:190eb40b0719ffe82eafa70339a3348ea52fab35fc39c2a75244787c48cecdfb",
-        "contracts-agent-bridge": "sha256:b8daf0e9124a369450ad5c2b624fb242c35b01ad12e7f1fbed147a0fb3d2e0ef",
+        "contracts-api": "sha256:85375c8575df2339ec453580c8d35a8d39e2358a8bfd3e616728506f5267e3f6",
+        "contracts-agent-bridge": "sha256:a360a43688321280d8bc35938d0d135a27bc149f835a324ed010d12dba7339f5",
         "contracts-local": "sha256:af5ed6a9a5ad35796dcbe9cbd259781c27b3c0ad2c7301a7cfbbbb915955ccff"
       }
     },
@@ -30,29 +30,29 @@
     },
     "contracts-api": {
       "status": "generated",
-      "inputDigest": "sha256:9f7cf673be536c95f57155062abb420d9942e1f2bc2d18fba612137e476adc71",
-      "outputDigest": "sha256:190eb40b0719ffe82eafa70339a3348ea52fab35fc39c2a75244787c48cecdfb",
+      "inputDigest": "sha256:aec8a35f838bfcbd79569b270ed83244ffe62afc0fdcf781c9ffc35d9364112b",
+      "outputDigest": "sha256:85375c8575df2339ec453580c8d35a8d39e2358a8bfd3e616728506f5267e3f6",
       "dependencyDigests": {}
     },
     "contracts-agent-bridge": {
       "status": "generated",
-      "inputDigest": "sha256:0de73605408f135a6bcb4898f5fc07049c151638c8cc0dd47277475cc5e9cf0b",
-      "outputDigest": "sha256:b8daf0e9124a369450ad5c2b624fb242c35b01ad12e7f1fbed147a0fb3d2e0ef",
+      "inputDigest": "sha256:8ee69e5d4ffbee8c84889d5119d334daf474e5e89d8427e7ad5b8600a81be95b",
+      "outputDigest": "sha256:a360a43688321280d8bc35938d0d135a27bc149f835a324ed010d12dba7339f5",
       "dependencyDigests": {}
     },
     "contracts-local": {
       "status": "generated",
-      "inputDigest": "sha256:726dfbd050e7a8ae1759b3a627e13ea91133b98cfba8913f9f775cb5921b59dd",
+      "inputDigest": "sha256:3a5189d288123c2a44b50a586a9abf2b1041e3f55f76e625a14b9c96787c0680",
       "outputDigest": "sha256:af5ed6a9a5ad35796dcbe9cbd259781c27b3c0ad2c7301a7cfbbbb915955ccff",
       "dependencyDigests": {}
     },
     "api-custom": {
       "status": "generated",
-      "inputDigest": "sha256:d8c18d0ed24a9402f4f705cdc8542f8bf288256fb1a9819987b05213fd8a0368",
-      "outputDigest": "sha256:1ad36d4bc4f27dde6715b0029ec37c8fab357f5bee0f0f33b4ae92553fa6ccb2",
+      "inputDigest": "sha256:ca50510e4ee3419d371fae672dce8e38028c7a79c3bfb6e855d24cf65980b0c6",
+      "outputDigest": "sha256:9138def5fda2fb900ea021d2dbcdf9c0d85abb79c3142a821b03d82b5f6a5c02",
       "dependencyDigests": {
-        "contracts-api": "sha256:190eb40b0719ffe82eafa70339a3348ea52fab35fc39c2a75244787c48cecdfb",
-        "contracts-agent-bridge": "sha256:b8daf0e9124a369450ad5c2b624fb242c35b01ad12e7f1fbed147a0fb3d2e0ef"
+        "contracts-api": "sha256:85375c8575df2339ec453580c8d35a8d39e2358a8bfd3e616728506f5267e3f6",
+        "contracts-agent-bridge": "sha256:a360a43688321280d8bc35938d0d135a27bc149f835a324ed010d12dba7339f5"
       }
     },
     "api-agents": {
@@ -69,21 +69,21 @@
     },
     "api-graphs": {
       "status": "generated",
-      "inputDigest": "sha256:1c25247f67aa27ec6b348b11337811efb44757e9de3324d432ef91073c525caf",
+      "inputDigest": "sha256:86188ef764b429d274c972467f91c6d7c68148c1cb1c3018a431c24faef9ac11",
       "outputDigest": "sha256:88b0e1b64789de34f26a2d5b6f9c471c2f34e59fed011ebe9e94f4e2464c3d12",
       "dependencyDigests": {}
     },
     "api-event-schemas": {
       "status": "generated",
-      "inputDigest": "sha256:c44922fb23bfb48eac3e44d6af9adbe67f452c01a524fb5014832d501989a98c",
-      "outputDigest": "sha256:210a5330097ad88b699cfb940fc7fbed8539c16642964568f32b06cc3f0bb678",
+      "inputDigest": "sha256:788ec021a633f70f6269e3a83b53575b147c859774faae3ea8aea1ce265e9a12",
+      "outputDigest": "sha256:b2e572e949cb1c73ebe14130c1eb518bea6b218f5845e60f92dda00a6cfaec7d",
       "dependencyDigests": {
-        "contracts-api": "sha256:190eb40b0719ffe82eafa70339a3348ea52fab35fc39c2a75244787c48cecdfb"
+        "contracts-api": "sha256:85375c8575df2339ec453580c8d35a8d39e2358a8bfd3e616728506f5267e3f6"
       }
     },
     "graph-search": {
       "status": "generated",
-      "inputDigest": "sha256:20e5c716e926e204d802c8ea7e22e680f25e77cda416c643307a6cd6ec1a3d03",
+      "inputDigest": "sha256:35adcd22b659d3f47166aa8ca15b48511310a91be97360675c6a77fd8d09c981",
       "outputDigest": "sha256:323cb5a2684e9e6989176e5a3db24557a053170541e8e2c14ecf217869412a67",
       "dependencyDigests": {}
     },

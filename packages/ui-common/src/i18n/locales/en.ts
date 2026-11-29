@@ -1790,6 +1790,7 @@ export const en = {
   "eval.run.handler.project_assistant": "Project Assistant alone",
   "eval.run.handler.entity_conversation": "Entity conversation",
   "eval.run.handler.feature_sync_analyze": "Feature sync",
+  "eval.run.handler.system_design": "System Design",
   "eval.run.handler.agent_search": "Agent search",
   "eval.run.handler.free_form": "Coding (free form)",
   "eval.run.settings.projectAssistant":

@@ -36,7 +36,7 @@ export const SYSTEM_DESIGN_ALLOWED_TOOLS: readonly string[] = [
 
 /** The payload enriched by `prepare` with Run facts the prompt needs. */
 interface EnrichedSystemDesignPromptPayload extends LocalSystemDesignPromptPayload {
-  _openingTurn?: boolean;
+  _mayHavePriorTurns?: boolean;
   _hasResearch?: boolean;
   _agentSessionId?: string;
 }
@@ -67,9 +67,8 @@ export const systemDesignHandler: UserLaunchablePromptTypeHandler<LocalSystemDes
       deps: PromptTypeHandlerDeps,
       ctx?: PromptTypeHandlerContext,
     ): Promise<PrepareResult<LocalSystemDesignPromptPayload>> {
-      // A provider session re-minted mid-conversation rebuilds the prompt; the
-      // agent must then continue drafting rather than open with research again.
-      const openingTurn = !(ctx?.startedPromptTypes?.has(LocalPromptType.SystemDesign) ?? false);
+      // A started Turn only tells a rebuilt prompt to check conversation history.
+      const mayHavePriorTurns = ctx?.startedPromptTypes?.has(LocalPromptType.SystemDesign) ?? false;
       // The standalone mode runs no Project Assistant first; a later mode that
       // runs one ahead of this agent leaves its memo on the Run.
       const hasResearch = (run.memos ?? []).some(
@@ -78,13 +77,13 @@ export const systemDesignHandler: UserLaunchablePromptTypeHandler<LocalSystemDes
       deps.logger.info('system_design.prepare.turn_starting', {
         runId: run.agentic_session_id,
         entity: run.entity,
-        openingTurn,
+        mayHavePriorTurns,
         hasResearch,
         userMessageLength: payload.userMessage?.length ?? 0,
       });
       const enriched: EnrichedSystemDesignPromptPayload = {
         ...payload,
-        _openingTurn: openingTurn,
+        _mayHavePriorTurns: mayHavePriorTurns,
         _hasResearch: hasResearch,
         _agentSessionId: run.agentic_session_id,
       };
@@ -94,14 +93,14 @@ export const systemDesignHandler: UserLaunchablePromptTypeHandler<LocalSystemDes
     buildPrompt(payload: LocalSystemDesignPromptPayload): string {
       const enriched = payload as EnrichedSystemDesignPromptPayload;
       return buildSystemDesignPrompt({
-        openingTurn: enriched._openingTurn ?? true,
+        mayHavePriorTurns: enriched._mayHavePriorTurns ?? false,
         hasResearch: enriched._hasResearch ?? false,
         agentSessionId: enriched._agentSessionId ?? '',
       });
     },
 
     buildStartingMessage(payload): string | null {
-      return (payload as EnrichedSystemDesignPromptPayload)._openingTurn === false
+      return (payload as EnrichedSystemDesignPromptPayload)._mayHavePriorTurns
         ? 'Picking the design back up...'
         : "Looking at this item's Diagrams and Mockups...";
     },

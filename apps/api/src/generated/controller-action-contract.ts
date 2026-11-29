@@ -3272,6 +3272,9 @@ export const controllerActionRuntimeSchema = {
           $ref: '#/definitions/RunCreatePayloadResearch',
         },
         {
+          $ref: '#/definitions/RunCreatePayloadSystemDesign',
+        },
+        {
           $ref: '#/definitions/RunCreatePayloadRunEval',
         },
         {
@@ -6723,6 +6726,37 @@ export const controllerActionRuntimeSchema = {
         },
       },
     },
+    RunCreatePayloadSystemDesign: {
+      allOf: [
+        {
+          type: 'object',
+          required: ['promptType', 'userMessage', 'entity'],
+          properties: {
+            promptType: {
+              type: 'string',
+              enum: ['system_design'],
+            },
+            entity: {
+              $ref: '#/definitions/RunEntityReference',
+            },
+          },
+        },
+        {
+          $ref: '#/definitions/LocalSystemDesignPromptPayload',
+        },
+      ],
+    },
+    LocalSystemDesignPromptPayload: {
+      type: 'object',
+      description:
+        "One System Design turn (promptType=system_design). The focal task, bug or Feature comes from the persisted Run entity; a reply in the session carries only the user's message.",
+      required: ['userMessage'],
+      properties: {
+        userMessage: {
+          type: 'string',
+        },
+      },
+    },
     RunCreatePayloadRunEval: {
       allOf: [
         {
@@ -7175,6 +7209,7 @@ export const controllerActionRuntimeSchema = {
                       'project_assistant',
                       'feature_sync_analyze',
                       'free_form',
+                      'system_design',
                     ],
                   },
                   consumerHandler: {
@@ -10263,6 +10298,7 @@ export const controllerActionRuntimeSchema = {
             'plan',
             'open',
             'quick',
+            'design',
             'debug',
             'research',
             'split_by_service',
@@ -10647,6 +10683,54 @@ export const controllerActionRuntimeSchema = {
           description:
             "The provider, model, reasoning effort and Fast mode the user picked for this one `commit` or `code_review` follow-up, preserved from UserMessageData.agentInput. The sub-agent for that Turn runs on exactly this selection and the Run's stored runtime is left unchanged; an omitted `reasoningEffort` or `fastMode` is not filled from the Run. Absent when the user made no selection, in which case the sub-agent uses the Run's current settings. Valid only for those two handlerPromptType values.\n",
         },
+        commitScope: {
+          description:
+            'The one Service and confirmed place a `commit` follow-up is limited to, preserved from UserMessageData.agentInput.scope. Absent for a commit of every Service in the Run. Valid only for `commit`.\n',
+          type: 'object',
+          additionalProperties: false,
+          required: ['requestId', 'serviceId', 'place', 'implementReportIds'],
+          properties: {
+            requestId: {
+              type: 'string',
+              format: 'uuid',
+              description:
+                "Chosen by the requester for this one commit request. The runtime stamps it on the COMMIT report hash and on any outcome notice, so the requester reads this request's result and no other.",
+            },
+            serviceId: {
+              type: 'string',
+              format: 'uuid',
+            },
+            place: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['kind', 'branch'],
+              description:
+                'A recorded location a Service works in: the main folder (branch as checked out, or null) or a worktree with its branch and folder. Used for the launch place and for the place a worktree-attach request would change.',
+              properties: {
+                kind: {
+                  $ref: '#/definitions/CliReadRunRecordedEditRequest/properties/edit/properties/place/properties/kind',
+                },
+                branch: {
+                  type: ['string', 'null'],
+                },
+                worktreePath: {
+                  type: 'string',
+                },
+              },
+            },
+            implementReportIds: {
+              type: 'array',
+              minItems: 1,
+              uniqueItems: true,
+              description:
+                'The uncommitted change records (IMPLEMENT reports) the user confirmed.',
+              items: {
+                type: 'string',
+                format: 'uuid',
+              },
+            },
+          },
+        },
       },
     },
     ImplementRuntimeSelection: {
@@ -10917,6 +11001,9 @@ export function messageControllerInputs(
         input.promptType === 'code_review') &&
       input.runtime
         ? { runtime: input.runtime }
+        : {}),
+      ...(input.promptType === 'commit' && input.scope
+        ? { commitScope: input.scope }
         : {}),
     },
   };
