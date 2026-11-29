@@ -135,6 +135,15 @@ const stopMentionClickPropagation = (event: MouseEvent<HTMLElement>) => {
   }
 };
 
+// Mentions draw in primary blue, which disappears into a primary-filled card.
+// There they take the card's text color and keep an underline to read as links.
+const primaryFilledMentionStyles = {
+  "& [data-mention-token], & [data-mention-token] .MuiSvgIcon-root": {
+    color: "inherit",
+  },
+  "& [data-mention-token] .mention-text": { textDecoration: "underline" },
+};
+
 const ExecutionGraphCard = ({
   data,
   selected,
@@ -153,6 +162,7 @@ const ExecutionGraphCard = ({
       }
     : statePresentationForNode;
   const emphasized = presentation.emphasized;
+  const primaryFilled = emphasized && !selected;
   const currentTask = node.state === "active";
   const blocked = node.state === "blocked";
   const selectedBackground =
@@ -206,7 +216,7 @@ const ExecutionGraphCard = ({
             : "divider",
         backgroundColor: selected
           ? selectedBackground
-          : emphasized
+          : primaryFilled
             ? "primary.main"
             : blocked
               ? blockedBackground
@@ -225,6 +235,7 @@ const ExecutionGraphCard = ({
             ? `${currentTaskPulse} 1.8s ease-in-out infinite`
             : "none",
         "&:hover": { boxShadow: 4 },
+        ...(primaryFilled && primaryFilledMentionStyles),
         position: "relative",
         zIndex: 10,
       }}
