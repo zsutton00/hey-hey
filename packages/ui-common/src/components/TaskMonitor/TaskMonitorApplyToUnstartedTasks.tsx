@@ -1,3 +1,4 @@
+import { monitorNodeLaunchIssues } from "@hey-hey/contracts/monitor-kind-policy";
 import type { RuntimeSettingField } from "../AgentSession/ModelSelector";
 import { Alert, Box, Button } from "@mui/material";
 import isEqual from "lodash/isEqual.js";
@@ -5,10 +6,9 @@ import { useState } from "react";
 import type {
   ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
   TaskMonitorExecutionNodeLaunchConfiguration,
-  TaskMonitorLaunchMethod,
+  WorkItemTypeMonitorKind,
 } from "../../api";
 import type { RuntimeModelCatalogSource } from "../AgentSession/useRuntimeModelCatalog";
-import type { RuntimeAllowlist } from "../AgentSession/surfaceSelectionMemory";
 import { useRuntimeModelCatalog } from "../AgentSession/useRuntimeModelCatalog";
 import { getErrorMessage } from "../../utils/errorUtils";
 import logger from "../../utils/logger";
@@ -37,8 +37,7 @@ const resultMessage = (
 export function TaskMonitorApplyToUnstartedTasks({
   seed,
   unstartedConfigurations,
-  allowedLaunchMethods,
-  runtimeAllowlist,
+  monitorKind,
   showMethod,
   visibleRuntimeFields,
   catalogSource,
@@ -48,8 +47,7 @@ export function TaskMonitorApplyToUnstartedTasks({
   seed: TaskMonitorExecutionNodeLaunchConfiguration;
   /** The saved setup of each task that has not started. */
   unstartedConfigurations: readonly TaskMonitorExecutionNodeLaunchConfiguration[];
-  allowedLaunchMethods: readonly TaskMonitorLaunchMethod[];
-  runtimeAllowlist: RuntimeAllowlist | undefined;
+  monitorKind: WorkItemTypeMonitorKind;
   showMethod: boolean;
   visibleRuntimeFields: ReadonlySet<RuntimeSettingField> | undefined;
   catalogSource: RuntimeModelCatalogSource | null;
@@ -71,6 +69,16 @@ export function TaskMonitorApplyToUnstartedTasks({
   const apply = async (): Promise<void> => {
     setError(null);
     setOutcome(null);
+    if (!catalogReady || isApplying) {
+      return;
+    }
+
+    const kindIssues = monitorNodeLaunchIssues(monitorKind, draft);
+    if (kindIssues.length > 0) {
+      setError(`The chosen session setup ${kindIssues.join(". ")}.`);
+      return;
+    }
+
     const configuration = normalizeFastMode(draft);
     // Normalizing drops a Fast mode the model doesn't offer. The user chose
     // "on", so say so instead of silently sending a setup without it.
@@ -121,8 +129,8 @@ export function TaskMonitorApplyToUnstartedTasks({
           idPrefix="task-monitor-apply-unstarted"
           testIdPrefix="task-monitor-apply-unstarted-runtime"
           value={draft}
-          allowedLaunchMethods={allowedLaunchMethods}
-          runtimeAllowlist={runtimeAllowlist}
+          allowedLaunchMethods={monitorKind.allowedLaunchMethods}
+          runtimeAllowlist={monitorKind}
           showMethod={showMethod}
           visibleRuntimeFields={visibleRuntimeFields}
           catalogSource={catalogSource}
