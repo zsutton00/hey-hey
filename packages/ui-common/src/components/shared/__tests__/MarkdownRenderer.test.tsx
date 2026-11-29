@@ -1430,6 +1430,25 @@ describe("diagram graph metadata", () => {
               : "parallel paths may continue",
           );
         }
+        // Start and End are marked by a round green or red badge alone; the
+        // card keeps the ordinary border, corners and size checked below.
+        const markerBadge = card.querySelector("[data-diagram-marker]");
+        if (role === "START" || role === "END") {
+          expect(markerBadge).toHaveAttribute("data-diagram-marker", role);
+          expect(markerBadge).toHaveStyle({
+            borderRadius: "50%",
+            backgroundColor: role === "START" ? "#2E7D32" : "#C62828",
+            color: "#FFFFFF",
+          });
+          // The legend explains the card with the same two badges.
+          expect(
+            screen
+              .getByTestId("diagram-legend")
+              .querySelectorAll("[data-diagram-marker]"),
+          ).toHaveLength(2);
+        } else {
+          expect(markerBadge).toBeNull();
+        }
         expect(card).toHaveAttribute("data-diagram-notation", notation);
         expect(card).toHaveAttribute("data-diagram-role", label);
         expect(card).toHaveStyle({ borderRadius: "4px" });

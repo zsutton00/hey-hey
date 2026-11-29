@@ -179,6 +179,37 @@ export const getArchitectureCardColors = (
   return { fill: UNCOVERED_ROLE_SLATE, dashedBorder: false };
 };
 
+/** A round role badge's tile and glyph colors. */
+export interface DiagramMarkerBadgeColors {
+  background: string;
+  color: string;
+}
+
+/**
+ * Start and End are marked by their badge alone, on every Diagram kind: a
+ * green play and a red stop from the Diagram Element Card design. The card
+ * itself stays ordinary, so the green never reads as a proposed change.
+ */
+const DIAGRAM_MARKER_BADGE_COLORS: Readonly<
+  Record<string, Record<"light" | "dark", DiagramMarkerBadgeColors>>
+> = {
+  START: {
+    light: { background: "#2E7D32", color: "#FFFFFF" },
+    dark: { background: "#66BB6A", color: "#1B2B1C" },
+  },
+  END: {
+    light: { background: "#C62828", color: "#FFFFFF" },
+    dark: { background: "#EF5350", color: "#2B1414" },
+  },
+};
+
+/** The Start or End badge colors, or undefined for every other role. */
+export const getDiagramMarkerBadgeColors = (
+  roleKey: string | undefined,
+  mode: "light" | "dark",
+): DiagramMarkerBadgeColors | undefined =>
+  DIAGRAM_MARKER_BADGE_COLORS[roleKey ?? ""]?.[mode];
+
 /** Edges an element without a role color on Diagram preview cards. */
 export const DIAGRAM_NEUTRAL_OUTLINE = "#94A3B8";
 

@@ -11,8 +11,13 @@ import {
   reconcileDiagramGroups,
   validateDiagramGroups,
 } from '../../../tasks/diagram-groups';
-import type { ProjectionRule } from '../projection-rule';
-import { nodeKey, type IssueLayer, type NodeKey } from '../projection-state';
+import type { ProjectionRule, RuleContext } from '../projection-rule';
+import {
+  nodeKey,
+  type IssueLayer,
+  type NodeKey,
+  type ProjectionState,
+} from '../projection-state';
 import type { RequestFacts } from '../request-facts';
 
 const STRUCTURAL: IssueLayer = 'structural';
@@ -66,6 +71,302 @@ export const diagramMetadataRule: ProjectionRule<NodesScope> = {
           'invalid_diagram_metadata',
           error instanceof Error ? error.message : 'Invalid Diagram metadata.',
           REFERENTIAL,
+        );
+      }
+    }
+  },
+};
+
+/**
+ * The Diagram's live elements once the request applies: loaded children plus
+ * the elements the request creates, moves, deletes or overlays there.
+ */
+function projectedDiagramChildren(
+  state: ProjectionState,
+  diagramKey: NodeKey,
+  ctx: RuleContext,
+): Set<NodeKey> {
+  const namedChildren = [
+    ...ctx.facts.creates
+      .filter((create) => create.parent === diagramKey)
+      .map((create) => create.node),
+    ...ctx.facts.updates
+      .filter(
+        (update) =>
+          update.parentChange?.from === diagramKey ||
+          update.parentChange?.to === diagramKey,
+      )
+      .map((update) => update.node),
+    ...ctx.facts.deletes
+      .filter((deletion) => deletion.parent === diagramKey)
+      .map((deletion) => deletion.node),
+    ...[...ctx.findings.overlayNodes].filter(
+      (key) => nodeKey(state.nodes.get(key)?.parent) === diagramKey,
+    ),
+  ];
+
+  return new Set(
+    [...(ctx.loaded.children.get(diagramKey) ?? []), ...namedChildren].filter(
+      (key) => {
+        const child = state.nodes.get(key);
+        return (
+          child !== undefined &&
+          !child.deleted &&
+          nodeKey(child.parent) === diagramKey
+        );
+      },
+    ),
+  );
+}
+
+/** The kind a Diagram metadata value declares, or undefined when it is malformed. */
+function diagramKindOf(content: unknown): DiagramKind | undefined {
+  try {
+    const parsed = diagramMetadataSchema.safeParse(parseDiagramJson(content));
+    return parsed.success ? parsed.data.kind : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The role a Diagram Element metadata value declares, or undefined when it is malformed. */
+function diagramElementRoleOf(content: unknown): string | undefined {
+  try {
+    const parsed = diagramElementMetadataSchema.safeParse(
+      parseDiagramJson(content),
+    );
+    return parsed.success ? parsed.data.role : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The last value the request writes to a section, if it replaces it. */
+function writtenSectionContent(
+  facts: RequestFacts,
+  node: NodeKey,
+  sectionKey: string,
+): { content: unknown } | undefined {
+  let written: { content: unknown } | undefined;
+  for (const operation of facts.request.operations) {
+    if (
+      operation.op === 'section.replace' &&
+      nodeKey(operation.ref) === node &&
+      operation.key === sectionKey
+    ) {
+      written = { content: operation.content };
+    }
+  }
+  return written;
+}
+
+type ProcessMarker = 'START' | 'END';
+const PROCESS_MARKERS: readonly ProcessMarker[] = ['START', 'END'];
+const isProcessMarker = (role: string | undefined): role is ProcessMarker =>
+  role === 'START' || role === 'END';
+
+type ProcessMarkersScope = {
+  diagrams: { diagram: NodeKey; require: ProcessMarker[] }[];
+};
+
+const MISSING_PROCESS_MARKER = {
+  START: {
+    code: 'missing_process_start',
+    reason:
+      'A Process Diagram needs at least one element with role START, naming what triggers the process.',
+    suggestion:
+      'Keep or add an element with role START named for the trigger that enters the process.',
+  },
+  END: {
+    code: 'missing_process_end',
+    reason:
+      'A Process Diagram needs at least one element with role END, naming the outcome of a path.',
+    suggestion:
+      'Keep or add an element with role END named for the outcome that ends a path.',
+  },
+} as const;
+
+/**
+ * New PROCESS Diagrams, and Diagrams switched to PROCESS, need a START and an
+ * END; no edit may remove a PROCESS Diagram's last START or last END. Edits
+ * that leave an older marker-less Diagram's markers as they are never trigger
+ * the rule, so stored state the request does not touch never fails it.
+ */
+export const diagramProcessMarkersRule: ProjectionRule<ProcessMarkersScope> = {
+  id: 'diagram.processMarkers',
+  appliesTo(facts) {
+    const required = new Map<NodeKey, Set<ProcessMarker>>();
+    const requireMarkers = (
+      diagram: NodeKey,
+      markers: readonly ProcessMarker[],
+    ) => {
+      const set = required.get(diagram) ?? new Set<ProcessMarker>();
+      markers.forEach((marker) => set.add(marker));
+      required.set(diagram, set);
+    };
+    const isDiagram = (node: NodeKey) =>
+      canonicalDiagramType(facts.typeOf(node) ?? '') === 'DIAGRAM';
+    const isElement = (node: NodeKey) =>
+      canonicalDiagramType(facts.typeOf(node) ?? '') === 'DIAGRAM_ELEMENT';
+    const created = new Set(facts.creates.map((create) => create.node));
+
+    // A new Process Diagram.
+    for (const create of facts.creates) {
+      if (!isDiagram(create.node)) {
+        continue;
+      }
+      const metadata = writtenSectionContent(
+        facts,
+        create.node,
+        DIAGRAM_METADATA_KEY,
+      );
+      if (diagramKindOf(metadata?.content) === DiagramKind.Process) {
+        requireMarkers(create.node, PROCESS_MARKERS);
+      }
+    }
+
+    // An existing Diagram switched to Process.
+    for (const write of facts.sectionWrites) {
+      if (
+        write.kind !== 'replace' ||
+        write.key !== DIAGRAM_METADATA_KEY ||
+        created.has(write.node) ||
+        !isDiagram(write.node)
+      ) {
+        continue;
+      }
+      const next = writtenSectionContent(facts, write.node, write.key);
+      const stored = facts.sectionContentOf(write.node, write.key);
+      if (
+        diagramKindOf(next?.content) === DiagramKind.Process &&
+        diagramKindOf(stored) !== DiagramKind.Process
+      ) {
+        requireMarkers(write.node, PROCESS_MARKERS);
+      }
+    }
+
+    // An existing START or END deleted, moved away, re-roled or cleared.
+    const storedMarkerOf = (node: NodeKey): ProcessMarker | undefined => {
+      if (created.has(node) || !isElement(node)) {
+        return undefined;
+      }
+      const role = diagramElementRoleOf(
+        facts.sectionContentOf(node, DIAGRAM_ELEMENT_METADATA_KEY),
+      );
+      return isProcessMarker(role) ? role : undefined;
+    };
+    // A Diagram the request names is already hydrated with all its sections,
+    // so its projected kind is known without a load. An element-rooted edit
+    // may name only the element; its Diagram's kind is then unknown here.
+    const isKnownNonProcess = (diagram: NodeKey): boolean => {
+      if (created.has(diagram) || facts.typeOf(diagram) === undefined) {
+        return false;
+      }
+      const cleared = facts.sectionWrites.some(
+        (write) =>
+          write.node === diagram &&
+          write.key === DIAGRAM_METADATA_KEY &&
+          write.kind === 'clear',
+      );
+      if (cleared) {
+        return true;
+      }
+      const written = writtenSectionContent(
+        facts,
+        diagram,
+        DIAGRAM_METADATA_KEY,
+      );
+      const content = written
+        ? written.content
+        : facts.sectionContentOf(diagram, DIAGRAM_METADATA_KEY);
+      return diagramKindOf(content) !== DiagramKind.Process;
+    };
+    const loseMarker = (node: NodeKey, from: NodeKey | null | undefined) => {
+      const marker = storedMarkerOf(node);
+      if (marker && from && !isKnownNonProcess(from)) {
+        requireMarkers(from, [marker]);
+      }
+    };
+    for (const deletion of facts.deletes) {
+      loseMarker(deletion.node, deletion.parent);
+    }
+    for (const update of facts.updates) {
+      if (
+        update.parentChange &&
+        update.parentChange.from !== update.parentChange.to
+      ) {
+        loseMarker(update.node, update.parentChange.from);
+      }
+    }
+    for (const write of facts.sectionWrites) {
+      if (write.key !== DIAGRAM_ELEMENT_METADATA_KEY) {
+        continue;
+      }
+      const marker = storedMarkerOf(write.node);
+      const nextRole =
+        write.kind === 'replace'
+          ? diagramElementRoleOf(
+              writtenSectionContent(facts, write.node, write.key)?.content,
+            )
+          : undefined;
+      if (marker && nextRole !== marker) {
+        loseMarker(write.node, facts.parentOf(write.node));
+      }
+    }
+
+    return required.size > 0
+      ? {
+          diagrams: [...required].map(([diagram, markers]) => ({
+            diagram,
+            require: PROCESS_MARKERS.filter((marker) => markers.has(marker)),
+          })),
+        }
+      : null;
+  },
+  loads: (scope) =>
+    scope.diagrams.map(({ diagram }) => ({
+      kind: 'diagramGraph',
+      of: diagram,
+    })),
+  check(state, scope, ctx) {
+    for (const { diagram: diagramKey, require } of scope.diagrams) {
+      const diagram = state.nodes.get(diagramKey);
+      if (!diagram || diagram.deleted) {
+        continue;
+      }
+
+      // Malformed metadata is reported by diagram.metadata, not again here.
+      const metadata = diagram.sections.find(
+        (section) => section.key === DIAGRAM_METADATA_KEY,
+      );
+      if (diagramKindOf(metadata?.content) !== DiagramKind.Process) {
+        continue;
+      }
+
+      const present = new Set<string>();
+      for (const childKey of projectedDiagramChildren(state, diagramKey, ctx)) {
+        const element = state.nodes
+          .get(childKey)
+          ?.sections.find(
+            (section) => section.key === DIAGRAM_ELEMENT_METADATA_KEY,
+          );
+        const role = diagramElementRoleOf(element?.content);
+        if (isProcessMarker(role)) {
+          present.add(role);
+        }
+      }
+
+      for (const marker of require) {
+        if (present.has(marker)) {
+          continue;
+        }
+        const missing = MISSING_PROCESS_MARKER[marker];
+        ctx.addIssue(
+          `nodes.${diagramKey}.sections.${DIAGRAM_METADATA_KEY}`,
+          missing.code,
+          missing.reason,
+          STRUCTURAL,
+          missing.suggestion,
         );
       }
     }
@@ -174,37 +475,7 @@ export const diagramUxFlowRule: ProjectionRule<UxFlowScope> = {
       if (!metadata.success || metadata.data.kind !== DiagramKind.UxFlow)
         continue;
 
-      const namedChildren = [
-        ...ctx.facts.creates
-          .filter((create) => create.parent === diagramKey)
-          .map((create) => create.node),
-        ...ctx.facts.updates
-          .filter(
-            (update) =>
-              update.parentChange?.from === diagramKey ||
-              update.parentChange?.to === diagramKey,
-          )
-          .map((update) => update.node),
-        ...ctx.facts.deletes
-          .filter((deletion) => deletion.parent === diagramKey)
-          .map((deletion) => deletion.node),
-        ...[...ctx.findings.overlayNodes].filter(
-          (key) => nodeKey(state.nodes.get(key)?.parent) === diagramKey,
-        ),
-      ];
-      const children = new Set(
-        [
-          ...(ctx.loaded.children.get(diagramKey) ?? []),
-          ...namedChildren,
-        ].filter((key) => {
-          const child = state.nodes.get(key);
-          return (
-            child !== undefined &&
-            !child.deleted &&
-            nodeKey(child.parent) === diagramKey
-          );
-        }),
-      );
+      const children = projectedDiagramChildren(state, diagramKey, ctx);
       for (const childKey of children) {
         const child = state.nodes.get(childKey);
         if (!child || child.deleted) continue;
