@@ -5025,10 +5025,7 @@ const getArchitectureCardSx = ({
             ? theme.palette.success.main
             : isFrame || colors.dashedBorder
               ? alpha(ARCHITECTURE_TEXT_COLOR, 0.8)
-              : theme.palette.mode === "dark"
-                ? // Dark slate blocks would otherwise melt into the dark canvas.
-                  alpha(ARCHITECTURE_TEXT_COLOR, 0.28)
-                : colors.fill
+              : colors.fill
       }`,
     borderRadius: isCylinder
       ? "45% / 12%"
@@ -5166,14 +5163,19 @@ const WorkflowStepCardContent: React.FC<{
         </Box>
       </Tooltip>
     ) : null;
-  const forwardSourceHandleStyle = {
-    right: -7,
-    width: 14,
-    height: 2,
-    border: 0,
-    borderRadius: 0,
-    background: theme.palette.divider,
-  };
+  // Architecture connectors start at the block's outer edge with no stub. Both
+  // React Flow stylesheets can be loaded, so the offset and transform are set
+  // here rather than left to whichever loads last.
+  const forwardSourceHandleStyle = data.architecture
+    ? { right: -1, transform: "translate(0, -50%)", opacity: 0 }
+    : {
+        right: -7,
+        width: 14,
+        height: 2,
+        border: 0,
+        borderRadius: 0,
+        background: theme.palette.divider,
+      };
 
   return (
     <>
@@ -6797,12 +6799,9 @@ const WorkflowGraphViewportSurface: React.FC<
                     height: 12,
                     borderRadius: role.isCylinder ? "50% / 25%" : "2px",
                     bgcolor: role.colors.fill,
-                    border: (theme) =>
-                      role.colors.dashedBorder
-                        ? `1px dashed ${ARCHITECTURE_TEXT_COLOR}`
-                        : theme.palette.mode === "dark"
-                          ? `1px solid ${alpha(ARCHITECTURE_TEXT_COLOR, 0.28)}`
-                          : "none",
+                    border: role.colors.dashedBorder
+                      ? `1px dashed ${ARCHITECTURE_TEXT_COLOR}`
+                      : "none",
                     flexShrink: 0,
                   }}
                 />

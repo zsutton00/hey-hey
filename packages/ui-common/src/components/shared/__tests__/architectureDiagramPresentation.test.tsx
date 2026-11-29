@@ -40,21 +40,25 @@ const MEDIUM_BLOCK = {
   CODE: { width: 158, height: 92 },
 } as const;
 
-const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <MemoryRouter>
-    <ThemeProvider theme={createHeyTheme("light")}>
-      <ProjectContext.Provider
-        value={{
-          organizationId: "org-1",
-          projectId: "project-1",
-          navigate: vi.fn(),
-        }}
-      >
-        {children}
-      </ProjectContext.Provider>
-    </ThemeProvider>
-  </MemoryRouter>
-);
+const wrapperFor =
+  (mode: "light" | "dark"): React.FC<{ children: React.ReactNode }> =>
+  ({ children }) => (
+    <MemoryRouter>
+      <ThemeProvider theme={createHeyTheme(mode)}>
+        <ProjectContext.Provider
+          value={{
+            organizationId: "org-1",
+            projectId: "project-1",
+            navigate: vi.fn(),
+          }}
+        >
+          {children}
+        </ProjectContext.Provider>
+      </ThemeProvider>
+    </MemoryRouter>
+  );
+
+const wrapper = wrapperFor("light");
 
 const mockFlowMeasurements = () => {
   const width = vi
@@ -223,9 +227,14 @@ const overlaps = (
   left.y < right.y + right.height &&
   right.y < left.y + left.height;
 
-const renderDiagram = async (data: ReturnType<typeof diagram>) => {
+const renderDiagram = async (
+  data: ReturnType<typeof diagram>,
+  mode: "light" | "dark" = "light",
+) => {
   const measure = mockFlowMeasurements();
-  render(<WorkflowGraphSurface graphData={data} disableLinks />, { wrapper });
+  render(<WorkflowGraphSurface graphData={data} disableLinks />, {
+    wrapper: wrapperFor(mode),
+  });
   measure();
   await waitFor(() => expect(nodePosition("c")).toBeDefined());
   return measure;
@@ -282,6 +291,24 @@ describe("Architecture Diagram block sizes", () => {
       .getAllByTestId("diagram-legend-role")
       .map((entry) => entry.dataset.roleKey);
     expect(legendRoles).toEqual(["CONTAINER", "DATABASE"]);
+  });
+
+  it("edges a dark-theme block in its own color and shows no connector stub", async () => {
+    await renderDiagram(
+      diagram("ARCHITECTURE", "CONTAINER", "CONTAINER"),
+      "dark",
+    );
+
+    const card = nodeElement("a")!.querySelector<HTMLElement>(
+      "[data-testid='workflow-inline-step']",
+    )!;
+    const cardStyle = getComputedStyle(card);
+    expect(cardStyle.borderTopColor).toBe(cardStyle.backgroundColor);
+
+    const sourceHandle = nodeElement("a")!.querySelector<HTMLElement>(
+      ".react-flow__handle.source",
+    )!;
+    expect(sourceHandle.style.opacity).toBe("0");
   });
 
   it("leaves Process Diagrams on square cards at their saved positions", async () => {
