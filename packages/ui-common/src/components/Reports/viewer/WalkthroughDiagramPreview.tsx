@@ -1,4 +1,4 @@
-import { Box, ButtonBase, Typography } from "@mui/material";
+import { Box, ButtonBase } from "@mui/material";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { usePreviewHost } from "../../../contexts/PreviewHostContext";
@@ -38,8 +38,9 @@ const getPreviewNames = ({ graphData, elementIds }: WalkthroughPreview) => {
 };
 
 /**
- * A Diagram close-up under a walkthrough part. Selecting it anywhere but a
- * linked-item icon opens the full Diagram with the same elements highlighted.
+ * A Diagram close-up under a walkthrough part, headed by the Diagram's name.
+ * Selecting the name, or the close-up anywhere but a linked-item icon, opens the
+ * full Diagram with the same elements highlighted.
  */
 export const WalkthroughDiagramPreview: React.FC<{
   preview: WalkthroughPreview;
@@ -56,6 +57,13 @@ export const WalkthroughDiagramPreview: React.FC<{
     { diagram: diagram.name, ...names },
   );
 
+  const openDiagram = () => {
+    previewHost.openPreview({
+      ...createOpenItemEntity("task", diagram.id),
+      diagramElementIds: elementIds,
+    });
+  };
+
   // Captured, so elements cannot swallow the selection on its way up.
   const handleSelect = (event: React.MouseEvent<HTMLElement>) => {
     const { target, currentTarget } = event;
@@ -66,10 +74,7 @@ export const WalkthroughDiagramPreview: React.FC<{
     if (target.closest(DIAGRAM_ELEMENT_LINK_SELECTOR)) {
       return;
     }
-    previewHost.openPreview({
-      ...createOpenItemEntity("task", diagram.id),
-      diagramElementIds: elementIds,
-    });
+    openDiagram();
   };
 
   return (
@@ -80,6 +85,27 @@ export const WalkthroughDiagramPreview: React.FC<{
       data-diagram-element-ids={elementIds.join(" ")}
       sx={{ m: 0, minWidth: 0 }}
     >
+      <Box component="figcaption" sx={{ mb: 0.75 }}>
+        {/* Not Typography: a report restyles that in its own font. */}
+        <ButtonBase
+          onClick={openDiagram}
+          data-testid="walkthrough-diagram-preview-title"
+          sx={{
+            typography: "body2",
+            color: "primary.main",
+            textAlign: "left",
+            overflowWrap: "anywhere",
+            borderRadius: 0.5,
+            "&:hover": { textDecoration: "underline" },
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "primary.main",
+            },
+          }}
+        >
+          {diagram.name}
+        </ButtonBase>
+      </Box>
       <Box
         onClickCapture={handleSelect}
         sx={{ position: "relative", cursor: "pointer" }}
@@ -102,14 +128,6 @@ export const WalkthroughDiagramPreview: React.FC<{
         />
         <DiagramCloseup graphData={graphData} highlightedStepIds={elementIds} />
       </Box>
-      <Typography
-        component="figcaption"
-        variant="caption"
-        color="primary"
-        sx={{ display: "block", mt: 0.75, overflowWrap: "anywhere" }}
-      >
-        {diagram.name}
-      </Typography>
     </Box>
   );
 };
