@@ -44,6 +44,7 @@ export const FUTURE_REVISION_MCP_TOOLS: readonly string[] = [
 export type McpToolUseCase =
   | 'local_onboarding'
   | 'test_runner'
+  | 'test_authoring'
   | 'coding'
   | 'general'
   | 'planning'
@@ -215,6 +216,23 @@ export const RESEARCH_MCP_TOOLS: readonly string[] = [
 ];
 
 /**
+ * Test authoring drafts Tests from a Feature's requirements and proposes them.
+ * It reads the graph, the guidance its proposals require and the proposal
+ * tools. Every Test goes through a reviewable proposal: no tool here writes a
+ * work item directly, and edits to existing items or edges are out of reach.
+ */
+export const TEST_AUTHORING_MCP_TOOLS: readonly string[] = [
+  'get_authoring_guidance',
+  ...SHARED_READ_MCP_TOOLS,
+  'get_tool_guidance',
+  'get_work_item_type_guidance_batch',
+  'get_proposal',
+  'create_work_item',
+  'delete_proposal',
+  ...PROPOSAL_GROUP_MCP_TOOLS,
+];
+
+/**
  * Repository analysis uses provider-native local read/search tools. Its
  * platform MCP surface stays empty because project-graph authoring and remote
  * reads are outside the evidence-acquisition boundary.
@@ -366,7 +384,9 @@ export const resolveMcpToolNames = (
                       ? SESSION_MONITOR_MCP_TOOLS
                       : options.useCase === 'task_monitor'
                         ? TASK_MONITOR_MCP_TOOLS
-                        : CODING_MCP_TOOLS;
+                        : options.useCase === 'test_authoring'
+                          ? TEST_AUTHORING_MCP_TOOLS
+                          : CODING_MCP_TOOLS;
   const hintTools = HINT_USE_CASES.has(options.useCase)
     ? [...HINT_WRITE_MCP_TOOLS, ...HINT_READ_MCP_TOOLS]
     : [];

@@ -2,6 +2,7 @@ import { repositoryOutlineRefinementHandler } from './repository-outline-refinem
 import type { ExternalRecordAgentHandler } from './external-record-agent/external-record-agent.handler';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import { testRunnerHandler } from './test-runner/test-runner.handler';
+import { TestAuthoringHandler } from './test-authoring/test-authoring.handler';
 import { localOnboardingHandler } from './local-onboarding/local-onboarding.handler';
 import { agentSearchHandler } from './agent-search/agent-search.handler';
 import { childTaskUpdatesHandler } from './child-task-updates/child-task-updates.handler';
@@ -121,6 +122,7 @@ const createHandlerBuilders = (
   },
   staticHandler(LocalPromptType.LocalOnboarding, localOnboardingHandler),
   staticHandler(LocalPromptType.TestRunner, testRunnerHandler),
+  staticHandler(LocalPromptType.TestAuthoring, new TestAuthoringHandler()),
   staticHandler(LocalPromptType.StartupSession, codingPlanHandler),
   staticHandler(LocalPromptType.PlanExecution, planExecutionHandler),
   staticHandler(LocalPromptType.FinalAssessment, finalAssessmentHandler),

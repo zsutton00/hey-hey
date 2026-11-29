@@ -48,6 +48,7 @@ const jsonObject = <T>() => z.custom<T>(isJsonObject);
 const PROMPT_TYPES = [
   'local_onboarding',
   'test_runner',
+  'test_authoring',
   'startup_session',
   'plan_execution',
   'final_assessment',

@@ -1,0 +1,156 @@
+import { z } from 'zod/v4';
+import { TasksApi } from '@hey-hey/contracts/api';
+import { TaskSortBy, TaskSortDir, WorkStatus } from '@hey-hey/contracts/api/models';
+import type { TaskResponseDto } from '@hey-hey/contracts/api/models';
+import { restrictedConfiguration } from '../../shared/api/read-restriction';
+import { parseRequirementRecords } from '../entity-context/feature-requirements';
+import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
+import { TEST_TYPE_KEY, type AuthoringFeature, type ExistingTest } from './test-drafts';
+
+const PAGE_LIMIT = 500;
+
+const citationsSchema = z.object({
+  citations: z.array(z.strictObject({ featureId: z.uuid(), requirementId: z.uuid() })),
+});
+
+export type TestAuthoringDeps = Pick<
+  PromptTypeHandlerDeps,
+  'auth' | 'apiBaseUrl' | 'fetchImpl' | 'readRestriction' | 'logger'
+>;
+
+export interface TestAuthoringScope {
+  runId: string;
+  organizationId: string;
+  projectId: string;
+  featureId: string;
+}
+
+export interface TestAuthoringContext {
+  feature: AuthoringFeature;
+  existingTests: ExistingTest[];
+  /** Tests whose citations could not be read, so coverage may miss them. */
+  unreadableTests: { id: string; name: string }[];
+}
+
+const sectionText = (task: TaskResponseDto, key: string): string =>
+  task.sections?.find((section) => section.key === key)?.materializedMarkdown ?? '';
+
+const isLive = (task: TaskResponseDto): boolean =>
+  task.status !== WorkStatus.Archived && !task.archivedAt;
+
+/**
+ * Reads what Test authoring works from: the Feature's requirements and the
+ * requirement citations of every live Test in the project, wherever it sits.
+ * Read fresh each time so Tests approved during the session count as coverage.
+ */
+export class TestAuthoringContextReader {
+  private readonly tasks: TasksApi;
+
+  constructor(
+    private readonly scope: TestAuthoringScope,
+    private readonly deps: TestAuthoringDeps,
+  ) {
+    this.tasks = new TasksApi(
+      restrictedConfiguration(
+        {
+          accessToken: () => deps.auth.getAccessToken(),
+          basePath: deps.apiBaseUrl,
+          baseOptions: { adapter: 'fetch', env: { fetch: deps.fetchImpl } },
+        },
+        deps.readRestriction,
+      ),
+    );
+  }
+
+  async read(): Promise<TestAuthoringContext> {
+    const [feature, tests] = await Promise.all([this.readFeature(), this.readExistingTests()]);
+    return { feature, ...tests };
+  }
+
+  private async readFeature(): Promise<AuthoringFeature> {
+    const { organizationId, projectId, featureId } = this.scope;
+    const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet({
+      organizationId,
+      projectId,
+      taskId: featureId,
+    });
+    const task = response.data.data;
+    if (!task || task.projectId !== projectId || task.type !== 'FEATURE' || !isLive(task)) {
+      throw new Error(`Test authoring needs a live Feature in this project; ${featureId} is not.`);
+    }
+
+    const body = sectionText(task, 'requirements');
+    const records = body.trim() ? parseRequirementRecords(body) : [];
+    if (records === null) {
+      throw new Error(`The requirements of Feature ${featureId} could not be read.`);
+    }
+
+    return {
+      id: task.id,
+      name: task.name,
+      requirements: records.map(({ id, statement, group }) => ({ id, statement, group })),
+    };
+  }
+
+  private async readExistingTests(): Promise<Omit<TestAuthoringContext, 'feature'>> {
+    const existingTests: ExistingTest[] = [];
+    const unreadableTests: { id: string; name: string }[] = [];
+
+    for (let page = 1; ; page += 1) {
+      const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksGet({
+        organizationId: this.scope.organizationId,
+        projectId: this.scope.projectId,
+        type: TEST_TYPE_KEY,
+        includeSectionKeys: ['requirements'],
+        sortBy: TaskSortBy.CreatedAt,
+        sortDir: TaskSortDir.Asc,
+        page,
+        limit: PAGE_LIMIT,
+      });
+      const tasks = response.data.data ?? [];
+
+      for (const task of tasks.filter(isLive)) {
+        const citations = this.readCitations(task);
+        if (citations === null) {
+          unreadableTests.push({ id: task.id, name: task.name });
+          continue;
+        }
+        existingTests.push({ id: task.id, name: task.name, citations });
+      }
+
+      if (tasks.length < PAGE_LIMIT) {
+        return { existingTests, unreadableTests };
+      }
+    }
+  }
+
+  /** One unreadable Test is reported, never allowed to block authoring. */
+  private readCitations(task: TaskResponseDto): ExistingTest['citations'] | null {
+    const body = sectionText(task, 'requirements');
+    if (!body.trim()) {
+      return [];
+    }
+
+    let parsed: ReturnType<typeof citationsSchema.safeParse>;
+    try {
+      parsed = citationsSchema.safeParse(JSON.parse(body));
+    } catch (error) {
+      this.deps.logger.warn('test_authoring.existing_test.unreadable', {
+        runId: this.scope.runId,
+        testId: task.id,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+
+    if (!parsed.success) {
+      this.deps.logger.warn('test_authoring.existing_test.unreadable', {
+        runId: this.scope.runId,
+        testId: task.id,
+        reason: parsed.error.issues.map((issue) => issue.message).join('; '),
+      });
+      return null;
+    }
+    return parsed.data.citations;
+  }
+}

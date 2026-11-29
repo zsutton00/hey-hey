@@ -29,6 +29,7 @@ LocalPromptType:
     - run_eval
     - local_onboarding
     - test_runner
+    - test_authoring
     - quick
     - daily_session
     - rollup_proposal
@@ -337,6 +338,7 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadRunEval"
     - $ref: "#/RunCreatePayloadLocalOnboarding"
     - $ref: "#/RunCreatePayloadTestRunner"
+    - $ref: "#/RunCreatePayloadTestAuthoring"
     - $ref: "#/RunCreatePayloadQuick"
     - $ref: "#/RunCreatePayloadProjectMode"
     - $ref: "#/RunCreatePayloadDailySession"
@@ -388,6 +390,7 @@ RunCreatePayload:
       run_eval: "#/RunCreatePayloadRunEval"
       local_onboarding: "#/RunCreatePayloadLocalOnboarding"
       test_runner: "#/RunCreatePayloadTestRunner"
+      test_authoring: "#/RunCreatePayloadTestAuthoring"
       quick: "#/RunCreatePayloadQuick"
       project_mode: "#/RunCreatePayloadProjectMode"
       daily_session: "#/RunCreatePayloadDailySession"
@@ -1254,3 +1257,21 @@ RunCreatePayloadTestRunner:
       enum: [test_runner]
     testRun:
       $ref: "./test-items.yaml#/TestRunStartInput"
+
+RunCreatePayloadTestAuthoring:
+  type: object
+  additionalProperties: false
+  description: >
+    Starts Test authoring on one Feature. The agent drafts Tests from the
+    Feature's requirements and proposes them for review; nothing is created
+    until a person approves each proposal.
+  required: [promptType, entity, userMessage]
+  properties:
+    promptType:
+      type: string
+      enum: [test_authoring]
+    entity:
+      $ref: "./run-entity.yaml#/RunEntityReference"
+    userMessage:
+      type: string
+      description: Optional guidance from the person, such as which requirements to cover. May be empty.

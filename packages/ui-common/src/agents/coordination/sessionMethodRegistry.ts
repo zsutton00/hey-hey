@@ -11,6 +11,7 @@ import {
   type RunCreatePayloadQuick,
   type RunCreatePayloadSetSplitting,
   type RunCreatePayloadSystemDesign,
+  type RunCreatePayloadTestAuthoring,
   type RunCreatePayloadStartupSession,
 } from "../../api";
 import type { SessionMethod, SessionMethodSelection } from "./types";
@@ -39,7 +40,8 @@ export type SessionMethodIconKey =
   | "Architecture"
   | "BugReport"
   | "AccountTree"
-  | "CallSplit";
+  | "CallSplit"
+  | "FactCheck";
 
 export interface SessionMethodStep {
   name: string;
@@ -106,7 +108,8 @@ export interface HandlerMethodDispatch {
 }
 
 type MethodDispatch =
-  { kind: "workflow"; workflowName: WorkflowName } | HandlerMethodDispatch;
+  | { kind: "workflow"; workflowName: WorkflowName }
+  | HandlerMethodDispatch;
 
 export interface MethodConfig {
   group: SessionMethodGroup;
@@ -123,10 +126,12 @@ export interface MethodConfig {
    * start from Discuss. Coding-session setup uses `compatibleWorkItemTypeKeys`.
    */
   discussSubjects: readonly RunEntityReference["entityType"][];
+  startsWithoutWorkItem: boolean;
   dispatch: MethodDispatch;
 }
 
 const STANDARD_AND_BUG_WORK_ITEM_TYPES = ["STANDARD", "BUG"] as const;
+const FEATURE_WORK_ITEM_TYPES = ["FEATURE"] as const;
 const DESIGN_WORK_ITEM_TYPES = ["STANDARD", "BUG", "FEATURE"] as const;
 
 // The split arms share a single payload shape and only differ on `splitMode`,
@@ -168,6 +173,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       { name: "Implement", gloss: "Executes the plan" },
     ],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     // Plan binds to FeatureSync; the workflow drives every turn after the
     // start-run materializes the task-scoped Run.
     discussSubjects: [],
@@ -184,6 +190,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       { name: "Freeform", gloss: "Responds to your prompt" },
     ],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     discussSubjects: [],
     dispatch: {
       kind: "handler",
@@ -204,6 +211,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       "Best for quick questions or requests, or when you are certain the task and project are in sync.",
     steps: [{ name: "Freeform", gloss: "Responds to your prompt" }],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     discussSubjects: [],
     dispatch: {
       kind: "handler",
@@ -227,6 +235,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       { name: "Add system diagrams or design mockups" },
     ],
     compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     discussSubjects: ["PROJECT", "TASK"],
     dispatch: {
       kind: "handler",
@@ -234,6 +243,27 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       buildPayload: (ctx): RunCreatePayloadSystemDesign => ({
         entity: ctx.entity,
         promptType: "system_design",
+        userMessage: ctx.userMessage,
+      }),
+    },
+  },
+  author_tests: {
+    group: "work",
+    tone: "primary",
+    iconKey: "FactCheck",
+    label: "Author Tests",
+    description:
+      "Drafts Tests from this Feature’s requirements and proposes them for your review. Nothing is created until you approve it.",
+    compatibleWorkItemTypeKeys: FEATURE_WORK_ITEM_TYPES,
+    // Test authoring reads one Feature's requirements, so it always starts on a Feature.
+    startsWithoutWorkItem: false,
+    discussSubjects: [],
+    dispatch: {
+      kind: "handler",
+      handlerPromptType: LocalPromptType.TestAuthoring,
+      buildPayload: (ctx): RunCreatePayloadTestAuthoring => ({
+        entity: ctx.entity,
+        promptType: "test_authoring",
         userMessage: ctx.userMessage,
       }),
     },
@@ -246,6 +276,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Investigate a specific bug or runtime failure. The agent focuses on reproducing and diagnosing the issue.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     discussSubjects: [],
     dispatch: {
       kind: "handler",
@@ -265,6 +296,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Decompose work across services. The agent generates a focused task proposal for each selected service.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     discussSubjects: [],
     dispatch: {
       kind: "handler",
@@ -280,6 +312,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Decompose by functional area. The agent generates focused task proposals grouped by feature or capability.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
+    startsWithoutWorkItem: true,
     discussSubjects: [],
     dispatch: {
       kind: "handler",
@@ -316,6 +349,12 @@ export const getHandlerDispatch = (
   const { dispatch } = SESSION_METHOD_REGISTRY[method];
   return dispatch.kind === "handler" ? dispatch : null;
 };
+
+/** Methods offered in a session that has no work item. */
+export const listSessionMethodsWithoutWorkItem = (): readonly SessionMethod[] =>
+  listSessionMethods().filter(
+    (method) => SESSION_METHOD_REGISTRY[method].startsWithoutWorkItem,
+  );
 
 /** The modes Discuss offers for this kind of subject, in registry order. */
 export const listDiscussSessionMethods = (

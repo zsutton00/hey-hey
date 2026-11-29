@@ -27,6 +27,7 @@ SessionMethod:
     - debug
     - split_by_service
     - split_by_function
+    - author_tests
   description: |
     Launch method selected by the user in the new-session wizard. Plan is workflow-bound
     (dispatched through the `workflowName` arm of `/start-run`); the other arms go through
