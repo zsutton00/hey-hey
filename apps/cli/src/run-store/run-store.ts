@@ -63,6 +63,7 @@ import {
   AgentProviderId,
   AgentSessionServicePlaceKind,
   type ImplementationReadinessDisposition,
+  type ImplementRuntimeSelection,
   type ReportedAgentSessionServicePlace,
   type ServicePlaceChoice,
 } from '@hey-hey/contracts/api/models';
@@ -201,6 +202,22 @@ const indexesMatch = (left: RunIndex, right: RunIndex): boolean =>
 const serializeRunMetadata = (run: AgenticSession): string => {
   const { events: _events, ...metadata } = run;
   return JSON.stringify(metadata, null, 2);
+};
+
+const applyRunRuntime = (run: AgenticSession, runtime: ImplementRuntimeSelection): void => {
+  // The Run rotates its provider session when the provider changes.
+  run.provider = runtime.provider;
+  run.model = runtime.model;
+  if (runtime.reasoningEffort === undefined) {
+    delete run.reasoningEffort;
+  } else {
+    run.reasoningEffort = runtime.reasoningEffort;
+  }
+  if (runtime.fastMode === undefined) {
+    delete run.fastMode;
+  } else {
+    run.fastMode = runtime.fastMode;
+  }
 };
 
 const writeRunMetadata = async (
@@ -1722,9 +1739,15 @@ export class RunStore {
     });
   }
 
+  /** Saves the workspace and any approval-time runtime in one metadata write. */
   public updateRunServices(
     runId: string,
-    input: { services: ResolvedServiceBinding[]; launchServiceId: string },
+    input: {
+      services: ResolvedServiceBinding[];
+      launchServiceId: string;
+      runtime?: ImplementRuntimeSelection;
+      worktreeState?: LocalWorktreeStateByService;
+    },
   ): Promise<AgenticSession> {
     return this.withMetadataLock(runId, async () => {
       const run = await readRunMetadata(this.runFamilies, runId);
@@ -1760,6 +1783,13 @@ export class RunStore {
         path: servicePath,
       }));
       run.launchServiceId = input.launchServiceId;
+      if (input.worktreeState) {
+        run.worktreeState = input.worktreeState;
+      }
+      if (input.runtime) {
+        applyRunRuntime(run, input.runtime);
+      }
+
       run.updatedAt = this.now().toISOString();
       await writeRunMetadata(this.runFamilies, run);
       return run;
@@ -1800,18 +1830,12 @@ export class RunStore {
   /** Saves the complete runtime a trigger selected; later Turns without one use it. */
   public updateRunRuntime(
     runId: string,
-    runtime: import('@hey-hey/contracts/api').ImplementRuntimeSelection,
+    runtime: ImplementRuntimeSelection,
   ): Promise<AgenticSession> {
     return this.withMetadataLock(runId, async () => {
       const run = await readRunMetadata(this.runFamilies, runId);
       if (!run) throw new SessionValidationError(`Unknown Run: ${runId}`);
-      // A provider switch stays inside this Run; the Run rotates its provider session.
-      run.provider = runtime.provider;
-      run.model = runtime.model;
-      if (runtime.reasoningEffort === undefined) delete run.reasoningEffort;
-      else run.reasoningEffort = runtime.reasoningEffort;
-      if (runtime.fastMode === undefined) delete run.fastMode;
-      else run.fastMode = runtime.fastMode;
+      applyRunRuntime(run, runtime);
       run.updatedAt = this.now().toISOString();
       await writeRunMetadata(this.runFamilies, run);
       return run;

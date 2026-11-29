@@ -172,7 +172,10 @@ import type {
   SendMessageOptions,
 } from '../shared/agent-bridge-contract/contract';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
-import type { RunEntityReference } from '@hey-hey/contracts/agent-bridge';
+import type {
+  ImplementRuntimeSelection,
+  RunEntityReference,
+} from '@hey-hey/contracts/agent-bridge';
 import { resolvePromptText } from '../shared/agent-bridge-contract/contract';
 import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
 import type { ServerLogger } from '../server/logger';
@@ -1718,6 +1721,7 @@ export class Run {
   private async reconcileApprovedPlanServiceScope(
     requiredServiceIds: readonly string[],
     source: 'implement' | 'plan_execution',
+    approval?: { readonly runtime?: ImplementRuntimeSelection },
   ): Promise<{
     services: ResolvedServiceBinding[];
     launchServiceId: string;
@@ -1767,7 +1771,7 @@ export class Run {
     const workspace = await resolveRunWorkspace({
       session: reconciledSession,
       repoStore: this.repoStore,
-      worktreeRecorder: this,
+      ...(approval ? {} : { worktreeRecorder: this }),
       logger: this.logger,
     });
     if (!workspace.ok) {
@@ -1787,11 +1791,25 @@ export class Run {
       this.workspaceWriteBoundary !== null &&
       !this.workspaceWriteBoundary.matchesWorkspace(workspace);
 
+    if (approval?.runtime && this._processing) {
+      this.logger.warn('local.run.implement.approval_prepare_refused', {
+        runId: this.runId,
+        reason: 'turn_in_progress',
+      });
+      throw new LocalAgentApiError(
+        'INVALID_REQUEST',
+        'The approval cannot switch the runtime while a Turn is running.',
+        409,
+      );
+    }
+
     await this.runStore.updateRunServices(this.runId, {
       services: resolution.services,
       launchServiceId,
+      ...(approval?.runtime ? { runtime: approval.runtime } : {}),
+      ...(approval && workspace.worktree ? { worktreeState: workspace.worktree } : {}),
     });
-    if (workspace.worktree) {
+    if (!approval && workspace.worktree) {
       try {
         await this.runStore.updateRunWorktreeState(this.runId, workspace.worktree);
       } catch (error) {
@@ -1808,6 +1826,17 @@ export class Run {
       ...(workspace.worktree ? { worktreeState: workspace.worktree } : {}),
     });
 
+    if (approval?.runtime) {
+      if (approval.runtime.reasoningEffort === undefined) {
+        delete this.session.reasoningEffort;
+      }
+      if (approval.runtime.fastMode === undefined) {
+        delete this.session.fastMode;
+      }
+      this.refreshSessionFields(approval.runtime);
+      this.switchProvider(approval.runtime.provider);
+    }
+
     this.logger.info(`local.run.${source}.scope_reconcile_succeeded`, {
       runId: this.runId,
       serviceIds: resolution.services.map(({ id }) => id),
@@ -1816,6 +1845,14 @@ export class Run {
     });
     await this.servicePlaceReporter.report(workspace);
     return { services: resolution.services, launchServiceId, workspaceBoundaryChanged };
+  }
+
+  /** Commits the reviewed workspace and selected runtime before acknowledging approval. */
+  async prepareApprovedImplementation(handoff: {
+    readonly requiredServiceIds: readonly string[];
+    readonly runtime?: ImplementRuntimeSelection;
+  }): Promise<void> {
+    await this.reconcileApprovedPlanServiceScope(handoff.requiredServiceIds, 'implement', handoff);
   }
 
   private async reconcilePreparedPromptServiceScope(
@@ -1857,6 +1894,11 @@ export class Run {
 
   setRunner(runner: AgentSessionRunner): void {
     this.runner = runner;
+  }
+
+  /** Tells the person, in the conversation, why a CLI workflow could not continue. */
+  async postWorkflowNotice(text: string): Promise<void> {
+    await this.postAgentSystemMessage(text, this.session, 'warning');
   }
 
   async notePermissionDecisionRefused(requestId: string, reason: string): Promise<void> {

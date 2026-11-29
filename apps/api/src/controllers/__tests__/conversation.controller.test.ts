@@ -2000,8 +2000,12 @@ describe('ConversationController', () => {
       it('saves the submitted text as the one user message and signs the start for the CLI', async () => {
         const kickoffText = 'Plan the billing export.';
 
+        const entity: RunEntityReference = {
+          entityType: RunEntityReference.EntityTypeEnum.Task,
+          entityId: '11111111-1111-4111-8111-111111111111',
+        };
         const submission = await startCliWorkflow(
-          buildWorkflowPayload(kickoffText),
+          buildWorkflowPayload(kickoffText, entity),
         );
 
         expect(submission.userMessage).toEqual(
@@ -2018,7 +2022,11 @@ describe('ConversationController', () => {
         expect(signed.payload).toEqual(
           expect.objectContaining({
             workflowName: WorkflowName.FeatureSync,
-            payload: expect.objectContaining({ userMessage: kickoffText }),
+            payload: {
+              promptType: 'workflow_kickoff',
+              entity,
+              userMessage: kickoffText,
+            },
           }),
         );
       });
