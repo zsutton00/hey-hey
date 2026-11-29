@@ -25,6 +25,8 @@ const run = (command, args, cwd = packageRoot) => {
 
 fs.rmSync(generatedApiRoot, { recursive: true, force: true });
 fs.mkdirSync(generatedApiRoot, { recursive: true });
+// Nothing under src/generated is committed, so the directory may not exist yet.
+fs.mkdirSync(path.join(packageRoot, 'src/generated'), { recursive: true });
 for (const obsoleteSchema of [
   'src/generated/task-monitor-contract.schema.ts',
   'src/generated/project-mode-contract.schema.ts',

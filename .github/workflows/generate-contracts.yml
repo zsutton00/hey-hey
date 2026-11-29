@@ -1,0 +1,79 @@
+name: Generate contracts
+
+# The one producer of generated contracts in a workflow run. Call it once, then
+# use ./.github/actions/restore-contracts in every job that needs the output.
+#
+# Earlier output is carried between runs in the Actions cache. The coordinator
+# reuses a target only when its specifications and recipe are unchanged, and
+# regenerates the rest. A release branch can read caches saved on main but not
+# on other release branches, so the Contracts workflow's push to main seeds it.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: Generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Identify the generation inputs
+        id: inputs
+        run: |
+          key="$(node scripts/generate-contracts.mjs --cache-key)"
+          echo "key=openapi-artifacts-$RUNNER_OS-$key" >> "$GITHUB_OUTPUT"
+      # The path is the coordinator's artifact directory under os.tmpdir().
+      - name: Restore earlier output
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/hey-hey-openapi-artifacts
+          key: ${{ steps.inputs.outputs.key }}
+          restore-keys: openapi-artifacts-${{ runner.os }}-
+      # An exact hit holds every target, so the generators' toolchains are idle.
+      - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt
+        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Generate changed targets
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.0
+        run: pnpm generate:contracts
+      - name: Verify output against this commit
+        run: pnpm generate:verify
+      - name: Drop output this commit does not use
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: node scripts/generate-contracts.mjs --prune-artifacts
+      - name: Save output for later runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/hey-hey-openapi-artifacts
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Package output for this run
+        run: |
+          set -euo pipefail
+          node scripts/generate-contracts.mjs --list-outputs > "$RUNNER_TEMP/outputs.txt"
+          tar -czf "$RUNNER_TEMP/generated-contracts.tar.gz" -T "$RUNNER_TEMP/outputs.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-contracts
+          path: ${{ runner.temp }}/generated-contracts.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

@@ -54,9 +54,15 @@ jobs:
           REF: ${{ github.ref }}
         run: node scripts/image-candidate-selection.mjs
 
-  build:
+  contracts:
     needs: select
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.images != '[]' }}
+    if: needs.select.outputs.images != '[]'
+    uses: ./.github/workflows/generate-contracts.yml
+
+  # A failed generation builds, and so publishes, no image.
+  build:
+    needs: [select, contracts]
+    if: ${{ !cancelled() && needs.contracts.result == 'success' }}
     runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -71,6 +77,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+      - uses: ./.github/actions/restore-contracts
       - uses: docker/setup-buildx-action@v3
 
       - name: Image name and version
@@ -245,6 +252,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+      - uses: ./.github/actions/restore-contracts
       - uses: actions/download-artifact@v4
         with:
           pattern: reference-*
@@ -310,9 +318,13 @@ jobs:
             > "$RUNNER_TEMP/digests.json"
           pnpm exec tsx scripts/write-release-manifest.ts "$RUNNER_TEMP/digests.json"
           pnpm exec tsx scripts/verify-release-manifest.ts
-          cp release-manifest.json "$RUNNER_TEMP/release-manifest.json"
+          mkdir -p "$RUNNER_TEMP/manifest"
+          cp release-manifest.json ../../generated-contracts.json "$RUNNER_TEMP/manifest/"
       - uses: actions/upload-artifact@v4
         if: steps.complete.outputs.complete == 'true'
         with:
           name: release-manifest-${{ github.sha }}
-          path: ${{ runner.temp }}/release-manifest.json
+          # Release CLI refuses to ship these images with different contracts.
+          path: |
+            ${{ runner.temp }}/manifest/release-manifest.json
+            ${{ runner.temp }}/manifest/generated-contracts.json

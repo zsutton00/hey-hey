@@ -23,9 +23,14 @@ COPY apps/graph-search/package.json apps/graph-search/
 COPY packages/ui-common/package.json packages/ui-common/
 COPY packages/contracts/package.json packages/contracts/
 COPY openapi/package.json openapi/
-RUN pnpm install --frozen-lockfile --filter hey-hey... --filter hey-hey-openapi
+RUN pnpm install --frozen-lockfile --filter hey-hey... --filter hey-hey-openapi --filter @hey-hey/graph-search
 
 COPY . .
+
+# Generated code is not committed: the context must already hold it
+# (pnpm generate:contracts, or CI's restore step). Refuse to compile when it does
+# not match these specifications. No .git in the context, so pin the source root.
+RUN HEY_HEY_OPENAPI_ROOT=/workspace/openapi node scripts/generate-contracts.mjs --verify
 
 # Vite compiles UI Common from packages/ui-common/src.
 RUN pnpm --filter @hey-hey/contracts build:unlocked
