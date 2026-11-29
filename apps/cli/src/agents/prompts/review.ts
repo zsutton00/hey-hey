@@ -38,7 +38,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
 
   sections.push('# Review');
   sections.push(
-    'Judge whether the coding session delivers the behavior required by the originating task, governing Feature requirements and Contracts, and latest applicable user intent. Trace the affected behavior through implementation and test evidence, including relevant unchanged components. Report findings and recommended changes. Do not edit code, tests, configuration or project artifacts, apply fixes, or commit.',
+    "Judge whether the coding session delivered its task. Check the originating task's acceptance criteria and stated outcome first, then the governing Feature requirements and Contracts the task touches, in light of the latest applicable user intent. Report findings, questions and recommended changes. Do not edit code, tests, configuration or project artifacts, apply fixes, or commit.",
   );
 
   const servicesContext = buildServicesContextBlock(input);
@@ -91,7 +91,20 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
 
   sections.push('\n## Scope');
   sections.push(
-    'Assess the behavior delivered or affected by the originating session. Follow relevant dependencies beyond the changed lines where necessary to establish correctness. Distinguish issues introduced by the session from pre-existing issues and separate additional suggestions from changes needed to fulfill the agreed work.',
+    [
+      'Assess the behavior delivered or affected by the originating session. Do not look for edge cases beyond the task, its acceptance criteria, and the governing requirements and Contracts it touches. Follow dependencies beyond the changed lines only to confirm or rule out a specific criterion, requirement or finding, not to look for new ones. A confirmed break the session caused in existing behavior is still a finding.',
+      '',
+      'Distinguish issues introduced by the session from pre-existing issues and separate additional suggestions from changes needed to fulfill the agreed work.',
+    ].join('\n'),
+  );
+
+  sections.push('\n## Findings and Questions');
+  sections.push(
+    [
+      'Report a finding only when the code, tests, task, governing requirements, Contracts or recorded user decisions show that the problem happens or can happen in this product. Say how it happens and cite that evidence. An acceptance criterion or governing requirement with no test or inspection evidence is a finding of missing evidence, because the gap itself is established.',
+      '',
+      'When a possible problem depends on something you have not established, such as whether an input can occur, whether an ordering is possible, or how another part of the system behaves, first check the evidence you can reach. If it settles the matter, drop the concern or report it as a finding. If it does not, raise a question instead. Each question states what is unknown and what would be wrong if the answer turned out badly. Questions never appear in Findings and never get a severity.',
+    ].join('\n'),
   );
 
   sections.push('\n## Instruction Scope');
@@ -106,13 +119,13 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
 
   sections.push('\n## Verification');
   sections.push(
-    'Independently evaluate the evidence for each affected governing Feature requirement and Contract. Look for plausible violations the tests would miss, including omitted behavior, unrealistic inputs and mocks that bypass essential interactions.\n\nInspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If demonstrating a suspected issue requires changes, describe the proposed test and mark the issue as unconfirmed. Report what the evidence demonstrates, what remains unverified, and any failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.',
+    'Independently evaluate the evidence for each acceptance criterion and each governing Feature requirement and Contract in scope. Check whether their tests would fail if the behavior broke, looking for omitted behavior, unrealistic inputs and mocks that bypass essential interactions.\n\nInspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If settling a concern would need a new test, describe that test: report missing evidence when a criterion or requirement lacks evidence, and otherwise raise the concern as a question. Report what the evidence demonstrates, what remains unverified, and any failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.',
   );
 
   sections.push('\n## How to work');
   sections.push(
     [
-      'You are strictly one-shot: never interact with the user mid-turn. Do not ask questions, request confirmation, or pause for input.',
+      "You are strictly one-shot: never interact with the user mid-turn. Do not request confirmation or pause for input; put open questions in the reply's Questions section.",
       '',
       'Before deciding a review is blocked, ground yourself in the repo using Read, Grep, Glob, and any available MCP search tools — most missing context is recoverable from the code.',
       '',
@@ -154,11 +167,12 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     [
       'Return:',
       '',
-      '- **Assessment:** whether the affected behavior fulfills the agreed work, with material qualifications.',
-      '- **Findings:** issues ordered by severity, each with evidence and a recommended correction or decision. Distinguish confirmed defects from suspected issues, missing evidence and unresolved intent.',
+      "- **Assessment:** open with each acceptance criterion and the task's stated outcome marked met, not met, or no evidence. Then say whether the affected behavior fulfills the governing requirements and Contracts, with material qualifications.",
+      '- **Findings:** confirmed defects and missing evidence only, ordered by severity. Each says how the problem happens, with evidence and a recommended correction or decision.',
+      '- **Questions:** each unknown, stating what is unknown and what would be wrong if the answer turned out badly. No severity.',
       '- **Verification:** checks run or existing results inspected, their outcomes, and remaining gaps.',
       '',
-      'If no issues were found, state what was assessed and the limits of the evidence.',
+      'Always use these four sections in this order, even when no files changed; write "None." under Findings or Questions when there are none. If there are no findings, state what was assessed and the limits of the evidence.',
       'Do not include the change explanation in this message; it belongs only in the CHANGE_WALKTHROUGH report.',
     ].join('\n'),
   );

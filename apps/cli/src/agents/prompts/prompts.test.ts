@@ -1490,7 +1490,9 @@ describe('buildReviewPrompt', () => {
     expect(result).toContain(
       'neither this list nor approved Service workspace roots authorize edits',
     );
-    expect(result).toContain('Follow relevant dependencies beyond the changed lines');
+    expect(result).toContain(
+      'Follow dependencies beyond the changed lines only to confirm or rule out a specific criterion, requirement or finding',
+    );
     expect(result).toContain(
       'Severity determines prominence and urgency; it never authorizes edits',
     );
@@ -1502,6 +1504,55 @@ describe('buildReviewPrompt', () => {
     expect(result).not.toContain('fix it directly');
     expect(result).not.toContain('If you applied no fixes');
   };
+
+  it('checks the task and its acceptance criteria before governing requirements', () => {
+    const result = buildReviewPrompt({ touchedFiles: [] });
+
+    const criteria = result.indexOf('acceptance criteria and stated outcome first');
+    const requirements = result.indexOf('then the governing Feature requirements and Contracts');
+    expect(criteria).toBeGreaterThan(-1);
+    expect(criteria).toBeLessThan(requirements);
+    expect(result).toContain(
+      "open with each acceptance criterion and the task's stated outcome marked met, not met, or no evidence",
+    );
+    expect(result).toContain('Do not look for edge cases beyond the task');
+    expect(result).toContain(
+      'A confirmed break the session caused in existing behavior is still a finding',
+    );
+  });
+
+  it('requires evidence for every finding and keeps missing evidence a finding', () => {
+    const result = buildReviewPrompt({ touchedFiles: [] });
+
+    expect(result).toContain(
+      'Report a finding only when the code, tests, task, governing requirements, Contracts or recorded user decisions show that the problem happens or can happen',
+    );
+    expect(result).toContain('Say how it happens and cite that evidence');
+    expect(result).toContain('is a finding of missing evidence');
+    expect(result).not.toMatch(/plausible violations/i);
+    expect(result).not.toMatch(/suspected issue/i);
+  });
+
+  it('raises unknowns as unrated Questions between Findings and Verification', () => {
+    const plain = buildReviewPrompt({ touchedFiles: [] });
+    const withSession = buildReviewPrompt({ touchedFiles: ['src/a.ts'], sessionId: 'session-1' });
+
+    for (const result of [plain, withSession]) {
+      expect(result).toContain('raise a question instead');
+      expect(result).toContain(
+        'Each question states what is unknown and what would be wrong if the answer turned out badly',
+      );
+      expect(result).toContain('Questions never appear in Findings and never get a severity');
+
+      const replyFormat = result.slice(result.indexOf('## Summary Format'));
+      const order = ['**Assessment:**', '**Findings:**', '**Questions:**', '**Verification:**'].map(
+        (heading) => replyFormat.indexOf(heading),
+      );
+      expect(order.every((position) => position > -1)).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      expect(replyFormat).toContain('even when no files changed');
+    }
+  });
 
   it('declares the agent strictly one-shot with no mid-turn user interaction', () => {
     const result = buildReviewPrompt({ touchedFiles: [] });
