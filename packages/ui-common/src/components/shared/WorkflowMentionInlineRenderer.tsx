@@ -67,8 +67,6 @@ import CloseIcon from "@mui/icons-material/Close";
 import FitScreenIcon from "@mui/icons-material/FitScreen";
 import OpenInFullIcon from "@mui/icons-material/OpenInFull";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
-import StopCircleOutlinedIcon from "@mui/icons-material/StopCircleOutlined";
 import LoginIcon from "@mui/icons-material/Login";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
@@ -119,6 +117,7 @@ import {
   type DiagramPresentation,
   getArchitectureCardColors,
   getDiagramCardSize,
+  getDiagramMarkerBadgeColors,
   getDiagramPositionSpread,
   getDiagramPresentation,
   getDiagramRoleColors,
@@ -5190,6 +5189,7 @@ const WorkflowStepCardContent: React.FC<{
             Icon={DiagramRoleIcon}
             iconTestId={diagramRoleIconTestId}
             onSolid={Boolean(data.architecture) && !showsScreen}
+            roleKey={data.diagramRoleKey}
           />
         </Box>
       </Tooltip>
@@ -6865,13 +6865,19 @@ const WorkflowGraphViewportSurface: React.FC<
             {showsProcessMarkers ? (
               <>
                 <Stack direction="row" spacing={0.5} alignItems="center">
-                  <PlayCircleOutlineIcon fontSize="small" />
+                  <DiagramRoleIconBadge
+                    Icon={getDiagramRoleIcon("START")}
+                    roleKey="START"
+                  />
                   <Typography variant="caption">
                     Start: trigger entering the depicted process
                   </Typography>
                 </Stack>
                 <Stack direction="row" spacing={0.5} alignItems="center">
-                  <StopCircleOutlinedIcon fontSize="small" />
+                  <DiagramRoleIconBadge
+                    Icon={getDiagramRoleIcon("END")}
+                    roleKey="END"
+                  />
                   <Typography variant="caption">
                     End: outcome of one path; parallel paths may continue
                   </Typography>
@@ -8923,6 +8929,40 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
               );
             const Icon =
               node.data.diagramRoleIcon ?? getDiagramRoleIcon("GENERIC");
+            // Start and End sit on their round badge, sized to the icon so
+            // the card keeps its height; the element itself stays neutral.
+            const markerColors = getDiagramMarkerBadgeColors(
+              node.data.diagramRoleKey,
+              theme.palette.mode,
+            );
+            const roleIcon = markerColors ? (
+              <Box
+                component="span"
+                data-testid="diagram-thumbnail-marker-badge"
+                data-diagram-marker={node.data.diagramRoleKey}
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  width: iconSize,
+                  height: iconSize,
+                  borderRadius: "50%",
+                  bgcolor: markerColors.background,
+                  color: markerColors.color,
+                }}
+              >
+                <Icon
+                  data-testid="diagram-thumbnail-role-icon"
+                  sx={{ fontSize: iconSize * 0.8 }}
+                />
+              </Box>
+            ) : (
+              <Icon
+                data-testid="diagram-thumbnail-role-icon"
+                sx={{ fontSize: iconSize, flexShrink: 0 }}
+              />
+            );
 
             return (
               <Box
@@ -8942,10 +8982,7 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
                     : "text.primary",
                 }}
               >
-                <Icon
-                  data-testid="diagram-thumbnail-role-icon"
-                  sx={{ fontSize: iconSize, flexShrink: 0 }}
-                />
+                {roleIcon}
                 {canShowName && (
                   <DiagramThumbnailName
                     name={node.data.title}

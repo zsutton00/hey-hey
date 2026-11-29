@@ -79,7 +79,7 @@ export function DiagramElementHoverFace({
       aria-label={role?.label ?? roleKey}
       sx={{ display: "inline-flex", flexShrink: 0 }}
     >
-      <DiagramRoleIconBadge Icon={Icon} />
+      <DiagramRoleIconBadge Icon={Icon} roleKey={roleKey} />
     </Box>
   );
 

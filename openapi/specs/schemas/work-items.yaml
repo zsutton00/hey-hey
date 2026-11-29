@@ -1339,8 +1339,11 @@ DiagramElementRole:
     from topology. START labels the
     trigger entering a depicted process; END labels the outcome terminating one
     depicted path without implying completion of every parallel path. Both are
-    optional explicit descriptive markers, may occur multiple times, and are
-    never inferred from topology or used as runtime instructions. Extensions require a
+    explicit descriptive markers, may occur multiple times, and are never
+    inferred from topology or used as runtime instructions. A PROCESS Diagram
+    needs at least one START and one END when it is created or its kind
+    changes to PROCESS, and no change may remove its last START or last END;
+    other kinds keep both optional. Extensions require a
     role definition with stable notation in the effective type definition.
 
 DiagramCanonicalReference:

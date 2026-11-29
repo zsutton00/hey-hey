@@ -6,9 +6,9 @@ import HubIcon from "@mui/icons-material/Hub";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
 import LoginIcon from "@mui/icons-material/Login";
 import PersonIcon from "@mui/icons-material/Person";
-import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import PsychologyIcon from "@mui/icons-material/Psychology";
-import StopCircleOutlinedIcon from "@mui/icons-material/StopCircleOutlined";
+import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import StorageIcon from "@mui/icons-material/Storage";
 import WebAssetIcon from "@mui/icons-material/WebAsset";
 import WidgetsIcon from "@mui/icons-material/Widgets";
@@ -26,8 +26,8 @@ export const DIAGRAM_ROLE_ICONS: Readonly<
   GENERIC: CategoryOutlinedIcon,
   PERSON: PersonIcon,
   AGENT: PsychologyIcon,
-  START: PlayCircleOutlineIcon,
-  END: StopCircleOutlinedIcon,
+  START: PlayArrowRoundedIcon,
+  END: StopRoundedIcon,
   SOFTWARE_SYSTEM: HubIcon,
   CONTAINER: Inventory2Icon,
   COMPONENT: WidgetsIcon,

@@ -2,6 +2,7 @@ import type { AnyProjectionRule } from '../projection-rule';
 import {
   diagramGroupsRule,
   diagramMetadataRule,
+  diagramProcessMarkersRule,
   diagramUxFlowRule,
 } from './diagram-rules';
 import {
@@ -43,6 +44,7 @@ import {
 export const PROJECTION_RULES: readonly AnyProjectionRule[] = [
   diagramMetadataRule,
   diagramUxFlowRule,
+  diagramProcessMarkersRule,
   diagramGroupsRule,
   requestTempRefsRule,
   relationshipDecisionsRule,

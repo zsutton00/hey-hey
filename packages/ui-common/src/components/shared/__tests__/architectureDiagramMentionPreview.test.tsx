@@ -324,12 +324,55 @@ describe("inline Diagram mention card", () => {
       ...Object.values(colored).map((color) => [color, color]),
       ...neutral.map(() => ["#ffffff", "#94A3B8"]),
     ]);
+    // Start and End glyphs sit on their own badge; see the test below.
     const iconColors = screen
       .getAllByTestId("diagram-thumbnail-role-icon")
+      .filter((icon) => !icon.closest("[data-diagram-marker]"))
       .map((icon) => getComputedStyle(icon.parentElement!).color);
     expect(
       iconColors.filter((color) => color === "rgb(255, 255, 255)"),
     ).toHaveLength(Object.keys(colored).length);
+  });
+
+  it("marks Start and End with green and red badges on neutral elements", async () => {
+    graphState.kind = "PROCESS";
+    graphState.level = "OVERVIEW";
+    graphState.elements = {
+      start: { role: "START", position: { x: 0, y: 0 } },
+      step: { role: "GENERIC", position: { x: 200, y: 0 } },
+      end: { role: "END", position: { x: 400, y: 0 } },
+    };
+    renderMentionCard();
+
+    const blocks = await thumbnailBlocks();
+    for (const block of blocks) {
+      expect(block).toMatchObject({
+        width: 140,
+        height: 140,
+        fill: "#ffffff",
+        stroke: "#94A3B8",
+      });
+    }
+
+    const badges = screen.getAllByTestId("diagram-thumbnail-marker-badge");
+    expect(
+      badges.map((badge) => badge.getAttribute("data-diagram-marker")).sort(),
+    ).toEqual(["END", "START"]);
+    const genericIcon = screen
+      .getAllByTestId("diagram-thumbnail-role-icon")
+      .find((icon) => !icon.closest("[data-diagram-marker]"))!;
+    const iconSize = getComputedStyle(genericIcon).fontSize;
+    for (const badge of badges) {
+      const marker = badge.getAttribute("data-diagram-marker");
+      // Sized to the role icon it replaces, so the card height is unchanged.
+      expect(badge).toHaveStyle({
+        width: iconSize,
+        height: iconSize,
+        borderRadius: "50%",
+        backgroundColor: marker === "START" ? "#2E7D32" : "#C62828",
+        color: "#FFFFFF",
+      });
+    }
   });
 });
 
