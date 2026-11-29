@@ -52,7 +52,7 @@ export const buildEvalFirstTurn = (
 
     case EvalTargetHandlerKey.SystemDesign:
       if (entity.entityType !== 'TASK') {
-        throw new Error('System Design evaluation requires a focal task, bug or Feature.');
+        throw new Error('Design evaluation requires a focal task, bug or Feature.');
       }
       return { payload: { promptType: LocalPromptType.SystemDesign, entity, userMessage } };
 

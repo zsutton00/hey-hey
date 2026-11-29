@@ -1,6 +1,6 @@
 /**
  * Prompt wording shared by every agent that finds or drafts Mockups and
- * Diagrams: Feature Sync, the plan-time visual designer and System Design.
+ * Diagrams: Feature Sync, the plan-time visual designer and the Design agent.
  * Each constant is composed verbatim into those prompts, so the rules cannot
  * drift between them. Type-specific rules (Diagram levels, element roles,
  * Mockup authoring) come from type guidance at run time, never from here.

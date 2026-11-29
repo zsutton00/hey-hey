@@ -75,6 +75,15 @@ describe('System Design agent', () => {
     expect(prompt).toContain('Raise each missing Diagram or Mockup once.');
   });
 
+  it('works out undecided design with the user and records the agreed design as proposals', async () => {
+    const prompt = await promptFor(run());
+
+    expect(prompt).toContain('**Work out the design.**');
+    expect(prompt).toContain('**Record it in the project.**');
+    expect(prompt).toContain('Where the design is undecided, propose one');
+    expect(prompt).toContain('including the design you settled together in conversation');
+  });
+
   it('uses Project Assistant research only when a memo is on the Run', async () => {
     const withoutMemo = await promptFor(run());
     const withMemo = await promptFor(
