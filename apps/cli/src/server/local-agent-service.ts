@@ -65,6 +65,7 @@ import { ProjectModeBundleMaterializer } from '../agents/project-mode';
 import type { RunTabs } from '../browser/run-tabs';
 import type { StagedBrowserTabReference } from '@hey-hey/contracts/agent-bridge';
 import { RunAttachmentStore } from './run-attachment-store';
+import { antigravityAllowed } from '../agents/providers/antigravity/antigravity-access';
 import { AntigravityUsagePoller } from '../provider-usage/antigravity-usage';
 import { ProviderUsageStore } from '../provider-usage/provider-usage-store';
 import { providers } from '../provider-usage/provider-usage';
@@ -308,9 +309,17 @@ export class LocalAgentService {
     });
     const facade = this.sessionRunnerFacade;
     const claudeLogger = this.logger.child({ component: 'provider-usage' });
-    // A signed-out agy can wait a minute for login, so the read never waits on it; the next read sees the result.
-    void this.antigravityUsage.refresh();
-    const [claude, stored] = await Promise.all([
+    // The quota read runs `agy -p`, so it runs only while Hey Hey may start agy.
+    const antigravityIncluded = antigravityAllowed();
+    if (antigravityIncluded) {
+      // A signed-out agy can wait a minute for login, so the read never waits on it; the next read sees the result.
+      void this.antigravityUsage.refresh();
+    } else {
+      this.logger.debug('local.service.provider_usage.antigravity_skipped', {
+        reason: 'antigravity_turned_off',
+      });
+    }
+    const [claude, storedReadings] = await Promise.all([
       readClaudeUsage(
         (signal) =>
           facade
@@ -320,6 +329,14 @@ export class LocalAgentService {
       ),
       this.providerUsageStore.readAll(),
     ]);
+    // A quota stored before Antigravity was turned off is not shown as if it were current.
+    const stored = antigravityIncluded
+      ? storedReadings
+      : storedReadings.filter((reading) => {
+          const provider =
+            reading.status === 'storage_failure' ? reading.provider : reading.usage.provider;
+          return provider !== 'antigravity';
+        });
     const readings = [claude, ...stored];
     const result = {
       providers: readings.map((reading) =>
