@@ -213,7 +213,11 @@ const reviewedPlan = (versionMessageId = PLAN_MESSAGE_ID): ReviewedCodingPlan =>
 
 const approval = (
   messageId: string,
-  options: { versionMessageId?: string; reviewed?: ReviewedCodingPlan } = {},
+  options: {
+    versionMessageId?: string;
+    reviewed?: ReviewedCodingPlan;
+    keepCurrentRuntime?: boolean;
+  } = {},
 ) => ({
   type: 'review_answer' as const,
   messageId,
@@ -223,7 +227,9 @@ const approval = (
     responseType: 'coding_plan_version_approval_v1',
     versionMessageId: options.versionMessageId ?? PLAN_MESSAGE_ID,
     feedback: 'Ship it behind a flag',
-    runtime: { provider: 'codex', model: 'gpt-5-codex', reasoningEffort: 'high' },
+    ...(options.keepCurrentRuntime
+      ? {}
+      : { runtime: { provider: 'codex', model: 'gpt-5-codex', reasoningEffort: 'high' } }),
   },
   reviewedCodingPlan: options.reviewed ?? reviewedPlan(),
 });
@@ -594,6 +600,23 @@ describe('Coding Plan on the CLI workflow', () => {
     operationFingerprint: 'f'.repeat(64),
   });
 
+  const signedApproval = (answer = approval(randomUUID())) =>
+    ({
+      ...operation(),
+      promptType: 'workflow_input',
+      payload: {
+        agentSessionId: RUN_ID,
+        workflowName: WorkflowName.FeatureSync,
+        input: {
+          kind: 'review_answer',
+          nodeId: answer.step,
+          action: answer.action,
+          payload: answer.payload,
+          reviewedCodingPlan: answer.reviewedCodingPlan,
+        },
+      },
+    }) satisfies AgentTrigger;
+
   const composerReply = (userMessage: string): AgentTrigger => ({
     ...operation(),
     promptType: 'user_message',
@@ -647,23 +670,13 @@ describe('Coding Plan on the CLI workflow', () => {
     await cli.finishTurn();
 
     const answer = approval(randomUUID());
-    await expect(
-      deliver({
-        ...operation(),
-        promptType: 'workflow_input',
-        payload: {
-          agentSessionId: RUN_ID,
-          workflowName: WorkflowName.FeatureSync,
-          input: {
-            kind: 'review_answer',
-            nodeId: answer.step,
-            action: answer.action,
-            payload: answer.payload,
-            reviewedCodingPlan: answer.reviewedCodingPlan,
-          },
-        },
-      }),
-    ).resolves.toMatchObject({ status: 'ACCEPTED' });
+    const trigger = signedApproval(answer);
+    await expect(deliver(trigger)).resolves.toMatchObject({ status: 'ACCEPTED' });
+    await expect(deliver(trigger)).resolves.toMatchObject({
+      status: 'ACCEPTED',
+      replayed: true,
+    });
+    expect(cli.turns).toHaveLength(5);
     expect(cli.turns[4]?.handler.promptType).toBe(LocalPromptType.Implement);
     expect(cli.turns[4]?.input.payload).toMatchObject({
       ...reviewedPlan(),
@@ -672,6 +685,25 @@ describe('Coding Plan on the CLI workflow', () => {
     });
     expect(cli.runRegistry.get(RUN_ID)?.session).toMatchObject({ provider: 'codex' });
     expect(admitInput).not.toHaveBeenCalled();
+    await cli.finishTurn();
+  });
+
+  it('keeps the existing Run runtime when a signed approval supplies no selection', async () => {
+    const cli = await startCli();
+    await reachPlanning(cli);
+    const { deliver } = cli.startSignedIngress();
+    const answer = approval(randomUUID(), { keepCurrentRuntime: true });
+
+    await expect(deliver(signedApproval(answer))).resolves.toMatchObject({ status: 'ACCEPTED' });
+    expect(cli.turns.at(-1)).toMatchObject({
+      handler: { promptType: LocalPromptType.Implement },
+      effectiveModel: 'claude-opus',
+      cwd: launchRepository,
+    });
+    expect(await runStore.getRun(RUN_ID)).toMatchObject({
+      provider: 'claude',
+      model: 'claude-opus',
+    });
     await cli.finishTurn();
   });
 
@@ -825,21 +857,7 @@ describe('Coding Plan on the CLI workflow', () => {
       const cli = await startCli();
       await reachPlanning(cli);
       const answer = approval(randomUUID());
-      const trigger = {
-        ...operation(),
-        promptType: 'workflow_input',
-        payload: {
-          agentSessionId: RUN_ID,
-          workflowName: WorkflowName.FeatureSync,
-          input: {
-            kind: 'review_answer',
-            nodeId: answer.step,
-            action: answer.action,
-            payload: answer.payload,
-            reviewedCodingPlan: answer.reviewedCodingPlan,
-          },
-        },
-      } satisfies AgentTrigger;
+      const trigger = signedApproval(answer);
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
       const db = new DatabaseSync(path.join(dataDirectory, CONVERSATION_WORKFLOW_DATABASE_FILE));
       if (point === 'commit') {
@@ -907,6 +925,54 @@ describe('Coding Plan on the CLI workflow', () => {
       await reopened.finishTurn();
     },
   );
+
+  it('refuses a reserved approval if its repository was unbound before recovery', async () => {
+    const cli = await startCli();
+    await reachPlanning(cli);
+    const trigger = signedApproval();
+    const rename = fs.rename;
+    const interrupted = vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+      if (
+        path.basename(String(target)) === 'metadata.data' &&
+        JSON.parse(await fs.readFile(source, 'utf8')).approvalOperationId === trigger.operationId
+      ) {
+        throw new Error('Interrupted before saving approved Run settings');
+      }
+      await rename(source, target);
+    });
+    try {
+      expect(await cli.startSignedIngress().deliver(trigger)).toBeUndefined();
+    } finally {
+      interrupted.mockRestore();
+    }
+    expect(cli.runRegistry.get(RUN_ID)?.canAcceptDurableInput).toBe(false);
+    cli.workflows.close();
+
+    const bindings = { seedRun: false, requiredServiceHasFolder: false };
+    const reopened = await startCli(bindings);
+    await reopened.workflows.sendUnstartedTurns();
+    expect(await reopened.step()).toBe(CODING_PLAN_STEPS.PLANNER);
+    expect(reopened.turns).toHaveLength(0);
+    expect(reopened.notices().join('\n')).toContain(REQUIRED_SERVICE_ID);
+    expect(reopened.runRegistry.get(RUN_ID)?.canAcceptDurableInput).toBe(true);
+    expect(await runStore.getRun(RUN_ID)).toMatchObject({
+      provider: 'claude',
+      services: [{ id: LAUNCH_SERVICE_ID }],
+    });
+
+    bindings.requiredServiceHasFolder = true;
+    const { deliver } = reopened.startSignedIngress();
+    const refusal = { status: 'REJECTED', stage: 'EXECUTION', reason: 'EXECUTION_FAILED' };
+    await expect(deliver(trigger)).resolves.toEqual(refusal);
+    expect(reopened.turns).toHaveLength(0);
+
+    await expect(deliver(signedApproval())).resolves.toMatchObject({ status: 'ACCEPTED' });
+    expect(reopened.turns.map(({ handler }) => handler.promptType)).toEqual([
+      LocalPromptType.Implement,
+    ]);
+    await reopened.finishTurn();
+    await expect(deliver(trigger)).resolves.toEqual(refusal);
+  });
 
   it('refuses a launch that is not about a task', async () => {
     const cli = await startCli();

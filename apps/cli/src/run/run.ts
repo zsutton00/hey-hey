@@ -4292,6 +4292,18 @@ export class Run {
     this.notifyIfDurableInputAcceptable();
   }
 
+  public resumeAfterApprovalRefusal(): void {
+    if (this._processing || this.activeTurn || this.approvalPending()) {
+      return;
+    }
+    this._processing = true;
+    void this.drainQueue().catch((error: unknown) => {
+      this._processing = false;
+      this.logger.error('local.run.approval_queue_resume_failed', { runId: this.runId, error });
+      this.notifyIfDurableInputAcceptable();
+    });
+  }
+
   // ==================================================================
   // Active Turn pointer
   // ==================================================================

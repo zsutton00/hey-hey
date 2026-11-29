@@ -74,6 +74,7 @@ interface RequestedTurn {
 
 interface AppliedEvent {
   readonly delivery: ConversationWorkflowDelivery;
+  readonly releasedApprovalRunId?: string;
   readonly next?: { readonly binding: ConversationWorkflowBinding; readonly turn: RequestedTurn };
   readonly notices?: {
     readonly binding: ConversationWorkflowBinding;
@@ -264,6 +265,9 @@ export class ConversationWorkflowRuntime {
       }
     });
 
+    if (applied.releasedApprovalRunId) {
+      this.runRegistry.get(applied.releasedApprovalRunId)?.resumeAfterApprovalRefusal();
+    }
     if (applied.notices) {
       await this.postNotices(applied.notices.binding, applied.notices.notices);
     }
@@ -466,6 +470,9 @@ export class ConversationWorkflowRuntime {
     if (consumed && operation && isDifferentOperation(consumed.operation, operation)) {
       return ignore('ignored_operation_mismatch', 'input_was_applied_under_another_operation');
     }
+    if (consumed && consumed.refusalReason !== null) {
+      return ignore('refused', 'approval_was_already_refused');
+    }
     if (consumed) {
       // A repeat never moves the workflow, but it does retry a Turn that never reached Run.
       const unsent = this.takeUnstartedTurn(workflow);
@@ -521,6 +528,13 @@ export class ConversationWorkflowRuntime {
         }
       });
       if (refusal) {
+        if (pending) {
+          this.store.refuseApproval(
+            workflowId,
+            { inputId, kind: event.type, operation: pending.operation },
+            refusal,
+          );
+        }
         this.logger.warn('local.conversation_workflow.delivery.refused_handoff', {
           ...context,
           nextStep: next.position.step,
@@ -529,6 +543,7 @@ export class ConversationWorkflowRuntime {
 
         return {
           delivery: 'refused',
+          ...(pending ? { releasedApprovalRunId: workflow.runId } : {}),
           notices: {
             binding: workflow,
             notices: [
@@ -569,6 +584,9 @@ export class ConversationWorkflowRuntime {
       const winner = this.store.findConsumed(workflowId, inputId);
       if (winner && operation && isDifferentOperation(winner.operation, operation)) {
         return ignore('ignored_operation_mismatch', 'input_was_applied_under_another_operation');
+      }
+      if (winner && winner.refusalReason !== null) {
+        return ignore('refused', 'approval_was_already_refused');
       }
 
       return ignore('ignored_duplicate', 'this_identity_was_already_applied');
@@ -626,8 +644,20 @@ export class ConversationWorkflowRuntime {
         error,
       });
 
-      if (operation && (validated || this.store.hasPendingApproval(workflow.runId))) {
-        throw error;
+      if (operation) {
+        if (validated) {
+          throw error;
+        }
+        if (this.store.hasPendingApproval(workflow.runId)) {
+          if (!(error instanceof LocalAgentApiError)) {
+            throw error;
+          }
+          // A write can have reached disk even if it failed before updating the live Run.
+          const savedRun = await this.runStore.getRun(workflow.runId);
+          if (!savedRun || savedRun.approvalOperationId === operation.operationId) {
+            throw error;
+          }
+        }
       }
       return error instanceof LocalAgentApiError
         ? error.message

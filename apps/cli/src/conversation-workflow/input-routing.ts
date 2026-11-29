@@ -65,6 +65,14 @@ export async function routeConversationWorkflowInput(
     return { status: 'operation_mismatch' };
   }
   if (consumer && !consumer.active) {
+    if (consumer.refusalReason !== null) {
+      logger.info('local.conversation_workflow.input.refusal_replayed_after_finish', {
+        ...identity,
+        workflowId: consumer.workflowId,
+      });
+
+      return { status: 'refused' };
+    }
     logger.info('local.conversation_workflow.input.replayed_after_finish', {
       ...identity,
       workflowId: consumer.workflowId,

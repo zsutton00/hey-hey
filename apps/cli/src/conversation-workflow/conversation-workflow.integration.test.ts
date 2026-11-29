@@ -163,7 +163,10 @@ async function reopenAtLayoutTwo(): Promise<void> {
     legacy.prepare('ATTACH DATABASE ? AS current_store').run(databasePath());
     legacy.exec(`
       INSERT INTO workflows SELECT * FROM current_store.workflows;
-      INSERT INTO consumed_inputs SELECT * FROM current_store.consumed_inputs;
+      ALTER TABLE consumed_inputs DROP COLUMN refusal_reason;
+      INSERT INTO consumed_inputs
+      SELECT workflow_id, input_id, input_kind, applied_at, operation_id, operation_fingerprint
+      FROM current_store.consumed_inputs;
       PRAGMA user_version = 2;
     `);
   } finally {

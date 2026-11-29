@@ -64,6 +64,7 @@ const LAYOUT_MIGRATIONS: readonly string[] = [
     workflow_id TEXT NOT NULL UNIQUE REFERENCES workflows(workflow_id),
     run_id TEXT NOT NULL UNIQUE, event TEXT NOT NULL
   );`,
+  'ALTER TABLE consumed_inputs ADD COLUMN refusal_reason TEXT;',
 ];
 
 const approvalEventSchema = z.object({
@@ -171,6 +172,7 @@ export interface ConversationWorkflowInputConsumer {
   readonly active: boolean;
   /** Null for an input saved before operations were recorded. */
   readonly operation: ConversationWorkflowOperation | null;
+  readonly refusalReason: string | null;
 }
 
 /**
@@ -196,13 +198,12 @@ const toOperation = (row: {
 const consumedOperationRowSchema = z.object({
   operation_id: z.string().nullable(),
   operation_fingerprint: z.string().nullable(),
+  refusal_reason: z.string().nullable(),
 });
 
-const consumerRowSchema = z.object({
+const consumerRowSchema = consumedOperationRowSchema.extend({
   workflow_id: z.string(),
   active: z.number(),
-  operation_id: z.string().nullable(),
-  operation_fingerprint: z.string().nullable(),
 });
 
 /** The whole database cannot be used. Its file is left as it was found. */
@@ -449,15 +450,23 @@ export class ConversationWorkflowStore {
   public findConsumed(
     workflowId: string,
     inputId: string,
-  ): { readonly operation: ConversationWorkflowOperation | null } | null {
+  ): {
+    readonly operation: ConversationWorkflowOperation | null;
+    readonly refusalReason: string | null;
+  } | null {
     const found = this.open()
       .prepare(
-        `SELECT operation_id, operation_fingerprint FROM consumed_inputs
+        `SELECT operation_id, operation_fingerprint, refusal_reason FROM consumed_inputs
           WHERE workflow_id = ? AND input_id = ?`,
       )
       .get(workflowId, inputId);
 
-    return found ? { operation: toOperation(consumedOperationRowSchema.parse(found)) } : null;
+    if (!found) {
+      return null;
+    }
+    const row = consumedOperationRowSchema.parse(found);
+
+    return { operation: toOperation(row), refusalReason: row.refusal_reason };
   }
 
   /**
@@ -474,7 +483,7 @@ export class ConversationWorkflowStore {
     }
     const found = this.open()
       .prepare(
-        `SELECT w.workflow_id, w.active, c.operation_id, c.operation_fingerprint
+        `SELECT w.workflow_id, w.active, c.operation_id, c.operation_fingerprint, c.refusal_reason
            FROM consumed_inputs c
            JOIN workflows w ON w.workflow_id = c.workflow_id
           WHERE w.conversation_id = ? AND w.agent_session_id = ? AND c.input_id = ?`,
@@ -486,7 +495,12 @@ export class ConversationWorkflowStore {
 
     const row = consumerRowSchema.parse(found);
 
-    return { workflowId: row.workflow_id, active: row.active === 1, operation: toOperation(row) };
+    return {
+      workflowId: row.workflow_id,
+      active: row.active === 1,
+      operation: toOperation(row),
+      refusalReason: row.refusal_reason,
+    };
   }
 
   public listPendingApprovals(): string[] {
@@ -541,6 +555,20 @@ export class ConversationWorkflowStore {
     return !!this.open().prepare('SELECT 1 FROM pending_approvals WHERE run_id = ?').get(runId);
   }
 
+  /** Settles a refused approval without advancing the step it answered. */
+  public refuseApproval(
+    workflowId: string,
+    input: ConsumedConversationWorkflowInput & { operation: ConversationWorkflowOperation },
+    reason: string,
+  ): void {
+    inTransaction(this.open(), () => {
+      if (this.deletePendingApproval(workflowId, input.operation) !== 1) {
+        throw new Error(`Workflow ${workflowId} lost its approval reservation before refusal.`);
+      }
+      this.recordInput(workflowId, input, reason);
+    });
+  }
+
   /** Writes the new position and the input that produced it in one transaction. */
   public apply(change: {
     workflow: StoredConversationWorkflow;
@@ -556,35 +584,44 @@ export class ConversationWorkflowStore {
         return 'duplicate';
       }
       this.writeRouting(change.workflow, change.routing, change.active);
-      database
-        .prepare(
-          `INSERT INTO consumed_inputs
-             (workflow_id, input_id, input_kind, applied_at, operation_id, operation_fingerprint)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          workflowId,
-          change.input.inputId,
-          change.input.kind,
-          new Date().toISOString(),
-          change.input.operation?.operationId ?? null,
-          change.input.operation?.operationFingerprint ?? null,
-        );
+      this.recordInput(workflowId, change.input, null);
 
       if (change.input.operation) {
-        database
-          .prepare(
-            'DELETE FROM pending_approvals WHERE workflow_id = ? AND operation_id = ? AND fingerprint = ?',
-          )
-          .run(
-            workflowId,
-            change.input.operation.operationId,
-            change.input.operation.operationFingerprint,
-          );
+        this.deletePendingApproval(workflowId, change.input.operation);
       }
 
       return 'applied';
     });
+  }
+
+  private deletePendingApproval(workflowId: string, operation: ConversationWorkflowOperation) {
+    return this.open()
+      .prepare(
+        'DELETE FROM pending_approvals WHERE workflow_id = ? AND operation_id = ? AND fingerprint = ?',
+      )
+      .run(workflowId, operation.operationId, operation.operationFingerprint).changes;
+  }
+
+  private recordInput(
+    workflowId: string,
+    input: ConsumedConversationWorkflowInput,
+    refusalReason: string | null,
+  ): void {
+    this.open()
+      .prepare(
+        `INSERT INTO consumed_inputs
+           (workflow_id, input_id, input_kind, applied_at, operation_id, operation_fingerprint, refusal_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        workflowId,
+        input.inputId,
+        input.kind,
+        new Date().toISOString(),
+        input.operation?.operationId ?? null,
+        input.operation?.operationFingerprint ?? null,
+        refusalReason,
+      );
   }
 
   /** Rewrites an unfinished workflow's routing without consuming an input. */
