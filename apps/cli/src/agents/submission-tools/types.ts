@@ -155,6 +155,12 @@ interface SubmissionToolDeclarationBase {
    */
   inputSchema: SubmissionToolInputSchema;
   /**
+   * What the runtime validates before `execute`, for a tool that checks the rest of its input
+   * itself so it can report a rejection against the branch the caller chose. Defaults to
+   * `inputSchema`, which is still what the provider is shown.
+   */
+  boundarySchema?: SubmissionToolInputSchema;
+  /**
    * Tool-owned repair guidance for schema findings whose correct value depends
    * on context a generic JSON Schema error cannot express (e.g. a branch that
    * depends on a sibling field). Return the finding unchanged when the tool has
