@@ -21,7 +21,6 @@ import {
   type TaskMonitorExecutionNodeLaunchConfiguration,
   type TaskMonitorLaunchPolicy,
   type TaskMonitorRuntimeSelection,
-  type TaskMonitorStateProjectionPendingJudgment,
   type UserMessageDataTaskMonitor,
 } from "../../api";
 import { apiClient } from "../../clients/client.js";
@@ -173,24 +172,10 @@ const taskLabel = (
     : `Step ${node.position + 1}`;
 };
 
-const judgmentQuestion = (
-  judgment: TaskMonitorStateProjectionPendingJudgment,
-): ReactNode =>
-  "request" in judgment ? (
-    judgment.request
-  ) : (
-    <>
-      Allow <strong>{judgment.action}</strong> on{" "}
-      <strong>{judgment.target}</strong>? {judgment.reason}
-    </>
-  );
-
 function TaskMonitorStatusBanner({
   state,
-  nodes,
 }: {
   state: TaskMonitorWorkspaceState;
-  nodes: readonly TaskMonitorProjectedNode[];
 }) {
   const { status } = state;
   const notices: ReactNode[] = [];
@@ -220,26 +205,9 @@ function TaskMonitorStatusBanner({
   if (status.kind === "running" || status.kind === "halted") {
     const { attention } = status;
     const paused = status.kind === "running" && status.paused;
-    if (attention?.kind === "judgment") {
-      notices.push(
-        <Alert
-          key="judgment"
-          severity="warning"
-          data-testid="task-monitor-needs-judgment"
-        >
-          <AlertTitle>
-            The monitor needs your judgment
-            {attention.taskId
-              ? ` on ${taskLabel(nodes, attention.taskId)}`
-              : ""}
-          </AlertTitle>
-          {judgmentQuestion(attention.judgment)}
-          <br />
-          Answer in the Task Monitor pane.
-          {paused ? " The monitor is also paused." : ""}
-        </Alert>,
-      );
-    } else if (attention?.kind === "stuck") {
+    // A pending judgment has no banner: the Task Monitor pane opens on its own
+    // on the request message, which is the one place its question is shown.
+    if (attention?.kind === "stuck") {
       notices.push(
         <Alert key="stuck" severity="error" data-testid="task-monitor-stuck">
           <AlertTitle>The monitor can&apos;t continue</AlertTitle>
@@ -918,7 +886,7 @@ export const TaskMonitorWorkspace = ({
           </Box>
           <TaskMonitorActiveTaskLine state={state} nodes={nodes} />
         </Stack>
-        <TaskMonitorStatusBanner state={state} nodes={nodes} />
+        <TaskMonitorStatusBanner state={state} />
         {coordinatorError || operationalErrorMessage ? (
           <Alert severity="error" data-testid="task-monitor-start-error">
             {coordinatorError ?? operationalErrorMessage}

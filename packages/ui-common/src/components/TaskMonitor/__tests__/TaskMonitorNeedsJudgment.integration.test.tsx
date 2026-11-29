@@ -232,7 +232,7 @@ describe("Task Monitor waiting on a judgment while paused", () => {
     );
   });
 
-  it("puts the question first, marks the waiting active task, and shows the monitor is paused", async () => {
+  it("opens the monitor on the question, marks the waiting active task, and shows the monitor is paused", async () => {
     render(
       <MemoryRouter>
         <ProjectContext.Provider
@@ -254,13 +254,12 @@ describe("Task Monitor waiting on a judgment while paused", () => {
       </MemoryRouter>,
     );
 
-    // Both facts, with the question itself.
-    const banner = await screen.findByTestId("task-monitor-needs-judgment");
-    expect(banner).toHaveTextContent(
-      "The monitor needs your judgment on 2. Ship the release",
-    );
-    expect(banner).toHaveTextContent(question);
-    expect(banner).toHaveTextContent("The monitor is also paused.");
+    // Paused is stated; the question itself is not repeated above the panes,
+    // because the conversation's request message is where it is read and answered.
+    expect(
+      await screen.findByTestId("task-monitor-paused"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(question, { exact: false })).toBeNull();
 
     // The monitor opened on its own beside the session, with the conversation
     // where the question is answered; the task list collapsed to its rail.
