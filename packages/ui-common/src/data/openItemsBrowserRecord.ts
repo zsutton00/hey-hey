@@ -4,6 +4,7 @@ import {
   type AgentSessionPresentationSnapshot,
   type EntityPresentationSnapshot,
   type EntityActivationType,
+  type EvalRunRoute,
 } from "../contexts/EntityActivationContext";
 import { AgentSessionType } from "../api";
 import {
@@ -147,6 +148,14 @@ const isNavigationLineage = (value: unknown): value is NavigationLineage =>
 
 const agentSessionTypes = new Set<string>(Object.values(AgentSessionType));
 
+const isEvalRunRoute = (value: unknown): value is EvalRunRoute => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const route = value as Record<string, unknown>;
+  return isNonEmptyString(route.evalId) && isNonEmptyString(route.runId);
+};
+
 const isAgentSessionPresentationSnapshot = (
   value: unknown,
 ): value is AgentSessionPresentationSnapshot => {
@@ -162,6 +171,12 @@ const isAgentSessionPresentationSnapshot = (
     (snapshot.conversationId !== undefined &&
       snapshot.conversationId !== null &&
       !isNonEmptyString(snapshot.conversationId))
+  ) {
+    return false;
+  }
+  if (
+    snapshot.evalRunRoute !== undefined &&
+    !isEvalRunRoute(snapshot.evalRunRoute)
   ) {
     return false;
   }

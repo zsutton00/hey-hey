@@ -19,6 +19,11 @@ export type EntityActivationId<
   T extends EntityActivationType = EntityActivationType,
 > = OpenItemEntityId<T>;
 
+export interface EvalRunRoute {
+  evalId: string;
+  runId: string;
+}
+
 export interface EntityPresentationSnapshotByType {
   initiative: { kind: "initiative"; label: string };
   task: { kind: "task"; label: string; taskType: string };
@@ -34,6 +39,8 @@ export interface EntityPresentationSnapshotByType {
       entityId: string;
       entityType: string;
     };
+    /** Set on an eval run's coordinator: its row opens the run page. */
+    evalRunRoute?: EvalRunRoute;
   };
   plan: { kind: "plan"; label: string };
   proposal: { kind: "proposal"; label: string };
@@ -112,8 +119,12 @@ function presentationSnapshotsEqual(
       if (right.kind !== "agent_session") return false;
       const leftRoute = left.entityConversationRoute;
       const rightRoute = right.entityConversationRoute;
+      const leftRun = left.evalRunRoute;
+      const rightRun = right.evalRunRoute;
       return (
         left.label === right.label &&
+        leftRun?.evalId === rightRun?.evalId &&
+        leftRun?.runId === rightRun?.runId &&
         left.sessionType === right.sessionType &&
         left.conversationId === right.conversationId &&
         (leftRoute === rightRoute ||

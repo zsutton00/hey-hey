@@ -528,6 +528,30 @@ function trimOpenItems(
   }
 }
 
+/**
+ * An eval run's coordinator session belongs to exactly one run, so its row
+ * keeps opening that run's page when a page that doesn't know the run (the
+ * coordinator's own session page) activates it again.
+ */
+function retainedEvalRunRoute(
+  existing: OpenItemRow,
+  incoming: OpenItemPresentation,
+): Record<string, string> {
+  const stored = existing.presentation.routeParams;
+  const sent = incoming.routeParams;
+  if (
+    existing.entityType !== 'AGENT_SESSION' ||
+    !stored?.evalId ||
+    !stored.evalRunId ||
+    sent?.evalId ||
+    sent?.evalRunId
+  ) {
+    return {};
+  }
+
+  return { evalId: stored.evalId, evalRunId: stored.evalRunId };
+}
+
 export function activateOpenItem(
   state: OpenItemsState,
   env: OpenItemsMutationEnvironment,
@@ -545,14 +569,20 @@ export function activateOpenItem(
       request.lineage.length > 0 &&
       request.lineage.length >= existing.lineage.length;
     const lineage = refreshLineage ? request.lineage : existing.lineage;
+    const retainedRouteParams = {
+      ...retainedEvalRunRoute(existing, request.presentation),
+      ...(refreshLineage || !existing.presentation.routeParams?.lineageKinds
+        ? {}
+        : { lineageKinds: existing.presentation.routeParams.lineageKinds }),
+    };
     const presentation =
-      refreshLineage || !existing.presentation.routeParams?.lineageKinds
+      Object.keys(retainedRouteParams).length === 0
         ? request.presentation
         : {
             ...request.presentation,
             routeParams: {
               ...request.presentation.routeParams,
-              lineageKinds: existing.presentation.routeParams.lineageKinds,
+              ...retainedRouteParams,
             },
           };
 

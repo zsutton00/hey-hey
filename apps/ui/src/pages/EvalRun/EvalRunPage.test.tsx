@@ -20,6 +20,8 @@ const mockUseEvalHumanReviews = vi.fn();
 const mockSaveReview = vi.fn();
 const mockUpdateProposal = vi.fn();
 const mockReport = vi.fn();
+const mockActivated = vi.fn();
+const mockAcknowledge = vi.fn();
 let mockSessionError: string | null = null;
 let mockLocationState: unknown = null;
 let mockSelectedAttempt: string | null = null;
@@ -108,7 +110,30 @@ vi.mock("@hey-hey/ui-common/components", async (importActual) => ({
   }) => (open ? <div data-testid={testId}>{children}</div> : null),
 }));
 
+// The run page's canonical registration is real; only the activation sink
+// that Open Items listens on is observed.
+vi.mock("@hey-hey/ui-common/context", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@hey-hey/ui-common/context")>();
+  return {
+    ...actual,
+    CanonicalPageBoundary: (
+      props: React.ComponentProps<typeof actual.CanonicalPageBoundary>,
+    ) => (
+      <actual.EntityActivationProvider
+        sink={{ onEntityActivated: mockActivated }}
+      >
+        <actual.CanonicalPageProvider>
+          <actual.CanonicalPageBoundary {...props} />
+        </actual.CanonicalPageProvider>
+      </actual.EntityActivationProvider>
+    ),
+  };
+});
+
 vi.mock("@hey-hey/ui-common/data", async (importOriginal) => ({
+  useAcknowledgeAgentSessionOutputAttention: () => mockAcknowledge,
+  useAgentSessionOutputAttentions: () => ({}),
   evalRunStatusLabel: (
     await importOriginal<typeof import("@hey-hey/ui-common/data")>()
   ).evalRunStatusLabel,
@@ -360,6 +385,34 @@ describe("EvalRunPage", () => {
     mockSaveReview.mockResolvedValue({ id: "review-1" });
     mockStop.mockResolvedValue(true);
     mockStart.mockResolvedValue({ ok: true });
+    mockAcknowledge.mockResolvedValue(undefined);
+  });
+
+  it("is the coordinator session's page once the run has started", async () => {
+    givenRun(run("RUNNING"), mixedAttempts);
+    render(<EvalRunPage />);
+
+    await waitFor(() => expect(mockAcknowledge).toHaveBeenCalledTimes(1));
+    expect(mockActivated).toHaveBeenCalledTimes(1);
+    expect(mockActivated).toHaveBeenCalledWith({
+      entityType: "agent_session",
+      entityId: "coordinator",
+      lineage: [{ entityType: "task", entityId: "eval-1" }],
+      presentation: {
+        kind: "agent_session",
+        label: "eval.run.sessionTitle",
+        sessionType: "PROJECT_CONVERSATION",
+        evalRunRoute: { evalId: "eval-1", runId: "run-1" },
+      },
+    });
+  });
+
+  it("keeps a run that was never started out of Open Items", () => {
+    givenRun(run("QUEUED"), []);
+    render(<EvalRunPage />);
+
+    expect(screen.getByTestId("eval-run-page")).toBeInTheDocument();
+    expect(mockActivated).not.toHaveBeenCalled();
   });
 
   it("reads the run named in the address", () => {

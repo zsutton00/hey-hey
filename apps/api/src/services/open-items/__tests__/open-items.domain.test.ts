@@ -282,6 +282,35 @@ describe('Open Items domain', () => {
       },
     );
 
+    it("keeps an eval run coordinator's run destination when a page that doesn't know the run activates it", () => {
+      const runRoute = { evalId: 'eval-1', evalRunId: 'run-1' };
+      const existing = item(1, {
+        entityType: 'AGENT_SESSION',
+        lineage: [ref(7)],
+        presentation: {
+          label: 'Eval run',
+          routeParams: { lineageKinds: 't', ...runRoute },
+        },
+      });
+      const activate = (routeParams: Record<string, string>) =>
+        mutation(
+          domain.activateOpenItem(state(4, [existing]), env(5), {
+            idempotencyKey: key(1),
+            item: ref(1, 'AGENT_SESSION'),
+            lineage: [ref(7)],
+            presentation: { label: 'Eval run', routeParams },
+          }),
+        ).items[0];
+
+      expect(activate({ lineageKinds: 't' })?.presentation.routeParams).toEqual(
+        { lineageKinds: 't', ...runRoute },
+      );
+      expect(
+        activate({ lineageKinds: 't', evalId: 'eval-1', evalRunId: 'run-2' })
+          ?.presentation.routeParams,
+      ).toEqual({ lineageKinds: 't', evalId: 'eval-1', evalRunId: 'run-2' });
+    });
+
     it('nests a session under its open parent session, keeps that parent on shorter re-activation, and adds it when longer', () => {
       const parentSession = item(1, {
         entityType: 'AGENT_SESSION',
