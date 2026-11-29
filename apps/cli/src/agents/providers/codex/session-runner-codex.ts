@@ -1718,6 +1718,7 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
       let platformSystemPrompt = promptDeclarations?.leanRuntimeProfile?.systemInstructions ?? null;
       if (
         mode === 'prompt' &&
+        !promptDeclarations?.leanRuntimeProfile &&
         this.oauthClient &&
         mcpToolUseCase !== 'project_report' &&
         mcpToolUseCase !== 'release_notes'

@@ -808,6 +808,10 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
   }
 
   private async platformPrompt(args: RunPromptArgs): Promise<string> {
+    if (args.promptDeclarations?.leanRuntimeProfile) {
+      return args.promptDeclarations.leanRuntimeProfile.systemInstructions;
+    }
+
     const context = await readSessionStartContext({
       oauthClient: this.dependencies.oauthClient,
       projectId: args.session.contextMetadata.projectId,

@@ -1,3 +1,4 @@
+import { sessionPromptDeclarationsOf } from '../../agents/prompts/platform-prompt-context';
 import type { SessionRunnerFacade } from '../../server/runtime/providers/select';
 import type { RunnerContext } from './types';
 
@@ -15,6 +16,15 @@ export class TurnContinuation {
     const ctx = this.context;
     await this.facade.resumeSession(ctx.run, {
       session: ctx.run.session,
+      ...(ctx.handler.leanRuntimeProfile
+        ? {
+            promptDeclarations: sessionPromptDeclarationsOf(ctx.handler),
+            replaceProviderSystemPrompt: true,
+          }
+        : {}),
+      ...(ctx.handler.leanRuntimeProfile && ctx.handler.builtinTools !== undefined
+        ? { builtinTools: ctx.handler.builtinTools }
+        : {}),
       prompt,
       signal,
       ...(ctx.effectiveModel ? { model: ctx.effectiveModel } : {}),

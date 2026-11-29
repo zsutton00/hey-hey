@@ -1762,6 +1762,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
       }
       if (
         providerSessionMode === 'prompt' &&
+        !promptDeclarations?.leanRuntimeProfile &&
         this.oauthClient &&
         mcpToolUseCase !== 'project_report' &&
         mcpToolUseCase !== 'release_notes'

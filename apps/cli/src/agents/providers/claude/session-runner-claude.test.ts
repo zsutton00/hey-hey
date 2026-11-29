@@ -3419,6 +3419,7 @@ describe('session-runner-claude', () => {
     });
     expect(launch).not.toHaveProperty('appendSystemPrompt');
     expect(loadUserMcpConfigMock).not.toHaveBeenCalled();
+    expect(readSessionStartContextMock).not.toHaveBeenCalled();
   });
 
   it('replaces the Claude system prompt for research and preserves warm-session delivery', async () => {
@@ -3492,6 +3493,49 @@ describe('session-runner-claude', () => {
       builtinTools: ['Read', 'Glob', 'Grep', 'ToolSearch'],
     });
     expect(launch.builtinTools).not.toContain('Bash');
+  });
+
+  it('restores the lean Test prompt when a persisted Claude session starts a new process', async () => {
+    const runner = new ClaudeAgentSessionRunner({
+      localAgentEndpoint,
+      submissionToolRegistry,
+      toolRuleStore,
+      runStore: makeRunStore(),
+      repoStore: makeRepoStore(),
+      oauthClient: createProviderTestOAuthClient({ success: true, data: 'test-token' }),
+    });
+    const session = makeSession({
+      provider_session_id: 'persisted-test',
+      promptType: testRunnerHandler.promptType,
+    });
+    const resumed = runner.resumeSession({
+      session,
+      prompt: 'Run checkout; verify the receipt. Use the seeded account.',
+      mcpToolUseCase: testRunnerHandler.mcpToolUseCase,
+      promptDeclarations: { leanRuntimeProfile: testRunnerHandler.leanRuntimeProfile },
+      replaceProviderSystemPrompt: true,
+      platformMcpProxyMount: {
+        runId: session.agentic_session_id,
+        turnId: 'test-turn',
+        token: 'proxy-token',
+        allowedTools: ['mcp__heyhey-platform__get_report_schema'],
+      },
+      builtinTools: testRunnerHandler.builtinTools,
+    });
+    await waitForEventHandler();
+    emitClaudeEvent({ type: 'result' });
+    await resumed;
+
+    const launch = startSessionMock.mock.calls[0]?.[0];
+    expect(launch).toMatchObject({
+      resumeSessionId: 'persisted-test',
+      prompt: 'Run checkout; verify the receipt. Use the seeded account.',
+      systemPrompt: testRunnerHandler.leanRuntimeProfile.systemInstructions,
+      builtinTools: testRunnerHandler.builtinTools,
+      strictMcpConfig: true,
+    });
+    expect(launch).not.toHaveProperty('appendSystemPrompt');
+    expect(readSessionStartContextMock).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(

@@ -2111,6 +2111,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       // or empty ontology. Held for the next phase's prompt builder to consume.
       if (
         !hasExistingSession &&
+        !promptDeclarations?.leanRuntimeProfile &&
         this.oauthClient &&
         mcpToolUseCase !== 'project_report' &&
         mcpToolUseCase !== 'release_notes'
@@ -2519,6 +2520,8 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
   }
 
   public async resumeSession({
+    promptDeclarations,
+    replaceProviderSystemPrompt,
     reportingRepair,
     session,
     prompt,
@@ -2604,10 +2607,11 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       prompt: hasUserPrompt ? prompt! : DEFAULT_RESUME_PROMPT,
       // A cold resume launches a new Claude process, which needs the original
       // handler's replacement policy again; warm resumes reuse the process.
-      ...(session.promptType === researchHandler.promptType &&
-      researchHandler.replaceProviderSystemPrompt
-        ? { replaceProviderSystemPrompt: true }
-        : {}),
+      ...(promptDeclarations ? { promptDeclarations } : {}),
+      replaceProviderSystemPrompt:
+        replaceProviderSystemPrompt ??
+        (session.promptType === researchHandler.promptType &&
+          researchHandler.replaceProviderSystemPrompt === true),
       // A warm resume keeps the process it was minted with and ignores the
       // tool surface below. A cold resume starts a new process and builds the
       // surface again, so the handler's restrictions must be forwarded or the
