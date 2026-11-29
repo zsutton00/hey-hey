@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { onboardingExecutionOwner } from './onboarding-execution-owner';
+import { isCliSequencedWorkflow } from './conversation-workflow-ownership';
 import { Client } from '@temporalio/client';
 import {
   ConversationId,
@@ -331,8 +332,10 @@ export class WorkflowTypeRegistryService {
     return config?.isSupported === true;
   }
 
+  /** True when no workflow-service run backs the workflow, including every workflow the CLI sequences. */
   isNonTemporalBackedWorkflow(workflowName?: string | null): boolean {
     return (
+      isCliSequencedWorkflow(workflowName) ||
       workflowName === WorkflowName.AgentSession ||
       workflowName === WorkflowName.DailySession ||
       workflowName === WorkflowName.AgentTaskRefining ||
@@ -445,9 +448,8 @@ export class WorkflowTypeRegistryService {
       if (!this.appContext) {
         throw new Error('Application context is required for local onboarding');
       }
-      const { ConversationWorkflowService } = await import(
-        './conversation-workflow.service'
-      );
+      const { ConversationWorkflowService } =
+        await import('./conversation-workflow.service');
       const conversations = this.appContext.get(ConversationWorkflowService, {
         strict: false,
       });

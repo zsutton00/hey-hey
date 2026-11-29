@@ -4,11 +4,13 @@ import {
 } from '@hey-hey/contracts/api/models';
 
 import type { StartRunTriggerPayload } from '../server/conversation-dispatch/trigger-payload-schemas';
+import type { ConversationWorkflowLaunchEntity } from './events';
 
-/** What a verified start asks of a CLI workflow: which one, and any text the person sent. */
+/** What a verified start asks of a CLI workflow: which one, any text the person sent, and its focus. */
 export interface CliWorkflowLaunch {
   readonly workflowType: string;
   readonly kickoffText?: string;
+  readonly entity?: ConversationWorkflowLaunchEntity;
 }
 
 /**
@@ -25,14 +27,12 @@ export const readCliWorkflowLaunch = (
     return null;
   }
 
-  const kickoff = payload.payload;
-  const kickoffText =
-    kickoff?.promptType === 'workflow_kickoff' && kickoff.userMessage.length > 0
-      ? kickoff.userMessage
-      : undefined;
+  const kickoff = payload.payload?.promptType === 'workflow_kickoff' ? payload.payload : undefined;
+  const kickoffText = kickoff && kickoff.userMessage.length > 0 ? kickoff.userMessage : undefined;
 
   return {
     workflowType: payload.workflowName,
     ...(kickoffText !== undefined ? { kickoffText } : {}),
+    ...(kickoff?.entity ? { entity: kickoff.entity } : {}),
   };
 };

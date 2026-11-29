@@ -1,3 +1,4 @@
+export { codingPlanWorkflow, CODING_PLAN_STEPS } from './coding-plan/coding-plan.workflow';
 export {
   conversationWorkflowSetup,
   type ConversationWorkflowDefinition,

@@ -6,13 +6,20 @@ import type { Run } from '../run/run';
 import type { RunRegistry } from '../run/run-registry';
 import type { RunStore } from '../run-store/run-store';
 import type { ServerLogger } from '../server/logger';
+import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
 import {
   applyWorkflowEvent,
   launchWorkflow,
+  type ConversationWorkflowApprovalHandoff,
   type ConversationWorkflowDefinition,
+  type ConversationWorkflowNotice,
   type ConversationWorkflowTurnRequest,
 } from './definition';
-import { conversationWorkflowInputId, type DeliveredConversationWorkflowEvent } from './events';
+import {
+  conversationWorkflowInputId,
+  type ConversationWorkflowLaunchEntity,
+  type DeliveredConversationWorkflowEvent,
+} from './events';
 import { ConversationWorkflowRegistry } from './registry';
 import {
   CONVERSATION_WORKFLOW_DATABASE_FILE,
@@ -33,6 +40,7 @@ export interface CreateConversationWorkflowInput {
   readonly agentSessionId: string;
   readonly runId: string;
   readonly kickoffText?: string;
+  readonly entity?: ConversationWorkflowLaunchEntity;
 }
 
 export interface CreateConversationWorkflowResult {
@@ -54,6 +62,8 @@ export type ConversationWorkflowDelivery =
   | 'ignored_operation_mismatch'
   | 'ignored_not_accepted'
   | 'ignored_foreign_turn'
+  /** The Run could not take what the input needs, so the input was not applied. */
+  | 'refused'
   | 'not_found'
   | 'unavailable';
 
@@ -65,6 +75,10 @@ interface RequestedTurn {
 interface AppliedEvent {
   readonly delivery: ConversationWorkflowDelivery;
   readonly next?: { readonly binding: ConversationWorkflowBinding; readonly turn: RequestedTurn };
+  readonly notices?: {
+    readonly binding: ConversationWorkflowBinding;
+    readonly notices: ReadonlyArray<ConversationWorkflowNotice>;
+  };
 }
 
 export interface ConversationWorkflowRuntimeDependencies {
@@ -118,6 +132,7 @@ export class ConversationWorkflowRuntime {
     const launched = launchWorkflow(definition, {
       type: 'launch',
       ...(input.kickoffText !== undefined ? { kickoffText: input.kickoffText } : {}),
+      ...(input.entity ? { entity: input.entity } : {}),
     });
     const binding: ConversationWorkflowBinding = {
       workflowId: randomUUID(),
@@ -167,6 +182,7 @@ export class ConversationWorkflowRuntime {
       finished: launched.finished,
       turnRequestId: turn?.turnRequestId ?? null,
     });
+    await this.postNotices(binding, launched.notices);
     if (turn) {
       await this.requestTurn(binding, turn);
     }
@@ -233,6 +249,9 @@ export class ConversationWorkflowRuntime {
     // start or settle a Turn (and report back here) before the request returns.
     const applied = await this.serialize(() => this.applyOnce(workflowId, event, operation));
 
+    if (applied.notices) {
+      await this.postNotices(applied.notices.binding, applied.notices.notices);
+    }
     if (applied.next) {
       await this.requestTurn(applied.next.binding, applied.next.turn);
     }
@@ -455,6 +474,29 @@ export class ConversationWorkflowRuntime {
         promptType: next.turnRequest.promptType,
       });
     }
+    const handoff = definition.approvalHandoff?.(event, next.position) ?? null;
+    if (handoff) {
+      const refusal = await this.applyHandoff(workflow, handoff);
+      if (refusal) {
+        this.logger.warn('local.conversation_workflow.delivery.refused_handoff', {
+          ...context,
+          nextStep: next.position.step,
+          reason: refusal,
+        });
+
+        return {
+          delivery: 'refused',
+          notices: {
+            binding: workflow,
+            notices: [
+              {
+                text: `Implementation did not start and your approval was not accepted: ${refusal}`,
+              },
+            ],
+          },
+        };
+      }
+    }
     const turn = this.newTurn(stopped ? null : next.turnRequest);
     // A step that stays put keeps waiting on its Turn; an outcome or a new step ends that wait.
     const keepsWaiting =
@@ -499,7 +541,56 @@ export class ConversationWorkflowRuntime {
     return {
       delivery: 'applied',
       ...(turn ? { next: { binding: workflow, turn } } : {}),
+      ...(next.notices.length > 0 ? { notices: { binding: workflow, notices: next.notices } } : {}),
     };
+  }
+
+  /** Applies a handoff to the workflow's Run; returns why it could not, or null when it did. */
+  private async applyHandoff(
+    workflow: StoredConversationWorkflow,
+    handoff: ConversationWorkflowApprovalHandoff,
+  ): Promise<string | null> {
+    try {
+      const run = await this.requireRun(workflow.runId);
+      await run.prepareApprovedImplementation(handoff);
+
+      return null;
+    } catch (error) {
+      this.logger.error('local.conversation_workflow.handoff.failed', {
+        workflowId: workflow.workflowId,
+        conversationId: workflow.conversationId,
+        runId: workflow.runId,
+        requiredServiceIds: handoff.requiredServiceIds,
+        provider: handoff.runtime?.provider ?? null,
+        model: handoff.runtime?.model ?? null,
+        error,
+      });
+
+      return error instanceof LocalAgentApiError
+        ? error.message
+        : 'the approved plan could not be applied to this session.';
+    }
+  }
+
+  /** A notice that cannot be posted is reported; it never undoes the step it came from. */
+  private async postNotices(
+    binding: ConversationWorkflowBinding,
+    notices: ReadonlyArray<ConversationWorkflowNotice>,
+  ): Promise<void> {
+    for (const notice of notices) {
+      const context = {
+        workflowId: binding.workflowId,
+        conversationId: binding.conversationId,
+        runId: binding.runId,
+      };
+      try {
+        const run = await this.requireRun(binding.runId);
+        await run.postWorkflowNotice(notice.text);
+        this.logger.info('local.conversation_workflow.notice.posted', context);
+      } catch (error) {
+        this.logger.error('local.conversation_workflow.notice.failed', { ...context, error });
+      }
+    }
   }
 
   /** Reads a workflow, reporting once when it is still waiting on a Turn from before a restart. */

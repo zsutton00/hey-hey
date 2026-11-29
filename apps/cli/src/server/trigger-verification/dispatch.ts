@@ -212,6 +212,8 @@ const workflowInputAcknowledgement = (
       return { status: 'REJECTED', stage: 'ADMISSION', reason: 'WORKFLOW_STEP_MISMATCH' };
     case 'operation_mismatch':
       return { status: 'REJECTED', stage: 'ADMISSION', reason: 'OPERATION_FINGERPRINT_MISMATCH' };
+    case 'refused':
+      return { status: 'REJECTED', stage: 'EXECUTION', reason: 'EXECUTION_FAILED' };
     case 'unavailable':
       return undefined;
   }
@@ -1482,6 +1484,7 @@ export class TriggerFrameRouter {
           step: input.nodeId,
           action: input.action,
           ...(input.payload !== undefined ? { payload: input.payload } : {}),
+          ...(input.reviewedCodingPlan ? { reviewedCodingPlan: input.reviewedCodingPlan } : {}),
         },
       },
     );
@@ -1553,6 +1556,7 @@ export class TriggerFrameRouter {
       agentSessionId: payload.agentSessionId,
       runId: payload.agentSessionId,
       ...(launch.kickoffText !== undefined ? { kickoffText: launch.kickoffText } : {}),
+      ...(launch.entity ? { entity: launch.entity } : {}),
     });
     this.dependencies.logger.info('trigger-verification.conversation.cli_workflow_launched', {
       conversationId,

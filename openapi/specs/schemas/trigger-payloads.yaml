@@ -2444,6 +2444,31 @@ WorkflowInputReviewAnswer:
       description: >
         The payload accepted with `action`, unchanged from the validated
         workflow-answer request.
+    reviewedCodingPlan:
+      $ref: "#/ReviewedCodingPlan"
+
+ReviewedCodingPlan:
+  type: object
+  additionalProperties: false
+  required:
+    - versionMessageId
+    - approvedVersion
+    - planningDiscussion
+  description: >
+    The reviewed Coding Plan an accepted approval names, resolved by the API
+    from the persisted conversation when it admitted the approval. Present
+    only on an approval of a conversational Coding Plan version; the CLI
+    hands it to Implement unchanged.
+  properties:
+    versionMessageId:
+      type: string
+      format: uuid
+      description: The SYSTEM message that carries the approved plan version.
+    approvedVersion:
+      $ref: "./conversations.yaml#/CodingPlanVersion"
+    planningDiscussion:
+      type: string
+      description: The planning discussion that led to the approved version.
 
 WorkflowInputPromptPayload:
   type: object

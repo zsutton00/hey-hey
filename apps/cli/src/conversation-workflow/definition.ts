@@ -1,4 +1,4 @@
-import type { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import type { ImplementRuntimeSelection, LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import {
   initialTransition,
   setup,
@@ -21,10 +21,16 @@ export interface ConversationWorkflowTurnRequest {
   readonly payload: LocalAnyPromptPayload;
 }
 
+/** Text a step shows the person in the conversation, such as why it cannot go on. */
+export interface ConversationWorkflowNotice {
+  readonly text: string;
+}
+
 /**
  * Definitions are built from this setup. Each top-level state is a step; the
  * events it handles are the events it accepts. A transition waits, reaches a
- * final state to finish, or raises `requestTurn` to schedule a Turn.
+ * final state to finish, or raises `requestTurn` to schedule a Turn. It may
+ * also raise `postNotice` to tell the person something in the conversation.
  */
 export const conversationWorkflowSetup = setup({
   types: {
@@ -36,12 +42,30 @@ export const conversationWorkflowSetup = setup({
       void arguments_;
       void params;
     },
+    postNotice: (arguments_, params: ConversationWorkflowNotice) => {
+      void arguments_;
+      void params;
+    },
   },
 });
+
+/** What an approved plan needs applied to the Run before the approval is accepted. */
+export interface ConversationWorkflowApprovalHandoff {
+  readonly requiredServiceIds: readonly string[];
+  readonly runtime?: ImplementRuntimeSelection;
+}
 
 export interface ConversationWorkflowDefinition {
   readonly workflowType: string;
   readonly machine: AnyStateMachine;
+  /**
+   * The handoff an accepted input needs before its transition is saved, or null.
+   * When the Run cannot apply it, the input is refused and the step stays put.
+   */
+  readonly approvalHandoff?: (
+    event: ConversationWorkflowEvent,
+    next: ConversationWorkflowPosition,
+  ) => ConversationWorkflowApprovalHandoff | null;
 }
 
 export interface ConversationWorkflowPosition {
@@ -53,6 +77,7 @@ export interface ConversationWorkflowTransition {
   readonly position: ConversationWorkflowPosition;
   readonly finished: boolean;
   readonly turnRequest: ConversationWorkflowTurnRequest | null;
+  readonly notices: ReadonlyArray<ConversationWorkflowNotice>;
 }
 
 type TurnRequestAction = ToExecutableAction<{
@@ -60,9 +85,17 @@ type TurnRequestAction = ToExecutableAction<{
   params: ConversationWorkflowTurnRequest;
 }>;
 
+type NoticeAction = ToExecutableAction<{
+  type: 'postNotice';
+  params: ConversationWorkflowNotice;
+}>;
+
 /** XState erases action parameter types; `conversationWorkflowSetup` is what fixes them. */
 const isTurnRequestAction = (action: ExecutableActionObject): action is TurnRequestAction =>
   action.type === 'requestTurn';
+
+const isNoticeAction = (action: ExecutableActionObject): action is NoticeAction =>
+  action.type === 'postNotice';
 
 const toTransition = (
   definition: ConversationWorkflowDefinition,
@@ -92,6 +125,7 @@ const toTransition = (
     position: { step: snapshot.value, references: snapshot.context },
     finished,
     turnRequest: turnRequests[0] ?? null,
+    notices: actions.filter(isNoticeAction).map((action) => action.params),
   };
 };
 

@@ -2,7 +2,7 @@ import type { CliState } from '../credentials/cli-state';
 import { join } from 'node:path';
 import { MachineOptionsStore } from '../options/machine-options-store';
 import { AgentApplicationRuntime } from '../agents/agent-application-runtime';
-import { ConversationWorkflowRuntime } from '../conversation-workflow';
+import { codingPlanWorkflow, ConversationWorkflowRuntime } from '../conversation-workflow';
 import type { TaskMonitorMachineContext } from '../agents/task-monitor/state-machine/context';
 import {
   createTaskMonitorDefinition,
@@ -163,8 +163,7 @@ export class LocalAgentServerBootstrap {
     infrastructure.logger.debug('local.bootstrap.run_runtime.constructed');
     const conversationWorkflows = new ConversationWorkflowRuntime({
       dataDirectory,
-      // No workflow type ships yet; the Coding Plan journey registers the first.
-      definitions: [],
+      definitions: [codingPlanWorkflow],
       runRegistry: runRuntime.runRegistry,
       runStore: infrastructure.runStore,
       logger: infrastructure.logger.child({ component: 'conversation-workflow' }),

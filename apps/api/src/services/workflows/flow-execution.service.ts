@@ -1,4 +1,5 @@
 import { isLocalRepositoryImportExecutionOwner } from './repository-import-execution-owner';
+import { isCliSequencedWorkflow } from './conversation-workflow-ownership';
 import { isLocalApplication } from '../../deployment-environment';
 import { resolveRepositoryImportFlowIdentity } from '../../workflows/repository-import-legacy-compatibility';
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
@@ -1109,9 +1110,10 @@ export class FlowExecutionService {
       }
     }
 
-    if (!workflowId) {
+    // The CLI sequences these workflows and asks only once its own workflow has ended.
+    if (!workflowId || isCliSequencedWorkflow(workflowName)) {
       this.logger.debug(
-        `Conversation ${conversationId} has no workflowId; returning workflowState=terminal terminalPromptType=${flow.terminalPromptType}`,
+        `Conversation ${conversationId} has no workflow-service run (workflowId=${workflowId ?? 'null'}, workflowName=${flow.id}); returning workflowState=terminal terminalPromptType=${flow.terminalPromptType}`,
       );
       return {
         workflowState: WorkflowState.Terminal,

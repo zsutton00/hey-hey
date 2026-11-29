@@ -1,3 +1,4 @@
+import { CodingPlanVersionSchema } from '../../generated/coding-plan.schemas';
 import { servicePlaceChoicesSchema } from '../service-place-choice-schema';
 import { recordedEditSchema } from './recorded-edit-schema';
 import { taskMonitorLaunchConfigInputSchema as taskMonitorLaunchConfigV2Schema } from './task-monitor-launch-config';
@@ -432,6 +433,14 @@ const workflowInputReviewAnswerV2Schema = z
     nodeId: z.string().min(1),
     action: z.string().min(1),
     payload: z.record(z.string(), z.unknown()).optional(),
+    reviewedCodingPlan: z
+      .object({
+        versionMessageId: uuid,
+        approvedVersion: CodingPlanVersionSchema,
+        planningDiscussion: z.string(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

@@ -34,6 +34,7 @@ import {
   AgentOperationSnapshot,
   AgentTriggerWorkflowInput,
   ConversationWorkflowOwner,
+  ReviewedCodingPlan,
   SubmitWorkflowAnswerRequestDto,
   SubmitWorkflowAnswerResponseDto,
   SystemMessageData,
@@ -160,11 +161,14 @@ function buildCliWorkflowAnswerTrigger({
   request,
   triggerMessageId,
   answerMessageId,
+  reviewedCodingPlan,
 }: {
   operation: AgentOperation;
   request: SubmitWorkflowAnswerRequestDto;
   triggerMessageId: MessageId;
   answerMessageId: MessageId;
+  /** The plan an approval names, as resolved from the persisted conversation. */
+  reviewedCodingPlan: ReviewedCodingPlan | null;
 }): AgentTriggerWorkflowInput {
   const { nodeId, action, payload } = request.input;
   return {
@@ -182,6 +186,7 @@ function buildCliWorkflowAnswerTrigger({
         nodeId,
         action,
         ...(payload !== undefined ? { payload } : {}),
+        ...(reviewedCodingPlan ? { reviewedCodingPlan } : {}),
       },
     },
   };
@@ -353,6 +358,7 @@ export class AgentOperationWorkflowAnswerService {
         });
       }
 
+      let reviewedCodingPlan: ReviewedCodingPlan | null = null;
       if (request.input.nodeId === 'feature-sync-coding-plan') {
         const parsedAnswer = CodingPlanWorkflowAnswerSchema.safeParse({
           action: request.input.action,
@@ -371,7 +377,10 @@ export class AgentOperationWorkflowAnswerService {
           ),
         );
         if (answer.payload.responseType === 'coding_plan_version_approval_v1') {
-          resolveReviewedCodingPlan(rows, answer.payload.versionMessageId);
+          reviewedCodingPlan = resolveReviewedCodingPlan(
+            rows,
+            answer.payload.versionMessageId,
+          ) satisfies ReviewedCodingPlan;
           this.logger.debug('Coding Plan approval context validated', {
             conversationId: request.conversationId,
             agentSessionId: request.agentSessionId,
@@ -434,6 +443,7 @@ export class AgentOperationWorkflowAnswerService {
               request,
               triggerMessageId: reserved.triggerMessageId,
               answerMessageId: evidence.id as MessageId,
+              reviewedCodingPlan,
             }),
           },
         });

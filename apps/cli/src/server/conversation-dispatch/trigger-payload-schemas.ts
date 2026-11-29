@@ -115,7 +115,7 @@ const featureSyncDiscrepancyShape = {
   proposal: z.string().optional(),
 } satisfies Record<keyof FeatureSyncDiscrepancy, z.ZodTypeAny>;
 
-const featureSyncDiscrepancySchema = z.object(featureSyncDiscrepancyShape);
+export const featureSyncDiscrepancySchema = z.object(featureSyncDiscrepancyShape);
 
 const planShapingFeatureSyncItemDecisionShape = {
   itemId: z.string(),

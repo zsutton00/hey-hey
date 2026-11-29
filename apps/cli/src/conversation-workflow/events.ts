@@ -1,9 +1,21 @@
+import type { ReviewedCodingPlan } from '@hey-hey/contracts/agent-bridge';
+
 import type { SubmissionToolAction } from '../agents/submission-tools/types';
 import type { WorkflowTurnSettlement } from './turn-boundary';
 
+/** The canonical entity a launch is about, when the start names one. */
+export interface ConversationWorkflowLaunchEntity {
+  readonly entityType: string;
+  readonly entityId: string;
+}
+
 /** Everything that can move a conversation workflow. */
 export type ConversationWorkflowEvent =
-  | { readonly type: 'launch'; readonly kickoffText?: string }
+  | {
+      readonly type: 'launch';
+      readonly kickoffText?: string;
+      readonly entity?: ConversationWorkflowLaunchEntity;
+    }
   | { readonly type: 'text_reply'; readonly messageId: string; readonly text: string }
   | {
       readonly type: 'review_answer';
@@ -12,6 +24,8 @@ export type ConversationWorkflowEvent =
       readonly step: string;
       readonly action: SubmissionToolAction['action'];
       readonly payload?: SubmissionToolAction['payload'];
+      /** The reviewed plan the API resolved for an accepted Coding Plan approval. */
+      readonly reviewedCodingPlan?: ReviewedCodingPlan;
     }
   | ({ readonly type: 'turn_outcome' } & WorkflowTurnSettlement);
 

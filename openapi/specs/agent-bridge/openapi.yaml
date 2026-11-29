@@ -404,6 +404,8 @@ components:
       $ref: ../schemas/trigger-payloads.yaml#/UserMessagePromptPayload
     WorkflowInputPromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/WorkflowInputPromptPayload
+    ReviewedCodingPlan:
+      $ref: ../schemas/trigger-payloads.yaml#/ReviewedCodingPlan
     RepositoryFeatureEnrichmentPromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/RepositoryFeatureEnrichmentPromptPayload
     RepositoryFeatureEnrichmentRequest:

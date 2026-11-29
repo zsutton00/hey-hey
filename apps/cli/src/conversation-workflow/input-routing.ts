@@ -26,6 +26,8 @@ export type ConversationWorkflowInputRouting =
   | { readonly status: 'not_bound'; readonly reason: 'not_found' | 'different_owner' }
   | { readonly status: 'step_mismatch' }
   | { readonly status: 'operation_mismatch' }
+  /** The workflow could not take what the input needs, such as an approved plan's runtime. */
+  | { readonly status: 'refused' }
   | { readonly status: 'unavailable' };
 
 /**
@@ -109,6 +111,8 @@ export async function routeConversationWorkflowInput(
     case 'ignored_not_accepted':
     case 'ignored_foreign_turn':
       return { status: 'step_mismatch' };
+    case 'refused':
+      return { status: 'refused' };
     case 'not_found':
       return { status: 'not_bound', reason: 'not_found' };
     case 'unavailable':

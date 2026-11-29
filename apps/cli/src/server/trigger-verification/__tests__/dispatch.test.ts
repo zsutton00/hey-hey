@@ -2791,8 +2791,13 @@ describe('createTestRouter', () => {
               launch: {
                 target: 'waiting',
                 actions: assign(({ event }) =>
-                  event.type === 'launch' && event.kickoffText !== undefined
-                    ? { kickoff: event.kickoffText }
+                  event.type === 'launch'
+                    ? {
+                        ...(event.kickoffText !== undefined ? { kickoff: event.kickoffText } : {}),
+                        ...(event.entity
+                          ? { focus: `${event.entity.entityType}:${event.entity.entityId}` }
+                          : {}),
+                      }
                     : {},
                 ),
               },
@@ -2870,10 +2875,12 @@ describe('createTestRouter', () => {
       };
     };
 
-    it('binds the Run, then saves the workflow with the submitted text as its kickoff', async () => {
+    it('binds the Run, then saves the workflow with the submitted text and task as its kickoff', async () => {
+      const taskId = 'c0000000-0000-4000-8000-000000000002';
       const { acknowledgement, lookup, createRun, sendMessage } = await startWith(
         cliWorkflowStart({
           promptType: 'workflow_kickoff',
+          entity: { entityType: 'TASK', entityId: taskId },
           userMessage: 'Plan the billing export',
         }),
       );
@@ -2889,7 +2896,10 @@ describe('createTestRouter', () => {
         workflowType: WorkflowName.FeatureSync,
         runId: AGENT_SESSION_ID,
         active: true,
-        routing: { step: 'waiting', references: { kickoff: 'Plan the billing export' } },
+        routing: {
+          step: 'waiting',
+          references: { kickoff: 'Plan the billing export', focus: `TASK:${taskId}` },
+        },
       });
     });
 

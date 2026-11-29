@@ -965,6 +965,109 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
     expect(dispatchService.nudge).not.toHaveBeenCalled();
   });
 
+  describe('approving a Coding Plan the CLI sequences', () => {
+    const SERVICE_ID = '80000000-0000-4000-8000-000000000001';
+    const FIRST_PLAN_ID = '80000000-0000-4000-8000-000000000002';
+    const CURRENT_PLAN_ID = '80000000-0000-4000-8000-000000000003';
+    const planMessage = (id: string, markdown: string) => ({
+      id,
+      type: 'SYSTEM',
+      parentMessageId: null,
+      data: {
+        response: 'Here is the plan.',
+        uiElements: [
+          {
+            type: 'coding_plan_version',
+            payload: {
+              responseType: 'coding_plan_version_v1',
+              markdown,
+              requiredServiceIds: [SERVICE_ID],
+            },
+          },
+        ],
+      },
+    });
+    const conversation = [
+      planMessage(FIRST_PLAN_ID, '## First plan'),
+      {
+        id: '80000000-0000-4000-8000-000000000004',
+        type: 'USER',
+        parentMessageId: FIRST_PLAN_ID,
+        data: { agentInput: { userMessage: 'Make it weekly' } },
+      },
+      planMessage(CURRENT_PLAN_ID, '## Weekly plan'),
+    ];
+    const approve = (versionMessageId: string) =>
+      answer({
+        nodeId: 'feature-sync-coding-plan',
+        parentMessageId: versionMessageId as MessageId,
+        action: 'APPROVED',
+        payload: {
+          responseType: 'coding_plan_version_approval_v1',
+          versionMessageId,
+          feedback: 'Ship it behind a flag',
+          runtime: { provider: 'codex', model: 'gpt-5-codex' },
+        },
+      });
+
+    it('sends the approval to the CLI with the reviewed plan it names, resolved from the saved conversation', async () => {
+      const { service, tx, addMessageInTransaction } = buildCliService({
+        workflowName: WorkflowName.FeatureSync,
+        workflowId: null,
+      });
+      tx.message.findMany.mockResolvedValue(conversation);
+
+      await service.admit({
+        request: approve(CURRENT_PLAN_ID),
+        principal,
+        admission,
+        executionOwner: 'owner-1',
+      });
+
+      const trigger = addMessageInTransaction.mock.calls.find(
+        ([, message]) => message.type === 'SYSTEM',
+      )?.[1];
+      expect(trigger.data.triggersAgent.payload.input).toEqual({
+        kind: 'review_answer',
+        nodeId: 'feature-sync-coding-plan',
+        action: 'APPROVED',
+        payload: expect.objectContaining({ versionMessageId: CURRENT_PLAN_ID }),
+        reviewedCodingPlan: {
+          versionMessageId: CURRENT_PLAN_ID,
+          approvedVersion: {
+            responseType: 'coding_plan_version_v1',
+            markdown: '## Weekly plan',
+            requiredServiceIds: [SERVICE_ID],
+          },
+          planningDiscussion: expect.stringContaining('Make it weekly'),
+        },
+      });
+    });
+
+    it('refuses an approval of an outdated plan before saving or sending anything', async () => {
+      const { service, addMessageInTransaction, dispatchService, tx } =
+        buildCliService({
+          workflowName: WorkflowName.FeatureSync,
+          workflowId: null,
+        });
+      tx.message.findMany.mockResolvedValue(conversation);
+
+      await expect(
+        service.admit({
+          request: approve(FIRST_PLAN_ID),
+          principal,
+          admission,
+          executionOwner: 'owner-1',
+        }),
+      ).rejects.toThrow(
+        'The reviewed planning context is missing or has changed',
+      );
+
+      expect(addMessageInTransaction).not.toHaveBeenCalled();
+      expect(dispatchService.nudge).not.toHaveBeenCalled();
+    });
+  });
+
   it('keeps answers for a workflow-service conversation on the workflow service', async () => {
     const { service, tx, dispatchService } = buildCliService({
       workflowName: WorkflowName.PlanFromDesignDoc,
