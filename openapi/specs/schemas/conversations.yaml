@@ -8837,6 +8837,12 @@ UserMessageDataCodeReview:
             `user_message` trigger payload's `runtime` so the review sub-agent
             for that one Turn runs on exactly this selection. Absent when the
             user made no selection.
+        includeWalkthrough:
+          type: boolean
+          description: >-
+            Whether this Review writes and saves the CHANGE_WALKTHROUGH report.
+            Copied by the API onto the signed `user_message` trigger payload's
+            `includeWalkthrough`. Absent means true.
 
 UserMessageDataImplement:
   allOf:

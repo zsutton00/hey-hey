@@ -92,8 +92,47 @@ describe('reviewHandler', () => {
       serviceCount: 0,
       hasLaunchServiceId: false,
       worktreeServiceCount: 0,
+      includeWalkthrough: true,
       integrationTrigger: null,
     });
+  });
+
+  it.each([{}, { includeWalkthrough: true }])(
+    'asks for and requires the walkthrough for %o',
+    async (payload) => {
+      const prepared = await reviewHandler.prepare!(
+        { agentic_session_id: '55555555-5555-4555-8555-555555555555' } as AgenticSession,
+        payload,
+        { logger: logger() } as unknown as PromptTypeHandlerDeps,
+        contextWithReplies([]),
+      );
+
+      expect(reviewHandler.buildPrompt(prepared.payload)).toContain('## Guided change explanation');
+      expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual(reviewHandler.reports);
+    },
+  );
+
+  it('neither asks for nor requires the walkthrough when the Review opted out', async () => {
+    const prepared = await reviewHandler.prepare!(
+      { agentic_session_id: '55555555-5555-4555-8555-555555555555' } as AgenticSession,
+      { includeWalkthrough: false },
+      { logger: logger() } as unknown as PromptTypeHandlerDeps,
+      contextWithReplies([]),
+    );
+    const prompt = reviewHandler.buildPrompt(prepared.payload);
+
+    expect(prompt).not.toContain('## Guided change explanation');
+    expect(prompt).not.toContain('required CHANGE_WALKTHROUGH');
+    expect(prompt).toContain('No change walkthrough is requested for this run');
+    for (const section of ['**Assessment:**', '**Findings:**', '**Questions:**']) {
+      expect(prompt).toContain(section);
+    }
+    expect(prompt).toContain('**Verification:**');
+    expect(prompt).toContain('## Hint Review');
+    expect(prompt).toContain('Do not edit code, tests, configuration or project artifacts');
+    expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual([
+      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: false },
+    ]);
   });
 
   it('retains every recent user reply on the prepared payload for the subagent prompt', async () => {

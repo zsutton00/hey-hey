@@ -74,11 +74,16 @@ export const buildFollowupAgentInput = (
   userMessage: string,
   agentOverride?: FollowupAgentOverride,
   skillSelection?: AgentSkillSelection,
+  includeWalkthrough?: boolean,
 ): UserMessageAgentInput => {
   const agentInput = {
     promptType,
     userMessage,
     ...(skillSelection ? { skillSelection } : {}),
+    ...(promptType === LocalPromptType.CodeReview &&
+    includeWalkthrough !== undefined
+      ? { includeWalkthrough }
+      : {}),
   } as UserMessageDataCommit | UserMessageDataCodeReview;
   if (!agentOverride || !OVERRIDE_PROMPT_TYPES.has(promptType)) {
     return agentInput;

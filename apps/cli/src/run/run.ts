@@ -91,6 +91,7 @@ import type {
   PromptTypeHandlerDeps,
   PromptTypeHandler,
   RecentUserReply,
+  ReportSpec,
 } from '../agents/prompt-type-handler';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
 import {
@@ -914,6 +915,8 @@ export class Run {
    */
   private _currentHandlerSpan: {
     promptType: string;
+    /** Everything the span's Turns declared; one Turn may declare fewer than another. */
+    declaredReports: ReportSpec[];
     chainStartIndex: number;
     madeChanges: boolean;
   } | null = null;
@@ -4701,7 +4704,11 @@ export class Run {
         await this.runStore.recordRunStartedPromptType(this.runId, ctx.handler.promptType);
         this._startedPromptTypes.add(ctx.handler.promptType);
       }
-      this.openOrTransitionHandlerSpan(ctx.handler.promptType);
+      const turnPayload = ctx.preparedPayload ?? input.payload;
+      this.openOrTransitionHandlerSpan(
+        ctx.handler.promptType,
+        ctx.handler.reportsForTurn?.(turnPayload) ?? ctx.handler.reports,
+      );
 
       turn = new Turn({
         turnId,
@@ -4710,7 +4717,7 @@ export class Run {
         attachments: ctx.input.attachments ?? [],
         handler: ctx.handler,
         effectiveRole: resolveHandlerSessionRole(ctx.handler, this.session),
-        payload: ctx.preparedPayload ?? input.payload,
+        payload: turnPayload,
         externalAgentNodeId: this.triggerContext?.externalAgentNodeId ?? null,
         triggerMessageId: this.triggerContext?.triggerMessageId ?? null,
         runner,
@@ -4832,9 +4839,13 @@ export class Run {
    * `chainStartIndex` reflects the chain length at the moment this handler
    * began running.
    */
-  private openOrTransitionHandlerSpan(promptType: string): void {
+  private openOrTransitionHandlerSpan(
+    promptType: string,
+    declaredReports: readonly ReportSpec[],
+  ): void {
     const current = this._currentHandlerSpan;
     if (current?.promptType === promptType) {
+      current.declaredReports.push(...declaredReports);
       return;
     }
     const priorPromptType = current?.promptType ?? null;
@@ -4843,6 +4854,7 @@ export class Run {
     }
     this._currentHandlerSpan = {
       promptType,
+      declaredReports: [...declaredReports],
       chainStartIndex: this._reportChain.length,
       madeChanges: false,
     };
@@ -4869,13 +4881,8 @@ export class Run {
     }
     this._currentHandlerSpan = null;
 
-    const handler = this.promptTypeRegistry.get(span.promptType);
-    if (!handler) {
-      return;
-    }
-
     const spanReports = this._reportChain.slice(span.chainStartIndex);
-    const miss = evaluateDeclaredReports(handler, spanReports, span.madeChanges);
+    const miss = evaluateDeclaredReports(span.declaredReports, spanReports, span.madeChanges);
     if (!miss) return;
 
     this.logger.warn('runtime.handler_span.report_contract_missed', {

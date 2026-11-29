@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { z as durable } from 'zod/v4';
 import { LocalPromptType, type AgentTrigger } from '@hey-hey/contracts/agent-bridge';
 import {
-  storedReviewEntryV17Schema,
-  storedTriggerFrameV17Schema,
-  type StoredDirectPromptTypeV17,
-  type StoredTriggerFrameV17,
-} from './storage-schema/v17';
+  storedReviewEntryV18Schema,
+  storedTriggerFrameV18Schema,
+  type StoredDirectPromptTypeV18,
+  type StoredTriggerFrameV18,
+} from './storage-schema/v18';
 import type { ReadableInputRecord } from './input-admission-codec';
 const id = z.string().uuid();
 export const collaborationPayloadSchema = z.object({
@@ -96,7 +96,7 @@ type AdmittedDirectPromptType = Exclude<
 >;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const admittedPromptTypesAreStorable: Same<AdmittedDirectPromptType, StoredDirectPromptTypeV17> =
+const admittedPromptTypesAreStorable: Same<AdmittedDirectPromptType, StoredDirectPromptTypeV18> =
   true;
 
 /** Maps an already-verified, already-validated wire trigger into its stored v2 shape. */
@@ -104,22 +104,22 @@ export const toStoredTriggerFrame = (
   conversationId: string | null,
   signedEvent: AgentTrigger,
   validatedPayload: unknown,
-): StoredTriggerFrameV17 =>
-  storedTriggerFrameV17Schema.parse({
+): StoredTriggerFrameV18 =>
+  storedTriggerFrameV18Schema.parse({
     conversationId,
     signedEvent: durable.json().parse(signedEvent),
     event: {
       ...signedEvent,
       ...(validatedPayload !== undefined ? { payload: validatedPayload } : {}),
     },
-  }) as StoredTriggerFrameV17;
+  }) as StoredTriggerFrameV18;
 
 /** The replay check reads only the stored conversation and signed bytes, never the event. */
-export const storedSignedTriggerSchema = storedTriggerFrameV17Schema.pick({
+export const storedSignedTriggerSchema = storedTriggerFrameV18Schema.pick({
   conversationId: true,
   signedEvent: true,
 });
 
 /** Recognize the canonical shared Review entry point from the stored record, in any state. */
 export const isReviewAdmission = (record: ReadableInputRecord): boolean =>
-  record.kind === 'trigger_frame' && storedReviewEntryV17Schema.safeParse(record.payload).success;
+  record.kind === 'trigger_frame' && storedReviewEntryV18Schema.safeParse(record.payload).success;

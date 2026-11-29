@@ -275,7 +275,67 @@ describe("FollowupActionModal", () => {
       provider: ConversationStartRunRequestDtoProviderEnum.Opencode,
       model: "glm-5.3",
       reasoningEffort: "low",
+      includeWalkthrough: true,
     });
+  });
+
+  const walkthroughCheckbox = () =>
+    screen.getByRole("checkbox", { name: "Include change walkthrough" });
+
+  it("includes the walkthrough until the user turns it off, and remembers that", async () => {
+    const onSubmit = vi.fn();
+    const { unmount } = renderModal({ onSubmit });
+    const user = userEvent.setup();
+    expect(walkthroughCheckbox()).toBeChecked();
+
+    // The choice is remembered on toggle, even if the dialog is then dismissed.
+    await user.click(walkthroughCheckbox());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    unmount();
+    renderModal({ onSubmit });
+
+    expect(walkthroughCheckbox()).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeWalkthrough: false }),
+    );
+
+    await user.click(walkthroughCheckbox());
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeWalkthrough: true }),
+    );
+  });
+
+  it("shows another dialog's remembered walkthrough choice when reopened", async () => {
+    const { rerender, props } = renderModal({ open: false });
+    const other = renderModal();
+    const user = userEvent.setup();
+    await user.click(walkthroughCheckbox());
+    other.unmount();
+
+    rerender(<FollowupActionModal {...props} open />);
+
+    expect(walkthroughCheckbox()).not.toBeChecked();
+  });
+
+  it("includes the walkthrough when the remembered choice cannot be read", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    renderModal();
+
+    expect(walkthroughCheckbox()).toBeChecked();
+  });
+
+  it("offers no walkthrough choice on Commit", () => {
+    renderModal({ surfaceId: COMMIT_SURFACE_ID, submitLabel: "Commit" });
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Include change walkthrough" }),
+    ).not.toBeInTheDocument();
   });
 
   it("disables the selector and Fast mode while submitting", () => {

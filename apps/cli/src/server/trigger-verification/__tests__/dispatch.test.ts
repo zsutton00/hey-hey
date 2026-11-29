@@ -1529,6 +1529,34 @@ describe('createTestRouter', () => {
       },
     );
 
+    it.each([true, false])(
+      'carries includeWalkthrough=%s onto the Review Turn request',
+      async (includeWalkthrough) => {
+        const { sendMessage } = await dispatchFollowUp({
+          handlerPromptType: 'code_review',
+          userMessage: 'focus',
+          attachments: [],
+          includeWalkthrough,
+        });
+
+        expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
+          promptType: 'code_review',
+          payload: { userMessage: 'focus', includeWalkthrough },
+        });
+      },
+    );
+
+    it('drops a walkthrough choice on a handler other than Review', async () => {
+      const { sendMessage } = await dispatchFollowUp({
+        handlerPromptType: 'commit',
+        userMessage: 'focus',
+        attachments: [],
+        includeWalkthrough: false,
+      });
+
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
     it('drops a selection on a handler that does not take one', async () => {
       const { sendMessage, logger } = await dispatchFollowUp({
         handlerPromptType: 'coding_freeform',

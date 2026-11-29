@@ -26,6 +26,7 @@ import {
 } from './run.test-support';
 
 import type { PromptTypeHandler, PromptTypeHandlerDeps } from '../agents/prompt-type-handler';
+import { reviewHandler } from '../agents/review-subagent/review.handler';
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
 import { makeCreateReportProxy } from '../agents/submission-tools/create-report-proxy.test-support';
 import type { SubmissionToolDeclaration } from '../agents/submission-tools/types';
@@ -128,6 +129,7 @@ const getHandler = (promptType: string | undefined): PromptTypeHandler<unknown> 
   if (promptType === 'free_form') return freeFormHandler;
   if (promptType === 'coding_freeform') return codingFreeformHandler;
   if (promptType === 'quick') return quickHandler;
+  if (promptType === 'code_review') return reviewHandler as PromptTypeHandler<unknown>;
   return undefined;
 };
 
@@ -231,11 +233,13 @@ const makeInput = (
     | 'feature_sync_analyze'
     | 'free_form'
     | 'coding_freeform'
-    | 'quick',
+    | 'quick'
+    | 'code_review',
+  payload: Record<string, unknown> = {},
 ): InternalRunPromptRequest =>
   ({
     promptType,
-    payload: { promptType, userMessage: 'go' },
+    payload: { promptType, userMessage: 'go', ...payload },
     references: { resolved: [], unresolved: [] },
     triggerMessageId: null,
   }) as unknown as InternalRunPromptRequest;
@@ -648,6 +652,41 @@ describe('Run handler-span report-emission contract', () => {
     });
     expect(findWarn(collaborators, 'runtime.handler_span.report_contract_missed')).toBeNull();
   });
+
+  it.each([
+    { reviews: [{}], missing: ['CHANGE_WALKTHROUGH'] },
+    { reviews: [{ includeWalkthrough: true }], missing: ['CHANGE_WALKTHROUGH'] },
+    { reviews: [{ includeWalkthrough: false }], missing: null },
+    // A later opted-out Review does not excuse an earlier one that owed the walkthrough.
+    { reviews: [{}, { includeWalkthrough: false }], missing: ['CHANGE_WALKTHROUGH'] },
+  ])(
+    'expects the walkthrough only of Reviews that include it: $reviews',
+    async ({ reviews, missing }) => {
+      const pickRunner: (ctx: RunnerContext) => Runner = () => ({
+        run: async () => {
+          // No walkthrough is written.
+        },
+      });
+      const collaborators = makeCollaborators(pickRunner);
+      const run = new Run(makeRunArgs(), collaborators);
+
+      for (const payload of reviews) {
+        await run.handleMessage(makeInput('code_review', payload));
+        await drainMicrotasks();
+      }
+      run.cleanup();
+
+      const warn = findWarn(collaborators, 'runtime.handler_span.report_contract_missed');
+      if (missing === null) {
+        expect(warn).toBeNull();
+      } else {
+        expect(warn?.args[1]).toMatchObject({
+          promptType: 'code_review',
+          missingReportTypes: missing,
+        });
+      }
+    },
+  );
 
   it('does not surface enforcement to the user — no processing message gets a failure body', async () => {
     const pickRunner: (ctx: RunnerContext) => Runner = () => ({

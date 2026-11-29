@@ -348,7 +348,12 @@ export const toRunPromptRequest = (event: ConversationPromptEvent): LocalRunProm
     }
     if (handlerPromptType === LocalPromptType.CodeReview) {
       return {
-        ...buildCodeReviewRequest(message.userMessage, message.skillSelection, message.runtime),
+        ...buildCodeReviewRequest(
+          message.userMessage,
+          message.skillSelection,
+          message.runtime,
+          message.includeWalkthrough,
+        ),
         attachments: message.attachments,
       };
     }

@@ -2396,6 +2396,13 @@ UserMessagePromptPayload:
         The one Service and confirmed place a `commit` follow-up is limited
         to, preserved from UserMessageData.agentInput.scope. Absent for a
         commit of every Service in the Run. Valid only for `commit`.
+    includeWalkthrough:
+      type: boolean
+      description: >
+        Whether this `code_review` follow-up writes and saves the
+        CHANGE_WALKTHROUGH report, preserved from
+        UserMessageData.agentInput. Absent means true. Valid only for
+        `code_review`.
 
 StagedBrowserTabReference:
   type: object

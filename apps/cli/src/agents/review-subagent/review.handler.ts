@@ -77,6 +77,10 @@ const REVIEW_SUBAGENT_BUILTIN_ALLOWED_TOOLS: readonly string[] = [
  */
 const reviewAddUserMessage = (): string | null => null;
 
+/** A caller that does not say, including automated Review, gets the walkthrough. */
+const includesWalkthrough = (payload: LocalCodeReviewPromptPayload): boolean =>
+  payload.includeWalkthrough ?? true;
+
 export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromptPayload> = {
   id: 'code_review',
   sessionRole: SessionRole.Review,
@@ -105,6 +109,14 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
     adapterId: 'review-subagent',
   },
 
+  reportsForTurn(payload: LocalCodeReviewPromptPayload) {
+    if (includesWalkthrough(payload)) {
+      return this.reports;
+    }
+
+    return this.reports.filter((report) => report.reportType !== ReportType.ChangeWalkthrough);
+  },
+
   async prepare(run, payload, deps, ctx?: PromptTypeHandlerContext) {
     const services = run.services ?? [];
     const recentUserReplies = ctx?.recentUserReplies ?? [];
@@ -126,6 +138,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
     deps.logger.debug('local.review.prepare.session_scoped', {
       runId: run.agentic_session_id,
       hasFocusMessage: payload.userMessage !== undefined,
+      includeWalkthrough: includesWalkthrough(payload),
       recentUserReplyCount: recentUserReplies.length,
       serviceCount: services.length,
       hasLaunchServiceId: Boolean(run.launchServiceId),
@@ -147,6 +160,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       recentUserReplies: enriched._recentUserReplies ?? [],
       ...(enriched._integrationContext ? { integrationContext: enriched._integrationContext } : {}),
       ...(payload.userMessage !== undefined ? { userMessage: payload.userMessage } : {}),
+      includeWalkthrough: includesWalkthrough(payload),
     });
   },
 

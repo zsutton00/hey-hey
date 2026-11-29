@@ -220,6 +220,8 @@ export interface LocalCommitPromptPayload {
 
 export interface LocalCodeReviewPromptPayload {
   userMessage?: string;
+  /** Whether Review writes the CHANGE_WALKTHROUGH report. Absent means true. */
+  includeWalkthrough?: boolean;
 }
 
 export type LocalImplementPromptPayload =

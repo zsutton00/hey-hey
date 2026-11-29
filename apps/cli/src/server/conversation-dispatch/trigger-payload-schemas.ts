@@ -195,7 +195,9 @@ const featureTreeConversationPayloadSchema = z.object({
   userMessage: z.string().optional(),
 });
 
-const codeReviewPromptPayloadSchema = z.object({ userMessage: z.string().optional() }).strict();
+const codeReviewPromptPayloadSchema = z
+  .object({ userMessage: z.string().optional(), includeWalkthrough: z.boolean().optional() })
+  .strict();
 
 const runtimeSelectionSchema = z
   .object({
@@ -635,6 +637,7 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
       featureSyncContext: featureSyncUserMessageContextSchema.optional(),
       runtime: runtimeSelectionSchema.optional(),
       commitScope: commitScopeSchema.optional(),
+      includeWalkthrough: z.boolean().optional(),
     })
     .superRefine((data, ctx) => {
       if (
@@ -723,6 +726,16 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
           code: z.ZodIssueCode.custom,
           path: ['commitScope'],
           message: 'commitScope is only valid for commit follow-ups',
+        });
+      }
+      if (
+        data.includeWalkthrough !== undefined &&
+        data.handlerPromptType !== LocalPromptType.CodeReview
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['includeWalkthrough'],
+          message: 'includeWalkthrough is only valid for code_review follow-ups',
         });
       }
     });
@@ -1095,6 +1108,12 @@ type _UserMessageRuntimeType = Expect<
 >;
 type _UserMessageCommitScopeType = Expect<
   Equal<z.infer<UserMessagePayloadSchema>['commitScope'], UserMessagePromptPayload['commitScope']>
+>;
+type _UserMessageIncludeWalkthroughType = Expect<
+  Equal<
+    z.infer<UserMessagePayloadSchema>['includeWalkthrough'],
+    UserMessagePromptPayload['includeWalkthrough']
+  >
 >;
 /* eslint-enable @typescript-eslint/no-unused-vars */
 

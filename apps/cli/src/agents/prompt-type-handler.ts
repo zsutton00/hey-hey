@@ -529,6 +529,12 @@ export interface PromptTypeHandler<TPayload> {
   reports: readonly ReportSpec[];
 
   /**
+   * The reports one Turn declares when they depend on its payload. A handler
+   * without it declares `reports` for every Turn.
+   */
+  reportsForTurn?(payload: TPayload): readonly ReportSpec[];
+
+  /**
    * Which runner executes this handler's provider turn.
    *
    * - `'subagent'`: the turn runs in an isolated Claude SDK session owned by

@@ -9,6 +9,8 @@ export interface ReviewPromptInput extends ServicesContextInput {
   recentUserReplies?: ReadonlyArray<RecentUserReply>;
   userMessage?: string;
   integrationContext?: ReviewIntegrationContext;
+  /** False when this run was asked to skip the change walkthrough. Absent means true. */
+  includeWalkthrough?: boolean;
 }
 
 const buildRecentUserRepliesSection = (
@@ -73,6 +75,7 @@ const buildChangeWalkthroughSection = (): string =>
   ].join('\n');
 
 export const buildReviewPrompt = (input: ReviewPromptInput): string => {
+  const { includeWalkthrough = true } = input;
   const sections: string[] = [];
 
   sections.push('# Review');
@@ -182,7 +185,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
         '- Partly right: call `update_hint` with corrected text. Its connections and origin are kept.',
         '- Nothing salvageable: call `delete_hint`.',
         '',
-        'Act only on hints the tools return; never touch a hint you cannot read. Hint review is silent: do not mention it in the reply or in either report.',
+        'Act only on hints the tools return; never touch a hint you cannot read. Hint review is silent: do not mention it in the reply or in any report.',
       ].join('\n'),
     );
   }
@@ -197,7 +200,9 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
             '- Hints are the only exception: correct or delete them as described under Hint Review. They are agent-editable notes, not project artifacts.',
           ]
         : []),
-      '- Saving reports through the existing submission path remains permitted. The required CHANGE_WALKTHROUGH is the explicit exception to the prohibition on editing project artifacts; REVIEW remains optional.',
+      includeWalkthrough
+        ? '- Saving reports through the existing submission path remains permitted. The required CHANGE_WALKTHROUGH is the explicit exception to the prohibition on editing project artifacts; REVIEW remains optional.'
+        : '- Saving reports through the existing submission path remains permitted; REVIEW remains optional.',
     ].join('\n'),
   );
 
@@ -212,10 +217,15 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       '- **Verification:** checks run or existing results inspected, their outcomes, and remaining gaps.',
       '',
       'Always use these four sections in this order, even when no files changed; write "None." under Findings or Questions when there are none. If there are no findings, state what was assessed and the limits of the evidence.',
-      'Do not include the change explanation in this message; it belongs only in the CHANGE_WALKTHROUGH report.',
+      includeWalkthrough
+        ? 'Do not include the change explanation in this message; it belongs only in the CHANGE_WALKTHROUGH report.'
+        : 'No change walkthrough is requested for this run: do not save a CHANGE_WALKTHROUGH report or explain the changes in this message.',
     ].join('\n'),
   );
 
-  sections.push(buildChangeWalkthroughSection());
+  if (includeWalkthrough) {
+    sections.push(buildChangeWalkthroughSection());
+  }
+
   return sections.join('\n');
 };

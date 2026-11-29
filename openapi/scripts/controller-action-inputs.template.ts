@@ -125,6 +125,10 @@ export function messageControllerInputs(
       ...(input.promptType === "commit" && input.scope
         ? { commitScope: input.scope }
         : {}),
+      ...(input.promptType === "code_review" &&
+      input.includeWalkthrough !== undefined
+        ? { includeWalkthrough: input.includeWalkthrough }
+        : {}),
     },
   };
 }

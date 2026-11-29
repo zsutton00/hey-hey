@@ -299,3 +299,32 @@ export const writeSurfaceSelection = (
     // localStorage unavailable or quota exceeded
   }
 };
+
+const INCLUDE_WALKTHROUGH_STORAGE_KEY =
+  "hey-hey:code-review:include-walkthrough";
+
+/**
+ * Whether the user's Reviews include the change walkthrough. True until they
+ * turn it off, including when their choice cannot be read.
+ */
+export const readIncludeWalkthrough = (): boolean => {
+  try {
+    return (
+      getLocalStorage()?.getItem(INCLUDE_WALKTHROUGH_STORAGE_KEY) !== "false"
+    );
+  } catch (error) {
+    console.warn("[reviewWalkthroughMemory] read failed", { error });
+    return true;
+  }
+};
+
+export const writeIncludeWalkthrough = (includeWalkthrough: boolean): void => {
+  try {
+    getLocalStorage()?.setItem(
+      INCLUDE_WALKTHROUGH_STORAGE_KEY,
+      String(includeWalkthrough),
+    );
+  } catch (error) {
+    console.warn("[reviewWalkthroughMemory] write failed", { error });
+  }
+};
