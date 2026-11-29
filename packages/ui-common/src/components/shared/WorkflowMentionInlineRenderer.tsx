@@ -33,6 +33,7 @@ import { ModalWorkOwner } from "../Modals/ModalWorkOwner";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import { DiagramReferenceActions } from "./DiagramReferenceActions";
 import { DiagramElementCardFace } from "./DiagramElementCardFace";
+import { DiagramElementChangedSummary } from "./DiagramElementChangedSummary";
 import { DiagramRoleIconBadge } from "./DiagramRoleIconBadge";
 import {
   DIAGRAM_CARD_ICON_BUTTON_SIZE,
@@ -209,6 +210,7 @@ import { InteractionComponent } from "../InteractionComponent";
 import { getPathService } from "../../services/webPathService";
 import { resolveWorkItemIcon } from "../../utils/entityIcons";
 import {
+  arrangeCardEntityLinks,
   getDirectEntityLinksByNodeId,
   getEdgeNodeName,
   isFlowEdge,
@@ -451,6 +453,11 @@ interface WorkflowStepNodeData extends Record<string, unknown> {
   canStartConnection: boolean;
   title: string;
   summary: string;
+  /**
+   * The summary an update preview replaces. Set only on an existing Diagram
+   * element the update edits, once the current Diagram has loaded.
+   */
+  replacedSummary?: string;
   description: string;
   handles: WorkflowStepHandleState;
   onNodeHover?: (nodeId: string | undefined) => void;
@@ -588,6 +595,8 @@ interface WorkflowGraphModelOptions {
   diffEdgeColors?: Readonly<Record<WorkflowGraphDiffStatus, string>>;
   onExpandReference?: (entityId: string) => void;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  /** The current Diagram's elements, when previewing an update to it. */
+  currentElements?: readonly GraphWorkItem[];
   /** Views that do not pass one draw the default presentation. */
   presentation?: DiagramPresentation;
   /** Connector color for the Architecture presentation in the current theme. */
@@ -813,6 +822,8 @@ interface WorkflowGraphSurfaceProps {
   explorationAncestors?: readonly string[];
   participation?: WorkItemGraphParticipationResponseDto | null;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  /** The current Diagram's elements, when previewing an update to it. */
+  currentElements?: readonly GraphWorkItem[];
   /** For a saved UX flow: the screen marked "You are here"; the flow stays in grid view. */
   currentUxFlowStepId?: string;
 }
@@ -840,6 +851,7 @@ interface WorkflowGraphViewportSurfaceProps {
   open?: boolean;
   onExpandReference?: (entityId: string) => void;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  currentElements?: readonly GraphWorkItem[];
   interaction?: Pick<
     WorkflowGraphSurfaceProps,
     | "mode"
@@ -4088,6 +4100,12 @@ export const buildWorkflowGraphModel = (
   const flowEdges = edges.filter(isFlowEdge);
   const stepById = new Map(steps.map((step) => [step.id, step]));
   const stepIds = new Set(stepById.keys());
+  const currentElementById = new Map(
+    options.currentElements?.map((element) => [element.id, element]),
+  );
+  const summaryMaxLength = isDiagram
+    ? DIAGRAM_CARD_SUMMARY_MAX_LENGTH
+    : undefined;
   // Canonical targets present in the displayed graph keep their displayed
   // (projected) content; only targets outside it are read from the server.
   const projectedReferenceTargetById = new Map<
@@ -4109,6 +4127,7 @@ export const buildWorkflowGraphModel = (
         edges,
         options.directEntityLinks ?? [],
         workflow.projectId,
+        options.diffStatusByEdgeId,
       )
     : new Map<string, WorkflowGraphRenderedEntityLink[]>();
   const highlightedStepIds = toHighlightedIds(options.highlightedStepId);
@@ -4249,6 +4268,19 @@ export const buildWorkflowGraphModel = (
     )
     .map(({ position, step }) => {
       const diffStatus = options.diffStatusByNodeId?.get(step.id);
+      const isCreated =
+        diffStatus === "added" ||
+        (options.createdNodeIds?.has(step.id) ?? false);
+      // An update preview emphasizes what changed on an element that stays.
+      const isUpdatedElement =
+        isDiagram &&
+        presentationState === "added" &&
+        !isCreated &&
+        diffStatus !== "deleted";
+      const currentElement =
+        isUpdatedElement && diffStatus === "changed"
+          ? currentElementById.get(step.id)
+          : undefined;
       const diagramElementMetadata = getDiagramElementMetadata(step);
       const explorationTargetId = resolveDiagramExplorationTarget(
         diagramElementMetadata,
@@ -4307,10 +4339,10 @@ export const buildWorkflowGraphModel = (
           isEditable: Boolean(options.editable),
           canStartConnection: false,
           title: step.name,
-          summary: getStepSummary(
-            step,
-            isDiagram ? DIAGRAM_CARD_SUMMARY_MAX_LENGTH : undefined,
-          ),
+          summary: getStepSummary(step, summaryMaxLength),
+          replacedSummary: currentElement
+            ? getStepSummary(currentElement, summaryMaxLength)
+            : undefined,
           description: getStepDescription(step),
           handles:
             requiredHandlesByStepId.get(step.id) ?? createEmptyHandleState(),
@@ -4319,9 +4351,7 @@ export const buildWorkflowGraphModel = (
             highlightedStepIds.has(step.id) ||
             options.hoveredNodeId === step.id ||
             highlightedEndpointIds.has(step.id),
-          isCreated:
-            diffStatus === "added" ||
-            (options.createdNodeIds?.has(step.id) ?? false),
+          isCreated,
           presentationState,
           diffStatus,
           authoredColor: getAuthoredWorkflowStepColor(step.sections),
@@ -4339,7 +4369,10 @@ export const buildWorkflowGraphModel = (
               )
             : undefined,
           diagramNotation: diagramRole?.notation,
-          directEntityLinks: directEntityLinksByStepId.get(step.id) ?? [],
+          directEntityLinks: arrangeCardEntityLinks(
+            directEntityLinksByStepId.get(step.id) ?? [],
+            isUpdatedElement,
+          ),
           fulfilledByTargets: isDiagram
             ? []
             : (fulfilledByTargetsByStepId.get(step.id) ?? []),
@@ -5331,9 +5364,20 @@ const WorkflowStepCardContent: React.FC<{
         <DiagramElementCardFace
           roleIcon={roleIcon}
           title={data.title}
-          summary={renderInlineMentions(data.summary, "minimal", {
-            disableLinks: data.disableLinks,
-          })}
+          summary={
+            data.replacedSummary === undefined ? (
+              renderInlineMentions(data.summary, "minimal", {
+                disableLinks: data.disableLinks,
+              })
+            ) : (
+              <DiagramElementChangedSummary
+                replacedSummary={data.replacedSummary}
+                summary={data.summary}
+                disableLinks={data.disableLinks}
+                onSolid={Boolean(data.architecture)}
+              />
+            )
+          }
           textColor={
             data.architecture
               ? ARCHITECTURE_TEXT_COLOR
@@ -5507,6 +5551,12 @@ const WorkflowStepNode = memo(
           data.architecture?.tier,
         )
       : undefined;
+    // A changed Diagram element keeps its ordinary colors; only what changed
+    // on it is emphasized. Workflow steps still mark the whole card.
+    const cardDiffStatus =
+      data.isDiagram && data.diffStatus === "changed"
+        ? undefined
+        : data.diffStatus;
     // Mockup screens keep their own surface; only plain blocks are solid.
     const architecture = showsScreen ? undefined : data.architecture;
     // Layout of the plain Diagram card; screens and workflow steps keep their
@@ -5609,7 +5659,7 @@ const WorkflowStepNode = memo(
                   data.isDropTarget,
                   data.isHighlighted,
                   data.isCreated,
-                  data.diffStatus,
+                  cardDiffStatus,
                   data.presentationState,
                   data.authoredColor,
                   data.sizeConfig,
@@ -5658,7 +5708,7 @@ const WorkflowStepNode = memo(
                     data.isDropTarget,
                     data.isHighlighted,
                     data.isCreated,
-                    data.diffStatus,
+                    cardDiffStatus,
                     data.presentationState,
                     data.authoredColor,
                     data.sizeConfig,
@@ -6115,6 +6165,7 @@ const WorkflowGraphViewportSurface: React.FC<
   onExpandReference,
   interaction,
   directEntityLinks,
+  currentElements,
 }) => {
   const reactFlowId = `workflow-graph-${useId().replace(/:/g, "")}`;
   const theme = useTheme();
@@ -6193,6 +6244,7 @@ const WorkflowGraphViewportSurface: React.FC<
         },
         onExpandReference,
         directEntityLinks,
+        currentElements,
         presentation,
         architectureEdgeColor,
       }),
@@ -6212,6 +6264,7 @@ const WorkflowGraphViewportSurface: React.FC<
       diffStatusByEdgeId,
       diffStatusByNodeId,
       directEntityLinks,
+      currentElements,
       theme.palette.success.main,
       theme.palette.error.main,
       viewportWidth,
@@ -7194,6 +7247,7 @@ interface WorkflowGraphFullscreenDialogProps {
   onClose: () => void;
   onExpandReference: (entityId: string) => void;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  currentElements?: readonly GraphWorkItem[];
   interaction?: WorkflowGraphViewportSurfaceProps["interaction"];
 }
 
@@ -7220,6 +7274,7 @@ const WorkflowGraphFullscreenDialog: React.FC<
   onClose,
   onExpandReference,
   directEntityLinks,
+  currentElements,
   interaction,
 }) => (
   <Dialog
@@ -7296,6 +7351,7 @@ const WorkflowGraphFullscreenDialog: React.FC<
         open={open}
         onExpandReference={onExpandReference}
         directEntityLinks={directEntityLinks}
+        currentElements={currentElements}
       />
     </DialogContent>
   </Dialog>
@@ -7700,6 +7756,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   explorationAncestors,
   participation,
   directEntityLinks,
+  currentElements,
   currentUxFlowStepId,
   ...interaction
 }) => {
@@ -7828,6 +7885,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         allowFullscreen={allowFullscreen}
         interaction={{ mode, ...interaction }}
         directEntityLinks={directEntityLinks}
+        currentElements={currentElements}
         onSizeModeChange={setGraphSizeMode}
         onOpenFullscreen={() => {
           setHighlightedEdgeId(undefined);
@@ -7855,6 +7913,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
           workflowHref={resolvedDisableLinks ? undefined : workflowHref}
           interaction={{ mode, ...interaction }}
           directEntityLinks={directEntityLinks}
+          currentElements={currentElements}
           onSizeModeChange={setGraphSizeMode}
           onExpandReference={openExploration}
           open={isFullscreenOpen}

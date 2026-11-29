@@ -190,6 +190,8 @@ export const ARCHITECTURE_CARD_RADIUS: Record<SavedPositionSizeMode, number> = {
 };
 
 export const ARCHITECTURE_TEXT_COLOR = "#FFFFFF";
+/** A bright green stays distinct from white outlines on every block color. */
+export const ARCHITECTURE_PROPOSED_RING_COLOR = "#86EFAC";
 export const ARCHITECTURE_LIGHT_CANVAS = "#FFFFFF";
 export const ARCHITECTURE_LIGHT_EDGE = "#64748B";
 /** A lighter slate keeps connectors visible on the dark canvas. */

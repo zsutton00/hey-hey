@@ -1259,6 +1259,7 @@ describe("WorkItemGraphProposalRenderer", () => {
           targetEntityType: ProposalEdgeTargetType.Proposal,
           targetTitle: "Diagram design",
           relationshipType: ProposalEdgeType.RelatedTo,
+          isProposedAddition: true,
         },
       ]);
       expect(screen.getByText("Relationships")).toBeInTheDocument();
@@ -1288,6 +1289,7 @@ describe("WorkItemGraphProposalRenderer", () => {
             targetEntityType: TargetEntityType.DesignDoc,
             targetTitle: "Diagram design",
             relationshipType: ProposalEdgeType.RelatedTo,
+            isProposedAddition: true,
           },
         ]);
       });

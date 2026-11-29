@@ -242,6 +242,7 @@ const ProjectedWorkItemGraph: FC<{
       projectId={projectId}
       projection={projection}
       participation={baselineGraphQuery.data?.participation ?? null}
+      currentElements={baselineGraphQuery.data?.children}
       createdElements={createdElements}
       diffElements={diffElements}
       presentationState={presentationState}
@@ -401,6 +402,8 @@ export const getProposalElementEntityLinks = ({
             targetEntityType,
             targetTitle,
             relationshipType: edge.edgeType,
+            // A declared edge is one this proposal adds.
+            isProposedAddition: true,
           },
         ]
       : [];

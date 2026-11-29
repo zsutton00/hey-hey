@@ -1,5 +1,6 @@
 import { IconButton, Stack } from "@mui/material";
-import type { SvgIconProps } from "@mui/material";
+import { lighten } from "@mui/material/styles";
+import type { SvgIconProps, Theme } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import {
@@ -9,7 +10,9 @@ import {
   type AgentEdgeEndpointEntityType,
   type TargetEntityType,
 } from "../../api";
+import { ARCHITECTURE_PROPOSED_RING_COLOR } from "./diagramArchitecturePresentation";
 import type { GraphWorkItem } from "./diagramElementMetadata";
+import type { WorkflowGraphDiffStatus } from "./WorkflowMentionInlineRenderer";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { getPathService } from "../../services/webPathService";
@@ -36,6 +39,8 @@ export interface WorkflowGraphDirectEntityLink {
   targetWorkItemType?: string;
   targetTitle: string;
   relationshipType: string;
+  /** The reviewed proposal adds this link. */
+  isProposedAddition?: boolean;
 }
 
 export interface WorkflowGraphRenderedEntityLink extends WorkflowGraphDirectEntityLink {
@@ -102,17 +107,37 @@ const getBoundedStripSx = (
   linkCount: number,
   buttonSize: number,
   maxWidth: number,
+  padding: number,
 ) => {
   const contentWidth =
     linkCount * (buttonSize + LINK_BUTTON_GAP) - LINK_BUTTON_GAP;
 
   return {
-    maxWidth,
+    maxWidth: maxWidth + 2 * padding,
     overflowX: "auto",
     scrollbarWidth: "none",
     ...(contentWidth > maxWidth ? { maskImage: LINK_STRIP_OVERFLOW_MASK } : {}),
   };
 };
+
+const PROPOSED_RING_WIDTH = 2;
+const PROPOSED_RING_OFFSET = 1;
+/** Room the ring takes around its icon. */
+const PROPOSED_RING_EXTENT = PROPOSED_RING_WIDTH + PROPOSED_RING_OFFSET;
+
+const getProposedAdditionRingSx = (onSolid: boolean) => ({
+  outline: `${PROPOSED_RING_WIDTH}px solid`,
+  outlineColor: (theme: Theme) => {
+    const { success, mode } = theme.palette;
+
+    if (onSolid) {
+      return ARCHITECTURE_PROPOSED_RING_COLOR;
+    }
+
+    return mode === "dark" ? lighten(success.main, 0.3) : success.dark;
+  },
+  outlineOffset: `${PROPOSED_RING_OFFSET}px`,
+});
 
 const DIRECT_ENTITY_PREVIEW_OPEN_DELAY_MS = 300;
 const DIRECT_ENTITY_PREVIEW_CLOSE_DELAY_MS = 150;
@@ -167,7 +192,10 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
   const colors =
     taskPresentation?.colors ?? getEntityColors(link.targetEntityType);
   const relationship = formatDiagramSemanticLabel(link.relationshipType);
-  const accessibleName = `Preview ${link.targetTitle}; ${relationship}`;
+  const previewName = `Preview ${link.targetTitle}; ${relationship}`;
+  const accessibleName = link.isProposedAddition
+    ? `Proposed new link: ${previewName}`
+    : previewName;
 
   // Icons only open the preview; its title carries navigation. They never
   // navigate, so they stay enabled on editable surfaces.
@@ -188,6 +216,7 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
       data-target-entity-type={link.targetEntityType}
       data-target-work-item-type={taskType}
       data-relationship-type={link.relationshipType}
+      data-proposed-addition={link.isProposedAddition ? "true" : undefined}
       sx={{
         width: size,
         height: size,
@@ -199,6 +228,7 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
         ...(onSolid
           ? { boxShadow: "0 0 0 1px rgba(255, 255, 255, 0.85)" }
           : {}),
+        ...(link.isProposedAddition ? getProposedAdditionRingSx(onSolid) : {}),
         "&:hover": { bgcolor: colors.background, opacity: 0.85 },
       }}
     >
@@ -336,6 +366,12 @@ export const WorkflowGraphDirectEntityLinkStrip: React.FC<{
 
   if (links.length === 0) return null;
 
+  // The scrolling row would clip a ring, so it gains that much padding and
+  // moves out by the same amount to leave the icons where they were.
+  const ringRoom = links.some((link) => link.isProposedAddition)
+    ? PROPOSED_RING_EXTENT
+    : 0;
+
   return (
     <>
       <Stack
@@ -349,14 +385,15 @@ export const WorkflowGraphDirectEntityLinkStrip: React.FC<{
         data-testid="diagram-element-link-strip"
         sx={{
           position: "absolute",
-          left: inset?.left ?? 4,
-          bottom: inset?.bottom ?? 4,
+          left: (inset?.left ?? 4) - ringRoom,
+          bottom: (inset?.bottom ?? 4) - ringRoom,
+          p: `${ringRoom}px`,
           alignItems: "center",
           zIndex: 3,
           pointerEvents: "all",
           ...(maxWidth === undefined
             ? {}
-            : getBoundedStripSx(links.length, buttonSize, maxWidth)),
+            : getBoundedStripSx(links.length, buttonSize, maxWidth, ringRoom)),
         }}
       >
         {links.map((link) => (
@@ -426,6 +463,7 @@ export const getDirectEntityLinksByNodeId = (
   edges: readonly AgentEdgeResponseDto[],
   directEntityLinks: readonly WorkflowGraphDirectEntityLink[],
   projectId: string,
+  diffStatusByEdgeId: ReadonlyMap<string, WorkflowGraphDiffStatus> | undefined,
 ): Map<string, WorkflowGraphRenderedEntityLink[]> => {
   const stepIds = new Set(steps.map((step) => step.id));
   const linksByNodeId = new Map<string, WorkflowGraphRenderedEntityLink[]>();
@@ -463,8 +501,28 @@ export const getDirectEntityLinksByNodeId = (
         : {}),
       targetTitle,
       relationshipType: edge.type,
+      isProposedAddition: diffStatusByEdgeId?.get(edge.id) === "added",
     });
   });
   directEntityLinks.forEach(addLink);
   return linksByNodeId;
+};
+
+/**
+ * One card's link icons. On an element an update keeps, new links lead the
+ * strip so the cut edge cannot hide them. Elsewhere no link is marked: a new
+ * element is marked as a whole.
+ */
+export const arrangeCardEntityLinks = (
+  links: readonly WorkflowGraphRenderedEntityLink[],
+  showsProposedAdditions: boolean,
+): WorkflowGraphRenderedEntityLink[] => {
+  if (!showsProposedAdditions) {
+    return links.map((link) => ({ ...link, isProposedAddition: false }));
+  }
+
+  return [
+    ...links.filter((link) => link.isProposedAddition),
+    ...links.filter((link) => !link.isProposedAddition),
+  ];
 };
