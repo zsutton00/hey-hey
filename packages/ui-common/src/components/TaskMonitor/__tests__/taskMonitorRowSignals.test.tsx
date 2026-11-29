@@ -58,20 +58,40 @@ describe("taskMonitorRowStatus", () => {
     ).toBe("running");
   });
 
+  const judgment = {
+    request: "Accept the task?",
+    guidance: "Reply in the coordinator conversation.",
+  };
+
+  it("needs feedback only when the snapshot offers a judgment, even while paused", () => {
+    for (const base of [running, paused]) {
+      expect(
+        taskMonitorRowStatus({
+          ...withExecution(base, { work: "OUTCOME_JUDGMENT" }),
+          pendingJudgment: judgment,
+        }),
+      ).toBe("needs_feedback");
+    }
+  });
+
   it.each([
     { work: "LAUNCH_JUDGMENT" },
-    { work: "OUTCOME_JUDGMENT" },
-    { intervention: "PENDING" },
     { intervention: "APPLICATION_FAILED" },
     { intervention: "APPLICATION_STALE" },
     { intervention: "APPLICATION_UNCERTAIN" },
-  ] as const)("needs feedback for %o, even while paused", (change) => {
-    expect(taskMonitorRowStatus(withExecution(running, change))).toBe(
-      "needs_feedback",
-    );
-    expect(taskMonitorRowStatus(withExecution(paused, change))).toBe(
-      "needs_feedback",
-    );
+  ] as const)(
+    "shows a monitor that cannot continue as failed for %o",
+    (change) => {
+      expect(taskMonitorRowStatus(withExecution(running, change))).toBe(
+        "failed",
+      );
+    },
+  );
+
+  it("keeps running while the monitor decides a request itself", () => {
+    expect(
+      taskMonitorRowStatus(withExecution(running, { intervention: "PENDING" })),
+    ).toBe("running");
   });
 
   it("presents a failure as its own status, not as needs feedback", () => {
@@ -98,9 +118,10 @@ describe("taskMonitorRowStatus", () => {
     };
     expect(taskMonitorRowStatus(awaiting)).toBe("awaiting_approval");
     expect(
-      taskMonitorRowStatus(
-        withExecution(awaiting, { work: "OUTCOME_JUDGMENT" }),
-      ),
+      taskMonitorRowStatus({
+        ...withExecution(awaiting, { work: "OUTCOME_JUDGMENT" }),
+        pendingJudgment: judgment,
+      }),
     ).toBe("needs_feedback");
   });
 

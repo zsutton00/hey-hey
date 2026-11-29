@@ -193,6 +193,7 @@ describe('committed Task Monitor state projection', () => {
 
     const projection = project(failed);
     expect(projection).toEqual({
+      activeTaskId: TASK_ID,
       outstandingPermissions: [],
       execution: {
         lifecycle: 'RUNNING',
@@ -620,6 +621,7 @@ describe('committed Task Monitor state projection', () => {
         context: { ...context, executionPlan: [], selectedTaskId: null, cursor: null },
       }),
     ).toEqual({
+      activeTaskId: null,
       outstandingPermissions: [],
       execution: { lifecycle: 'COMPLETED', control: null, work: null, intervention: null },
       availableActions: [],

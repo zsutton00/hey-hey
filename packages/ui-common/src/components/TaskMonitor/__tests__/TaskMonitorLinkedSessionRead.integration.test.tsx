@@ -52,15 +52,10 @@ vi.mock("../useTaskMonitorSessionReports", () => ({
 }));
 vi.mock("../../AgentSession", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../AgentSession")>()),
-  AgentConversationView: ({
-    onDraftChange,
-  }: {
-    onDraftChange?: (draft: string) => void;
-  }) => (
+  AgentConversationView: () => (
     <textarea
       aria-label="Coordinator reply"
       data-testid="coordinator-composer"
-      onChange={(event) => onDraftChange?.(event.target.value)}
     />
   ),
 }));
@@ -251,6 +246,15 @@ describe("Task Monitor linked session reads", () => {
       </QueryClientProvider>,
     );
     const user = userEvent.setup();
+
+    // The monitor is docked; the user opens it to write to the coordinator.
+    const monitorSegment = (
+      await screen.findAllByTestId("pane-toggle-segment")
+    ).find((segment) => segment.dataset.value === "monitor");
+    if (!monitorSegment) {
+      throw new Error("The Task Monitor pane button is missing.");
+    }
+    await user.click(monitorSegment);
 
     const composer = await screen.findByTestId("coordinator-composer");
     await user.click(composer);

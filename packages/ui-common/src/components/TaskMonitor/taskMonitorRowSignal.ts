@@ -1,12 +1,11 @@
-import type {
-  WorkItemExecutionFreshness,
-  TaskMonitorStateProjection,
-} from "../../api";
-import type { WorkItemExecutionStateDelivery } from "../../data/collections/workItemExecutionState";
+import type { TaskMonitorStateProjection } from "../../api";
+import type { WorkItemExecutionStateResult } from "../../data/hooks/useWorkItemExecutionState";
 import {
-  monitorNeedsFeedback,
-  monitorPhase,
-} from "./useTaskMonitorPresentation";
+  isCurrentExecution,
+  NO_TASK_MONITOR_CHOICES,
+  resolveTaskMonitorWorkspaceState,
+  type TaskMonitorStatus,
+} from "./taskMonitorWorkspaceState";
 
 export type TaskMonitorRowStatus =
   | "running"
@@ -41,62 +40,90 @@ export const TASK_MONITOR_ROW_LABELS: Record<TaskMonitorRowStatus, string> = {
   halted: "Halted",
 };
 
-const hasHumanApproval = (snapshot: TaskMonitorStateProjection): boolean =>
-  (snapshot.outstandingPermissions ?? []).some(
-    (permission) => permission.owner === "HUMAN",
-  );
+/** Rows read only the live snapshot: no saved record, tasks or sessions. */
+const rowMonitorStatus = (
+  execution: WorkItemExecutionStateResult,
+): TaskMonitorStatus =>
+  resolveTaskMonitorWorkspaceState({
+    execution,
+    savedStatus: null,
+    nodes: [],
+    commandInFlight: null,
+    startAccepted: false,
+    startBlockedReason: null,
+    layout: "wide",
+    choices: NO_TASK_MONITOR_CHOICES,
+  }).status;
 
-/**
- * Priority: judgment or intervention, then a request awaiting a person's
- * approval, then the monitor's own execution status. Never reads the work
- * item's status or any session's activity.
- */
+/** A judgment first, then a monitor that cannot continue, then a request awaiting a person. */
+const rowStatusOf = (
+  status: TaskMonitorStatus,
+): TaskMonitorRowStatus | null => {
+  switch (status.kind) {
+    case "loading":
+    case "unavailable":
+    case "setup":
+      return null;
+    case "completed":
+      return "completed";
+    case "halted":
+      return status.attention?.kind === "judgment"
+        ? "needs_feedback"
+        : "halted";
+    case "running":
+      if (status.attention?.kind === "judgment") {
+        return "needs_feedback";
+      }
+      if (status.attention || status.failure) {
+        return "failed";
+      }
+      if (status.awaitingApproval) {
+        return "awaiting_approval";
+      }
+      return status.paused ? "paused" : "running";
+  }
+};
+
 export function taskMonitorRowStatus(
   snapshot: TaskMonitorStateProjection,
 ): TaskMonitorRowStatus | null {
-  const phase = monitorPhase(snapshot, false);
-  switch (phase) {
-    case "done":
-      return "completed";
-    case "halted":
-      return "halted";
-    case "setup":
-    case "unknown":
-      return null;
-    case "attention":
-      return monitorNeedsFeedback(snapshot) ? "needs_feedback" : "failed";
-    case "paused":
-    case "running":
-      return hasHumanApproval(snapshot) ? "awaiting_approval" : phase;
-  }
+  return rowStatusOf(
+    rowMonitorStatus({
+      status: "retained",
+      delivery: "LIVE",
+      freshness: { status: "CURRENT", changedAt: "" },
+      state: { type: "TASK_MONITOR", projection: snapshot },
+      revision: 0,
+      ownerMachineId: "",
+      acceptedAt: "",
+    }),
+  );
 }
 
-export type TaskMonitorRowStateInput =
-  | { status: "loading" }
-  | { status: "error" }
-  | { status: "missing" }
-  | {
-      status: "retained";
-      delivery: WorkItemExecutionStateDelivery;
-      freshness: WorkItemExecutionFreshness;
-      projection: TaskMonitorStateProjection;
-    };
-
 export function taskMonitorRowSignal(
-  input: TaskMonitorRowStateInput,
+  execution: WorkItemExecutionStateResult,
 ): TaskMonitorRowSignal {
-  if (input.status === "loading" || input.status === "error") {
+  const status = rowMonitorStatus(execution);
+  if (status.kind === "loading") {
     return { kind: "none", reason: "loading" };
   }
-  if (input.status === "missing") {
-    return { kind: "none", reason: "missing" };
+  if (status.kind === "unavailable") {
+    if (status.cause === "read_failed") {
+      return { kind: "none", reason: "loading" };
+    }
+    return status.cause === "not_reported"
+      ? { kind: "none", reason: "missing" }
+      : { kind: "none", reason: "not_started" };
   }
-  const status = taskMonitorRowStatus(input.projection);
-  if (!status) {
+
+  const rowStatus = rowStatusOf(status);
+  if (!rowStatus) {
     return { kind: "none", reason: "not_started" };
   }
-  const stale =
-    input.delivery !== "LIVE" || input.freshness.status !== "CURRENT";
 
-  return { kind: "status", status, stale };
+  return {
+    kind: "status",
+    status: rowStatus,
+    stale: !isCurrentExecution(execution),
+  };
 }

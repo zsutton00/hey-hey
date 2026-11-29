@@ -6,7 +6,6 @@ export function useTaskMonitorDockMotion({
   monitorId,
   setup,
   hasCommittedExecution,
-  composing,
   monitorOpen,
   monitorRef,
   startIntent,
@@ -14,7 +13,6 @@ export function useTaskMonitorDockMotion({
   monitorId: string;
   setup: boolean;
   hasCommittedExecution: boolean;
-  composing: boolean;
   monitorOpen: boolean;
   monitorRef: RefObject<HTMLDivElement | null>;
   startIntent: RefObject<boolean>;
@@ -27,7 +25,7 @@ export function useTaskMonitorDockMotion({
       lastMonitorRect.current = monitorRef.current.getBoundingClientRect();
       lastMonitorContent.current = monitorRef.current.cloneNode(true);
     }
-    if (setup || !hasCommittedExecution || !startIntent.current || composing) {
+    if (setup || !hasCommittedExecution || !startIntent.current) {
       return;
     }
     startIntent.current = false;
@@ -98,7 +96,6 @@ export function useTaskMonitorDockMotion({
   }, [
     setup,
     hasCommittedExecution,
-    composing,
     monitorId,
     monitorOpen,
     monitorRef,

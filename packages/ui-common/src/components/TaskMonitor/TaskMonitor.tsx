@@ -1,10 +1,10 @@
-import { Stack } from "@mui/material";
+import { Alert, Stack } from "@mui/material";
 import { useCallback, useState } from "react";
-import { WorkStatus } from "../../api";
 import { useWorkItemExecutionState } from "../../data/hooks/useWorkItemExecutionState";
 import { TrackingProvider } from "../../contexts";
 import { DataStateBoundary } from "../shared/DataStateBoundary";
-import { TaskMonitorWorkspaceView } from "./TaskMonitorWorkspaceView";
+import { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
+import type { TaskMonitorLifecycleCommand } from "./taskMonitorWorkspaceState";
 import { useTaskMonitorProjection } from "./useTaskMonitorProjection";
 import { useTaskMonitorStart } from "./useTaskMonitorStart";
 import { useTaskMonitorPauseResume } from "./useTaskMonitorPauseResume";
@@ -19,7 +19,6 @@ import {
   taskServiceIds,
   type TaskMonitorTaskServicesControl,
 } from "./taskMonitorStartReadiness";
-import { resolveTaskMonitorStartPresentation } from "./taskMonitorStartPresentation";
 import { useMachineResolution } from "../AgentSession/runtime/coding/useMachineResolution";
 import { getErrorMessage } from "../../utils/errorUtils";
 
@@ -35,14 +34,6 @@ export const TaskMonitor = ({
   monitorId,
 }: TaskMonitorProps) => {
   const executionState = useWorkItemExecutionState(monitorId);
-  const snapshot =
-    executionState.status === "retained"
-      ? executionState.state.projection
-      : null;
-  const live =
-    executionState.status === "retained" &&
-    executionState.delivery === "LIVE" &&
-    executionState.freshness.status === "CURRENT";
   const [userMessage, setUserMessage] = useState<string | null>(() =>
     readTaskMonitorStartMessage(organizationId, projectId, monitorId),
   );
@@ -141,24 +132,35 @@ export const TaskMonitor = ({
     !organizationId || !projectId || !monitorId
       ? "Organization, project, and Task Monitor route context are required."
       : null;
-  // A retained snapshot whose lifecycle is ABSENT has not started yet.
-  const hasStarted = !!snapshot && snapshot.execution.lifecycle !== "ABSENT";
-  const startPresentation =
-    !hasStarted && (start.isSubmitting || start.acceptedAwaitingRefresh)
-      ? { status: "starting" as const }
-      : hasStarted
-        ? start.isSubmitting
-          ? { status: "starting" as const }
-          : { status: "active" as const }
-        : projection.definition
-          ? projection.monitor
-            ? resolveTaskMonitorStartPresentation({
-                monitorStatus: projection.monitor.status,
-                isSubmitting: start.isSubmitting,
-                acceptedAwaitingRefresh: start.acceptedAwaitingRefresh,
-              })
-            : { status: "ready" as const }
-          : { status: "ready" as const };
+  const commandInFlight: TaskMonitorLifecycleCommand | null = start.isSubmitting
+    ? "START"
+    : pauseResume.pendingAction;
+
+  /** Sends the command the workspace state offered; it is not re-derived here. */
+  const sendCommand = useCallback(
+    async (command: TaskMonitorLifecycleCommand): Promise<boolean> => {
+      if (command === "PAUSE") {
+        return pauseResume.pause();
+      }
+      if (command === "RESUME") {
+        return pauseResume.resume();
+      }
+
+      const submitted = await start.start();
+      if (submitted) {
+        clearTaskMonitorStartMessage(organizationId, projectId, monitorId);
+        setUserMessage(null);
+      }
+      return submitted;
+    },
+    [monitorId, organizationId, pauseResume, projectId, start],
+  );
+  const loadError =
+    contextError ??
+    projection.errorMessage ??
+    (!projection.definition || !projection.monitor
+      ? "The Task Monitor status or execution data is unavailable."
+      : null);
 
   return (
     <TrackingProvider
@@ -181,88 +183,55 @@ export const TaskMonitor = ({
           loading={!contextError && projection.isLoading}
           fetched={Boolean(contextError) || projection.isFetched}
         >
-          <TaskMonitorWorkspaceView
-            executionState={executionState}
-            isStartCatalogLoading={start.isCatalogLoading}
-            organizationId={organizationId}
-            projectId={projectId}
-            monitorId={monitorId}
-            monitorSessionDate={projection.monitor?.createdAt ?? null}
-            monitorName={projection.monitor?.name ?? "Task Monitor"}
-            monitorStatus={projection.monitor?.status ?? null}
-            definition={projection.definition}
-            nodes={projection.nodes}
-            isLoading={false}
-            startPresentation={startPresentation}
-            pendingLifecycleAction={pauseResume.pendingAction}
-            errorMessage={contextError ?? projection.errorMessage}
-            operationalErrorMessage={
-              pauseResume.errorMessage ?? start.errorMessage
-            }
-            commandOutcome={pauseResume.commandOutcome ?? start.commandOutcome}
-            machines={machines}
-            selectedMachineId={selectedMachine?.machineId ?? null}
-            onSelectMachine={setSelectedMachineId}
-            onPause={() => {
-              if (
-                live &&
-                snapshot?.availableActions.some(
-                  (action) => action.command === "PAUSE",
-                )
-              ) {
-                void pauseResume.pause();
+          {loadError || !projection.definition || !projection.monitor ? (
+            <Alert severity="error" data-testid="task-monitor-load-error">
+              {loadError}
+            </Alert>
+          ) : (
+            <TaskMonitorWorkspace
+              organizationId={organizationId}
+              projectId={projectId}
+              monitorId={monitorId}
+              monitorName={projection.monitor.name}
+              monitorSessionDate={projection.monitor.createdAt ?? null}
+              savedStatus={projection.monitor.status}
+              definition={projection.definition}
+              nodes={projection.nodes}
+              executionState={executionState}
+              commandInFlight={commandInFlight}
+              startAccepted={start.acceptedAwaitingRefresh}
+              operationalErrorMessage={
+                pauseResume.errorMessage ?? start.errorMessage
               }
-            }}
-            onStart={async (): Promise<boolean> => {
-              const monitorStatus = projection.monitor?.status;
-              const command = live
-                ? snapshot?.availableActions.find(
-                    (action) =>
-                      action.command === "RESUME" || action.command === "START",
-                  )?.command
-                : null;
-              if (command === "RESUME") {
-                return pauseResume.resume();
+              commandOutcome={
+                pauseResume.commandOutcome ?? start.commandOutcome
               }
-              if (
-                hasStarted
-                  ? command !== "START"
-                  : monitorStatus !== WorkStatus.Backlog
-              ) {
-                return false;
+              machines={machines}
+              selectedMachineId={selectedMachine?.machineId ?? null}
+              onSelectMachine={setSelectedMachineId}
+              onCommand={sendCommand}
+              isStartCatalogLoading={start.isCatalogLoading}
+              isSavingLaunchConfiguration={
+                projection.isSavingLaunchConfiguration
               }
-
-              return start.start().then((submitted) => {
-                if (!submitted) {
-                  return false;
-                }
-                clearTaskMonitorStartMessage(
+              onSaveLaunchConfiguration={projection.saveLaunchConfiguration}
+              onSaveCoordinatorRuntime={projection.saveCoordinatorRuntime}
+              onSaveReviewRuntime={projection.saveReviewRuntime}
+              onSaveLaunchPolicy={projection.saveLaunchPolicy}
+              onApplyToUnstartedTasks={projection.applyToUnstartedTasks}
+              startMessage={userMessage ?? ""}
+              onChangeStartMessage={(message) => {
+                writeTaskMonitorStartMessage(
                   organizationId,
                   projectId,
                   monitorId,
+                  message,
                 );
-                setUserMessage(null);
-                return true;
-              });
-            }}
-            isSavingLaunchConfiguration={projection.isSavingLaunchConfiguration}
-            onSaveLaunchConfiguration={projection.saveLaunchConfiguration}
-            onSaveCoordinatorRuntime={projection.saveCoordinatorRuntime}
-            onSaveReviewRuntime={projection.saveReviewRuntime}
-            onSaveLaunchPolicy={projection.saveLaunchPolicy}
-            onApplyToUnstartedTasks={projection.applyToUnstartedTasks}
-            startMessage={userMessage ?? ""}
-            onChangeStartMessage={(message) => {
-              writeTaskMonitorStartMessage(
-                organizationId,
-                projectId,
-                monitorId,
-                message,
-              );
-              setUserMessage(message);
-            }}
-            taskServices={taskServices}
-          />
+                setUserMessage(message);
+              }}
+              taskServices={taskServices}
+            />
+          )}
         </DataStateBoundary>
       </Stack>
     </TrackingProvider>

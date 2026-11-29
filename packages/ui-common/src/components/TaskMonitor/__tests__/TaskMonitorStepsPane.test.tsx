@@ -58,7 +58,9 @@ describe("TaskMonitorStepsPane", () => {
       <TaskMonitorStepsPane
         nodes={nodes}
         projectId="project-1"
-        selectedTaskId={secondTaskId}
+        activeTaskId={secondTaskId}
+        waitingTaskId={null}
+        selectedTaskId={null}
         onSelectTask={vi.fn()}
         taskSetup={null}
         header={null}
@@ -92,6 +94,8 @@ describe("TaskMonitorStepsPane", () => {
       <TaskMonitorStepsPane
         nodes={nodes}
         projectId="project-1"
+        activeTaskId={secondTaskId}
+        waitingTaskId={null}
         selectedTaskId={secondTaskId}
         onSelectTask={onSelectTask}
         taskSetup={null}
