@@ -129,27 +129,30 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
     });
   });
 
-  it('never asks the workflow service about a workflow the CLI sequences', async () => {
-    const { controller, temporalClient } = buildController({
-      conversation: {
-        id: CONVERSATION_ID,
-        workflowId: WORKFLOW_ID,
+  it.each([null, WORKFLOW_ID])(
+    'reports no current step for CLI Plan Mode (workflow ID %s)',
+    async (workflowId) => {
+      const { controller, temporalClient } = buildController({
+        conversation: {
+          id: CONVERSATION_ID,
+          workflowId,
+          workflowName: WorkflowName.FeatureSync,
+        },
+      });
+
+      const result = await controller.getConversationWorkflowNode(
+        ORG_ID,
+        PROJECT_ID,
+        CONVERSATION_ID,
+      );
+
+      expect(result).toEqual({
+        currentNodeId: null,
         workflowName: WorkflowName.FeatureSync,
-      },
-    });
-
-    const result = await controller.getConversationWorkflowNode(
-      ORG_ID,
-      PROJECT_ID,
-      CONVERSATION_ID,
-    );
-
-    expect(result).toEqual({
-      currentNodeId: null,
-      workflowName: WorkflowName.FeatureSync,
-    });
-    expect(temporalClient.workflow.getHandle).not.toHaveBeenCalled();
-  });
+      });
+      expect(temporalClient.workflow.getHandle).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns fully-null payload when the conversation has no workflow attached', async () => {
     const { controller, temporalClient } = buildController({

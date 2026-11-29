@@ -17,7 +17,7 @@ FeatureSyncDiscrepancy:
     A single discrepancy surfaced by the feature-sync analyze turn when
     it detects drift between a declared feature/task and the observed
     code. Mirrors the server-side `featureSyncDiscrepancySchema` in
-    api/src/flows/nodes/feature-sync/schemas.ts and is the canonical
+    apps/api/src/flows/nodes/shared/feature-sync-discrepancy.ts and is the canonical
     wire shape carried into the iterate trigger payload so the
     iterate prompt can render the outstanding items directly instead
     of leaning on conversation history.

@@ -65,7 +65,6 @@ export function resolveReviewedCodingPlan(
     parentMessageId?: MessageResponseDto['id'] | null;
   })[],
   versionMessageId: string,
-  approvalEvidenceMessageId?: string,
 ) {
   let latest: {
     messageId: string;
@@ -78,8 +77,6 @@ export function resolveReviewedCodingPlan(
     if (!parsed.success) continue;
     const data = parsed.data;
     if (row.type === 'USER') {
-      // Workflow evidence is not a new planning reply; approval feedback travels separately.
-      if (row.id === approvalEvidenceMessageId) continue;
       const text =
         data.agentInput?.userMessage ?? data.comment ?? data.response;
       if (text) {

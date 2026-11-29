@@ -1068,27 +1068,121 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
     });
   });
 
-  it('keeps answers for a workflow-service conversation on the workflow service', async () => {
-    const { service, tx, dispatchService } = buildCliService({
-      workflowName: WorkflowName.PlanFromDesignDoc,
-      workflowId: 'workflow-1',
-    });
+  it.each(['REFINE', 'APPROVED'] as const)(
+    'preserves a historical startup plan sent as %s',
+    async (action) => {
+      const { service, tx, addMessageInTransaction } = buildCliService({
+        workflowName: WorkflowName.FeatureSync,
+        workflowId: 'older-workflow-id',
+      });
+      const payload = {
+        responseType: 'startup_plan_v1',
+        sessionTitle: 'Support weekly summaries',
+        requiredServiceIds: ['service-1'],
+        primaryImplementations: [
+          {
+            title: 'Weekly interval',
+            content: 'Use the existing summary cadence setting.',
+            rationale: 'Keep the reporting schedule editable.',
+          },
+        ],
+        executionPlan: [
+          {
+            stepId: 'weekly-schedule',
+            title: 'Schedule the summary',
+            description: 'Generate the summary every Monday.',
+            references: [],
+            phase: 1,
+          },
+        ],
+        discrepancies: [],
+        clarificationQuestions: [],
+        stepFeedback: [
+          { stepId: 'weekly-schedule', note: 'Use project time.' },
+        ],
+      };
+      tx.message.findMany.mockResolvedValue([
+        {
+          id: 'question-message-1',
+          type: 'SYSTEM',
+          parentMessageId: null,
+          data: { response: 'Review the weekly summary plan.' },
+        },
+      ]);
 
-    await service.admit({
-      request: answer({ workflowName: WorkflowName.PlanFromDesignDoc }),
-      principal,
-      admission,
-      executionOwner: 'owner-1',
-    });
+      await service.admit({
+        request: answer({
+          nodeId: 'feature-sync-coding-plan',
+          action,
+          payload,
+        }),
+        principal,
+        admission,
+        executionOwner: 'owner-1',
+      });
 
-    expect(tx.agentOperationWorkflowInputDelivery.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        workflowId: 'workflow-1',
+      const messages = addMessageInTransaction.mock.calls.map(
+        ([, message]) => message,
+      );
+      expect(messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'USER',
+            data: expect.objectContaining({ action, payload }),
+          }),
+          expect.objectContaining({
+            type: 'SYSTEM',
+            data: expect.objectContaining({
+              triggersAgent: expect.objectContaining({
+                promptType: 'workflow_input',
+                payload: expect.objectContaining({
+                  input: expect.objectContaining({ action, payload }),
+                }),
+              }),
+            }),
+          }),
+        ]),
+      );
+      expect(
+        tx.agentOperationWorkflowInputDelivery.create,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['REFINE', { feedback: 'Review the rollback step before advancing.' }],
+    ['DISMISSED', {}],
+  ] as const)(
+    'forwards a valid From Design Doc %s with its payload',
+    async (action, payload) => {
+      const { service, tx, dispatchService } = buildCliService({
         workflowName: WorkflowName.PlanFromDesignDoc,
-        action: 'DISMISSED',
-      }),
-    });
-    expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
-    expect(dispatchService.nudge).not.toHaveBeenCalled();
-  });
+        workflowId: 'workflow-1',
+      });
+
+      await service.admit({
+        request: answer({
+          workflowName: WorkflowName.PlanFromDesignDoc,
+          nodeId: 'plan-shaping-feature-sync-iterate',
+          action,
+          payload,
+        }),
+        principal,
+        admission,
+        executionOwner: 'owner-1',
+      });
+
+      expect(
+        tx.agentOperationWorkflowInputDelivery.create,
+      ).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          workflowId: 'workflow-1',
+          workflowName: WorkflowName.PlanFromDesignDoc,
+          action,
+          answer: expect.objectContaining({ payload }),
+        }),
+      });
+      expect(dispatchService.nudge).not.toHaveBeenCalled();
+    },
+  );
 });

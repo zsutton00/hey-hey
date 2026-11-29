@@ -291,15 +291,6 @@ export class WorkflowTypeRegistryService {
       isSupported: false,
     });
 
-    this.workflowConfigs.set(WorkflowName.FeatureSync, {
-      workflowAboutType: 'agent-session',
-      flowId: WorkflowName.FeatureSync,
-      displayName: 'Feature Sync',
-      description:
-        'Initial feature-sync stage run at the start of a coding session',
-      isSupported: true,
-    });
-
     this.workflowConfigs.set(WorkflowName.PlanFromDesignDoc, {
       workflowAboutType: 'task',
       flowId: WorkflowName.PlanFromDesignDoc,
@@ -448,8 +439,9 @@ export class WorkflowTypeRegistryService {
       if (!this.appContext) {
         throw new Error('Application context is required for local onboarding');
       }
-      const { ConversationWorkflowService } =
-        await import('./conversation-workflow.service');
+      const { ConversationWorkflowService } = await import(
+        './conversation-workflow.service'
+      );
       const conversations = this.appContext.get(ConversationWorkflowService, {
         strict: false,
       });

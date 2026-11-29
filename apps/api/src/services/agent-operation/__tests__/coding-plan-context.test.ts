@@ -1,12 +1,3 @@
-import { FeatureSyncCodingPlanNode } from '../coding-plan.node';
-import { FeatureSyncImplementNode } from '../implement.node';
-import { createMutableContextHandle } from 'src/utils/mutable-context';
-import type {
-  FeatureSyncFlowContext,
-  FlowUserMessage,
-} from 'src/types/flow-internal.types';
-import type { TaskService } from 'src/services/tasks/task.service';
-import type { ImplementRuntimeService } from '../implement-runtime.service';
 import {
   codingPlanMessagesQuery,
   resolveReviewedCodingPlan,
@@ -22,8 +13,13 @@ const context = {
     '# Complete plan\n\nAgree on the outcome before implementation. Keep approval explicit.',
   requiredServiceIds: ['a8fb6fbb-5747-4480-89e3-fc4a43ab7745'],
 };
-const row = (id: string, data: object, type = 'SYSTEM') =>
-  ({ id, type, data }) as unknown as Parameters<
+const row = (
+  id: string,
+  data: object,
+  type = 'SYSTEM',
+  parentMessageId?: string,
+) =>
+  ({ id, type, data, parentMessageId }) as unknown as Parameters<
     typeof resolveReviewedCodingPlan
   >[0][number];
 const saved = (id: string, markdown = context.markdown) =>
@@ -216,37 +212,23 @@ describe('reviewed conversational planning context', () => {
       resolveReviewedCodingPlan([rows[0]] as never, 'invalid-old-context'),
     ).toThrow('invalid and must be corrected');
   });
-  it('preserves ordered planner explanations, references, issue replies and approval evidence without invalidating itself', () => {
+  it('preserves ordered planner explanations, references, issue replies', () => {
     const rows = [
       row('explanation', {
         response:
           'Keep point A. See @[feature:7e5c5654-f9fa-445d-aa7e-09b2081555f7|Coding Plan].',
       }),
       saved('first'),
-      {
-        ...row(
-          'point-e',
-          { agentInput: { userMessage: 'Change only point E.' } },
-          'USER',
-        ),
-        parentMessageId: 'issue',
-      },
+      row(
+        'point-e',
+        { agentInput: { userMessage: 'Change only point E.' } },
+        'USER',
+        'issue',
+      ),
       row('answer', { response: 'Point A stays; point E changes.' }),
       saved('reviewed'),
-      row(
-        'approval-evidence',
-        {
-          workflowAnswerOperationId: 'operation',
-          comment: 'Approval feedback',
-        },
-        'USER',
-      ),
     ];
-    const result = resolveReviewedCodingPlan(
-      rows as never,
-      'reviewed',
-      'approval-evidence',
-    );
+    const result = resolveReviewedCodingPlan(rows, 'reviewed');
     expect(result.approvedVersion.markdown).toBe(context.markdown);
     expect(result.planningDiscussion).toContain('reply to issue');
     expect(result.planningDiscussion.indexOf('Keep point A.')).toBeLessThan(
@@ -258,15 +240,10 @@ describe('reviewed conversational planning context', () => {
     expect(result.planningDiscussion).toContain(
       '@[feature:7e5c5654-f9fa-445d-aa7e-09b2081555f7|Coding Plan]',
     );
-    expect(result.planningDiscussion).not.toContain('Approval feedback');
     expect(() =>
       resolveReviewedCodingPlan(
-        [
-          ...rows,
-          row('racing-reply', { comment: 'Change it again.' }, 'USER'),
-        ] as never,
+        [...rows, row('racing-reply', { comment: 'Change it again.' }, 'USER')],
         'reviewed',
-        'approval-evidence',
       ),
     ).toThrow('reviewed planning context');
   });
@@ -305,89 +282,5 @@ describe('reviewed conversational planning context', () => {
     expect(CodingPlanVersionApprovalSchema.safeParse('approved').success).toBe(
       false,
     );
-  });
-});
-
-describe('explicit approval to implementation', () => {
-  it('carries the reviewed conversation and selected runtime through the existing workflow nodes', async () => {
-    const planner = new FeatureSyncCodingPlanNode({} as TaskService);
-    const reviewedId = 'c2d9e41a-4391-4cab-a113-d829722eb02d';
-    Object.defineProperty(planner, 'prisma', {
-      value: {
-        db: {
-          message: {
-            findMany: jest
-              .fn()
-              .mockResolvedValue([
-                saved('draft', '# Draft plan: support pointer input.'),
-                row(
-                  'reply1',
-                  { agentInput: { userMessage: 'Keep keyboard access.' } },
-                  'USER',
-                ),
-                row(
-                  'reply2',
-                  { agentInput: { userMessage: 'Looks good.' } },
-                  'USER',
-                ),
-                saved(reviewedId),
-                row(
-                  'approval-evidence',
-                  { comment: 'Approval feedback is separate.' },
-                  'USER',
-                ),
-              ]),
-          },
-        },
-      },
-    });
-    const tracker = createMutableContextHandle({
-      core: {
-        organizationId: 'org',
-        projectId: 'project',
-        conversationId: 'conversation',
-      },
-    } as FeatureSyncFlowContext);
-    const runtime = {
-      provider: 'codex',
-      model: 'implementation-model',
-      reasoningEffort: 'high',
-      fastMode: true,
-    };
-    await planner.processUserResponse(tracker, {
-      id: 'approval-evidence',
-      workflowAnswerOperationId: 'approval-operation',
-      data: {
-        action: 'APPROVED',
-        payload: {
-          responseType: 'coding_plan_version_approval_v1',
-          versionMessageId: reviewedId,
-          feedback: 'Preserve all agreed behavior.',
-          runtime,
-        },
-      },
-    } as unknown as FlowUserMessage);
-    expect(tracker.getContext().implementRuntime).toEqual(runtime);
-    const prepare = jest.fn().mockResolvedValue(undefined);
-    const implement = new FeatureSyncImplementNode({
-      prepare,
-    } as unknown as ImplementRuntimeService);
-    const message = await implement.buildTriggerMessage(tracker);
-    expect(prepare).toHaveBeenCalledWith(tracker.getContext());
-    const trigger = message.triggersAgent;
-    if (trigger?.promptType !== 'implement')
-      throw new Error('Expected implementation.');
-    expect(trigger.payload).toMatchObject({
-      approvedVersion: context,
-      versionMessageId: reviewedId,
-      approvalFeedback: 'Preserve all agreed behavior.',
-      runtime,
-    });
-    expect(trigger.payload?.planningDiscussion).not.toContain(context.markdown);
-    expect(trigger.payload?.planningDiscussion).toContain(
-      '# Draft plan: support pointer input.',
-    );
-    expect(JSON.stringify(trigger.payload)).toContain('Keep keyboard access.');
-    expect(JSON.stringify(trigger.payload)).toContain('Looks good.');
   });
 });

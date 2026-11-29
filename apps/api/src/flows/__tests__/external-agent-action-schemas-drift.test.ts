@@ -5,22 +5,15 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import * as ts from 'typescript';
 
 import {
-  FEATURE_SYNC_ACTIONS,
-  featureSyncAnalyzeActions,
-  featureSyncCodingPlanActions,
-  featureSyncImplementActions,
-  featureSyncIterateActions,
-} from '../nodes/feature-sync/schemas';
-import {
   PLAN_SHAPING_ACTIONS,
   planShapingProposedStagesActions,
+  planShapingFeatureSyncAnalyzeActions,
+  planShapingFeatureSyncIterateActions,
 } from '../nodes/plan-shaping/schemas';
 import {
   repositoryPlacementActions,
   REPOSITORY_PLACEMENT_ACTIONS,
 } from '../nodes/onboarding/repository-grounding.contract';
-
-import { WorkflowReviewAction } from '@hey-hey/contracts/api/models';
 
 import type { ExternalAgentActionSchemas } from 'src/types/flow-internal.types';
 
@@ -41,10 +34,6 @@ import type { ExternalAgentActionSchemas } from 'src/types/flow-internal.types';
  *
  * Empty zod entries (`z.object({}).optional()` or equivalent) assert the
  * matching wrapper carries no `payload` property — the inverse invariant.
- * Coding-plan actions are the exception: their payload contract is exposed by
- * the generated `CodingPlanWorkflowAnswer` union rather than by the Agent
- * Bridge node-registry wrapper, so those rows validate a structured runtime
- * payload without requiring a wrapper-level `payload` attribute.
  */
 
 type GeneratedWrapper = {
@@ -168,90 +157,11 @@ interface RegistryRow {
    * owns the spec-side payload contract. Removing this guard the moment the
    * generated wrapper gains a `payload` property is the entire point.
    */
-  pendingTask: 'A' | 'D' | null;
+  pendingTask: 'A' | null;
   pendingReason?: string;
-  payloadContract?: 'registry-wrapper' | 'workflow-answer';
 }
 
 const rows: RegistryRow[] = [
-  // feature-sync analyze
-  {
-    registry: 'featureSyncAnalyze',
-    action: FEATURE_SYNC_ACTIONS.NO_DISCREPANCY,
-    registrySchemas: featureSyncAnalyzeActions,
-    generatedWrapper: wrap('FeatureSyncAnalyzeActionSchemasNODISCREPANCY'),
-    pendingTask: null,
-  },
-  {
-    registry: 'featureSyncAnalyze',
-    action: FEATURE_SYNC_ACTIONS.DISCREPANCY,
-    registrySchemas: featureSyncAnalyzeActions,
-    generatedWrapper: wrap('FeatureSyncAnalyzeActionSchemasDISCREPANCY'),
-    pendingTask: 'D',
-    pendingReason:
-      'Generated wrapper has no `payload` property yet. Task D adds the spec-side discrepancy payload contract.',
-  },
-  {
-    registry: 'featureSyncAnalyze',
-    action: FEATURE_SYNC_ACTIONS.READINESS_CLEAR,
-    registrySchemas: featureSyncAnalyzeActions,
-    generatedWrapper: wrap('FeatureSyncAnalyzeActionSchemasREADINESSCLEAR'),
-    pendingTask: null,
-  },
-  {
-    registry: 'featureSyncAnalyze',
-    action: FEATURE_SYNC_ACTIONS.READINESS_REVIEW_REQUIRED,
-    registrySchemas: featureSyncAnalyzeActions,
-    generatedWrapper: wrap(
-      'FeatureSyncAnalyzeActionSchemasREADINESSREVIEWREQUIRED',
-    ),
-    pendingTask: null,
-  },
-
-  // feature-sync iterate
-  {
-    registry: 'featureSyncIterate',
-    action: FEATURE_SYNC_ACTIONS.RESOLVED,
-    registrySchemas: featureSyncIterateActions,
-    generatedWrapper: wrap('FeatureSyncIterateActionSchemasRESOLVED'),
-    pendingTask: null,
-  },
-  {
-    registry: 'featureSyncIterate',
-    action: FEATURE_SYNC_ACTIONS.REVISED,
-    registrySchemas: featureSyncIterateActions,
-    generatedWrapper: wrap('FeatureSyncIterateActionSchemasREVISED'),
-    pendingTask: 'D',
-    pendingReason:
-      'Generated wrapper has no `payload` property yet. Task D adds the spec-side discrepancy payload contract.',
-  },
-
-  // coding-plan
-  {
-    registry: 'featureSyncCodingPlan',
-    action: WorkflowReviewAction.Refine,
-    registrySchemas: featureSyncCodingPlanActions,
-    generatedWrapper: wrap('CodingPlanActionSchemasREFINE'),
-    pendingTask: null,
-    payloadContract: 'workflow-answer',
-  },
-  {
-    registry: 'featureSyncCodingPlan',
-    action: WorkflowReviewAction.Approved,
-    registrySchemas: featureSyncCodingPlanActions,
-    generatedWrapper: wrap('CodingPlanActionSchemasAPPROVED'),
-    pendingTask: null,
-    payloadContract: 'workflow-answer',
-  },
-  // implement (terminal)
-  {
-    registry: 'featureSyncImplement',
-    action: FEATURE_SYNC_ACTIONS.DONE,
-    registrySchemas: featureSyncImplementActions,
-    generatedWrapper: wrap('ImplementActionSchemasDONE'),
-    pendingTask: null,
-  },
-
   // plan-shaping: proposed-stages
   {
     registry: 'planShapingProposedStages',
@@ -335,10 +245,6 @@ const formatRowName = (row: RegistryRow): string =>
 describe('EXTERNAL_AGENT action schemas — zod ↔ generated payload drift', () => {
   it('covers every action in every registered EXTERNAL_AGENT zod registry', () => {
     const registries: Record<string, ExternalAgentActionSchemas> = {
-      featureSyncAnalyze: featureSyncAnalyzeActions,
-      featureSyncIterate: featureSyncIterateActions,
-      featureSyncCodingPlan: featureSyncCodingPlanActions,
-      featureSyncImplement: featureSyncImplementActions,
       planShapingProposedStages: planShapingProposedStagesActions,
       repositoryPlacement: repositoryPlacementActions,
     };
@@ -356,6 +262,25 @@ describe('EXTERNAL_AGENT action schemas — zod ↔ generated payload drift', ()
       }
     }
   });
+
+  it.each([
+    [
+      'PlanShapingFeatureSyncAnalyzeActionSchemas',
+      planShapingFeatureSyncAnalyzeActions,
+    ],
+    [
+      'PlanShapingFeatureSyncIterateActionSchemas',
+      planShapingFeatureSyncIterateActions,
+    ],
+  ] as const)(
+    'keeps the %s action discriminators aligned with OpenAPI',
+    (model, registry) => {
+      const published = wrap(model).getAttributeTypeMap();
+      expect(published.map(({ name }) => name).sort()).toEqual(
+        Object.keys(registry).sort(),
+      );
+    },
+  );
 
   it('publishes repository placement in the generated CLI action registry', () => {
     expect(wrap('ExternalAgentActionSchemas').getAttributeTypeMap()).toEqual(
@@ -419,10 +344,6 @@ describe('EXTERNAL_AGENT action schemas — zod ↔ generated payload drift', ()
           // generated wrapper has not yet caught up — usually a sign the
           // OpenAPI spec needs a `payload` field. Capture as a follow-up
           // rather than widening the test.
-          if (row.payloadContract === 'workflow-answer') {
-            expect(wrapperHasPayloadProperty(wrapper)).toBe(false);
-            return;
-          }
           expect(wrapperHasPayloadProperty(wrapper)).toBe(true);
         });
 

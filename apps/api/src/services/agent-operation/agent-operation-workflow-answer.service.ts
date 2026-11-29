@@ -12,7 +12,7 @@ import {
   codingPlanMessagesQuery,
   hasCodingPlanVersion,
   resolveReviewedCodingPlan,
-} from '../../flows/nodes/feature-sync/coding-plan-context';
+} from './coding-plan-context';
 import {
   BadRequestException,
   ConflictException,

@@ -692,14 +692,22 @@ describe('Coding Plan on the CLI workflow', () => {
     const cli = await startCli();
     await reachPlanning(cli);
     const { deliver } = cli.startSignedIngress();
-    const answer = approval(randomUUID(), { keepCurrentRuntime: true });
+    const answer = approval(randomUUID(), {
+      keepCurrentRuntime: true,
+      reviewed: {
+        ...reviewedPlan(),
+        approvedVersion: { ...approvedVersion, requiredServiceIds: [LAUNCH_SERVICE_ID] },
+      },
+    });
 
     await expect(deliver(signedApproval(answer))).resolves.toMatchObject({ status: 'ACCEPTED' });
-    expect(cli.turns.at(-1)).toMatchObject({
-      handler: { promptType: LocalPromptType.Implement },
-      effectiveModel: 'claude-opus',
-      cwd: launchRepository,
-    });
+    await vi.waitFor(() =>
+      expect(cli.turns.at(-1)).toMatchObject({
+        handler: { promptType: LocalPromptType.Implement },
+        effectiveModel: 'claude-opus',
+        cwd: launchRepository,
+      }),
+    );
     expect(await runStore.getRun(RUN_ID)).toMatchObject({
       provider: 'claude',
       model: 'claude-opus',

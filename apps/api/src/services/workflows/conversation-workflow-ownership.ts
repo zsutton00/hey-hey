@@ -1,25 +1,29 @@
+import { LocalPromptType } from '@hey-hey/contracts/agent-bridge/models';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ConversationWorkflowOwner,
   WorkflowName,
 } from '@hey-hey/contracts/api/models';
 
-/**
- * Workflows the CLI sequences. Every other workflow runs on the workflow
- * service. A workflow joins this set in the same change that gives the CLI its
- * definition, so the launch and every later answer agree on who owns it.
- */
-export const CLI_SEQUENCED_WORKFLOWS: ReadonlySet<WorkflowName> =
-  new Set<WorkflowName>([WorkflowName.FeatureSync]);
+// CLI-owned workflow names and their ordinary follow-up prompts.
+const CLI_WORKFLOW_FOLLOW_UP_PROMPTS: ReadonlyMap<string, LocalPromptType> =
+  new Map([[WorkflowName.FeatureSync, LocalPromptType.coding_freeform]]);
 
-/** Whether the CLI sequences this workflow, so no workflow-service run backs it. */
+export function getCliWorkflowFollowUpPrompt(
+  workflowName: string | null | undefined,
+): LocalPromptType | undefined {
+  return workflowName == null
+    ? undefined
+    : CLI_WORKFLOW_FOLLOW_UP_PROMPTS.get(workflowName);
+}
+
 export function isCliSequencedWorkflow(
   workflowName: string | null | undefined,
 ): boolean {
-  return [...CLI_SEQUENCED_WORKFLOWS].some((name) => name === workflowName);
+  return getCliWorkflowFollowUpPrompt(workflowName) !== undefined;
 }
 
-/** Overrides {@link CLI_SEQUENCED_WORKFLOWS}; tests use it to run the CLI path. */
+/** Overrides the CLI workflow names for tests of the admission path. */
 export const CLI_SEQUENCED_WORKFLOW_NAMES = Symbol(
   'CLI_SEQUENCED_WORKFLOW_NAMES',
 );
@@ -30,7 +34,9 @@ export class ConversationWorkflowOwnership {
   constructor(
     @Optional()
     @Inject(CLI_SEQUENCED_WORKFLOW_NAMES)
-    private readonly cliSequenced: ReadonlySet<string> = CLI_SEQUENCED_WORKFLOWS,
+    private readonly cliSequenced: ReadonlySet<string> = new Set(
+      CLI_WORKFLOW_FOLLOW_UP_PROMPTS.keys(),
+    ),
   ) {}
 
   /** `CLI` when the CLI sequences it; undefined when the workflow service does. */
