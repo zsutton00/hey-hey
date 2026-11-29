@@ -4,6 +4,7 @@ import { legacyStatuses } from "../../../test/fixtures/workItemStatuses";
 import { __resetForTests as resetProposalState } from "../proposalSelectedStateCache";
 import { createPortal } from "react-dom";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -15,6 +16,8 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ProposalAction,
+  ProposalGroupMemberExecutionState,
+  type ProposalGroupMemberSnapshot,
   type DesignDocResponseDto,
   type FutureRevisionContent,
   type FutureRevisionResponse,
@@ -25,6 +28,7 @@ import {
 import { UpdateProposal } from "../UpdateProposal";
 import { FutureApplicationOfferDialog } from "../../ProposalDetail/FutureApplicationOfferDialog";
 import { FutureApplyFooter } from "../FutureApplyFooter";
+import { ProposalGroupMemberReview } from "../../ProposalGroupReview/ProposalGroupMemberReview";
 
 const mocks = vi.hoisted(() => ({
   realControls: false,
@@ -133,6 +137,9 @@ vi.mock("../../../data/hooks/useFeatureHierarchy", () => ({
     isReady: true,
     get: () => undefined,
   }),
+}));
+vi.mock("../../../contexts/AuthContext", () => ({
+  useAuth: () => ({ user: { id: "reviewer" } }),
 }));
 vi.mock("../../../contexts/PathServiceContext", () => ({
   usePathService: () => ({
@@ -373,7 +380,6 @@ const mount = (
   proposal: ProposalResponseDto,
   footerTarget?: HTMLElement,
   onApply = vi.fn(),
-  grouped = false,
 ) => {
   mocks.proposal = proposal;
   return render(
@@ -384,13 +390,7 @@ const mount = (
     >
       <MemoryRouter>
         <UpdateProposal
-          renderMode={
-            grouped
-              ? "group-member"
-              : footerTarget
-                ? "future-review"
-                : undefined
-          }
+          renderMode={footerTarget ? "future-review" : undefined}
           renderFutureFooter={
             footerTarget
               ? (content) => createPortal(content, footerTarget)
@@ -406,6 +406,49 @@ const mount = (
     </QueryClientProvider>,
     { wrapper: themeWrapper },
   );
+};
+
+const mountGroupMember = (proposal: ProposalResponseDto) => {
+  const member: ProposalGroupMemberSnapshot = {
+    memberId: "member",
+    memberOrder: 1,
+    proposal,
+    executionState: ProposalGroupMemberExecutionState.Applied,
+    approvalProgress: {
+      requiredApprovals: 1,
+      receivedApprovals: 1,
+      approvalSatisfied: true,
+    },
+    dependencies: [],
+    attempt: null,
+    terminalTimestamps: {
+      appliedAt: proposal.updatedAt,
+      rejectedAt: null,
+      invalidatedAt: null,
+      failedAt: null,
+    },
+  };
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const renderMember = () => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ProposalGroupMemberReview
+          member={member}
+          members={[member]}
+          organizationId="org"
+          projectId="project"
+          journeyFlow={false}
+          isDeciding={false}
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const view = render(renderMember(), { wrapper: themeWrapper });
+  return { client, rerender: () => view.rerender(renderMember()) };
 };
 
 beforeEach(() => {
@@ -562,17 +605,142 @@ describe("UpdateProposal future revisions", () => {
     ).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("keeps an expand control in grouped review when the shared header is hidden", async () => {
-    mount(
-      futureProposal({ status: "APPROVED", reviewedFuture }),
-      undefined,
-      vi.fn(),
-      true,
-    );
-    const expand = await screen.findByRole("button", { name: "Expand update" });
+  it("expands a staged group member once and refreshes its state after explicit Apply", async () => {
+    const readyFuture: FutureRevisionResponse = {
+      ...reviewedFuture,
+      completionEligibility: { eligible: true, blockers: [] },
+      dependencyPresentation: [
+        { ...reviewedFuture.dependencyPresentation[0], status: "COMPLETED" },
+      ],
+    };
+    const approved = futureProposal({
+      status: "APPROVED",
+      reviewedFuture: readyFuture,
+      approvals: [
+        {
+          userId: "reviewer",
+          type: "APPROVAL",
+          createdAt: "2026-10-22T01:00:00Z",
+        },
+      ],
+    });
+    mocks.proposal = approved;
+    mocks.readiness.mockResolvedValue({
+      data: { data: { revision: 1, canApply: true, blockers: [] } },
+    });
+    const view = mountGroupMember(approved);
+    const status = screen.getByTestId("proposal-group-member-status");
+    const expand = screen.getByTestId("proposal-group-member-content-toggle");
+    await waitFor(() => expect(status).toHaveTextContent("Ready to apply"));
     expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("structured-requirements-diff")).toBeNull();
+    expect(screen.queryByTestId("proposal-group-member-actions")).toBeNull();
     fireEvent.click(expand);
+    expect(
+      await screen.findByTestId("structured-requirements-diff"),
+    ).toBeVisible();
+    expect(screen.queryByTestId("update-proposal-expand")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("future-cancel")).toBeEnabled(),
+    );
+    const apply = screen.getByTestId("future-apply");
+    await waitFor(() => expect(apply).toBeEnabled());
+    expect(mocks.apply).not.toHaveBeenCalled();
+
+    mocks.apply.mockImplementationOnce(async () => {
+      const applied: FutureRevisionResponse = {
+        ...readyFuture,
+        outcome: "APPLIED",
+        appliedRevision: 1,
+      };
+      mocks.proposal = { ...approved, reviewedFuture: applied };
+      return { data: { data: { status: "APPLIED", future: applied } } };
+    });
+    fireEvent.click(apply);
+    await waitFor(() => expect(mocks.refetch).toHaveBeenCalled());
+    view.rerender();
+    expect(
+      screen.getByTestId("proposal-group-member-status"),
+    ).toHaveTextContent("Applied");
     expect(screen.getByTestId("structured-requirements-diff")).toBeVisible();
+    expect(screen.queryByTestId("future-apply")).toBeNull();
+    expect(screen.queryByTestId("future-cancel")).toBeNull();
+  });
+
+  it("disables Apply when a background readiness refresh fails after success", async () => {
+    const approved = futureProposal({ status: "APPROVED", reviewedFuture });
+    mocks.proposal = approved;
+    mocks.readiness.mockResolvedValue({
+      data: { data: { revision: 1, canApply: true, blockers: [] } },
+    });
+    const { client } = mountGroupMember(approved);
+    fireEvent.click(screen.getByTestId("proposal-group-member-content-toggle"));
+
+    const status = screen.getByTestId("proposal-group-member-status");
+    const apply = await screen.findByTestId("future-apply");
+    await waitFor(() => expect(apply).toBeEnabled());
+    expect(status).toHaveTextContent("Ready to apply");
+
+    mocks.readiness.mockRejectedValue(new Error("Readiness refresh failed"));
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: ["proposal-future-applicability"],
+      });
+    });
+
+    await waitFor(() =>
+      expect(status).toHaveTextContent("Readiness unavailable"),
+    );
+    expect(screen.getByText("Readiness refresh failed")).toBeVisible();
+    expect(apply).toBeDisabled();
+    fireEvent.click(apply);
+    expect(mocks.apply).not.toHaveBeenCalled();
+
+    mocks.readiness.mockResolvedValue({
+      data: { data: { revision: 1, canApply: true, blockers: [] } },
+    });
+    fireEvent.click(screen.getByTestId("future-refresh-readiness"));
+    await waitFor(() => expect(apply).toBeEnabled());
+    expect(status).toHaveTextContent("Ready to apply");
+  });
+
+  it("uses the newer applied group snapshot throughout the expanded card", async () => {
+    mocks.proposal = futureProposal({ status: "APPROVED", reviewedFuture });
+    const applied = futureProposal({
+      status: "APPROVED",
+      updatedAt: "2026-10-22T02:00:00Z",
+      reviewedFuture: {
+        ...reviewedFuture,
+        outcome: "APPLIED",
+        revision: 2,
+        appliedRevision: 2,
+        result: {
+          ...result,
+          sections: [
+            result.sections[0],
+            {
+              ...result.sections[1],
+              materializedMarkdown: requirements([
+                requirement(req1, "Existing rule"),
+                requirement(req2, "Cap Open Items at 200"),
+              ]),
+            },
+          ],
+        },
+      },
+    });
+    mountGroupMember(applied);
+    expect(
+      screen.getByTestId("proposal-group-member-status"),
+    ).toHaveTextContent("Applied");
+    fireEvent.click(screen.getByTestId("proposal-group-member-content-toggle"));
+
+    expect(await screen.findByText("✓ Applied")).toBeVisible();
+    expect(
+      screen.getByTestId("structured-requirements-diff"),
+    ).toHaveTextContent("Cap Open Items at 200");
+    expect(screen.queryByTestId("future-apply")).toBeNull();
+    expect(screen.queryByTestId("future-cancel")).toBeNull();
   });
 
   it.each(["DRAFT", "APPROVED"] as const)(

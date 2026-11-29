@@ -8,6 +8,7 @@ import {
 } from "../../api";
 import { useUsers } from "../../data/hooks/useUsers";
 import { useProposal } from "../../data/hooks/useProposal";
+import { useLatestProposal } from "../../data/hooks/useLatestProposal";
 import { MentionCopyBoundary } from "../shared/MentionCopyBoundary";
 import { invalidateProposalReconciliation } from "../ProposalReconciliation/reconciliationInvalidation";
 import { ProposalReconciliationContext } from "../ProposalReconciliation/ProposalReconciliationReview";
@@ -111,12 +112,14 @@ function LinkedWork({
  * and Apply follows the API (completion eligibility and applicability); this
  * footer never infers readiness.
  */
-interface FutureApplyFooterProps {
-  proposal: ProposalResponseDto;
+type FutureApplyFooterProps = (
+  | { proposal: ProposalResponseDto }
+  | { proposalRead: ReturnType<typeof useLatestProposal> }
+) & {
   onApplied?: (id: string) => Promise<void> | void;
   /** Present until approval; replaces the Approved step. */
   approveControl?: ReactNode;
-}
+};
 
 export function FutureApplyFooter(props: FutureApplyFooterProps) {
   return (
@@ -126,19 +129,15 @@ export function FutureApplyFooter(props: FutureApplyFooterProps) {
   );
 }
 
-function FutureApplyFooterContent({
-  proposal: initial,
-  onApplied,
-  approveControl,
-}: FutureApplyFooterProps) {
+function FutureApplyFooterContent(props: FutureApplyFooterProps) {
+  const { onApplied, approveControl } = props;
   const reconciliation = useContext(ProposalReconciliationContext);
-  const { organizationId, projectId } = initial;
-  const { proposal, refetch, isReady, error } = useProposal(
-    organizationId,
-    projectId,
-    initial.id,
-  );
-  const current = proposal ?? initial;
+  const proposalRead = "proposalRead" in props ? props.proposalRead : undefined;
+  const initial =
+    "proposal" in props ? props.proposal : props.proposalRead.proposal;
+  const latest = useLatestProposal(initial, !proposalRead);
+  const { proposal: current, refetch, isReady, error } = proposalRead ?? latest;
+  const { organizationId, projectId } = current;
   const linkedWorkUnavailable = (
     <Alert
       severity="error"

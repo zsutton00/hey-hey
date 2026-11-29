@@ -33,6 +33,8 @@ import {
 } from "../../api";
 import { useAuth } from "../../contexts/AuthContext";
 import { usePathService } from "../../contexts/PathServiceContext";
+import { useLatestProposal } from "../../data/hooks/useLatestProposal";
+import { useProposalFutureApplicability } from "../../data/hooks/useProposalFutureApplicability";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { getMemberActionability } from "./memberActionability";
 import { BlockedMembersContext } from "./useBlockedMembers";
@@ -305,7 +307,8 @@ const getMemberStatusPresentation = (
 export const MemberState: React.FC<{
   member: ProposalGroupMemberSnapshot;
   members: ProposalGroupMemberSnapshot[];
-}> = ({ member, members }) => {
+  proposal?: ProposalResponseDto;
+}> = ({ member, members, proposal = member.proposal }) => {
   const membersById = useMemo(
     () => new Map(members.map((candidate) => [candidate.memberId, candidate])),
     [members],
@@ -317,9 +320,46 @@ export const MemberState: React.FC<{
       : "Unavailable prerequisite";
   });
   const { approvalProgress, attempt, terminalTimestamps } = member;
-  const statusPresentation = getMemberStatusPresentation(member.executionState);
+  // Group enactment stores the approved future. Only the future outcome
+  // says whether the target changed.
+  const groupStagedFuture =
+    proposal.action === ProposalAction.VersionedUpdate &&
+    member.executionState === ProposalGroupMemberExecutionState.Applied;
+  const future = groupStagedFuture ? proposal.reviewedFuture : undefined;
+  const stagedFuture = future?.outcome === "STAGED" ? future : undefined;
+  const review = React.useContext(ProposalReconciliationContext);
+  const applicability = useProposalFutureApplicability(stagedFuture, review);
+  let statusPresentation = getMemberStatusPresentation(member.executionState);
+  if (groupStagedFuture && future?.outcome !== "APPLIED") {
+    statusPresentation = { label: "Approved", color: "info" };
+    if (future?.outcome === "CANCELLED") {
+      statusPresentation = { label: "Cancelled", color: "default" };
+    } else if (stagedFuture) {
+      if (applicability.readiness === "checking") {
+        statusPresentation = { label: "Checking readiness…", color: "default" };
+      } else if (applicability.readiness === "unavailable") {
+        statusPresentation = {
+          label: "Readiness unavailable",
+          color: "warning",
+        };
+      } else if (applicability.readiness === "ready") {
+        statusPresentation = { label: "Ready to apply", color: "info" };
+      } else if (
+        !review?.approvalDisabled &&
+        applicability.blockers?.includes("COMPLETION_INCOMPLETE")
+      ) {
+        statusPresentation = {
+          label: "Waiting for linked work",
+          color: "warning",
+        };
+      }
+    }
+  }
   const terminalEntries = [
-    ["Applied", terminalTimestamps.appliedAt],
+    [
+      proposal.action === ProposalAction.VersionedUpdate ? "Staged" : "Applied",
+      terminalTimestamps.appliedAt,
+    ],
     ["Rejected", terminalTimestamps.rejectedAt],
     ["Could not apply", terminalTimestamps.invalidatedAt],
     ["Failed", terminalTimestamps.failedAt],
@@ -334,7 +374,7 @@ export const MemberState: React.FC<{
           approvalProgress.approvalSatisfied,
         )}
       </Typography>
-      {!isWaitingForApproval(member) && (
+      {!groupStagedFuture && !isWaitingForApproval(member) && (
         <Typography variant="body2">{formatExecutionStatus(member)}</Typography>
       )}
       <Typography variant="body2">
@@ -438,7 +478,11 @@ export const MemberDecisionControls: React.FC<{
     await onReject(member.proposal.id, reason);
   }, [member.proposal.id, onReject, rejectReason]);
 
-  if (!actionability.canApprove && !actionability.canReject && !decision) {
+  if (
+    (member.proposal.action === ProposalAction.VersionedUpdate &&
+      proposalStatus === ProposalStatus.Approved) ||
+    (!actionability.canApprove && !actionability.canReject && !decision)
+  ) {
     return null;
   }
 
@@ -532,7 +576,7 @@ export const MemberDecisionControls: React.FC<{
   );
 };
 
-const ProposalGroupMemberReviewContent: React.FC<
+export const ProposalGroupMemberReview: React.FC<
   ProposalGroupMemberReviewProps
 > = ({
   member,
@@ -548,16 +592,18 @@ const ProposalGroupMemberReviewContent: React.FC<
   journeyFlow,
 }) => {
   const { user } = useAuth();
-  const allProposals = useMemo(
-    () => members.map((candidate) => candidate.proposal),
-    [members],
+  const proposal = decisionProposal ?? member.proposal;
+  const proposalRead = useLatestProposal(
+    proposal,
+    proposal.action === ProposalAction.VersionedUpdate,
   );
-  const effectiveProposal = decisionProposal ?? member.proposal;
+  const effectiveProposal = proposalRead.proposal;
+
   const decision =
     decisionOverride ?? getMemberDecision(effectiveProposal, user?.id);
   const acceptedUpdate =
-    (member.proposal.action === ProposalAction.Update ||
-      member.proposal.action === ProposalAction.VersionedUpdate) &&
+    (proposal.action === ProposalAction.Update ||
+      proposal.action === ProposalAction.VersionedUpdate) &&
     (decision === "approved" ||
       effectiveProposal.status === ProposalStatus.Approved ||
       member.executionState === ProposalGroupMemberExecutionState.Applied);
@@ -569,7 +615,17 @@ const ProposalGroupMemberReviewContent: React.FC<
     }
   }, [acceptedUpdate]);
 
-  return (
+  const handleToggleContent = () => setContentExpanded((expanded) => !expanded);
+
+  const allProposals = useMemo(
+    () => members.map((candidate) => candidate.proposal),
+    [members],
+  );
+  const isFuture = effectiveProposal.action === ProposalAction.VersionedUpdate;
+  const approvedFuture =
+    isFuture && effectiveProposal.status === ProposalStatus.Approved;
+
+  const card = (
     <Paper
       variant="outlined"
       data-testid="proposal-group-member-review"
@@ -583,33 +639,36 @@ const ProposalGroupMemberReviewContent: React.FC<
           organizationId={organizationId}
           projectId={projectId}
           contentExpanded={contentExpanded}
-          onToggleContent={() => setContentExpanded((expanded) => !expanded)}
+          onToggleContent={handleToggleContent}
           canToggleContent={acceptedUpdate}
           journeyFlow={journeyFlow}
         />
-        <MemberState member={member} members={members} />
+        <MemberState
+          member={member}
+          members={members}
+          proposal={effectiveProposal}
+        />
         <Divider />
         <Collapse in={contentExpanded} unmountOnExit>
           {content ?? (
             <ReadOnlyProposalContent
-              proposal={member.proposal}
+              proposal={approvedFuture ? effectiveProposal : member.proposal}
               allProposals={allProposals}
               organizationId={organizationId}
               projectId={projectId}
             />
           )}
+          {approvedFuture && <FutureApplyFooter proposalRead={proposalRead} />}
         </Collapse>
-        {member.proposal.action !==
-        ProposalAction.VersionedUpdate ? null : effectiveProposal.status ===
-          ProposalStatus.Approved ? (
-          <FutureApplyFooter proposal={effectiveProposal} />
-        ) : effectiveProposal.status !== ProposalStatus.Rejected &&
-          "operation" in member.proposal.updates &&
-          member.proposal.updates.operation === "REVISE" ? (
+        {isFuture &&
+        !approvedFuture &&
+        effectiveProposal.status !== ProposalStatus.Rejected &&
+        "operation" in effectiveProposal.updates &&
+        effectiveProposal.updates.operation === "REVISE" ? (
           // Members are approved with the group's controls below, so the
           // first step only names it.
           <FutureApplyFooter
-            proposal={member.proposal}
+            proposalRead={proposalRead}
             approveControl={
               <Chip size="small" variant="outlined" label="Needs approval" />
             }
@@ -627,18 +686,14 @@ const ProposalGroupMemberReviewContent: React.FC<
       </Stack>
     </Paper>
   );
-};
 
-export const ProposalGroupMemberReview: React.FC<
-  ProposalGroupMemberReviewProps
-> = (props) => (
-  <ProposalReconciliationReview
-    grouped
-    proposal={props.decisionProposal ?? props.member.proposal}
-    onApply={() =>
-      void props.onApprove(props.member.proposal.id).catch(() => null)
-    }
-  >
-    <ProposalGroupMemberReviewContent {...props} />
-  </ProposalReconciliationReview>
-);
+  return (
+    <ProposalReconciliationReview
+      grouped
+      proposal={effectiveProposal}
+      onApply={() => void onApprove(member.proposal.id).catch(() => null)}
+    >
+      {card}
+    </ProposalReconciliationReview>
+  );
+};
