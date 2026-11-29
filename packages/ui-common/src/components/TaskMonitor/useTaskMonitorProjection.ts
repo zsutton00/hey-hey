@@ -2,8 +2,6 @@ import type { TaskResponseDto } from "../../api/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AgentEdgeEndpointEntityType,
-  AgentEdgeType,
   AgentSessionStatus,
   UpdateTaskResultStatus,
   WorkStatus,
@@ -321,7 +319,12 @@ export const useTaskMonitorProjection = ({
         isCursor: position === parsed.definition?.cursor,
         task,
         session,
-        visualStatus: visualStatusFor(task, session),
+        visualStatus:
+          node.outcome?.status === "BLOCKED"
+            ? "blocked"
+            : node.outcome?.status === "FAILED"
+              ? "errored"
+              : visualStatusFor(task, session),
         launchConfiguration: node.launchConfiguration,
       };
     });
@@ -373,6 +376,7 @@ export const useTaskMonitorProjection = ({
         current: TaskMonitorExecutionDefinition,
       ) => TaskMonitorExecutionDefinition,
       maxAttempts = MAX_DEFINITION_SAVE_ATTEMPTS,
+      monitorAppendItemId?: string,
     ): Promise<void> => {
       if (!parsed.definition || isSavingLaunchConfiguration) {
         throw new Error("The Task Monitor setup is unavailable.");
@@ -400,6 +404,9 @@ export const useTaskMonitorProjection = ({
               projectId,
               taskId: monitorId,
               updateTaskDto: {
+                ...(monitorAppendItemId === undefined
+                  ? {}
+                  : { monitorAppendItemId }),
                 sections: [
                   {
                     key: EXECUTION_DEFINITION_SECTION,
@@ -420,7 +427,34 @@ export const useTaskMonitorProjection = ({
               extractErrorCode(error) ===
               WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict;
             if (!conflict || attempt >= maxAttempts) {
-              throw error;
+              if (monitorAppendItemId === undefined) {
+                throw error;
+              }
+              // The proposal can still be finishing its Graph write, or the
+              // response may have been lost after the plan was saved.
+              const saved = await monitorQuery.refetch();
+              if (
+                !saved ||
+                !parseMonitorDefinition(saved).executionPlan.some(
+                  (node) => node.taskId === monitorAppendItemId,
+                )
+              ) {
+                throw error;
+              }
+              console.warn(
+                "Task Monitor append request failed after saving the item",
+                {
+                  monitorId,
+                  taskId: monitorAppendItemId,
+                  reason: getErrorMessage(
+                    error,
+                    "The append request was interrupted.",
+                  ),
+                },
+              );
+              throw new Error(
+                "The item was saved to the monitor. Its link could not be confirmed and may need repair.",
+              );
             }
             console.warn(
               `Task Monitor ${monitorId}: saving the execution definition hit ${WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict} on attempt ${String(attempt)}; reapplying to a fresh read.`,
@@ -446,32 +480,24 @@ export const useTaskMonitorProjection = ({
       taskId: string,
       launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration,
     ) => {
-      await saveDefinition((current) => {
-        if (current.executionPlan.some((node) => node.taskId === taskId)) {
-          return current;
-        }
-        return {
-          ...current,
-          executionPlan: [
-            ...current.executionPlan,
-            { taskId, launchConfiguration, dependsOnTaskIds: [] },
-          ],
-        };
-      });
-      await unifiedApiClient.createAgentEdge({
-        organizationId,
-        projectId,
-        request: {
-          sourceNodeId: monitorId,
-          sourceEntityType: AgentEdgeEndpointEntityType.Task,
-          targetNodeId: taskId,
-          targetEntityType: AgentEdgeEndpointEntityType.Task,
-          type: AgentEdgeType.RelatedTo,
-          reasoning: "The monitor's selected work includes this item.",
+      await saveDefinition(
+        (current) => {
+          if (current.executionPlan.some((node) => node.taskId === taskId)) {
+            return current;
+          }
+          return {
+            ...current,
+            executionPlan: [
+              ...current.executionPlan,
+              { taskId, launchConfiguration, dependsOnTaskIds: [] },
+            ],
+          };
         },
-      });
+        MAX_DEFINITION_SAVE_ATTEMPTS,
+        taskId,
+      );
     },
-    [monitorId, organizationId, projectId, saveDefinition],
+    [saveDefinition],
   );
   const saveLaunchConfiguration = useCallback(
     (

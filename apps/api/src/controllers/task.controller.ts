@@ -10,6 +10,7 @@ import {
 import { normalizeEdgeTypeFilter } from '../utils/edge-type-filter.util';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import { withApiSpan } from 'src/telemetry/api-tracing';
+import { randomUUID } from 'node:crypto';
 import {
   WORK_ITEM_TYPE_KEYS,
   type WorkItemTypeKey,
@@ -27,6 +28,8 @@ import {
   Req,
   Res,
   BadRequestException,
+  InternalServerErrorException,
+  Logger,
   NotFoundException,
   UseGuards,
 } from '@nestjs/common';
@@ -89,6 +92,10 @@ import {
 } from 'src/types';
 import { OrganizationGuard } from 'src/auth/guards/organization.guard';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import {
+  TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+  validateTaskMonitorExecutionDefinitionContent,
+} from '../services/tasks/task-monitor-execution-definition.validator';
 
 const openApiDateTimeSchema = z.string().datetime({ offset: true });
 
@@ -109,6 +116,8 @@ const assertDueDateMatchesContract = (
 )
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class TaskController {
+  private readonly logger = new Logger(TaskController.name);
+
   constructor(
     private readonly taskService: TaskService,
     private readonly proposalService: ProposalService,
@@ -1012,8 +1021,32 @@ export class TaskController {
     // `reason` is metadata about the edit, not part of the diff to enact.
     // Strip it at the controller boundary so it never lands in the proposal's
     // `updates` payload (which is replayed verbatim by enactUpdate).
-    const { reason, ...updates } = updateTaskDto;
+    const { reason, monitorAppendItemId, ...updates } = updateTaskDto;
     assertDueDateMatchesContract(updates.dueDate);
+
+    if (monitorAppendItemId !== undefined) {
+      const section = updates.sections?.[0];
+      const definition = validateTaskMonitorExecutionDefinitionContent(
+        section?.content,
+      );
+      const valid =
+        z.string().uuid().safeParse(monitorAppendItemId).success &&
+        Object.keys(updates).length === 1 &&
+        Array.isArray(updates.sections) &&
+        updates.sections.length === 1 &&
+        section?.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY &&
+        definition.success &&
+        definition.value.executionPlan.at(-1)?.taskId === monitorAppendItemId;
+      if (!valid) {
+        this.logger.warn('Invalid monitor append request', {
+          code: 'MONITOR_APPEND_REQUEST_INVALID',
+          taskId,
+        });
+        throw new BadRequestException(
+          'A monitor append must identify the last item in its execution plan update.',
+        );
+      }
+    }
 
     if (Object.keys(updates).length === 0) {
       throw new BadRequestException(
@@ -1042,16 +1075,36 @@ export class TaskController {
       targetEntityId: taskId,
       targetEntityType: 'TASK',
       updates,
+      ...(monitorAppendItemId === undefined
+        ? {}
+        : {
+            edges: [
+              {
+                targetEntityType: 'TASK',
+                targetEntityId: monitorAppendItemId,
+                edgeType: 'RELATED_TO',
+                description: "The monitor's selected work includes this item.",
+              },
+            ],
+          }),
       requestorContext,
       influences: [userInfluence],
     };
 
-    const proposal = await this.proposalService.create(
-      organizationId,
-      projectId,
-      user.userId,
-      dto,
-    );
+    const proposal =
+      monitorAppendItemId === undefined
+        ? await this.proposalService.create(
+            organizationId,
+            projectId,
+            user.userId,
+            dto,
+          )
+        : await this.createMonitorAppendProposal(
+            organizationId,
+            projectId,
+            user.userId,
+            dto,
+          );
 
     const task = await withApiSpan('work_item.patch.response_read', () =>
       this.taskService.findMutationResultByOrganization(organizationId, taskId),
@@ -1064,6 +1117,67 @@ export class TaskController {
       return { status: 'APPLIED', task };
     }
     return { status: 'PENDING', task, proposal };
+  }
+
+  private async createMonitorAppendProposal(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    userId: UserId,
+    dto: StampedCreateProposalDto,
+  ) {
+    const proposalId = randomUUID();
+    try {
+      return await this.proposalService.createWithReservedId(
+        organizationId,
+        projectId,
+        userId,
+        dto,
+        proposalId,
+      );
+    } catch (error) {
+      if (!(error instanceof InternalServerErrorException)) {
+        throw error;
+      }
+      const proposal = await this.proposalService
+        .findOne(proposalId, organizationId, projectId)
+        .catch((lookupError: unknown) => {
+          if (!(lookupError instanceof NotFoundException)) {
+            throw lookupError;
+          }
+          this.logger.warn('Interrupted monitor append has no saved proposal', {
+            proposalId,
+            taskId: dto.targetEntityId,
+            reason: lookupError.message,
+          });
+          throw error;
+        });
+      if (
+        proposal.materialization?.state !== 'RECOVERABLE_FAILURE' ||
+        !proposal.materialization.operations.some(
+          (operation) =>
+            operation.operationKind === 'relationship.create' &&
+            operation.status === 'FAILED',
+        )
+      ) {
+        throw error;
+      }
+      this.logger.warn('Retrying interrupted monitor append', {
+        proposalId,
+        taskId: dto.targetEntityId,
+        reason: proposal.materialization.lastError,
+      });
+      const retried = await this.proposalService.update(
+        proposalId,
+        organizationId,
+        projectId,
+        { status: 'APPROVED' },
+        userId,
+      );
+      if (retried.materialization?.state !== 'PUBLISHED') {
+        throw error;
+      }
+      return retried;
+    }
   }
 
   @Delete(':taskId')

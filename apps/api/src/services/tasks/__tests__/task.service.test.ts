@@ -20,6 +20,7 @@ import { CreateTaskDto, UpdateTaskDto } from '@hey-hey/contracts/api/models';
 import {
   TaskDependencyRelationType,
   TaskDependencySourceType,
+  type Prisma,
 } from '@prisma/client';
 import * as TestUtils from '../../../utils/testUtils';
 import { materializedSectionsToContentMap } from '../../../utils/work-item-section.util';
@@ -7206,6 +7207,87 @@ describe('TaskService', () => {
         ...VALID_SCHEMA_BACKED_SECTION_CONTENT,
         executionPlan: [VALID_SCHEMA_BACKED_SECTION_CONTENT.executionPlan[0]!],
       };
+
+      it('leaves a monitor active when an append wins the race against completion', async () => {
+        const update = jest.fn();
+        const tx = {
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          task: {
+            findFirst: jest.fn().mockResolvedValue({
+              ...mockTaskData,
+              type: 'TASK_MONITOR',
+              projectId: testIds.project,
+              status: WorkStatus.Active,
+            }),
+            update,
+          },
+          taskSection: {
+            findUnique: jest.fn().mockResolvedValue({
+              materializedMarkdown: JSON.stringify(
+                VALID_SCHEMA_BACKED_SECTION_CONTENT,
+              ),
+            }),
+          },
+        };
+
+        await expect(
+          service.updateInTransaction(
+            tx as unknown as Prisma.TransactionClient,
+            testIds.organization,
+            testIds.initiative,
+            testIds.task,
+            {
+              status: WorkStatus.Completed,
+              expectedMonitorExecutionPlan: firstNodeOnly.executionPlan,
+            },
+          ),
+        ).rejects.toMatchObject({
+          response: { code: 'MONITOR_COMPLETION_PLAN_CHANGED' },
+        });
+        expect(update).not.toHaveBeenCalled();
+      });
+
+      it('completes a monitor when its checked execution plan is still current', async () => {
+        const savedMonitor = {
+          ...mockTaskData,
+          type: 'TASK_MONITOR',
+          projectId: testIds.project,
+          status: WorkStatus.Active,
+        };
+        const completed = { ...savedMonitor, status: WorkStatus.Completed };
+        const update = jest.fn().mockResolvedValue(completed);
+        const tx = {
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          task: {
+            findFirst: jest.fn().mockResolvedValue(savedMonitor),
+            findUnique: jest.fn().mockResolvedValue(completed),
+            update,
+          },
+          taskSection: {
+            findUnique: jest.fn().mockResolvedValue({
+              materializedMarkdown: JSON.stringify(
+                VALID_SCHEMA_BACKED_SECTION_CONTENT,
+              ),
+            }),
+          },
+        };
+        await expect(
+          service.updateInTransaction(
+            tx as unknown as Prisma.TransactionClient,
+            testIds.organization,
+            testIds.initiative,
+            testIds.task,
+            {
+              status: WorkStatus.Completed,
+              expectedMonitorExecutionPlan:
+                VALID_SCHEMA_BACKED_SECTION_CONTENT.executionPlan,
+            },
+          ),
+        ).resolves.toMatchObject({ task: { status: WorkStatus.Completed } });
+        expect(update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: { status: WorkStatus.Completed } }),
+        );
+      });
 
       it('checks the persisted entry when a create repeats executionDefinition', async () => {
         const createSpy = jest.fn();

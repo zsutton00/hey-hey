@@ -24,6 +24,10 @@ const validateStructure: ValidateFunction<TaskMonitorExecutionDefinition> =
     taskMonitorExecutionDefinitionJsonSchema,
   );
 
+export const isTaskMonitorExecutionPlan = ajv.compile<
+  TaskMonitorExecutionDefinition['executionPlan']
+>(taskMonitorExecutionDefinitionJsonSchema.properties.executionPlan);
+
 export type TaskMonitorExecutionDefinitionValidationResult =
   | {
       success: true;

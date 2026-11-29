@@ -12,6 +12,8 @@ import {
   type TaskMonitorExecutionDefinition,
   type TaskMonitorFollowUp,
   type TaskMonitorOperationEvidence,
+  type TaskMonitorNodeFailureOutcome,
+  type UpdateTaskDto,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from './logger';
 import type { PlatformAuthContext } from './platform-auth-context';
@@ -89,19 +91,18 @@ export interface TaskMonitorStartMonitor {
   definition: TaskMonitorExecutionDefinition;
 }
 
-export interface TaskMonitorCompletionCommand {
+export interface TaskMonitorHaltCommand {
   monitorId: string;
   organizationId: string;
   projectId: string;
-}
-
-export interface TaskMonitorCompletionResult {
-  status: 'completed';
-}
-
-export interface TaskMonitorHaltCommand extends TaskMonitorCompletionCommand {
   failureContext: string;
 }
+
+export type TaskMonitorCompletionResult =
+  | { status: 'completed' }
+  | { status: 'plan-changed'; monitor: TaskMonitorStartMonitor };
+
+class TaskMonitorCompletionPlanChangedError extends Error {}
 
 export interface TaskMonitorHaltResult {
   status: 'halted';
@@ -323,12 +324,38 @@ export class TaskMonitorStartRuntime {
   }
 
   public async completeMonitor(
-    command: TaskMonitorCompletionCommand,
+    monitor: TaskMonitorStartMonitor,
   ): Promise<TaskMonitorCompletionResult> {
-    const monitor = await this.readMonitor(command);
-    if (monitor.status !== WorkStatus.Completed) await this.persistCompletion({ monitor });
+    if (monitor.definition.executionPlan.some((node) => node.outcome)) {
+      throw new Error('A monitor with failed or blocked nodes cannot be completed.');
+    }
+    if (monitor.status !== WorkStatus.Completed) {
+      try {
+        await this.persistMonitorStatus({
+          monitor,
+          status: WorkStatus.Completed,
+          reason: 'Complete Task Monitor after every selected operation is satisfied.',
+          expectedMonitorExecutionPlan: monitor.definition.executionPlan,
+        });
+      } catch (error) {
+        if (!(error instanceof TaskMonitorCompletionPlanChangedError)) {
+          throw error;
+        }
+        this.dependencies.logger.info('task_monitor.completion.plan_changed', {
+          monitorId: monitor.id,
+        });
+        const latest = await this.readMonitor({
+          monitorId: monitor.id,
+          organizationId: monitor.organizationId,
+          projectId: monitor.projectId,
+        });
+        return latest.status === WorkStatus.Completed
+          ? { status: 'completed' }
+          : { status: 'plan-changed', monitor: latest };
+      }
+    }
     this.dependencies.logger.info('task_monitor.completion.completed', {
-      monitorId: command.monitorId,
+      monitorId: monitor.id,
       status: WorkStatus.Completed,
     });
     return { status: 'completed' };
@@ -595,10 +622,12 @@ export class TaskMonitorStartRuntime {
     monitor,
     status,
     reason,
+    expectedMonitorExecutionPlan,
   }: {
     monitor: TaskMonitorStartMonitor;
     status: TaskResponseDto['status'];
     reason: string;
+    expectedMonitorExecutionPlan?: UpdateTaskDto['expectedMonitorExecutionPlan'];
   }): Promise<TaskMonitorStartMonitor> {
     const token = await this.dependencies.authContext.getAccessToken();
     const response = await this.dependencies.fetchImpl(
@@ -612,9 +641,28 @@ export class TaskMonitorStartRuntime {
         body: JSON.stringify({
           status,
           reason,
-        }),
+          ...(expectedMonitorExecutionPlan === undefined ? {} : { expectedMonitorExecutionPlan }),
+        } satisfies UpdateTaskDto),
       },
     );
+    if (expectedMonitorExecutionPlan !== undefined && response.status === 409) {
+      const body: unknown = await response
+        .clone()
+        .json()
+        .catch((error: unknown) => {
+          this.dependencies.logger.debug('task_monitor.completion.conflict_response_invalid', {
+            monitorId: monitor.id,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        });
+      const conflict = z
+        .object({ code: z.literal('MONITOR_COMPLETION_PLAN_CHANGED') })
+        .safeParse(body);
+      if (conflict.success) {
+        throw new TaskMonitorCompletionPlanChangedError(conflict.data.code);
+      }
+    }
     await requireOk(response, `Task Monitor work-item ${status} update`);
     const mutation = parseTaskMonitorMutationResponse(await response.text());
     this.requireAppliedTaskMonitorMutation(
@@ -733,6 +781,97 @@ export class TaskMonitorStartRuntime {
     );
   }
 
+  public persistNodeFailure(
+    monitor: TaskMonitorStartMonitor,
+    taskId: string,
+    reason: string,
+  ): Promise<TaskMonitorStartMonitor> {
+    return this.persistDefinition(
+      monitor,
+      (current) => {
+        const cursor = current.executionPlan.findIndex((node) => node.taskId === taskId);
+        if (cursor < current.cursor) {
+          throw new Error('The node failure no longer matches the selected monitor node.');
+        }
+        return {
+          ...current,
+          cursor,
+          executionPlan: current.executionPlan.map((entry) =>
+            entry.taskId === taskId ? { ...entry, outcome: { status: 'FAILED', reason } } : entry,
+          ),
+        };
+      },
+      'Record the selected monitor node failure.',
+    );
+  }
+
+  public persistFailureProgress(
+    monitor: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
+    outcomes: ReadonlyMap<string, TaskMonitorNodeFailureOutcome>,
+    cursor: number,
+  ): Promise<TaskMonitorStartMonitor> {
+    return this.persistDefinition(
+      monitor,
+      (current) => ({
+        ...current,
+        cursor,
+        executionPlan: current.executionPlan.map((node) => {
+          const outcome = outcomes.get(node.taskId);
+          return outcome ? { ...node, outcome } : node;
+        }),
+      }),
+      'Advance the monitor past failed and blocked work.',
+    );
+  }
+
+  public retryFailedNode(
+    monitor: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
+    taskId: string,
+  ): Promise<TaskMonitorStartMonitor> {
+    return this.persistDefinition(
+      monitor,
+      (current) => {
+        const cursor = current.executionPlan.findIndex((node) => node.taskId === taskId);
+        const selected = current.executionPlan[cursor];
+        if (
+          current.cursor === cursor &&
+          selected &&
+          !selected.outcome &&
+          !selected.agentSessionId
+        ) {
+          return current;
+        }
+        if (
+          selected?.outcome?.status !== 'FAILED' ||
+          current.cursor !== current.executionPlan.length
+        ) {
+          throw new Error('The requested node is no longer failed in an exhausted monitor.');
+        }
+        this.dependencies.logger.info('task_monitor.node.retry', {
+          monitorId: monitor.id,
+          taskId,
+          reason: selected.outcome.reason,
+        });
+        return {
+          ...current,
+          cursor,
+          executionPlan: current.executionPlan.map((node) => {
+            if (node.taskId === taskId) {
+              const { outcome: _outcome, operationEvidence: _evidence, ...entry } = node;
+              return { ...entry, agentSessionId: null };
+            }
+            if (node.outcome?.status === 'BLOCKED' && node.outcome.failedTaskId === taskId) {
+              const { outcome: _outcome, ...entry } = node;
+              return entry;
+            }
+            return node;
+          }),
+        };
+      },
+      'Retry a failed monitor node at the user’s request.',
+    );
+  }
+
   public async persistCursor({
     monitor,
     cursor,
@@ -787,18 +926,6 @@ export class TaskMonitorStartRuntime {
       },
       'Record the Coding Agent Session launched for the current Task Monitor entry.',
     );
-  }
-
-  public persistCompletion({
-    monitor,
-  }: {
-    monitor: TaskMonitorStartMonitor;
-  }): Promise<TaskMonitorStartMonitor> {
-    return this.persistMonitorStatus({
-      monitor,
-      status: WorkStatus.Completed,
-      reason: 'Complete Task Monitor after every selected operation is satisfied.',
-    });
   }
 
   public persistHalt({

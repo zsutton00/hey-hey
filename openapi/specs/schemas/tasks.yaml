@@ -752,6 +752,13 @@ TaskResponseDto:
           format: int32
           description: Number of direct child tasks that are still in the backlog.
           example: 1
+    isTestSuite:
+      type: boolean
+      description: >
+        Present on TEST items only. True when the Test has at least one direct
+        child Test (a suite), false when it has none (a leaf). Children of other
+        types do not make a Test a suite. Absent when the response did not count
+        children; clients treat that as unknown, never as a leaf.
     designDocCount:
       nullable: true
       type: integer
@@ -1283,6 +1290,20 @@ UpdateTaskDto:
         Ordered partial operations for a FEATURE task's structured
         requirements. Group omission preserves the current value, a string
         sets or renames it, and null clears it.
+    expectedMonitorExecutionPlan:
+      type: array
+      items:
+        $ref: "work-items.yaml#/TaskMonitorExecutionPlanNode"
+      description: |
+        Execution plan checked by the runner before completing a Task Monitor.
+        Only accepted with a COMPLETED status update for a Task Monitor.
+        If the stored plan has since changed, the update returns HTTP 409.
+    monitorAppendItemId:
+      type: string
+      format: uuid
+      description: |
+        The work item appended by this Task Monitor execution definition update.
+        The proposal materializes the plan update and its selected-work relationship together.
     sectionUpdateSource:
       $ref: "#/TaskSectionUpdateSource"
       description: Indicates whether provided section updates are user-authored or agent-suggested content.

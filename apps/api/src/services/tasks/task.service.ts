@@ -1,4 +1,5 @@
 import { restrictTaskWhere } from 'src/read-restriction/read-policy';
+import { isDeepStrictEqual } from 'node:util';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { withApiSpan } from 'src/telemetry/api-tracing';
 import type { ProjectModeSettings } from '@hey-hey/contracts/api/models';
@@ -37,6 +38,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Optional,
@@ -5255,6 +5257,74 @@ export class TaskService {
       materializationId,
     );
 
+    const { expectedMonitorExecutionPlan } = updateTaskDto;
+    if (expectedMonitorExecutionPlan !== undefined) {
+      if (
+        targetTaskType !== WORK_ITEM_TYPE_KEYS.TaskMonitor ||
+        updateTaskDto.status !== WorkStatus.Completed ||
+        updateTaskDto.sections?.some(
+          (section) =>
+            section.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+        )
+      ) {
+        this.logger.warn('Monitor completion precondition is inapplicable', {
+          code: 'MONITOR_COMPLETION_PRECONDITION_INVALID',
+          taskId,
+          type: targetTaskType,
+          status: updateTaskDto.status,
+        });
+        throw new BadRequestException(
+          'expectedMonitorExecutionPlan requires a Task Monitor completion.',
+        );
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId}
+        FOR UPDATE
+      `;
+      const section = await tx.taskSection.findUnique({
+        where: {
+          taskId_key: {
+            taskId,
+            key: TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+          },
+        },
+        select: { materializedMarkdown: true },
+      });
+      const stored = validateTaskMonitorExecutionDefinitionContent(
+        section?.materializedMarkdown,
+      );
+      if (!stored.success) {
+        this.logger.error(
+          'Monitor completion encountered an invalid stored plan',
+          {
+            code: 'MONITOR_COMPLETION_PLAN_INVALID',
+            taskId,
+            detail: stored.message,
+          },
+        );
+        throw new InternalServerErrorException({
+          code: 'MONITOR_COMPLETION_PLAN_INVALID',
+          message: 'The stored monitor execution plan is invalid.',
+        });
+      }
+      if (
+        !isDeepStrictEqual(
+          stored.value.executionPlan,
+          expectedMonitorExecutionPlan,
+        )
+      ) {
+        this.logger.warn('Monitor completion plan changed before the write', {
+          code: 'MONITOR_COMPLETION_PLAN_CHANGED',
+          taskId,
+        });
+        throw new ConflictException({
+          code: 'MONITOR_COMPLETION_PLAN_CHANGED',
+          message: 'The monitor execution plan has changed.',
+        });
+      }
+    }
+
     const isReparenting =
       updateTaskDto.parentTaskId !== undefined &&
       updateTaskDto.parentTaskId !== existingTask.parentTaskId;
@@ -5363,9 +5433,13 @@ export class TaskService {
       }
     }
 
-    const { requirementOps: _requirementOps, ...updateWithoutRequirementOps } =
-      updateTaskDto;
+    const {
+      requirementOps: _requirementOps,
+      expectedMonitorExecutionPlan: _expectedMonitorExecutionPlan,
+      ...updateWithoutRequirementOps
+    } = updateTaskDto;
     void _requirementOps;
+    void _expectedMonitorExecutionPlan;
     const effectiveSections = structuredRequirementsSection
       ? [...(updateTaskDto.sections ?? []), structuredRequirementsSection]
       : updateTaskDto.sections;

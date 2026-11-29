@@ -739,6 +739,12 @@ export class WorkItemChangeSetMaterializerService {
     }
 
     const updates = this.requireTaskProposalPayload(proposal.updates);
+    // A stale completion is a terminal conflict. Apply its condition and
+    // status together in the approval transaction so no intent claims the
+    // monitor after a failed condition.
+    if (updates.expectedMonitorExecutionPlan !== undefined) {
+      return null;
+    }
     // Structured FEATURE requirements are prepared into one canonical JSON
     // section before a proposal is stored. The generic graph operation
     // contract has no representation for raw initialRequirements or
