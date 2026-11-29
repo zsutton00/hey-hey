@@ -33,6 +33,7 @@ export const LocalPromptType = {
     FreeForm: 'free_form',
     Debug: 'debug',
     Research: 'research',
+    SystemDesign: 'system_design',
     RunEval: 'run_eval',
     LocalOnboarding: 'local_onboarding',
     Quick: 'quick',
@@ -90,6 +91,7 @@ export const LocalPromptType = {
     "free_form": "free_form",
     "debug": "debug",
     "research": "research",
+    "system_design": "system_design",
     "run_eval": "run_eval",
     "local_onboarding": "local_onboarding",
     "quick": "quick",
@@ -147,6 +149,7 @@ Object.defineProperty(LocalPromptType, "set_splitting", { enumerable: false, val
 Object.defineProperty(LocalPromptType, "free_form", { enumerable: false, value: LocalPromptType["FreeForm"] });
 Object.defineProperty(LocalPromptType, "debug", { enumerable: false, value: LocalPromptType["Debug"] });
 Object.defineProperty(LocalPromptType, "research", { enumerable: false, value: LocalPromptType["Research"] });
+Object.defineProperty(LocalPromptType, "system_design", { enumerable: false, value: LocalPromptType["SystemDesign"] });
 Object.defineProperty(LocalPromptType, "run_eval", { enumerable: false, value: LocalPromptType["RunEval"] });
 Object.defineProperty(LocalPromptType, "local_onboarding", { enumerable: false, value: LocalPromptType["LocalOnboarding"] });
 Object.defineProperty(LocalPromptType, "quick", { enumerable: false, value: LocalPromptType["Quick"] });

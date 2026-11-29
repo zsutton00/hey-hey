@@ -25,6 +25,7 @@ export const SessionMethod = {
     Plan: 'plan',
     Open: 'open',
     Quick: 'quick',
+    Design: 'design',
     Debug: 'debug',
     Research: 'research',
     SplitByService: 'split_by_service',
@@ -32,6 +33,7 @@ export const SessionMethod = {
     "plan": "plan",
     "open": "open",
     "quick": "quick",
+    "design": "design",
     "debug": "debug",
     "research": "research",
     "split_by_service": "split_by_service",
@@ -40,6 +42,7 @@ export const SessionMethod = {
 Object.defineProperty(SessionMethod, "plan", { enumerable: false, value: SessionMethod["Plan"] });
 Object.defineProperty(SessionMethod, "open", { enumerable: false, value: SessionMethod["Open"] });
 Object.defineProperty(SessionMethod, "quick", { enumerable: false, value: SessionMethod["Quick"] });
+Object.defineProperty(SessionMethod, "design", { enumerable: false, value: SessionMethod["Design"] });
 Object.defineProperty(SessionMethod, "debug", { enumerable: false, value: SessionMethod["Debug"] });
 Object.defineProperty(SessionMethod, "research", { enumerable: false, value: SessionMethod["Research"] });
 Object.defineProperty(SessionMethod, "split_by_service", { enumerable: false, value: SessionMethod["SplitByService"] });
