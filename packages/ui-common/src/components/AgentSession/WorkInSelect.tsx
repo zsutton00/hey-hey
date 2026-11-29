@@ -207,6 +207,8 @@ export const WorkInSelect = ({
     !value.newBranch &&
     isUncheckedOut(entry, value.branch);
   const mainBranch = entry.mainFolder.branch;
+  const pendingNewWorktreeBranch =
+    value?.kind === "WORKTREE" && value.newBranch ? value.branch : null;
 
   // The picked place may not be in the menu (a typed-only branch, a created
   // worktree); it is added so the field always has a valid value, and is kept
@@ -249,6 +251,7 @@ export const WorkInSelect = ({
       <Stack data-testid="work-in" data-service-id={serviceId}>
         <NewBranchNameRow
           startingBranch={mainBranch}
+          initialName={pendingNewWorktreeBranch}
           suggestBranchName={suggestBranchName}
           serviceIds={branchNameServiceIds}
           registerOpenNameField={registerOpenNameField}
@@ -396,13 +399,15 @@ export const WorkInSelect = ({
         />
         <Button
           ref={newWorktreeButton}
-          variant="outlined"
+          variant="text"
           disabled={disabled}
           onClick={() => setNaming(true)}
           data-testid="work-in-new-worktree-button"
           sx={{ whiteSpace: "nowrap", height: 40, flexShrink: 0 }}
         >
-          New worktree
+          {pendingNewWorktreeBranch === null
+            ? "New worktree"
+            : "Edit worktree name"}
         </Button>
       </Stack>
 

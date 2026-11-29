@@ -153,6 +153,15 @@ describe("AgentServiceScopeRequestField Work in readiness", () => {
     expect(screen.getByTestId("agent-service-scope-deny")).toBeEnabled();
 
     await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit worktree name" }),
+    );
+    const name = screen.getByTestId("work-in-new-input");
+    expect(name).toHaveValue("fix-the-pairing-poll-2");
+    expect(approve).toBeDisabled();
+    await userEvent.clear(name);
+    await userEvent.type(name, "revised-place{Enter}");
+    expect(mocks.submit).not.toHaveBeenCalled();
     await userEvent.click(approve);
 
     expect(mocks.submit).toHaveBeenCalledWith(
@@ -161,7 +170,7 @@ describe("AgentServiceScopeRequestField Work in readiness", () => {
           {
             serviceId: "service-api",
             kind: "WORKTREE",
-            branch: "fix-the-pairing-poll-2",
+            branch: "revised-place",
             newBranch: true,
           },
         ],

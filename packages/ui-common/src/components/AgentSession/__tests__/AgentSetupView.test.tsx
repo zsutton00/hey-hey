@@ -625,7 +625,9 @@ describe("AgentSetupView", () => {
       "Plan branch: plan/shared-worktree",
     );
     expect(
-      screen.queryByTestId("coding-work-in-per-service-link"),
+      screen.queryByRole("checkbox", {
+        name: "Use a different branch or worktree per Service",
+      }),
     ).not.toBeInTheDocument();
   });
 
@@ -662,16 +664,30 @@ describe("AgentSetupView", () => {
     ]);
   });
 
-  it("turns on per-Service choices from the link under the field", async () => {
+  it("switches between a shared picker and one picker per Service", async () => {
     const user = userEvent.setup();
     const onTogglePerServicePlaces = vi.fn();
-    render(<AgentSetupView {...buildProps({ onTogglePerServicePlaces })} />);
+    const props = buildProps({
+      selectedServiceIds: ["service-1", "service-2"],
+      additionalServices: [{ id: "service-2", name: "Worker" }],
+      onTogglePerServicePlaces,
+    });
+    const view = render(<AgentSetupView {...props} />);
+    const checkbox = () =>
+      screen.getByRole("checkbox", {
+        name: "Use a different branch or worktree per Service",
+      });
 
-    await user.click(
-      screen.getByText("Use a different branch or worktree per Service"),
-    );
+    expect(checkbox()).not.toBeChecked();
+    expect(screen.getAllByTestId("work-in")).toHaveLength(1);
+    await user.click(checkbox());
 
     expect(onTogglePerServicePlaces).toHaveBeenCalledWith(true);
+    view.rerender(<AgentSetupView {...props} perServicePlaceChoices={{}} />);
+    expect(checkbox()).toBeChecked();
+    expect(screen.getAllByTestId("work-in")).toHaveLength(2);
+    await user.click(checkbox());
+    expect(onTogglePerServicePlaces).toHaveBeenLastCalledWith(false);
   });
 
   it("greys out a Service without a repository path and offers to set one", async () => {
@@ -958,6 +974,27 @@ describe("AgentSetupView while a new worktree name is open", () => {
     expect(submitButton()).toBeDisabled();
 
     await user.click(screen.getByTestId("work-in-new-cancel"));
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it("releases the Submit Prompt hold when the checkbox switches picker mode", async () => {
+    const user = userEvent.setup();
+    const onTogglePerServicePlaces = vi.fn();
+    const props = buildProps({ ...twoServices, onTogglePerServicePlaces });
+    const view = render(<AgentSetupView {...props} />);
+
+    await user.click(screen.getByRole("button", { name: "New worktree" }));
+    expect(submitButton()).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Use a different branch or worktree per Service",
+      }),
+    );
+    expect(onTogglePerServicePlaces).toHaveBeenCalledWith(true);
+    view.rerender(<AgentSetupView {...props} perServicePlaceChoices={{}} />);
+
+    expect(screen.queryByTestId("work-in-new")).toBeNull();
     expect(submitButton()).toBeEnabled();
   });
 

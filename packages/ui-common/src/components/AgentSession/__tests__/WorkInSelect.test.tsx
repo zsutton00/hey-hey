@@ -365,6 +365,9 @@ describe("WorkInSelect, naming a new worktree", () => {
 
   it("Accept sends a new-branch worktree choice that the field then shows", () => {
     const view = renderSelect();
+    expect(screen.getByRole("button", { name: "New worktree" })).toHaveClass(
+      "MuiButton-text",
+    );
     openNameField();
     fireEvent.change(nameField(), { target: { value: "  my-branch  " } });
     fireEvent.click(acceptButton());
@@ -380,7 +383,82 @@ describe("WorkInSelect, naming a new worktree", () => {
 
     view.rerender(<WorkInSelect {...view.props} value={choice} />);
     expect(input()).toHaveValue("my-branch · new worktree");
+    expect(
+      screen.getByRole("button", { name: "Edit worktree name" }),
+    ).toHaveFocus();
   });
+
+  it("reopens a pending name, preserves it on cancel, and accepts a revision", () => {
+    const suggestBranchName = vi.fn(async () => "suggested");
+    const choice = {
+      serviceId: SERVICE_ID,
+      kind: "WORKTREE" as const,
+      branch: "pending",
+      newBranch: true,
+    };
+    const view = renderSelect({ value: choice, suggestBranchName });
+    const editButton = () =>
+      screen.getByRole("button", { name: "Edit worktree name" });
+
+    fireEvent.click(editButton());
+    expect(nameField()).toHaveValue("pending");
+    expect(suggestBranchName).not.toHaveBeenCalled();
+    expect(view.registerOpenNameField).toHaveBeenCalledTimes(1);
+    expect(view.release).not.toHaveBeenCalled();
+
+    fireEvent.change(nameField(), { target: { value: "abandoned" } });
+    fireEvent.keyDown(nameField(), { key: "Escape" });
+    expect(view.onChange).not.toHaveBeenCalled();
+    expect(view.release).toHaveBeenCalledTimes(1);
+    expect(input()).toHaveValue("pending · new worktree");
+
+    fireEvent.click(editButton());
+    expect(nameField()).toHaveValue("pending");
+    fireEvent.change(nameField(), { target: { value: "  revised  " } });
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+    expect(view.release).toHaveBeenCalledTimes(2);
+    const revisedChoice = { ...choice, branch: "revised" };
+    expect(view.onChange).toHaveBeenCalledWith(revisedChoice);
+    view.rerender(<WorkInSelect {...view.props} value={revisedChoice} />);
+    expect(input()).toHaveValue("revised · new worktree");
+    expect(editButton()).toHaveFocus();
+  });
+
+  it.each(["main", "feature/a", "fix/login"])(
+    "offers New worktree after switching from a pending name to %s",
+    (branch) => {
+      const view = renderSelect({
+        entry: readyEntry({ branchMatches: ["fix/login"] }),
+        value: {
+          serviceId: SERVICE_ID,
+          kind: "WORKTREE",
+          branch: "pending",
+          newBranch: true,
+        },
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Edit worktree name" }),
+      ).toBeEnabled();
+      typeInField(branch);
+      fireEvent.click(screen.getByRole("option", { name: new RegExp(branch) }));
+
+      const choice =
+        branch === "main"
+          ? { serviceId: SERVICE_ID, kind: "MAIN_FOLDER" as const }
+          : {
+              serviceId: SERVICE_ID,
+              kind: "WORKTREE" as const,
+              branch,
+              newBranch: false,
+            };
+      expect(view.onChange).toHaveBeenCalledWith(choice);
+      view.rerender(<WorkInSelect {...view.props} value={choice} />);
+      expect(
+        screen.getByRole("button", { name: "New worktree" }),
+      ).toBeEnabled();
+    },
+  );
 
   it("accepts on Enter alone and cancels on Escape without it reaching a surrounding dialog", async () => {
     const onOuterKeyDown = vi.fn();

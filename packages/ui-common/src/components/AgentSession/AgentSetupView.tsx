@@ -18,10 +18,10 @@ import {
   CardActionArea,
   CardContent,
   Checkbox,
+  FormControlLabel,
   Radio,
   Skeleton,
   Stack,
-  Link,
   TextField,
   Typography,
 } from "@mui/material";
@@ -556,20 +556,19 @@ const WorkInChoices = ({
         />
       )}
       {lockedBranch === null ? (
-        <Link
-          component="button"
-          type="button"
-          variant="body2"
-          underline="hover"
+        <FormControlLabel
+          control={
+            <Checkbox
+              size="small"
+              checked={perService}
+              onChange={(_event, checked) => onTogglePerService(checked)}
+            />
+          }
+          label="Use a different branch or worktree per Service"
           disabled={disabled}
-          onClick={() => onTogglePerService(!perService)}
-          data-testid="coding-work-in-per-service-link"
+          data-testid="coding-work-in-per-service-checkbox"
           sx={{ alignSelf: "flex-start" }}
-        >
-          {perService
-            ? "Use one branch or worktree for every Service"
-            : "Use a different branch or worktree per Service"}
-        </Link>
+        />
       ) : null}
     </Stack>
   );

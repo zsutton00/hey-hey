@@ -11,6 +11,7 @@ import type { RegisterOpenNameField } from "./useOpenNameFields";
 export interface NewBranchNameRowProps {
   /** The main folder's branch the new one starts from; null while detached. */
   startingBranch: string | null;
+  initialName: string | null;
   suggestBranchName: SuggestBranchName | null;
   /** Every Service the accepted name will apply to. */
   serviceIds: readonly string[];
@@ -41,6 +42,7 @@ const iconSx = {
 /** Names a new worktree's branch on the same row as the field it replaces. */
 export const NewBranchNameRow = ({
   startingBranch,
+  initialName,
   suggestBranchName,
   serviceIds,
   registerOpenNameField,
@@ -49,9 +51,12 @@ export const NewBranchNameRow = ({
   onAccept,
   onCancel,
 }: NewBranchNameRowProps) => {
-  // Null until the user edits, so a late suggestion never replaces typing.
-  const [typed, setTyped] = useState<string | null>(null);
-  const suggestion = useSuggestedBranchName(suggestBranchName, serviceIds);
+  // A suggestion applies only until the user types or accepts a name.
+  const [typed, setTyped] = useState(initialName);
+  const suggestion = useSuggestedBranchName(
+    initialName === null ? suggestBranchName : null,
+    serviceIds,
+  );
   const name = typed ?? suggestion.name;
   const branch = name.trim();
   const canAccept = !disabled && branch !== "";

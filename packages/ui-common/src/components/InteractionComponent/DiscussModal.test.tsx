@@ -2002,19 +2002,30 @@ describe("DiscussModal while a new worktree name is open", () => {
     expect(screen.getByText("Press Cmd+Enter to submit.")).toBeInTheDocument();
   });
 
-  it("launches the accepted name as a new worktree", async () => {
+  it("holds launch during a pending name edit and submits the revised choice", async () => {
     const { props } = renderModal();
     await openNameField();
     await screen.findByDisplayValue("fix-the-pairing-poll");
 
     await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit worktree name" }),
+    );
+    const name = screen.getByTestId("work-in-new-input");
+    expect(name).toHaveValue("fix-the-pairing-poll");
+    for (const button of startButtons()) {
+      expect(button).toBeDisabled();
+    }
+    await userEvent.clear(name);
+    await userEvent.type(name, "revised-place{Enter}");
+    expect(props.onSubmit).not.toHaveBeenCalled();
     await userEvent.click(screen.getByTestId("discuss-modal-submit"));
 
     expect(props.onSubmit.mock.calls[0]?.[0].servicePlaceChoices).toEqual([
       {
         serviceId: "service-1",
         kind: "WORKTREE",
-        branch: "fix-the-pairing-poll",
+        branch: "revised-place",
         newBranch: true,
       },
     ]);
