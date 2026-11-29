@@ -363,6 +363,16 @@ export const resolveMcpToolNames = (
   } = {},
 ): string[] => {
   const additionalTools = options.additionalTools ?? [];
+  if (options.useCase === 'test_runner') {
+    return Array.from(
+      new Set([
+        ...MCP_TOOL_LIST.filter((tool) => tool.useCases.includes('test_runner')).map(
+          (tool) => tool.name,
+        ),
+        ...additionalTools,
+      ]),
+    );
+  }
   const baseTools =
     options.useCase === 'general'
       ? GENERAL_MCP_TOOLS

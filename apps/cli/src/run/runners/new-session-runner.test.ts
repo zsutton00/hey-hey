@@ -9,6 +9,9 @@ import {
   createTestSessionRunnerFacade,
 } from '../run.test-support';
 
+import { testRunnerHandler } from '../../agents/test-runner/test-runner.handler';
+import { buildPlatformSystemPrompt } from '../../agents/prompts/common';
+import { resolveMcpToolNames } from '../../agents/mcp-server-config';
 import { NewSessionRunner, type NewSessionRunnerDeps } from './new-session-runner';
 import { Run, type RunArgs, type RunCollaborators } from '../run';
 import type { InternalRunPromptRequest } from '../../shared/agent-bridge-contract/contract';
@@ -109,6 +112,31 @@ const sessionRunnerFacadeFor = (
 };
 
 describe('NewSessionRunner', () => {
+  it('mints a Test session with mode instructions, execution tools and report access', async () => {
+    const run = new Run(makeRunArgs(), makeCollaborators());
+    const context = makeCtx(run, 'Place the order and verify the receipt. Use the seeded account.');
+    const facade = sessionRunnerFacadeFor(async (args) => {
+      expect(args.replaceProviderSystemPrompt).toBe(true);
+      expect(
+        buildPlatformSystemPrompt([], {
+          provider: 'claude',
+          model: null,
+          ...args.promptDeclarations,
+        }),
+      ).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
+      expect(args.prompt).toBe(context.resolvedPrompt);
+      expect(resolveMcpToolNames({ useCase: args.mcpToolUseCase ?? 'coding' })).toEqual([
+        'get_report_schema',
+      ]);
+      expect(args.builtinTools).toEqual(['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit']);
+      return { providerSessionId: 'new-session', providerConversationId: null, errorCount: 0 };
+    });
+    await new NewSessionRunner(
+      { ...context, handler: testRunnerHandler },
+      { sessionRunnerFacade: facade, logger: makeLogger() },
+    ).run(new AbortController().signal);
+  });
+
   it('forwards the handler repository-research declaration to the provider adapter', async () => {
     const run = new Run(makeRunArgs(), makeCollaborators());
     const facade = createTestSessionRunnerFacade();

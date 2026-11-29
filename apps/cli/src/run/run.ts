@@ -6233,7 +6233,7 @@ export class Run {
       input,
       payload: preparedPayload ?? input.payload,
     });
-    const browserMcpMount = session.inert
+    const browserMcpMount = session.inert || handler.leanRuntimeProfile
       ? undefined
       : await this.browserMcpAccess?.mount(
           this.runId,
@@ -6944,7 +6944,10 @@ export class Run {
       ? ownHandlerTools.filter(isPassThroughTool)
       : ownHandlerTools;
     const baseTools = this.baseSubmissionTools.filter(
-      (tool) => !handler.excludedBaseSubmissionTools?.includes(tool.name),
+      (tool) =>
+        (!handler.leanRuntimeProfile ||
+          handler.leanRuntimeProfile.baseSubmissionTools.includes(tool.name)) &&
+        !handler.excludedBaseSubmissionTools?.includes(tool.name),
     );
     const tools = [...baseTools, ...filteredHandlerTools].filter(
       (tool) => !session.inert || isInertSubmissionToolAllowed(tool.name),

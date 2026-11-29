@@ -3,6 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TestRunProgressStore, type FinishedTestRun } from './test-run-progress';
+import { buildPlatformSystemPrompt } from '../prompts/common';
+import { sessionPromptDeclarationsOf } from '../prompts/platform-prompt-context';
+import { resolveMcpToolNames } from '../mcp-server-config';
 import { testRunnerHandler } from './test-runner.handler';
 import { CreateReportTool } from '../submission-tools/create-report-tool';
 import { makeCreateReportProxy } from '../submission-tools/create-report-proxy.test-support';
@@ -160,6 +163,16 @@ it.each([
     expect(prompt).toContain('Open the cart. Place the order.');
     expect(prompt).toContain('The confirmation shows an order number.');
     expect(prompt).toContain(test.guidance);
+    const context = { provider: 'claude' as const, model: null };
+    const systemPrompt = buildPlatformSystemPrompt([], {
+      ...context,
+      ...sessionPromptDeclarationsOf(testRunnerHandler),
+    });
+    expect(systemPrompt).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
+    expect(buildPlatformSystemPrompt([], context)).toContain('## Platform Primer');
+    expect(resolveMcpToolNames({ useCase: testRunnerHandler.mcpToolUseCase })).toEqual([
+      'get_report_schema',
+    ]);
     expect(readTest).toHaveBeenCalledOnce();
 
     run.setActiveTurn(

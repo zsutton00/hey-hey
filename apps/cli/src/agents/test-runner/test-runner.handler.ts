@@ -77,6 +77,11 @@ export const testRunnerHandler = {
   service: 'optional',
   implementationReadiness: 'none',
   providerSessionCountsForContext: true,
+  leanRuntimeProfile: {
+    systemInstructions: 'Execute the supplied Playwright Test and record the observed results.',
+    baseSubmissionTools: ['create_report'],
+  },
+  builtinTools: ['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit'],
   mcpToolUseCase: 'test_runner',
   submissionTools: testRunnerTools,
   reports: [

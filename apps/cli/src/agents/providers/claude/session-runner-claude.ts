@@ -1850,6 +1850,13 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       );
 
       this.inertExecution = session.inert === true;
+      const leanMode =
+        Boolean(promptDeclarations?.leanRuntimeProfile) || mcpToolUseCase === 'test_runner';
+      if (leanMode && (!platformMcpProxyMount || !this.localAgentEndpoint.get())) {
+        throw new Error(
+          'Lean mode requires the scoped platform MCP proxy to expose only the declared tools.',
+        );
+      }
       if (session.inert && (!platformMcpProxyMount || !this.localAgentEndpoint.get())) {
         throw new Error('Inert execution requires the scoped platform MCP proxy.');
       }
@@ -1928,7 +1935,9 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       }
 
       if (!hasExistingSession) {
-        if (!session.inert && !canResumeFromPersisted) {
+        if (leanMode) {
+          this.mintedUserMcpConfig = null;
+        } else if (!session.inert && !canResumeFromPersisted) {
           this.mintedUserMcpConfig = await loadClaudeUserMcpConfig(this.logger);
         }
         if (
@@ -2138,7 +2147,9 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               productDevelopment: sessionStartContext.productDevelopment,
             },
           )
-        : null;
+        : !hasExistingSession
+          ? promptDeclarations?.leanRuntimeProfile?.systemInstructions
+          : null;
       const freshPlatformPromptDelivery = platformSystemPrompt
         ? composeFreshPlatformPromptDelivery({
             mode: resolveProviderPlatformPromptDeliveryMode('claude', replaceProviderSystemPrompt),
@@ -2198,6 +2209,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
             ...(canResumeFromPersisted && persistedProviderSessionId
               ? { resumeSessionId: persistedProviderSessionId }
               : {}),
+            ...(leanMode ? { strictMcpConfig: true } : {}),
             ...(mcpServers ? { mcpServers } : {}),
             ...(allowedTools ? { allowedTools } : {}),
             ...(resolvedBuiltins === undefined ? {} : { builtinTools: resolvedBuiltins }),

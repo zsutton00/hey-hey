@@ -246,6 +246,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
   } | null = null;
   private disposed = false;
   private serverReadOnly = false;
+  private serverLeanAgent = false;
   private serverDirectory: string | null = null;
   // Track whether MCP servers have been registered against the active server
   // so we don't re-add them on every Turn.
@@ -397,6 +398,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     workspaceWriteBoundary: RunWorkspaceWriteBoundary | null,
     readOnlyFilesystem = false,
     signal?: AbortSignal,
+    leanAgent = false,
   ): Promise<OpenCodeServerProcess> => {
     if (this.disposed) {
       throw new Error('OpenCode runner is shutting down.');
@@ -411,6 +413,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     if (
       this.serverHandle &&
       this.serverReadOnly === readOnlyFilesystem &&
+      this.serverLeanAgent === leanAgent &&
       this.serverDirectory === cwd
     ) {
       try {
@@ -457,6 +460,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     const controller = new AbortController();
     const completion = OpenCodeServerProcess.launch({
       directory: cwd,
+      ...(leanAgent ? { leanAgent } : {}),
       ...(containment ? { containment } : {}),
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       onSpawn: (handle) => {
@@ -479,6 +483,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     }
     this.serverHandle = handle;
     this.serverReadOnly = readOnlyFilesystem;
+    this.serverLeanAgent = leanAgent;
     this.serverDirectory = cwd;
     requestContext.log(this.logger, 'info', 'local.runner.opencode.server.launched', {
       baseUrl: handle.baseUrl,
@@ -1712,6 +1717,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
         this.workspaceWriteBoundary,
         readOnlyFilesystem,
         signal ?? undefined,
+        Boolean(promptDeclarations?.leanRuntimeProfile) || mcpToolUseCase === 'test_runner',
       );
       await this.ensureMcpServers(
         handle,
@@ -1751,7 +1757,8 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
       // before a fresh provider session is created or prompted. A failed read
       // aborts session start rather than opening on a stale or empty ontology.
       if (providerSessionMode === 'prompt') {
-        this.platformSystemPrompt = null;
+        this.platformSystemPrompt =
+          promptDeclarations?.leanRuntimeProfile?.systemInstructions ?? null;
       }
       if (
         providerSessionMode === 'prompt' &&
@@ -1868,15 +1875,32 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
         Boolean((platformMcpProxyMount && this.localAgentEndpoint.get()) || this.oauthClient);
       const baseProviderTools = reportingRepair
         ? { '*': false, 'heyhey-submission-tools_report_changed_files': true }
-        : mcpToolUseCase === 'project_report'
-          ? resolveOpenCodeProjectReportTools(
-              hasCreateReportSubmission,
-              hasProjectReportPlatformReads,
-              hasEvidenceReadSubmission,
-            )
-          : repositoryResearch
-            ? resolveOpenCodeRepositoryResearchTools(repositoryResearch.delegation)
-            : null;
+        : mcpToolUseCase === 'test_runner'
+          ? {
+              '*': false,
+              bash: true,
+              read: true,
+              glob: true,
+              grep: true,
+              edit: true,
+              write: true,
+              'heyhey-platform_get_report_schema': true,
+              ...Object.fromEntries(
+                (activeReportSubmissionTools ?? []).map((name) => [
+                  `heyhey-submission-tools_${name}`,
+                  true,
+                ]),
+              ),
+            }
+          : mcpToolUseCase === 'project_report'
+            ? resolveOpenCodeProjectReportTools(
+                hasCreateReportSubmission,
+                hasProjectReportPlatformReads,
+                hasEvidenceReadSubmission,
+              )
+            : repositoryResearch
+              ? resolveOpenCodeRepositoryResearchTools(repositoryResearch.delegation)
+              : null;
       const browserProviderTools =
         browserMcpMount || !baseProviderTools
           ? Object.fromEntries(
@@ -2087,6 +2111,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
 
   public async resumeSession({
     reportingRepair,
+    mcpToolUseCase,
     session,
     prompt,
     attachmentRunId,
@@ -2120,6 +2145,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
 
     const hasUserPrompt = Boolean(prompt?.trim().length);
     return this.runPrompt({
+      ...(mcpToolUseCase === 'test_runner' ? { mcpToolUseCase } : {}),
       ...(reportingRepair ? { reportingRepair } : {}),
       session,
       ...(attachmentRunId ? { attachmentRunId } : {}),

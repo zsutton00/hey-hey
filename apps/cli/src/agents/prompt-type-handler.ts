@@ -599,6 +599,11 @@ export interface PromptTypeHandler<TPayload> {
   handsOffOrdinaryReplies?: true;
   /** Replace provider defaults with the platform prompt on fresh sessions. */
   replaceProviderSystemPrompt?: boolean;
+  /** A lean mode supplies its own system instructions and opts in to its base submission tools. */
+  leanRuntimeProfile?: {
+    systemInstructions: string;
+    baseSubmissionTools: readonly string[];
+  };
 
   /**
    * Rebuild the handler prompt when a same-handler user message starts a

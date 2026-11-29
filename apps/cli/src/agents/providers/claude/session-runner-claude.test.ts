@@ -1,3 +1,4 @@
+import { testRunnerHandler } from '../../test-runner/test-runner.handler';
 import { initialTransition, transition } from 'xstate';
 import { createTaskMonitorDefinition } from '../../task-monitor/state-machine/machine';
 import { taskMonitorEventFromVerifiedInput } from '../../task-monitor/state-machine/events';
@@ -3380,6 +3381,44 @@ describe('session-runner-claude', () => {
     const startCallArgs = startSessionMock.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(startCallArgs).not.toHaveProperty('model');
     expect(startCallArgs).not.toHaveProperty('reasoningEffort');
+  });
+
+  it('launches a lean Test with its own system prompt and only its declared tool sources', async () => {
+    localAgentEndpoint.set('http://127.0.0.1:3847');
+    const runner = new ClaudeAgentSessionRunner({
+      localAgentEndpoint,
+      submissionToolRegistry,
+      toolRuleStore,
+      runStore: makeRunStore(),
+      repoStore: makeRepoStore(),
+      oauthClient: createProviderTestOAuthClient({ success: true, data: 'test-token' }),
+    });
+    const runPromise = runner.runPrompt({
+      session: makeSession(),
+      prompt: 'Verify checkout using the seeded account.',
+      platformMcpProxyMount: {
+        runId: 'agentic-1',
+        turnId: 'test-turn',
+        token: 'proxy-token',
+        allowedTools: ['mcp__heyhey-platform__get_report_schema'],
+      },
+      replaceProviderSystemPrompt: true,
+      promptDeclarations: { leanRuntimeProfile: testRunnerHandler.leanRuntimeProfile },
+      mcpToolUseCase: testRunnerHandler.mcpToolUseCase,
+      builtinTools: testRunnerHandler.builtinTools,
+    });
+    await waitForEventHandler();
+    emitClaudeEvent({ type: 'result' });
+    await runPromise;
+    const launch = startSessionMock.mock.calls[0]?.[0];
+    expect(launch).toMatchObject({
+      systemPrompt: testRunnerHandler.leanRuntimeProfile.systemInstructions,
+      prompt: 'Verify checkout using the seeded account.',
+      strictMcpConfig: true,
+      builtinTools: testRunnerHandler.builtinTools,
+    });
+    expect(launch).not.toHaveProperty('appendSystemPrompt');
+    expect(loadUserMcpConfigMock).not.toHaveBeenCalled();
   });
 
   it('replaces the Claude system prompt for research and preserves warm-session delivery', async () => {
