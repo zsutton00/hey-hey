@@ -1,6 +1,7 @@
 import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { Logger } from '@nestjs/common';
 import type {
   TaskMonitorExecutionDefinition,
   WorkItemTypeMonitorKind,
@@ -46,6 +47,7 @@ const TASK_KIND = shippedCanonicalKind();
 /** A test-only direct-acceptance kind declared beside `task` on the same type. */
 const DIRECT_KIND: WorkItemTypeMonitorKind = {
   ...TASK_KIND,
+  setupSettings: [{ setting: 'guidance', required: false }],
   key: 'requirement-check',
   acceptance: { type: 'NO_STATUS_CHANGE' },
   allowedNodeTypes: ['BUG'],
@@ -194,12 +196,69 @@ describe('task monitor kind', () => {
   );
 
   it('accepts a type declaring the Task kind beside a complete non-Task kind', () => {
-    const parsed = workItemTypeCapabilitiesSchema.safeParse({
+    const parsed = workItemTypeCapabilitiesSchema.parse({
       monitorKinds: [shippedTaskMonitorKind(), DIRECT_KIND],
     });
 
-    expect(parsed.success).toBe(true);
+    expect(parsed.monitorKinds).toEqual([TASK_KIND, DIRECT_KIND]);
   });
+
+  it.each([
+    ['review', [{ setting: 'review', required: true }], /direct acceptance/],
+    [
+      'reviewerModel',
+      [{ setting: 'reviewerModel', required: false }],
+      /direct acceptance/,
+    ],
+    [
+      'customMarkup',
+      [{ setting: 'customMarkup', required: false }],
+      /unknown catalog/,
+    ],
+    [
+      'guidance',
+      [
+        { setting: 'guidance', required: false },
+        { setting: 'guidance', required: true },
+      ],
+      /more than once/,
+    ],
+    [
+      'nodeModel',
+      [
+        {
+          setting: 'nodeModel',
+          required: true,
+          default: 'other',
+          allowedValues: ['configured'],
+        },
+      ],
+      /default is outside/,
+    ],
+  ] as const)(
+    'rejects and logs an invalid %s declaration when validating a type',
+    (setting, setupSettings, reason) => {
+      const warning = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      try {
+        const parsed = workItemTypeCapabilitiesSchema.safeParse({
+          monitorKinds: [
+            shippedTaskMonitorKind(),
+            { ...DIRECT_KIND, setupSettings },
+          ],
+        });
+        const message = parsed.error?.issues[0]?.message;
+        expect(message).toContain(
+          `"requirement-check" setup setting "${setting}"`,
+        );
+        expect(message).toMatch(reason);
+        expect(warning).toHaveBeenCalledWith(message);
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
 
   it('rejects a type declaring the same kind key twice, naming the key', () => {
     const parsed = workItemTypeCapabilitiesSchema.safeParse({

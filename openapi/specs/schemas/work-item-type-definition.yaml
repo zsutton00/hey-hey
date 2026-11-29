@@ -1885,6 +1885,80 @@ WorkItemTypeMonitorKind:
       $ref: "#/WorkItemTypeMonitorKindAcceptancePolicy"
     supervision:
       $ref: "#/WorkItemTypeMonitorKindSupervisionPolicy"
+    allowAddingAfterStart:
+      type: boolean
+      description: >
+        Whether items can be appended while this kind's monitor is running or paused.
+        Items can always be added before Start. The registry fills an omitted
+        value from canonical Task.
+    setupSettings:
+      type: array
+      description: >
+        Visible settings, in presentation order. A setting may appear once.
+        The registry fills an omitted list from canonical Task. An explicit
+        empty list shows no settings. Direct acceptance cannot explicitly
+        declare coordinator runtime, Review, or reviewer runtime settings.
+      items:
+        $ref: "#/WorkItemTypeMonitorSetupSetting"
+
+WorkItemTypeMonitorSetupSettingKey:
+  type: string
+  description: >
+    Platform-owned setup controls. Provider, model, effort and Fast mode are
+    individually declarable in the coordinator, reviewer, per-node and
+    run-wide apply-to-unstarted groups.
+  enum:
+    - coordinatorProvider
+    - coordinatorModel
+    - coordinatorEffort
+    - coordinatorFastMode
+    - review
+    - reviewerProvider
+    - reviewerModel
+    - reviewerEffort
+    - reviewerFastMode
+    - nodeMethod
+    - nodeProvider
+    - nodeModel
+    - nodeEffort
+    - nodeFastMode
+    - runMethod
+    - runProvider
+    - runModel
+    - runEffort
+    - runFastMode
+    - machine
+    - worktreeBranch
+    - guidance
+
+WorkItemTypeMonitorSetupSetting:
+  type: object
+  additionalProperties: false
+  required: [setting, required]
+  properties:
+    setting:
+      $ref: "#/WorkItemTypeMonitorSetupSettingKey"
+    required:
+      type: boolean
+      description: Whether setting resolution must produce a value.
+    default:
+      type: string
+      minLength: 1
+      description: >
+        Fixed initial value, if any. When omitted, the setting uses the
+        platform's contextual default, if available. Fast mode uses the
+        values "true" and "false", where supported by the runtime catalog.
+    allowedValues:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items:
+        type: string
+        minLength: 1
+      description: >
+        Optional restriction on the platform's available values for this
+        control. A fixed default must be among these values when supplied.
+        Node and run launch values also respect the kind's launch restrictions.
 
 WorkItemTypeMonitorKindStartPolicy:
   description: >

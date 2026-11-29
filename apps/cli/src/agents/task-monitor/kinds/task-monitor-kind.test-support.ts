@@ -6,11 +6,11 @@ import { parseEffectiveWorkItemTypeDefinition } from '../../prompts/work-item-ty
 
 const API_FLYWAY_DIR = resolve(__dirname, '../../../../../api/db/flyway');
 
-const dollarQuotedJson = (file: string, tag: string): Record<string, unknown> => {
+const dollarQuotedJson = <T = Record<string, unknown>>(file: string, tag: string): T => {
   const sql = readFileSync(resolve(API_FLYWAY_DIR, file), 'utf8');
   const literal = new RegExp(`\\$${tag}\\$([\\s\\S]*?)\\$${tag}\\$`).exec(sql)?.[1];
   if (literal === undefined) throw new Error(`${file} publishes no $${tag}$ literal`);
-  return JSON.parse(literal) as Record<string, unknown>;
+  return JSON.parse(literal) as T;
 };
 
 /**
@@ -22,16 +22,24 @@ export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
     ...dollarQuotedJson('V2026.11.16.102036__publish_monitor_acceptance_effects.sql', 'acceptance'),
     ...dollarQuotedJson('V2026.11.15.224545__publish_task_monitor_kind_policies.sql', 'policies'),
     ...dollarQuotedJson('V2026.11.13.064226__publish_task_monitor_task_kind.sql', 'kind'),
+    setupSettings: dollarQuotedJson<unknown[]>(
+      'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
+      'settings',
+    ),
   };
   const kind = parseEffectiveWorkItemTypeDefinition(taskMonitorTypeBody('project', [published]))
     .capabilities?.monitorKinds?.[0];
   if (kind === undefined) throw new Error('shipped migrations publish no monitor kind');
+  if (kind.setupSettings?.length !== published.setupSettings.length) {
+    throw new Error('effective registry parsing lost the published monitor setup declaration');
+  }
   return kind;
 };
 
 /** A test-only non-Task configuration: no start transition, normalized results, direct acceptance. */
 export const directResultKind = (): WorkItemTypeMonitorKind => ({
   ...shippedTaskMonitorKind(),
+  setupSettings: [{ setting: 'guidance', required: false }],
   key: 'requirement-check',
   allowedNodeTypes: ['BUG'],
   acceptance: { type: 'NO_STATUS_CHANGE' },

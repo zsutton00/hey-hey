@@ -29,6 +29,7 @@ import {
   TaskMonitorLaunchMethod,
   TaskMonitorLaunchProvider,
   TaskMonitorReasoningEffort,
+  WorkItemTypeMonitorSetupSettingKey,
 } from '../../shared/api/index';
 import { Configuration, WorkItemTypesApi } from '../../shared/api/index';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
@@ -58,6 +59,7 @@ import type {
   WorkItemTypeMonitorKindDonePolicy,
   WorkItemTypeMonitorKindStartPolicy,
   WorkItemTypeMonitorKindSupervisionPolicy,
+  WorkItemTypeMonitorSetupSetting,
 } from '../../shared/api/index';
 
 type ContractValue<T extends object, K extends keyof T> =
@@ -374,6 +376,24 @@ const monitorKindSupervisionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('DIRECT_ACCEPTANCE') }).strict(),
 ]) satisfies z.ZodType<WorkItemTypeMonitorKindSupervisionPolicy>;
 
+const monitorSetupSettingShape = {
+  setting: z.nativeEnum(WorkItemTypeMonitorSetupSettingKey),
+  required: z.boolean(),
+  default: z.string().min(1).optional(),
+  allowedValues: z.array(z.string().min(1)).min(1).optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorSetupSetting>;
+const monitorSetupSettingSchema = z
+  .object(monitorSetupSettingShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorSetupSetting => ({
+      setting: value.setting,
+      required: value.required,
+      ...(value.default !== undefined ? { default: value.default } : {}),
+      ...(value.allowedValues !== undefined ? { allowedValues: value.allowedValues } : {}),
+    }),
+  );
+
 const monitorKindShape = {
   key: z.string().min(1),
   allowedNodeTypes: z.array(z.string()).min(1),
@@ -383,6 +403,8 @@ const monitorKindShape = {
   start: monitorKindStartSchema.optional(),
   done: monitorKindDoneSchema.optional(),
   supervision: monitorKindSupervisionSchema.optional(),
+  allowAddingAfterStart: z.boolean().optional(),
+  setupSettings: z.array(monitorSetupSettingSchema).optional(),
   acceptance: z
     .object({ type: z.enum(['COMPLETE_ITEM', 'NO_STATUS_CHANGE']) })
     .strict()
@@ -402,6 +424,10 @@ const monitorKindSchema = z
       ...(value.start !== undefined ? { start: value.start } : {}),
       ...(value.done !== undefined ? { done: value.done } : {}),
       ...(value.supervision !== undefined ? { supervision: value.supervision } : {}),
+      ...(value.allowAddingAfterStart !== undefined
+        ? { allowAddingAfterStart: value.allowAddingAfterStart }
+        : {}),
+      ...(value.setupSettings !== undefined ? { setupSettings: value.setupSettings } : {}),
     }),
   );
 

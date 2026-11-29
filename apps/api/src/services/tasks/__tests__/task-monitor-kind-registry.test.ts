@@ -14,6 +14,7 @@ const DIRECT_OVERRIDE_PROJECT = 'proj-direct-override';
 const LEGACY_DIRECT_PROJECT = 'proj-legacy-direct';
 const HALF_DECLARED_OVERRIDE_PROJECT = 'proj-half-declared-override';
 const TWO_KIND_OVERRIDE_PROJECT = 'proj-two-kind-override';
+const INVALID_SETUP_PROJECT = 'proj-invalid-setup';
 
 const shipped = shippedTaskMonitorKind();
 
@@ -35,10 +36,15 @@ const directKind = {
   start: { type: 'NO_STATUS_CHANGE' },
   done: { type: 'NORMALIZED_RESULT' },
   supervision: { type: 'DIRECT_ACCEPTANCE' },
+  setupSettings: [{ setting: 'guidance', required: false }],
 };
 
 /** The direct kind with its start policy omitted, for the registry to fill. */
-const { acceptance: _legacyAcceptance, ...legacyDirectKind } = directKind;
+const {
+  acceptance: _legacyAcceptance,
+  setupSettings: _legacySetup,
+  ...legacyDirectKind
+} = directKind;
 
 const { start: _directStart, ...directKindWithoutStart } = directKind;
 
@@ -77,6 +83,11 @@ async function registryWithMonitorOverrides() {
       prePolicyKind,
       directKindWithoutStart,
     ]),
+    override(INVALID_SETUP_PROJECT, [
+      prePolicyKind,
+      { ...directKind, setupSettings: [{ setting: 'review', required: true }] },
+      { ...directKind, key: 'explicitly-empty', setupSettings: [] },
+    ]),
   ];
   const prisma = {
     project: {
@@ -91,6 +102,7 @@ async function registryWithMonitorOverrides() {
             LEGACY_DIRECT_PROJECT,
             HALF_DECLARED_OVERRIDE_PROJECT,
             TWO_KIND_OVERRIDE_PROJECT,
+            INVALID_SETUP_PROJECT,
           ].map((id) => ({ id })),
         ),
     },
@@ -148,6 +160,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         start: { type: 'STATUS_TRANSITION', status: 'ACTIVE' },
         done: { type: 'ITEM_STATUS', status: 'COMPLETED' },
         supervision: { type: 'COORDINATOR_REVIEW' },
+        setupSettings: shipped.setupSettings,
       },
     ]);
     expect(
@@ -177,13 +190,17 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
       done: shipped['done'],
       supervision: shipped['supervision'],
       acceptance: shipped['acceptance'],
+      setupSettings: shipped.setupSettings,
     });
   });
 
   it('completes legacy normalized-result overrides centrally without changing explicit policies', async () => {
     const registry = await registryWithMonitorOverrides();
     const kind = onlyKind(registry, LEGACY_DIRECT_PROJECT);
-    expect(kind).toEqual(directKind);
+    expect(kind).toEqual({
+      ...directKind,
+      setupSettings: shipped.setupSettings,
+    });
     expect(monitorKindPolicyIssues(kind)).toEqual([]);
   });
 
@@ -221,6 +238,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         done: shipped['done'],
         supervision: shipped['supervision'],
         acceptance: shipped['acceptance'],
+        setupSettings: shipped.setupSettings,
       },
       { ...directKind, start: shipped['start'] },
     ]);
@@ -228,5 +246,15 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
     expect(monitorKindPolicyIssues(kinds![1]!)).toEqual([
       expect.stringContaining('NO_STATUS_CHANGE start'),
     ]);
+  });
+
+  it('isolates an invalid stored kind while keeping inherited and explicitly empty setup declarations', async () => {
+    const registry = await registryWithMonitorOverrides();
+
+    expect(effectiveKinds(registry, INVALID_SETUP_PROJECT)).toMatchObject([
+      { key: 'narrowed', setupSettings: shipped.setupSettings },
+      { key: 'explicitly-empty', setupSettings: [] },
+    ]);
+    expect(onlyKind(registry, CANONICAL_PROJECT).key).toBe('task');
   });
 });

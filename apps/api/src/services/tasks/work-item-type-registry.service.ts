@@ -625,12 +625,6 @@ export class WorkItemTypeRegistryService
     const nextProjectSummaries = new Map<string, WorkItemTypeSummaryDto[]>();
 
     const canonicalKeys = new Set(templates.map((row) => row.typeKey));
-    const nextCanonicalDefinitions = new Map<string, WorkItemTypeDefinitionDto>(
-      templates.map((template) => [
-        template.typeKey,
-        this.materializeTemplateDefinition(template),
-      ]),
-    );
     const rowsByProject = new Map<string, WorkItemType[]>();
     for (const row of rows) {
       const projectRows = rowsByProject.get(row.projectId) ?? [];
@@ -639,10 +633,16 @@ export class WorkItemTypeRegistryService
     }
     const templateDefinitions = templates.flatMap((template) => {
       try {
+        const stored = this.materializeTemplateDefinition(template);
+        const definition = this.withMonitorKindCompatibility(
+          stored,
+          stored,
+          'canonical',
+        );
         return [
           {
             template,
-            definition: this.materializeTemplateDefinition(template),
+            definition,
           },
         ];
       } catch (error) {
@@ -653,6 +653,12 @@ export class WorkItemTypeRegistryService
         return [];
       }
     });
+    const nextCanonicalDefinitions = new Map(
+      templateDefinitions.map(({ template, definition }) => [
+        template.typeKey,
+        definition,
+      ]),
+    );
     for (const project of projects) {
       for (const { template, definition } of templateDefinitions) {
         const rules = nextProjectRules.get(project.id) ?? new Map();
@@ -1455,7 +1461,7 @@ export class WorkItemTypeRegistryService
   /**
    * The effective TASK_MONITOR definition of a project override: kinds the
    * override omits come from the canonical TASK_MONITOR definition, and any
-   * policy a declared kind omits comes from the canonical `task` kind. This
+   * policy or setup settings a declared kind omits come from canonical Task. This
    * interprets omissions once, centrally, for every declared kind, so consumers
    * receive complete kinds and never merge definitions locally. Explicit
    * declarations are kept, and a kind that cannot run is logged here and

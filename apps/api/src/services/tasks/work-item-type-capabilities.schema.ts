@@ -1,4 +1,5 @@
 import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
+import { Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { AgentEdgeCategory } from '@hey-hey/contracts/api/models';
 import { AgentEdgeDirection } from '@hey-hey/contracts/api/models';
@@ -10,6 +11,11 @@ import type {
   WorkItemTypeMonitorKindDonePolicy,
   WorkItemTypeMonitorKindStartPolicy,
   WorkItemTypeMonitorKindSupervisionPolicy,
+  WorkItemTypeMonitorSetupSetting,
+} from '@hey-hey/contracts/api/models';
+import {
+  TaskMonitorReviewMode,
+  WorkItemTypeMonitorSetupSettingKey,
 } from '@hey-hey/contracts/api/models';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { TaskMonitorLaunchMethod } from '@hey-hey/contracts/api/models';
@@ -215,7 +221,7 @@ const monitorKindSupervisionPolicySchema: z.ZodType<WorkItemTypeMonitorKindSuper
  * unknown fields are rejected, and a kind that declares both done and
  * supervision must declare a supported pairing.
  */
-const workItemTypeMonitorKindSchema: z.ZodType<WorkItemTypeMonitorKind> = z
+const monitorKindShapeSchema = z
   .object({
     key: z.string().min(1),
     allowedNodeTypes: z.array(z.string()).min(1),
@@ -233,9 +239,11 @@ const workItemTypeMonitorKindSchema: z.ZodType<WorkItemTypeMonitorKind> = z
       .object({ type: z.enum(['COMPLETE_ITEM', 'NO_STATUS_CHANGE']) })
       .strict()
       .optional(),
+    allowAddingAfterStart: z.boolean().optional(),
+    setupSettings: z.unknown().optional(),
   })
   .strict()
-  .superRefine((kind, context) => {
+  .superRefine(({ setupSettings: _setupSettings, ...kind }, context) => {
     for (const message of monitorOperationPolicyIssues(kind)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -245,12 +253,137 @@ const workItemTypeMonitorKindSchema: z.ZodType<WorkItemTypeMonitorKind> = z
     }
   });
 
+const logger = new Logger('WorkItemTypeMonitorSetup');
+const Setting = WorkItemTypeMonitorSetupSettingKey;
+const supervisionSettings = new Set<WorkItemTypeMonitorSetupSettingKey>([
+  Setting.CoordinatorProvider,
+  Setting.CoordinatorModel,
+  Setting.CoordinatorEffort,
+  Setting.CoordinatorFastMode,
+  Setting.Review,
+  Setting.ReviewerProvider,
+  Setting.ReviewerModel,
+  Setting.ReviewerEffort,
+  Setting.ReviewerFastMode,
+]);
+const fastModeValues = ['false', 'true'];
+
+const setupSettingSchema: z.ZodType<WorkItemTypeMonitorSetupSetting> = z
+  .object({
+    setting: z.nativeEnum(Setting),
+    required: z.boolean(),
+    default: z.string().min(1).optional(),
+    allowedValues: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .strict();
+
+const setupSettingIdentity = z.object({ setting: z.string() });
+const setupSettingsList = z.array(z.unknown());
+
+function parseMonitorSetup(
+  kind: z.infer<typeof monitorKindShapeSchema>,
+  reject: (message: string, path: Array<string | number>) => void,
+): WorkItemTypeMonitorKind | undefined {
+  const { setupSettings, ...definition } = kind;
+  if (setupSettings === undefined) {
+    return definition;
+  }
+
+  const fail = (setting: string, cause: string, index?: number) => {
+    const message = `Monitor kind "${kind.key}" setup setting "${setting}": ${cause}`;
+    logger.warn(message);
+    reject(message, index === undefined ? [] : [index]);
+  };
+  const list = setupSettingsList.safeParse(setupSettings);
+  if (!list.success) {
+    fail('setupSettings', 'expected a settings list');
+    return undefined;
+  }
+
+  const domains: Partial<
+    Record<WorkItemTypeMonitorSetupSettingKey, readonly string[]>
+  > = {
+    [Setting.CoordinatorProvider]: Object.values(TaskMonitorLaunchProvider),
+    [Setting.CoordinatorEffort]: Object.values(TaskMonitorReasoningEffort),
+    [Setting.CoordinatorFastMode]: fastModeValues,
+    [Setting.Review]: Object.values(TaskMonitorReviewMode),
+    [Setting.ReviewerProvider]: Object.values(TaskMonitorLaunchProvider),
+    [Setting.ReviewerEffort]: Object.values(TaskMonitorReasoningEffort),
+    [Setting.ReviewerFastMode]: fastModeValues,
+    [Setting.NodeMethod]: kind.allowedLaunchMethods,
+    [Setting.RunMethod]: kind.allowedLaunchMethods,
+    [Setting.NodeProvider]: kind.allowedRuntimeProviders,
+    [Setting.RunProvider]: kind.allowedRuntimeProviders,
+    [Setting.NodeEffort]: kind.allowedReasoningEfforts,
+    [Setting.RunEffort]: kind.allowedReasoningEfforts,
+    [Setting.NodeFastMode]: fastModeValues,
+    [Setting.RunFastMode]: fastModeValues,
+  };
+  const seen = new Set<WorkItemTypeMonitorSetupSettingKey>();
+  const settings = list.data.flatMap((entry, index) => {
+    const parsed = setupSettingSchema.safeParse(entry);
+    if (!parsed.success) {
+      const identity = setupSettingIdentity.safeParse(entry);
+      const cause = parsed.error.issues
+        .map((issue) =>
+          issue.path[0] === 'setting'
+            ? 'unknown catalog setting'
+            : `${issue.path.join('.') || 'entry'}: ${issue.message}`,
+        )
+        .join(', ');
+      fail(
+        identity.success ? identity.data.setting : `entry ${index + 1}`,
+        cause,
+        index,
+      );
+      return [];
+    }
+
+    const { setting, default: initialValue, allowedValues } = parsed.data;
+    const domain = domains[setting];
+    const effectiveAllowedValues = allowedValues ?? domain;
+    let cause: string | undefined;
+    if (seen.has(setting)) {
+      cause = 'declared more than once';
+    } else if (
+      kind.supervision?.type === 'DIRECT_ACCEPTANCE' &&
+      supervisionSettings.has(setting)
+    ) {
+      cause = 'unavailable under direct acceptance';
+    } else if (
+      allowedValues &&
+      new Set(allowedValues).size !== allowedValues.length
+    ) {
+      cause = 'allowed values contain duplicates';
+    } else if (
+      allowedValues?.some((value) => domain && !domain.includes(value))
+    ) {
+      cause = 'allowed values include a value this kind cannot use';
+    } else if (
+      initialValue !== undefined &&
+      effectiveAllowedValues?.includes(initialValue) === false
+    ) {
+      cause = 'default is outside the allowed values';
+    }
+    seen.add(setting);
+    if (cause) {
+      fail(setting, cause, index);
+      return [];
+    }
+    return [parsed.data];
+  });
+
+  return settings.length === list.data.length
+    ? { ...definition, setupSettings: settings }
+    : undefined;
+}
+
 /**
  * The kinds a monitor type declares. Each monitor selects one by key, so a key
  * may be declared only once.
  */
-const workItemTypeMonitorKindsSchema: z.ZodType<WorkItemTypeMonitorKind[]> = z
-  .array(workItemTypeMonitorKindSchema)
+const monitorKindsShapeSchema = z
+  .array(monitorKindShapeSchema)
   .min(1)
   .superRefine((kinds, context) => {
     const seen = new Set<string>();
@@ -266,23 +399,51 @@ const workItemTypeMonitorKindsSchema: z.ZodType<WorkItemTypeMonitorKind[]> = z
     });
   });
 
+const workItemTypeMonitorKindsSchema = monitorKindsShapeSchema.transform(
+  (kinds, context): WorkItemTypeMonitorKind[] =>
+    kinds.flatMap((kind, index) => {
+      const parsed = parseMonitorSetup(kind, (message, path) =>
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [index, 'setupSettings', ...path],
+          message,
+        }),
+      );
+      return parsed ? [parsed] : [];
+    }),
+);
+
 const workItemTypeCapabilityShape = {
   ...booleanCapabilityShape,
   graph: workItemTypeGraphCapabilitySchema.optional(),
   monitorKinds: workItemTypeMonitorKindsSchema.optional(),
 } satisfies {
   [K in keyof WorkItemTypeCapabilities]-?: z.ZodType<
-    WorkItemTypeCapabilities[K]
+    WorkItemTypeCapabilities[K],
+    z.ZodTypeDef,
+    unknown
   >;
 };
 
-const persistedWorkItemTypeCapabilitiesSchema: z.ZodType<PersistedWorkItemTypeCapabilities> =
-  z
-    .object({
-      ...booleanCapabilityShape,
-      monitorKinds: workItemTypeMonitorKindsSchema.optional(),
-    })
-    .strict();
+const persistedWorkItemTypeCapabilitiesSchema: z.ZodType<
+  PersistedWorkItemTypeCapabilities,
+  z.ZodTypeDef,
+  unknown
+> = z
+  .object({
+    ...booleanCapabilityShape,
+    // A malformed stored declaration must not hide the other kinds or the type.
+    monitorKinds: monitorKindsShapeSchema
+      .transform((kinds) => {
+        const validKinds = kinds.flatMap((kind) => {
+          const parsed = parseMonitorSetup(kind, () => undefined);
+          return parsed ? [parsed] : [];
+        });
+        return validKinds.length > 0 ? validKinds : undefined;
+      })
+      .optional(),
+  })
+  .strict();
 
 export const WORK_ITEM_TYPE_CAPABILITY_AXES = Object.freeze(
   Object.keys(workItemTypeCapabilityShape),
@@ -293,8 +454,9 @@ export const WORK_ITEM_TYPE_CAPABILITY_AXES = Object.freeze(
  * mapped shape makes a generated key addition/removal a compile-time change,
  * while `.strict()` rejects persisted or proposed aliases at runtime.
  */
-export const workItemTypeCapabilitiesSchema: z.ZodType<WorkItemTypeCapabilities> =
-  z.object(workItemTypeCapabilityShape).strict();
+export const workItemTypeCapabilitiesSchema = z
+  .object(workItemTypeCapabilityShape)
+  .strict();
 
 export function splitWorkItemTypeCapabilities(value: unknown): {
   capabilities: PersistedWorkItemTypeCapabilities;

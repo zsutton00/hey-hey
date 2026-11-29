@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { BadRequestException, Logger } from '@nestjs/common';
+import { WorkStatus } from '@hey-hey/contracts/api/models';
 import type {
   TaskMonitorExecutionDefinition,
   WorkItemTypeMonitorKind,
@@ -66,6 +67,14 @@ export function resolveMonitorKindsCompatibility(
       if (resolved[field] === undefined && policySource[field] !== undefined) {
         Object.assign(resolved, { [field]: policySource[field] });
       }
+    }
+    resolved.allowAddingAfterStart ??=
+      policySource.allowAddingAfterStart ?? false;
+    if (
+      resolved.setupSettings === undefined &&
+      policySource.setupSettings !== undefined
+    ) {
+      resolved.setupSettings = policySource.setupSettings;
     }
     return resolved;
   });
@@ -220,6 +229,7 @@ export async function assertTaskMonitorMatchesKind(params: {
   kinds: readonly WorkItemTypeMonitorKind[] | undefined;
   executionDefinitionContent: unknown;
   storedExecutionDefinitionContent?: unknown;
+  storedStatus?: string;
 }): Promise<void> {
   if (params.executionDefinitionContent === undefined) {
     return;
@@ -287,6 +297,54 @@ export async function assertTaskMonitorMatchesKind(params: {
     )
   ) {
     return;
+  }
+
+  if (stored?.success) {
+    const previous = stored.value;
+    const next = parsed.value;
+    const previousIds = new Set(
+      previous.executionPlan.map((node) => node.taskId),
+    );
+    const hasAdditions = next.executionPlan.some(
+      (node) => !previousIds.has(node.taskId),
+    );
+    if (hasAdditions) {
+      const beforeStart =
+        params.storedStatus === WorkStatus.Backlog &&
+        !previous.executionPlan.some((node) => node.agentSessionId);
+      const allowsDuringRun =
+        kind.allowAddingAfterStart === true &&
+        (params.storedStatus === WorkStatus.Active ||
+          params.storedStatus === WorkStatus.OnHold);
+      if (!beforeStart && !allowsDuringRun) {
+        rejectMonitor('Items cannot be added at this stage of the monitor.', {
+          ...context,
+          code: 'MONITOR_ADD_NOT_ALLOWED',
+          kind: kind.key,
+          status: params.storedStatus,
+        });
+      }
+
+      const { executionPlan, ...state } = next;
+      const expected = {
+        ...state,
+        executionPlan: executionPlan.slice(0, previous.executionPlan.length),
+      };
+      const appended = executionPlan.slice(previous.executionPlan.length);
+      if (
+        !isDeepStrictEqual(previous, expected) ||
+        appended.some((node) => node.agentSessionId || node.operationEvidence)
+      ) {
+        rejectMonitor(
+          'New items must be appended without changing existing monitor state.',
+          {
+            ...context,
+            code: 'MONITOR_APPEND_CHANGED_EXISTING_STATE',
+            kind: kind.key,
+          },
+        );
+      }
+    }
   }
 
   assertMonitorKindRunnable(kind, context);

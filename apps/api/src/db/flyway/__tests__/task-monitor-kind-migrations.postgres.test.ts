@@ -19,6 +19,7 @@ const MIGRATIONS = [
   'V2026.11.15.224545__publish_task_monitor_kind_policies.sql',
   'V2026.11.16.063238__record_task_kind_on_existing_monitors.sql',
   'V2026.11.16.102036__publish_monitor_acceptance_effects.sql',
+  'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
 ];
 
 const openapiRoot = execFileSync(
@@ -136,6 +137,18 @@ describeDatabase('task monitor kind migrations on populated data', () => {
         start: { type: 'STATUS_TRANSITION', status: 'ACTIVE' },
         done: { type: 'ITEM_STATUS', status: 'COMPLETED' },
         supervision: { type: 'COORDINATOR_REVIEW' },
+        setupSettings: expect.arrayContaining([
+          { setting: 'machine', required: true },
+          { setting: 'worktreeBranch', required: false },
+          { setting: 'guidance', required: false },
+          { setting: 'nodeMethod', required: true },
+          {
+            setting: 'review',
+            required: true,
+            default: 'AGENT_DECIDES',
+            allowedValues: ['AGENT_DECIDES', 'REQUIRE_REVIEW'],
+          },
+        ]),
       }),
     ]);
   });
