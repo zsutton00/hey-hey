@@ -7,8 +7,15 @@ import { z } from 'zod';
 import { AgentEdgeCategory } from '@hey-hey/contracts/api/models';
 import { AgentEdgeDirection } from '@hey-hey/contracts/api/models';
 import { AgentEdgeEndpointEntityType } from '@hey-hey/contracts/api/models';
-import { AgentEdgeType } from '@hey-hey/contracts/api/models';
+import { AuthorableAgentEdgeType } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeCapabilities } from '@hey-hey/contracts/api/models';
+import {
+  ReportType,
+  WorkItemTypeMonitorItemSource,
+  WorkItemTypeMonitorKindDisplay,
+  WorkItemTypeMonitorNodeVerdict,
+  WorkItemTypeMonitorVerdictMeaning,
+} from '@hey-hey/contracts/api/models';
 import type {
   WorkItemTypeMonitorKind,
   WorkItemTypeMonitorKindDonePolicy,
@@ -61,7 +68,7 @@ const workItemTypeGraphDirectionRuleSchema = z
 const workItemTypeGraphRelationshipDeclarationSchema = z
   .object({
     edgeType: z
-      .nativeEnum(AgentEdgeType)
+      .nativeEnum(AuthorableAgentEdgeType)
       .describe('Relationship label visible to the graph reader or editor.'),
     category: z
       .nativeEnum(AgentEdgeCategory)
@@ -77,7 +84,7 @@ const workItemTypeGraphRelationshipDeclarationSchema = z
 
 const workItemTypeGraphSearchableMetaLinkTargetSchema = z
   .object({
-    edgeType: z.nativeEnum(AgentEdgeType),
+    edgeType: z.nativeEnum(AuthorableAgentEdgeType),
     targetEntityTypes: z.array(z.nativeEnum(AgentEdgeEndpointEntityType)),
     targetWorkItemTypeKeys: z.array(z.string()).optional(),
   })
@@ -221,6 +228,59 @@ const monitorKindSupervisionPolicySchema: z.ZodType<WorkItemTypeMonitorKindSuper
     z.object({ type: z.literal('DIRECT_ACCEPTANCE') }).strict(),
   ]);
 
+const monitorItemSourceSchema: z.ZodType<WorkItemTypeMonitorItemSource> = z
+  .object({
+    expansion: z.nativeEnum(WorkItemTypeMonitorItemSource.ExpansionEnum),
+  })
+  .strict();
+
+const monitorKindDisplaySchema: z.ZodType<WorkItemTypeMonitorKindDisplay> = z
+  .object({
+    itemName: z.string().min(1),
+    itemPluralName: z.string().min(1),
+    nodeContent: z.nativeEnum(WorkItemTypeMonitorKindDisplay.NodeContentEnum),
+    verdicts: z.array(
+      z
+        .object({
+          verdict: z.nativeEnum(WorkItemTypeMonitorNodeVerdict),
+          label: z.string().min(1),
+          meaning: z.nativeEnum(WorkItemTypeMonitorVerdictMeaning),
+          reportOutcome: z.string().min(1).optional(),
+        })
+        .strict(),
+    ),
+    resultReport: z
+      .object({
+        reportType: z.nativeEnum(ReportType),
+        label: z.string().min(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .superRefine(({ verdicts }, context) => {
+    const declared = verdicts.map(({ verdict }) => verdict).sort();
+    const required = Object.values(WorkItemTypeMonitorNodeVerdict).sort();
+    if (declared.join() !== required.join()) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['verdicts'],
+        message: `verdicts must declare ${required.join(', ')} exactly once`,
+      });
+    }
+
+    const outcomes = verdicts.flatMap(({ reportOutcome }) =>
+      reportOutcome === undefined ? [] : [reportOutcome],
+    );
+    if (new Set(outcomes).size !== outcomes.length) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['verdicts'],
+        message: 'two verdicts declare the same reportOutcome',
+      });
+    }
+  });
+
 /**
  * A declared policy is optional: the registry resolves an omitted one from the
  * canonical TASK_MONITOR definition. Explicit null, unknown policy types and
@@ -248,6 +308,8 @@ const monitorKindShapeSchema = z
       .optional(),
     allowAddingAfterStart: z.boolean().optional(),
     setupSettings: z.unknown().optional(),
+    itemSource: monitorItemSourceSchema.optional(),
+    display: monitorKindDisplaySchema.optional(),
   })
   .strict()
   .superRefine(({ setupSettings: _setupSettings, ...kind }, context) => {

@@ -27633,6 +27633,8 @@ components:
       $ref: "../schemas/proposals.yaml#/ProposalEdgeType"
     AgentEdgeType:
       $ref: "../schemas/agent-edges.yaml#/AgentEdgeType"
+    AuthorableAgentEdgeType:
+      $ref: "../schemas/agent-edges.yaml#/AuthorableAgentEdgeType"
     ProposalEdgeDeclaration:
       $ref: "../schemas/proposals.yaml#/ProposalEdgeDeclaration"
     ProposalValidationResult:
@@ -34029,6 +34031,14 @@ components:
     RepositoryGroundingWorkflowContext:
       $ref: "../schemas/workflows.yaml#/RepositoryGroundingWorkflowContext"
 
+    TestCheckedItemSnapshot:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItemSnapshot"
+    TestCheckedItemPart:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItemPart"
+    TestItemCitation:
+      $ref: "../schemas/test-items.yaml#/TestItemCitation"
+    TestCheckedItem:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItem"
     TestRequirementCitation:
       $ref: "../schemas/test-items.yaml#/TestRequirementCitation"
     TestRequirementCitations:

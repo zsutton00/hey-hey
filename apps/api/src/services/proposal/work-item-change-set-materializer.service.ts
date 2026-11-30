@@ -128,6 +128,25 @@ import {
   type RequirementCitationEdgeDiff,
 } from '../tasks/feature-requirement-citation-edges';
 import { WorkItemTypeRegistryService } from '../tasks/work-item-type-registry.service';
+import {
+  TEST_CHECKED_ITEMS_SECTION_KEY,
+  TEST_CHECKS_EDGE_TYPE,
+  TestCheckedItemsReadError,
+  toTestChecksEdgeDto,
+  type TestChecksEdge,
+} from '../tasks/test-checked-items';
+import {
+  CheckedItemResolutionError,
+  createCheckedItemFingerprinter,
+  graphDiagramConnectionReader,
+} from '../tasks/test-checked-item-fingerprints';
+import {
+  planTestCheckedItems,
+  type StoredTestCheckedItems,
+  type TestCheckedItemsWrite,
+} from '../tasks/test-checked-items-plan';
+import { WORK_ITEM_TYPE_KEYS } from '../tasks/work-item-type-keys';
+import { validateTestRequirementCitationsContent } from '../tasks/test-requirement-citations.validator';
 import { projectionFootprintIds } from '../work-item-change-set-footprint';
 import {
   PendingEdgeService,
@@ -226,6 +245,7 @@ type StoredProjection = {
   projection: Awaited<ReturnType<WorkItemChangeSetProjectorService['project']>>;
   workItems?: Record<string, PriorSectionSnapshot>;
   requirementCitationEdges?: RequirementCitationEdgeDiff;
+  testCheckedItems?: StoredTestCheckedItems;
 };
 
 // Prior state of a section-written work item: mention diffing at publish and
@@ -248,6 +268,11 @@ const REQUIREMENT_CITATION_CHECKPOINT_KIND = 'requirementCitationEdges.sync';
 // so it shares the intent's claim, retry and publication gate.
 const SUPERSEDES_TRANSITION_CHECKPOINT_INDEX = -3;
 const SUPERSEDES_TRANSITION_CHECKPOINT_KIND = 'supersedes.transition';
+// A Test's checked items are stamped with snapshots and planned into the prior
+// projection at prepare time; their CHECKS links are applied under this
+// checkpoint so they share the intent's claim, retry and publication gate.
+const TEST_CHECKS_CHECKPOINT_INDEX = -4;
+const TEST_CHECKS_CHECKPOINT_KIND = 'testChecksEdges.sync';
 const FEATURE_REQUIREMENTS_SECTION_KEY = 'requirements';
 
 @Injectable()
@@ -1414,6 +1439,17 @@ export class WorkItemChangeSetMaterializerService {
       rootWorkItemId,
       priorWorkItems,
     );
+    const testCheckedItems = await this.planTestCheckedItemsForIntent(
+      db,
+      params,
+      operationSet,
+      mappings,
+      priorWorkItems,
+    );
+    const hasTestChecksEdges =
+      testCheckedItems !== undefined &&
+      (testCheckedItems.edges.creates.length > 0 ||
+        testCheckedItems.edges.deletes.length > 0);
     operationSet.operations.forEach((operation, operationIndex) => {
       this.logOperationInput(
         proposal.id,
@@ -1439,6 +1475,7 @@ export class WorkItemChangeSetMaterializerService {
           projections.prior,
           priorWorkItems,
           requirementCitationEdges,
+          testCheckedItems,
         ),
         targetProjection: {
           ...(this.storedProjection(
@@ -1481,6 +1518,16 @@ export class WorkItemChangeSetMaterializerService {
                     id: uuidv4(),
                     operationIndex: REQUIREMENT_CITATION_CHECKPOINT_INDEX,
                     operationKind: REQUIREMENT_CITATION_CHECKPOINT_KIND,
+                    validationRevision,
+                  },
+                ]
+              : []),
+            ...(hasTestChecksEdges
+              ? [
+                  {
+                    id: uuidv4(),
+                    operationIndex: TEST_CHECKS_CHECKPOINT_INDEX,
+                    operationKind: TEST_CHECKS_CHECKPOINT_KIND,
                     validationRevision,
                   },
                 ]
@@ -1598,6 +1645,108 @@ export class WorkItemChangeSetMaterializerService {
       deletes: diff.deletes.length,
     });
     return hasRequirementCitationEdgeChanges(diff) ? diff : undefined;
+  }
+
+  /**
+   * Stamp every Test checked-item list this change set writes and plan its
+   * CHECKS links. Fingerprints are taken once here, so a retried approval
+   * writes the same snapshots and links.
+   */
+  private async planTestCheckedItemsForIntent(
+    db: AnyTransactionClient,
+    params: {
+      proposalId: string;
+      organizationId: OrganizationId;
+      projectId: ProjectId;
+    },
+    operationSet: WorkItemChangeSetValidationRequest,
+    mappings: IdentityMappings,
+    priorWorkItems: Record<string, PriorSectionSnapshot>,
+  ): Promise<StoredTestCheckedItems | undefined> {
+    const createdTypes = new Map<string, string>();
+    for (const operation of operationSet.operations) {
+      if (operation.op === 'workItem.create') {
+        createdTypes.set(
+          this.resolveWorkItemId(operation.ref, mappings.workItems),
+          operation.type ?? WORK_ITEM_TYPE_KEYS.Standard,
+        );
+      }
+    }
+
+    const lastWrites = new Map<
+      string,
+      Extract<
+        WorkItemChangeSetOperation,
+        { op: 'section.replace' | 'section.clear' }
+      >
+    >();
+    for (const operation of operationSet.operations) {
+      if (
+        (operation.op !== 'section.replace' &&
+          operation.op !== 'section.clear') ||
+        operation.key !== TEST_CHECKED_ITEMS_SECTION_KEY
+      ) {
+        continue;
+      }
+      const workItemId = this.resolveWorkItemId(
+        operation.ref,
+        mappings.workItems,
+      );
+      const type =
+        createdTypes.get(workItemId) ?? priorWorkItems[workItemId]?.type;
+      if (type === WORK_ITEM_TYPE_KEYS.Test) {
+        lastWrites.set(workItemId, operation);
+      }
+    }
+    if (lastWrites.size === 0) {
+      return undefined;
+    }
+
+    const writes: TestCheckedItemsWrite[] = [...lastWrites].map(
+      ([testId, operation]) => ({
+        testId,
+        priorContent: priorWorkItems[testId]?.sections.find(
+          (section) => section.key === TEST_CHECKED_ITEMS_SECTION_KEY,
+        )?.materializedMarkdown,
+        nextContent:
+          operation.op === 'section.replace' ? operation.content : undefined,
+      }),
+    );
+    const fingerprint = createCheckedItemFingerprinter({
+      db,
+      organizationId: params.organizationId,
+      projectId: params.projectId,
+      readDiagramConnections: graphDiagramConnectionReader(
+        this.agentEdgeClient,
+        params.organizationId,
+        params.projectId,
+        this.tokenFactory(params.organizationId, params.projectId),
+      ),
+    });
+    try {
+      return await planTestCheckedItems({
+        proposalId: params.proposalId,
+        writes,
+        fingerprint,
+        takenAt: new Date(),
+        logger: this.logger,
+      });
+    } catch (error) {
+      if (
+        error instanceof TestCheckedItemsReadError ||
+        error instanceof CheckedItemResolutionError
+      ) {
+        this.logger.warn('Rejected a Test checked-item list at approval', {
+          proposalId: params.proposalId,
+          code: error.code,
+          reason: error.message,
+        });
+        throw new BadRequestException(
+          `What this Test checks cannot be recorded: ${error.message}`,
+        );
+      }
+      throw error;
+    }
   }
 
   private async reprojectInvalidPreparedIntent(
@@ -1839,6 +1988,12 @@ export class WorkItemChangeSetMaterializerService {
       validationRevision,
       claimToken,
     );
+    await this.applyTestChecksEdges(
+      params,
+      prepared,
+      validationRevision,
+      claimToken,
+    );
     await this.applySupersessionTransition(
       params,
       prepared,
@@ -2010,6 +2165,129 @@ export class WorkItemChangeSetMaterializerService {
     });
   }
 
+  private storedTestCheckedItems(
+    materialization: WorkItemChangeSetMaterialization,
+  ): StoredTestCheckedItems | undefined {
+    return (materialization.priorProjection as unknown as StoredProjection)
+      .testCheckedItems;
+  }
+
+  private async applyTestChecksEdges(
+    params: {
+      proposalId: string;
+      organizationId: OrganizationId;
+      projectId: ProjectId;
+    },
+    prepared: MaterializationWithCheckpoints,
+    validationRevision: string,
+    claimToken: string,
+  ): Promise<void> {
+    const checkpoint = prepared.checkpoints.find(
+      (candidate) => candidate.operationIndex === TEST_CHECKS_CHECKPOINT_INDEX,
+    );
+    const plan = this.storedTestCheckedItems(prepared)?.edges;
+    if (!checkpoint || !plan) {
+      return;
+    }
+    this.requireCheckpoint(
+      prepared,
+      TEST_CHECKS_CHECKPOINT_INDEX,
+      validationRevision,
+    );
+    if (checkpoint.status === WorkItemChangeSetCheckpointStatus.COMPLETED) {
+      return;
+    }
+
+    await this.renewClaim(prepared.id, claimToken);
+    await this.markCheckpointApplying(prepared.id, checkpoint.id, claimToken);
+    const token = this.tokenFactory(params.organizationId, params.projectId);
+    try {
+      const results = await this.agentEdgeClient.createBatch(
+        params.organizationId,
+        params.projectId,
+        plan.creates.map(toTestChecksEdgeDto),
+        token,
+        prepared.id,
+      );
+      const failures = results.filter(
+        (result) =>
+          !result.success ||
+          !result.edge ||
+          !this.testChecksEdgeMatches(result.edge, plan.creates[result.index]!),
+      );
+      if (failures.length > 0) {
+        this.logger.error('CHECKS link creation failed', {
+          proposalId: params.proposalId,
+          materializationId: prepared.id,
+          failures: failures.map((result) => ({
+            edgeId: plan.creates[result.index]?.id,
+            testId: plan.creates[result.index]?.testId,
+            targetId: plan.creates[result.index]?.targetId,
+            error: result.error ?? 'Created edge did not match its entry.',
+          })),
+        });
+        throw new InternalServerErrorException(
+          `Failed to create ${failures.length} CHECKS link(s) in graph service.`,
+        );
+      }
+      for (const edge of plan.deletes) {
+        await this.agentEdgeClient.delete(
+          params.organizationId,
+          params.projectId,
+          edge.id,
+          token,
+          'The Test no longer lists this item.',
+          prepared.id,
+        );
+      }
+    } catch (error) {
+      await this.markCheckpointFailed(
+        prepared.id,
+        checkpoint.id,
+        claimToken,
+        error,
+      );
+      throw error;
+    }
+    await this.markCheckpointCompleted(prepared.id, checkpoint.id, claimToken);
+    this.logger.log('Applied CHECKS links', {
+      proposalId: params.proposalId,
+      materializationId: prepared.id,
+      created: plan.creates.length,
+      deleted: plan.deletes.length,
+    });
+  }
+
+  private testChecksEdgeMatches(
+    graphEdge: GraphAgentEdge,
+    edge: TestChecksEdge,
+  ): boolean {
+    return (
+      graphEdge.id === edge.id &&
+      graphEdge.sourceNodeId === edge.testId &&
+      graphEdge.targetNodeId === edge.targetId &&
+      graphEdge.type === TEST_CHECKS_EDGE_TYPE
+    );
+  }
+
+  private async testChecksEdgesSatisfied(
+    params: { organizationId: OrganizationId; projectId: ProjectId },
+    plan: StoredTestCheckedItems['edges'],
+  ): Promise<boolean> {
+    for (const edge of plan.creates) {
+      const graphEdge = await this.findRelationship(params, edge.id);
+      if (!graphEdge || !this.testChecksEdgeMatches(graphEdge, edge)) {
+        return false;
+      }
+    }
+    for (const edge of plan.deletes) {
+      if ((await this.findRelationship(params, edge.id)) !== null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private requirementCitationEdgeMatches(
     graphEdge: GraphAgentEdge,
     edge: RequirementCitationEdge,
@@ -2047,6 +2325,7 @@ export class WorkItemChangeSetMaterializerService {
     return (
       checkpoint.operationIndex >= 0 ||
       checkpoint.operationIndex === REQUIREMENT_CITATION_CHECKPOINT_INDEX ||
+      checkpoint.operationIndex === TEST_CHECKS_CHECKPOINT_INDEX ||
       checkpoint.operationIndex === SUPERSEDES_TRANSITION_CHECKPOINT_INDEX
     );
   }
@@ -3762,10 +4041,22 @@ export class WorkItemChangeSetMaterializerService {
    * with TaskService's prune-on-delete. Other sections pass through.
    */
   private async materializedSectionContent(
-    params: { organizationId: OrganizationId; projectId: ProjectId },
+    params: {
+      proposalId: string;
+      organizationId: OrganizationId;
+      projectId: ProjectId;
+    },
     operation: Extract<WorkItemChangeSetOperation, { op: 'section.replace' }>,
     mappings: IdentityMappings,
   ): Promise<unknown> {
+    const stamped = await this.stampedTestSectionContent(
+      params.proposalId,
+      operation,
+      mappings,
+    );
+    if (stamped !== undefined) {
+      return stamped;
+    }
     const parsed = parseDiagramGroupsContent(operation.content);
     if (!parsed.success) return operation.content;
     const materialized = materializeDiagramGroupMembers(
@@ -3799,6 +4090,36 @@ export class WorkItemChangeSetMaterializerService {
     return reconcileDiagramGroups(materialized, {
       removedMemberKeys: new Set(archived.map(({ id }) => `existing:${id}`)),
     });
+  }
+
+  /**
+   * A Test's checked-item list is written as planned at prepare time, with
+   * the server's snapshots in it, rather than as proposed.
+   */
+  private async stampedTestSectionContent(
+    proposalId: string,
+    operation: Extract<WorkItemChangeSetOperation, { op: 'section.replace' }>,
+    mappings: IdentityMappings,
+  ): Promise<string | undefined> {
+    // Feature requirements share the section key; only a Test's checked-item
+    // list has stamped content to look up.
+    if (
+      operation.key !== TEST_CHECKED_ITEMS_SECTION_KEY ||
+      !validateTestRequirementCitationsContent(operation.content).success
+    ) {
+      return undefined;
+    }
+    const intent =
+      await this.prisma.db.workItemChangeSetMaterialization.findUnique({
+        where: { proposalId },
+        select: { priorProjection: true },
+      });
+    const sections = (
+      intent?.priorProjection as unknown as StoredProjection | undefined
+    )?.testCheckedItems?.sections;
+    return sections?.[
+      this.resolveWorkItemId(operation.ref, mappings.workItems)
+    ];
   }
 
   private materializedLayoutValue(
@@ -3921,6 +4242,15 @@ export class WorkItemChangeSetMaterializerService {
     ) {
       throw new BadRequestException(
         'Cannot publish generic change set because its requirement citation edges do not match the stored plan.',
+      );
+    }
+    const testChecksPlan = this.storedTestCheckedItems(intent)?.edges;
+    if (
+      testChecksPlan &&
+      !(await this.testChecksEdgesSatisfied(params, testChecksPlan))
+    ) {
+      throw new BadRequestException(
+        'Cannot publish generic change set because its CHECKS links do not match the stored plan.',
       );
     }
 
@@ -4450,12 +4780,14 @@ export class WorkItemChangeSetMaterializerService {
     projection: StoredProjection['projection'],
     workItems?: Record<string, PriorSectionSnapshot>,
     requirementCitationEdges?: RequirementCitationEdgeDiff,
+    testCheckedItems?: StoredTestCheckedItems,
   ): Prisma.InputJsonValue {
     return {
       schemaVersion: 'work-item-change-set-projection.v1',
       projection: serializableGraphProjection(projection),
       ...(workItems ? { workItems } : {}),
       ...(requirementCitationEdges ? { requirementCitationEdges } : {}),
+      ...(testCheckedItems ? { testCheckedItems } : {}),
     } as unknown as Prisma.InputJsonValue;
   }
 

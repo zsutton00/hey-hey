@@ -1687,7 +1687,12 @@ export class WorkItemTypeRegistryService
     const declarations =
       this.getGraphCapability(graphRootType, projectId)
         ?.readableRelationships ?? [];
-    const categoryByEdgeType = new Map(
+    // Keyed by any stored edge type: a relationship read from Graph may carry
+    // a type, such as CHECKS, that no declaration names.
+    const categoryByEdgeType = new Map<
+      string,
+      (typeof declarations)[number]['category']
+    >(
       declarations.map((declaration) => [
         declaration.edgeType,
         declaration.category,

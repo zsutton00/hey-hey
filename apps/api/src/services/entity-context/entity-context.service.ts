@@ -65,6 +65,7 @@ import {
   groupFeatureHierarchy,
   groupRelatedEntities,
 } from './related-entity-grouping';
+import { isPlatformManagedEdgeType } from '../graphs/platform-managed-edges';
 import {
   AGENT_EDGE_LABELS,
   graphRelationshipToAgentEdge,
@@ -212,6 +213,7 @@ const GET_EDGES_EDGE_TYPES = [
   'LOOP',
   'INFLUENCES',
   'PROPOSED_TOGETHER',
+  'CHECKS',
 ] as const;
 
 export type GetEdgesEdgeType = (typeof GET_EDGES_EDGE_TYPES)[number];
@@ -1311,6 +1313,7 @@ export class EntityContextService {
         'AGENT_LINKED',
         'INFLUENCES',
         'PROPOSED_TOGETHER',
+        RelationshipType.Checks,
       ],
     };
 
@@ -2839,7 +2842,11 @@ export class EntityContextService {
     const pageSize = 100;
     const request: IncidentEdgesRequest = {
       seedEntityIds: [seedEntityId],
-      relationshipTypes: [...AGENT_EDGE_LABELS, 'AGENT_LINKED'],
+      relationshipTypes: [
+        ...AGENT_EDGE_LABELS,
+        'AGENT_LINKED',
+        RelationshipType.Checks,
+      ],
     };
 
     try {
@@ -3163,7 +3170,7 @@ export class EntityContextService {
         entityType: info.entityType,
         displayName: info.displayName,
         relationship,
-        source: 'agent',
+        source: isPlatformManagedEdgeType(edge.type) ? 'system' : 'agent',
         reasoning: edge.reasoning,
       };
       if (info.status !== undefined) entry.status = info.status;

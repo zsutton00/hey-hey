@@ -9,6 +9,7 @@ AgentEdgeType:
     - EVOLVES
     - TRACKS
     - PROPOSED_TOGETHER
+    - CHECKS
     - FULFILLED_BY
     - GUARANTEES
     - IMPLEMENTS
@@ -49,6 +50,13 @@ AgentEdgeType:
       than authored by a user or agent). Carries no semantic claim about
       dependency, derivation, or replacement — only that the two entities
       share a proposal origin. Always paired with source `system`.
+    - CHECKS: source Test checks the target item: a Feature whose
+      requirements or description it checks, or a Mockup or Diagram whose
+      content it checks. Platform-managed: Hey Hey creates and removes it
+      from the Test's checked-item list when a change to the Test is
+      approved, with a deterministic id per Test and item. Agents and users
+      cannot create, update or delete it. Read with source `system`; labelled
+      checks (from the Test) and checked-by (from the item).
     - FULFILLED_BY: meta edge from a WORKFLOW_STEP work item to the work item
       where that step's implementation lives. It remains visible in generic
       meta-edge surfaces and is never categorized as flow.
@@ -62,6 +70,30 @@ AgentEdgeType:
       graph. Carries category `flow`, does not carry direction, and may carry
       a predicate when the return is conditional. It may also carry an action
       label.
+
+AuthorableAgentEdgeType:
+  type: string
+  enum:
+    - RELATED_TO
+    - DEPENDS_ON
+    - DERIVES_FROM
+    - SUPERSEDES
+    - CONTRADICTS
+    - EVOLVES
+    - TRACKS
+    - PROPOSED_TOGETHER
+    - FULFILLED_BY
+    - GUARANTEES
+    - IMPLEMENTS
+    - CONSUMES
+    - STANDARD
+    - CONDITIONAL
+    - LOOP
+  description: >
+    Every AgentEdgeType a proposal or work-item type definition may name:
+    the full vocabulary except the platform-managed CHECKS, which Hey Hey
+    alone keeps in step with each Test's checked-item list. Surfaces that
+    only read stored edges use AgentEdgeType.
 
 AgentMetaEdgeType:
   type: string
@@ -78,7 +110,7 @@ AgentMetaEdgeType:
     - GUARANTEES
     - IMPLEMENTS
     - CONSUMES
-  description: Agent-authored relationship types in the meta category. GUARANTEES, IMPLEMENTS and CONSUMES connect TASK DIAGRAM_ELEMENT sources to TASK CONTRACT targets.
+  description: Agent-authored relationship types in the meta category. CHECKS is absent because it is platform-managed and never authored. GUARANTEES, IMPLEMENTS and CONSUMES connect TASK DIAGRAM_ELEMENT sources to TASK CONTRACT targets.
 
 AgentEdgeCategory:
   type: string
@@ -212,6 +244,7 @@ AgentEdgeContractRules:
         - EVOLVES
         - TRACKS
         - PROPOSED_TOGETHER
+        - CHECKS
         - FULFILLED_BY
         - GUARANTEES
         - IMPLEMENTS
@@ -290,7 +323,9 @@ EdgeSource:
       entity's own lifecycle (e.g. HAS_TASK created when a task is
       attached to a feature) and edges materialized by the Graph service
       from a separate signal such as a proposal-approved event (e.g.
-      PROPOSED_TOGETHER edges).
+      PROPOSED_TOGETHER edges), and edges Hey Hey keeps in step with an
+      item's own content (e.g. CHECKS edges derived from a Test's
+      checked-item list).
     - agent: edge authored by an AI agent through the edge-proposal
       surface, carrying agent reasoning.
     - user: edge authored directly by a human through the UI.

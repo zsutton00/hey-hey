@@ -1878,7 +1878,7 @@ WorkItemRelationshipUpdateOperation:
     targetEntityType:
       $ref: "./agent-edges.yaml#/AgentEdgeEndpointEntityType"
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     category:
       $ref: "./agent-edges.yaml#/AgentEdgeCategory"
     direction:
@@ -2112,7 +2112,7 @@ RelationshipReplacement:
     targetEntityType:
       $ref: "./agent-edges.yaml#/AgentEdgeEndpointEntityType"
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     category:
       $ref: "./agent-edges.yaml#/AgentEdgeCategory"
     direction:

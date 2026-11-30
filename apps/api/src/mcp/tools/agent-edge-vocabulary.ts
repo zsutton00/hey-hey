@@ -68,6 +68,9 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
  *     surface.
  *   - FULFILLED_BY — visible meta fulfillment link for workflow_step items;
  *     created by workflow-aware authoring paths, not raw edge authoring.
+ *   - CHECKS — platform-managed link from a Test to an item it checks,
+ *     derived from the Test's checked-item list on approval; read-only on
+ *     every user and agent surface.
  *   - STANDARD, CONDITIONAL, LOOP — workflow flow links. They describe
  *     workflow graph sequencing and must stay out of generic meta-edge
  *     authoring guidance.
@@ -78,6 +81,7 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
 export const EXCLUDED_AGENT_EDGE_TYPES = [
   'TRACKS',
   'PROPOSED_TOGETHER',
+  'CHECKS',
   ...WORKFLOW_EDGE_TYPES,
 ] as const satisfies readonly AgentEdgeType[];
 

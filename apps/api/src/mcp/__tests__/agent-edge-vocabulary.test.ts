@@ -29,6 +29,7 @@ describe('agent-edge-vocabulary partition', () => {
 
   it('EXCLUDED_AGENT_EDGE_TYPES is exactly the excluded set', () => {
     expect([...EXCLUDED_AGENT_EDGE_TYPES].sort()).toEqual([
+      'CHECKS',
       'CONDITIONAL',
       'CONSUMES',
       'FULFILLED_BY',

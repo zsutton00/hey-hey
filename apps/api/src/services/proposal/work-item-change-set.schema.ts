@@ -5,6 +5,7 @@ import {
   AgentEdgeEndpointEntityType,
   AgentMetaEdgeType,
   AgentEdgeType,
+  AuthorableAgentEdgeType,
   FeatureTag,
   RelationshipDecisionKind,
   TaskPriority,
@@ -50,6 +51,8 @@ const workStatusSchema = z.string().min(1);
 const taskPrioritySchema = z.nativeEnum(TaskPriority);
 const featureTagSchema = z.nativeEnum(FeatureTag);
 const agentEdgeTypeSchema = z.nativeEnum(AgentEdgeType);
+// Proposals never name the platform-managed CHECKS type.
+const authorableAgentEdgeTypeSchema = z.nativeEnum(AuthorableAgentEdgeType);
 const agentMetaEdgeTypeSchema = z.nativeEnum(AgentMetaEdgeType);
 const agentEdgeCategorySchema = z.nativeEnum(AgentEdgeCategory);
 const agentEdgeDirectionSchema = z.nativeEnum(AgentEdgeDirection);
@@ -270,7 +273,7 @@ const workItemRelationshipUpdateOperationSchema = z
     sourceEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
     target: workItemChangeSetIdentitySchema.optional(),
     targetEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
-    edgeType: agentEdgeTypeSchema.optional(),
+    edgeType: authorableAgentEdgeTypeSchema.optional(),
     category: agentEdgeCategorySchema.optional(),
     direction: agentEdgeDirectionSchema.optional(),
     predicate: z.string().nullable().optional(),
@@ -405,7 +408,7 @@ const relationshipReplacementSchema = z
     sourceEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
     target: workItemChangeSetIdentitySchema,
     targetEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
-    edgeType: agentEdgeTypeSchema,
+    edgeType: authorableAgentEdgeTypeSchema,
     category: agentEdgeCategorySchema.optional(),
     direction: agentEdgeDirectionSchema.optional(),
     predicate: z.string().nullable().optional(),

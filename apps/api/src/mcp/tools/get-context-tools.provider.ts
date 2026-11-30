@@ -158,6 +158,8 @@ const relationshipValueSchema = z.enum([
   'parent',
   'tracked-by',
   'tracks',
+  'checks',
+  'checked-by',
 ]);
 
 const relatedEntityViaSchema = z.object({

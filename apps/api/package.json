@@ -81,6 +81,7 @@
     "db:flyway:baseline": "bash scripts/worktree-flyway.sh baseline",
     "events:replay": "bash scripts/worktree-exec.sh ts-node -r tsconfig-paths/register scripts/replay-events-to-embeddings.ts",
     "account-closure:run": "bash scripts/worktree-exec.sh ts-node -r tsconfig-paths/register scripts/run-account-closure.ts",
+    "tests:backfill-checked-items": "bash scripts/worktree-exec.sh ts-node -r tsconfig-paths/register scripts/backfill-test-checked-items.ts",
     "webhook:dev": "bash scripts/start-webhook-dev.sh",
     "webhook:test": "bash scripts/test-webhook.sh",
     "synthetic:sweep": "ts-node synthetic-test-suite/synthetic-sweep.ts",

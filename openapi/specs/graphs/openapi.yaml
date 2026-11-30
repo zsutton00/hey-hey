@@ -1792,6 +1792,7 @@ components:
         - EVOLVES
         - AGENT_LINKED
         - PROPOSED_TOGETHER
+        - CHECKS
         - AUTHORED_IN
         - TARGET_OF
         - FULFILLED_BY
@@ -1815,6 +1816,9 @@ components:
         same approved proposal — it carries no semantic claim beyond
         co-authorship and is always paired with `source: system`
         on the edge envelope (see schemas/agent-edges.yaml#/EdgeSource).
+        CHECKS links a Test to an item it checks; it is platform-managed,
+        written by Hey Hey from the Test's checked-item list, and never
+        authored by agents or users.
         AUTHORED_IN links a Proposal to the Message it was authored in.
         HAS_PLAN_STAGE, HAS_PLAN_STEP, PLAN_TRACKS, PLAN_STAGE_TRACKS, and
         PLAN_STEP_TRACKS are deprecated compatibility projections; canonical

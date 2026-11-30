@@ -1610,7 +1610,7 @@ WorkItemTypeEdgeTarget:
     - targetTypeKeys
   properties:
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     targetTypeKeys:
       type: array
       description: >
@@ -1901,6 +1901,129 @@ WorkItemTypeMonitorKind:
         declare coordinator runtime, Review, or reviewer runtime settings.
       items:
         $ref: "#/WorkItemTypeMonitorSetupSetting"
+    itemSource:
+      $ref: "#/WorkItemTypeMonitorItemSource"
+    display:
+      $ref: "#/WorkItemTypeMonitorKindDisplay"
+
+WorkItemTypeMonitorItemSource:
+  type: object
+  additionalProperties: false
+  description: >
+    How items a person chooses become nodes. A kind that declares this can be
+    started from the page of any item of an allowed node type. A kind without it
+    takes its nodes from another source, such as a Plan stage, and adds a chosen
+    item as it is.
+  required: [expansion]
+  properties:
+    expansion:
+      type: string
+      enum:
+        - SELF
+        - LEAF_DESCENDANTS
+      description: >
+        SELF makes each chosen item a node. LEAF_DESCENDANTS replaces a chosen
+        item that has child items of an allowed node type with its leaf
+        descendants in tree order, siblings by creation time then id.
+
+WorkItemTypeMonitorKindDisplay:
+  type: object
+  additionalProperties: false
+  description: >
+    How shared monitor screens show this kind's nodes and describe its run.
+    Every kind fills it the same way. The registry fills an omitted declaration
+    from canonical Task.
+  required:
+    - itemName
+    - itemPluralName
+    - nodeContent
+    - verdicts
+  properties:
+    itemName:
+      type: string
+      minLength: 1
+      description: One node's item as written mid-sentence, e.g. "task" or "Test".
+    itemPluralName:
+      type: string
+      minLength: 1
+      description: The plural of itemName, e.g. "tasks" or "Tests".
+    nodeContent:
+      type: string
+      enum:
+        - WORK_ITEM
+        - VERDICT
+      description: >
+        WORK_ITEM shows each node as its work item, with the item's lifecycle
+        status and Task session setup. VERDICT shows each node as the item's
+        name with its verdict, failure reason and result report, and no other
+        work-item fields.
+    verdicts:
+      type: array
+      minItems: 3
+      maxItems: 3
+      description: >
+        What each verdict the monitor records on a node is called and means.
+        ACCEPTED, FAILED and BLOCKED are each declared exactly once. Run
+        summaries and counts are generated from these entries.
+      items:
+        $ref: "#/WorkItemTypeMonitorVerdict"
+    resultReport:
+      $ref: "#/WorkItemTypeMonitorResultReport"
+
+WorkItemTypeMonitorNodeVerdict:
+  type: string
+  description: >
+    Verdict the monitor records on a node. ACCEPTED means the node was accepted,
+    FAILED that it failed, BLOCKED that it did not run because a node it depends
+    on failed.
+  enum:
+    - ACCEPTED
+    - FAILED
+    - BLOCKED
+
+WorkItemTypeMonitorVerdictMeaning:
+  type: string
+  enum:
+    - SUCCESS
+    - FAILURE
+    - NEEDS_ATTENTION
+    - BLOCKED
+
+WorkItemTypeMonitorVerdict:
+  type: object
+  additionalProperties: false
+  required: [verdict, label, meaning]
+  properties:
+    verdict:
+      $ref: "#/WorkItemTypeMonitorNodeVerdict"
+    label:
+      type: string
+      minLength: 1
+      description: Word used for this verdict in rows and counts, e.g. "passed".
+    meaning:
+      $ref: "#/WorkItemTypeMonitorVerdictMeaning"
+    reportOutcome:
+      type: string
+      minLength: 1
+      description: >
+        The `outcome` value in the kind's result report that means this verdict.
+        Used to show an item's latest result before a run.
+
+WorkItemTypeMonitorResultReport:
+  type: object
+  additionalProperties: false
+  description: >
+    The report holding a node's detailed result, recorded on the node's Agent
+    Session and on its item. The monitor never reads it to accept a node;
+    screens link to it and show an item's latest `outcome`.
+  required: [reportType, label]
+  properties:
+    reportType:
+      $ref: "./reports.yaml#/ReportType"
+    label:
+      type: string
+      minLength: 1
+      description: Link text, e.g. "Test report".
 
 WorkItemTypeMonitorFixedAgentMode:
   type: string
@@ -2296,7 +2419,7 @@ WorkItemTypeGraphRelationshipDeclaration:
     - targetEndpoint
   properties:
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     category:
       allOf:
         - $ref: "./agent-edges.yaml#/AgentEdgeCategory"
@@ -2375,7 +2498,7 @@ WorkItemTypeGraphSearchableMetaLinkTarget:
     - targetEntityTypes
   properties:
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     targetEntityTypes:
       type: array
       items:

@@ -2,6 +2,10 @@ import type { FeatureRequirementsSection } from '@hey-hey/contracts/api/models';
 import { FeatureRequirementAuthoringService } from '../../../tasks/feature-requirement-authoring.service';
 import { validateFeatureRequirementsSection } from '../../../tasks/feature-requirements-section.validator';
 import { isPlanStageWorkType } from '../../../tasks/work-item-type-keys';
+import {
+  isPlatformManagedEdgeType,
+  platformManagedEdgeMessage,
+} from '../../../graphs/platform-managed-edges';
 import type { Load, ProjectionRule, RuleContext } from '../projection-rule';
 import {
   existingId,
@@ -81,6 +85,39 @@ export const relationshipExistenceRule: ProjectionRule<RefsScope> = {
         `relationships.${ref}`,
         'dangling_reference',
         `Existing relationship ${existingId(ref)} was not found in this graph boundary.`,
+        REFERENTIAL,
+      );
+    }
+  },
+};
+
+/**
+ * CHECKS links are kept by Hey Hey from each Test's list. A proposal may not
+ * change or remove one by id, directly or through a relationship decision.
+ */
+export const platformManagedRelationshipRule: ProjectionRule<RefsScope> = {
+  id: 'relationship.platform_managed',
+  appliesTo(facts) {
+    const refs = unique(
+      facts.relationshipOps
+        .filter(
+          (operation) =>
+            operation.op !== 'create' &&
+            existingId(operation.ref) !== undefined,
+        )
+        .map(({ ref }) => ref),
+    ).sort();
+    return refs.length > 0 ? { refs } : null;
+  },
+  loads: (scope) => scope.refs.map((ref) => ({ kind: 'edgeById', ref })),
+  check(_state, scope, ctx) {
+    for (const ref of scope.refs) {
+      const storedType = ctx.loaded.storedEdgeTypes.get(ref);
+      if (!isPlatformManagedEdgeType(storedType)) continue;
+      ctx.addIssue(
+        `relationships.${ref}`,
+        'platform_managed_relationship',
+        platformManagedEdgeMessage(storedType),
         REFERENTIAL,
       );
     }

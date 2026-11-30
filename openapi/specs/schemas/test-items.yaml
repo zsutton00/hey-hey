@@ -1,3 +1,26 @@
+TestCheckedItemSnapshot:
+  type: object
+  additionalProperties: false
+  description: >
+    Fingerprint of only the part of an item a Test checks, stored in the Test
+    itself. Authors never write it: Hey Hey computes it on the server when a
+    change to the Test is approved, for entries that are new or changed, and
+    keeps the stored snapshot of every entry that is unchanged. Title, status
+    and placement of the checked item never change it.
+  required: [fingerprint, takenAt]
+  properties:
+    fingerprint:
+      type: string
+      pattern: "^sha256:[0-9a-f]{64}$"
+      description: >
+        `sha256:` followed by the hex digest of the canonical stored content of
+        the checked part: a requirement's statement, a Mockup's or Diagram's
+        content, or a Feature's description.
+    takenAt:
+      type: string
+      format: date-time
+      description: When Hey Hey took this snapshot.
+
 TestRequirementCitation:
   type: object
   additionalProperties: false
@@ -15,21 +38,61 @@ TestRequirementCitation:
       type: string
       format: uuid
       description: Durable requirement identity within that Feature's requirements.
+    snapshot:
+      $ref: "#/TestCheckedItemSnapshot"
+
+TestCheckedItemPart:
+  type: string
+  enum: [CONTENT, DESCRIPTION]
+  description: >
+    Which part of a whole item a Test checks. CONTENT is a Mockup's or a
+    Diagram's content: every content section, and for a Diagram also its
+    elements and the connections between them. DESCRIPTION is a Feature's
+    description.
+
+TestItemCitation:
+  type: object
+  additionalProperties: false
+  description: >
+    A whole item a Test checks other than a single requirement: a Mockup's or
+    Diagram's content, or a Feature's description.
+  required: [itemId, part]
+  properties:
+    itemId:
+      type: string
+      format: uuid
+      description: The Mockup, Diagram or Feature checked.
+    part:
+      $ref: "#/TestCheckedItemPart"
+    snapshot:
+      $ref: "#/TestCheckedItemSnapshot"
+
+TestCheckedItem:
+  description: >
+    One entry in what a Test checks. A requirement entry carries `featureId`
+    and `requirementId`; a whole-item entry carries `itemId` and `part`.
+  oneOf:
+    - $ref: "#/TestRequirementCitation"
+    - $ref: "#/TestItemCitation"
 
 TestRequirementCitations:
   type: object
   additionalProperties: false
   description: >
-    Requirements section of a Test: the requirements it verifies, possibly
-    across several Features. Where a Test sits only organizes it; this list
-    says what it verifies.
+    What a Test checks: the requirements it verifies, possibly across several
+    Features, and any whole items such as a Mockup, a Diagram or a Feature's
+    description. Where a Test sits only organizes it; this list says what it
+    checks. Hey Hey keeps one platform-managed CHECKS link from the Test to
+    each checked item (the Feature, for a requirement) in step with this list.
   required: [citations]
   properties:
     citations:
       type: array
-      description: Cited requirements in the order the author listed them. A requirement is cited at most once.
+      description: >
+        Checked items in the order the author listed them. Each requirement
+        and each item part appears at most once.
       items:
-        $ref: "#/TestRequirementCitation"
+        $ref: "#/TestCheckedItem"
 
 TestRunStartInput:
   type: object

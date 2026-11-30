@@ -1,28 +1,59 @@
 import { z } from 'zod';
-import type { TestRequirementCitations } from '@hey-hey/contracts/api/models';
+import {
+  TestCheckedItemPart,
+  type TestCheckedItem,
+  type TestRequirementCitations,
+} from '@hey-hey/contracts/api/models';
 
 export const TEST_REQUIREMENT_CITATIONS_SCHEMA_REF =
   '#/components/schemas/TestRequirementCitations';
 
-const citationSchema = z
+const snapshotSchema = z
   .object({
-    featureId: z.string().uuid(),
-    requirementId: z.string().uuid(),
+    fingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    takenAt: z.string().datetime({ offset: true }),
   })
   .strict();
 
+const requirementCitationSchema = z
+  .object({
+    featureId: z.string().uuid(),
+    requirementId: z.string().uuid(),
+    snapshot: snapshotSchema.optional(),
+  })
+  .strict();
+
+const itemCitationSchema = z
+  .object({
+    itemId: z.string().uuid(),
+    part: z.nativeEnum(TestCheckedItemPart),
+    snapshot: snapshotSchema.optional(),
+  })
+  .strict();
+
+const checkedItemSchema = z.union([
+  requirementCitationSchema,
+  itemCitationSchema,
+]);
+
+function entryKey(entry: TestCheckedItem): string {
+  return 'requirementId' in entry
+    ? `requirement:${entry.featureId}:${entry.requirementId}`
+    : `item:${entry.itemId}:${entry.part}`;
+}
+
 const citationsSchema: z.ZodType<TestRequirementCitations> = z
-  .object({ citations: z.array(citationSchema) })
+  .object({ citations: z.array(checkedItemSchema) })
   .strict()
   .superRefine((value, ctx) => {
     const seen = new Set<string>();
-    value.citations.forEach((citation, index) => {
-      const key = `${citation.featureId}:${citation.requirementId}`;
+    value.citations.forEach((entry, index) => {
+      const key = entryKey(entry);
       if (seen.has(key)) {
         ctx.addIssue({
           code: 'custom',
           path: ['citations', index],
-          message: 'requirement is cited more than once',
+          message: 'item is listed more than once',
         });
       }
       seen.add(key);

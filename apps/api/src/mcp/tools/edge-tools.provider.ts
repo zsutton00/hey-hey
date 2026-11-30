@@ -27,6 +27,7 @@ import {
   resolveProjectId,
   isProjectId,
 } from './mcp-tool.utils';
+import { assertEdgeNotPlatformManaged } from '../../services/graphs/platform-managed-edges';
 import { validateAuthoringRootProof } from './authoring-guidance';
 import { admitWholeRecords, SIZE_BUDGET_REASON } from './response-budget';
 
@@ -38,6 +39,7 @@ const GET_EDGES_TYPE_LIST = [
   ...GET_EDGES_VISIBLE_EDGE_TYPES,
   'INFLUENCES',
   'PROPOSED_TOGETHER',
+  'CHECKS',
 ].join(', ');
 
 function requireToken(auth: AuthContext): string | CallToolResult {
@@ -186,16 +188,24 @@ const getEdgesEntityEdgeSchema = z.object({
         'edge source, `in` when it is the target.',
     ),
   edgeType: z
-    .enum([...GET_EDGES_VISIBLE_EDGE_TYPES, 'INFLUENCES', 'PROPOSED_TOGETHER'])
+    .enum([
+      ...GET_EDGES_VISIBLE_EDGE_TYPES,
+      'INFLUENCES',
+      'PROPOSED_TOGETHER',
+      'CHECKS',
+    ])
     .describe(
       'Relationship type: one of the meta agent edge types ' +
         `(${AGENT_EDGE_TYPE_LIST}), visible workflow meta edge types ` +
         `(${WORKFLOW_META_EDGE_TYPE_LIST}), workflow flow edge types ` +
         `(${WORKFLOW_FLOW_EDGE_TYPE_LIST}), INFLUENCES for proposal-influence ` +
         'edges, or PROPOSED_TOGETHER for symmetric, system-emitted edges ' +
-        'between entities co-authored by the same approved proposal. ' +
+        'between entities co-authored by the same approved proposal, or ' +
+        'CHECKS for a Test (out) checking an item (in), kept by Hey Hey ' +
+        "from the Test's checked-item list. " +
         'Workflow flow edge types are read-only sequencing links, and ' +
-        'PROPOSED_TOGETHER is read-only — `create_edge` rejects them; only ' +
+        'PROPOSED_TOGETHER and CHECKS are read-only — create_edge, ' +
+        'update_edge and delete_edge reject them; only ' +
         'workflow-aware paths or the Graph service emit them.',
     ),
   otherEndpoint: getEdgesEndpointSchema,
@@ -299,7 +309,9 @@ export class EdgeToolsProvider {
       'repeat until none remain. FULFILLED_BY is a visible workflow meta edge; STANDARD, ' +
       'CONDITIONAL, and LOOP are workflow flow edges, not generic meta ' +
       'links. PROPOSED_TOGETHER is the symmetric, system-emitted ' +
-      'co-authorship edge — read-only on the agent surface. Use to ' +
+      'co-authorship edge — read-only on the agent surface. CHECKS links ' +
+      "a Test to each item it checks and is kept by Hey Hey from the Test's " +
+      'list — read-only on the agent surface. Use to ' +
       'discover how entities connect across the hierarchy before ' +
       'proposing new edges or changes. Prefer it over get_context when you ' +
       'only need the direct links around several identified items; use ' +
@@ -545,6 +557,15 @@ export class EdgeToolsProvider {
     });
 
     try {
+      await assertEdgeNotPlatformManaged(
+        this.agentEdgeClient,
+        auth.organizationId,
+        projectId as ProjectId,
+        edgeId,
+        token,
+        this.logger,
+      );
+
       const dto: UpdateAgentEdgeDto = {
         lastModifiedBySessionId: agentSessionId,
         ...(type !== undefined && { type }),
@@ -612,6 +633,15 @@ export class EdgeToolsProvider {
     });
 
     try {
+      await assertEdgeNotPlatformManaged(
+        this.agentEdgeClient,
+        auth.organizationId,
+        projectId as ProjectId,
+        edgeId,
+        token,
+        this.logger,
+      );
+
       await this.agentEdgeClient.delete(
         auth.organizationId,
         projectId as ProjectId,

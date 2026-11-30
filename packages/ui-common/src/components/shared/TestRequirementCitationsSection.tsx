@@ -10,7 +10,13 @@ import {
 } from "@mui/material";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import React, { useMemo, useState } from "react";
-import type { TestRequirementCitation } from "../../api";
+import {
+  EntityType,
+  type TestCheckedItem,
+  type TestItemCitation,
+  type TestRequirementCitation,
+} from "../../api";
+import { useEntityNames } from "../../data/hooks/useEntityNames";
 import {
   FeatureUnavailableError,
   type FeatureContentEntry,
@@ -22,6 +28,9 @@ import {
   readFeatureRequirementsSection,
 } from "../../utils/featureRequirementsSection";
 import {
+  checkedItemKey,
+  isItemCitation,
+  isRequirementCitation,
   readTestRequirementCitations,
   serializeTestRequirementCitations,
 } from "../../utils/testItem";
@@ -127,13 +136,20 @@ const readRequirements = (
     : { status: "ready", records: [] };
 };
 
-const sameCitation = (a: TestRequirementCitation, b: TestRequirementCitation) =>
-  a.featureId === b.featureId && a.requirementId === b.requirementId;
+const sameEntry = (a: TestCheckedItem, b: TestCheckedItem) =>
+  checkedItemKey(a) === checkedItemKey(b);
+
+const ITEM_PART_TEXT: Record<TestItemCitation["part"], string> = {
+  CONTENT: "Its content",
+  DESCRIPTION: "Its description",
+};
 
 /**
- * Lists the requirements a Test verifies. Each citation links to the Feature
- * that owns the requirement and shows the requirement's current statement, so
- * the wording lives only on the Feature.
+ * Lists what a Test checks. A requirement links to the Feature that owns it
+ * and shows the requirement's current statement, so the wording lives only on
+ * the Feature. A whole item (a Mockup's or Diagram's content, or a Feature's
+ * description) links to the item. The snapshot Hey Hey stores in each entry is
+ * never shown, and edits write it back untouched.
  */
 export const TestRequirementCitationsSection: React.FC<
   TestRequirementCitationsSectionProps
@@ -149,7 +165,21 @@ export const TestRequirementCitationsSection: React.FC<
     () => readTestRequirementCitations(content),
     [content],
   );
-  const citations = parsed.status === "valid" ? parsed.citations : [];
+  const entries = parsed.status === "valid" ? parsed.citations : [];
+  const citations = entries.filter(isRequirementCitation);
+  const itemEntries = entries.filter(isItemCitation);
+  const itemLookups = useMemo(
+    () =>
+      itemEntries.map((entry) => ({
+        entityId: entry.itemId,
+        entityType: EntityType.Task,
+      })),
+    [itemEntries],
+  );
+  const { names: itemNames, error: itemNamesError } = useEntityNames({
+    organizationId,
+    entities: itemLookups,
+  });
   const [pickedFeatureId, setPickedFeatureId] = useState<string | null>(null);
   const [pickedRequirementId, setPickedRequirementId] = useState("");
 
@@ -162,7 +192,7 @@ export const TestRequirementCitationsSection: React.FC<
     ],
     [citations, pickedFeatureId],
   );
-  const { entries, retry } = useFeatureDocumentContent(
+  const { entries: featureEntries, retry } = useFeatureDocumentContent(
     organizationId,
     projectId,
     featureIds,
@@ -171,21 +201,23 @@ export const TestRequirementCitationsSection: React.FC<
   if (parsed.status === "invalid") {
     return (
       <Alert severity="warning" data-testid="test-requirements-unavailable">
-        The requirements this Test verifies could not be read.
+        What this Test checks could not be read.
       </Alert>
     );
   }
 
-  const featureOf = (featureId: string) => entries.get(featureId)?.data;
+  const featureOf = (featureId: string) => featureEntries.get(featureId)?.data;
   // Saved citations show the last read wording, so a failed refresh keeps it.
   const requirementsOf = (featureId: string) =>
-    cachedRequirements(entries.get(featureId));
+    cachedRequirements(featureEntries.get(featureId));
 
-  const commit = (next: TestRequirementCitation[]) =>
+  const commit = (next: TestCheckedItem[]) =>
     onChange?.(serializeTestRequirementCitations(next));
+  const remove = (entry: TestCheckedItem) =>
+    commit(entries.filter((candidate) => !sameEntry(candidate, entry)));
 
   const pickedRead: RequirementsRead | null = pickedFeatureId
-    ? readRequirements(entries.get(pickedFeatureId))
+    ? readRequirements(featureEntries.get(pickedFeatureId))
     : null;
   const pickedRequirements =
     pickedRead?.status === "ready" ? pickedRead.records : [];
@@ -200,13 +232,13 @@ export const TestRequirementCitationsSection: React.FC<
       ? { featureId: pickedFeatureId, requirementId: selectedRequirementId }
       : null;
   const canAdd =
-    candidate !== null && !citations.some((c) => sameCitation(c, candidate));
+    candidate !== null && !entries.some((entry) => sameEntry(entry, candidate));
 
   return (
     <Stack spacing={1.5} data-testid="test-requirement-citations">
-      {citations.length === 0 ? (
+      {entries.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
-          No requirements cited yet.
+          Nothing listed yet.
         </Typography>
       ) : (
         citations.map((citation) => {
@@ -216,7 +248,7 @@ export const TestRequirementCitationsSection: React.FC<
           );
 
           const problem = citationProblem(
-            entries.get(citation.featureId),
+            featureEntries.get(citation.featureId),
             requirement !== undefined,
           );
 
@@ -266,9 +298,7 @@ export const TestRequirementCitationsSection: React.FC<
                   size="small"
                   aria-label="Remove citation"
                   disabled={disabled}
-                  onClick={() =>
-                    commit(citations.filter((c) => !sameCitation(c, citation)))
-                  }
+                  onClick={() => remove(citation)}
                 >
                   <DeleteOutlineIcon fontSize="small" />
                 </IconButton>
@@ -277,6 +307,50 @@ export const TestRequirementCitationsSection: React.FC<
           );
         })
       )}
+
+      {itemEntries.map((entry) => {
+        const name = itemNames.get(`${EntityType.Task}:${entry.itemId}`);
+        return (
+          <Box
+            key={checkedItemKey(entry)}
+            data-testid="test-checked-item"
+            data-part={entry.part}
+            sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}
+          >
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              {name ? (
+                <MarkdownRenderer
+                  mentionConfig={mentionConfig}
+                >{`@[task:${entry.itemId}|${name}]`}</MarkdownRenderer>
+              ) : (
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  data-testid="test-checked-item-state"
+                  data-state={itemNamesError ? "read-failed" : "loading"}
+                >
+                  {itemNamesError
+                    ? "This item could not be read."
+                    : "Loading item…"}
+                </Typography>
+              )}
+              <Typography variant="body2">
+                {ITEM_PART_TEXT[entry.part]}
+              </Typography>
+            </Box>
+            {onChange ? (
+              <IconButton
+                size="small"
+                aria-label="Remove checked item"
+                disabled={disabled}
+                onClick={() => remove(entry)}
+              >
+                <DeleteOutlineIcon fontSize="small" />
+              </IconButton>
+            ) : null}
+          </Box>
+        );
+      })}
 
       {onChange ? (
         <Stack spacing={1}>
@@ -355,7 +429,7 @@ export const TestRequirementCitationsSection: React.FC<
                 if (!candidate || !canAdd) {
                   return;
                 }
-                commit([...citations, candidate]);
+                commit([...entries, candidate]);
                 setPickedRequirementId("");
               }}
             >

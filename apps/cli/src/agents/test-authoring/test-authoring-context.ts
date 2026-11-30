@@ -1,6 +1,11 @@
 import { z } from 'zod/v4';
 import { TasksApi } from '@hey-hey/contracts/api';
-import { TaskSortBy, TaskSortDir, WorkStatus } from '@hey-hey/contracts/api/models';
+import {
+  TaskSortBy,
+  TaskSortDir,
+  TestCheckedItemPart,
+  WorkStatus,
+} from '@hey-hey/contracts/api/models';
 import type { TaskResponseDto } from '@hey-hey/contracts/api/models';
 import { restrictedConfiguration } from '../../shared/api/read-restriction';
 import { parseRequirementRecords } from '../entity-context/feature-requirements';
@@ -9,8 +14,24 @@ import { TEST_TYPE_KEY, type AuthoringFeature, type ExistingTest } from './test-
 
 const PAGE_LIMIT = 500;
 
-const citationsSchema = z.object({
-  citations: z.array(z.strictObject({ featureId: z.uuid(), requirementId: z.uuid() })),
+// What a Test checks: requirements, or whole items such as a Mockup. Hey Hey
+// writes a snapshot into each entry, which authoring never reads.
+const snapshotSchema = z.strictObject({ fingerprint: z.string(), takenAt: z.string() });
+const checkedItemsSchema = z.object({
+  citations: z.array(
+    z.union([
+      z.strictObject({
+        featureId: z.uuid(),
+        requirementId: z.uuid(),
+        snapshot: snapshotSchema.optional(),
+      }),
+      z.strictObject({
+        itemId: z.uuid(),
+        part: z.enum(TestCheckedItemPart),
+        snapshot: snapshotSchema.optional(),
+      }),
+    ]),
+  ),
 });
 
 export type TestAuthoringDeps = Pick<
@@ -41,6 +62,7 @@ const isLive = (task: TaskResponseDto): boolean =>
 /**
  * Reads what Test authoring works from: the Feature's requirements and the
  * requirement citations of every live Test in the project, wherever it sits.
+ * Whole items a Test checks are read but are not requirement coverage.
  * Read fresh each time so Tests approved during the session count as coverage.
  */
 export class TestAuthoringContextReader {
@@ -131,9 +153,9 @@ export class TestAuthoringContextReader {
       return [];
     }
 
-    let parsed: ReturnType<typeof citationsSchema.safeParse>;
+    let parsed: ReturnType<typeof checkedItemsSchema.safeParse>;
     try {
-      parsed = citationsSchema.safeParse(JSON.parse(body));
+      parsed = checkedItemsSchema.safeParse(JSON.parse(body));
     } catch (error) {
       this.deps.logger.warn('test_authoring.existing_test.unreadable', {
         runId: this.scope.runId,
@@ -151,6 +173,10 @@ export class TestAuthoringContextReader {
       });
       return null;
     }
-    return parsed.data.citations;
+    return parsed.data.citations.flatMap((entry) =>
+      'requirementId' in entry
+        ? [{ featureId: entry.featureId, requirementId: entry.requirementId }]
+        : [],
+    );
   }
 }

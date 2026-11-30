@@ -784,6 +784,9 @@ RelationshipValue:
     For TRACKS, tracked-by means the seed tracks the related work item
     (outbound Goal-to-work edge), while tracks means the related Goal tracks
     the seed work item (inbound work-to-Goal edge).
+    For CHECKS, checks means the seed Test checks the related item
+    (outbound) and checked-by means the related Test checks the seed
+    (inbound).
   enum:
     - depends-on
     - depended-on-by
@@ -805,6 +808,8 @@ RelationshipValue:
     - parent
     - tracked-by
     - tracks
+    - checks
+    - checked-by
 
 RelatedEntityViaDto:
   type: object

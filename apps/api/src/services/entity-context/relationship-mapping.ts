@@ -18,6 +18,7 @@ export const META_AGENT_EDGE_RELATIONSHIP_TYPES = [
   'BLOCKS',
   'EVOLVES',
   'FULFILLED_BY',
+  'CHECKS',
 ] as const;
 
 export type AgentEdgeRelationshipType =
@@ -81,7 +82,9 @@ export function systemEdgeToRelationship(
  * directions. EVOLVES follows the same direction convention as SUPERSEDES:
  * outbound means the seed is the newer entity that evolves the target
  * ("evolved-by"), inbound means the seed is the predecessor being evolved
- * ("evolves").
+ * ("evolves"). CHECKS reads from the seed: outbound means the seed Test
+ * checks the related item ("checks"), inbound means the related Test checks
+ * the seed ("checked-by").
  */
 export function agentEdgeToRelationship(
   type: AgentEdgeRelationshipType,
@@ -98,6 +101,8 @@ export function agentEdgeToRelationship(
       return direction === 'outbound' ? 'derives-from' : 'derived-from-by';
     case 'EVOLVES':
       return direction === 'outbound' ? 'evolved-by' : 'evolves';
+    case 'CHECKS':
+      return direction === 'outbound' ? 'checks' : 'checked-by';
     case 'CONTRADICTS':
       return 'contradicts';
     case 'RELATED_TO':

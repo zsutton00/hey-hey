@@ -10,6 +10,15 @@ const REQUIREMENT_ID = "33333333-3333-4333-8333-333333333333";
 const hookMocks = vi.hoisted(() => ({
   useFeatureDocumentContent: vi.fn(),
   retry: vi.fn(),
+  useEntityNames: vi.fn(() => ({
+    names: new Map<string, string>(),
+    isLoading: false,
+    error: null,
+  })),
+}));
+
+vi.mock("../../../data/hooks/useEntityNames", () => ({
+  useEntityNames: hookMocks.useEntityNames,
 }));
 
 vi.mock("../../../data/hooks/useFeatureDocumentContent", () => ({
@@ -277,6 +286,88 @@ describe("TestRequirementCitationsSection read states", () => {
         "aria-disabled",
         "true",
       );
+    });
+  });
+});
+
+describe("TestRequirementCitationsSection checked items and snapshots", () => {
+  const MOCKUP_ID = "44444444-4444-4444-8444-444444444444";
+  const SECOND_REQUIREMENT_ID = "55555555-5555-4555-8555-555555555555";
+  const snapshot = (digit: string) => ({
+    fingerprint: `sha256:${digit.repeat(64)}`,
+    takenAt: "2026-11-30T08:00:00.000Z",
+  });
+  // Stored as Hey Hey writes it on approval.
+  const stored = {
+    citations: [
+      {
+        featureId: FEATURE_ID,
+        requirementId: REQUIREMENT_ID,
+        snapshot: snapshot("a"),
+      },
+      {
+        featureId: FEATURE_ID,
+        requirementId: SECOND_REQUIREMENT_ID,
+        snapshot: snapshot("b"),
+      },
+      { itemId: MOCKUP_ID, part: "CONTENT", snapshot: snapshot("c") },
+    ],
+  };
+
+  it("shows a checked Mockup beside requirements and never shows a snapshot", () => {
+    hookMocks.useEntityNames.mockReturnValue({
+      names: new Map([[`TASK:${MOCKUP_ID}`, "Checkout screen"]]),
+      isLoading: false,
+      error: null,
+    });
+    showEntry(
+      {
+        status: "ready",
+        data: feature([
+          { id: REQUIREMENT_ID, statement: "Totals include tax." },
+          { id: SECOND_REQUIREMENT_ID, statement: "Totals show currency." },
+        ]),
+      },
+      JSON.stringify(stored),
+    );
+
+    expect(screen.getAllByTestId("test-requirement-citation")).toHaveLength(2);
+    const item = screen.getByTestId("test-checked-item");
+    expect(item).toHaveAttribute("data-part", "CONTENT");
+    expect(item).toHaveTextContent(`@[task:${MOCKUP_ID}|Checkout screen]`);
+    expect(document.body.textContent).not.toContain("sha256:");
+  });
+
+  it("keeps every other entry and its snapshot when a requirement is removed", () => {
+    const onChange = vi.fn();
+    hookMocks.useFeatureDocumentContent.mockReturnValue({
+      entries: new Map([
+        [
+          FEATURE_ID,
+          {
+            status: "ready",
+            data: feature([
+              { id: REQUIREMENT_ID, statement: "Totals include tax." },
+              { id: SECOND_REQUIREMENT_ID, statement: "Totals show currency." },
+            ]),
+          },
+        ],
+      ]),
+      retry: hookMocks.retry,
+    });
+    render(
+      <TestRequirementCitationsSection
+        content={JSON.stringify(stored)}
+        organizationId="org-1"
+        projectId="project-1"
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByLabelText("Remove citation")[0]!);
+
+    expect(JSON.parse(onChange.mock.calls[0]![0] as string)).toEqual({
+      citations: [stored.citations[1], stored.citations[2]],
     });
   });
 });

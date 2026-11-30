@@ -1,5 +1,8 @@
 import { z } from 'zod/v4';
-import type { TestRequirementCitations } from '@hey-hey/contracts/api/models';
+import type {
+  TestRequirementCitation,
+  TestRequirementCitations,
+} from '@hey-hey/contracts/api/models';
 
 /** The registry key of the built-in Test work-item type. */
 export const TEST_TYPE_KEY = 'TEST';
@@ -16,11 +19,15 @@ export interface AuthoringFeature {
   requirements: readonly AuthoringRequirement[];
 }
 
-/** A Test that already exists in the project, wherever it sits, with what it cites. */
+/**
+ * A Test that already exists in the project, wherever it sits, with the
+ * requirements it cites. Other items it checks (Mockups, Diagrams, Feature
+ * descriptions) do not count as requirement coverage and are left out.
+ */
 export interface ExistingTest {
   id: string;
   name: string;
-  citations: TestRequirementCitations['citations'];
+  citations: TestRequirementCitation[];
 }
 
 const text = z.string().trim();

@@ -1,4 +1,8 @@
-import type { TestRequirementCitation } from "../api";
+import type {
+  TestCheckedItem,
+  TestItemCitation,
+  TestRequirementCitation,
+} from "../api";
 
 /** The canonical key of the built-in Test type. */
 export const BUILT_IN_TEST_TYPE_KEY = "TEST" as const;
@@ -77,16 +81,42 @@ export const compareTestTreeOrder = (
 };
 
 export type TestRequirementCitationsState =
-  | { status: "valid"; citations: TestRequirementCitation[] }
-  | { status: "invalid" };
+  { status: "valid"; citations: TestCheckedItem[] } | { status: "invalid" };
 
-const isCitation = (value: unknown): value is TestRequirementCitation =>
-  typeof value === "object" &&
-  value !== null &&
-  typeof (value as Record<string, unknown>).featureId === "string" &&
-  typeof (value as Record<string, unknown>).requirementId === "string";
+export const isRequirementCitation = (
+  entry: TestCheckedItem,
+): entry is TestRequirementCitation => "requirementId" in entry;
 
-/** Reads stored citations (JSON text or decoded). An empty section has none. */
+export const isItemCitation = (
+  entry: TestCheckedItem,
+): entry is TestItemCitation => "itemId" in entry;
+
+/** Stored JSON is untrusted: one guard decides whether an entry is readable. */
+const isCheckedItem = (value: unknown): value is TestCheckedItem => {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const entry = value as Record<string, unknown>;
+  const isRequirement =
+    typeof entry.featureId === "string" &&
+    typeof entry.requirementId === "string";
+  const isItem =
+    typeof entry.itemId === "string" &&
+    (entry.part === "CONTENT" || entry.part === "DESCRIPTION");
+  return isRequirement || isItem;
+};
+
+/** Identity of an entry; the snapshot Hey Hey stores in it is not part of it. */
+export const checkedItemKey = (entry: TestCheckedItem): string =>
+  isRequirementCitation(entry)
+    ? `requirement:${entry.featureId}:${entry.requirementId}`
+    : `item:${entry.itemId}:${entry.part}`;
+
+/**
+ * Reads what a Test checks (JSON text or decoded). An empty section has none.
+ * Entries keep the snapshot Hey Hey stored in them, so writing the list back
+ * never drops it.
+ */
 export const readTestRequirementCitations = (
   content: unknown,
 ): TestRequirementCitationsState => {
@@ -104,7 +134,7 @@ export const readTestRequirementCitations = (
   }
 
   const citations = (decoded as { citations?: unknown } | null)?.citations;
-  if (!Array.isArray(citations) || !citations.every(isCitation)) {
+  if (!Array.isArray(citations) || !citations.every(isCheckedItem)) {
     return { status: "invalid" };
   }
 
@@ -112,5 +142,22 @@ export const readTestRequirementCitations = (
 };
 
 export const serializeTestRequirementCitations = (
-  citations: readonly TestRequirementCitation[],
+  citations: readonly TestCheckedItem[],
 ): string => JSON.stringify({ citations });
+
+/**
+ * What a Test checks, as a reviewer should compare it: every entry without the
+ * snapshot Hey Hey stores in it. Snapshots are platform bookkeeping, so a
+ * change that only re-took them reads as no change. Unreadable content is
+ * returned unchanged so review still shows what was proposed.
+ */
+export const checkedItemsForReview = (content: string): string => {
+  const state = readTestRequirementCitations(content);
+  if (state.status !== "valid") {
+    return content;
+  }
+  const citations = state.citations.map(
+    ({ snapshot: _snapshot, ...entry }) => entry,
+  );
+  return JSON.stringify({ citations }, null, 2);
+};

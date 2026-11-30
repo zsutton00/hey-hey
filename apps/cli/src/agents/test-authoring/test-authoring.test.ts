@@ -76,7 +76,7 @@ const featureTask = {
 const testTask = (
   id: string,
   name: string,
-  citations: { featureId: string; requirementId: string }[] | string,
+  citations: Record<string, unknown>[] | string,
   overrides: Record<string, unknown> = {},
 ) => ({
   id,
@@ -101,9 +101,24 @@ const existingTests = [
     { featureId, requirementId: requirement.lockAfterFailures },
   ]),
   // Sits under another Feature but also verifies this Feature's reset link.
+  // Stored as Hey Hey writes it on approval: every entry carries a snapshot,
+  // and it also checks a Mockup, which is not requirement coverage.
   testTask('a1b2c3d4-0002-4a00-8000-000000000002', 'Locked user recovers access', [
-    { featureId: otherFeatureId, requirementId: '6b2f9d8a-7c0e-4f1a-9b4c-5d6e7f8a9b07' },
-    { featureId, requirementId: requirement.resetLink },
+    {
+      featureId: otherFeatureId,
+      requirementId: '6b2f9d8a-7c0e-4f1a-9b4c-5d6e7f8a9b07',
+      snapshot: { fingerprint: `sha256:${'a'.repeat(64)}`, takenAt: '2026-11-30T08:00:00.000Z' },
+    },
+    {
+      featureId,
+      requirementId: requirement.resetLink,
+      snapshot: { fingerprint: `sha256:${'b'.repeat(64)}`, takenAt: '2026-11-30T08:00:00.000Z' },
+    },
+    {
+      itemId: '8d4b1f0c-9e2a-4b3c-8d6e-7f8a9b0c1d29',
+      part: 'CONTENT',
+      snapshot: { fingerprint: `sha256:${'c'.repeat(64)}`, takenAt: '2026-11-30T08:00:00.000Z' },
+    },
   ]),
   testTask('a1b2c3d4-0003-4a00-8000-000000000003', 'Unrelated profile Test', [
     { featureId: otherFeatureId, requirementId: '7c3a0e9b-8d1f-4a2b-8c5d-6e7f8a9b0c18' },
@@ -221,6 +236,10 @@ describe('Test authoring', () => {
     expect(prompt).toContain(`${requirement.lockMessage} [group: Sign-in]: A locked account sees`);
     expect(prompt).toMatch(new RegExp(`${requirement.lockMessage}[^\\n]*— no Test yet`));
     expect(prompt).toContain('@[task:a1b2c3d4-0005-4a00-8000-000000000005|Hand-edited Test]');
+    // A snapshotted Test that also checks a Mockup is read, not reported unreadable.
+    expect(prompt.split('could not be read')[1] ?? '').not.toContain(
+      'a1b2c3d4-0002-4a00-8000-000000000002',
+    );
     expect(prompt).toContain('never from what the product does today');
   });
 
