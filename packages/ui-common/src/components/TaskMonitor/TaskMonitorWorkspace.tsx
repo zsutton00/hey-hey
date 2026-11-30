@@ -247,11 +247,7 @@ function TaskMonitorStatusBanner({
       );
     }
   }
-  if (
-    !state.current &&
-    status.kind !== "loading" &&
-    status.kind !== "unavailable"
-  ) {
+  if (state.showStaleWarning) {
     notices.push(
       <Alert
         key="stale"
