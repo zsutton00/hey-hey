@@ -1,0 +1,147 @@
+import { ThemeProvider } from "@mui/material/styles";
+import { render, screen, within } from "@testing-library/react";
+import React from "react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import type { ReportDto, ReviewReportPayload } from "../../../api";
+import { createHeyTheme } from "../../../contexts/ThemeContext";
+import "../../../i18n";
+import { ReportViewer } from "../ReportViewer";
+import {
+  buildReviewReport,
+  pagingReviewPayload,
+} from "./reviewReport.fixtures";
+
+const open = (report: ReportDto) =>
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={createHeyTheme("light")}>
+        <ReportViewer report={report} />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+
+const textOf = (elements: HTMLElement[]) =>
+  elements.map((element) => element.textContent);
+
+describe("REVIEW report", () => {
+  it("shows one assessment row for the task outcome and each criterion", () => {
+    open(buildReviewReport(pagingReviewPayload));
+
+    const table = screen.getByTestId("review-assessment-table");
+    expect(textOf(within(table).getAllByRole("columnheader"))).toEqual([
+      "Criterion",
+      "Result",
+      "Evidence",
+    ]);
+
+    const rows = screen.getAllByTestId("review-assessment-row");
+    const cells = rows.map((row) => textOf(within(row).getAllByRole("cell")));
+    expect(cells.map(([, result]) => result)).toEqual([
+      "Not met",
+      "Met",
+      "Met",
+      "Met",
+      "Not met",
+    ]);
+    expect(cells[0][0]).toBe(
+      "Task outcome: Reduce diagnostic reads and preserve paging behavior",
+    );
+    expect(cells[2]).toEqual([
+      "Verify ordering and final-page behavior",
+      "Met",
+      pagingReviewPayload.assessment.acceptanceCriteria[1].evidence,
+    ]);
+  });
+
+  it("shows each finding's three ratings in saved order without combining them", () => {
+    const [allHigh, rare] = pagingReviewPayload.findings;
+    // Lowest first, so any ordering by rating would move it. Distinct impact
+    // and reachability levels prove which field each label reads.
+    const lowestFirst = {
+      ...rare,
+      productImpact: { ...rare.productImpact, level: "MEDIUM" as const },
+    };
+    open(
+      buildReviewReport({
+        ...pagingReviewPayload,
+        findings: [lowestFirst, allHigh],
+      }),
+    );
+
+    const [first, second] = screen.getAllByTestId("review-finding");
+    expect(first).toHaveTextContent(rare.title);
+    expect(second).toHaveTextContent(allHigh.title);
+    expect(
+      textOf(within(first).getAllByTestId("review-finding-rating")),
+    ).toEqual(["Correctness · High", "Reachability · Low", "Impact · Medium"]);
+    for (const text of [
+      rare.correctness.reason,
+      rare.reachability.reason,
+      rare.productImpact.reason,
+      "enables Retry while the request is still running",
+      rare.recommendation,
+    ]) {
+      expect(first).toHaveTextContent(text);
+    }
+    expect(
+      screen.getByTestId("report-viewer-review-report"),
+    ).not.toHaveTextContent(/severity|verdict|overall/i);
+  });
+
+  it("lists questions separately as unrated", () => {
+    open(buildReviewReport(pagingReviewPayload));
+
+    const question = screen.getByTestId("review-question");
+    expect(question).toHaveTextContent("Unrated");
+    expect(question).toHaveTextContent("archive from the details panel");
+    expect(question).toHaveTextContent("stays visible until reload");
+    expect(
+      within(question).queryByTestId("review-finding-rating"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("report-viewer-review-report-review-findings"),
+    ).not.toContainElement(question);
+  });
+
+  it("says so when there are no findings, questions or criteria", () => {
+    const { taskOutcome } = pagingReviewPayload.assessment;
+    open(
+      buildReviewReport({
+        ...pagingReviewPayload,
+        assessment: {
+          taskOutcome: { ...taskOutcome, result: "NO_EVIDENCE" },
+          acceptanceCriteria: [],
+        },
+        findings: [],
+        questions: [],
+      }),
+    );
+
+    expect(screen.getByText("No findings.")).toBeInTheDocument();
+    expect(screen.getByText("No questions.")).toBeInTheDocument();
+    expect(screen.getByTestId("review-assessment-row")).toHaveTextContent(
+      "No evidence",
+    );
+    expect(
+      screen.getByTestId("report-viewer-review-report-review-counts"),
+    ).toHaveTextContent("No acceptance criteria recorded · 0 findings");
+  });
+
+  it("opens an older report that holds only a disposition", () => {
+    // Saved before payloads were validated, so it lacks the summary V1 requires.
+    const payload = {
+      reportType: "REVIEW",
+      disposition: "FIX_REQUIRED",
+    } as ReviewReportPayload;
+
+    open(buildReviewReport(payload, 1));
+
+    expect(
+      screen.getByTestId("report-viewer-review-report-review-verdict"),
+    ).toHaveTextContent("Fix required");
+    expect(
+      screen.queryByTestId("report-viewer-review-report-review-summary"),
+    ).not.toBeInTheDocument();
+  });
+});
