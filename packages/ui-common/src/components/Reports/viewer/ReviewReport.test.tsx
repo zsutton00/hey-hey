@@ -12,10 +12,10 @@ import {
   pagingReviewPayload,
 } from "./reviewReport.fixtures";
 
-const open = (report: ReportDto) =>
+const open = (report: ReportDto, mode: "light" | "dark" = "light") =>
   render(
     <MemoryRouter>
-      <ThemeProvider theme={createHeyTheme("light")}>
+      <ThemeProvider theme={createHeyTheme(mode)}>
         <ReportViewer report={report} />
       </ThemeProvider>
     </MemoryRouter>,
@@ -54,40 +54,56 @@ describe("REVIEW report", () => {
     ]);
   });
 
-  it("shows each finding's three ratings in saved order without combining them", () => {
-    const [allHigh, rare] = pagingReviewPayload.findings;
-    // Lowest first, so any ordering by rating would move it. Distinct impact
-    // and reachability levels prove which field each label reads.
-    const lowestFirst = {
-      ...rare,
-      productImpact: { ...rare.productImpact, level: "MEDIUM" as const },
-    };
-    open(
-      buildReviewReport({
-        ...pagingReviewPayload,
-        findings: [lowestFirst, allHigh],
-      }),
-    );
+  it.each(["light", "dark"] as const)(
+    "shows each finding's three ratings in saved order in %s mode",
+    (mode) => {
+      const [allHigh, rare] = pagingReviewPayload.findings;
+      // Lowest first, so any ordering by rating would move it. Distinct impact
+      // and reachability levels prove which field each label reads.
+      const lowestFirst = {
+        ...rare,
+        productImpact: { ...rare.productImpact, level: "MEDIUM" as const },
+      };
+      open(
+        buildReviewReport({
+          ...pagingReviewPayload,
+          findings: [lowestFirst, allHigh],
+        }),
+        mode,
+      );
 
-    const [first, second] = screen.getAllByTestId("review-finding");
-    expect(first).toHaveTextContent(rare.title);
-    expect(second).toHaveTextContent(allHigh.title);
-    expect(
-      textOf(within(first).getAllByTestId("review-finding-rating")),
-    ).toEqual(["Correctness · High", "Reachability · Low", "Impact · Medium"]);
-    for (const text of [
-      rare.correctness.reason,
-      rare.reachability.reason,
-      rare.productImpact.reason,
-      "enables Retry while the request is still running",
-      rare.recommendation,
-    ]) {
-      expect(first).toHaveTextContent(text);
-    }
-    expect(
-      screen.getByTestId("report-viewer-review-report"),
-    ).not.toHaveTextContent(/severity|verdict|overall/i);
-  });
+      const [first, second] = screen.getAllByTestId("review-finding");
+      expect(first).toHaveTextContent(rare.title);
+      expect(second).toHaveTextContent(allHigh.title);
+      const chips = within(first).getAllByTestId("review-finding-rating");
+      expect(textOf(chips)).toEqual(["Correctness", "Reachability", "Impact"]);
+
+      const { severities } = createHeyTheme(mode).palette.conversationCard;
+      const ratings = [
+        { name: "Correctness · High", tone: severities.high },
+        { name: "Reachability · Low", tone: severities.low },
+        { name: "Impact · Medium", tone: severities.medium },
+      ];
+      for (const { name, tone } of ratings) {
+        expect(within(first).getByRole("img", { name })).toHaveStyle({
+          backgroundColor: tone.main,
+          color: tone.contrastText,
+        });
+      }
+      for (const text of [
+        rare.correctness.reason,
+        rare.reachability.reason,
+        rare.productImpact.reason,
+        "enables Retry while the request is still running",
+        rare.recommendation,
+      ]) {
+        expect(first).toHaveTextContent(text);
+      }
+      expect(
+        screen.getByTestId("report-viewer-review-report"),
+      ).not.toHaveTextContent(/severity|verdict|overall/i);
+    },
+  );
 
   it("lists questions separately as unrated", () => {
     open(buildReviewReport(pagingReviewPayload));
