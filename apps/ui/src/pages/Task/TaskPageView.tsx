@@ -100,6 +100,8 @@ import {
 import { tabTransitionVariants } from "../../utils/routeTransitions";
 import { SetReadyActionCapsule } from "./SetReadyActionCapsule";
 import { LeafTestRun } from "./LeafTestRun";
+import { SuiteTestResult } from "./SuiteTestResult";
+import { ItemMonitorStart } from "./ItemMonitorStart";
 import { TaskAgentSessionsTab } from "./TaskAgentSessionsTab";
 import { TaskDetailSidebar } from "./TaskDetailSidebar";
 
@@ -615,8 +617,27 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                           taskId={task.id}
                           taskName={task.name}
                           preferredServiceIds={taskServiceIds}
+                          currentVersion={task.updatedAt}
                         />
                       )}
+                    {isBuiltInTest &&
+                      task.isTestSuite === true &&
+                      !isPreviewPresentation && (
+                        <SuiteTestResult
+                          key={`suite-result-${task.id}`}
+                          organizationId={organizationId}
+                          projectId={projectId}
+                          suite={task}
+                        />
+                      )}
+                    {!isPreviewPresentation && (
+                      <ItemMonitorStart
+                        key={`monitor-${task.id}`}
+                        organizationId={organizationId}
+                        projectId={projectId}
+                        item={task}
+                      />
+                    )}
                   </Box>
                 ) : undefined
               }

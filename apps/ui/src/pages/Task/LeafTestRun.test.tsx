@@ -42,10 +42,8 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
 }));
 
 vi.mock("@hey-hey/ui-common/data", () => ({
-  useReports: (org: string, options: { entityType: string }) =>
-    options.entityType === "AGENT_SESSION"
-      ? mocks.sessionReports(org, options)
-      : mocks.reports(org, options),
+  useReportHistory: mocks.reports,
+  useReports: mocks.sessionReports,
   useAgentSessionCurrentState: mocks.currentState,
   useServices: () => ({ services: [{ id: "web" }], isLoading: false }),
 }));
@@ -59,6 +57,7 @@ function view() {
         taskId="checkout"
         taskName="Checkout"
         preferredServiceIds={[]}
+        currentVersion="2026-11-28T10:00:00.000Z"
       />
     </MemoryRouter>
   );
@@ -147,7 +146,7 @@ describe("Run a leaf Test", () => {
         entityType: "TASK",
         entityId: "checkout",
         reportType: "TEST_REPORT",
-        limit: 1,
+        limit: 200,
       }),
     );
     const result = screen.getByTestId("test-latest-result");
@@ -159,6 +158,73 @@ describe("Run a leaf Test", () => {
       "Place order: confirmation did not appear.",
     );
   });
+  it("lists past runs from the same reports, marking runs of an older Test version", () => {
+    const report = (
+      id: string,
+      createdAt: string,
+      testVersion: string,
+      outcome: "PASSED" | "FAILED",
+    ) => ({
+      id,
+      createdAt,
+      payload: {
+        reportType: "TEST_REPORT",
+        testId: "checkout",
+        testVersion,
+        target: "https://staging.example.com",
+        outcome,
+        failureReason:
+          outcome === "FAILED"
+            ? "Place order: confirmation did not appear."
+            : null,
+      },
+    });
+    const loadOlder = vi.fn();
+    mocks.reports.mockReturnValue({
+      isFetched: true,
+      markStale: mocks.markStale,
+      hasOlder: true,
+      loadOlder,
+      reports: [
+        report(
+          "monitor-run",
+          "2026-11-30T08:00:00.000Z",
+          "2026-11-28T10:00:00.000Z",
+          "FAILED",
+        ),
+        report(
+          "single-run",
+          "2026-11-21T12:00:00.000Z",
+          "2026-11-20T09:00:00.000Z",
+          "PASSED",
+        ),
+      ],
+    });
+    render(view());
+
+    const entries = screen.getAllByTestId("test-result-history-entry");
+    expect(entries.map((entry) => entry.dataset.reportId)).toEqual([
+      "monitor-run",
+      "single-run",
+    ]);
+    expect(
+      entries[1]!.querySelector(
+        '[data-testid="test-result-history-report-link"]',
+      ),
+    ).toHaveAttribute("href", "/projects/project/reports/single-run");
+    expect(
+      entries.map(
+        (entry) =>
+          !!entry.querySelector(
+            '[data-testid="test-result-history-older-version"]',
+          ),
+      ),
+    ).toEqual([false, true]);
+
+    fireEvent.click(screen.getByTestId("test-result-history-load-older"));
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])(
     "refreshes the latest result once at settlement when the run has a report: %s",
     async (hasReport) => {

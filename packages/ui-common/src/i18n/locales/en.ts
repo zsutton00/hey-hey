@@ -155,6 +155,26 @@ export const en = {
   "testRun.stepFailed": "Failed",
   "testRun.stepNotRun": "Did not run",
   "testRun.evidence": "Evidence",
+  "testRun.history": "Past runs",
+  "testRun.historyEmpty": "This Test has not run yet.",
+  "testRun.historyLoadOlder": "Load older runs",
+  "testRun.historyOlderUnavailable": "Could not load older runs.",
+  "testRun.historyPassed": "Passed",
+  "testRun.historyFailed": "Failed",
+  "testRun.historyTarget": "Ran against {{target}}",
+  "testRun.historyNoTarget": "Reached no target",
+  "testRun.historyVersion": "Test version {{version}}",
+  "testRun.olderVersion": "Older Test version",
+  "testRun.openReport": "Test report",
+  "testSuite.resultPassed":
+    "Suite result · Passed · all {{total}} Tests passed",
+  "testSuite.resultFailed":
+    "Suite result · Failed · {{failed}} of {{total}} Tests failed",
+  "testSuite.resultIncomplete":
+    "Suite result · {{notRun}} of {{total}} Tests have no result",
+  "testSuite.resultEmpty": "Suite result · This suite has no Tests to run",
+  "testSuite.resultLoading": "Loading the suite result…",
+  "testSuite.resultUnavailable": "Could not load the suite result.",
 
   "projectNavigation.overview": "Overview",
   "projectNavigation.sessions": "Sessions",

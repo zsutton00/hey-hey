@@ -100,3 +100,4 @@ export {
   type WorkItemStatusFilterOption,
   type WorkItemStatusVocabulary,
 } from "./workItemStatusVocabulary";
+export * from "./testResults";

@@ -28,12 +28,15 @@ import {
 } from "@hey-hey/ui-common/components";
 import {
   useAgentSessionCurrentState,
+  useReportHistory,
   useReports,
   useServices,
 } from "@hey-hey/ui-common/data";
 import { WebPathService } from "@hey-hey/ui-common/services";
+import { TEST_HISTORY_PAGE_SIZE } from "@hey-hey/ui-common/utils";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
+import { TestResultHistory } from "./TestResultHistory";
 
 interface LeafTestRunProps {
   organizationId: string;
@@ -41,6 +44,8 @@ interface LeafTestRunProps {
   taskId: string;
   taskName: string;
   preferredServiceIds: readonly string[];
+  /** The Test's last-updated time, which runs record as its version. */
+  currentVersion: string | Date | undefined;
 }
 
 export function LeafTestRun({
@@ -49,6 +54,7 @@ export function LeafTestRun({
   taskId,
   taskName,
   preferredServiceIds,
+  currentVersion,
 }: LeafTestRunProps) {
   const { t } = useTranslation();
   const [guidance, setGuidance] = useState("");
@@ -69,20 +75,16 @@ export function LeafTestRun({
     projectId,
     status: "ACTIVE",
   });
-  const {
-    reports,
-    markStale,
-    error: reportError,
-  } = useReports(organizationId, {
+  const history = useReportHistory(organizationId, {
     projectId,
     entityType: ReportRelatedEntityType.Task,
     entityId: taskId,
     reportType: ReportType.TestReport,
-    limit: 1,
-    refetchOnMount: true,
+    limit: TEST_HISTORY_PAGE_SIZE,
   });
+  const { markStale } = history;
 
-  const latest = reports[0];
+  const latest = history.reports[0];
   const result =
     latest?.payload.reportType === "TEST_REPORT" ? latest.payload : null;
   const { currentState, revision } = useAgentSessionCurrentState(
@@ -218,8 +220,19 @@ export function LeafTestRun({
           )}
         </Stack>
       )}
-      {reportError && (
+      {history.error && !history.olderFailed && (
         <Alert severity="error">{t("testRun.resultUnavailable")}</Alert>
+      )}
+      {history.isFetched && (!history.error || history.reports.length > 0) && (
+        <TestResultHistory
+          projectId={projectId}
+          reports={history.reports}
+          currentVersion={currentVersion}
+          hasOlder={history.hasOlder}
+          isLoadingOlder={history.isLoadingOlder}
+          olderFailed={history.olderFailed}
+          onLoadOlder={history.loadOlder}
+        />
       )}
       {endedWithoutReport && (
         <Alert severity="info" data-testid="test-run-ended-without-report">

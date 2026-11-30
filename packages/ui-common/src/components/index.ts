@@ -48,6 +48,7 @@ export * from "./Selectors";
 export * from "./Services";
 export * from "./TaskList";
 export * from "./TaskMonitor";
+export * from "./TestResults";
 export * from "./Tasks";
 export * from "./Topology";
 export * from "./ThinkingIndicator";
