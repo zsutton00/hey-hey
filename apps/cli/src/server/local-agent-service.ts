@@ -1,3 +1,4 @@
+import { version as cliVersion } from '../../package.json';
 import type { InputAdmissionLifecycle } from './input-admission/admission-lifecycle';
 import type { OperationTimelineRegistry } from './input-admission/operation-timeline';
 import { WorkspaceSkillsReadHandler } from './workspace-skills-read-handler';
@@ -363,6 +364,7 @@ export class LocalAgentService {
   public async readRunContextUsage(
     run: Run,
     providerSessionId?: string,
+    requestId?: string,
   ): Promise<CliReadRunContextUsageResult> {
     const history = run.session.provider_session_history ?? [];
     const resolvedProviderSessionId = providerSessionId ?? run.contextProviderSessionId();
@@ -381,7 +383,7 @@ export class LocalAgentService {
 
     this.logger.debug('local.service.context_usage.read_started');
     const [contextData, cost] = await Promise.all([
-      this.readSelectedContext(run, resolvedProviderSessionId),
+      this.readSelectedContext(run, resolvedProviderSessionId, requestId),
       this.readSelectedCost(run, resolvedProviderSessionId),
     ]);
     return { runId: run.runId, providerSessionId: resolvedProviderSessionId, contextData, cost };
@@ -390,22 +392,41 @@ export class LocalAgentService {
   private async readSelectedContext(
     run: Run,
     providerSessionId: string,
+    requestId?: string,
   ): Promise<CliReadRunContextUsageResult['contextData']> {
     const startedAt = Date.now();
-    this.logger.debug('local.service.context_usage.context_started');
+    const fields = {
+      requestId,
+      runId: run.runId,
+      providerSessionId,
+      provider: run.session.provider,
+      cliVersion,
+    };
+    let path = run.runner ? 'live' : 'resume';
+    this.logger.debug('local.service.context_usage.context_started', { ...fields, path });
     try {
       try {
         return run.runner
           ? await run.runner.getContextUsage(providerSessionId)
           : await this.readContextByResume(run, providerSessionId);
       } catch (error) {
-        if (!(error instanceof AgentSessionRunnerError) || error.code !== 'NO_ACTIVE_SESSION')
+        if (!(error instanceof AgentSessionRunnerError) || error.code !== 'NO_ACTIVE_SESSION') {
           throw error;
-        this.logger.debug('local.service.context_usage.context_resume_fallback');
+        }
+        path = 'resume_fallback';
+        this.logger.debug('local.service.context_usage.context_resume_fallback', {
+          ...fields,
+          errorCode: error.code,
+        });
         return await this.readContextByResume(run, providerSessionId);
       }
     } catch (error) {
-      this.logger.debug('local.service.context_usage.context_failed');
+      this.logger.debug('local.service.context_usage.context_failed', {
+        ...fields,
+        path,
+        errorType: error instanceof Error ? error.name : 'unknown',
+        errorCode: error instanceof AgentSessionRunnerError ? error.code : undefined,
+      });
       throw error;
     } finally {
       this.logger.debug('local.service.context_usage.context_finished', {
