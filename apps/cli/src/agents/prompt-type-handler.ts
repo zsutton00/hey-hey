@@ -1,4 +1,6 @@
 import type { ProceduralProvider } from '../run/runners/procedural-provider';
+import type { SessionReviewReportReader } from '../server/services/session-review-report-reader';
+import type { ReviewReportHistory } from '../run/review-report-history';
 import type { FailureReason } from '../run/failure-message';
 import type { ReadRestriction } from '@hey-hey/contracts/api/models';
 import type { FullEntityContextDto } from '@hey-hey/contracts/api/models';
@@ -159,6 +161,10 @@ export interface PromptTypeHandlerDeps {
   isDecisionModelEnabled?: () => Promise<boolean>;
   /** Shared launcher for handlers that fan work out to registered child handlers. */
   childAgentLauncher: Pick<ChildAgentLauncher, 'launchRegistered' | 'resolveChildHandler'>;
+  /** Platform reader for reports saved on an Agent Session. */
+  sessionReviewReportReader?: SessionReviewReportReader;
+  /** Set by the Run: Review references its session saved before the Run started. */
+  reviewReportHistory?: ReviewReportHistory;
 }
 
 export type { AgentStartupPromptInputResult, AgentStartupPromptTemplate };
@@ -391,6 +397,8 @@ export interface SubagentConfig {
    * prompting; tools needing dynamic policy still hit `decidePermission`.
    */
   builtinAllowedTools: readonly string[];
+  /** Expose only configured MCP tools and their discovery mechanisms. */
+  mcpOnly?: boolean;
   /** Identifier stamped onto `run_started.adapterId` for tracing. */
   adapterId: string;
   /**

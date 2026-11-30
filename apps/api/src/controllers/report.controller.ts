@@ -135,6 +135,8 @@ export class ReportController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'sortBy', required: false, enum: ReportSortBy })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ReportSortOrder })
+  @ApiQuery({ name: 'afterCreatedAt', required: false, type: String })
+  @ApiQuery({ name: 'afterId', required: false, type: String })
   async findAll(
     @CurrentUser('userId') callerId: string,
     @CurrentOrganization() organizationId: OrganizationId,
@@ -151,7 +153,10 @@ export class ReportController {
     @Query('sortBy') sortBy?: ReportSortBy,
     @Query('sortOrder') sortOrder?: ReportSortOrder,
     @Query('ragEnabled') ragEnabled?: string,
+    @Query('afterCreatedAt') afterCreatedAt?: string,
+    @Query('afterId', new ParseUUIDPipe({ optional: true })) afterId?: string,
   ): Promise<ReportDto[]> {
+    const continueAfter = this.parseContinueAfter(afterCreatedAt, afterId);
     const filters: ListReportsFilters = {
       accessibleProjectIds: await this.projectAccess.accessibleProjectIds(
         callerId,
@@ -183,9 +188,35 @@ export class ReportController {
         : {}),
       ...(sortBy !== undefined ? { sortBy } : {}),
       ...(sortOrder !== undefined ? { sortOrder } : {}),
+      ...(continueAfter ? { continueAfter } : {}),
     };
 
     return this.reportService.findAll(organizationId, filters);
+  }
+
+  /** A continuation boundary needs both values; neither alone identifies a position. */
+  private parseContinueAfter(
+    afterCreatedAt: string | undefined,
+    afterId: string | undefined,
+  ): ListReportsFilters['continueAfter'] {
+    if (afterCreatedAt === undefined && afterId === undefined) {
+      return undefined;
+    }
+
+    if (afterCreatedAt === undefined || afterId === undefined) {
+      throw new BadRequestException(
+        'afterCreatedAt and afterId must be provided together',
+      );
+    }
+
+    const createdAt = new Date(afterCreatedAt);
+    if (Number.isNaN(createdAt.getTime())) {
+      throw new BadRequestException(
+        'afterCreatedAt must be a valid ISO timestamp',
+      );
+    }
+
+    return { createdAt, id: afterId };
   }
 
   @Get(':reportId')

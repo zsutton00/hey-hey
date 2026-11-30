@@ -29,6 +29,11 @@ import { ChildAgentLauncher } from './child-agent-launcher';
 import { MessagePoster } from './message-poster';
 import { Run, type RunCollaborators } from './run';
 import { RunnerPicker } from './runners/pick-runner';
+import { TaskReportChainReader } from '../server/services/task-report-chain-reader';
+import {
+  SessionReviewReportReader,
+  type ReportListClient,
+} from '../server/services/session-review-report-reader';
 import {
   createRunTestOAuthClient,
   createTestRepoMappingStore,
@@ -196,6 +201,11 @@ const makeHarness = async (
   reportTool?: CreateReportTool,
   runSettings?: RunSettings,
   projectMode = false,
+  options: {
+    sessionReviewReportReader?: SessionReviewReportReader;
+    /** Makes the Run task-scoped; the platform's report listing for that Task. */
+    task?: { taskId: string; reports: (url: URL) => Record<string, unknown>[] };
+  } = {},
 ) => {
   const baseDir = await mkdtemp(path.join(os.tmpdir(), 'heyhey-review-identity-'));
   tempDirs.push(baseDir);
@@ -216,7 +226,7 @@ const makeHarness = async (
   // An existing free-form coding Run that already owns the implementer's
   // provider session.
   await runStore.createRun({
-    entity: null,
+    entity: options.task ? { entityType: 'TASK', entityId: options.task.taskId } : null,
     agentic_session_id: RUN_ID,
     services: [{ id: 'service-1', path: repoDir }],
     launchServiceId: 'service-1',
@@ -303,6 +313,7 @@ const makeHarness = async (
 
   // The implementer resumes the Run's existing provider session.
   const implementerStarts: Array<'mint' | 'resume'> = [];
+  const implementerPrompts: string[] = [];
   const live: { run: Run | null } = { run: null };
   const implementerTurn = async (start: 'mint' | 'resume'): Promise<AgentRunResult> => {
     implementerStarts.push(start);
@@ -352,8 +363,14 @@ const makeHarness = async (
     });
   };
   const sessionRunnerFacade = createTestSessionRunnerFacade({
-    runPrompt: vi.fn(() => implementerTurn('mint')),
-    resumeSession: vi.fn(() => implementerTurn('resume')),
+    runPrompt: vi.fn((args: { prompt: string }) => {
+      implementerPrompts.push(args.prompt);
+      return implementerTurn('mint');
+    }),
+    resumeSession: vi.fn((args: { prompt?: string }) => {
+      implementerPrompts.push(args.prompt ?? '');
+      return implementerTurn('resume');
+    }),
     discardSession: vi.fn().mockResolvedValue(undefined),
     getContextUsage: vi.fn().mockResolvedValue({ totalTokens: 0, maxTokens: 0 }),
   });
@@ -387,41 +404,78 @@ const makeHarness = async (
   });
 
   const emitProviderIdentity = vi.fn();
-  const run = new Run(
-    {
-      runId: RUN_ID,
-      organizationId: 'org-1',
-      projectId: 'project-1',
-      conversationId: 'conversation-1',
-      provider: 'claude',
-      session,
-      hasProviderSession: true,
-      skipProjectAssistant: true,
-    },
-    {
-      runStore,
-      repoStore: createTestRepoMappingStore(),
-      poster,
-      broadcaster: createTestRunEventPublisher({ emitProviderIdentity }),
-      ...ownership,
-      baseSubmissionTools: reportTool ? [reportTool] : [],
-      handlerDeps: createPromptTypeHandlerTestDeps({
-        auth: createPromptTypeHandlerTestAuth('review-identity-token'),
-        apiBaseUrl: 'https://api.example.test/api/v1',
-        fetchImpl: platformFetch,
-        logger,
-      }),
-      onCompleteDeps: createOnCompleteTestDeps({
-        fetchImpl: platformFetch,
-        logger,
-        poster,
-        runStore,
-      }),
-      runnerPicker,
+  // The platform's Task report listing, read through the real Task seed.
+  const taskReportChainReader = (task: NonNullable<typeof options.task>) =>
+    new TaskReportChainReader({
+      authContext: {
+        resolve: () =>
+          Promise.resolve({
+            accessToken: 'token',
+            organizationId: 'org-1',
+            userId: 'user-1',
+            projectId: 'project-1',
+          }),
+      },
+      apiBaseUrl: 'https://api.example.test/api/v1',
+      fetchImpl: ((input: string) =>
+        Promise.resolve(
+          new Response(JSON.stringify({ data: task.reports(new URL(input)) }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )) as unknown as typeof fetch,
       logger,
-    },
-  );
+    });
+  const buildRun = (persisted: typeof session, hasProviderSession: boolean): Run =>
+    new Run(
+      {
+        runId: RUN_ID,
+        organizationId: 'org-1',
+        projectId: 'project-1',
+        conversationId: 'conversation-1',
+        provider: 'claude',
+        session: persisted,
+        hasProviderSession,
+        skipProjectAssistant: true,
+      },
+      {
+        runStore,
+        repoStore: createTestRepoMappingStore(),
+        poster,
+        broadcaster: createTestRunEventPublisher({ emitProviderIdentity }),
+        ...ownership,
+        baseSubmissionTools: reportTool ? [reportTool] : [],
+        handlerDeps: createPromptTypeHandlerTestDeps({
+          auth: createPromptTypeHandlerTestAuth('review-identity-token'),
+          apiBaseUrl: 'https://api.example.test/api/v1',
+          fetchImpl: platformFetch,
+          logger,
+          ...(options.sessionReviewReportReader
+            ? { sessionReviewReportReader: options.sessionReviewReportReader }
+            : {}),
+        }),
+        onCompleteDeps: createOnCompleteTestDeps({
+          fetchImpl: platformFetch,
+          logger,
+          poster,
+          runStore,
+        }),
+        runnerPicker,
+        logger,
+        ...(options.task ? { taskReportChainReader: taskReportChainReader(options.task) } : {}),
+      },
+    );
+  let run = buildRun(session, true);
   live.run = run;
+
+  /** Recreates the Run from its persisted state, as a CLI restart does. */
+  const restart = async (hasProviderSession: boolean): Promise<void> => {
+    run.cleanup();
+    const persisted = await runStore.getRun(RUN_ID);
+    if (!persisted) throw new Error('Expected the persisted Run.');
+    run = buildRun(persisted, hasProviderSession);
+    live.run = run;
+  };
 
   const code = async (userMessage: string): Promise<void> => {
     await run.handleMessage({
@@ -485,7 +539,11 @@ const makeHarness = async (
     writes.filter((write) => write.data['promptHandler'] === promptHandler);
 
   return {
-    run,
+    get run() {
+      return run;
+    },
+    restart,
+    implementerPrompts,
     runStore,
     writes,
     writesBy,
@@ -934,3 +992,396 @@ describe.each(['code_review', 'commit'] as const)(
     });
   },
 );
+
+/** A Review result with one confirmed finding, as Review saves it. */
+const REVIEW_WITH_FINDING = {
+  reportType: 'REVIEW',
+  audience: 'PROJECT_VISIBLE',
+  schemaVersion: 4,
+  payload: {
+    reportType: 'REVIEW',
+    summary: 'One finding: delegated research launches without discovery.',
+    assessment: {
+      taskOutcome: { criterion: 'Task outcome', result: 'NOT_MET', evidence: 'Inspected.' },
+      acceptanceCriteria: [],
+      featureRequirements: [],
+    },
+    findings: [
+      {
+        title: 'Delegated research cannot load deferred tools',
+        behaviorMismatch: { level: 'HIGH', reason: 'Research stops at the first platform read.' },
+        frequency: { level: 'HIGH', reason: 'Every delegated research launch.' },
+        productImpact: { level: 'HIGH', reason: 'Planning has no research to work from.' },
+        evidence: 'FINDING_BODY_EVIDENCE child-agent-launcher omits ToolSearch.',
+        recommendation: 'Grant discovery to delegated research launches.',
+      },
+    ],
+    questions: [],
+  },
+};
+
+const WALKTHROUGH = {
+  reportType: 'CHANGE_WALKTHROUGH',
+  audience: 'PROJECT_VISIBLE',
+  schemaVersion: 2,
+  payload: {
+    reportType: 'CHANGE_WALKTHROUGH',
+    summary: 'How delegated research now starts.',
+    targetRunId: '11111111-1111-4111-8111-111111111111',
+    steps: [],
+  },
+};
+
+interface SavedSessionReport {
+  id: string;
+  reportType: 'REVIEW' | 'CHANGE_WALKTHROUGH';
+  createdAt: string;
+  summary: string;
+  agentSessionId: string;
+}
+
+/**
+ * The platform's session report listing: Agent Session and type filters,
+ * creation-then-ID order and the continuation boundary, one page at a time.
+ */
+const platformSessionReports = (saved: SavedSessionReport[], failures = { remaining: 0 }) => {
+  const listReports = vi.fn(
+    (params: {
+      reportType?: string;
+      entityId?: string;
+      limit?: number;
+      afterCreatedAt?: string;
+      afterId?: string;
+    }) => {
+      if (failures.remaining > 0) {
+        failures.remaining -= 1;
+        return Promise.reject(new Error('Request failed with status code 503'));
+      }
+      const key = (report: { createdAt: string; id: string }) =>
+        `${new Date(report.createdAt).toISOString()}|${report.id}`;
+      const boundary =
+        params.afterCreatedAt && params.afterId
+          ? key({ createdAt: params.afterCreatedAt, id: params.afterId })
+          : '';
+      const page = saved
+        .filter((report) => report.agentSessionId === params.entityId)
+        .filter((report) => report.reportType === params.reportType)
+        .sort((left, right) => key(left).localeCompare(key(right)))
+        .filter((report) => key(report) > boundary)
+        .slice(0, params.limit ?? 50);
+      return Promise.resolve({
+        data: {
+          data: page.map((report) => ({
+            id: report.id,
+            reportType: report.reportType,
+            createdAt: report.createdAt,
+            audience: 'PROJECT_VISIBLE',
+            payload: { reportType: report.reportType, summary: report.summary },
+          })),
+        },
+      });
+    },
+  );
+  const reader = new SessionReviewReportReader({
+    authContext: {
+      resolve: () =>
+        Promise.resolve({
+          accessToken: 'token',
+          organizationId: 'org-1',
+          userId: 'user-1',
+          projectId: 'project-1',
+        }),
+    },
+    apiBaseUrl: 'https://api.example.test/api/v1',
+    logger: NOOP_LOGGER,
+    createClient: () => ({ listReports }) as unknown as ReportListClient,
+  });
+  return { reader, listReports };
+};
+
+/** A reviewer that saves the given reports through create_report, then gives Verification. */
+const scriptSavingReviewer = (
+  harness: Awaited<ReturnType<typeof makeHarness>>,
+  tool: CreateReportTool,
+  submissions: ReadonlyArray<Record<string, unknown>>,
+): void => {
+  reviewerSdk.script = async (emit) => {
+    emit({ type: 'system', subtype: 'init', session_id: REVIEWER_SESSION });
+    for (const args of submissions) {
+      await tool.execute({ runId: harness.run.runId, run: harness.run, args });
+    }
+    emit({
+      type: 'assistant',
+      session_id: REVIEWER_SESSION,
+      message: { content: [{ type: 'text', text: 'Verification: read the launcher and tests.' }] },
+    });
+    emit({ type: 'result', subtype: 'success', session_id: REVIEWER_SESSION });
+  };
+};
+
+/** The platform's answer to each save: its identity and creation time. */
+const savingProxy = (saves: Array<{ reportId: string; createdAt: string }>) => {
+  const proxy = makeCreateReportProxy();
+  vi.mocked(proxy.create).mockImplementation(() => {
+    const next = saves.shift();
+    if (!next) return Promise.reject(new Error('Unexpected report save.'));
+    return Promise.resolve({ content: [], ...next });
+  });
+  return proxy;
+};
+
+const reportListing = (prompt: string) => prompt.split('\n\n---\n\n')[0] ?? '';
+
+const REVIEW_1 = '11111111-0000-4000-8000-000000000001';
+const WALKTHROUGH_1 = '11111111-0000-4000-8000-000000000002';
+const REVIEW_2 = '11111111-0000-4000-8000-000000000003';
+
+describe("Review's saved reports in later coding replies", () => {
+  it('lists Review and walkthrough references on the resumed reply, latest Review marked, without bodies', async () => {
+    const proxy = savingProxy([
+      { reportId: REVIEW_1, createdAt: '2026-11-30T22:25:52.000Z' },
+      { reportId: WALKTHROUGH_1, createdAt: '2026-11-30T22:26:36.000Z' },
+      { reportId: REVIEW_2, createdAt: '2026-11-30T23:10:00.000Z' },
+    ]);
+    const tool = new CreateReportTool(proxy);
+    const harness = await makeHarness(tool);
+
+    await harness.code('Implement the change.');
+    scriptSavingReviewer(harness, tool, [REVIEW_WITH_FINDING, WALKTHROUGH]);
+    await harness.pressReview('', true);
+    await harness.code('can you see finding 1?');
+
+    // Review's own reply is still the Verification paragraph only.
+    expect(
+      harness.writesBy(LocalPromptType.CodeReview).map((write) => String(write.data['response'])),
+    ).toContain('Verification: read the launcher and tests.');
+
+    // The first reply after Review resumes the implementer's session and lists both.
+    expect(harness.implementerStarts).toEqual(['resume', 'resume']);
+    const afterFirstReview = reportListing(harness.implementerPrompts.at(-1) ?? '');
+    expect(afterFirstReview).toContain(
+      `### REVIEW report — 2026-11-30T22:25:52.000Z (latest Review)\n- reportId: \`${REVIEW_1}\``,
+    );
+    expect(afterFirstReview).toContain(
+      `### CHANGE_WALKTHROUGH report — 2026-11-30T22:26:36.000Z\n- reportId: \`${WALKTHROUGH_1}\``,
+    );
+    expect(afterFirstReview).toContain(
+      'One finding: delegated research launches without discovery.',
+    );
+    expect(afterFirstReview).toContain('get_report_body');
+    expect(harness.implementerPrompts.at(-1)).not.toContain('FINDING_BODY_EVIDENCE');
+
+    // A later Review is given the same reports it always was: none of Review's.
+    scriptSavingReviewer(harness, tool, [REVIEW_WITH_FINDING]);
+    await harness.pressReview('');
+    const secondReviewPrompt = String(reviewerSdk.startSessionConfigs.at(-1)?.['prompt']);
+    expect(secondReviewPrompt).not.toContain(REVIEW_1);
+    expect(secondReviewPrompt).not.toContain(WALKTHROUGH_1);
+
+    // Every Review is listed with its time; only the newest REVIEW is marked latest.
+    await harness.code('what about finding 1 now?');
+    const afterSecondReview = reportListing(harness.implementerPrompts.at(-1) ?? '');
+    expect(afterSecondReview).toContain(
+      `### REVIEW report — 2026-11-30T22:25:52.000Z\n- reportId: \`${REVIEW_1}\``,
+    );
+    expect(afterSecondReview).toContain(
+      `### REVIEW report — 2026-11-30T23:10:00.000Z (latest Review)\n- reportId: \`${REVIEW_2}\``,
+    );
+    expect(afterSecondReview.match(/\(latest Review\)/g)).toHaveLength(1);
+    expect(afterSecondReview.indexOf(REVIEW_1)).toBeLessThan(
+      afterSecondReview.indexOf(WALKTHROUGH_1),
+    );
+    expect(afterSecondReview.indexOf(WALKTHROUGH_1)).toBeLessThan(
+      afterSecondReview.indexOf(REVIEW_2),
+    );
+  });
+
+  it('lists only the findings report for a Review without a walkthrough', async () => {
+    const proxy = savingProxy([{ reportId: REVIEW_1, createdAt: '2026-11-30T22:25:52.000Z' }]);
+    const tool = new CreateReportTool(proxy);
+    const harness = await makeHarness(tool);
+
+    scriptSavingReviewer(harness, tool, [REVIEW_WITH_FINDING]);
+    await harness.pressReview('', false);
+    await harness.code('can you see finding 1?');
+
+    const listing = reportListing(harness.implementerPrompts.at(-1) ?? '');
+    expect(listing).toContain(REVIEW_1);
+    expect(listing).not.toContain('CHANGE_WALKTHROUGH');
+  });
+
+  it.each([
+    ['resumes the provider session', true, 'resume'],
+    ['starts a new provider session', false, 'mint'],
+  ] as const)(
+    'keeps both references after a restart that %s, retrying a failed history read',
+    async (_label, hasProviderSession, start) => {
+      const proxy = savingProxy([
+        { reportId: REVIEW_1, createdAt: '2026-11-30T22:25:52.000Z' },
+        { reportId: WALKTHROUGH_1, createdAt: '2026-11-30T22:26:36.000Z' },
+      ]);
+      const tool = new CreateReportTool(proxy);
+      const failures = { remaining: 2 };
+      const platform = platformSessionReports([], failures);
+      const harness = await makeHarness(tool, undefined, false, {
+        sessionReviewReportReader: platform.reader,
+      });
+
+      scriptSavingReviewer(harness, tool, [REVIEW_WITH_FINDING, WALKTHROUGH]);
+      await harness.pressReview('', true);
+      await harness.restart(hasProviderSession);
+      failures.remaining = 2;
+      await harness.code('can you see finding 1?');
+
+      // The platform history was unavailable; the Run's own journal still lists both.
+      expect(harness.implementerStarts.at(-1)).toBe(start);
+      const listing = reportListing(harness.implementerPrompts.at(-1) ?? '');
+      expect(listing).toContain(`${REVIEW_1}\``);
+      expect(listing).toContain(`${WALKTHROUGH_1}\``);
+      expect(listing).toContain('(latest Review)');
+
+      // The failed reads are tried again on the next reply.
+      const callsBefore = platform.listReports.mock.calls.length;
+      await harness.code('and finding 2?');
+      expect(platform.listReports.mock.calls.length).toBeGreaterThan(callsBefore);
+      expect(reportListing(harness.implementerPrompts.at(-1) ?? '')).toContain(REVIEW_1);
+    },
+  );
+
+  it("recovers a pre-change session's Reviews from the platform, every page and only this session", async () => {
+    const tiedAt = '2026-11-30T20:00:00.000Z';
+    const olderReviews: SavedSessionReport[] = Array.from({ length: 201 }, (_, index) => ({
+      id: `22222222-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      reportType: 'REVIEW',
+      createdAt:
+        index < 150 ? tiedAt : `2026-11-30T21:${String(index - 150).padStart(2, '0')}:00.000Z`,
+      summary: `Older Review ${String(index)}`,
+      agentSessionId: RUN_ID,
+    }));
+    const latest: SavedSessionReport = {
+      id: REVIEW_1,
+      reportType: 'REVIEW',
+      createdAt: '2026-11-30T22:25:52.000Z',
+      summary: 'One finding: delegated research launches without discovery.',
+      agentSessionId: RUN_ID,
+    };
+    const walkthrough: SavedSessionReport = {
+      id: WALKTHROUGH_1,
+      reportType: 'CHANGE_WALKTHROUGH',
+      createdAt: '2026-11-30T22:26:36.000Z',
+      summary: 'How delegated research now starts.',
+      agentSessionId: RUN_ID,
+    };
+    const otherSession: SavedSessionReport = {
+      id: REVIEW_2,
+      reportType: 'REVIEW',
+      createdAt: '2026-11-30T23:00:00.000Z',
+      summary: 'Another session on the same task.',
+      agentSessionId: 'other-agent-session',
+    };
+    const platform = platformSessionReports([...olderReviews, latest, walkthrough, otherSession]);
+    // An older CLI kept no local record of Review's reports.
+    const harness = await makeHarness(undefined, undefined, false, {
+      sessionReviewReportReader: platform.reader,
+    });
+
+    await harness.code('can you see finding 1?');
+
+    const listing = reportListing(harness.implementerPrompts.at(-1) ?? '');
+    const listedIds = [...listing.matchAll(/- reportId: `([^`]+)`/g)].map((match) => match[1]);
+    expect(listedIds).toEqual([
+      ...olderReviews.map((review) => review.id),
+      REVIEW_1,
+      WALKTHROUGH_1,
+    ]);
+    expect(listing).toContain(
+      `2026-11-30T22:25:52.000Z (latest Review)\n- reportId: \`${REVIEW_1}\``,
+    );
+    expect(listing).not.toContain(REVIEW_2);
+    expect(platform.listReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: 'AGENT_SESSION',
+        entityId: RUN_ID,
+        projectId: 'project-1',
+      }),
+    );
+
+    // A restart into a fresh provider session lists the same references.
+    await harness.restart(false);
+    await harness.code('and after a restart?');
+    expect(harness.implementerStarts.at(-1)).toBe('mint');
+    expect(
+      [
+        ...reportListing(harness.implementerPrompts.at(-1) ?? '').matchAll(
+          /- reportId: `([^`]+)`/g,
+        ),
+      ].map((match) => match[1]),
+    ).toEqual(listedIds);
+  });
+
+  it("never lists another session's Review that was linked to the shared Task", async () => {
+    const TASK_ID = '33333333-0000-4000-8000-000000000001';
+    const OTHER_REVIEW = '33333333-0000-4000-8000-000000000002';
+    const taskListings: string[] = [];
+    const proxy = savingProxy([{ reportId: REVIEW_1, createdAt: '2026-11-30T22:25:52.000Z' }]);
+    const tool = new CreateReportTool(proxy);
+    const platform = platformSessionReports([
+      {
+        id: REVIEW_1,
+        reportType: 'REVIEW',
+        createdAt: '2026-11-30T22:25:52.000Z',
+        summary: 'One finding: delegated research launches without discovery.',
+        agentSessionId: RUN_ID,
+      },
+    ]);
+    const harness = await makeHarness(tool, undefined, false, {
+      sessionReviewReportReader: platform.reader,
+      task: {
+        taskId: TASK_ID,
+        // Both sessions' Reviews named the Task in create_report entities, so
+        // the Task listing returns both; the other session's is newer.
+        reports: (url) => {
+          taskListings.push(url.searchParams.get('entityId') ?? '');
+          return [
+            {
+              id: REVIEW_1,
+              reportType: 'REVIEW',
+              audience: 'PROJECT_VISIBLE',
+              createdAt: '2026-11-30T22:25:52.000Z',
+              payload: {
+                reportType: 'REVIEW',
+                summary: 'One finding: delegated research launches without discovery.',
+              },
+            },
+            {
+              id: OTHER_REVIEW,
+              reportType: 'REVIEW',
+              audience: 'PROJECT_VISIBLE',
+              createdAt: '2026-11-30T23:40:00.000Z',
+              payload: {
+                reportType: 'REVIEW',
+                summary: 'OTHER_SESSION_FINDING about a different change.',
+              },
+            },
+          ];
+        },
+      },
+    });
+
+    scriptSavingReviewer(harness, tool, [REVIEW_WITH_FINDING]);
+    await harness.pressReview('', false);
+
+    // Before and after a restart, which reseeds the Run from the Task.
+    for (const restart of [false, true]) {
+      if (restart) await harness.restart(true);
+      await harness.code('can you see finding 1?');
+      const listing = reportListing(harness.implementerPrompts.at(-1) ?? '');
+      expect(listing).toContain(
+        `2026-11-30T22:25:52.000Z (latest Review)\n- reportId: \`${REVIEW_1}\``,
+      );
+      expect(listing).not.toContain(OTHER_REVIEW);
+      expect(listing).not.toContain('OTHER_SESSION_FINDING');
+    }
+    expect(taskListings).toEqual([TASK_ID, TASK_ID]);
+  });
+});

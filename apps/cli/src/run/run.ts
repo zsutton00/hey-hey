@@ -1,5 +1,8 @@
 import type { AgentProviderId } from '../agents/providers/provider-config';
-import { declaresInlineResultAllowance } from '../agents/inline-result-allowance';
+import {
+  declaresInlineResultAllowance,
+  raisesCodexToolOutputLimit,
+} from '../agents/inline-result-allowance';
 import { CommitScopeChangedError, NothingToCommitError } from '../agents/commit/commit-git-error';
 import { readCommitScope } from '../agents/commit/commit-scope';
 import { ReportProvenance } from './report-provenance';
@@ -5975,7 +5978,7 @@ export class Run {
     const reportHistory =
       handler.subagentConfig?.includePriorReports === false ? [] : this.readReportChain();
     const priorReports = reportHistory.filter(isLegacyHandoffReport);
-    const followUpReports = reportHistory.filter(isFollowUpReport);
+    const followUpReports = reportHistory.filter((entry) => isFollowUpReport(entry, this.runId));
 
     // A handler with a run evidence directory starts children in `prepare`, and
     // those children read their evidence through Run-registered tools, so the
@@ -6152,6 +6155,10 @@ export class Run {
       input.awaitingUserReview === true,
       inlineResultAllowance,
     );
+    const largeToolResults = raisesCodexToolOutputLimit({
+      provider: this.provider,
+      handlerId: handler.id,
+    });
     const dynamicAdditionalAllowedTools = handler.resolveAdditionalAllowedTools?.({
       session,
       input,
@@ -6419,6 +6426,7 @@ export class Run {
         ...(providerSessionMintReason ? { providerSessionMintReason } : {}),
         ...(serviceScopeRecovery ? { serviceScopeRecovery } : {}),
         ...(browserMcpMount ? { browserMcpMount } : {}),
+        ...(largeToolResults ? { largeToolResults } : {}),
         platformMcpProxyMount: platformMcpProxy.mount,
         platformMcpAdditionalAllowedTools,
         handlerDeps: this.handlerDeps,

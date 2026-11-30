@@ -38,6 +38,7 @@ const reportGuidanceSchema = z.object({
 const reportResourceSchema = z
   .object({
     id: z.string().min(1).optional(),
+    createdAt: z.string().datetime({ offset: true }).optional(),
     mention: z.string().min(1).optional(),
     reportGuidance: reportGuidanceSchema.optional(),
   })
@@ -136,6 +137,8 @@ export interface CreateReportProxyResult {
    * Run's report-chain invariant.
    */
   reportId: string;
+  /** Platform creation time, when the response carries the created report. */
+  createdAt?: string;
 }
 
 export class CreateReportProxyError extends Error {
@@ -355,9 +358,11 @@ export class CreateReportProxy {
       });
     }
 
+    const createdAt = parsed.data.data?.createdAt;
     return {
       content,
       reportId: payload.reportId,
+      ...(createdAt ? { createdAt } : {}),
     };
   }
 }

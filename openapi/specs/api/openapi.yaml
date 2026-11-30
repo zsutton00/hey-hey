@@ -23020,6 +23020,23 @@ paths:
             $ref: "#/components/schemas/ReportSortOrder"
             default: DESC
           description: Sort order for listed reports. Defaults to DESC.
+        - name: afterCreatedAt
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: >-
+            Continue the listing after this boundary. Listed reports are ordered by createdAt, then
+            report ID, both in sortOrder. Pass the createdAt and id of the last report on the
+            previous page; provide together with afterId.
+        - name: afterId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Report ID completing the afterCreatedAt continuation boundary.
       responses:
         "200":
           description: List of reports.
@@ -23034,6 +23051,8 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/ReportDto"
+        "400":
+          description: Invalid filters, including a continuation boundary missing either value.
         "401":
           description: Unauthorized
     post:

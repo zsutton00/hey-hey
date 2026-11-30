@@ -4,7 +4,7 @@ import type { ServerLogger } from '../logger';
 import { fetchTaskReportChain } from '../reports/fetch-task-report-chain';
 
 export interface TaskReportChainReaderDependencies {
-  authContext: PlatformAuthContext;
+  authContext: Pick<PlatformAuthContext, 'resolve'>;
   apiBaseUrl: string;
   fetchImpl: typeof fetch;
   logger: ServerLogger;

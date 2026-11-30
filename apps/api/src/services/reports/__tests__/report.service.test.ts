@@ -2708,7 +2708,7 @@ describe('ReportService', () => {
 
       expect(prisma.db.report.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 50,
         }),
       );
@@ -2725,7 +2725,7 @@ describe('ReportService', () => {
 
       expect(prisma.db.report.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { createdAt: 'asc' },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           take: 3,
         }),
       );
