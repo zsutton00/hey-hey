@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.6.0
+
+### Coding sessions and Changes
+
+- Added requests to attach an existing worktree to a Service during a coding session, with user approval.
+- Added selected-change commits from the Changes page, with results shown for each commit.
+- Added a System Design agent mode and made configured design modes available in Discuss.
+- Removed the Research coding session mode.
+- Removed Antigravity access in Hey Hey. Choose another provider for agent sessions.
+
+### Reviews and project knowledge
+
+- Updated the Task Monitor workspace to show live execution state and decisions that need attention.
+- Added an optional change walkthrough to reviews, with diagram close-ups and grouped changes.
+- Added architecture diagram styling by C4 level and clearer process diagram start and end markers.
+- Added visual previews for diagram mentions and application status for future revisions.
+- Updated search to support unified typed searches and exact status filters.
+
+### Getting the release
+
+- CLI 4.7.0 is distributed through `npm install -g @hey-hey/cli@4.7.0`. For local use, `heyhey local` offers the matching set of application images. Hosted availability follows a separate deployment.
+
 ## v1.5.1
 
 ### Local setup and repository import
