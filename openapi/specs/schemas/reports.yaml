@@ -1749,6 +1749,10 @@ ReviewReportRating:
 ReviewReportFinding:
   type: object
   additionalProperties: false
+  description: >
+    Historical (V2) Review finding. Its ratings keep the meaning they were
+    saved with: correctness is how sure Review was, reachability how often
+    normal use made it happen. New reviews save ReviewReportDefectFinding.
   required:
     - title
     - correctness
@@ -1791,6 +1795,64 @@ ReviewReportFinding:
       pattern: '\S'
       description: The recommended correction or the decision needed.
 
+ReviewReportDefectFinding:
+  type: object
+  additionalProperties: false
+  description: >
+    A demonstrated defect: evidence shows the behavior departs from what is
+    expected, and a code-backed user action or system event triggers it. How
+    sure Review is decides whether to file a finding at all; it is not a
+    rating. The three ratings are judged independently and never combined.
+  required:
+    - title
+    - behaviorMismatch
+    - frequency
+    - productImpact
+    - evidence
+    - recommendation
+  properties:
+    title:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    behaviorMismatch:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        How far the observed or code-demonstrated behavior departs from what is
+        expected. LOW when it is mostly as expected with a small visible
+        departure, MEDIUM when the expected result is partly delivered or
+        noticeably wrong, HIGH when the expected behavior is absent, reversed
+        or replaced. The reason describes the departure.
+    frequency:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        How often the trigger produces the defect in normal use. LOW for rare
+        or unusual conditions, MEDIUM for occasional normal use, HIGH for
+        routine use or every time. The reason describes how often the trigger
+        produces the defect.
+    productImpact:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        What one occurrence costs the person using the product, judged per
+        occurrence and not multiplied by frequency. LOW for a minor issue or
+        one a retry or reload fixes, MEDIUM for a consequential but
+        recoverable result, HIGH for data loss, corruption, unintended
+        exposure or failure of the task's intended outcome. The reason
+        describes the cost of one occurrence.
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The code, tests or recorded sources that establish the defect and its trigger.
+    recommendation:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The recommended correction or the decision needed.
+
 ReviewReportQuestion:
   type: object
   additionalProperties: false
@@ -1826,9 +1888,9 @@ ReviewReportPayloadV1:
 
 ReviewReportPayloadV2:
   description: >
-    The result of a Review: its criteria checks, independently rated findings
-    and unrated questions, with no overall verdict or combined severity. Set
-    schemaVersion to 2 on the envelope, never inside the payload. Review scope
+    Historical Review result: criteria checks, findings rated by correctness,
+    reachability and impact, and unrated questions, with no overall verdict or
+    combined severity. Saved with schemaVersion 2 on the envelope. Review scope
     and prior evidence are resolved from the target Agent Session rather than
     copied into this payload.
   allOf:
@@ -1858,6 +1920,48 @@ ReviewReportPayloadV2:
           items:
             $ref: "#/ReviewReportQuestion"
 
+ReviewReportPayloadV3:
+  description: >
+    The result of a Review: its criteria checks, demonstrated defects rated by
+    behavior mismatch, frequency and product impact, and unrated questions,
+    with no overall verdict or combined severity. Set schemaVersion to 3 on the
+    envelope, never inside the payload. Review scope and prior evidence are
+    resolved from the target Agent Session rather than copied into this
+    payload.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, assessment, findings, questions]
+      not:
+        type: object
+        anyOf:
+          - required: [disposition]
+          - required: [severity]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [REVIEW]
+        assessment:
+          $ref: "#/ReviewReportAssessment"
+        findings:
+          type: array
+          description: >
+            Demonstrated defects with a code-backed trigger, in the order Review
+            wrote them. Empty when there are none. A criterion or outcome
+            without evidence belongs in assessment as NO_EVIDENCE, and an
+            established missing deliverable as NOT_MET. Missing, skipped or
+            failed checks belong in the reply's verification, not here.
+          items:
+            $ref: "#/ReviewReportDefectFinding"
+        questions:
+          type: array
+          description: >
+            Unrated concerns whose trigger is established but whose behavior is
+            uncertain. They never count as findings. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportQuestion"
+
 ReviewReportPayload:
   x-schema-union: true
   x-schema-candidates:
@@ -1865,12 +1969,16 @@ ReviewReportPayload:
       schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV1
     - model: ReviewReportPayloadV2
       schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV2
+    - model: ReviewReportPayloadV3
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV3
   description: >
-    Exclusive versioned Review payloads. Persisted V1 remains readable; Review
-    saves V2 with schemaVersion 2 on the envelope.
+    Exclusive versioned Review payloads. Persisted V1 and V2 remain readable
+    with their original meaning; Review saves V3 with schemaVersion 3 on the
+    envelope.
   oneOf:
     - $ref: "#/ReviewReportPayloadV1"
     - $ref: "#/ReviewReportPayloadV2"
+    - $ref: "#/ReviewReportPayloadV3"
 
 FeatureSyncReportSourceType:
   type: string

@@ -48,6 +48,33 @@ export const REVIEW_REPORT_V2 = {
   ],
 };
 
+/** A complete version 3 Review result, as Review now saves it. */
+export const REVIEW_REPORT_V3 = {
+  reportType: 'REVIEW',
+  summary: 'Paging reads fell; one finding needs correction.',
+  assessment: REVIEW_REPORT_V2.assessment,
+  findings: [
+    {
+      title: 'Retrying Load more can show a duplicate record',
+      behaviorMismatch: {
+        level: 'LOW',
+        reason: 'One record appears twice; the rest of the list is correct.',
+      },
+      frequency: {
+        level: 'LOW',
+        reason: 'Only after a slow request times out and the user retries.',
+      },
+      productImpact: {
+        level: 'LOW',
+        reason: 'A duplicate row is visible until reload.',
+      },
+      evidence: 'useRecordList.ts:112 enables Retry while the request runs.',
+      recommendation: 'Ignore the original response once the user retries.',
+    },
+  ],
+  questions: REVIEW_REPORT_V2.questions,
+};
+
 /** One schema-valid producer payload per generated report type. */
 export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
   {

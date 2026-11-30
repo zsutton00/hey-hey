@@ -4,6 +4,7 @@ import { ReportViewer } from "../ReportViewer";
 import {
   buildReviewReport,
   pagingReviewPayload,
+  reachabilityReviewPayload,
 } from "./reviewReport.fixtures";
 
 const meta: Meta<typeof ReportViewer> = {
@@ -28,4 +29,9 @@ export const NoFindings: Story = {
       questions: [],
     }),
   },
+};
+
+/** A version 2 Review keeps the correctness, reachability and impact labels it was rated by. */
+export const EarlierRatings: Story = {
+  args: { report: buildReviewReport(reachabilityReviewPayload, 2) },
 };

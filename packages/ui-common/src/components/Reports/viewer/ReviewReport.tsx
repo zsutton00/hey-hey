@@ -7,10 +7,14 @@ import {
   ReviewReportCriterionResult,
   ReviewReportDisposition,
   ReviewReportRatingLevel,
+  type ReviewReportAssessment,
+  type ReviewReportDefectFinding,
   type ReviewReportFinding,
   type ReviewReportPayloadV1,
   type ReviewReportPayloadV2,
+  type ReviewReportPayloadV3,
   type ReviewReportQuestion,
+  type ReviewReportRating,
 } from "../../../api";
 import type { ConversationCardSeverity } from "../../../contexts/ThemeContext";
 import {
@@ -22,11 +26,42 @@ import type { ReportRenderer } from "./rendererContract";
 import { ReviewAssessmentTable } from "./ReviewAssessmentTable";
 import { ReviewProse } from "./ReviewProse";
 
-const RATING_DIMENSIONS = [
+/** The fields of a finding that hold a rating. */
+type RatingField<F> = {
+  [K in keyof F]: F[K] extends ReviewReportRating ? K : never;
+}[keyof F];
+
+interface RatingDimension<F> {
+  field: RatingField<F>;
+  labelKey: string;
+}
+
+/** Ratings saved since V3: how far behavior departs, how often, what one occurrence costs. */
+const DEFECT_RATING_DIMENSIONS: ReadonlyArray<
+  RatingDimension<ReviewReportDefectFinding>
+> = [
+  {
+    field: "behaviorMismatch",
+    labelKey: "reviewReport.rating.behaviorMismatch",
+  },
+  { field: "frequency", labelKey: "reviewReport.rating.frequency" },
+  { field: "productImpact", labelKey: "reviewReport.rating.productImpact" },
+];
+
+/** V2 ratings keep the labels, and so the meaning, they were saved with. */
+const HISTORICAL_RATING_DIMENSIONS: ReadonlyArray<
+  RatingDimension<ReviewReportFinding>
+> = [
   { field: "correctness", labelKey: "reviewReport.rating.correctness" },
   { field: "reachability", labelKey: "reviewReport.rating.reachability" },
   { field: "productImpact", labelKey: "reviewReport.rating.impact" },
-] as const;
+];
+
+interface RatedFinding {
+  title: string;
+  evidence: string;
+  recommendation: string;
+}
 
 const LEVEL_TONES: Record<ReviewReportRatingLevel, ConversationCardSeverity> = {
   [ReviewReportRatingLevel.Low]: "low",
@@ -41,11 +76,18 @@ const LEVEL_LABEL_KEYS: Record<ReviewReportRatingLevel, string> = {
 };
 
 /** A finding with its three ratings side by side. Nothing combines them. */
-const FindingCard: React.FC<{
-  finding: ReviewReportFinding;
+const FindingCard = <F extends RatedFinding>({
+  dimensions,
+  finding,
+  position,
+}: {
+  dimensions: ReadonlyArray<RatingDimension<F>>;
+  finding: F;
   position: number;
-}> = ({ finding, position }) => {
+}): React.ReactElement => {
   const { t } = useTranslation();
+  const ratingOf = (field: RatingField<F>) =>
+    finding[field] as ReviewReportRating;
 
   return (
     <ConversationCard
@@ -57,16 +99,16 @@ const FindingCard: React.FC<{
       tone={{ role: "informational" }}
     >
       <Stack direction="row" flexWrap="wrap" gap={1}>
-        {RATING_DIMENSIONS.map(({ field, labelKey }) => {
+        {dimensions.map(({ field, labelKey }) => {
           const label = t(labelKey);
-          const { level } = finding[field];
+          const { level } = ratingOf(field);
 
           return (
             <Chip
               aria-label={`${label} · ${t(LEVEL_LABEL_KEYS[level])}`}
               data-testid="review-finding-rating"
-              data-rating={field}
-              key={field}
+              data-rating={String(field)}
+              key={String(field)}
               label={label}
               role="img"
               size="small"
@@ -89,13 +131,17 @@ const FindingCard: React.FC<{
           m: 0,
         }}
       >
-        {RATING_DIMENSIONS.map(({ field, labelKey }) => (
-          <React.Fragment key={field}>
+        {dimensions.map(({ field, labelKey }) => (
+          <React.Fragment key={String(field)}>
             <Box component="dt" sx={{ color: "text.secondary" }}>
               {t(labelKey)}
             </Box>
-            <Box component="dd" data-rating={field} sx={{ m: 0, minWidth: 0 }}>
-              <ReviewProse text={finding[field].reason} />
+            <Box
+              component="dd"
+              data-rating={String(field)}
+              sx={{ m: 0, minWidth: 0 }}
+            >
+              <ReviewProse text={ratingOf(field).reason} />
             </Box>
           </React.Fragment>
         ))}
@@ -141,12 +187,20 @@ const QuestionCard: React.FC<{
 };
 
 /** A Review's criteria checks, independently rated findings and questions. */
-export const ReviewReport: ReportRenderer<ReviewReportPayloadV2> = ({
-  payload,
+const RatedReviewReport = <F extends RatedFinding>({
+  assessment,
+  dimensions,
+  findings,
+  questions,
   reportTestId,
-}) => {
+}: {
+  assessment: ReviewReportAssessment;
+  dimensions: ReadonlyArray<RatingDimension<F>>;
+  findings: F[];
+  questions: ReviewReportQuestion[];
+  reportTestId: string;
+}): React.ReactElement => {
   const { t } = useTranslation();
-  const { assessment, findings, questions } = payload;
   const criteria = assessment.acceptanceCriteria;
   const metCount = criteria.filter(
     ({ result }) => result === ReviewReportCriterionResult.Met,
@@ -191,7 +245,12 @@ export const ReviewReport: ReportRenderer<ReviewReportPayloadV2> = ({
       >
         <Stack spacing={1.5}>
           {findings.map((finding, index) => (
-            <FindingCard finding={finding} key={index} position={index + 1} />
+            <FindingCard
+              dimensions={dimensions}
+              finding={finding}
+              key={index}
+              position={index + 1}
+            />
           ))}
         </Stack>
       </ReportPanel>
@@ -214,6 +273,33 @@ export const ReviewReport: ReportRenderer<ReviewReportPayloadV2> = ({
     </Stack>
   );
 };
+
+/** A Review rated by behavior mismatch, frequency and product impact (V3). */
+export const ReviewReport: ReportRenderer<ReviewReportPayloadV3> = ({
+  payload,
+  reportTestId,
+}) => (
+  <RatedReviewReport
+    assessment={payload.assessment}
+    dimensions={DEFECT_RATING_DIMENSIONS}
+    findings={payload.findings}
+    questions={payload.questions}
+    reportTestId={reportTestId}
+  />
+);
+
+/** A V2 Review, shown with the correctness, reachability and impact it was rated by. */
+export const ReachabilityReviewReport: ReportRenderer<
+  ReviewReportPayloadV2
+> = ({ payload, reportTestId }) => (
+  <RatedReviewReport
+    assessment={payload.assessment}
+    dimensions={HISTORICAL_RATING_DIMENSIONS}
+    findings={payload.findings}
+    questions={payload.questions}
+    reportTestId={reportTestId}
+  />
+);
 
 const VERDICT_LABELS: Record<ReviewReportDisposition, string> = {
   [ReviewReportDisposition.Clean]: "Clean",

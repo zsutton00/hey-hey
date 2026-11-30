@@ -1516,7 +1516,7 @@ describe('buildReviewPrompt', () => {
     );
   });
 
-  it('requires a traced trigger for a defect and keeps verification gaps as findings', () => {
+  it('requires a traced trigger for a defect and records evidence gaps instead of rating them', () => {
     const result = buildReviewPrompt({ touchedFiles: [] });
 
     expect(result).toContain(
@@ -1526,7 +1526,10 @@ describe('buildReviewPrompt', () => {
       'If you cannot establish the trigger, leave the concern out of both Findings and Questions',
     );
     expect(result).toContain('is something to check, not evidence that it happens');
-    expect(result).toContain('Verification gaps are findings too');
+    expect(result).not.toContain('Verification gaps are findings too');
+    expect(result).toContain('A gap in evidence is not a finding');
+    expect(result).toContain('as No evidence in the Assessment');
+    expect(result).toContain('Missing browser evidence on its own is a verification gap');
   });
 
   it('rates findings independently with no combined severity', () => {
@@ -1542,7 +1545,7 @@ describe('buildReviewPrompt', () => {
     const optedOut = buildReviewPrompt({ touchedFiles: ['src/a.ts'], includeWalkthrough: false });
 
     for (const result of [plain, optedOut]) {
-      expect(result).toContain('REVIEW report with `schemaVersion: 2`');
+      expect(result).toContain('REVIEW report with `schemaVersion: 3`');
       expect(result).toContain('`get_report_schema`');
       expect(result).toContain('do not restate them');
     }

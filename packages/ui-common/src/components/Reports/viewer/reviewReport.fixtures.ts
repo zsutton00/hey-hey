@@ -4,10 +4,11 @@ import {
   type ReportDto,
   type ReviewReportPayload,
   type ReviewReportPayloadV2,
+  type ReviewReportPayloadV3,
 } from "../../../api";
 
-/** The illustrative Review from the Review Finding Ratings mockup. */
-export const pagingReviewPayload: ReviewReportPayloadV2 = {
+/** A Review saved at version 2, rated by correctness, reachability and impact. */
+export const reachabilityReviewPayload: ReviewReportPayloadV2 = {
   reportType: "REVIEW",
   summary:
     "Reviewed the paging change. It reduces diagnostic reads, but saving a filter after Load more discards loaded pages.",
@@ -96,9 +97,59 @@ export const pagingReviewPayload: ReviewReportPayloadV2 = {
   ],
 };
 
+/** The illustrative Review from the Review Finding Ratings mockup. */
+export const pagingReviewPayload: ReviewReportPayloadV3 = {
+  reportType: "REVIEW",
+  summary: reachabilityReviewPayload.summary,
+  assessment: reachabilityReviewPayload.assessment,
+  findings: [
+    {
+      title: "Saving a filter clears records already loaded",
+      behaviorMismatch: {
+        level: "HIGH",
+        reason:
+          "Loaded pages are replaced by the first page instead of being kept and filtered.",
+      },
+      frequency: {
+        level: "HIGH",
+        reason: "Every time someone saves a filter after loading more.",
+      },
+      productImpact: {
+        level: "HIGH",
+        reason:
+          "The person loses their place and must page again, which the task set out to prevent.",
+      },
+      evidence:
+        "`records/useRecordList.ts:88` calls `setRecords(page)` on save.",
+      recommendation: "Keep loaded pages and re-apply the filter to them.",
+    },
+    {
+      title: "Retrying Load more can show a duplicate record",
+      behaviorMismatch: {
+        level: "LOW",
+        reason: "One record appears twice; the rest of the list is correct.",
+      },
+      frequency: {
+        level: "LOW",
+        reason:
+          "Only after a slow request times out, the user retries and both responses arrive.",
+      },
+      productImpact: {
+        level: "LOW",
+        reason: "A duplicate row is visible until reload.",
+      },
+      evidence:
+        "The timeout in `records/useRecordList.ts:112` enables Retry while the request is still running. Both responses reach the append at line 126.",
+      recommendation:
+        "Ignore the original response once the user retries that page.",
+    },
+  ],
+  questions: reachabilityReviewPayload.questions,
+};
+
 export const buildReviewReport = (
   payload: ReviewReportPayload,
-  schemaVersion = 2,
+  schemaVersion = 3,
 ): ReportDto => ({
   id: "review-report",
   organizationId: "org-1",

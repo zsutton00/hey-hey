@@ -10,6 +10,7 @@ import { ReportViewer } from "../ReportViewer";
 import {
   buildReviewReport,
   pagingReviewPayload,
+  reachabilityReviewPayload,
 } from "./reviewReport.fixtures";
 
 const open = (report: ReportDto, mode: "light" | "dark" = "light") =>
@@ -58,10 +59,11 @@ describe("REVIEW report", () => {
     "shows each finding's three ratings in saved order in %s mode",
     (mode) => {
       const [allHigh, rare] = pagingReviewPayload.findings;
-      // Lowest first, so any ordering by rating would move it. Distinct impact
-      // and reachability levels prove which field each label reads.
+      // Lower first, so any ordering by rating would move it. Distinct levels
+      // prove which field each label reads.
       const lowestFirst = {
         ...rare,
+        behaviorMismatch: { ...rare.behaviorMismatch, level: "HIGH" as const },
         productImpact: { ...rare.productImpact, level: "MEDIUM" as const },
       };
       open(
@@ -76,13 +78,17 @@ describe("REVIEW report", () => {
       expect(first).toHaveTextContent(rare.title);
       expect(second).toHaveTextContent(allHigh.title);
       const chips = within(first).getAllByTestId("review-finding-rating");
-      expect(textOf(chips)).toEqual(["Correctness", "Reachability", "Impact"]);
+      expect(textOf(chips)).toEqual([
+        "Behavior Mismatch",
+        "Frequency",
+        "Product Impact",
+      ]);
 
       const { severities } = createHeyTheme(mode).palette.conversationCard;
       const ratings = [
-        { name: "Correctness · High", tone: severities.high },
-        { name: "Reachability · Low", tone: severities.low },
-        { name: "Impact · Medium", tone: severities.medium },
+        { name: "Behavior Mismatch · High", tone: severities.high },
+        { name: "Frequency · Low", tone: severities.low },
+        { name: "Product Impact · Medium", tone: severities.medium },
       ];
       for (const { name, tone } of ratings) {
         expect(within(first).getByRole("img", { name })).toHaveStyle({
@@ -91,8 +97,8 @@ describe("REVIEW report", () => {
         });
       }
       for (const text of [
-        rare.correctness.reason,
-        rare.reachability.reason,
+        rare.behaviorMismatch.reason,
+        rare.frequency.reason,
         rare.productImpact.reason,
         "enables Retry while the request is still running",
         rare.recommendation,
@@ -104,6 +110,27 @@ describe("REVIEW report", () => {
       ).not.toHaveTextContent(/severity|verdict|overall/i);
     },
   );
+
+  it("keeps a version 2 report's original rating labels and reasons", () => {
+    open(buildReviewReport(reachabilityReviewPayload, 2));
+
+    const [first] = screen.getAllByTestId("review-finding");
+    const [finding] = reachabilityReviewPayload.findings;
+    expect(
+      textOf(within(first).getAllByTestId("review-finding-rating")),
+    ).toEqual(["Correctness", "Reachability", "Impact"]);
+    expect(
+      within(first).getByRole("img", { name: "Correctness · High" }),
+    ).toBeInTheDocument();
+    for (const text of [
+      finding.correctness.reason,
+      finding.reachability.reason,
+      finding.productImpact.reason,
+    ]) {
+      expect(first).toHaveTextContent(text);
+    }
+    expect(first).not.toHaveTextContent(/Behavior Mismatch|Frequency/);
+  });
 
   it("lists questions separately as unrated", () => {
     open(buildReviewReport(pagingReviewPayload));
