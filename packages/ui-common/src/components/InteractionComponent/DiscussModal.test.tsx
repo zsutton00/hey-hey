@@ -2096,7 +2096,6 @@ describe("DiscussModal mode menu", () => {
         within(menuButton).getByTestId("ArrowDropDownIcon"),
       ).toBeInTheDocument();
       expect(screen.getByTestId("discuss-modal-ask")).toBeInTheDocument();
-      expect(screen.queryByTestId("discuss-mode-name")).toBeNull();
 
       const actions = within(screen.getByTestId("modal-primary-actions"))
         .getAllByRole("button")
@@ -2153,7 +2152,9 @@ describe("DiscussModal mode menu", () => {
     expect(
       within(menuButton).getByTestId("ArchitectureOutlinedIcon"),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("discuss-mode-name")).toHaveTextContent("Design");
+    expect(
+      screen.getByRole("button", { name: "Start Design" }),
+    ).toHaveTextContent(/^Start Design$/);
     expect(screen.queryByTestId("discuss-modal-ask")).toBeNull();
 
     await userEvent.click(screen.getByTestId("discuss-modal-submit"));
@@ -2182,7 +2183,9 @@ describe("DiscussModal mode menu", () => {
     expect(
       screen.getByRole("button", { name: "Mode: Conversation" }),
     ).toBeInTheDocument();
-    expect(screen.queryByTestId("discuss-mode-name")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Start Conversation" }),
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("discuss-modal-ask"));
     expect(props.onSubmit.mock.calls[1]?.[0]).not.toHaveProperty(
       "sessionMethod",
@@ -2203,10 +2206,33 @@ describe("DiscussModal mode menu", () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ sessionMethod: "design" }),
     );
-    expect(screen.getByTestId("discuss-mode-name")).toHaveTextContent("Design");
+    expect(
+      screen.getByRole("button", { name: "Start Design" }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("mock-editor-input")).toHaveValue(
       "Design the retry flow",
     );
+  });
+
+  it("shows launch progress on the start button while Design is starting", async () => {
+    const { props, rerender } = renderModal({ offersModes: true });
+
+    typePrompt("Design the retry flow");
+    await chooseMode("design");
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+    rerender(
+      <MemoryRouter>
+        <DiscussModal {...props} isLoading />
+      </MemoryRouter>,
+    );
+
+    const start = screen.getByRole("button", {
+      name: "Start Design, starting conversation",
+    });
+    expect(start).toBeDisabled();
+    expect(
+      within(start).getByRole("progressbar", { name: "Starting conversation" }),
+    ).toBeInTheDocument();
   });
 
   it("opens on Conversation again after a Design start when the owner keeps the modal mounted", async () => {
@@ -2234,7 +2260,6 @@ describe("DiscussModal mode menu", () => {
     expect(
       screen.getByRole("button", { name: "Mode: Conversation" }),
     ).toBeInTheDocument();
-    expect(screen.queryByTestId("discuss-mode-name")).toBeNull();
     expect(screen.getByTestId("discuss-modal-ask")).toBeInTheDocument();
   });
 
@@ -2252,7 +2277,7 @@ describe("DiscussModal mode menu", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the selected mode's name as visible text on narrow screens", async () => {
+  it("names the selected mode on the start button on narrow screens", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("max-width:899"),
       media: query,
@@ -2263,14 +2288,14 @@ describe("DiscussModal mode menu", () => {
     }));
     renderModal({ offersModes: true });
 
-    await chooseMode("design");
-
-    expect(screen.getByTestId("discuss-mode-name")).toHaveTextContent(
-      /^Design$/,
-    );
     expect(
       screen.getByRole("button", { name: "Start Conversation" }),
     ).toHaveTextContent(/^Start$/);
+    await chooseMode("design");
+
+    expect(
+      screen.getByRole("button", { name: "Start Design" }),
+    ).toHaveTextContent(/^Start Design$/);
     vi.unstubAllGlobals();
   });
 });
