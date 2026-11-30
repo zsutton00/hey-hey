@@ -32,14 +32,48 @@ import { isGitHubPullRequestLocator } from './github-pull-request.mapper';
 
 export class UnsupportedStoredLocatorException extends ServerStateException {
   constructor(
-    readonly recordType: ExternalRecordType,
+    /** As stored, so it may be a type this release does not know. */
+    readonly recordType: string,
     readonly schemaVersion: number,
+    diagnostic = 'Stored locator does not match the GitHub pull request locator schema',
   ) {
-    super(
-      'EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED',
-      'Stored locator does not match the GitHub pull request locator schema',
-    );
+    super('EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED', diagnostic);
   }
+}
+
+/**
+ * A newer release can store a provider or record type that this one does not know.
+ * Prisma throws on reading such a row, so Prisma record reads leave those rows out.
+ */
+const KNOWN_TYPES_ONLY = {
+  provider: { in: Object.values(ExternalRecordProvider) },
+  recordType: { in: Object.values(ExternalRecordType) },
+} satisfies Prisma.ExternalRecordWhereInput;
+
+/**
+ * Rows read at a time once a listing's first read has run into unreadable rows, so
+ * a long run of them costs few reads.
+ */
+const LIST_CONTINUATION_BATCH_SIZE = 100;
+
+interface UnknownTypeRow {
+  id: string;
+  provider: string;
+  recordType: string;
+  schemaVersion: number;
+}
+
+/** A row as stored, so its provider and record type may be unknown to this release. */
+type StoredRecordRow = Omit<ExternalRecord, 'provider' | 'recordType'> & {
+  provider: string;
+  recordType: string;
+};
+
+function isKnownTypeRow(row: StoredRecordRow): row is ExternalRecord {
+  return (
+    Object.values<string>(ExternalRecordProvider).includes(row.provider) &&
+    Object.values<string>(ExternalRecordType).includes(row.recordType)
+  );
 }
 
 export interface ExternalRecordUpsertInput {
@@ -126,16 +160,30 @@ export class ExternalRecordService {
     externalRecordId: ExternalRecordId,
   ): Promise<ExternalRecordDto> {
     const record = await this.prisma.db.externalRecord.findFirst({
-      where: { id: externalRecordId, organizationId, projectId },
+      where: {
+        id: externalRecordId,
+        organizationId,
+        projectId,
+        ...KNOWN_TYPES_ONLY,
+      },
     });
 
-    if (!record) {
-      throw new NotFoundException(
-        `External Record ${externalRecordId} not found in this project`,
-      );
+    if (record) {
+      return this.toDto(record);
     }
 
-    return this.toDto(record);
+    const unknown = await this.findUnknownTypeRow(
+      organizationId,
+      projectId,
+      externalRecordId,
+    );
+    if (unknown) {
+      throw this.unknownTypeException(unknown);
+    }
+
+    throw new NotFoundException(
+      `External Record ${externalRecordId} not found in this project`,
+    );
   }
 
   async list(
@@ -154,85 +202,41 @@ export class ExternalRecordService {
       );
     }
 
-    const and: Prisma.ExternalRecordWhereInput[] = [];
     const startDate = this.parseDate('startDate', filters.startDate);
     const endDate = this.parseDate('endDate', filters.endDate);
     const query = filters.query?.trim();
+    const cursor = filters.cursor
+      ? this.decodeCursor(filters.cursor)
+      : undefined;
 
+    const conditions = [
+      Prisma.sql`organization_id = ${organizationId}`,
+      Prisma.sql`project_id = ${projectId}`,
+    ];
+    if (filters.provider) {
+      conditions.push(
+        Prisma.sql`provider = ${filters.provider}::text::external_record_provider`,
+      );
+    }
+    if (filters.recordType) {
+      conditions.push(
+        Prisma.sql`record_type = ${filters.recordType}::text::external_record_type`,
+      );
+    }
+    if (startDate) {
+      conditions.push(Prisma.sql`observed_at >= ${startDate}`);
+    }
+    if (endDate) {
+      conditions.push(Prisma.sql`observed_at <= ${endDate}`);
+    }
     if (query) {
-      and.push({
-        OR: [
-          { displayLabel: { contains: query, mode: 'insensitive' } },
-          { providerExternalId: { contains: query, mode: 'insensitive' } },
-        ],
-      });
+      const pattern = `%${query}%`;
+      conditions.push(
+        Prisma.sql`(display_label ILIKE ${pattern} OR provider_external_id ILIKE ${pattern})`,
+      );
     }
 
-    if (filters.cursor) {
-      const cursor = this.decodeCursor(filters.cursor);
-      const cursorDate = new Date(cursor.observedAt);
-      and.push({
-        OR: [
-          { observedAt: { lt: cursorDate } },
-          { observedAt: cursorDate, id: { lt: cursor.id } },
-        ],
-      });
-    }
-
-    const rows = await this.prisma.db.externalRecord.findMany({
-      where: {
-        organizationId,
-        projectId,
-        ...(filters.provider ? { provider: filters.provider } : {}),
-        ...(filters.recordType ? { recordType: filters.recordType } : {}),
-        ...(startDate || endDate
-          ? {
-              observedAt: {
-                ...(startDate ? { gte: startDate } : {}),
-                ...(endDate ? { lte: endDate } : {}),
-              },
-            }
-          : {}),
-        ...(and.length > 0 ? { AND: and } : {}),
-      },
-      orderBy: [{ observedAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-    });
-
-    const page = rows.slice(0, limit);
-    const last = page[page.length - 1];
-    const nextCursor =
-      rows.length > limit && last ? this.encodeCursor(last) : null;
-
-    return {
-      records: page.map((row) => this.toDto(row)),
-      nextCursor,
-    };
-  }
-
-  /** Finds the record projected for a GitHub pull request, by the locator the record stores. */
-  async findGitHubPullRequest(
-    organizationId: OrganizationId,
-    projectId: ProjectId,
-    repositoryName: string,
-    pullRequestNumber: number,
-  ): Promise<ExternalRecord[]> {
-    return this.prisma.db.externalRecord.findMany({
-      where: {
-        organizationId,
-        projectId,
-        provider: ExternalRecordProvider.GITHUB,
-        recordType: ExternalRecordType.GITHUB_PULL_REQUEST,
-        AND: [
-          { locator: { path: ['repositoryName'], equals: repositoryName } },
-          {
-            locator: { path: ['pullRequestNumber'], equals: pullRequestNumber },
-          },
-        ],
-      },
-      orderBy: { createdAt: 'asc' },
-      take: 2,
-    });
+    return this.readListPage(conditions, cursor, limit);
   }
 
   toDto(record: ExternalRecord): ExternalRecordDto {
@@ -445,6 +449,146 @@ export class ExternalRecordService {
     );
   }
 
+  /**
+   * Reads older rows in order until the page is full and one more readable row shows
+   * that another page exists, so unreadable rows never shorten or empty a page. The
+   * continuation cursor sits just before that row, so the next page does not read
+   * the unreadable rows in between again.
+   */
+  private async readListPage(
+    conditions: Prisma.Sql[],
+    cursor: ListCursor | undefined,
+    limit: number,
+  ): Promise<ExternalRecordListResponseDto> {
+    const records: ExternalRecordDto[] = [];
+    let after = cursor;
+    let batchSize = limit + 1;
+
+    while (true) {
+      const batch = await this.readListRows(conditions, after, batchSize);
+
+      for (const row of batch) {
+        const dto = this.toListedDto(row);
+        if (dto && after && records.length === limit) {
+          return { records, nextCursor: this.encodeCursor(after) };
+        }
+        if (dto) {
+          records.push(dto);
+        }
+        after = this.positionOf(row);
+      }
+
+      if (batch.length < batchSize) {
+        return { records, nextCursor: null };
+      }
+      batchSize = LIST_CONTINUATION_BATCH_SIZE;
+    }
+  }
+
+  /** Raw SQL so that one read also returns the rows Prisma cannot decode. */
+  private async readListRows(
+    conditions: Prisma.Sql[],
+    after: ListCursor | undefined,
+    count: number,
+  ): Promise<StoredRecordRow[]> {
+    const where = after
+      ? [
+          ...conditions,
+          Prisma.sql`(observed_at, id) < (${new Date(after.observedAt)}, ${after.id})`,
+        ]
+      : conditions;
+
+    return this.prisma.db.$queryRaw<StoredRecordRow[]>`
+      SELECT id,
+             organization_id AS "organizationId",
+             project_id AS "projectId",
+             integration_id AS "integrationId",
+             provider::text AS "provider",
+             record_type::text AS "recordType",
+             provider_external_id AS "providerExternalId",
+             source_url AS "sourceUrl",
+             display_label AS "displayLabel",
+             observed_at AS "observedAt",
+             source_updated_at AS "sourceUpdatedAt",
+             revision,
+             schema_version AS "schemaVersion",
+             locator,
+             created_at AS "createdAt",
+             updated_at AS "updatedAt"
+      FROM external_records
+      WHERE ${Prisma.join(where, ' AND ')}
+      ORDER BY observed_at DESC, id DESC
+      LIMIT ${count}
+    `;
+  }
+
+  /** The row's DTO, or undefined after logging why the row cannot be read. */
+  private toListedDto(row: StoredRecordRow): ExternalRecordDto | undefined {
+    try {
+      if (!isKnownTypeRow(row)) {
+        throw this.unknownTypeException(row);
+      }
+      return this.toDto(row);
+    } catch (error) {
+      if (!(error instanceof UnsupportedStoredLocatorException)) {
+        throw error;
+      }
+      this.logOmittedRow(row.organizationId, row.projectId, row.id, error);
+      return undefined;
+    }
+  }
+
+  private logOmittedRow(
+    organizationId: string,
+    projectId: string,
+    externalRecordId: string,
+    cause: UnsupportedStoredLocatorException,
+  ): void {
+    this.logger.warn('External Record left out of the list: unreadable', {
+      organizationId,
+      projectId,
+      externalRecordId,
+      code: cause.errorCode,
+      recordType: cause.recordType,
+      schemaVersion: cause.schemaVersion,
+      reason: cause.diagnostic,
+    });
+  }
+
+  /** Raw SQL because Prisma cannot decode the values being looked for. */
+  private async findUnknownTypeRow(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    externalRecordId: ExternalRecordId,
+  ): Promise<UnknownTypeRow | undefined> {
+    const [row] = await this.prisma.db.$queryRaw<UnknownTypeRow[]>`
+      SELECT id,
+             provider::text AS "provider",
+             record_type::text AS "recordType",
+             schema_version AS "schemaVersion"
+      FROM external_records
+      WHERE organization_id = ${organizationId}
+        AND project_id = ${projectId}
+        AND id = ${externalRecordId}
+        AND (
+          provider::text NOT IN (${Prisma.join(Object.values(ExternalRecordProvider))})
+          OR record_type::text NOT IN (${Prisma.join(Object.values(ExternalRecordType))})
+        )
+    `;
+
+    return row;
+  }
+
+  private unknownTypeException(
+    row: UnknownTypeRow,
+  ): UnsupportedStoredLocatorException {
+    return new UnsupportedStoredLocatorException(
+      row.recordType,
+      row.schemaVersion,
+      `This release does not know provider ${row.provider} with record type ${row.recordType}`,
+    );
+  }
+
   private parseDate(name: string, value: string | undefined): Date | undefined {
     if (value === undefined) {
       return undefined;
@@ -458,11 +602,11 @@ export class ExternalRecordService {
     return parsed;
   }
 
-  private encodeCursor(record: ExternalRecord): string {
-    const cursor: ListCursor = {
-      observedAt: record.observedAt.toISOString(),
-      id: record.id,
-    };
+  private positionOf(record: StoredRecordRow): ListCursor {
+    return { observedAt: record.observedAt.toISOString(), id: record.id };
+  }
+
+  private encodeCursor(cursor: ListCursor): string {
     return Buffer.from(JSON.stringify(cursor)).toString('base64url');
   }
 

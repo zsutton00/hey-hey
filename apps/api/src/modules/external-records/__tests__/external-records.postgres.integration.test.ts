@@ -1,7 +1,7 @@
 import { OutboxStore } from 'src/services/outbox-store.service';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { ExecutionContext, INestApplication } from '@nestjs/common';
+import { ExecutionContext, INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
   ExternalRecordProvider,
@@ -39,6 +39,7 @@ import { AgentSessionService } from 'src/services/agent-session.service';
 import { ConversationService } from 'src/services/conversation.service';
 import { ConversationWorkflowService } from 'src/services/workflows/conversation-workflow.service';
 import { WorkflowTypeRegistryService } from 'src/services/workflows/workflow-type-registry.service';
+import { AgentEdgeClientService } from 'src/services/agent-edge-client.service';
 import { ExternalRecordAssociationService } from '../external-record-association.service';
 import { ExternalRecordController } from '../external-record.controller';
 import { GitHubMergeProjector } from '../github-merge-projector.service';
@@ -49,7 +50,7 @@ import {
 
 // The shipped Flyway migrations on a populated PostgreSQL engine. By default that is the
 // in-process PGlite engine, which serves one connection, so it proves the schema, the
-// authorization wiring, the legacy backfill and ordering, but not row locking between
+// authorization wiring and ordering, but not row locking between
 // connections. Set EXTERNAL_RECORD_DB_URL to a migrated multi-connection PostgreSQL
 // (with connection_limit >= 10) to also run the concurrent-writer test.
 jest.setTimeout(180_000);
@@ -525,6 +526,267 @@ describe('External Records on PostgreSQL', () => {
       expect(new Set(seen)).toEqual(new Set(created));
     });
 
+    // Adds an enum value to the database, so it only runs on the disposable engine.
+    const itInMemory = realServerUrl ? it.skip : it;
+
+    itInMemory(
+      'answers unreadable stored records with the shared error and lists the readable ones',
+      async () => {
+        const mixed = await seedTenant();
+        const base = new Date('2026-09-03T00:00:00.000Z').getTime();
+        const seed = async (index: number) =>
+          (
+            await records.upsert(
+              upsertInput(mixed, {
+                providerExternalId: `mixed-${index}`,
+                displayLabel: `hey-hey/api #${index}: Mixed`,
+                observedAt: new Date(base - index * 1000),
+              }),
+            )
+          ).record.id;
+        // Newest first. A whole batch of unreadable rows separates the readable ones.
+        const ids: string[] = [];
+        for (let index = 0; index < 8; index += 1) {
+          ids.push(await seed(index));
+        }
+        const [newer, older, unknownLocator, first, a, b, unknownType, last] =
+          ids as [
+            string,
+            string,
+            string,
+            string,
+            string,
+            string,
+            string,
+            string,
+          ];
+        const rewrite = (id: string, schemaVersion: number, locator: object) =>
+          prisma.db.externalRecord.update({
+            where: { id },
+            data: { schemaVersion, locator },
+          });
+        await rewrite(newer, 2, {
+          type: 'GITHUB_PULL_REQUEST',
+          repository: { owner: 'hey-hey', name: 'api' },
+          pullRequestNumber: 1,
+        });
+        await rewrite(older, 1, { repositoryName: 'hey-hey/api' });
+        await rewrite(unknownLocator, 1, { type: 'GITHUB_ISSUE', number: 3 });
+        await rewrite(a, 2, { type: 'GITHUB_PULL_REQUEST' });
+        await rewrite(b, 2, { type: 'GITHUB_PULL_REQUEST' });
+        // What a newer release leaves behind: a type this client cannot decode.
+        await prisma.db.$executeRawUnsafe(
+          `ALTER TYPE external_record_type ADD VALUE IF NOT EXISTS 'FUTURE_TYPE'`,
+        );
+        await prisma.db
+          .$executeRaw`UPDATE external_records SET record_type = 'FUTURE_TYPE' WHERE id = ${unknownType}`;
+
+        const warnings = jest.spyOn(Logger.prototype, 'warn');
+        const listUrl = `/api/v1/organizations/${mixed.organizationId}/projects/${mixed.projectId}/external-records`;
+        const get = (suffix: string, userId = mixed.memberId) =>
+          request(app.getHttpServer())
+            .get(`${listUrl}${suffix}`)
+            .set('x-test-user', userId);
+
+        const page1 = await get('?limit=1').expect(200);
+        expect(page1.body.records.map((r: { id: string }) => r.id)).toEqual([
+          first,
+        ]);
+        const page2 = await get(
+          `?limit=1&cursor=${page1.body.nextCursor}`,
+        ).expect(200);
+        expect(page2.body.records.map((r: { id: string }) => r.id)).toEqual([
+          last,
+        ]);
+        expect(page2.body.nextCursor).toBeNull();
+
+        const unreadable = [newer, older, unknownLocator, a, b, unknownType];
+        // The second page does not read the gap between the two matches again.
+        expect(warnings).toHaveBeenCalledTimes(unreadable.length);
+        for (const externalRecordId of unreadable) {
+          expect(warnings).toHaveBeenCalledWith(
+            'External Record left out of the list: unreadable',
+            expect.objectContaining({
+              externalRecordId,
+              code: 'EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED',
+              reason: expect.any(String),
+            }),
+          );
+        }
+        expect(warnings).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            externalRecordId: unknownType,
+            recordType: 'FUTURE_TYPE',
+          }),
+        );
+        warnings.mockRestore();
+
+        github.factory.mockClear();
+        for (const externalRecordId of unreadable) {
+          for (const suffix of ['', '/current-source']) {
+            const response = await get(`/${externalRecordId}${suffix}`).expect(
+              502,
+            );
+            expect(response.body).toEqual({
+              externalRecordId,
+              message:
+                'We encountered an error retrieving the data for this external record.',
+            });
+          }
+        }
+        expect(github.factory).not.toHaveBeenCalled();
+
+        // An unreadable row stays invisible outside its project.
+        await request(app.getHttpServer())
+          .get(
+            `/api/v1/organizations/${mixed.organizationId}/projects/${mixed.otherProjectId}/external-records/${unknownType}`,
+          )
+          .set('x-test-user', mixed.memberId)
+          .expect(404);
+      },
+    );
+
+    itInMemory(
+      'logs every unknown-type row the requested listing traverses, and no others',
+      async () => {
+        const future = await seedTenant();
+        const base = new Date('2026-09-04T00:00:00.000Z').getTime();
+        const at = (second: number) => new Date(base - second * 1000);
+        const seed = async (name: string, second: number, label = 'Plain') =>
+          (
+            await records.upsert(
+              upsertInput(future, {
+                providerExternalId: name,
+                displayLabel: `hey-hey/api ${name}: ${label}`,
+                observedAt: at(second),
+              }),
+            )
+          ).record.id;
+
+        // Newest first: unknown rows ahead of, between and behind the readable
+        // ones, with more than 100 of them inside a single page.
+        const head = await seed('head', 0);
+        const newest = await seed('known-newest', 10);
+        const middle: string[] = [];
+        for (let index = 0; index < 105; index += 1) {
+          middle.push(await seed(`middle-${index}`, 20 + index));
+        }
+        const needle = await seed('needle', 200, 'Needle');
+        // Three rows share one instant; ids break the tie, so the readable row
+        // takes the middle id and has an unknown row on each side of it.
+        const [below, known, above] = (
+          [
+            await seed('tie-a', 300),
+            await seed('tie-b', 300),
+            await seed('tie-c', 300),
+          ] as const
+        )
+          .slice()
+          .sort() as [string, string, string];
+        await prisma.db.externalRecord.update({
+          where: { id: known },
+          data: { displayLabel: 'hey-hey/api known-middle: Needle' },
+        });
+        const lower = await seed('lower', 400);
+        const oldest = await seed('known-oldest', 500);
+        const tail = await seed('tail', 600, 'Needle');
+        const unknown = [head, ...middle, needle, above, below, lower, tail];
+
+        await prisma.db.$executeRawUnsafe(
+          `ALTER TYPE external_record_type ADD VALUE IF NOT EXISTS 'FUTURE_TYPE'`,
+        );
+        for (const id of unknown) {
+          await prisma.db
+            .$executeRaw`UPDATE external_records SET record_type = 'FUTURE_TYPE' WHERE id = ${id}`;
+        }
+
+        const warnings = jest.spyOn(Logger.prototype, 'warn');
+        const list = async (query: Record<string, string | number>) => {
+          warnings.mockClear();
+          const response = await request(app.getHttpServer())
+            .get(
+              `/api/v1/organizations/${future.organizationId}/projects/${future.projectId}/external-records`,
+            )
+            .query(query)
+            .set('x-test-user', future.memberId)
+            .expect(200);
+          const logged = warnings.mock.calls.map(([message, detail]) => {
+            expect(message).toBe(
+              'External Record left out of the list: unreadable',
+            );
+            expect(detail).toMatchObject({
+              projectId: future.projectId,
+              code: 'EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED',
+              recordType: 'FUTURE_TYPE',
+              reason: expect.stringContaining('FUTURE_TYPE'),
+            });
+            return (detail as { externalRecordId: string }).externalRecordId;
+          });
+          return {
+            ids: (response.body.records as { id: string }[]).map((r) => r.id),
+            nextCursor: response.body.nextCursor as string | null,
+            logged: logged.sort(),
+          };
+        };
+        const sorted = (...ids: string[]) => ids.sort();
+
+        const first = await list({ limit: 1 });
+        expect(first.ids).toEqual([newest]);
+        // The page reads one readable row ahead, and stops there.
+        expect(first.logged).toEqual(sorted(head, ...middle, needle, above));
+
+        const second = await list({ limit: 1, cursor: first.nextCursor! });
+        expect(second.ids).toEqual([known]);
+        // The rows the first page read ahead through are not named again.
+        expect(second.logged).toEqual(sorted(below, lower));
+
+        const third = await list({ limit: 1, cursor: second.nextCursor! });
+        expect(third.ids).toEqual([oldest]);
+        expect(third.nextCursor).toBeNull();
+        expect(third.logged).toEqual([tail]);
+        expect(
+          sorted(...first.logged, ...second.logged, ...third.logged),
+        ).toEqual(sorted(...unknown));
+
+        // A cursor issued by an earlier release names the last returned record,
+        // ahead of the unreadable rows, and still continues from there.
+        const earlier = await list({
+          limit: 1,
+          cursor: Buffer.from(
+            JSON.stringify({
+              observedAt: at(10).toISOString(),
+              id: newest,
+            }),
+          ).toString('base64url'),
+        });
+        expect(earlier.ids).toEqual([known]);
+        expect(earlier.logged).toEqual(
+          sorted(...middle, needle, above, below, lower),
+        );
+
+        const searched = await list({ query: 'needle' });
+        expect(searched.ids).toEqual([known]);
+        expect(searched.logged).toEqual(sorted(needle, tail));
+
+        const dated = await list({
+          startDate: at(450).toISOString(),
+          endDate: at(250).toISOString(),
+        });
+        expect(dated.ids).toEqual([known]);
+        expect(dated.logged).toEqual(sorted(above, below, lower));
+
+        const typed = await list({ recordType: 'GITHUB_PULL_REQUEST' });
+        expect(typed.ids).toEqual([newest, known, oldest]);
+        expect(typed.logged).toEqual([]);
+
+        const provided = await list({ provider: 'GITHUB' });
+        expect(provided.logged).toEqual(sorted(...unknown));
+
+        warnings.mockRestore();
+      },
+    );
+
     it('reaches and opens the 101st match through the continuation cursor', async () => {
       const pageTenant = await seedTenant();
       const base = new Date('2026-09-02T00:00:00.000Z').getTime();
@@ -646,6 +908,105 @@ describe('External Records on PostgreSQL', () => {
     });
   });
 
+  describe('merge task association', () => {
+    const seedTasks = async (
+      tenant: Tenant,
+      projectId: ProjectId,
+      ids: string[],
+    ) => {
+      await prisma.db.task.createMany({
+        data: ids.map((id) => ({
+          id,
+          name: 'Linked task',
+          organizationId: tenant.organizationId,
+          projectId,
+        })),
+      });
+      return ids;
+    };
+
+    it.each([0, 1, 25])(
+      'links a task only when it is the sole eligible one of %i',
+      async (eligibleCount) => {
+        const linkTenant = await seedTenant();
+        const eligible = await seedTasks(
+          linkTenant,
+          linkTenant.projectId,
+          Array.from({ length: eligibleCount }, () => randomUUID()),
+        );
+        // Tasks of another project, ordered ahead of every random ID.
+        const ineligible = await seedTasks(
+          linkTenant,
+          linkTenant.otherProjectId,
+          [1, 2, 3].map(
+            () => `00000000-${randomUUID().slice('00000000-'.length)}`,
+          ),
+        );
+        const { record } = await records.upsert(upsertInput(linkTenant));
+        const artifact = await prisma.db.artifact.create({
+          data: {
+            organizationId: linkTenant.organizationId,
+            projectId: linkTenant.projectId,
+            type: 'DECISION',
+            sourceType: 'GITHUB_PULL_REQUEST',
+            sourceId: 'hey-hey/api:12',
+            data: {},
+            taskRelations: {
+              create: [...ineligible, ...eligible].map((taskId) => ({
+                taskId,
+              })),
+            },
+          },
+        });
+        const createEdge = jest.fn<
+          Promise<{ id: string }>,
+          Parameters<AgentEdgeClientService['create']>
+        >(async () => ({ id: 'edge' }));
+        const warnings = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => undefined);
+
+        await new ExternalRecordAssociationService(
+          prisma,
+          { create: createEdge } as never,
+          () => 'token',
+        ).enrichMerge(
+          record,
+          {
+            repositoryName: 'hey-hey/api',
+            pullRequestId: 100,
+            pullRequestNumber: 12,
+            pullRequestTitle: 'First title',
+            pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
+            mergedAt: T0.toISOString(),
+            actorLogin: 'octocat',
+            acceptedAt: T1.toISOString(),
+          },
+          'event',
+        );
+
+        expect(
+          createEdge.mock.calls.map((call) => call[2].targetNodeId),
+        ).toEqual(
+          eligibleCount === 1 ? [artifact.id, eligible[0]] : [artifact.id],
+        );
+        if (eligibleCount > 1) {
+          expect(warnings).toHaveBeenCalledTimes(1);
+          const [, diagnostic] = warnings.mock.calls[0] as [
+            string,
+            { taskIds: string[] },
+          ];
+          expect(diagnostic.taskIds).toHaveLength(2);
+          expect(eligible).toEqual(expect.arrayContaining(diagnostic.taskIds));
+        } else {
+          expect(warnings).not.toHaveBeenCalled();
+        }
+
+        warnings.mockRestore();
+      },
+    );
+  });
+
   describe('merge notification reload', () => {
     it('reads a new merge notification with no task back through a fresh request and opens its record', async () => {
       const mergeTenant = await seedTenant();
@@ -672,13 +1033,13 @@ describe('External Records on PostgreSQL', () => {
         { getMessage: jest.fn() } as never,
         undefined,
       );
+      const publishStatusChange = jest.fn();
       const freshNotificationService = () =>
         new NotificationService(
           new ProjectAccessService(prisma),
           prisma,
           { emitSystemNotification: jest.fn() } as unknown as WebsocketGateway,
-          { publish: jest.fn() } as unknown as DomainEventPublisher,
-          records,
+          { publish: publishStatusChange } as unknown as DomainEventPublisher,
         );
       const inboxId = randomUUID();
       const event = {
@@ -754,105 +1115,26 @@ describe('External Records on PostgreSQL', () => {
         .expect((response) =>
           expect(response.body.id).toBe(projected!.record.id),
         );
-    });
-  });
 
-  describe('legacy merge notification backfill', () => {
-    const notificationService = () =>
-      new NotificationService(
-        new ProjectAccessService(prisma),
-        prisma,
-        { emitSystemNotification: jest.fn() } as unknown as WebsocketGateway,
-        { publish: jest.fn() } as unknown as DomainEventPublisher,
-        records,
-      );
+      for (const [change, status] of [
+        ['markRead', 'read'],
+        ['dismiss', 'dismissed'],
+      ] as const) {
+        publishStatusChange.mockClear();
 
-    const seedLegacy = (pullRequestNumber: number, extra = {}) => {
-      const id = randomUUID();
-      return prisma.db.notification
-        .create({
-          data: {
-            id,
-            organizationId: tenant.organizationId,
-            userId: tenant.memberId,
-            projectId: tenant.projectId,
-            eventType: 'pull_request.merged',
-            entityId: tenant.projectId,
-            entityType: 'PROJECT',
-            entityTitle: 'Project A',
-            affectedEntities: [{ id: tenant.projectId, type: 'PROJECT' }],
-            payload: {
-              repositoryName: 'legacy/repo',
-              pullRequestNumber,
-              pullRequestTitle: 'Legacy merge',
-              pullRequestUrl: `https://github.com/legacy/repo/pull/${pullRequestNumber}`,
-              mergedAt: T0.toISOString(),
-              actorLogin: 'octocat',
-              ...extra,
-            },
-            createdAt: new Date(),
-          },
-        })
-        .then(() => id);
-    };
+        const changed = await freshNotificationService()[change](
+          mergeTenant.organizationId,
+          mergeTenant.memberId,
+          merge.id,
+        );
 
-    it('persists the reference, then reads it again after the repository locator changes; unresolvable rows are skipped', async () => {
-      const { record } = await records.upsert(
-        upsertInput(tenant, {
-          providerExternalId: 'legacy-1',
-          displayLabel: 'legacy/repo #7: Legacy merge',
-          locator: {
-            type: GitHubPullRequestLocator.TypeEnum.GithubPullRequest,
-            repositoryName: 'legacy/repo',
-            pullRequestNumber: 7,
-          },
-        }),
-      );
-      const resolvable = await seedLegacy(7, { taskId: randomUUID() });
-      const unresolvable = await seedLegacy(8);
-      const service = notificationService();
-      const list = () =>
-        service.listNotifications({
-          organizationId: tenant.organizationId,
-          actorUserId: tenant.memberId,
-          limit: 50,
-          offset: 0,
-        });
-
-      const first = await list();
-
-      const ids = first.data.map((entry) => entry.id);
-      expect(ids).toContain(resolvable);
-      expect(ids).not.toContain(unresolvable);
-      const stored = await prisma.db.notification.findUniqueOrThrow({
-        where: { id: resolvable },
-      });
-      expect(stored).toMatchObject({
-        entityId: record.id,
-        entityType: 'EXTERNAL_RECORD',
-        entityTitle: 'legacy/repo #7: Legacy merge',
-      });
-      expect(stored.payload).toMatchObject({ externalRecordId: record.id });
-
-      // The record's locator moves on; the persisted reference must still resolve.
-      await prisma.db.externalRecord.update({
-        where: { id: record.id },
-        data: {
-          locator: {
-            type: 'GITHUB_PULL_REQUEST',
-            repositoryName: 'renamed/repo',
-            pullRequestNumber: 7,
-          },
-        },
-      });
-      const second = await list();
-
-      const reread = second.data.find((entry) => entry.id === resolvable);
-      expect(reread).toMatchObject({
-        entityId: record.id,
-        payload: { externalRecordId: record.id },
-      });
-      expect(stored.payload).toMatchObject({ taskId: expect.any(String) });
+        expect(changed).toMatchObject({ id: merge.id, status });
+        expect(publishStatusChange).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payload: expect.objectContaining({ notification: changed }),
+          }),
+        );
+      }
     });
   });
 });
