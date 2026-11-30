@@ -404,6 +404,27 @@ export const coordinateTaskMonitorWorkEffect = (
   ...(options.judgment ? { judgment: options.judgment } : {}),
 });
 
+/**
+ * Records the selected node as failed and coordinates the next node whose dependencies are done.
+ * A person's mark-as-failed and the monitor agent's both arrive here, so they behave the same.
+ */
+export const markSelectedNodeFailedEffect = (
+  context: TaskMonitorMachineContext,
+  reason: string,
+): CoordinateTaskMonitorWorkEffect => {
+  const taskId = context.selectedTaskId;
+  if (taskId === null) {
+    throw new Error('Mark-as-failed requires a selected monitor node.');
+  }
+  const agentSessionId = context.activeRunAgentSessionId;
+
+  return {
+    ...coordinateTaskMonitorWorkFromContext(context, { cursor: context.cursor ?? 0 }),
+    markFailed: { taskId, reason },
+    ...(agentSessionId ? { interruptAgentSessionId: agentSessionId } : {}),
+  };
+};
+
 export const coordinateTaskMonitorWorkFromContext = (
   context: TaskMonitorMachineContext,
   options: {

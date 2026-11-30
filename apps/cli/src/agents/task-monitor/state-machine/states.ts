@@ -7,6 +7,7 @@ import {
   coordinateTaskMonitorWorkEffect,
   coordinateTaskMonitorWorkFromContext,
   deliverTaskMonitorReviewEffect,
+  markSelectedNodeFailedEffect,
   projectTaskMonitorOutcomeJudgmentEffect,
   createTaskMonitorAgentSessionEffectFromContext,
   createTaskMonitorConversationEffectFromContext,
@@ -21,6 +22,7 @@ import {
 import type { TaskMonitorMachineEvent } from './events';
 import {
   agentMayAct,
+  agentMarkNodeFailedParameters,
   applySupervisionDecisionParameters,
   coordinatorInvalidTransitions,
   matchesCoordinationOutcome,
@@ -115,13 +117,7 @@ const markSelectedNodeFailed = {
     type: 'coordinateTaskMonitorWork',
     params: ({ context, event }: ActionParameters) => {
       if (event.type !== 'MARK_NODE_FAILED') throw new Error('Expected MARK_NODE_FAILED.');
-      const { taskId, reason } = event;
-      const agentSessionId = context.activeRunAgentSessionId;
-      return {
-        ...coordinateTaskMonitorWorkFromContext(context, { cursor: context.cursor ?? 0 }),
-        markFailed: { taskId, reason },
-        ...(agentSessionId ? { interruptAgentSessionId: agentSessionId } : {}),
-      };
+      return markSelectedNodeFailedEffect(context, event.reason);
     },
   },
 } as const;
@@ -163,13 +159,32 @@ export const taskMonitorWorkStates = {
         ],
       },
       on: {
-        AGENT_SUPERVISION_DECISION: {
-          guard: and(['acceptsAgentSupervisionDecision', agentMayAct]),
-          actions: [
-            'storeCoordinatorDecision',
-            { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
-          ],
-        },
+        AGENT_SUPERVISION_DECISION: [
+          {
+            guard: and([
+              'acceptsAgentSupervisionDecision',
+              agentMayAct,
+              'agentMarksSelectedNodeFailed',
+            ]),
+            target: 'COORDINATING',
+            reenter: true,
+            actions: [
+              'storeAgentNodeFailure',
+              { type: 'coordinateTaskMonitorWork', params: agentMarkNodeFailedParameters },
+            ],
+          },
+          {
+            guard: and([
+              'acceptsAgentSupervisionDecision',
+              agentMayAct,
+              'isAgentDecisionForSupervisionEffect',
+            ]),
+            actions: [
+              'storeCoordinatorDecision',
+              { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
+            ],
+          },
+        ],
         COORDINATOR_DECISION_INVALID: coordinatorInvalidTransitions,
         COORDINATOR_CORRECTION_DEFERRED: {
           guard: 'matchesTaskMonitor',

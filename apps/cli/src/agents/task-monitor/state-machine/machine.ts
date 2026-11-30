@@ -133,6 +133,8 @@ import {
   matchesCoordinationOutcome,
   acceptsAgentSupervisionDecision,
   acceptsAgentSettledRunDecision,
+  agentMarksSelectedNodeFailed,
+  isAgentDecisionForSupervisionEffect,
 } from './supervision';
 
 const TASK_MONITOR_MACHINE_TYPE = 'TASK_MONITOR' as const;
@@ -703,6 +705,7 @@ const taskMonitorContextSchema = z
             'WAIT',
             'REQUEST_JUDGMENT',
             'HALT',
+            'MARK_NODE_FAILED',
           ])
           .nullable(),
       })
@@ -1858,6 +1861,8 @@ const taskMonitorMachine = setup({
     matchesResolvedCoordinationJudgment,
     acceptsAgentSupervisionDecision,
     acceptsAgentSettledRunDecision,
+    agentMarksSelectedNodeFailed,
+    isAgentDecisionForSupervisionEffect,
     matchesSettledRunEvaluation,
     matchesCoordinationOutcome,
     resumeNeedsCoordination: ({ context, event }) =>
@@ -1986,6 +1991,16 @@ const taskMonitorMachine = setup({
       coordinatorDecision: awaitedCoordinatorDecision(params),
     })),
     clearCoordinatorDecision: assign({ coordinatorDecision: null }),
+    /**
+     * The agent's mark-as-failed leaves its state, whose exit clears the awaited decision first,
+     * so the attempt is recorded directly; its turn ending is then known to be decided.
+     */
+    storeAgentNodeFailure: assign({
+      acceptedSupervisionAttemptId: ({ context, event }) =>
+        event.type === 'AGENT_SUPERVISION_DECISION'
+          ? event.coordinatorAttemptId
+          : context.acceptedSupervisionAttemptId,
+    }),
     applySupervisionDecision: (_, params: TaskMonitorMachineEffect | null) => {
       void params;
     },

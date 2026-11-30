@@ -1144,6 +1144,8 @@ export const taskMonitorEventActors = {
   AGENT_PERMISSION_DECISION: 'agent',
   START: 'user',
   CONTINUE: 'user',
+  RETRY_FAILED_NODE: 'user',
+  MARK_NODE_FAILED: 'user',
   PAUSE: 'user',
   RESUME: 'user',
   GUIDANCE_CHANGED: 'user',

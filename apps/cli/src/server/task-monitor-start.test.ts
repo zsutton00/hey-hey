@@ -1,14 +1,33 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { TaskMonitorMachineContext } from '../agents/task-monitor/state-machine/context';
+import { TaskMonitorEventTool } from '../agents/task-monitor/monitor-event-tool';
+import { TaskMonitorDecisionStore } from '../agents/task-monitor/task-monitor-decision-store';
+import { MachineRegistry, MachineRuntime, MachineStateStore } from '../state-machine';
+import { TaskMonitorManagedTurnRuntime } from './task-monitor-managed-turn-runtime';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   TaskMonitorCoordinationEffectHandler,
   TaskMonitorLoadEffectHandler,
   toExecutionPlan,
+  TaskMonitorLaunchValidationEffectHandler,
 } from '../agents/task-monitor/state-machine/monitor-effect-handlers';
+import type { TaskMonitorNodeServices } from '../agents/task-monitor/kinds/task-monitor-node-services';
 import { fetchServingMonitorKinds } from '../agents/task-monitor/kinds/task-monitor-kind.test-support';
-import type { CoordinateTaskMonitorWorkEffect } from '../agents/task-monitor/state-machine/effects';
+import {
+  evaluateTaskMonitorSettledRunEffect,
+  type CoordinateTaskMonitorWorkEffect,
+} from '../agents/task-monitor/state-machine/effects';
+import {
+  createTaskMonitorDefinition,
+  taskMonitorStateStoreCodec,
+  type TaskMonitorMachineRegistry,
+  type TaskMonitorStateStore,
+} from '../agents/task-monitor/state-machine/machine';
 import type {
   TaskMonitorExecutionDefinition,
   TaskMonitorFollowUp,
@@ -260,6 +279,268 @@ describe('Task Monitor persisted execution definition boundary', () => {
       status: 'succeeded',
       outcome: { type: 'WORK_SELECTED', taskId: c, cursor: 2 },
     });
+  });
+
+  it('keeps an accepted node passed when the next launch is refused', async () => {
+    const [a, b] = TASK_IDS;
+    const source = definition(0);
+    const executionPlan = [
+      { ...source.executionPlan[0]!, taskId: a, agentSessionId: AGENT_SESSION_ID },
+      { ...source.executionPlan[1]!, taskId: b, dependsOnTaskIds: [] },
+    ];
+    const served = servedMonitor(
+      { ...source, executionPlan },
+      new Map([
+        [a, 'COMPLETED'],
+        [b, 'ACTIVE'],
+      ]),
+    );
+    vi.spyOn(served.runtime, 'resolvePlanContext').mockRejectedValue(new Error('Refused.'));
+    const monitorRecord = await served.runtime.readMonitor({
+      monitorId: MONITOR_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+    });
+    const effect = {
+      type: 'COORDINATE_TASK_MONITOR_WORK',
+      taskMonitorId: MONITOR_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      kindKey: 'task',
+      executionPlan: toExecutionPlan(monitorRecord),
+      cursor: 1,
+    } satisfies CoordinateTaskMonitorWorkEffect;
+
+    await expect(
+      new TaskMonitorCoordinationEffectHandler(served.runtime, NOOP_LOGGER).execute(effect),
+    ).resolves.toMatchObject({ outcome: { type: 'WORK_SELECTED', taskId: b, cursor: 1 } });
+    await expect(
+      new TaskMonitorLaunchValidationEffectHandler(
+        served.runtime,
+        {} as TaskMonitorNodeServices,
+        NOOP_LOGGER,
+      ).execute({
+        ...effect,
+        type: 'VALIDATE_TASK_MONITOR_LAUNCH',
+        taskId: b,
+        authorityCommandId: 'start-1',
+        requestedLaunchConfig: { ...executionPlan[1]!.launchConfiguration, taskId: b },
+        worktree: null,
+        userGuidance: null,
+        terminalPolicy: source.launchPolicy.terminalSupervision,
+      }),
+    ).resolves.toMatchObject({ outcome: { type: 'LAUNCH_VALIDATION_FAILED' } });
+    // The saved position is what tells the monitor page the first node passed.
+    expect(served.stored().cursor).toBe(1);
+  });
+
+  it('lets the monitor agent mark a stuck node failed and moves on to work that does not depend on it', async () => {
+    const [a, b, c] = TASK_IDS;
+    const e = '92000000-0000-4000-8000-000000000011';
+    const reason = 'The test process has produced no output for an hour.';
+    const source = definition(1);
+    const statusById = new Map<string, string>([
+      [a, 'COMPLETED'],
+      [b, 'ACTIVE'],
+      [e, 'ACTIVE'],
+    ]);
+    const served = servedMonitor(
+      {
+        ...source,
+        executionPlan: [
+          { ...source.executionPlan[0]!, taskId: a },
+          { ...source.executionPlan[1]!, taskId: b, dependsOnTaskIds: [] },
+          { ...source.executionPlan[2]!, taskId: c, dependsOnTaskIds: [b] },
+          { ...source.executionPlan[0]!, taskId: e, dependsOnTaskIds: [] },
+        ],
+      },
+      statusById,
+    );
+    const monitorRecord = await served.runtime.readMonitor({
+      monitorId: MONITOR_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+    });
+
+    // The monitor's real store, holding a settled Run of node B that awaits the agent's decision.
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'heyhey-monitor-mark-failed-'));
+    onTestFinished(() => fs.rm(directory, { recursive: true }));
+    const store: TaskMonitorStateStore = new MachineStateStore(
+      path.join(directory, 'machines.json'),
+      taskMonitorStateStoreCodec,
+    );
+    const registry: TaskMonitorMachineRegistry = new MachineRegistry(new MachineRuntime(store));
+    registry.register(createTaskMonitorDefinition());
+    const identity = { machineType: 'TASK_MONITOR', instanceId: MONITOR_ID } as const;
+    const startCommandId = '50000000-0000-4000-8000-000000000005';
+    const started = await registry.admit(identity, startCommandId, {
+      version: 1,
+      kind: 'task_monitor_command',
+      commandId: startCommandId,
+      createdAt: '2026-11-29T00:00:00.000Z',
+      expiresAt: '2026-11-29T00:15:00.000Z',
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      target: { workItemType: 'TASK_MONITOR', workItemId: MONITOR_ID },
+      command: {
+        cause: 'START',
+        launchConfig: {
+          taskId: a,
+          method: 'quick',
+          provider: 'codex',
+          model: 'gpt-6-sol',
+          reasoningEffort: 'high',
+        },
+      },
+    });
+    if (started.status === 'rejected') throw new Error(started.reason);
+    const settled = {
+      type: 'RUN_SETTLED',
+      taskMonitorId: MONITOR_ID,
+      runId: 'coding-run-b',
+      agentSessionId: AGENT_SESSION_ID,
+      settledAt: '2026-11-29T01:00:00.000Z',
+      outcome: 'COMPLETED',
+      turnId: 'settled-turn-b',
+      promptType: 'implementation',
+      terminalOutcome: 'COMPLETED',
+      completedAssistantMessageId: null,
+      reports: [],
+    } as const;
+    const awaitingContext = {
+      ...started.snapshot.context,
+      kindKey: 'task',
+      executionPlan: toExecutionPlan(monitorRecord),
+      cursor: 1,
+      selectedTaskId: b,
+      agentSessionId: AGENT_SESSION_ID,
+      activeRunAgentSessionId: null,
+      settledRun: {
+        runId: settled.runId,
+        agentSessionId: settled.agentSessionId,
+        settledAt: settled.settledAt,
+        outcome: settled.outcome,
+        turnId: settled.turnId,
+        promptType: settled.promptType,
+        terminalOutcome: settled.terminalOutcome,
+        completedAssistantMessageId: null,
+        reports: [],
+        reviewRequestId: null,
+      },
+    } satisfies TaskMonitorMachineContext;
+    await store.commit({
+      expectedRevision: started.snapshot.revision,
+      eventType: 'RUN_SETTLED',
+      priorRevision: started.snapshot.revision,
+      priorState: started.snapshot.state,
+      result: {
+        status: 'accepted',
+        ingressId: 'run-settled-b',
+        effects: [],
+        snapshot: {
+          identity,
+          revision: started.snapshot.revision + 1,
+          state: {
+            RUNNING: {
+              control: 'ACTIVE',
+              work: 'EVALUATING_RUN',
+              intervention: 'CLEAR',
+              input: 'WAITING_FOR_INPUT',
+            },
+          },
+          context: {
+            ...awaitingContext,
+            coordinatorDecision: {
+              correlationId: settled.turnId,
+              coordinatorAttemptId: null,
+              action: null,
+              evaluation: evaluateTaskMonitorSettledRunEffect(awaitingContext, settled),
+            },
+          },
+        },
+      },
+    });
+
+    const logger = {
+      ...NOOP_LOGGER,
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      child: () => logger,
+    } as unknown as ServerLogger;
+    const decisionStore = new TaskMonitorDecisionStore(
+      NOOP_LOGGER,
+      new TaskMonitorManagedTurnRuntime(NOOP_LOGGER),
+    );
+    const tool = new TaskMonitorEventTool(decisionStore, logger);
+    tool.bindMachine(registry, store);
+    decisionStore.bind('coordinator-run-1', settled.turnId, 'attempt-1');
+    const callTool = (args: Record<string, unknown>) =>
+      tool.execute({
+        runId: 'coordinator-run-1',
+        args,
+        run: {
+          activeTurn: {
+            payload: {
+              monitorId: MONITOR_ID,
+              cause: 'CONTINUE',
+              correlationId: settled.turnId,
+              coordinatorAttemptId: 'attempt-1',
+            },
+          },
+        } as never,
+      });
+
+    // Retrying is not a decision the agent can send.
+    await expect(
+      callTool({
+        operation: 'SEND',
+        event: { action: 'RETRY_FAILED_NODE', rationale: 'Try node B again.' },
+      }),
+    ).rejects.toMatchObject({
+      findings: expect.arrayContaining([expect.objectContaining({ code: 'EVENT_INVALID' })]),
+    });
+
+    const listed = await callTool({ operation: 'LIST' });
+    expect(JSON.parse(String(listed.content[0]?.['text'])).events).toContainEqual({
+      event: 'MARK_NODE_FAILED',
+      actor: 'agent',
+      sendable: true,
+    });
+
+    await callTool({
+      operation: 'SEND',
+      event: { action: 'MARK_NODE_FAILED', rationale: 'Node B is hung.', reason },
+    });
+    expect(logger.info).toHaveBeenCalledWith(
+      'task_monitor.monitor_event.accepted',
+      expect.objectContaining({ taskMonitorId: MONITOR_ID, action: 'MARK_NODE_FAILED' }),
+    );
+
+    const marked = await store.findByInstanceId(MONITOR_ID);
+    expect(marked?.snapshot.state).toMatchObject({ RUNNING: { work: 'COORDINATING' } });
+    // The coordinator's turn ending after this is known to be already decided.
+    expect(marked?.snapshot.context.acceptedSupervisionAttemptId).toBe('attempt-1');
+    const coordination = marked?.effects.at(-1)?.effect;
+    if (coordination?.type !== 'COORDINATE_TASK_MONITOR_WORK') {
+      throw new Error('Expected marking the node failed to coordinate the next node.');
+    }
+    const coordinate = new TaskMonitorCoordinationEffectHandler(served.runtime, logger);
+    await expect(coordinate.execute(coordination)).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_SELECTED', taskId: e, cursor: 3 },
+    });
+    expect(served.stored().executionPlan.map((node) => node.outcome)).toEqual([
+      undefined,
+      { status: 'FAILED', reason },
+      { status: 'BLOCKED', failedTaskId: b, reason },
+      undefined,
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'task_monitor.node.mark_failed',
+      expect.objectContaining({ monitorId: MONITOR_ID, taskId: b, reason }),
+    );
   });
 
   it('accepts the generated definition with monitor-owned launch configuration', async () => {

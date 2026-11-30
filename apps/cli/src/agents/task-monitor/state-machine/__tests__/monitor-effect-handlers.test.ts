@@ -9,11 +9,14 @@ import { buildTaskMonitorRunEffectPayload } from '../../../../commands/agent-ses
 import { taskMonitorStateStoreCodec } from '../machine';
 import { taskMonitorLaunchInputFromDeclaration } from '../launch-effect-handlers';
 import { NOOP_LOGGER } from '../../../../server/logger';
+import { TaskMonitorNodeServices } from '../../kinds/task-monitor-node-services';
+import { toRepositoryPath } from '../../../../repo/index';
 import { createTestPlatformAuthContext } from '../../../../server/monitors/test-owners.test-support';
 import type { TaskMonitorPlanGuidance } from '@hey-hey/contracts/agent-bridge';
 import { TaskMonitorStartRuntime } from '../../../../server/task-monitor-start';
 import type { WorkItemTypeMonitorKind } from '@hey-hey/contracts/api/models';
 import {
+  shippedTestMonitorKind,
   directResultKind,
   fetchServingMonitorKinds,
   mixedMonitorKinds,
@@ -50,6 +53,7 @@ const PLAN_ID = '60000000-0000-4000-8000-000000000006';
 const STAGE_ID = '70000000-0000-4000-8000-000000000007';
 const STEP_ID = '80000000-0000-4000-8000-000000000008';
 const COORDINATOR_CONVERSATION_ID = '90000000-0000-4000-8000-000000000009';
+const SERVICE_ID = 'c1000000-0000-4000-8000-00000000000c';
 
 const makeCoordinatorRunner = (): TaskMonitorCoordinatorRunner => {
   const runner = Object.create(
@@ -390,9 +394,10 @@ describe('Task Monitor coordination with a configured normalized-result kind', (
   });
 
   it('blocks a node whose dependency result failed, naming that dependency', async () => {
-    await expect(
-      coordinate(makeDirectResultRuntime([]), withSessions(SESSION_A_ID, null), 1),
-    ).resolves.toMatchObject({
+    const runtime = makeDirectResultRuntime([]);
+    vi.spyOn(runtime, 'readMonitor').mockResolvedValue(monitor(1));
+
+    await expect(coordinate(runtime, withSessions(SESSION_A_ID, null), 1)).resolves.toMatchObject({
       status: 'failed',
       outcome: {
         type: 'COORDINATION_FAILED',
@@ -503,13 +508,37 @@ describe('Task Monitor kinds selected per monitor in one project', () => {
   });
 });
 
+/** The validation handler with a project whose listed Services are all bound on this machine. */
+const launchValidation = (
+  runtime: TaskMonitorStartRuntime,
+  boundServiceIds: readonly string[] = [],
+) => {
+  const nodeServices = new TaskMonitorNodeServices({
+    apiRuntime: {
+      clients: {
+        services: {
+          listServices: () =>
+            Promise.resolve({ data: { data: boundServiceIds.map((id) => ({ id })) } }),
+        },
+      },
+    } as unknown as ApiRuntime,
+    repoStore: {
+      getBinding: (serviceId) =>
+        Promise.resolve({
+          serviceId,
+          repositoryPath: toRepositoryPath('/repository'),
+          createdAt: '2026-11-29T00:00:00.000Z',
+          updatedAt: '2026-11-29T00:00:00.000Z',
+        }),
+    },
+    logger: NOOP_LOGGER,
+  });
+  return new TaskMonitorLaunchValidationEffectHandler(runtime, nodeServices, NOOP_LOGGER);
+};
+
 describe('Task Monitor launch validation effect', () => {
   it('dispatches a fixed mode and rejects an old coding method before activating the node', async () => {
-    const kind = {
-      ...directResultKind(),
-      allowedLaunchMethods: [],
-      fixedAgentMode: 'test_runner',
-    } satisfies WorkItemTypeMonitorKind;
+    const kind = shippedTestMonitorKind();
     const runtime = makeRuntime([kind]);
     const readNode = vi.spyOn(runtime, 'readNodeItem').mockImplementation(async ({ taskId }) => ({
       ...task(taskId, 'ACTIVE'),
@@ -532,7 +561,7 @@ describe('Task Monitor launch validation effect', () => {
       return storedMonitor;
     });
     const logError = vi.spyOn(NOOP_LOGGER, 'error');
-    const handler = new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER);
+    const handler = launchValidation(runtime, [SERVICE_ID]);
     const effect = { ...validationEffect(0), kindKey: kind.key };
     const failure = await handler.execute(effect);
     expect(failure.outcome.type).toBe('LAUNCH_VALIDATION_FAILED');
@@ -572,6 +601,7 @@ describe('Task Monitor launch validation effect', () => {
         payload: { promptType: 'test_runner', testRun: { targetItemId: entry.taskId, guidance } },
       });
       expect(launch.config).not.toHaveProperty('method');
+      expect(launch).toMatchObject({ serviceIds: [SERVICE_ID], launchServiceId: SERVICE_ID });
     }
   });
 
@@ -603,7 +633,7 @@ describe('Task Monitor launch validation effect', () => {
     };
 
     await expect(
-      new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute({
+      launchValidation(runtime).execute({
         ...validationEffect(0),
         executionPlan: [entry],
         requestedLaunchConfig: {
@@ -637,7 +667,7 @@ describe('Task Monitor launch validation effect', () => {
     const entry = { ...baseEntry, model: 'retired-model', reasoningEffort: 'high' as const };
 
     await expect(
-      new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute({
+      launchValidation(runtime).execute({
         ...validationEffect(0),
         executionPlan: [entry],
         requestedLaunchConfig: {
@@ -675,9 +705,7 @@ describe('Task Monitor launch validation effect', () => {
     };
 
     await expect(
-      new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute(
-        differentlyConfiguredStart,
-      ),
+      launchValidation(runtime).execute(differentlyConfiguredStart),
     ).resolves.toMatchObject({
       status: 'succeeded',
       outcome: { type: 'LAUNCH_VALIDATED', taskId: TASK_B_ID },
@@ -700,9 +728,7 @@ describe('Task Monitor launch validation effect', () => {
       .spyOn(runtime, 'persistMonitorActive')
       .mockResolvedValue(monitor(1, 'ACTIVE'));
 
-    const result = await new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute(
-      validationEffect(),
-    );
+    const result = await launchValidation(runtime).execute(validationEffect());
 
     expect(result).toMatchObject({
       status: 'succeeded',
@@ -750,13 +776,11 @@ describe('Task Monitor launch validation effect', () => {
       monitor(1, 'ACTIVE', null, DIRECT_KIND_KEY),
     );
 
-    const result = await new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute(
-      {
-        ...validationEffect(),
-        kindKey: DIRECT_KIND_KEY,
-        executionPlan: withSessions(SESSION_A_ID, null),
-      },
-    );
+    const result = await launchValidation(runtime).execute({
+      ...validationEffect(),
+      kindKey: DIRECT_KIND_KEY,
+      executionPlan: withSessions(SESSION_A_ID, null),
+    });
 
     expect(result).toMatchObject({
       status: 'succeeded',
@@ -781,9 +805,7 @@ describe('Task Monitor launch validation effect', () => {
     vi.spyOn(runtime, 'persistCursor').mockResolvedValue(monitor(1));
     vi.spyOn(runtime, 'persistMonitorActive').mockResolvedValue(monitor(1, 'ACTIVE'));
 
-    const result = await new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute(
-      validationEffect(),
-    );
+    const result = await launchValidation(runtime).execute(validationEffect());
 
     expect(result).toMatchObject({
       status: 'succeeded',
@@ -805,11 +827,7 @@ describe('Task Monitor launch validation effect', () => {
       ),
     );
 
-    await expect(
-      new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute(
-        validationEffect(),
-      ),
-    ).resolves.toMatchObject({
+    await expect(launchValidation(runtime).execute(validationEffect())).resolves.toMatchObject({
       status: 'failed',
       outcome: { type: 'LAUNCH_VALIDATION_FAILED' },
     });
@@ -831,11 +849,7 @@ describe('Task Monitor launch validation effect', () => {
     vi.spyOn(runtime, 'resolvePlanContext').mockResolvedValue(null);
     vi.spyOn(runtime, 'persistTaskStatus').mockRejectedValue(new Error('connection reset'));
 
-    await expect(
-      new TaskMonitorLaunchValidationEffectHandler(runtime, NOOP_LOGGER).execute(
-        validationEffect(),
-      ),
-    ).resolves.toMatchObject({
+    await expect(launchValidation(runtime).execute(validationEffect())).resolves.toMatchObject({
       status: 'uncertain',
       outcome: {
         type: 'LAUNCH_VALIDATION_UNCERTAIN',

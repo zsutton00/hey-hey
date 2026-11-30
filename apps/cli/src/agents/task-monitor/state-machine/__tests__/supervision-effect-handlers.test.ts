@@ -426,7 +426,7 @@ describe('Task Monitor settled-Run evaluation', () => {
   });
 
   it('continues with the saved plan when an item is appended during completion', async () => {
-    const { handler, completeMonitor, monitor, fetchImpl } = await decisionHarness(
+    const { apply, completeMonitor, monitor, fetchImpl } = await decisionHarness(
       TaskMonitorReviewMode.AgentDecides,
       { action: 'ACCEPT_TASK', rationale: 'The current Task is complete.' },
     );
@@ -472,7 +472,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       runtime.completeMonitor(checked),
     );
 
-    await expect(handler.execute(effect, execution)).resolves.toMatchObject({
+    await expect(apply(effect, execution)).resolves.toMatchObject({
       status: 'succeeded',
       outcome: {
         type: 'COORDINATION_CONTINUES',

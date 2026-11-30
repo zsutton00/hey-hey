@@ -34,6 +34,7 @@ import type {
   TaskMonitorStartRuntime,
 } from '../../../server/task-monitor-start';
 import type { TaskMonitorKind } from '../kinds/task-monitor-kind';
+import type { TaskMonitorNodeServices } from '../kinds/task-monitor-node-services';
 import type { TaskMonitorLaunchFailureRuntime } from '../../../server/task-monitor-launch-failure-runtime';
 import type {
   TaskMonitorExecutionNode,
@@ -469,6 +470,18 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       if (startCursor > executionPlan.length) {
         throw new Error('Task Monitor cursor exceeds its executionPlan length.');
       }
+      // The monitor moves past a node only once it is accepted. Save that before anything
+      // about the next node can fail, or the earlier node stays shown as unfinished.
+      if (startCursor > 0 && startCursor < executionPlan.length) {
+        const monitor = await this.runtime.readMonitor({
+          monitorId: effect.taskMonitorId,
+          organizationId: effect.organizationId,
+          projectId: effect.projectId,
+        });
+        if (monitor.definition.cursor < startCursor) {
+          await this.runtime.persistCursor({ monitor, cursor: startCursor });
+        }
+      }
       // Exhausted work needs no kind, so a finished monitor never reads its type definition.
       const kind = startCursor < executionPlan.length ? await this.runtime.kindFor(effect) : null;
       const nodes = new Map(executionPlan.map((node) => [node.taskId, node]));
@@ -866,6 +879,7 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
 
   public constructor(
     private readonly runtime: TaskMonitorStartRuntime,
+    private readonly nodeServices: TaskMonitorNodeServices,
     private readonly logger: ServerLogger,
   ) {}
 
@@ -903,6 +917,7 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
     let kind: TaskMonitorKind;
     let task: Awaited<ReturnType<TaskMonitorKind['readNode']>>;
     let planGuidance: TaskMonitorPlanGuidanceProjection | null;
+    let serviceIds: readonly string[];
     try {
       kind = await this.runtime.kindFor(effect);
       const issues = kind.launchIssues(entry);
@@ -959,6 +974,15 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
         projectId: effect.projectId,
         nodeId: effect.taskId,
       });
+      serviceIds =
+        kind.fixedAgentMode === undefined
+          ? task.serviceIds
+          : await this.nodeServices.resolve({
+              organizationId: effect.organizationId,
+              projectId: effect.projectId,
+              nodeId: effect.taskId,
+              linkedServiceIds: task.serviceIds,
+            });
     } catch (error) {
       return validationFailure(effect, reasonFrom(error), this.logger);
     }
@@ -1034,7 +1058,7 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
       model: entry.model,
       reasoningEffort: entry.reasoningEffort,
       ...(entry.fastMode === undefined ? {} : { fastMode: entry.fastMode }),
-      serviceIds: task.serviceIds,
+      serviceIds,
       ...(effect.worktree === null ? {} : { worktree: effect.worktree }),
       userGuidance: effect.userGuidance,
       planGuidance,

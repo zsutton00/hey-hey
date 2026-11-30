@@ -887,6 +887,10 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       case 'DENY_PERMISSION':
       case 'ESCALATE_PERMISSION':
         throw new Error(`${decision.action} decides a permission request, not a settled Run.`);
+      case 'MARK_NODE_FAILED':
+        throw new Error(
+          'Mark-as-failed is applied by the monitor machine, not a supervision effect.',
+        );
       case 'REQUEST_REVIEW':
         if (
           effect.terminalOutcome === 'COMPLETED' &&

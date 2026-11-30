@@ -2199,6 +2199,7 @@ components:
         - $ref: "#/components/schemas/LocalTaskMonitorWaitDecision"
         - $ref: "#/components/schemas/LocalTaskMonitorRequestJudgmentDecision"
         - $ref: "#/components/schemas/LocalTaskMonitorHaltDecision"
+        - $ref: "#/components/schemas/LocalTaskMonitorMarkNodeFailedDecision"
         - $ref: "#/components/schemas/LocalTaskMonitorApprovePermissionDecision"
         - $ref: "#/components/schemas/LocalTaskMonitorDenyPermissionDecision"
         - $ref: "#/components/schemas/LocalTaskMonitorEscalatePermissionDecision"
@@ -2211,6 +2212,7 @@ components:
           WAIT: "#/components/schemas/LocalTaskMonitorWaitDecision"
           REQUEST_JUDGMENT: "#/components/schemas/LocalTaskMonitorRequestJudgmentDecision"
           HALT: "#/components/schemas/LocalTaskMonitorHaltDecision"
+          MARK_NODE_FAILED: "#/components/schemas/LocalTaskMonitorMarkNodeFailedDecision"
           APPROVE_PERMISSION: "#/components/schemas/LocalTaskMonitorApprovePermissionDecision"
           DENY_PERMISSION: "#/components/schemas/LocalTaskMonitorDenyPermissionDecision"
           ESCALATE_PERMISSION: "#/components/schemas/LocalTaskMonitorEscalatePermissionDecision"
@@ -3149,6 +3151,30 @@ components:
           type: string
           minLength: 1
           maxLength: 5000
+    LocalTaskMonitorMarkNodeFailedDecision:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - rationale
+        - reason
+      description: >-
+        Records the selected node as failed with the given reason so the monitor moves on to the next node whose
+        dependencies are done. Nodes that depend on it are recorded as blocked. Retrying a failed node stays with
+        the user.
+      properties:
+        action:
+          type: string
+          enum:
+            - MARK_NODE_FAILED
+        rationale:
+          type: string
+          minLength: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 5000
+          description: Why the node failed, recorded on the node for people to review.
     LocalStartupPlanQuestionAnswer:
       type: object
       required:

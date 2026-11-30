@@ -265,10 +265,7 @@ describe('every Task Monitor state has an exit, and only agent events are offere
   it('lists the states whose only exits are the user’s, and the terminal states', () => {
     const userExitOnly = WORK_STATES.filter((work) => {
       const legal = legalForAnyTurn(running(work), contextFor(work, 'CLEAR'));
-      const hasProgressBeyondControl = legal.some(
-        ({ type }) => !['STOP', 'PAUSE', 'GUIDANCE_CHANGED', 'RESUME'].includes(type),
-      );
-      return !hasProgressBeyondControl && legal.length > 0;
+      return legal.length > 0 && legal.every(({ actor }) => actor === 'user');
     });
 
     expect(userExitOnly).toEqual(

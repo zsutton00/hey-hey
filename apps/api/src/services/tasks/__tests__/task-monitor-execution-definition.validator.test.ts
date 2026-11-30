@@ -283,7 +283,16 @@ describe('task monitor execution definition validation', () => {
     );
   });
 
-  it.each([-1, 2])('rejects an invalid cursor value %s', (cursor) => {
+  it('accepts a cursor past every node, where a finished run with failures rests', () => {
+    const definition = clone(fixture.notStarted);
+    definition.cursor = 2;
+
+    expect(validateTaskMonitorExecutionDefinitionContent(definition)).toEqual(
+      expect.objectContaining({ success: true }),
+    );
+  });
+
+  it.each([-1, 3])('rejects an invalid cursor value %s', (cursor) => {
     const definition = clone(fixture.notStarted);
     definition.cursor = cursor;
 
@@ -293,7 +302,7 @@ describe('task monitor execution definition validation', () => {
         message: expect.stringMatching(
           cursor < 0
             ? /must be >= 0/u
-            : /must reference an executionPlan node/u,
+            : /must not exceed the executionPlan length/u,
         ),
       }),
     );

@@ -198,6 +198,11 @@ export const validateTaskMonitorDecision = (
         ok: false,
         reason: `${decision.action} decides a permission request, not Task coordination.`,
       };
+    case 'MARK_NODE_FAILED':
+      return {
+        ok: false,
+        reason: 'Mark-as-failed is applied by the monitor machine, not as Task coordination.',
+      };
     case 'REQUEST_REVIEW':
       if (snapshot.cause === 'START') {
         return { ok: false, reason: 'A fresh Task Monitor start cannot request Review.' };
