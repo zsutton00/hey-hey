@@ -71,7 +71,7 @@ const buildChangeWalkthroughSection = (): string =>
     '',
     '### Saving',
     '',
-    "Save this explanation as a CHANGE_WALKTHROUGH report with `schemaVersion: 2` through the existing report submission path; consult its live definition first. Omit `targetRunId` and each excerpt's `verification`: the host stamps the target Run from this Review and computes source verification per excerpt, so neither is established by an agent assertion. An excerpt the host cannot verify stays in the report marked unresolved. Create the CHANGE_WALKTHROUGH report; it is required. Put the explanation only in the report and do not restate it in your reply. The report holds only the explanation of the changes; findings, questions and recommended corrections or decisions belong in the REVIEW report and the reply. Prior Messages, Plan reports, and Implement reports are not prerequisites. This explanation does not permit source or other project artifact edits or change Service authority, canonical file membership, or monitor routing.",
+    "Save this explanation as a CHANGE_WALKTHROUGH report with `schemaVersion: 2` through the existing report submission path; consult its live definition first. Omit `targetRunId` and each excerpt's `verification`: the host stamps the target Run from this Review and computes source verification per excerpt, so neither is established by an agent assertion. An excerpt the host cannot verify stays in the report marked unresolved. Create the CHANGE_WALKTHROUGH report; it is required. Put the explanation only in the report and do not restate it in your reply. The report holds only the explanation of the changes; findings, questions and recommended corrections or decisions belong in the REVIEW report. Prior Messages, Plan reports, and Implement reports are not prerequisites. This explanation does not permit source or other project artifact edits or change Service authority, canonical file membership, or monitor routing.",
   ].join('\n');
 
 export const buildReviewPrompt = (input: ReviewPromptInput): string => {
@@ -95,7 +95,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
         '1. Trace the request paths and data flows across the affected Service boundary.',
         '2. Identify shared events or payloads and verify that producers and consumers agree on their shape and meaning.',
         '3. Look for an existing agreement in a Contract, design doc, or feature description and cite it when evaluating the boundary.',
-        '4. If the boundary has no documented agreement, surface `needs documentation` in the final summary without blocking Review or creating documentation.',
+        '4. If the boundary has no documented agreement, raise `needs documentation` as a question in the REVIEW report without blocking Review or creating documentation.',
         '',
         'This check supplies evidence only. It does not change the non-editing boundary, approved Service workspace roots, or the REVIEW report behavior below.',
       ].join('\n'),
@@ -143,7 +143,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push('\n## Assessment');
   sections.push(
     [
-      "Check the task before anything else. Write one row for the task's stated outcome and one for every acceptance criterion, in the task's order, each with the Criterion, a Result of Met, Not met or No evidence, and the Evidence for that result. For No evidence, say what you inspected and what is missing. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.",
+      'Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.',
       '',
       'Then assess the governing Feature requirements and Contracts the task affects, using the recorded implementation discussion, user decisions, tests and available reports.',
     ].join('\n'),
@@ -156,24 +156,18 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       '',
       'Before reporting a product defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.',
       '',
-      'When you have established the trigger but are not sure the resulting behavior is wrong (Low correctness), raise a question instead of a finding. First check the evidence you can reach. Each question states what is unknown and what would be wrong if the answer turned out badly. Questions are unrated and never appear in Findings.',
+      'When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.',
       '',
-      'Verification gaps are findings too, because the gap itself is established: an acceptance criterion or governing requirement with no test or inspection evidence, a failed check, and a skipped check this environment could run. Name the missing or failed check and the behavior it leaves unproven in place of a trigger. When the request says full verification is off for a monitored Review, a check this environment cannot perform is not a finding: list it under Verification as left for the user, with what they can do to verify it. Failed checks and skipped runnable checks remain findings.',
+      'Verification gaps are findings too, because the gap itself is established: an acceptance criterion or governing requirement with no test or inspection evidence, a failed check, and a skipped check this environment could run. Name the missing or failed check and the behavior it leaves unproven in place of a trigger. When the request says full verification is off for a monitored Review, a check this environment cannot perform is not a finding: name it in the reply as left for the user, with what they can do to verify it. Failed checks and skipped runnable checks remain findings.',
     ].join('\n'),
   );
 
   sections.push('\n## Finding Ratings');
   sections.push(
     [
-      'Give each finding an evidence-backed title, its evidence, a recommended correction or decision, and three separate ratings, each Low, Medium or High with a one-line reason:',
+      'The REVIEW report defines the three ratings. Judge each on its own. Impact is what the problem costs people using the product, never how serious the code flaw is: a list changing while someone pages through it is ordinary product behavior. For a verification gap, rate the gap itself and what it would cost people if the unproven behavior were broken.',
       '',
-      '- **Correctness** (`correctness`): how sure you are that the behavior is wrong. A Low concern is a question, not a finding.',
-      '- **Reachability** (`reachability`): how often something in normal use makes it happen. Low for rare or unusual conditions, Medium for occasionally in normal use, High for routinely.',
-      '- **Impact** (`productImpact`): what the problem costs people using the product, never how serious the code flaw is, judged against how products normally behave (a list changing while someone pages through it is ordinary). Low for a minor issue or one a retry or reload fixes, Medium for a wrong or missing result that matters but is recoverable, High for losing or corrupting data, exposing it to the wrong people, or breaking what the task set out to deliver.',
-      '',
-      'For a verification gap, rate how sure you are that the gap or failure is real (correctness), how often normal use runs the unproven behavior (reachability), and what it would cost people if that behavior were broken (impact).',
-      '',
-      'Judge each rating on its own. Never give a finding a severity, priority, score or other combined value, never order findings by rating, and do not apply any shared uncertainty severity scale to them. No rating authorizes an edit.',
+      'Never give a finding a severity, priority, score or other combined value, never order findings by rating, and do not apply any shared uncertainty severity scale to them. No rating authorizes an edit.',
     ].join('\n'),
   );
 
@@ -190,7 +184,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push('\n## How to work');
   sections.push(
     [
-      'You are strictly one-shot: never interact with the user mid-turn. Do not request confirmation or pause for input; put open questions in the Questions of the report and reply.',
+      'You are strictly one-shot: never interact with the user mid-turn. Do not request confirmation or pause for input; put open questions in the REVIEW report.',
       '',
       'Before deciding a review is blocked, ground yourself in the repo using Read, Grep, Glob, and any available MCP search tools — most missing context is recoverable from the code.',
       '',
@@ -232,30 +226,19 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push('\n## Review Report');
   sections.push(
     [
-      'Before your final reply, save a REVIEW report with `schemaVersion: 2` through `create_report`, on every run, including when there are no findings or no files changed. Consult its live definition with `get_report_schema` first and use the version 2 shape: `assessment` (the `taskOutcome` row and the `acceptanceCriteria` rows), `findings` and `questions`, with empty lists when there are none. It has no overall verdict or severity.',
-      '',
-      'If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
+      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 2` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
     ].join('\n'),
   );
 
-  sections.push('\n## Summary Format');
+  sections.push('\n## Reply');
   sections.push(
-    [
-      'Return:',
-      '',
-      "- **Assessment:** open with a table of Criterion, Result and Evidence: the task's stated outcome and every acceptance criterion. Then say whether the affected behavior fulfills the governing requirements and Contracts, with material qualifications.",
-      '- **Findings:** confirmed defects and missing evidence only. Each has its title, the Correctness, Reachability and Impact ratings with their reasons, the evidence and a recommended correction or decision. A defect names its trigger and the code that does it.',
-      '- **Questions:** each unknown, stating what is unknown and what would be wrong if the answer turned out badly. Unrated.',
-      '- **Verification:** checks run or existing results inspected, their outcomes, and remaining gaps.',
-      '',
-      'The reply matches the REVIEW report: the same rows and results, the same findings in the same order with the same ratings, and the same questions.',
-      '',
-      'Always use these four sections in this order, even when no files changed; write "None." under Findings or Questions when there are none. If there are no findings, state what was assessed and the limits of the evidence.',
-      includeWalkthrough
-        ? 'Do not include the change explanation in this message; it belongs only in the CHANGE_WALKTHROUGH report.'
-        : 'No change walkthrough is requested for this run: do not save a CHANGE_WALKTHROUGH report or explain the changes in this message.',
-    ].join('\n'),
+    'The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Gaps that are findings are already in the REVIEW report.',
   );
+  if (!includeWalkthrough) {
+    sections.push(
+      'No change walkthrough is requested for this run: do not save a CHANGE_WALKTHROUGH report or explain the changes.',
+    );
+  }
 
   if (includeWalkthrough) {
     sections.push(buildChangeWalkthroughSection());

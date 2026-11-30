@@ -123,10 +123,6 @@ describe('reviewHandler', () => {
     expect(prompt).not.toContain('## Guided change explanation');
     expect(prompt).not.toContain('required CHANGE_WALKTHROUGH');
     expect(prompt).toContain('No change walkthrough is requested for this run');
-    for (const section of ['**Assessment:**', '**Findings:**', '**Questions:**']) {
-      expect(prompt).toContain(section);
-    }
-    expect(prompt).toContain('**Verification:**');
     expect(prompt).toContain('## Hint Review');
     expect(prompt).toContain('Do not edit code, tests, configuration or project artifacts');
     expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual([

@@ -1510,7 +1510,6 @@ describe('buildReviewPrompt', () => {
     const requirements = result.indexOf('then the governing Feature requirements and Contracts');
     expect(criteria).toBeGreaterThan(-1);
     expect(criteria).toBeLessThan(requirements);
-    expect(result).toContain('a Result of Met, Not met or No evidence');
     expect(result).toContain('Do not look for edge cases beyond the task');
     expect(result).toContain(
       'A confirmed break the session caused in existing behavior is still a finding',
@@ -1530,32 +1529,22 @@ describe('buildReviewPrompt', () => {
     expect(result).toContain('Verification gaps are findings too');
   });
 
-  it('rates findings on three dimensions with no combined severity', () => {
+  it('rates findings independently with no combined severity', () => {
     const result = buildReviewPrompt({ touchedFiles: [] });
 
-    for (const field of ['`correctness`', '`reachability`', '`productImpact`']) {
-      expect(result).toContain(field);
-    }
     expect(result).toContain('Never give a finding a severity');
     expect(result).not.toContain('ordered by severity');
     expect(result).not.toContain('Severity Policy');
   });
 
-  it('requires the REVIEW report and a matching reply on every run', () => {
+  it('puts the result in the REVIEW report, read from its live schema, and does not restate it in the reply', () => {
     const plain = buildReviewPrompt({ touchedFiles: [] });
     const optedOut = buildReviewPrompt({ touchedFiles: ['src/a.ts'], includeWalkthrough: false });
 
     for (const result of [plain, optedOut]) {
-      expect(result).toContain('save a REVIEW report with `schemaVersion: 2`');
-      expect(result).toContain('The reply matches the REVIEW report');
-
-      const replyFormat = result.slice(result.indexOf('## Summary Format'));
-      const order = ['**Assessment:**', '**Findings:**', '**Questions:**', '**Verification:**'].map(
-        (heading) => replyFormat.indexOf(heading),
-      );
-      expect(order.every((position) => position > -1)).toBe(true);
-      expect([...order].sort((a, b) => a - b)).toEqual(order);
-      expect(replyFormat).toContain('even when no files changed');
+      expect(result).toContain('REVIEW report with `schemaVersion: 2`');
+      expect(result).toContain('`get_report_schema`');
+      expect(result).toContain('do not restate them');
     }
   });
 
