@@ -213,6 +213,8 @@ export type ListReportsFilters = {
   offset?: number;
   sortBy?: ReportSortBy;
   sortOrder?: ReportSortOrder;
+  /** Continue after this (createdAt, id) position in the listing order. */
+  continueAfter?: { createdAt: Date; id: string };
 };
 
 export type CreateCodingResearchReportInput = {
@@ -1178,23 +1180,29 @@ export class ReportService {
       sortBy,
       sortOrder,
       includeExpired,
+      continued: filters.continueAfter !== undefined,
     });
+
+    const listConditions: Prisma.ReportWhereInput[] = [
+      ...(filters.accessibleProjectIds
+        ? [
+            {
+              OR: [
+                { projectId: null },
+                { projectId: { in: filters.accessibleProjectIds } },
+              ],
+            },
+          ]
+        : []),
+      ...(filters.continueAfter
+        ? [this.continueAfterWhere(filters.continueAfter, sortOrder)]
+        : []),
+    ];
 
     const reports = await this.prisma.db.report.findMany({
       where: restrictReportWhere({
         organizationId,
-        ...(filters.accessibleProjectIds
-          ? {
-              AND: [
-                {
-                  OR: [
-                    { projectId: null },
-                    { projectId: { in: filters.accessibleProjectIds } },
-                  ],
-                },
-              ],
-            }
-          : {}),
+        ...(listConditions.length > 0 ? { AND: listConditions } : {}),
         ...(filters.projectId ? { projectId: filters.projectId } : {}),
         ...reportTypesFilter,
         // Both HTTP list surfaces are user-facing. An explicit audience can
@@ -1248,13 +1256,29 @@ export class ReportService {
           orderBy: { createdAt: 'asc' },
         },
       },
-      orderBy: { [sortBy]: sortOrder },
+      // The ID tie-breaker gives equal timestamps one order, so a
+      // continuation boundary neither skips nor repeats a report.
+      orderBy: [{ [sortBy]: sortOrder }, { id: sortOrder }],
       skip: offset,
       take: limit,
     });
 
     const nameMap = await this.resolveEntityNames(organizationId, reports);
     return reports.map((report) => this.toDto(report, nameMap));
+  }
+
+  private continueAfterWhere(
+    boundary: NonNullable<ListReportsFilters['continueAfter']>,
+    sortOrder: 'asc' | 'desc',
+  ): Prisma.ReportWhereInput {
+    const beyond = sortOrder === 'asc' ? 'gt' : 'lt';
+
+    return {
+      OR: [
+        { createdAt: { [beyond]: boundary.createdAt } },
+        { createdAt: boundary.createdAt, id: { [beyond]: boundary.id } },
+      ],
+    };
   }
 
   async loadReportsForMessageIds(
