@@ -300,17 +300,28 @@ class OpenItemsWorkspace {
     this.changes.createdGroupIds.clear();
   }
 
-  /**
-   * Open items whose stored lineage contains any of the given roots. Lineage
-   * carries the full route-owned ancestor chain, so one pass finds every
-   * nested descendant.
-   */
+  /** Follow partial stored lineages through all currently open items. */
   openDescendants(roots: OpenItemRow[]): OpenItemRow[] {
     const rootKeys = new Set(roots.map(identityKey));
-    return this.openItems().filter(
+    const discovered = new Set(rootKeys);
+    const items = this.openItems();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of items) {
+        const key = identityKey(item);
+        if (
+          !discovered.has(key) &&
+          item.lineage.some((entry) => discovered.has(identityKey(entry)))
+        ) {
+          discovered.add(key);
+          changed = true;
+        }
+      }
+    }
+    return items.filter(
       (item) =>
-        !rootKeys.has(identityKey(item)) &&
-        item.lineage.some((entry) => rootKeys.has(identityKey(entry))),
+        discovered.has(identityKey(item)) && !rootKeys.has(identityKey(item)),
     );
   }
 

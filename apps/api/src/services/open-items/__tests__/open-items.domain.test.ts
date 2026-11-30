@@ -563,6 +563,32 @@ describe('Open Items domain', () => {
   });
 
   describe('removeOpenItem', () => {
+    it('removes descendants through partial lineages while retaining protected rows', () => {
+      const rows = [
+        item(6, { entityType: 'AGENT_SESSION', lineage: [ref(5)] }),
+        item(5, { parents: [4], pinned: true }),
+        item(4, { parents: [2], groupId: G2, memberPosition: 'V' }),
+        item(3, { entityType: 'AGENT_SESSION', lineage: [ref(2)] }),
+        item(2, { lineage: [ref(1, 'PLAN')] }),
+        item(1, { entityType: 'PLAN', groupId: G1, memberPosition: 'V' }),
+        item(7),
+      ];
+      const result = mutation(
+        domain.removeOpenItem(
+          state(4, rows, [group(G1), group(G2)]),
+          env(5),
+          ref(1, 'PLAN'),
+          {
+            idempotencyKey: key(1),
+            includeDescendants: true,
+          },
+        ),
+      );
+      expect(result.items.map((row) => row.entityId).sort()).toEqual(
+        [uuid(1), uuid(2), uuid(3), uuid(6)].sort(),
+      );
+    });
+
     it('removes same-group and ungrouped descendants while retaining pinned, different-group, and unrelated rows', () => {
       const rows = [
         item(1, { groupId: G1, memberPosition: 'V', pinned: true }),
@@ -804,7 +830,7 @@ describe('Open Items domain', () => {
             [
               item(1),
               item(2, { parents: [1], pinned: true }),
-              item(3, { parents: [1, 2], groupId: G2, memberPosition: 'V' }),
+              item(3, { parents: [2], groupId: G2, memberPosition: 'V' }),
               item(4, { parents: [1], removedAt: NOW }),
               item(5),
             ],
