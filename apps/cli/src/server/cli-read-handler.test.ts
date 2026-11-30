@@ -1292,7 +1292,7 @@ describe('CliReadHandler', () => {
       },
     });
     expect(restore).toHaveBeenCalledWith(runId);
-    expect(readRunContextUsage).toHaveBeenCalledWith(restoredRun, 'provider-session-1');
+    expect(readRunContextUsage).toHaveBeenCalledWith(restoredRun, 'provider-session-1', requestId);
   });
 
   it('returns the provider Skill catalog for the addressed Run without exposing host paths', async () => {

@@ -886,6 +886,7 @@ export class CliReadHandler {
     const result = await this.dependencies.agentService.readRunContextUsage(
       run,
       body.providerSessionId,
+      body.requestId,
     );
     return {
       requestId: body.requestId,
