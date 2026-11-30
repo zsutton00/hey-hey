@@ -1,4 +1,5 @@
 import type { AgentProviderId } from '../agents/providers/provider-config';
+import { declaresInlineResultAllowance } from '../agents/inline-result-allowance';
 import { CommitScopeChangedError, NothingToCommitError } from '../agents/commit/commit-git-error';
 import { readCommitScope } from '../agents/commit/commit-scope';
 import { ReportProvenance } from './report-provenance';
@@ -180,7 +181,8 @@ import { validateResolvedPromptReferences } from '../server/services/run.service
 import { EventDispatcher } from './event-dispatcher';
 import type { MessagePoster } from './message-poster';
 import { normalizeEvent } from './normalize';
-import { isLegacyHandoffReport } from '../agents/prompts/report-chain';
+import { isFollowUpReport, isLegacyHandoffReport } from '../agents/prompts/report-chain';
+import { ReviewReportHistory } from './review-report-history';
 import { evaluateDeclaredReports } from './report-enforcement';
 import { emitTurnImplementReports } from './turn-implement-reports';
 import { resolvePrompt } from './resolve-prompt';
@@ -997,9 +999,19 @@ export class Run {
     this.poster = args.session.inert ? collaborators.poster.inertSibling() : collaborators.poster;
     this.submissionActionPoster = new SubmissionActionPoster(this.poster);
     this.broadcaster = collaborators.broadcaster;
+    const sessionReviewReportReader = collaborators.handlerDeps.sessionReviewReportReader;
     this.handlerDeps = {
       ...collaborators.handlerDeps,
       readRestriction: readRestrictionFor({ inert: args.session.inert }),
+      ...(sessionReviewReportReader
+        ? {
+            reviewReportHistory: new ReviewReportHistory(
+              sessionReviewReportReader,
+              { agentSessionId: this.runId, projectId: this.projectId },
+              collaborators.logger,
+            ),
+          }
+        : {}),
     };
     this.sessionRoleGuidance = new SessionRoleGuidance(
       { ...this.handlerDeps, logger: collaborators.logger },
@@ -5958,17 +5970,23 @@ export class Run {
     // opt out before the chain is read, preventing reports from becoming
     // either prompt context or an implicit execution dependency.
     // Entity templates can read any report type, so template resolution gets the
-    // whole snapshot. Runners and the appended handoff block keep the types
-    // coding agents have always been shown.
+    // whole snapshot. Runners keep the types coding agents have always been
+    // shown; an ordinary reply's handoff block also lists Review's reports.
     const reportHistory =
       handler.subagentConfig?.includePriorReports === false ? [] : this.readReportChain();
     const priorReports = reportHistory.filter(isLegacyHandoffReport);
+    const followUpReports = reportHistory.filter(isFollowUpReport);
 
     // A handler with a run evidence directory starts children in `prepare`, and
     // those children read their evidence through Run-registered tools, so the
     // registration must exist before `prepare` runs.
     if (handler.runEvidenceDirectory) {
-      this.registerSubmissionTools(handler, turnId, input.awaitingUserReview === true);
+      this.registerSubmissionTools(
+        handler,
+        turnId,
+        input.awaitingUserReview === true,
+        declaresInlineResultAllowance({ provider: this.provider, handlerId: handler.id }),
+      );
     }
 
     const resolvePromptStartedAt = performance.now();
@@ -5979,7 +5997,7 @@ export class Run {
         currentPromptType: session.promptType ?? null,
         isFirstTurn,
         previousProviderSession: session.previousProviderSession ?? null,
-        reportChain: priorReports,
+        reportChain: followUpReports,
         reportHistory,
         memos: session.memos ?? [],
         startupPromptInput: this.startupPromptInputResult,
@@ -6124,7 +6142,16 @@ export class Run {
       isSubagentOwned,
     });
 
-    this.registerSubmissionTools(handler, turnId, input.awaitingUserReview === true);
+    const inlineResultAllowance = declaresInlineResultAllowance({
+      provider: this.provider,
+      handlerId: handler.id,
+    });
+    this.registerSubmissionTools(
+      handler,
+      turnId,
+      input.awaitingUserReview === true,
+      inlineResultAllowance,
+    );
     const dynamicAdditionalAllowedTools = handler.resolveAdditionalAllowedTools?.({
       session,
       input,
@@ -6132,7 +6159,12 @@ export class Run {
     });
     const browserMcpMount = session.inert
       ? undefined
-      : await this.browserMcpAccess?.mount(this.runId, this.projectId, turnId);
+      : await this.browserMcpAccess?.mount(
+          this.runId,
+          this.projectId,
+          turnId,
+          inlineResultAllowance,
+        );
     const platformMcpAdditionalAllowedTools = Array.from(
       new Set([
         ...(handler.additionalAllowedTools ?? []),
@@ -6163,6 +6195,7 @@ export class Run {
       catalog: platformMcpCatalog,
       activeHandlerPromptType: handler.promptType,
       logger: this.logger,
+      inlineResultAllowance,
       ...(graphResultNarrower ? { graphResultNarrower } : {}),
     });
     this.logger.debug('local.run.platform_mcp_proxy_registered', {
@@ -6830,6 +6863,7 @@ export class Run {
     handler: PromptTypeHandler<unknown>,
     turnId: string,
     awaitingUserReview: boolean,
+    inlineResultAllowance: boolean,
   ): void {
     const session = this.session;
     const triggerCtx = this.triggerContext;
@@ -6883,6 +6917,7 @@ export class Run {
         this.submissionToolRegistry.update(session.agentic_session_id, {
           tools,
           activeToolNames,
+          inlineResultAllowance,
           externalAgentNodeId,
           triggerMessageId,
         });
@@ -6901,6 +6936,7 @@ export class Run {
       usageTurnId: turnId,
       tools,
       activeToolNames,
+      inlineResultAllowance,
       externalAgentNodeId,
       triggerMessageId,
     };
