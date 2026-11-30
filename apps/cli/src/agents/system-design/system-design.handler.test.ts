@@ -43,10 +43,11 @@ describe('System Design agent', () => {
     expect(systemDesignHandler.eligibleWorkItemTypeKeys).toEqual(['STANDARD', 'BUG', 'FEATURE']);
   });
 
-  it('opens with research and a recommendation and drafts nothing in its first reply', async () => {
+  it('puts the user request first and drafts nothing in its first reply', async () => {
     const prompt = await promptFor(run());
 
-    expect(prompt).toContain('## Your first reply: research and recommend, never draft');
+    expect(prompt).toContain("**The user's specific request is the highest priority.**");
+    expect(prompt).toContain("Address the user's request and use relevant project context.");
     expect(prompt).toContain('never create, edit, update or delete a proposal');
     expect(prompt).toContain('This is your first reply in the session.');
     expect(prompt).not.toContain('A prior Design turn started');
@@ -61,7 +62,7 @@ describe('System Design agent', () => {
       'If the history cannot establish both delivery and a subsequent response, draft nothing.',
     );
     expect(prompt).toContain(
-      'If it shows that the opening reply never reached the user, research and recommend now.',
+      'If the opening reply never reached the user, respond to their current request before drafting.',
     );
     expect(prompt).toContain(
       'If the user responded to a delivered recommendation, use their latest direction',
@@ -80,8 +81,8 @@ describe('System Design agent', () => {
 
     expect(prompt).toContain('**Work out the design.**');
     expect(prompt).toContain('**Record it in the project.**');
-    expect(prompt).toContain('Where the design is undecided, propose one');
     expect(prompt).toContain('including the design you settled together in conversation');
+    expect(prompt).not.toMatch(/feature sync|feature_sync/i);
   });
 
   it('uses Project Assistant research only when a memo is on the Run', async () => {

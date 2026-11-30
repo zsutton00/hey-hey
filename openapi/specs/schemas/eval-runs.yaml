@@ -114,6 +114,7 @@ EvalConsumerHandlerKey:
     - entity_conversation
     - html_css_mockup_revision
     - validation_walkthrough
+    - system_design
 
 EvalConfiguration:
   type: object
