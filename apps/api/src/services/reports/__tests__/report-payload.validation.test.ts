@@ -7,6 +7,7 @@ import {
 } from '../report-payload.validation';
 import {
   REVIEW_REPORT_V2,
+  REVIEW_REPORT_V3,
   STUB_UUID,
   VALID_PAYLOAD_BY_TYPE,
 } from './report-payload.fixtures';
@@ -445,15 +446,88 @@ describe('shared report payload validation', () => {
     });
 
     it('rejects an unsupported version and a mismatched discriminator', () => {
-      expect(issuesFor(REVIEW_REPORT_V2, 3)).toEqual([
+      expect(issuesFor(REVIEW_REPORT_V2, 4)).toEqual([
         expect.objectContaining({
           path: '/schemaVersion',
-          allowedValues: [1, 2],
+          allowedValues: [1, 2, 3],
         }),
       ]);
       expect(issuesFor({ ...REVIEW_REPORT_V2, reportType: 'COMMIT' })).toEqual([
         expect.objectContaining({ keyword: 'reportTypeMismatch' }),
       ]);
+    });
+  });
+
+  describe('REVIEW version 3', () => {
+    const issuesFor = (payload: unknown) =>
+      failureOf({ reportType: 'REVIEW', payload, schemaVersion: 3 }).issues;
+    const [finding] = REVIEW_REPORT_V3.findings;
+    const withFinding = (changed: Record<string, unknown>) =>
+      JSON.parse(
+        JSON.stringify({
+          ...REVIEW_REPORT_V3,
+          findings: [{ ...finding, ...changed }],
+        }),
+      );
+
+    it('accepts a result rated by behavior mismatch, frequency and product impact', () => {
+      const clean = { ...REVIEW_REPORT_V3, findings: [], questions: [] };
+
+      for (const payload of [REVIEW_REPORT_V3, clean]) {
+        expect(() =>
+          validateReportPayload({
+            reportType: 'REVIEW',
+            payload,
+            schemaVersion: 3,
+          }),
+        ).not.toThrow();
+      }
+    });
+
+    it.each([
+      [
+        'a finding missing a rating',
+        { frequency: undefined },
+        '/findings/0/frequency',
+      ],
+      [
+        'a rating with a blank reason',
+        { behaviorMismatch: { level: 'HIGH', reason: ' ' } },
+        '/findings/0/behaviorMismatch/reason',
+      ],
+      [
+        'a leftover correctness rating',
+        { correctness: { level: 'HIGH', reason: 'Sure.' } },
+        '/findings/0/correctness',
+      ],
+      [
+        'a leftover reachability rating',
+        { reachability: { level: 'LOW', reason: 'Rare.' } },
+        '/findings/0/reachability',
+      ],
+    ])('names the field for %s', (_name, changed, path) => {
+      expect(issuesFor(withFinding(changed))).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path })]),
+      );
+    });
+
+    it('keeps the two rating meanings apart across versions', () => {
+      expect(issuesFor(REVIEW_REPORT_V2)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: '/findings/0/correctness' }),
+        ]),
+      );
+      expect(
+        failureOf({
+          reportType: 'REVIEW',
+          payload: REVIEW_REPORT_V3,
+          schemaVersion: 2,
+        }).issues,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: '/findings/0/behaviorMismatch' }),
+        ]),
+      );
     });
   });
 

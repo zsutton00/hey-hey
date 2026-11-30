@@ -18,6 +18,8 @@ import {
   type PlanReportPayload,
   type ReportDto,
   type ReviewReportPayload,
+  type ReviewReportPayloadV2,
+  type ReviewReportPayloadV3,
   type RiskAlertReportPayload,
   type RollupProposalReportPayload,
   type SessionMonitorDeferralReportPayload,
@@ -42,6 +44,7 @@ import {
   FeatureTreeAnalysisReport,
   GoalProgressReport,
   HistoricalReviewReport,
+  ReachabilityReviewReport,
   ImplementReport,
   InteractivePlanReport,
   PhaseGroundingReport,
@@ -472,8 +475,17 @@ const renderChangeWalkthroughReport = (
 };
 
 /**
- * Told apart by shape: historical reports could be saved under any
- * schemaVersion.
+ * V3 and V2 share a shape and differ in what their ratings mean, so only the
+ * envelope version tells them apart.
+ */
+const isDefectRatedReview = (
+  schemaVersion: number,
+  _payload: ReviewReportPayloadV2 | ReviewReportPayloadV3,
+): _payload is ReviewReportPayloadV3 => schemaVersion === 3;
+
+/**
+ * The summary-and-verdict shape is told apart by its missing assessment:
+ * reports saved before versioning could carry any schemaVersion.
  */
 const renderReviewReport = (
   report: ReportDto,
@@ -482,8 +494,18 @@ const renderReviewReport = (
   const payload = report.payload as ReviewReportPayload;
 
   if ("assessment" in payload) {
+    if (isDefectRatedReview(report.schemaVersion, payload)) {
+      return (
+        <ReviewReport
+          payload={payload}
+          report={report}
+          reportTestId={reportTestId}
+        />
+      );
+    }
+
     return (
-      <ReviewReport
+      <ReachabilityReviewReport
         payload={payload}
         report={report}
         reportTestId={reportTestId}

@@ -714,7 +714,7 @@ describe.each(['human', 'automation'])('Review result settlement (%s)', (launch)
       expect(harness.run.getFileChangeProjection()).toEqual([]);
       expect(vi.mocked(proxy.create).mock.calls[0]?.[0].args).toMatchObject({
         reportType: 'REVIEW',
-        schemaVersion: 2,
+        schemaVersion: 3,
       });
       expect(await latestOutcome(harness)).toBe('COMPLETED');
       expect(missingReportNotices(harness)).toHaveLength(0);

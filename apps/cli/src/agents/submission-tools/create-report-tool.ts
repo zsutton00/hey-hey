@@ -336,26 +336,26 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       this.logger.debug('local.review.walkthrough.sources_checked', { runId: run.runId });
     }
 
-    // Other Turns may still save the historical REVIEW shape; an active Review writes V2 only.
+    // Other Turns may still save historical REVIEW shapes; an active Review writes V3 only.
     if (
       args['reportType'] === ReportType.Review &&
       run.activeTurn?.handler.promptType === 'code_review'
     ) {
-      if (args['schemaVersion'] !== undefined && args['schemaVersion'] !== 2) {
+      if (args['schemaVersion'] !== undefined && args['schemaVersion'] !== 3) {
         throw new SubmissionToolCorrectableError({
-          reason: 'Review saves REVIEW with schemaVersion 2',
+          reason: 'Review saves REVIEW with schemaVersion 3',
           findings: [
             {
               field: 'schemaVersion',
               code: 'schemaVersion',
               reason: `schemaVersion ${String(args['schemaVersion'])} is not the version Review writes`,
               correction:
-                'Set schemaVersion to 2 with the assessment, findings and questions payload, then submit again.',
+                'Set schemaVersion to 3 with the assessment, findings and questions payload, rating each finding by behaviorMismatch, frequency and productImpact, then submit again.',
             },
           ],
         });
       }
-      args = { ...args, schemaVersion: 2 };
+      args = { ...args, schemaVersion: 3 };
     }
 
     const decision = parseFeatureSyncDecisionReport(args);

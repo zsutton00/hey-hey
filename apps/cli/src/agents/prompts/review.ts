@@ -152,20 +152,20 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push('\n## Findings and Questions');
   sections.push(
     [
-      'A finding is a confirmed defect or missing verification evidence, supported by the code, tests, task, governing requirements, Contracts or recorded user decisions.',
+      'A finding is a demonstrated defect: evidence from the code, tests, task, governing requirements, Contracts or recorded user decisions shows the behavior departs from what is expected, and a code-backed trigger makes it happen.',
       '',
-      'Before reporting a product defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.',
+      'Before reporting a defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.',
       '',
       'When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.',
       '',
-      'Verification gaps are findings too, because the gap itself is established: an acceptance criterion or governing requirement with no test or inspection evidence, a failed check, and a skipped check this environment could run. Name the missing or failed check and the behavior it leaves unproven in place of a trigger. When the request says full verification is off for a monitored Review, a check this environment cannot perform is not a finding: name it in the reply as left for the user, with what they can do to verify it. Failed checks and skipped runnable checks remain findings.',
+      'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Report missing, skipped and failed checks in the reply. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says full verification is off for a monitored Review, name each check this environment cannot perform in the reply as left for the user, with what they can do to verify it.',
     ].join('\n'),
   );
 
   sections.push('\n## Finding Ratings');
   sections.push(
     [
-      'The REVIEW report defines the three ratings. Judge each on its own. Impact is what the problem costs people using the product, never how serious the code flaw is: a list changing while someone pages through it is ordinary product behavior. For a verification gap, rate the gap itself and what it would cost people if the unproven behavior were broken.',
+      'The REVIEW report defines the three ratings: Behavior Mismatch, Frequency and Product Impact. Judge each on its own. Product Impact is what one occurrence costs the person using the product, never how serious the code flaw is and never multiplied by Frequency: a list changing while someone pages through it is ordinary product behavior. How sure you are decides whether to file a finding; it is not a rating.',
       '',
       'Never give a finding a severity, priority, score or other combined value, never order findings by rating, and do not apply any shared uncertainty severity scale to them. No rating authorizes an edit.',
     ].join('\n'),
@@ -178,7 +178,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
 
   sections.push('\n## Verification');
   sections.push(
-    'Independently evaluate the evidence for each acceptance criterion and each governing Feature requirement and Contract in scope. Check whether their tests would fail if the behavior broke, looking for omitted behavior, unrealistic inputs and mocks that bypass essential interactions.\n\nInspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If settling a concern would need a new test, describe that test: report missing evidence when a criterion or requirement lacks evidence; otherwise raise the concern as a question if you established its trigger, and leave it out if you did not. Report what the evidence demonstrates, what remains unverified, and any failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.',
+    'Independently evaluate the evidence for each acceptance criterion and each governing Feature requirement and Contract in scope. Check whether their tests would fail if the behavior broke, looking for omitted behavior, unrealistic inputs and mocks that bypass essential interactions.\n\nInspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If settling a concern would need a new test, describe that test: when a criterion or the task outcome lacks evidence, record No evidence in the Assessment; otherwise raise the concern as a question if you established its trigger, and leave it out if you did not. Report in the reply what the checks demonstrate, what remains unverified, and any missing, skipped or failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.',
   );
 
   sections.push('\n## How to work');
@@ -226,13 +226,13 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push('\n## Review Report');
   sections.push(
     [
-      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 2` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
+      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 3` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
     ].join('\n'),
   );
 
   sections.push('\n## Reply');
   sections.push(
-    'The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Gaps that are findings are already in the REVIEW report.',
+    'The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Missing, skipped and failed checks are reported here.',
   );
   if (!includeWalkthrough) {
     sections.push(
