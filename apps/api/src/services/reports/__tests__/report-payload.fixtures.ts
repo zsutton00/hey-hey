@@ -7,6 +7,47 @@ export type ReportPayloadStub = Record<string, unknown>;
 export const NOW = '2026-04-26T12:00:00.000Z';
 export const STUB_UUID = '11111111-1111-4111-8111-111111111111';
 
+/** A complete version 2 Review result, as Review saves it. */
+export const REVIEW_REPORT_V2 = {
+  reportType: 'REVIEW',
+  summary: 'Paging reads fell; one finding needs correction.',
+  assessment: {
+    taskOutcome: {
+      criterion: 'Reduce diagnostic reads and preserve paging behavior',
+      result: 'NOT_MET',
+      evidence: 'Reads fall, but saving a filter clears loaded pages.',
+    },
+    acceptanceCriteria: [
+      {
+        criterion: 'Compare SQL reads across two consecutive pages',
+        result: 'MET',
+        evidence: 'The integration test records 5 reads instead of 126.',
+      },
+      {
+        criterion: 'Verify final-page behavior',
+        result: 'NO_EVIDENCE',
+        evidence: 'No test requests the final page.',
+      },
+    ],
+  },
+  findings: [
+    {
+      title: 'Retrying Load more can show a duplicate record',
+      correctness: { level: 'HIGH', reason: 'Both responses are appended.' },
+      reachability: { level: 'LOW', reason: 'Needs a slow request and retry.' },
+      productImpact: { level: 'MEDIUM', reason: 'A reload clears the row.' },
+      evidence: 'useRecordList.ts:112 enables Retry while the request runs.',
+      recommendation: 'Ignore the original response once the user retries.',
+    },
+  ],
+  questions: [
+    {
+      unknown: 'Whether archiving must remove the loaded row at once.',
+      consequence: 'The list would show an archived record until reload.',
+    },
+  ],
+};
+
 /** One schema-valid producer payload per generated report type. */
 export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
   {

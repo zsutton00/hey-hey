@@ -34,6 +34,8 @@ export {
 
 export { ProjectReport } from "./ProjectReport";
 
+export { HistoricalReviewReport } from "./ReviewReport";
+
 export { RiskAlertReport } from "./RiskAlertReport";
 
 export { RollupProposalReport } from "./RollupProposalReport";

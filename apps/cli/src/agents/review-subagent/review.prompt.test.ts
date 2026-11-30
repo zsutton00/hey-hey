@@ -15,7 +15,7 @@ describe('shared Review explanation prompt', () => {
     expect(prompt).toContain('Never match on similar names or a plausible-looking diagram');
     expect(prompt).toContain('such a step stays in the flow exactly as it would otherwise');
     expect(prompt).toContain(
-      'findings, questions and recommended corrections or decisions stay in the reply',
+      'findings, questions and recommended corrections or decisions belong in the REVIEW report and the reply',
     );
     expect(prompt).not.toContain('`parts`');
   });

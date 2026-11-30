@@ -265,7 +265,7 @@ describe('buildPlatformSystemPrompt', () => {
   it('delivers the rubric, including the question category, with the tool', () => {
     const { description } = raiseUncertaintyTool;
 
-    expect(description).toContain('Map review P0/P1 to high, P2 to medium, and P3/P4 to low');
+    expect(description).not.toContain('review ratings');
     expect(description).toContain('question');
   });
 
@@ -1493,9 +1493,7 @@ describe('buildReviewPrompt', () => {
     expect(result).toContain(
       'Follow dependencies beyond the changed lines only to confirm or rule out a specific criterion, requirement or finding',
     );
-    expect(result).toContain(
-      'Severity determines prominence and urgency; it never authorizes edits',
-    );
+    expect(result).toContain('No rating authorizes an edit');
     expect(result).toContain('They do not permit edits or expand approved Service workspaces');
     expect(result).toContain(
       'Do not repair failures or treat passing checks alone as proof of fulfillment',
@@ -1512,37 +1510,44 @@ describe('buildReviewPrompt', () => {
     const requirements = result.indexOf('then the governing Feature requirements and Contracts');
     expect(criteria).toBeGreaterThan(-1);
     expect(criteria).toBeLessThan(requirements);
-    expect(result).toContain(
-      "open with each acceptance criterion and the task's stated outcome marked met, not met, or no evidence",
-    );
+    expect(result).toContain('a Result of Met, Not met or No evidence');
     expect(result).toContain('Do not look for edge cases beyond the task');
     expect(result).toContain(
       'A confirmed break the session caused in existing behavior is still a finding',
     );
   });
 
-  it('requires evidence for every finding and keeps missing evidence a finding', () => {
+  it('requires a traced trigger for a defect and keeps verification gaps as findings', () => {
     const result = buildReviewPrompt({ touchedFiles: [] });
 
     expect(result).toContain(
-      'Report a finding only when the code, tests, task, governing requirements, Contracts or recorded user decisions show that the problem happens or can happen',
+      'name the user action or system event that triggers it, and cite the code that does it',
     );
-    expect(result).toContain('Say how it happens and cite that evidence');
-    expect(result).toContain('is a finding of missing evidence');
-    expect(result).not.toMatch(/plausible violations/i);
-    expect(result).not.toMatch(/suspected issue/i);
+    expect(result).toContain(
+      'If you cannot establish the trigger, leave the concern out of both Findings and Questions',
+    );
+    expect(result).toContain('is something to check, not evidence that it happens');
+    expect(result).toContain('Verification gaps are findings too');
   });
 
-  it('raises unknowns as unrated Questions between Findings and Verification', () => {
-    const plain = buildReviewPrompt({ touchedFiles: [] });
-    const withSession = buildReviewPrompt({ touchedFiles: ['src/a.ts'], sessionId: 'session-1' });
+  it('rates findings on three dimensions with no combined severity', () => {
+    const result = buildReviewPrompt({ touchedFiles: [] });
 
-    for (const result of [plain, withSession]) {
-      expect(result).toContain('raise a question instead');
-      expect(result).toContain(
-        'Each question states what is unknown and what would be wrong if the answer turned out badly',
-      );
-      expect(result).toContain('Questions never appear in Findings and never get a severity');
+    for (const field of ['`correctness`', '`reachability`', '`productImpact`']) {
+      expect(result).toContain(field);
+    }
+    expect(result).toContain('Never give a finding a severity');
+    expect(result).not.toContain('ordered by severity');
+    expect(result).not.toContain('Severity Policy');
+  });
+
+  it('requires the REVIEW report and a matching reply on every run', () => {
+    const plain = buildReviewPrompt({ touchedFiles: [] });
+    const optedOut = buildReviewPrompt({ touchedFiles: ['src/a.ts'], includeWalkthrough: false });
+
+    for (const result of [plain, optedOut]) {
+      expect(result).toContain('save a REVIEW report with `schemaVersion: 2`');
+      expect(result).toContain('The reply matches the REVIEW report');
 
       const replyFormat = result.slice(result.indexOf('## Summary Format'));
       const order = ['**Assessment:**', '**Findings:**', '**Questions:**', '**Verification:**'].map(

@@ -654,11 +654,14 @@ describe('Run handler-span report-emission contract', () => {
   });
 
   it.each([
-    { reviews: [{}], missing: ['CHANGE_WALKTHROUGH'] },
-    { reviews: [{ includeWalkthrough: true }], missing: ['CHANGE_WALKTHROUGH'] },
-    { reviews: [{ includeWalkthrough: false }], missing: null },
+    { reviews: [{}], missing: ['CHANGE_WALKTHROUGH', 'REVIEW'] },
+    { reviews: [{ includeWalkthrough: true }], missing: ['CHANGE_WALKTHROUGH', 'REVIEW'] },
+    { reviews: [{ includeWalkthrough: false }], missing: ['REVIEW'] },
     // A later opted-out Review does not excuse an earlier one that owed the walkthrough.
-    { reviews: [{}, { includeWalkthrough: false }], missing: ['CHANGE_WALKTHROUGH'] },
+    {
+      reviews: [{}, { includeWalkthrough: false }],
+      missing: ['CHANGE_WALKTHROUGH', 'REVIEW'],
+    },
   ])(
     'expects the walkthrough only of Reviews that include it: $reviews',
     async ({ reviews, missing }) => {
@@ -677,14 +680,10 @@ describe('Run handler-span report-emission contract', () => {
       run.cleanup();
 
       const warn = findWarn(collaborators, 'runtime.handler_span.report_contract_missed');
-      if (missing === null) {
-        expect(warn).toBeNull();
-      } else {
-        expect(warn?.args[1]).toMatchObject({
-          promptType: 'code_review',
-          missingReportTypes: missing,
-        });
-      }
+      expect(warn?.args[1]).toMatchObject({
+        promptType: 'code_review',
+        missingReportTypes: missing,
+      });
     },
   );
 

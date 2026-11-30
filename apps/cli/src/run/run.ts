@@ -1,17 +1,16 @@
 import type { AgentProviderId } from '../agents/providers/provider-config';
-import {
-  CommitGitError,
-  CommitReportError,
-  CommitScopeChangedError,
-  CommitValidationError,
-  NothingToCommitError,
-} from '../agents/commit/commit-git-error';
+import { CommitScopeChangedError, NothingToCommitError } from '../agents/commit/commit-git-error';
 import { readCommitScope } from '../agents/commit/commit-scope';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
 import { isAxiosError } from 'axios';
-import { startupFailureCause, type FailureReason } from './failure-message';
+import {
+  isAuthoredTurnFailure,
+  startupFailureCause,
+  type AuthoredTurnFailure,
+  type FailureReason,
+} from './failure-message';
 import { isInertSubmissionToolAllowed } from './inert-execution-policy';
 import { SessionRoleGuidance } from '../agents/session-role-guidance/session-role-guidance';
 import { createContextTrimmer } from '../agents/context-trimming/create-trimmer';
@@ -5067,10 +5066,7 @@ export class Run {
     return fallback;
   }
 
-  private readonly terminalCommitFailures = new Map<
-    string,
-    CommitGitError | CommitReportError | CommitValidationError
-  >();
+  private readonly terminalAuthoredFailures = new Map<string, AuthoredTurnFailure>();
 
   /**
    * A scoped commit Turn that did not commit says so in a structured outcome on
@@ -5115,9 +5111,7 @@ export class Run {
       reason,
       ...(reason === 'STARTUP_FAILED'
         ? { cause: startupFailureCause(error), reference: `run ${this.runId}` }
-        : error instanceof CommitGitError ||
-            error instanceof CommitReportError ||
-            error instanceof CommitValidationError
+        : isAuthoredTurnFailure(error)
           ? { cause: error.message }
           : {}),
       ...(commitOutcome ? { commitOutcome } : {}),
@@ -5173,12 +5167,8 @@ export class Run {
   }
 
   async onTurnRunnerFailed(turn: Turn, error: unknown): Promise<void> {
-    if (
-      error instanceof CommitGitError ||
-      error instanceof CommitReportError ||
-      error instanceof CommitValidationError
-    ) {
-      this.terminalCommitFailures.set(turn.turnId, error);
+    if (isAuthoredTurnFailure(error)) {
+      this.terminalAuthoredFailures.set(turn.turnId, error);
     }
     this.terminalFailureReasons.set(turn.turnId, this.failureReasonFor(error, 'EXECUTION_FAILED'));
     const runnerFailureAction = turn.handler.getRunnerFailureAction?.(error, turn.payload) ?? null;
@@ -5281,13 +5271,13 @@ export class Run {
           turn.terminalOutcome === 'ABORTED'
             ? 'STOPPED'
             : (this.terminalFailureReasons.get(turn.turnId) ?? 'EXECUTION_FAILED');
-        const commitFailure = this.terminalCommitFailures.get(turn.turnId);
+        const authoredFailure = this.terminalAuthoredFailures.get(turn.turnId);
         await this.postFailureMessage(
           reason,
-          commitFailure,
+          authoredFailure,
           turn.terminalOutcome === 'ABORTED'
             ? undefined
-            : this.commitOutcomeFor(turn.handler.promptType, turn.payload, commitFailure),
+            : this.commitOutcomeFor(turn.handler.promptType, turn.payload, authoredFailure),
         );
         const bootstrapAdmission =
           !settledAdmission && this.activeTurnInput
@@ -5300,7 +5290,7 @@ export class Run {
         }
       }
       this.terminalFailureReasons.delete(turn.turnId);
-      this.terminalCommitFailures.delete(turn.turnId);
+      this.terminalAuthoredFailures.delete(turn.turnId);
       const inputSettlement = this.serviceScope.settleTurnInput(
         turn.turnId,
         settledAdmission,

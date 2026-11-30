@@ -1,4 +1,5 @@
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
+import { SubmissionToolCorrectableError } from '../agents/submission-tools/types';
 import { makeCreateReportProxy } from '../agents/submission-tools/create-report-proxy.test-support';
 import { reportChangedFilesTool } from '../agents/submission-tools/report-changed-files-tool';
 import { execFileSync } from 'node:child_process';
@@ -433,14 +434,19 @@ const makeHarness = async (
   };
 
   /** Presses Review exactly as the platform delivers the Action Capsule trigger. */
-  const pressReview = async (focus: string): Promise<void> => {
+  const pressReview = async (focus: string, includeWalkthrough?: boolean): Promise<void> => {
     const request = toRunPromptRequest(
       validateConversationTrigger(
         {
           promptType: 'user_message',
           triggerMessageId: 'trigger-review',
           sourceUserMessageId: 'source-review',
-          payload: { handlerPromptType: 'code_review', userMessage: focus, attachments: [] },
+          payload: {
+            handlerPromptType: 'code_review',
+            userMessage: focus,
+            attachments: [],
+            ...(includeWalkthrough === undefined ? {} : { includeWalkthrough }),
+          },
         } as never,
         ownership.promptTypeRegistry,
       ),
@@ -599,7 +605,7 @@ describe.each(['human', 'automation'])('Review non-editing authority (%s)', (lau
     });
     expect(reviewerSdk.startSessionConfigs).toHaveLength(1);
     expect(String(reviewerSdk.startSessionConfigs[0]?.['prompt'])).toContain(
-      'Severity determines prominence and urgency; it never authorizes edits',
+      'No rating authorizes an edit',
     );
     expect(JSON.stringify(reviewerSdk.startSessionConfigs)).not.toContain(
       'request_review_file_scope',
@@ -610,12 +616,150 @@ describe.each(['human', 'automation'])('Review non-editing authority (%s)', (lau
   });
 });
 
+/** The version 2 result a Review with nothing to report submits. */
+const CLEAN_REVIEW_REPORT = {
+  reportType: 'REVIEW',
+  audience: 'PROJECT_VISIBLE',
+  payload: {
+    reportType: 'REVIEW',
+    summary: 'The task outcome is met.',
+    assessment: {
+      taskOutcome: { criterion: 'Task outcome', result: 'MET', evidence: 'Inspected.' },
+      acceptanceCriteria: [],
+    },
+    findings: [],
+    questions: [],
+  },
+};
+
+type ReviewSubmission = 'saved' | 'rejected' | 'not submitted';
+
+/** The canonical settled outcome of the Run's latest Turn. */
+const latestOutcome = async (harness: Awaited<ReturnType<typeof makeHarness>>) => {
+  const latest = (await harness.runStore.getRun(RUN_ID))?.latestTurn;
+  return latest?.state === 'settled' ? latest.outcome : undefined;
+};
+
+/**
+ * A reviewer that submits its report as told, then replies. The platform's
+ * answer to the submission is the proxy boundary.
+ */
+const scriptReportingReviewer = (
+  harness: Awaited<ReturnType<typeof makeHarness>>,
+  tool: CreateReportTool,
+  proxy: ReturnType<typeof makeCreateReportProxy>,
+  submission: ReviewSubmission,
+): void => {
+  reviewerSdk.script = async (emit) => {
+    emit({ type: 'system', subtype: 'init', session_id: REVIEWER_SESSION });
+    if (submission !== 'not submitted') {
+      const execution = { runId: harness.run.runId, run: harness.run, args: CLEAN_REVIEW_REPORT };
+      if (submission === 'saved') {
+        vi.mocked(proxy.create).mockResolvedValueOnce({
+          content: [],
+          reportId: `review-${String(reviewerSdk.startSessionConfigs.length)}`,
+        });
+        await tool.execute(execution);
+      } else {
+        vi.mocked(proxy.create).mockRejectedValueOnce(
+          new SubmissionToolCorrectableError({ reason: 'REVIEW report is invalid', findings: [] }),
+        );
+        await expect(tool.execute(execution)).rejects.toThrow('REVIEW report is invalid');
+      }
+    }
+    emit({
+      type: 'assistant',
+      session_id: REVIEWER_SESSION,
+      message: { content: [{ type: 'text', text: 'Assessment: the task outcome is met.' }] },
+    });
+    emit({ type: 'result', subtype: 'success', session_id: REVIEWER_SESSION });
+  };
+};
+
+describe.each(['human', 'automation'])('Review result settlement (%s)', (launch) => {
+  const startReview = async (
+    harness: Awaited<ReturnType<typeof makeHarness>>,
+    includeWalkthrough: boolean,
+  ): Promise<void> => {
+    if (launch === 'human') {
+      await harness.pressReview('', includeWalkthrough);
+      return;
+    }
+    await harness.run.handleMessage({
+      promptType: LocalPromptType.CodeReview,
+      payload: { includeWalkthrough },
+      references: { resolved: [], unresolved: [] },
+      triggerContext: null,
+    });
+    await harness.run.awaitIdle();
+  };
+  const missingReportNotices = (harness: Awaited<ReturnType<typeof makeHarness>>) =>
+    harness.writes.filter((write) =>
+      String(write.data['response']).includes('without saving its Review report'),
+    );
+
+  it.each([true, false])(
+    'succeeds with no changed files once the report is saved (walkthrough=%s)',
+    async (includeWalkthrough) => {
+      const proxy = makeCreateReportProxy();
+      const tool = new CreateReportTool(proxy);
+      const harness = await makeHarness(tool);
+      scriptReportingReviewer(harness, tool, proxy, 'saved');
+
+      await startReview(harness, includeWalkthrough);
+
+      const prompt = String(reviewerSdk.startSessionConfigs[0]?.['prompt']);
+      expect(prompt.includes('## Guided change explanation')).toBe(includeWalkthrough);
+
+      expect(harness.run.getFileChangeProjection()).toEqual([]);
+      expect(vi.mocked(proxy.create).mock.calls[0]?.[0].args).toMatchObject({
+        reportType: 'REVIEW',
+        schemaVersion: 2,
+      });
+      expect(await latestOutcome(harness)).toBe('COMPLETED');
+      expect(missingReportNotices(harness)).toHaveLength(0);
+    },
+  );
+
+  it.each(['rejected', 'not submitted'] as const)(
+    'fails with the reason when the report is %s, despite the reply',
+    async (submission) => {
+      const proxy = makeCreateReportProxy();
+      const tool = new CreateReportTool(proxy);
+      const harness = await makeHarness(tool);
+      scriptReportingReviewer(harness, tool, proxy, submission);
+
+      await startReview(harness, false);
+
+      expect(await latestOutcome(harness)).toBe('FAILED');
+      expect(missingReportNotices(harness)).toHaveLength(1);
+    },
+  );
+
+  it("does not accept an earlier Review's report for a later Review", async () => {
+    const proxy = makeCreateReportProxy();
+    const tool = new CreateReportTool(proxy);
+    const harness = await makeHarness(tool);
+    scriptReportingReviewer(harness, tool, proxy, 'saved');
+    await startReview(harness, false);
+    expect(await latestOutcome(harness)).toBe('COMPLETED');
+
+    scriptReportingReviewer(harness, tool, proxy, 'not submitted');
+    await startReview(harness, false);
+
+    expect(await latestOutcome(harness)).toBe('FAILED');
+  });
+});
+
 describe.each(['saved', 'unavailable'] as const)('Review walkthrough persistence: %s', (saving) => {
   it('keeps the universal submission tool callable and completes with findings regardless of saving', async () => {
     const proxy = makeCreateReportProxy();
-    if (saving === 'saved')
-      vi.mocked(proxy.create).mockResolvedValue({ content: [], reportId: 'walkthrough-result' });
-    else vi.mocked(proxy.create).mockRejectedValue(new Error('Saving unavailable'));
+    vi.mocked(proxy.create).mockImplementation(({ args }) => {
+      if (args['reportType'] === 'CHANGE_WALKTHROUGH' && saving === 'unavailable') {
+        return Promise.reject(new Error('Saving unavailable'));
+      }
+      return Promise.resolve({ content: [], reportId: `saved-${String(args['reportType'])}` });
+    });
     const tool = new CreateReportTool(proxy);
     const harness = await makeHarness(tool);
     reviewerSdk.script = async (emit) => {
@@ -648,6 +792,11 @@ describe.each(['saved', 'unavailable'] as const)('Review walkthrough persistence
         expect(saving).toBe('unavailable');
         expect(String(error)).toContain('Saving unavailable');
       }
+      await tool.execute({
+        runId: harness.run.runId,
+        run: harness.run,
+        args: CLEAN_REVIEW_REPORT,
+      });
       emit({
         type: 'assistant',
         session_id: REVIEWER_SESSION,
@@ -663,7 +812,8 @@ describe.each(['saved', 'unavailable'] as const)('Review walkthrough persistence
       emit({ type: 'result', subtype: 'success', session_id: REVIEWER_SESSION });
     };
     await harness.pressReview('');
-    expect(proxy.create).toHaveBeenCalledOnce();
+    expect(proxy.create).toHaveBeenCalledTimes(2);
+    expect(await latestOutcome(harness)).toBe('COMPLETED');
     expect(
       harness.writesBy(LocalPromptType.CodeReview).map((write) => String(write.data['response'])),
     ).toContain('Overall: no issues. Change explanation: access is denied by default.');

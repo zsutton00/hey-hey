@@ -1672,21 +1672,144 @@ ImplementReportEditPlace:
 ReviewReportDisposition:
   type: string
   description: >
-    Optional durable outcome recorded by Review. CLEAN means the reviewed scope
-    has no remaining findings. FIX_REQUIRED means Review could not safely finish
-    or verify a required high-severity fix. USER_JUDGMENT means only
-    non-blocking suggestions or explicit scope decisions remain for a person to
-    evaluate.
+    Overall verdict saved by historical (V1) REVIEW reports. CLEAN means the
+    reviewed scope had no remaining findings. FIX_REQUIRED means Review could
+    not safely finish or verify a required fix. USER_JUDGMENT means only
+    suggestions or scope decisions remained for a person. New reviews record no
+    overall verdict.
   enum:
     - CLEAN
     - FIX_REQUIRED
     - USER_JUDGMENT
 
-ReviewReportPayload:
+ReviewReportCriterionResult:
+  type: string
+  enum:
+    - MET
+    - NOT_MET
+    - NO_EVIDENCE
+
+ReviewReportCriterionCheck:
+  type: object
+  additionalProperties: false
+  required: [criterion, result, evidence]
+  properties:
+    criterion:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The acceptance criterion or task outcome being checked.
+    result:
+      $ref: "#/ReviewReportCriterionResult"
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: >
+        What shows the result. For NO_EVIDENCE, what was inspected and what is
+        missing.
+
+ReviewReportAssessment:
+  type: object
+  additionalProperties: false
+  required: [taskOutcome, acceptanceCriteria]
+  properties:
+    taskOutcome:
+      allOf:
+        - $ref: "#/ReviewReportCriterionCheck"
+      description: >
+        The task's stated outcome. When the task context is sparse, the recorded
+        session objective where available, stating what was unavailable.
+    acceptanceCriteria:
+      type: array
+      description: One row per acceptance criterion, in the task's order. Empty only when none are recorded.
+      items:
+        $ref: "#/ReviewReportCriterionCheck"
+
+ReviewReportRatingLevel:
+  type: string
+  enum:
+    - LOW
+    - MEDIUM
+    - HIGH
+
+ReviewReportRating:
+  type: object
+  additionalProperties: false
+  required: [level, reason]
+  properties:
+    level:
+      $ref: "#/ReviewReportRatingLevel"
+    reason:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: One line saying why this level applies.
+
+ReviewReportFinding:
+  type: object
+  additionalProperties: false
+  required:
+    - title
+    - correctness
+    - reachability
+    - productImpact
+    - evidence
+    - recommendation
+  properties:
+    title:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    correctness:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: How sure Review is that the behavior is wrong.
+    reachability:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        How often normal use makes it happen. LOW for rare or unusual
+        conditions, MEDIUM for occasional normal use, HIGH for routine use.
+    productImpact:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        What the problem costs people using the product, judged against how
+        products normally behave. LOW for a minor issue or one a retry or reload
+        fixes, MEDIUM for a consequential but recoverable result, HIGH for data
+        loss, corruption, unintended exposure or failure of the task's intended
+        outcome.
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The code, tests or recorded sources that establish the finding.
+    recommendation:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The recommended correction or the decision needed.
+
+ReviewReportQuestion:
+  type: object
+  additionalProperties: false
+  required: [unknown, consequence]
+  properties:
+    unknown:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What is unknown.
+    consequence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What would be wrong if the answer turned out badly.
+
+ReviewReportPayloadV1:
   description: >
-    Optional durable findings outcome from Review. Review scope and prior
-    evidence are resolved from the target Agent Session rather than copied into
-    this payload.
+    Historical findings outcome from Review: a summary and an overall verdict.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -1700,6 +1823,54 @@ ReviewReportPayload:
             - REVIEW
         disposition:
           $ref: "#/ReviewReportDisposition"
+
+ReviewReportPayloadV2:
+  description: >
+    The result of a Review: its criteria checks, independently rated findings
+    and unrated questions, with no overall verdict or combined severity. Set
+    schemaVersion to 2 on the envelope, never inside the payload. Review scope
+    and prior evidence are resolved from the target Agent Session rather than
+    copied into this payload.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, assessment, findings, questions]
+      not:
+        type: object
+        anyOf:
+          - required: [disposition]
+          - required: [severity]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [REVIEW]
+        assessment:
+          $ref: "#/ReviewReportAssessment"
+        findings:
+          type: array
+          description: Confirmed defects and missing evidence, in the order Review wrote them. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportFinding"
+        questions:
+          type: array
+          description: Unrated unknowns, which never count as findings. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportQuestion"
+
+ReviewReportPayload:
+  x-schema-union: true
+  x-schema-candidates:
+    - model: ReviewReportPayloadV1
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV1
+    - model: ReviewReportPayloadV2
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV2
+  description: >
+    Exclusive versioned Review payloads. Persisted V1 remains readable; Review
+    saves V2 with schemaVersion 2 on the envelope.
+  oneOf:
+    - $ref: "#/ReviewReportPayloadV1"
+    - $ref: "#/ReviewReportPayloadV2"
 
 FeatureSyncReportSourceType:
   type: string

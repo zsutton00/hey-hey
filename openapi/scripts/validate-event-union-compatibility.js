@@ -11,6 +11,7 @@ async function main() {
     ['external-agent-completion.yaml', 'RepositoryGroundingExternalCompletionPayload'],
     ['reports.yaml', 'FeatureSyncDecisionReportPayload'],
     ['reports.yaml', 'ChangeWalkthroughReportPayload'],
+    ['reports.yaml', 'ReviewReportPayload'],
   ]) {
     const source = yaml.load(fs.readFileSync(path.resolve(__dirname, '../specs/schemas', file), 'utf8'))[name];
     assert.deepEqual(source['x-schema-candidates'], source.oneOf.map(({ $ref }) => {
