@@ -5,6 +5,7 @@ import {
   buildReviewReport,
   pagingReviewPayload,
   reachabilityReviewPayload,
+  requirementReviewPayload,
 } from "./reviewReport.fixtures";
 
 const meta: Meta<typeof ReportViewer> = {
@@ -19,6 +20,10 @@ type Story = StoryObj<typeof ReportViewer>;
 
 export const FindingsAndQuestion: Story = {
   args: { report: buildReviewReport(pagingReviewPayload) },
+};
+
+export const FulfilledRequirements: Story = {
+  args: { report: buildReviewReport(requirementReviewPayload, 4) },
 };
 
 export const NoFindings: Story = {

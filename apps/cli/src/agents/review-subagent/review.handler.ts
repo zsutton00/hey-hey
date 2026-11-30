@@ -21,6 +21,10 @@ import {
   ReviewIntegrationContextResolver,
   type ReviewIntegrationContext,
 } from './review-integration-context';
+import {
+  ReviewFulfilledRequirementsResolver,
+  type ReviewFulfilledRequirements,
+} from './review-fulfilled-requirements';
 import { ReviewReportMissingError } from './review-report-missing-error';
 
 type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
@@ -31,6 +35,7 @@ type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
   _mainFolderBranches?: AgenticSession['mainFolderBranches'];
   _touchedFiles?: readonly string[];
   _integrationContext?: ReviewIntegrationContext;
+  _fulfilledRequirements?: ReviewFulfilledRequirements;
   _sessionId?: string;
 };
 
@@ -127,6 +132,12 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       apiBaseUrl: deps.apiBaseUrl,
       logger: deps.logger,
     }).resolve(run);
+    const fulfilledRequirements = await new ReviewFulfilledRequirementsResolver({
+      auth: deps.auth,
+      apiBaseUrl: deps.apiBaseUrl,
+      logger: deps.logger,
+      readRestriction: deps.readRestriction,
+    }).resolve(run);
     const enriched: EnrichedCodeReviewPromptPayload = {
       ...payload,
       _recentUserReplies: recentUserReplies,
@@ -136,6 +147,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       ...(run.worktreeState ? { _worktreeState: run.worktreeState } : {}),
       ...(run.mainFolderBranches ? { _mainFolderBranches: run.mainFolderBranches } : {}),
       ...(integrationContext ? { _integrationContext: integrationContext } : {}),
+      ...(fulfilledRequirements ? { _fulfilledRequirements: fulfilledRequirements } : {}),
     };
     deps.logger.debug('local.review.prepare.session_scoped', {
       runId: run.agentic_session_id,
@@ -161,6 +173,9 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       mainFolderBranches: enriched._mainFolderBranches,
       recentUserReplies: enriched._recentUserReplies ?? [],
       ...(enriched._integrationContext ? { integrationContext: enriched._integrationContext } : {}),
+      ...(enriched._fulfilledRequirements
+        ? { fulfilledRequirements: enriched._fulfilledRequirements }
+        : {}),
       ...(payload.userMessage !== undefined ? { userMessage: payload.userMessage } : {}),
       includeWalkthrough: includesWalkthrough(payload),
     });

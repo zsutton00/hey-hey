@@ -7237,6 +7237,52 @@ paths:
         "404":
           description: Work item not found in the requested project.
 
+  /organizations/{organizationId}/projects/{projectId}/work-items/{workItemId}/fulfilled-requirements:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: workItemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List the Feature requirements a work item is cited as fulfilling
+      description: >
+        Returns every current Feature requirement in the project whose
+        fulfilledBy slot names the work item, read from the stored requirement
+        records. Citations in other slots and mentions in statement text do not
+        count. Archived Features and citations to archived items are excluded.
+      operationId: organizationsOrganizationIdProjectsProjectIdWorkItemsWorkItemIdFulfilledRequirementsGet
+      tags: [Tasks]
+      responses:
+        "200":
+          description: Requirements that name the work item as a fulfiller.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/FulfilledRequirementsResponseDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: Work item not found in the requested project.
+
   /organizations/{organizationId}/projects/{projectId}/work-items/{taskId}/plan-generation:
     parameters:
       - name: organizationId
@@ -31472,6 +31518,12 @@ components:
       $ref: "../schemas/work-items.yaml#/UxFlowMembership"
     UxFlowMembershipResponseDto:
       $ref: "../schemas/work-items.yaml#/UxFlowMembershipResponseDto"
+    FulfilledFeatureRequirement:
+      $ref: "../schemas/work-items.yaml#/FulfilledFeatureRequirement"
+    UnreadableFeatureRequirements:
+      $ref: "../schemas/work-items.yaml#/UnreadableFeatureRequirements"
+    FulfilledRequirementsResponseDto:
+      $ref: "../schemas/work-items.yaml#/FulfilledRequirementsResponseDto"
     WorkItemGraphDerivedReference:
       $ref: "../schemas/work-items.yaml#/WorkItemGraphDerivedReference"
     WorkItemGraphParticipationType:

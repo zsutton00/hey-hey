@@ -8,12 +8,14 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Typography,
 } from "@mui/material";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import {
   ReviewReportCriterionResult,
   type ReviewReportAssessment,
+  type ReviewReportRequirementAssessment,
 } from "../../../api";
 import { ReviewProse } from "./ReviewProse";
 
@@ -65,26 +67,25 @@ const ResultChip: React.FC<{ result: ReviewReportCriterionResult }> = ({
   );
 };
 
-/** The task's stated outcome first, then each acceptance criterion in order. */
-export const ReviewAssessmentTable: React.FC<{
-  assessment: ReviewReportAssessment;
-}> = ({ assessment }) => {
+interface CheckRow {
+  subject: string;
+  result: ReviewReportCriterionResult;
+  evidence: string;
+}
+
+/** One row per checked subject, with its result and evidence. */
+const CheckTable: React.FC<{
+  subjectLabel: string;
+  rows: CheckRow[];
+  testId: string;
+  rowTestId: string;
+}> = ({ subjectLabel, rows, testId, rowTestId }) => {
   const { t } = useTranslation();
-  const { taskOutcome, acceptanceCriteria } = assessment;
-  const rows = [
-    {
-      ...taskOutcome,
-      criterion: t("reviewReport.taskOutcome", {
-        outcome: taskOutcome.criterion,
-      }),
-    },
-    ...acceptanceCriteria,
-  ];
 
   return (
     <TableContainer component={Paper} variant="outlined">
       <Table
-        data-testid="review-assessment-table"
+        data-testid={testId}
         size="small"
         sx={{
           "& th, & td": {
@@ -99,10 +100,9 @@ export const ReviewAssessmentTable: React.FC<{
       >
         <TableHead>
           <TableRow>
-            <TableCell sx={{ width: "34%" }}>
-              {t("reviewReport.column.criterion")}
-            </TableCell>
-            <TableCell sx={{ width: "1%", whiteSpace: "nowrap" }}>
+            <TableCell sx={{ width: "34%" }}>{subjectLabel}</TableCell>
+            {/* Fits the longest result, so the tables' columns line up. */}
+            <TableCell sx={{ width: "8.5rem", whiteSpace: "nowrap" }}>
               {t("reviewReport.column.result")}
             </TableCell>
             <TableCell>{t("reviewReport.column.evidence")}</TableCell>
@@ -112,11 +112,11 @@ export const ReviewAssessmentTable: React.FC<{
           {rows.map((row, index) => (
             <TableRow
               data-result={row.result}
-              data-testid="review-assessment-row"
+              data-testid={rowTestId}
               key={index}
             >
               <TableCell>
-                <ReviewProse text={row.criterion} />
+                <ReviewProse text={row.subject} />
               </TableCell>
               <TableCell sx={{ whiteSpace: "nowrap" }}>
                 <ResultChip result={row.result} />
@@ -129,5 +129,66 @@ export const ReviewAssessmentTable: React.FC<{
         </TableBody>
       </Table>
     </TableContainer>
+  );
+};
+
+/**
+ * The task's stated outcome first, then each acceptance criterion in order,
+ * then each Feature requirement that names the task as a fulfiller. Earlier
+ * reports saved no requirement checks.
+ */
+export const ReviewAssessmentTable: React.FC<{
+  assessment: ReviewReportAssessment | ReviewReportRequirementAssessment;
+}> = ({ assessment }) => {
+  const { t } = useTranslation();
+  const { taskOutcome, acceptanceCriteria } = assessment;
+  const criterionRows = [
+    {
+      ...taskOutcome,
+      criterion: t("reviewReport.taskOutcome", {
+        outcome: taskOutcome.criterion,
+      }),
+    },
+    ...acceptanceCriteria,
+  ].map(({ criterion, result, evidence }) => ({
+    subject: criterion,
+    result,
+    evidence,
+  }));
+  const featureRequirements =
+    "featureRequirements" in assessment ? assessment.featureRequirements : [];
+  const requirementRows = featureRequirements.map(
+    ({ featureName, requirement, result, evidence }) => ({
+      subject: t("reviewReport.featureRequirement", {
+        feature: featureName,
+        requirement,
+      }),
+      result,
+      evidence,
+    }),
+  );
+
+  return (
+    <>
+      <CheckTable
+        rowTestId="review-assessment-row"
+        rows={criterionRows}
+        subjectLabel={t("reviewReport.column.criterion")}
+        testId="review-assessment-table"
+      />
+      {requirementRows.length > 0 ? (
+        <>
+          <Typography component="h3" sx={{ pt: 1 }} variant="subtitle2">
+            {t("reviewReport.featureRequirements")}
+          </Typography>
+          <CheckTable
+            rowTestId="review-requirement-row"
+            rows={requirementRows}
+            subjectLabel={t("reviewReport.column.requirement")}
+            testId="review-requirements-table"
+          />
+        </>
+      ) : null}
+    </>
   );
 };

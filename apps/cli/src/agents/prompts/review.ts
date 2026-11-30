@@ -1,6 +1,7 @@
 import { buildServicesContextBlock, type ServicesContextInput } from './common';
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
+import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
 
 export interface ReviewPromptInput extends ServicesContextInput {
   touchedFiles: readonly string[];
@@ -9,6 +10,8 @@ export interface ReviewPromptInput extends ServicesContextInput {
   recentUserReplies?: ReadonlyArray<RecentUserReply>;
   userMessage?: string;
   integrationContext?: ReviewIntegrationContext;
+  /** Absent when the session has no originating task. */
+  fulfilledRequirements?: ReviewFulfilledRequirements;
   /** False when this run was asked to skip the change walkthrough. Absent means true. */
   includeWalkthrough?: boolean;
 }
@@ -33,6 +36,73 @@ These visible user requests were made after implementation and before Review sta
 ${replies}
 
 This context informs the assessment. It does not permit edits or expand approved Service scope.`;
+};
+
+/** How a cited requirement is judged. */
+const REQUIREMENT_ROW_RULES = [
+  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong, No evidence when you could not verify it.",
+  '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies.',
+  '- The citation says what to check. It is not evidence.',
+  '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
+].join('\n');
+
+const NO_REQUIREMENT_ROWS = 'Save `assessment.featureRequirements` as an empty array.';
+
+/** The cited requirements to check one by one, or why none are listed. */
+const buildFulfilledRequirementsSection = (
+  fulfilled: ReviewFulfilledRequirements | undefined,
+): string => {
+  const heading = '## Feature Requirements This Task Fulfills';
+
+  if (!fulfilled) {
+    return `${heading}\nThis session has no originating task, so no requirement names one. ${NO_REQUIREMENT_ROWS}`;
+  }
+
+  if (fulfilled.status === 'unavailable') {
+    return `${heading}\nThe platform could not list the requirements that name the originating task \`${fulfilled.taskId}\` in fulfilledBy (${fulfilled.cause}). Read the governing Features yourself and save one \`assessment.featureRequirements\` row for each requirement you find that names it there. Say in the reply that the list could not be loaded, so these rows may be incomplete.\n\n${REQUIREMENT_ROW_RULES}`;
+  }
+
+  const sections = [heading];
+
+  if (fulfilled.requirements.length > 0) {
+    const rows = fulfilled.requirements.map(({ featureId, featureName, requirement }) => ({
+      featureId,
+      featureName,
+      requirementId: requirement.id,
+      requirement: requirement.statement,
+      otherFulfillers: requirement.fulfilledBy.filter(
+        (citation) => citation.entityId !== fulfilled.taskId,
+      ),
+      designedBy: requirement.designedBy,
+      contracts: requirement.contracts,
+    }));
+    sections.push(
+      `These current requirements name the originating task \`${fulfilled.taskId}\` in fulfilledBy, including any on Features outside its parent chain. After the task outcome and acceptance criteria, check each one and save exactly one \`assessment.featureRequirements\` row for it, copying featureId, featureName, requirementId and requirement exactly.`,
+      '',
+      REQUIREMENT_ROW_RULES,
+      '',
+      '```json',
+      JSON.stringify(rows, null, 2),
+      '```',
+    );
+  } else if (fulfilled.unreadableFeatures.length === 0) {
+    sections.push(
+      `No current Feature requirement names the originating task in fulfilledBy. ${NO_REQUIREMENT_ROWS}`,
+    );
+  }
+
+  if (fulfilled.unreadableFeatures.length > 0) {
+    sections.push(
+      '',
+      `The requirements of these Features mention the task but could not be read, so whether they name it in fulfilledBy is unknown. Read them if you can, add a row for each requirement that does, and name any you could not read in the reply:`,
+      ...fulfilled.unreadableFeatures.map(
+        ({ featureId, featureName, reason }) =>
+          `- ${JSON.stringify(featureName)} (\`${featureId}\`): ${reason}`,
+      ),
+    );
+  }
+
+  return sections.join('\n');
 };
 
 /** The required CHANGE_WALKTHROUGH instructions, kept whole so they can be included or left out as one block. */
@@ -145,9 +215,11 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     [
       'Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.',
       '',
-      'Then assess the governing Feature requirements and Contracts the task affects, using the recorded implementation discussion, user decisions, tests and available reports.',
+      'Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
     ].join('\n'),
   );
+
+  sections.push(`\n${buildFulfilledRequirementsSection(input.fulfilledRequirements)}`);
 
   sections.push('\n## Findings and Questions');
   sections.push(
@@ -226,7 +298,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push('\n## Review Report');
   sections.push(
     [
-      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 3` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
+      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 4` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
     ].join('\n'),
   );
 

@@ -8,6 +8,7 @@ import {
 import {
   REVIEW_REPORT_V2,
   REVIEW_REPORT_V3,
+  REVIEW_REPORT_V4,
   STUB_UUID,
   VALID_PAYLOAD_BY_TYPE,
 } from './report-payload.fixtures';
@@ -446,10 +447,10 @@ describe('shared report payload validation', () => {
     });
 
     it('rejects an unsupported version and a mismatched discriminator', () => {
-      expect(issuesFor(REVIEW_REPORT_V2, 4)).toEqual([
+      expect(issuesFor(REVIEW_REPORT_V2, 5)).toEqual([
         expect.objectContaining({
           path: '/schemaVersion',
-          allowedValues: [1, 2, 3],
+          allowedValues: [1, 2, 3, 4],
         }),
       ]);
       expect(issuesFor({ ...REVIEW_REPORT_V2, reportType: 'COMMIT' })).toEqual([
@@ -526,6 +527,65 @@ describe('shared report payload validation', () => {
       ).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ path: '/findings/0/behaviorMismatch' }),
+        ]),
+      );
+    });
+  });
+
+  describe('REVIEW version 4', () => {
+    const issuesFor = (payload: unknown, schemaVersion = 4) =>
+      failureOf({ reportType: 'REVIEW', payload, schemaVersion }).issues;
+    const [row] = REVIEW_REPORT_V4.assessment.featureRequirements;
+    const withRows = (featureRequirements: unknown[]) =>
+      JSON.parse(
+        JSON.stringify({
+          ...REVIEW_REPORT_V4,
+          assessment: { ...REVIEW_REPORT_V4.assessment, featureRequirements },
+        }),
+      );
+
+    it('accepts requirement checks, including none', () => {
+      for (const payload of [REVIEW_REPORT_V4, withRows([])]) {
+        expect(() =>
+          validateReportPayload({
+            reportType: 'REVIEW',
+            payload,
+            schemaVersion: 4,
+          }),
+        ).not.toThrow();
+      }
+    });
+
+    it.each([
+      ['no result', { result: undefined }, 'result'],
+      ['blank evidence', { evidence: ' ' }, 'evidence'],
+      ['no Feature', { featureId: undefined }, 'featureId'],
+      ['a blank statement', { requirement: '' }, 'requirement'],
+    ])('names the field for a row with %s', (_name, changed, field) => {
+      expect(issuesFor(withRows([{ ...row, ...changed }]))).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: `/assessment/featureRequirements/0/${field}`,
+          }),
+        ]),
+      );
+    });
+
+    it('requires the requirement checks that earlier versions do not allow', () => {
+      expect(issuesFor(REVIEW_REPORT_V3)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/assessment/featureRequirements',
+            keyword: 'required',
+          }),
+        ]),
+      );
+      expect(issuesFor(REVIEW_REPORT_V4, 3)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/assessment/featureRequirements',
+            keyword: 'additionalProperties',
+          }),
         ]),
       );
     });

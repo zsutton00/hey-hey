@@ -362,6 +362,51 @@ UxFlowMembershipResponseDto:
       items:
         $ref: "#/UxFlowMembership"
 
+FulfilledFeatureRequirement:
+  type: object
+  additionalProperties: false
+  required: [featureId, featureName, requirement]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    featureName:
+      type: string
+    requirement:
+      $ref: "./tasks.yaml#/FeatureRequirementRecord"
+
+UnreadableFeatureRequirements:
+  type: object
+  additionalProperties: false
+  required: [featureId, featureName, reason]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    featureName:
+      type: string
+    reason:
+      type: string
+      description: Why the stored requirements section could not be read.
+
+FulfilledRequirementsResponseDto:
+  type: object
+  additionalProperties: false
+  required: [requirements, unreadableFeatures]
+  properties:
+    requirements:
+      type: array
+      description: Ordered by Feature name, then by stored requirement order.
+      items:
+        $ref: "#/FulfilledFeatureRequirement"
+    unreadableFeatures:
+      type: array
+      description: >
+        Features whose requirements mention the work item but could not be read,
+        so whether they cite it is unknown.
+      items:
+        $ref: "#/UnreadableFeatureRequirements"
+
 WorkItemGraphParticipationType:
   type: string
   enum: [GUARANTEES, IMPLEMENTS, CONSUMES]

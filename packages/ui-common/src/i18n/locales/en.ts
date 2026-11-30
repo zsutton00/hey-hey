@@ -39,9 +39,13 @@ export const en = {
     "Open {{diagram}} with {{highlighted}} highlighted, connected to {{neighbours}}",
   "reviewReport.assessment": "Assessment",
   "reviewReport.column.criterion": "Criterion",
+  "reviewReport.column.requirement": "Requirement",
   "reviewReport.column.result": "Result",
   "reviewReport.column.evidence": "Evidence",
   "reviewReport.taskOutcome": "Task outcome: {{outcome}}",
+  "reviewReport.featureRequirements":
+    "Feature requirements fulfilled by this task",
+  "reviewReport.featureRequirement": "{{feature}}: {{requirement}}",
   "reviewReport.result.met": "Met",
   "reviewReport.result.notMet": "Not met",
   "reviewReport.result.noEvidence": "No evidence",

@@ -616,7 +616,7 @@ describe.each(['human', 'automation'])('Review non-editing authority (%s)', (lau
   });
 });
 
-/** The version 2 result a Review with nothing to report submits. */
+/** The result a Review with nothing to report submits. */
 const CLEAN_REVIEW_REPORT = {
   reportType: 'REVIEW',
   audience: 'PROJECT_VISIBLE',
@@ -626,6 +626,7 @@ const CLEAN_REVIEW_REPORT = {
     assessment: {
       taskOutcome: { criterion: 'Task outcome', result: 'MET', evidence: 'Inspected.' },
       acceptanceCriteria: [],
+      featureRequirements: [],
     },
     findings: [],
     questions: [],
@@ -714,7 +715,7 @@ describe.each(['human', 'automation'])('Review result settlement (%s)', (launch)
       expect(harness.run.getFileChangeProjection()).toEqual([]);
       expect(vi.mocked(proxy.create).mock.calls[0]?.[0].args).toMatchObject({
         reportType: 'REVIEW',
-        schemaVersion: 3,
+        schemaVersion: 4,
       });
       expect(await latestOutcome(harness)).toBe('COMPLETED');
       expect(missingReportNotices(harness)).toHaveLength(0);

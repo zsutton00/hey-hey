@@ -11,6 +11,7 @@ import {
   buildReviewReport,
   pagingReviewPayload,
   reachabilityReviewPayload,
+  requirementReviewPayload,
 } from "./reviewReport.fixtures";
 
 const open = (report: ReportDto, mode: "light" | "dark" = "light") =>
@@ -53,6 +54,68 @@ describe("REVIEW report", () => {
       "Met",
       pagingReviewPayload.assessment.acceptanceCriteria[1].evidence,
     ]);
+  });
+
+  it("lists each cited Feature requirement after the criteria", () => {
+    open(buildReviewReport(requirementReviewPayload, 4));
+
+    const criteria = screen.getByTestId("review-assessment-table");
+    const requirements = screen.getByTestId("review-requirements-table");
+    expect(
+      criteria.compareDocumentPosition(requirements) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", {
+        name: "Feature requirements fulfilled by this task",
+      }),
+    ).toBeInTheDocument();
+    expect(textOf(within(requirements).getAllByRole("columnheader"))).toEqual([
+      "Requirement",
+      "Result",
+      "Evidence",
+    ]);
+
+    const cells = screen
+      .getAllByTestId("review-requirement-row")
+      .map((row) => textOf(within(row).getAllByRole("cell")));
+    const saved = requirementReviewPayload.assessment.featureRequirements;
+    expect(cells).toEqual(
+      ["Not met", "Met", "No evidence"].map((result, index) => [
+        `${saved[index].featureName}: ${saved[index].requirement}`,
+        result,
+        saved[index].evidence,
+      ]),
+    );
+    // The newest version keeps the defect ratings.
+    expect(
+      screen.getAllByRole("img", { name: "Behavior Mismatch · High" }),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a report naming no requirements",
+      buildReviewReport(
+        {
+          ...requirementReviewPayload,
+          assessment: {
+            ...requirementReviewPayload.assessment,
+            featureRequirements: [],
+          },
+        },
+        4,
+      ),
+    ],
+    ["a version 3 report", buildReviewReport(pagingReviewPayload)],
+    ["a version 2 report", buildReviewReport(reachabilityReviewPayload, 2)],
+  ])("shows no requirement checks for %s", (_name, report) => {
+    open(report);
+
+    expect(screen.getByTestId("review-assessment-table")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("review-requirements-table"),
+    ).not.toBeInTheDocument();
   });
 
   it.each(["light", "dark"] as const)(
