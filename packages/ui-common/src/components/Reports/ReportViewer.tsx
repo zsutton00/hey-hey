@@ -47,6 +47,7 @@ import {
   PhaseGroundingReport,
   PlanReport,
   ProjectReport,
+  ReviewReport,
   RiskAlertReport,
   ReportViewerFrame,
   RollupProposalReport,
@@ -472,7 +473,7 @@ const renderChangeWalkthroughReport = (
 
 /**
  * Told apart by shape: historical reports could be saved under any
- * schemaVersion. Reports with an assessment have no renderer here yet.
+ * schemaVersion.
  */
 const renderReviewReport = (
   report: ReportDto,
@@ -482,7 +483,11 @@ const renderReviewReport = (
 
   if ("assessment" in payload) {
     return (
-      <StandardReportContent report={report} reportTestId={reportTestId} />
+      <ReviewReport
+        payload={payload}
+        report={report}
+        reportTestId={reportTestId}
+      />
     );
   }
 

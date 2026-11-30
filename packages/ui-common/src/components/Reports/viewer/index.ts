@@ -34,7 +34,7 @@ export {
 
 export { ProjectReport } from "./ProjectReport";
 
-export { HistoricalReviewReport } from "./ReviewReport";
+export { HistoricalReviewReport, ReviewReport } from "./ReviewReport";
 
 export { RiskAlertReport } from "./RiskAlertReport";
 
