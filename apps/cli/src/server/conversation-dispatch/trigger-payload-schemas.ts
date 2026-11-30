@@ -544,7 +544,7 @@ export const START_RUN_TRIGGER_SENTINEL = 'start_run' as const;
 const taskMonitorJudgmentResponseShape = {
   requestMessageId: z.string().uuid().transform(toOpenApiMessageId),
   label: z.string().min(1).max(240),
-  conclusion: z.string().min(1).max(500),
+  conclusion: z.string().min(1),
 } satisfies Record<keyof TaskMonitorJudgmentResponse, z.ZodTypeAny>;
 
 const taskMonitorJudgmentResponseSchema = z.object(taskMonitorJudgmentResponseShape).strict();

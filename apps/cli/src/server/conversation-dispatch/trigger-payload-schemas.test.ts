@@ -4,6 +4,7 @@ import {
   LocalPromptType,
   PlanCombinationAggressiveness,
   PlanShapingValidationMode,
+  type UserMessagePromptPayload,
 } from '@hey-hey/contracts/agent-bridge';
 import { WorkflowName } from '@hey-hey/contracts/api/models';
 import {
@@ -19,9 +20,15 @@ import {
 } from './trigger-payload-schemas';
 import { repositoryOutlineRefinementHandler } from '../../agents/repository-outline-refinement.handler';
 import type { RepositoryOutlineRefinementRequest } from '@hey-hey/contracts/api/models';
-import { asConversationId, asProjectId, asWorkflowId } from '../../test-utils/contract-ids';
+import {
+  asConversationId,
+  asMessageId,
+  asProjectId,
+  asWorkflowId,
+} from '../../test-utils/contract-ids';
 import { PromptTypeRegistry } from '../../agents/prompt-type-registry';
 import { toRunPromptRequest } from '../trigger-verification/dispatch';
+import { toStoredTriggerFrame } from '../input-admission/input-admission-payload';
 import { PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES } from '../../agents/prompt-type-registry.test-support';
 
 const promptTypeRegistry = new PromptTypeRegistry(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES);
@@ -733,7 +740,7 @@ describe('validateTriggerPayload', () => {
       expect(validateUserMessageTriggerPayload(payload, promptTypeRegistry)).toEqual(payload);
     });
 
-    it('accepts a resolved judgment with its canonical request Message identity', () => {
+    it('accepts and stores a multi-paragraph judgment with its canonical request Message identity', () => {
       const payload = {
         handlerPromptType: LocalPromptType.TaskMonitor,
         userMessage: '',
@@ -743,14 +750,34 @@ describe('validateTriggerPayload', () => {
           cause: 'JUDGMENT_RESOLVED',
           correlationId: '22222222-2222-4222-8222-222222222222',
           judgment: {
-            requestMessageId: '22222222-2222-4222-8222-222222222222',
+            requestMessageId: asMessageId('22222222-2222-4222-8222-222222222222'),
             label: 'Your judgment',
-            conclusion: 'Proceed with the safer behavior.',
+            conclusion: [
+              'Proceed with the shared composer after confirming that a failed submission leaves the draft available for retry.',
+              'Check that refreshing during a pending submission preserves the original request and does not create a second response.',
+              'Confirm that the monitor resumes the intended task and keeps the full reply in the conversation.',
+              'Verify the result with a real monitor conversation and a second reply containing several paragraphs of supporting context.',
+              'Record which cases you exercised and leave the judgment open if any of those checks fail.',
+            ].join('\n\n'),
           },
         },
-      };
+      } satisfies UserMessagePromptPayload;
 
-      expect(validateUserMessageTriggerPayload(payload, promptTypeRegistry)).toEqual(payload);
+      const admitted = validateUserMessageTriggerPayload(payload, promptTypeRegistry);
+      expect(admitted).toEqual(payload);
+      const stored = toStoredTriggerFrame(
+        null,
+        {
+          promptType: USER_MESSAGE_TRIGGER_SENTINEL,
+          operationId: '33333333-3333-4333-8333-333333333333',
+          operationFingerprint: 'a'.repeat(64),
+          triggerMessageId: 'trigger-1',
+          sourceUserMessageId: 'source-1',
+          payload,
+        },
+        admitted,
+      );
+      expect(stored.event).toMatchObject({ payload });
     });
 
     it('round-trips the complete generated Task Monitor prompt payload', () => {
