@@ -58,17 +58,16 @@ describe('reviewHandler', () => {
   it('has no individual-file approval tool', () => {
     expect(reviewHandler.submissionTools?.map((tool) => tool.name)).toEqual([]);
   });
-  it('requires the change walkthrough and keeps REVIEW as optional evidence', () => {
+  it('requires the change walkthrough and the REVIEW report', () => {
     expect(reviewHandler.reports).toEqual([
       {
         reportType: ReportType.ChangeWalkthrough,
         audience: ReportAudience.ProjectVisible,
         required: true,
       },
-      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: false },
+      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
     ]);
     expect(REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS).toContain('get_report_schema');
-    expect(reviewHandler.onSubagentComplete).toBeUndefined();
   });
 
   it('accepts an empty Review payload scoped by the selected Agent Session', async () => {
@@ -131,7 +130,7 @@ describe('reviewHandler', () => {
     expect(prompt).toContain('## Hint Review');
     expect(prompt).toContain('Do not edit code, tests, configuration or project artifacts');
     expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual([
-      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: false },
+      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
     ]);
   });
 

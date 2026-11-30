@@ -7,6 +7,7 @@ import type {
   ResolvedServiceBinding,
 } from '../../shared/agent-bridge-contract/contract';
 import type {
+  OnSubagentCompleteContext,
   PromptTypeHandlerContext,
   RecentUserReply,
   UserLaunchablePromptTypeHandler,
@@ -20,6 +21,7 @@ import {
   ReviewIntegrationContextResolver,
   type ReviewIntegrationContext,
 } from './review-integration-context';
+import { ReviewReportMissingError } from './review-report-missing-error';
 
 type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
   _recentUserReplies?: ReadonlyArray<RecentUserReply>;
@@ -98,7 +100,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       audience: ReportAudience.ProjectVisible,
       required: true,
     },
-    { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: false },
+    { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
   ],
   submissionTools: [],
   subagentConfig: {
@@ -162,6 +164,28 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       ...(payload.userMessage !== undefined ? { userMessage: payload.userMessage } : {}),
       includeWalkthrough: includesWalkthrough(payload),
     });
+  },
+
+  /**
+   * A Review succeeds only once this Turn saved its REVIEW report. The report
+   * chain gains an entry only after the platform persists a report, so a rejected
+   * submission, the reply alone or an earlier Review's report do not count.
+   */
+  async onSubagentComplete(ctx: OnSubagentCompleteContext): Promise<void> {
+    const turnReports = ctx.run.readReportChain().slice(ctx.reportChainLengthBefore);
+    if (turnReports.some((report) => report.reportType === ReportType.Review)) {
+      return;
+    }
+
+    const error = new ReviewReportMissingError();
+    ctx.logger.error('local.review.report.missing', {
+      runId: ctx.run.runId,
+      turnId: ctx.run.activeTurn?.turnId ?? null,
+      code: error.code,
+      assistantCompleted: ctx.result.assistantCompleted,
+      turnReportTypes: turnReports.map((report) => report.reportType),
+    });
+    throw error;
   },
 
   addUserMessage: reviewAddUserMessage,

@@ -17,6 +17,7 @@ import {
   type PhaseGroundingReportPayload,
   type PlanReportPayload,
   type ReportDto,
+  type ReviewReportPayload,
   type RiskAlertReportPayload,
   type RollupProposalReportPayload,
   type SessionMonitorDeferralReportPayload,
@@ -40,6 +41,7 @@ import {
   FeatureSyncReport,
   FeatureTreeAnalysisReport,
   GoalProgressReport,
+  HistoricalReviewReport,
   ImplementReport,
   InteractivePlanReport,
   PhaseGroundingReport,
@@ -228,6 +230,8 @@ const renderReportBody = (
   switch (report.reportType) {
     case ReportType.ChangeWalkthrough:
       return renderChangeWalkthroughReport(report, reportTestId);
+    case ReportType.Review:
+      return renderReviewReport(report, reportTestId);
     case ReportType.EvidencePipeline:
       return (
         <EvidencePipelineReport
@@ -463,6 +467,31 @@ const renderChangeWalkthroughReport = (
       This change walkthrough uses a newer format that this version of the
       viewer cannot show yet.
     </Alert>
+  );
+};
+
+/**
+ * Told apart by shape: historical reports could be saved under any
+ * schemaVersion. Reports with an assessment have no renderer here yet.
+ */
+const renderReviewReport = (
+  report: ReportDto,
+  reportTestId: string,
+): React.ReactElement => {
+  const payload = report.payload as ReviewReportPayload;
+
+  if ("assessment" in payload) {
+    return (
+      <StandardReportContent report={report} reportTestId={reportTestId} />
+    );
+  }
+
+  return (
+    <HistoricalReviewReport
+      payload={payload}
+      report={report}
+      reportTestId={reportTestId}
+    />
   );
 };
 

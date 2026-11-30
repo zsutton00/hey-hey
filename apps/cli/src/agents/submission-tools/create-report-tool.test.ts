@@ -138,9 +138,29 @@ describe('createCreateReportTool', () => {
     expect(
       reviewHandler.reports?.find((report) => report.reportType === 'CHANGE_WALKTHROUGH')?.required,
     ).toBe(true);
-    expect(reviewHandler.reports?.find((report) => report.reportType === 'REVIEW')?.required).toBe(
-      false,
-    );
+  });
+
+  it('saves an active Review result as version 2 and sends back any other version', async () => {
+    const run = makeReviewRun();
+    const proxy = makeCreateReportProxy();
+    vi.mocked(proxy.create).mockResolvedValue({ content: [], reportId: 'review' });
+    const tool = new CreateReportTool(proxy, () => FIXED_NOW);
+    const submit = (schemaVersion?: number) =>
+      tool.execute({
+        run,
+        runId: run.runId,
+        args: makeArgs({
+          reportType: 'REVIEW',
+          ...(schemaVersion === undefined ? {} : { schemaVersion }),
+          payload: { reportType: 'REVIEW', summary: 'Reviewed.' },
+        }),
+      });
+
+    await expect(submit(1)).rejects.toBeInstanceOf(SubmissionToolCorrectableError);
+    expect(proxy.create).not.toHaveBeenCalled();
+
+    await submit();
+    expect(vi.mocked(proxy.create).mock.calls[0]?.[0].args['schemaVersion']).toBe(2);
   });
 
   it('saves a V2 walkthrough that omits the host-owned run identity, verification and version', async () => {

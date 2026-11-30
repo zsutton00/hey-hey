@@ -5,7 +5,11 @@ import {
   SCHEMA_BACKED_REPORT_TYPES,
   validateReportPayload,
 } from '../report-payload.validation';
-import { STUB_UUID, VALID_PAYLOAD_BY_TYPE } from './report-payload.fixtures';
+import {
+  REVIEW_REPORT_V2,
+  STUB_UUID,
+  VALID_PAYLOAD_BY_TYPE,
+} from './report-payload.fixtures';
 import { projectReportPayload } from './project-report.fixture';
 
 const writtenResearch = {
@@ -332,6 +336,123 @@ describe('shared report payload validation', () => {
           path: '/schemaVersion',
           allowedValues: [1, 2],
         }),
+      ]);
+    });
+  });
+
+  describe('REVIEW versions', () => {
+    const issuesFor = (payload: unknown, schemaVersion = 2) =>
+      failureOf({ reportType: 'REVIEW', payload, schemaVersion }).issues;
+    const [finding] = REVIEW_REPORT_V2.findings;
+    const withFinding = (changed: Record<string, unknown>) => ({
+      ...REVIEW_REPORT_V2,
+      findings: [{ ...finding, ...changed }],
+    });
+    const withTaskOutcome = (changed: Record<string, unknown>) => ({
+      ...REVIEW_REPORT_V2,
+      assessment: {
+        ...REVIEW_REPORT_V2.assessment,
+        taskOutcome: {
+          ...REVIEW_REPORT_V2.assessment.taskOutcome,
+          ...changed,
+        },
+      },
+    });
+
+    it('accepts a version 2 result, with or without findings and questions', () => {
+      const clean = { ...REVIEW_REPORT_V2, findings: [], questions: [] };
+
+      for (const payload of [REVIEW_REPORT_V2, clean]) {
+        expect(() =>
+          validateReportPayload({
+            reportType: 'REVIEW',
+            payload,
+            schemaVersion: 2,
+          }),
+        ).not.toThrow();
+      }
+    });
+
+    it.each([
+      [
+        'a criterion check without a result',
+        withTaskOutcome({ result: undefined }),
+        '/assessment/taskOutcome/result',
+      ],
+      [
+        'a criterion check with blank evidence',
+        withTaskOutcome({ evidence: '  ' }),
+        '/assessment/taskOutcome/evidence',
+      ],
+      [
+        'an unknown result',
+        withTaskOutcome({ result: 'PARTLY' }),
+        '/assessment/taskOutcome/result',
+      ],
+      [
+        'an assessment without the task outcome',
+        {
+          ...REVIEW_REPORT_V2,
+          assessment: { acceptanceCriteria: [] },
+        },
+        '/assessment/taskOutcome',
+      ],
+      [
+        'a finding missing a rating',
+        withFinding({ reachability: undefined }),
+        '/findings/0/reachability',
+      ],
+      [
+        'a rating without a reason',
+        withFinding({ productImpact: { level: 'LOW' } }),
+        '/findings/0/productImpact/reason',
+      ],
+      [
+        'a rating with an empty reason',
+        withFinding({ correctness: { level: 'HIGH', reason: '' } }),
+        '/findings/0/correctness/reason',
+      ],
+      [
+        'a finding with a combined severity',
+        withFinding({ severity: 'HIGH' }),
+        '/findings/0/severity',
+      ],
+    ])('names the field for %s', (_name, payload, path) => {
+      expect(issuesFor(JSON.parse(JSON.stringify(payload)))).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path })]),
+      );
+    });
+
+    it('keeps an overall verdict or severity out of version 2', () => {
+      for (const extra of [{ disposition: 'CLEAN' }, { severity: 'HIGH' }]) {
+        expect(issuesFor({ ...REVIEW_REPORT_V2, ...extra })).toEqual(
+          expect.arrayContaining([expect.objectContaining({ keyword: 'not' })]),
+        );
+      }
+    });
+
+    it('never reads an incomplete version 2 result as a historical one', () => {
+      expect(issuesFor(REVIEW_REPORT_V2, 1)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'disposition' }),
+        ]),
+      );
+      expect(issuesFor(VALID_PAYLOAD_BY_TYPE.REVIEW)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'assessment' }),
+        ]),
+      );
+    });
+
+    it('rejects an unsupported version and a mismatched discriminator', () => {
+      expect(issuesFor(REVIEW_REPORT_V2, 3)).toEqual([
+        expect.objectContaining({
+          path: '/schemaVersion',
+          allowedValues: [1, 2],
+        }),
+      ]);
+      expect(issuesFor({ ...REVIEW_REPORT_V2, reportType: 'COMMIT' })).toEqual([
+        expect.objectContaining({ keyword: 'reportTypeMismatch' }),
       ]);
     });
   });

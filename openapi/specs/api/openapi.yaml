@@ -27533,6 +27533,8 @@ components:
       $ref: "../schemas/reports.yaml#/ChangeWalkthroughExcerpt"
     ChangeWalkthroughReportPayload:
       $ref: "../schemas/reports.yaml#/ChangeWalkthroughReportPayload"
+    ReviewReportPayload:
+      $ref: "../schemas/reports.yaml#/ReviewReportPayload"
     BaseReportPayload:
       $ref: "../schemas/reports.yaml#/BaseReportPayload"
     ReportPayload:

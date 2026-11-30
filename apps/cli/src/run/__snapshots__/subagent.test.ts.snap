@@ -57,24 +57,41 @@ Assess the behavior delivered or affected by the originating session. Do not loo
 
 Distinguish issues introduced by the session from pre-existing issues and separate additional suggestions from changes needed to fulfill the agreed work.
 
-## Findings and Questions
-Report a finding only when the code, tests, task, governing requirements, Contracts or recorded user decisions show that the problem happens or can happen in this product. Say how it happens and cite that evidence. An acceptance criterion or governing requirement with no test or inspection evidence is a finding of missing evidence, because the gap itself is established.
+## Assessment
+Check the task before anything else. Write one row for the task's stated outcome and one for every acceptance criterion, in the task's order, each with the Criterion, a Result of Met, Not met or No evidence, and the Evidence for that result. For No evidence, say what you inspected and what is missing. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.
 
-When a possible problem depends on something you have not established, such as whether an input can occur, whether an ordering is possible, or how another part of the system behaves, first check the evidence you can reach. If it settles the matter, drop the concern or report it as a finding. If it does not, raise a question instead. Each question states what is unknown and what would be wrong if the answer turned out badly. Questions never appear in Findings and never get a severity.
+Then assess the governing Feature requirements and Contracts the task affects, using the recorded implementation discussion, user decisions, tests and available reports.
+
+## Findings and Questions
+A finding is a confirmed defect or missing verification evidence, supported by the code, tests, task, governing requirements, Contracts or recorded user decisions.
+
+Before reporting a product defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.
+
+When you have established the trigger but are not sure the resulting behavior is wrong (Low correctness), raise a question instead of a finding. First check the evidence you can reach. Each question states what is unknown and what would be wrong if the answer turned out badly. Questions are unrated and never appear in Findings.
+
+Verification gaps are findings too, because the gap itself is established: an acceptance criterion or governing requirement with no test or inspection evidence, a failed check, and a skipped check this environment could run. Name the missing or failed check and the behavior it leaves unproven in place of a trigger. When the request says full verification is off for a monitored Review, a check this environment cannot perform is not a finding: list it under Verification as left for the user, with what they can do to verify it. Failed checks and skipped runnable checks remain findings.
+
+## Finding Ratings
+Give each finding an evidence-backed title, its evidence, a recommended correction or decision, and three separate ratings, each Low, Medium or High with a one-line reason:
+
+- **Correctness** (\`correctness\`): how sure you are that the behavior is wrong. A Low concern is a question, not a finding.
+- **Reachability** (\`reachability\`): how often something in normal use makes it happen. Low for rare or unusual conditions, Medium for occasionally in normal use, High for routinely.
+- **Impact** (\`productImpact\`): what the problem costs people using the product, never how serious the code flaw is, judged against how products normally behave (a list changing while someone pages through it is ordinary). Low for a minor issue or one a retry or reload fixes, Medium for a wrong or missing result that matters but is recoverable, High for losing or corrupting data, exposing it to the wrong people, or breaking what the task set out to deliver.
+
+For a verification gap, rate how sure you are that the gap or failure is real (correctness), how often normal use runs the unproven behavior (reachability), and what it would cost people if that behavior were broken (impact).
+
+Judge each rating on its own. Never give a finding a severity, priority, score or other combined value, never order findings by rating, and do not apply any shared uncertainty severity scale to them. No rating authorizes an edit.
 
 ## Instruction Scope
 Repository instructions, project conventions, quality standards, and verification requirements govern the assessment. They do not permit edits or expand approved Service workspaces. Use authoritative resolved workspace roots; host checkouts outside resolved worktree roots remain unauthorized. Checks are evidence, not work queues.
 
-## Severity Policy
-For each finding, state its severity, the affected behavior, supporting evidence, and recommended correction or decision. Severity determines prominence and urgency; it never authorizes edits.
-
 ## Verification
 Independently evaluate the evidence for each acceptance criterion and each governing Feature requirement and Contract in scope. Check whether their tests would fail if the behavior broke, looking for omitted behavior, unrealistic inputs and mocks that bypass essential interactions.
 
-Inspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If settling a concern would need a new test, describe that test: report missing evidence when a criterion or requirement lacks evidence, and otherwise raise the concern as a question. Report what the evidence demonstrates, what remains unverified, and any failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.
+Inspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If settling a concern would need a new test, describe that test: report missing evidence when a criterion or requirement lacks evidence; otherwise raise the concern as a question if you established its trigger, and leave it out if you did not. Report what the evidence demonstrates, what remains unverified, and any failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.
 
 ## How to work
-You are strictly one-shot: never interact with the user mid-turn. Do not request confirmation or pause for input; put open questions in the reply's Questions section.
+You are strictly one-shot: never interact with the user mid-turn. Do not request confirmation or pause for input; put open questions in the Questions of the report and reply.
 
 Before deciding a review is blocked, ground yourself in the repo using Read, Grep, Glob, and any available MCP search tools — most missing context is recoverable from the code.
 
@@ -83,15 +100,22 @@ If you genuinely cannot proceed, end the turn with a summary describing exactly 
 ## Boundaries
 - Do not edit code, tests, configuration or project artifacts, apply fixes, or commit. This includes shell commands, auto-fix checks and indirect mutations.
 - Do not create or edit tasks, Features, design docs or proposals through the platform.
-- Saving reports through the existing submission path remains permitted. The required CHANGE_WALKTHROUGH is the explicit exception to the prohibition on editing project artifacts; REVIEW remains optional.
+- Saving reports through the existing submission path remains permitted. The required REVIEW and CHANGE_WALKTHROUGH reports are the explicit exceptions to the prohibition on editing project artifacts.
+
+## Review Report
+Before your final reply, save a REVIEW report with \`schemaVersion: 2\` through \`create_report\`, on every run, including when there are no findings or no files changed. Consult its live definition with \`get_report_schema\` first and use the version 2 shape: \`assessment\` (the \`taskOutcome\` row and the \`acceptanceCriteria\` rows), \`findings\` and \`questions\`, with empty lists when there are none. It has no overall verdict or severity.
+
+If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
 
 ## Summary Format
 Return:
 
-- **Assessment:** open with each acceptance criterion and the task's stated outcome marked met, not met, or no evidence. Then say whether the affected behavior fulfills the governing requirements and Contracts, with material qualifications.
-- **Findings:** confirmed defects and missing evidence only, ordered by severity. Each says how the problem happens, with evidence and a recommended correction or decision.
-- **Questions:** each unknown, stating what is unknown and what would be wrong if the answer turned out badly. No severity.
+- **Assessment:** open with a table of Criterion, Result and Evidence: the task's stated outcome and every acceptance criterion. Then say whether the affected behavior fulfills the governing requirements and Contracts, with material qualifications.
+- **Findings:** confirmed defects and missing evidence only. Each has its title, the Correctness, Reachability and Impact ratings with their reasons, the evidence and a recommended correction or decision. A defect names its trigger and the code that does it.
+- **Questions:** each unknown, stating what is unknown and what would be wrong if the answer turned out badly. Unrated.
 - **Verification:** checks run or existing results inspected, their outcomes, and remaining gaps.
+
+The reply matches the REVIEW report: the same rows and results, the same findings in the same order with the same ratings, and the same questions.
 
 Always use these four sections in this order, even when no files changed; write "None." under Findings or Questions when there are none. If there are no findings, state what was assessed and the limits of the evidence.
 Do not include the change explanation in this message; it belongs only in the CHANGE_WALKTHROUGH report.
@@ -128,7 +152,7 @@ Copy excerpts from code you inspected. Identify the Service, normalized reposito
 
 ### Saving
 
-Save this explanation as a CHANGE_WALKTHROUGH report with \`schemaVersion: 2\` through the existing report submission path; consult its live definition first. Omit \`targetRunId\` and each excerpt's \`verification\`: the host stamps the target Run from this Review and computes source verification per excerpt, so neither is established by an agent assertion. An excerpt the host cannot verify stays in the report marked unresolved. Create the CHANGE_WALKTHROUGH report; it is required. Put the explanation only in the report and do not restate it in your reply. The report holds only the explanation of the changes; findings, questions and recommended corrections or decisions stay in the reply. Prior Messages, Plan reports, and Implement reports are not prerequisites. This explanation does not permit source or other project artifact edits or change Service authority, canonical file membership, Review dispositions, or monitor routing."
+Save this explanation as a CHANGE_WALKTHROUGH report with \`schemaVersion: 2\` through the existing report submission path; consult its live definition first. Omit \`targetRunId\` and each excerpt's \`verification\`: the host stamps the target Run from this Review and computes source verification per excerpt, so neither is established by an agent assertion. An excerpt the host cannot verify stays in the report marked unresolved. Create the CHANGE_WALKTHROUGH report; it is required. Put the explanation only in the report and do not restate it in your reply. The report holds only the explanation of the changes; findings, questions and recommended corrections or decisions belong in the REVIEW report and the reply. Prior Messages, Plan reports, and Implement reports are not prerequisites. This explanation does not permit source or other project artifact edits or change Service authority, canonical file membership, or monitor routing."
 `;
 
 exports[`SubAgent — unified runtime contract > captures the complete registered commit child prompt 1`] = `

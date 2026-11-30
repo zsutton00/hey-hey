@@ -336,6 +336,28 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       this.logger.debug('local.review.walkthrough.sources_checked', { runId: run.runId });
     }
 
+    // Other Turns may still save the historical REVIEW shape; an active Review writes V2 only.
+    if (
+      args['reportType'] === ReportType.Review &&
+      run.activeTurn?.handler.promptType === 'code_review'
+    ) {
+      if (args['schemaVersion'] !== undefined && args['schemaVersion'] !== 2) {
+        throw new SubmissionToolCorrectableError({
+          reason: 'Review saves REVIEW with schemaVersion 2',
+          findings: [
+            {
+              field: 'schemaVersion',
+              code: 'schemaVersion',
+              reason: `schemaVersion ${String(args['schemaVersion'])} is not the version Review writes`,
+              correction:
+                'Set schemaVersion to 2 with the assessment, findings and questions payload, then submit again.',
+            },
+          ],
+        });
+      }
+      args = { ...args, schemaVersion: 2 };
+    }
+
     const decision = parseFeatureSyncDecisionReport(args);
     if (!decision.ok) {
       throw new Error(`Invalid FEATURE_SYNC_DECISION report: ${decision.error}`);
