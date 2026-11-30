@@ -620,7 +620,19 @@ export class AgentSessionServiceScopeCoordinator {
       );
     } finally {
       scope.settleServiceScopeApprovalWait(pending.request.id, 'starting');
-      await scope.resumeAfterServiceScopeApproval();
+      const addedPlaces = bindings.services
+        .filter((service) => !pending.request.currentServiceIds.includes(service.id))
+        .map((service) => {
+          const folder = workspace.worktree?.[service.id]?.worktreePath ?? service.path;
+          return `- Service ${service.id}: ${folder}`;
+        });
+      await scope.resumeAfterServiceScopeApproval(
+        [
+          'Your Service access request was approved.',
+          ...addedPlaces,
+          'Tell the user which Services were approved and their editing folders, then continue the interrupted work.',
+        ].join('\n'),
+      );
     }
     this.dependencies.logger.info('local.service_scope.request.approved', {
       runId: deps.runId,
