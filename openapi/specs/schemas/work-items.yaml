@@ -724,7 +724,6 @@ TaskMonitorJudgmentResponse:
     conclusion:
       type: string
       minLength: 1
-      maxLength: 500
       description: User-authored judgment text delivered to the Task Monitor.
 
 TaskMonitorLaunchProvider:

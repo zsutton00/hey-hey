@@ -136,7 +136,7 @@ const taskMonitorCommandTargetV2Schema = z.object(taskMonitorCommandTargetV2Shap
 const taskMonitorJudgmentResponseV2Shape = {
   requestMessageId: uuid.transform(toOpenApiMessageId),
   label: z.string().min(1).max(240),
-  conclusion: z.string().min(1).max(500),
+  conclusion: z.string().min(1),
 } satisfies Record<keyof TaskMonitorJudgmentResponse, z.ZodTypeAny>;
 
 const taskMonitorJudgmentResponseV2Schema = z.object(taskMonitorJudgmentResponseV2Shape).strict();
