@@ -1545,7 +1545,7 @@ describe('buildReviewPrompt', () => {
     const optedOut = buildReviewPrompt({ touchedFiles: ['src/a.ts'], includeWalkthrough: false });
 
     for (const result of [plain, optedOut]) {
-      expect(result).toContain('REVIEW report with `schemaVersion: 3`');
+      expect(result).toContain('REVIEW report with `schemaVersion: 4`');
       expect(result).toContain('`get_report_schema`');
       expect(result).toContain('do not restate them');
     }

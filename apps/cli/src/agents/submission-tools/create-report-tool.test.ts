@@ -140,7 +140,7 @@ describe('createCreateReportTool', () => {
     ).toBe(true);
   });
 
-  it('saves an active Review result as version 3 and sends back any other version', async () => {
+  it('saves an active Review result as version 4 and sends back any other version', async () => {
     const run = makeReviewRun();
     const proxy = makeCreateReportProxy();
     vi.mocked(proxy.create).mockResolvedValue({ content: [], reportId: 'review' });
@@ -157,11 +157,11 @@ describe('createCreateReportTool', () => {
       });
 
     await expect(submit(1)).rejects.toBeInstanceOf(SubmissionToolCorrectableError);
-    await expect(submit(2)).rejects.toBeInstanceOf(SubmissionToolCorrectableError);
+    await expect(submit(3)).rejects.toBeInstanceOf(SubmissionToolCorrectableError);
     expect(proxy.create).not.toHaveBeenCalled();
 
     await submit();
-    expect(vi.mocked(proxy.create).mock.calls[0]?.[0].args['schemaVersion']).toBe(3);
+    expect(vi.mocked(proxy.create).mock.calls[0]?.[0].args['schemaVersion']).toBe(4);
   });
 
   it('saves a V2 walkthrough that omits the host-owned run identity, verification and version', async () => {

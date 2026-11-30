@@ -75,6 +75,25 @@ export const REVIEW_REPORT_V3 = {
   questions: REVIEW_REPORT_V2.questions,
 };
 
+/** A version 4 Review result, with the requirements that name the task. */
+export const REVIEW_REPORT_V4 = {
+  ...REVIEW_REPORT_V3,
+  assessment: {
+    ...REVIEW_REPORT_V3.assessment,
+    featureRequirements: [
+      {
+        featureId: STUB_UUID,
+        featureName: 'External Records',
+        requirementId: STUB_UUID,
+        requirement: 'Keep paging in the expected order',
+        result: 'MET',
+        evidence:
+          'The consecutive-page test checks this task’s paging changes; other work supplies the filter controls.',
+      },
+    ],
+  },
+};
+
 /** One schema-valid producer payload per generated report type. */
 export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
   {

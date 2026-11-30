@@ -20,6 +20,7 @@ import {
   type ReviewReportPayload,
   type ReviewReportPayloadV2,
   type ReviewReportPayloadV3,
+  type ReviewReportPayloadV4,
   type RiskAlertReportPayload,
   type RollupProposalReportPayload,
   type SessionMonitorDeferralReportPayload,
@@ -475,13 +476,15 @@ const renderChangeWalkthroughReport = (
 };
 
 /**
- * V3 and V2 share a shape and differ in what their ratings mean, so only the
- * envelope version tells them apart.
+ * V2 differs from V3 and V4 in what its ratings mean, so the envelope version
+ * tells them apart.
  */
 const isDefectRatedReview = (
   schemaVersion: number,
-  _payload: ReviewReportPayloadV2 | ReviewReportPayloadV3,
-): _payload is ReviewReportPayloadV3 => schemaVersion === 3;
+  _payload:
+    ReviewReportPayloadV2 | ReviewReportPayloadV3 | ReviewReportPayloadV4,
+): _payload is ReviewReportPayloadV3 | ReviewReportPayloadV4 =>
+  schemaVersion === 3 || schemaVersion === 4;
 
 /**
  * The summary-and-verdict shape is told apart by its missing assessment:

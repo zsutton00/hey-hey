@@ -5,6 +5,7 @@ import {
   type ReviewReportPayload,
   type ReviewReportPayloadV2,
   type ReviewReportPayloadV3,
+  type ReviewReportPayloadV4,
 } from "../../../api";
 
 /** A Review saved at version 2, rated by correctness, reachability and impact. */
@@ -145,6 +146,44 @@ export const pagingReviewPayload: ReviewReportPayloadV3 = {
     },
   ],
   questions: reachabilityReviewPayload.questions,
+};
+
+/** The mockup's Review with the requirements that name the task as a fulfiller. */
+export const requirementReviewPayload: ReviewReportPayloadV4 = {
+  ...pagingReviewPayload,
+  assessment: {
+    ...pagingReviewPayload.assessment,
+    featureRequirements: [
+      {
+        featureId: "11111111-1111-4111-8111-111111111111",
+        featureName: "External Records",
+        requirementId: "22222222-2222-4222-8222-222222222222",
+        requirement: "Preserve loaded records when a filter is saved",
+        result: "NOT_MET",
+        evidence:
+          "Saving a filter after Load more clears the loaded pages (finding 1). This task covers the list update; other work supplies the filter controls.",
+      },
+      {
+        featureId: "11111111-1111-4111-8111-111111111111",
+        featureName: "External Records",
+        requirementId: "33333333-3333-4333-8333-333333333333",
+        requirement: "Keep paging in the expected order",
+        result: "MET",
+        evidence:
+          "The consecutive-page integration test checks record order and the final cursor for this task’s paging changes.",
+      },
+      {
+        featureId: "44444444-4444-4444-8444-444444444444",
+        featureName: "Record Diagnostics",
+        requirementId: "55555555-5555-4555-8555-555555555555",
+        requirement:
+          "Every record left out of a page is reported with its record ID, error code, record type and cause, and the report stays readable when many records are left out of the same page.",
+        result: "NO_EVIDENCE",
+        evidence:
+          "This task supplies the cause for each omitted record; the report view comes from other work. No test or recorded check covers a page with many omissions.",
+      },
+    ],
+  },
 };
 
 export const buildReviewReport = (

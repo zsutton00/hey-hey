@@ -1219,7 +1219,10 @@ Distinguish issues introduced by the session from pre-existing issues and separa
 ## Assessment
 Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.
 
-Then assess the governing Feature requirements and Contracts the task affects, using the recorded implementation discussion, user decisions, tests and available reports.
+Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.
+
+## Feature Requirements This Task Fulfills
+This session has no originating task, so no requirement names one. Save \`assessment.featureRequirements\` as an empty array.
 
 ## Findings and Questions
 A finding is a demonstrated defect: evidence from the code, tests, task, governing requirements, Contracts or recorded user decisions shows the behavior departs from what is expected, and a code-backed trigger makes it happen.
@@ -1256,7 +1259,7 @@ If you genuinely cannot proceed, end the turn with a summary describing exactly 
 - Saving reports through the existing submission path remains permitted. The required REVIEW and CHANGE_WALKTHROUGH reports are the explicit exceptions to the prohibition on editing project artifacts.
 
 ## Review Report
-Save the assessment, findings and questions as a REVIEW report with \`schemaVersion: 3\` through \`create_report\`, on every run, including when there are no findings or no files changed. Read its definition with \`get_report_schema\` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
+Save the assessment, findings and questions as a REVIEW report with \`schemaVersion: 4\` through \`create_report\`, on every run, including when there are no findings or no files changed. Read its definition with \`get_report_schema\` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
 
 ## Reply
 The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Missing, skipped and failed checks are reported here.
@@ -1319,7 +1322,10 @@ Distinguish issues introduced by the session from pre-existing issues and separa
 ## Assessment
 Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.
 
-Then assess the governing Feature requirements and Contracts the task affects, using the recorded implementation discussion, user decisions, tests and available reports.
+Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.
+
+## Feature Requirements This Task Fulfills
+This session has no originating task, so no requirement names one. Save \`assessment.featureRequirements\` as an empty array.
 
 ## Findings and Questions
 A finding is a demonstrated defect: evidence from the code, tests, task, governing requirements, Contracts or recorded user decisions shows the behavior departs from what is expected, and a code-backed trigger makes it happen.
@@ -1356,7 +1362,7 @@ If you genuinely cannot proceed, end the turn with a summary describing exactly 
 - Saving reports through the existing submission path remains permitted. The required REVIEW and CHANGE_WALKTHROUGH reports are the explicit exceptions to the prohibition on editing project artifacts.
 
 ## Review Report
-Save the assessment, findings and questions as a REVIEW report with \`schemaVersion: 3\` through \`create_report\`, on every run, including when there are no findings or no files changed. Read its definition with \`get_report_schema\` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
+Save the assessment, findings and questions as a REVIEW report with \`schemaVersion: 4\` through \`create_report\`, on every run, including when there are no findings or no files changed. Read its definition with \`get_report_schema\` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
 
 ## Reply
 The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Missing, skipped and failed checks are reported here.

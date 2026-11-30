@@ -13,8 +13,10 @@ import {
   type ReviewReportPayloadV1,
   type ReviewReportPayloadV2,
   type ReviewReportPayloadV3,
+  type ReviewReportPayloadV4,
   type ReviewReportQuestion,
   type ReviewReportRating,
+  type ReviewReportRequirementAssessment,
 } from "../../../api";
 import type { ConversationCardSeverity } from "../../../contexts/ThemeContext";
 import {
@@ -194,7 +196,7 @@ const RatedReviewReport = <F extends RatedFinding>({
   questions,
   reportTestId,
 }: {
-  assessment: ReviewReportAssessment;
+  assessment: ReviewReportAssessment | ReviewReportRequirementAssessment;
   dimensions: ReadonlyArray<RatingDimension<F>>;
   findings: F[];
   questions: ReviewReportQuestion[];
@@ -274,11 +276,10 @@ const RatedReviewReport = <F extends RatedFinding>({
   );
 };
 
-/** A Review rated by behavior mismatch, frequency and product impact (V3). */
-export const ReviewReport: ReportRenderer<ReviewReportPayloadV3> = ({
-  payload,
-  reportTestId,
-}) => (
+/** A Review rated by behavior mismatch, frequency and product impact (V3, V4). */
+export const ReviewReport: ReportRenderer<
+  ReviewReportPayloadV3 | ReviewReportPayloadV4
+> = ({ payload, reportTestId }) => (
   <RatedReviewReport
     assessment={payload.assessment}
     dimensions={DEFECT_RATING_DIMENSIONS}

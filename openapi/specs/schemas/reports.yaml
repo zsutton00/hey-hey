@@ -1726,6 +1726,80 @@ ReviewReportAssessment:
       items:
         $ref: "#/ReviewReportCriterionCheck"
 
+ReviewReportRequirementCheck:
+  type: object
+  additionalProperties: false
+  description: >
+    One current Feature requirement that names the originating task in
+    fulfilledBy, judged on this task's contribution. A requirement can have
+    other fulfillers, and the citation alone is not evidence.
+  required:
+    - featureId
+    - featureName
+    - requirementId
+    - requirement
+    - result
+    - evidence
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature that owns the requirement.
+    featureName:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    requirementId:
+      type: string
+      format: uuid
+      description: Durable identity of the requirement record.
+    requirement:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The requirement statement as Review checked it.
+    result:
+      allOf:
+        - $ref: "#/ReviewReportCriterionResult"
+      description: >
+        MET when evidence shows this task delivers its part, NOT_MET when
+        evidence establishes its part is missing or wrong, NO_EVIDENCE when it
+        could not be verified. Parts other work supplies do not count against
+        this task.
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: >
+        What this task contributes and what shows the result, naming any part
+        other work supplies. For NO_EVIDENCE, what was inspected and what is
+        missing.
+
+ReviewReportRequirementAssessment:
+  type: object
+  additionalProperties: false
+  required: [taskOutcome, acceptanceCriteria, featureRequirements]
+  properties:
+    taskOutcome:
+      allOf:
+        - $ref: "#/ReviewReportCriterionCheck"
+      description: >
+        The task's stated outcome. When the task context is sparse, the recorded
+        session objective where available, stating what was unavailable.
+    acceptanceCriteria:
+      type: array
+      description: One row per acceptance criterion, in the task's order. Empty only when none are recorded.
+      items:
+        $ref: "#/ReviewReportCriterionCheck"
+    featureRequirements:
+      type: array
+      description: >
+        One row per Feature requirement that names the originating task in
+        fulfilledBy. Empty when none does. Other governing requirements and
+        Contracts get no row here.
+      items:
+        $ref: "#/ReviewReportRequirementCheck"
+
 ReviewReportRatingLevel:
   type: string
   enum:
@@ -1922,12 +1996,11 @@ ReviewReportPayloadV2:
 
 ReviewReportPayloadV3:
   description: >
-    The result of a Review: its criteria checks, demonstrated defects rated by
+    Historical Review result: criteria checks, demonstrated defects rated by
     behavior mismatch, frequency and product impact, and unrated questions,
-    with no overall verdict or combined severity. Set schemaVersion to 3 on the
-    envelope, never inside the payload. Review scope and prior evidence are
-    resolved from the target Agent Session rather than copied into this
-    payload.
+    with no Feature requirement checks, overall verdict or combined severity.
+    Saved with schemaVersion 3 on the envelope. New reviews save
+    ReviewReportPayloadV4.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -1962,6 +2035,49 @@ ReviewReportPayloadV3:
           items:
             $ref: "#/ReviewReportQuestion"
 
+ReviewReportPayloadV4:
+  description: >
+    The result of a Review: its task and criteria checks, a check of each
+    Feature requirement the task is cited as fulfilling, demonstrated defects
+    rated by behavior mismatch, frequency and product impact, and unrated
+    questions, with no overall verdict or combined severity. Set schemaVersion
+    to 4 on the envelope, never inside the payload. Review scope and prior
+    evidence are resolved from the target Agent Session rather than copied into
+    this payload.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, assessment, findings, questions]
+      not:
+        type: object
+        anyOf:
+          - required: [disposition]
+          - required: [severity]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [REVIEW]
+        assessment:
+          $ref: "#/ReviewReportRequirementAssessment"
+        findings:
+          type: array
+          description: >
+            Demonstrated defects with a code-backed trigger, in the order Review
+            wrote them. Empty when there are none. A criterion, outcome or
+            requirement without evidence belongs in assessment as NO_EVIDENCE,
+            and an established missing deliverable as NOT_MET. Missing, skipped
+            or failed checks belong in the reply's verification, not here.
+          items:
+            $ref: "#/ReviewReportDefectFinding"
+        questions:
+          type: array
+          description: >
+            Unrated concerns whose trigger is established but whose behavior is
+            uncertain. They never count as findings. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportQuestion"
+
 ReviewReportPayload:
   x-schema-union: true
   x-schema-candidates:
@@ -1971,14 +2087,17 @@ ReviewReportPayload:
       schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV2
     - model: ReviewReportPayloadV3
       schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV3
+    - model: ReviewReportPayloadV4
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV4
   description: >
-    Exclusive versioned Review payloads. Persisted V1 and V2 remain readable
-    with their original meaning; Review saves V3 with schemaVersion 3 on the
-    envelope.
+    Exclusive versioned Review payloads. Persisted V1, V2 and V3 remain
+    readable with their original meaning; Review saves V4 with schemaVersion 4
+    on the envelope.
   oneOf:
     - $ref: "#/ReviewReportPayloadV1"
     - $ref: "#/ReviewReportPayloadV2"
     - $ref: "#/ReviewReportPayloadV3"
+    - $ref: "#/ReviewReportPayloadV4"
 
 FeatureSyncReportSourceType:
   type: string
