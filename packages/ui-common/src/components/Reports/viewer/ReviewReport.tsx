@@ -12,6 +12,7 @@ import {
   type ReviewReportPayloadV2,
   type ReviewReportQuestion,
 } from "../../../api";
+import type { ConversationCardSeverity } from "../../../contexts/ThemeContext";
 import {
   ConversationCard,
   ConversationCardSection,
@@ -26,6 +27,12 @@ const RATING_DIMENSIONS = [
   { field: "reachability", labelKey: "reviewReport.rating.reachability" },
   { field: "productImpact", labelKey: "reviewReport.rating.impact" },
 ] as const;
+
+const LEVEL_TONES: Record<ReviewReportRatingLevel, ConversationCardSeverity> = {
+  [ReviewReportRatingLevel.Low]: "low",
+  [ReviewReportRatingLevel.Medium]: "medium",
+  [ReviewReportRatingLevel.High]: "high",
+};
 
 const LEVEL_LABEL_KEYS: Record<ReviewReportRatingLevel, string> = {
   [ReviewReportRatingLevel.Low]: "reviewReport.level.low",
@@ -50,16 +57,27 @@ const FindingCard: React.FC<{
       tone={{ role: "informational" }}
     >
       <Stack direction="row" flexWrap="wrap" gap={1}>
-        {RATING_DIMENSIONS.map(({ field, labelKey }) => (
-          <Chip
-            data-testid="review-finding-rating"
-            data-rating={field}
-            key={field}
-            label={`${t(labelKey)} · ${t(LEVEL_LABEL_KEYS[finding[field].level])}`}
-            size="small"
-            variant="outlined"
-          />
-        ))}
+        {RATING_DIMENSIONS.map(({ field, labelKey }) => {
+          const label = t(labelKey);
+          const { level } = finding[field];
+
+          return (
+            <Chip
+              aria-label={`${label} · ${t(LEVEL_LABEL_KEYS[level])}`}
+              data-testid="review-finding-rating"
+              data-rating={field}
+              key={field}
+              label={label}
+              role="img"
+              size="small"
+              sx={(theme) => {
+                const tone =
+                  theme.palette.conversationCard.severities[LEVEL_TONES[level]];
+                return { backgroundColor: tone.main, color: tone.contrastText };
+              }}
+            />
+          );
+        })}
       </Stack>
       <Box
         component="dl"
