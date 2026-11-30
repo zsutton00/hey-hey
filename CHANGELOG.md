@@ -2,21 +2,41 @@
 
 ## v1.6.0
 
-### Coding sessions and Changes
+### Design mode
 
-- Added requests to attach an existing worktree to a Service during a coding session, with user approval.
-- Added selected-change commits from the Changes page, with results shown for each commit.
-- Added a System Design agent mode and made configured design modes available in Discuss.
-- Removed the Research coding session mode.
-- Removed Antigravity access in Hey Hey. Choose another provider for agent sessions.
+- Added **Design**, an agent mode for working out a feature, task or bug's system design before writing code. It finds the Diagrams and Mockups that govern the work, identifies what is missing or out of date, and discusses its findings with you.
+- Added reviewable proposals for the agreed Diagram and Mockup changes, so you can shape the design before accepting it. Design does not change code.
+- Added Design to the Discuss menu as well as the coding-session picker, so you can start a design conversation directly from a Feature, task or bug.
 
-### Reviews and project knowledge
+### Clearer reviews
 
-- Updated the Task Monitor workspace to show live execution state and decisions that need attention.
-- Added an optional change walkthrough to reviews, with diagram close-ups and grouped changes.
-- Added architecture diagram styling by C4 level and clearer process diagram start and end markers.
-- Added visual previews for diagram mentions and application status for future revisions.
-- Updated search to support unified typed searches and exact status filters.
+- Updated Review's change walkthrough to follow the flow of the system. It explains each affected part, shows relevant code excerpts and Diagram close-ups, and describes what the changes do.
+- Updated Review to start with the task's acceptance criteria, ground findings in evidence, and put unresolved questions in their own section.
+- Added a choice to skip the walkthrough when you only want the review. Hey Hey remembers your preference for the next review.
+
+### Task Monitors and coding sessions
+
+- Updated the Task Monitor workspace to show live progress, the work underway and decisions that need your attention.
+- Added the ability to commit selected changes from the Changes page and see the result of each commit.
+- Added requests to attach an existing worktree to a Service during a coding session. You review the request before the session moves its work there.
+- Added inline naming and suggested names when creating a worktree, and clarified the branch and worktree selection for each Service.
+
+### Diagrams and project knowledge
+
+- Updated architecture Diagrams with styling for their C4 level, clearer boundaries and connectors, and previews that show element roles and groups.
+- Added close-up Diagram previews in change walkthroughs and visual previews when opening Diagram and Mockup mentions.
+- Added clearer start and end markers to process Diagrams.
+- Added future revision application status to Versions and improved how linked revisions are presented.
+- Updated agent search to find work-item types through one search and match status filters more precisely.
+- Updated Open Items triage to include more work-item types and let you choose the runtime it uses.
+
+### Changes and fixes
+
+- Removed Antigravity access because of ambiguity about which third-party access and sign-in types are permitted. Hey Hey cannot currently distinguish personal sign-ins from other account types reliably enough to apply that distinction.
+- Removed Research from the coding-session mode picker.
+- Fixed proposal application progress so it loads more reliably across lists of proposals.
+- Fixed Eval run links from Open Items and improved how evaluation attempts display tool calls.
+- Fixed Changes so its commit dialog stays open while commit results are pending.
 
 ### Getting the release
 
