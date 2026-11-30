@@ -4,7 +4,7 @@
 
 ### Design mode
 
-- Added **Design**, an agent mode for working out a feature, task or bug's system design before writing code. It finds the Diagrams and Mockups that govern the work, identifies what is missing or out of date, and discusses its findings with you.
+- Added **Design**, an agent mode for working out a feature, task or bug's system design before writing code. It follows your request, uses relevant project context, and helps you understand the Diagrams and Mockups involved.
 - Added reviewable proposals for the agreed Diagram and Mockup changes, so you can shape the design before accepting it. Design does not change code.
 - Added Design to the Discuss menu as well as the coding-session picker, so you can start a design conversation directly from a Feature, task or bug.
 
@@ -12,11 +12,13 @@
 
 - Updated Review's change walkthrough to follow the flow of the system. It explains each affected part, shows relevant code excerpts and Diagram close-ups, and describes what the changes do.
 - Updated Review to start with the task's acceptance criteria, ground findings in evidence, and put unresolved questions in their own section.
+- Added a structured Review report with acceptance-criteria results and separate correctness, reachability and impact ratings for each finding.
 - Added a choice to skip the walkthrough when you only want the review. Hey Hey remembers your preference for the next review.
 
 ### Task Monitors and coding sessions
 
 - Updated the Task Monitor workspace to show live progress, the work underway and decisions that need your attention.
+- Updated Task Monitor judgments to accept longer responses when a decision needs more explanation.
 - Added the ability to commit selected changes from the Changes page and see the result of each commit.
 - Added requests to attach an existing worktree to a Service during a coding session. You review the request before the session moves its work there.
 - Added inline naming and suggested names when creating a worktree, and clarified the branch and worktree selection for each Service.
