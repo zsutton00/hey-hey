@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { withInlineResultAllowance } from '../inline-result-allowance';
 import { z } from 'zod';
 import { browserCallSchema, BROWSER_TOOLS } from '../../browser/browser-tool-schemas';
 import type { BrowserTools } from '../../browser/browser-tools';
@@ -86,7 +87,11 @@ export class BrowserToolsHttpController {
           res.status(202).end();
           return;
         case 'tools/list':
-          success({ tools: BROWSER_TOOLS });
+          success({
+            tools: mount.inlineResultAllowance
+              ? BROWSER_TOOLS.map(withInlineResultAllowance)
+              : BROWSER_TOOLS,
+          });
           return;
         case 'tools/call': {
           const call = browserCallSchema.safeParse(request.params);

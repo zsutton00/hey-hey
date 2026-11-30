@@ -10,6 +10,8 @@ export interface BrowserMcpMount {
   runId: string;
   turnId: string;
   projectId: string;
+  /** Declare Claude's inline result allowance on every listed tool. */
+  inlineResultAllowance?: boolean;
 }
 export class BrowserMcpAccess {
   private readonly mounts = new Map<string, BrowserMcpMount>();
@@ -43,6 +45,7 @@ export class BrowserMcpAccess {
     runId: string,
     projectId: string,
     turnId: string,
+    inlineResultAllowance = false,
   ): Promise<BrowserMcpMount | undefined> {
     this.revoke(runId);
     try {
@@ -51,7 +54,13 @@ export class BrowserMcpAccess {
       this.logger.warn('browser.access.settings_unavailable', { runId });
       return undefined;
     }
-    const mount = { runId, projectId, turnId, token: randomBytes(32).toString('hex') };
+    const mount = {
+      runId,
+      projectId,
+      turnId,
+      inlineResultAllowance,
+      token: randomBytes(32).toString('hex'),
+    };
     this.mounts.set(runId, mount);
     this.tokens.set(mount.token, mount);
     this.logger.debug('browser.access.mounted', { runId, turnId });

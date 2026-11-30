@@ -26,6 +26,8 @@ export interface TurnPlatformMcpProxyInput {
   activeHandlerPromptType: string;
   logger?: ServerLogger;
   graphResultNarrower?: DecisionModelResultNarrower;
+  /** Declare Claude's inline result allowance on every listed tool. */
+  inlineResultAllowance?: boolean;
 }
 
 export interface PlatformMcpProxyMount {
@@ -44,6 +46,7 @@ export class TurnPlatformMcpProxy {
   readonly token: string;
   readonly logger: ServerLogger | undefined;
   readonly graphResultNarrower: DecisionModelResultNarrower | undefined;
+  readonly inlineResultAllowance: boolean;
 
   private closed = false;
   private reportingRepair = false;
@@ -60,6 +63,7 @@ export class TurnPlatformMcpProxy {
     this.activeHandlerPromptType = input.activeHandlerPromptType;
     this.logger = input.logger;
     this.graphResultNarrower = input.graphResultNarrower;
+    this.inlineResultAllowance = input.inlineResultAllowance === true;
     this.token = randomUUID();
   }
 
@@ -125,6 +129,7 @@ export class TurnPlatformMcpProxy {
         catalog: this.catalog,
         activeHandlerPromptType: this.activeHandlerPromptType,
         active: this.active,
+        inlineResultAllowance: this.inlineResultAllowance,
         ...(this.graphResultNarrower ? { graphResultNarrower: this.graphResultNarrower } : {}),
         ...(this.logger ? { logger: this.logger } : {}),
       },

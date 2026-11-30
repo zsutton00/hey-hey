@@ -8,6 +8,7 @@ import type { JsonRpcRequest, PlatformMcpProxyResult } from './session';
  */
 export interface ChildPlatformMcpProxy {
   readonly runId: string;
+  readonly inlineResultAllowance?: boolean;
   matches(input: { turnId: string; token: string }): boolean;
   handleJsonRpc(
     request: JsonRpcRequest,
