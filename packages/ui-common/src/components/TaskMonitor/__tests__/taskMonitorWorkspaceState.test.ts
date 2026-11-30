@@ -111,6 +111,7 @@ const input = (
 /** The parts of the result a person sees, in one comparable shape. */
 const seen = (state: TaskMonitorWorkspaceState) => ({
   status: state.status,
+  showStaleWarning: state.showStaleWarning,
   activeTask: state.activeTask,
   waitingTaskId: state.waitingTaskId,
   sessionTaskId: state.sessionTaskId,
@@ -192,6 +193,7 @@ describe("resolveTaskMonitorWorkspaceState", () => {
       },
       expected: {
         status: { kind: "setup", starting: false },
+        showStaleWarning: false,
         lifecycle: {
           command: "START",
           enabled: true,
@@ -206,21 +208,25 @@ describe("resolveTaskMonitorWorkspaceState", () => {
     {
       name: "setup that is not ready says why Start is off",
       given: {
-        execution: retained({
-          ...captured.running,
-          execution: {
-            lifecycle: "ABSENT",
-            control: null,
-            work: null,
-            intervention: null,
+        execution: retained(
+          {
+            ...captured.running,
+            execution: {
+              lifecycle: "ABSENT",
+              control: null,
+              work: null,
+              intervention: null,
+            },
+            availableActions: [],
           },
-          availableActions: [],
-        }),
+          { live: false },
+        ),
         savedStatus: WorkStatus.Backlog,
         startBlockedReason: "No tasks are selected.",
       },
       expected: {
         status: { kind: "setup", starting: false },
+        showStaleWarning: false,
         lifecycle: {
           command: "START",
           enabled: false,
@@ -251,6 +257,7 @@ describe("resolveTaskMonitorWorkspaceState", () => {
       given: { execution: retained(reporting(captured.running)) },
       expected: {
         status: running(false),
+        showStaleWarning: false,
         activeTask: { kind: "task", taskId: secondTaskId },
         sessionTaskId: secondTaskId,
         lifecycle: {
@@ -293,6 +300,7 @@ describe("resolveTaskMonitorWorkspaceState", () => {
       },
       expected: {
         status: running(false),
+        showStaleWarning: true,
         lifecycle: {
           command: "PAUSE",
           enabled: false,

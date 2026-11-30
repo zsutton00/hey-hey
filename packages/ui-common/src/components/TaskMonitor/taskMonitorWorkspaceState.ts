@@ -121,8 +121,7 @@ export interface TaskMonitorCapsuleStatus {
 
 export interface TaskMonitorWorkspaceState {
   status: TaskMonitorStatus;
-  /** False when the snapshot may be behind what the machine is doing now. */
-  current: boolean;
+  showStaleWarning: boolean;
   activeTask: TaskMonitorActiveTask;
   /** The task marked as waiting on the user. */
   waitingTaskId: string | null;
@@ -510,6 +509,11 @@ export function resolveTaskMonitorWorkspaceState(
       ? activeTaskOf(execution.state.projection)
       : { kind: "unreported" };
   const status = statusOf(input, activeTask);
+  const showStaleWarning =
+    !current &&
+    (status.kind === "running" ||
+      status.kind === "halted" ||
+      status.kind === "completed");
   const visibleActiveTask: TaskMonitorActiveTask =
     status.kind === "running" || status.kind === "halted"
       ? activeTask
@@ -564,7 +568,7 @@ export function resolveTaskMonitorWorkspaceState(
 
   return {
     status,
-    current,
+    showStaleWarning,
     activeTask: visibleActiveTask,
     waitingTaskId,
     sessionTaskId:
