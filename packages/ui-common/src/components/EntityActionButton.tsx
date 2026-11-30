@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Box,
   Button,
   type ButtonProps,
   CircularProgress,
@@ -54,13 +55,18 @@ export type EntityActionButtonProps = Omit<ButtonProps, "children"> &
     /** While loading, shows only a spinner with this accessible name. */
     loadingSpinnerName?: string;
     loading?: boolean;
+    /**
+     * Keeps the noun visible at `≤ md`, for a noun that says what was chosen.
+     * The label ends in an ellipsis where its container leaves too little room.
+     */
+    keepNoun?: boolean;
   };
 
 /**
  * Shared create/start action. Shows "<Verb> <Noun>" above `md` and only
- * "<Verb>" plus an icon for what it acts on at `≤ md`; the accessible name is
- * the full label unless the caller names a state. Pass `startIcon={null}` for
- * a text-only button above `md`.
+ * "<Verb>" plus an icon for what it acts on at `≤ md`, unless `keepNoun` is
+ * set; the accessible name is the full label unless the caller names a state.
+ * Pass `startIcon={null}` for a text-only button above `md`.
  */
 export const EntityActionButton = ({
   verb,
@@ -71,6 +77,7 @@ export const EntityActionButton = ({
   loadingLabel,
   loadingSpinnerName,
   loading = false,
+  keepNoun = false,
   startIcon,
   sx,
   "aria-label": ariaLabel,
@@ -80,8 +87,8 @@ export const EntityActionButton = ({
   const isCompact = useMediaQuery(theme.breakpoints.down("md"));
   const verbLabel = VERB_LABELS[verb];
   const fullLabel = `${verbLabel} ${noun}`;
-  const visibleLabel =
-    loading && loadingLabel ? loadingLabel : isCompact ? verbLabel : fullLabel;
+  const idleLabel = isCompact && !keepNoun ? verbLabel : fullLabel;
+  const visibleLabel = loading && loadingLabel ? loadingLabel : idleLabel;
   // Work-item type icons come from the registry; withhold them until the
   // definition is available rather than showing a guessed icon.
   const typeIconAvailable =
@@ -125,6 +132,13 @@ export const EntityActionButton = ({
           color="inherit"
           aria-label={loadingSpinnerName}
         />
+      ) : keepNoun ? (
+        <Box
+          component="span"
+          sx={{ overflow: "hidden", textOverflow: "ellipsis" }}
+        >
+          {visibleLabel}
+        </Box>
       ) : (
         visibleLabel
       )}

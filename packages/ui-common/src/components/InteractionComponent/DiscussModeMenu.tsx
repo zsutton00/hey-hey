@@ -1,13 +1,11 @@
 import React, { useId, useState } from "react";
 import {
   alpha,
-  Box,
   Button,
   ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
-  Typography,
 } from "@mui/material";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import {
@@ -144,31 +142,5 @@ export const DiscussModeMenu: React.FC<DiscussModeMenuProps> = ({
         })}
       </Menu>
     </>
-  );
-};
-
-/** The short line above the footer naming the selected mode. */
-export const DiscussModeName: React.FC<{ method: SessionMethod }> = ({
-  method,
-}) => {
-  const config = getMethodConfig(method);
-  return (
-    <Box
-      data-testid="discuss-mode-name"
-      sx={{
-        display: "flex",
-        justifyContent: "flex-end",
-        alignItems: "center",
-        gap: 0.75,
-        px: { xs: 2, sm: 3 },
-        pt: 1,
-        color: "primary.main",
-      }}
-    >
-      <ModeIcon config={config} />
-      <Typography variant="body2" component="span">
-        {config.label}
-      </Typography>
-    </Box>
   );
 };

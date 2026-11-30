@@ -77,7 +77,7 @@ import {
   listDiscussSessionMethods,
 } from "../../agents/coordination/sessionMethodRegistry";
 import type { SessionMethod } from "../../agents/coordination/types";
-import { DiscussModeMenu, DiscussModeName } from "./DiscussModeMenu";
+import { DiscussModeMenu } from "./DiscussModeMenu";
 
 export type DiscussModalSubmitInput = GraphConversationLaunchInput;
 
@@ -160,6 +160,20 @@ const PHONE_FOOTER_SX = {
     ml: { xs: 0, sm: -0.5 },
     mr: { xs: 0.5, sm: 1 },
   },
+} as const;
+
+/**
+ * With a mode selected the start button carries its name, so that button gives
+ * up width, rather than the footer wrapping, when the name is long.
+ */
+const NAMED_MODE_FOOTER_SX = {
+  "& .MuiDialogActions-root [data-testid='modal-primary-actions']": {
+    flex: "1 1 0%",
+    minWidth: 0,
+    flexWrap: "nowrap",
+  },
+  "& [data-testid='modal-primary-actions'] [data-testid='discuss-modal-submit']":
+    { flexShrink: 1, minWidth: 0 },
 } as const;
 
 const DiscussSubmitError: React.FC<{
@@ -259,6 +273,9 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     chosenMethod !== null && discussMethods.includes(chosenMethod)
       ? chosenMethod
       : null;
+  const selectedModeLabel =
+    selectedMethod === null ? null : getMethodConfig(selectedMethod).label;
+  const startNoun = selectedModeLabel ?? TERMS.Conversation;
 
   useEffect(() => {
     if (wasLoading.current && !isLoading) {
@@ -369,8 +386,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     entity: walkthroughEntity,
     prompt,
     fillPrompt,
-    selectedModeLabel:
-      selectedMethod === null ? null : getMethodConfig(selectedMethod).label,
+    selectedModeLabel,
   });
   const { reportStartConversationOutcome } = walkthrough;
 
@@ -572,6 +588,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       disablePortal={disablePortal}
       sx={[
         PHONE_FOOTER_SX,
+        selectedMethod === null ? {} : NAMED_MODE_FOOTER_SX,
         disablePortal
           ? {
               position: "absolute",
@@ -873,9 +890,6 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           {stagedBrowser.failure.reason}
         </Typography>
       ) : null}
-      {selectedMethod === null ? null : (
-        <DiscussModeName method={selectedMethod} />
-      )}
       <ModalActions
         disableSpacing
         contextualActions={
@@ -973,7 +987,8 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
         <EntityActionButton
           variant="contained"
           verb="start"
-          noun={TERMS.Conversation}
+          noun={startNoun}
+          keepNoun={selectedMethod !== null}
           entityType="conversation"
           startIcon={null}
           loading={startPending}
@@ -984,7 +999,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           data-testid="discuss-modal-submit"
           aria-label={
             startPending
-              ? `Start ${TERMS.Conversation}, starting conversation`
+              ? `Start ${startNoun}, starting conversation`
               : undefined
           }
           aria-busy={startPending}

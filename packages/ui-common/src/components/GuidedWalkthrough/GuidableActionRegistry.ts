@@ -136,7 +136,9 @@ const composeAndStart: GuidableActionDefinition<"compose-and-start"> =
     copy: ({ entity }, state) =>
       state.promptReady
         ? state.discussModeLabel
-          ? `Start Conversation starts ${state.discussModeLabel} about this ${
+          ? `Start ${state.discussModeLabel} begins a conversation in ${
+              state.discussModeLabel
+            } mode about this ${
               KIND_LABELS[entity.kind]
             }. Choose Conversation from the menu beside it for a normal discussion.`
           : "Start Conversation lets the agent research the project first. Quick Question skips that for fast questions."
