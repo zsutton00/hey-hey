@@ -180,7 +180,14 @@ describe('MessageService', () => {
         },
         {
           provide: PrismaService,
-          useValue: mockPrismaService,
+          useValue: {
+            ...mockPrismaService,
+            db: {
+              ...mockPrismaService.db,
+              workItemChangeSetMaterialization:
+                policyPrisma.db.workItemChangeSetMaterialization,
+            },
+          },
         },
         {
           provide: DOMAIN_EVENT_PUBLISHER_TOKEN,
