@@ -1,6 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, createReadStream, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import {
+  constants,
+  createReadStream,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  realpathSync,
+} from 'node:fs';
 import { cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -363,6 +370,33 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
     identity === '-'
       ? entitlements
       : await authorizePasskeys(contents, resources, staging, entitlements);
+  let bridgeEntry = 'workers/cli/dist/desktop-bridge.mjs';
+  if (identity !== '-') {
+    const workerDist = join(runtime, 'workers/cli/dist');
+    run('/usr/bin/xcrun', [
+      'clang',
+      '-arch',
+      'arm64',
+      '-bundle',
+      '-undefined',
+      'dynamic_lookup',
+      '-fobjc-arc',
+      '-Wno-deprecated-declarations',
+      '-framework',
+      'Foundation',
+      '-framework',
+      'Security',
+      '-I' + resolve(dirname(realpathSync(process.execPath)), '../include/node'),
+      join(desktop, 'native/credentials.m'),
+      '-o',
+      join(workerDist, 'credentials.node'),
+    ]);
+    bridgeEntry = 'workers/cli/dist/signed-bridge.mjs';
+    await writeFile(
+      join(runtime, bridgeEntry),
+      "process.argv.push('--mac-protected-storage');\nawait import('./desktop-bridge.mjs');\n",
+    );
+  }
   await signNested(contents, identity, entitlements);
   const descriptor = join(staging, 'workers.json');
   await writeFile(
@@ -370,7 +404,7 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
     JSON.stringify({
       api: { release: version, entrypoint: 'workers/api/dist/main.js' },
       ui: { release: version, entrypoint: 'workers/ui/server.mjs' },
-      cli: { release: version, entrypoint: 'workers/cli/dist/desktop-bridge.mjs' },
+      cli: { release: version, entrypoint: bridgeEntry },
     }),
   );
   run(process.execPath, [

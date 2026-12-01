@@ -143,6 +143,7 @@ export class NativeChild {
   private readonly logPath: string;
   record: ChildRecord | undefined;
   private process: ChildProcess | undefined;
+  private storageFailure: Error | undefined;
   private startFailure: Error | undefined;
   private exit: { exitCode: number | null; signal: string | null } | undefined;
   private exited: Promise<void> = Promise.resolve();
@@ -202,7 +203,43 @@ export class NativeChild {
         throw new ChildStartError(`${this.service} could not be started.`, { cause: error });
       }
       if (this.options.onMessage) {
-        child.on('message', this.options.onMessage);
+        child.on('message', (message: unknown) => {
+          if (
+            this.service === 'bridge' &&
+            message &&
+            typeof message === 'object' &&
+            'kind' in message &&
+            message.kind === 'storage-failed'
+          ) {
+            const status =
+              'osStatus' in message &&
+              typeof message.osStatus === 'number' &&
+              Number.isInteger(message.osStatus)
+                ? message.osStatus
+                : undefined;
+            const denied =
+              status === -34018 ||
+              status === -25293 ||
+              ('code' in message && message.code === 'PERMISSION_DENIED');
+            const locked = status === -25308;
+            const code = locked
+              ? 'STORAGE_LOCKED'
+              : denied
+                ? 'PERMISSION_DENIED'
+                : 'PLATFORM_UNAVAILABLE';
+            const reason = locked
+              ? 'Mac credential storage is locked.'
+              : denied
+                ? 'macOS denied Hey Hey access to its protected credentials.'
+                : 'Hey Hey could not open or use protected credential storage on this Mac.';
+            this.storageFailure = Object.assign(
+              new Error(status === undefined ? reason : reason + ' (OSStatus ' + status + ')'),
+              { code, osStatus: status },
+            );
+            return;
+          }
+          this.options.onMessage?.(message);
+        });
       }
       this.process = child;
       this.exited = new Promise((resolve) => {
@@ -239,6 +276,9 @@ export class NativeChild {
 
   /** Throws the specific reason the service is no longer usable. */
   assertRunning(): void {
+    if (this.storageFailure) {
+      throw this.storageFailure;
+    }
     if (this.startFailure) {
       throw new ChildStartError(`${this.service} could not be started.`, {
         cause: this.startFailure,

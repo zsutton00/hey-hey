@@ -150,8 +150,9 @@ function setDetailsOpen(open: boolean): void {
 }
 
 function render(view: StartupView): void {
+  const newFailure = view.failure && latest?.failure?.attemptId !== view.failure.attemptId;
   latest = view;
-  if (view.failure && !splash.hidden) {
+  if (newFailure || (view.failure && !splash.hidden)) {
     showProgress();
     setDetailsOpen(true);
     renderDetails({ view, prompt: null });

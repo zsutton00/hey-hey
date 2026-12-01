@@ -86,6 +86,7 @@ const safeCode = z.enum([
 export const startupErrorCodes: readonly string[] = safeCode.options;
 const errorBoundary = z.object({
   code: safeCode.optional().catch(undefined),
+  osStatus: z.number().int().optional().catch(undefined),
   status: z.number().int().min(100).max(599).optional().catch(undefined),
   statusCode: z.number().int().min(100).max(599).optional().catch(undefined),
   response: z
@@ -105,6 +106,7 @@ const errorBoundary = z.object({
 
 export interface SafeStartupCause {
   code: string;
+  osStatus?: number;
   status?: number;
   exitCode?: number | null;
   signal?: string | null;
@@ -142,6 +144,7 @@ export function safeStartupCause(error: unknown, depth = 0): SafeStartupCause {
   const { code, exitCode, signal, cause } = parsed.data;
   const status = parsed.data.status ?? parsed.data.statusCode ?? parsed.data.response?.status;
   return {
+    ...(parsed.data.osStatus !== undefined ? { osStatus: parsed.data.osStatus } : {}),
     code:
       parsed.data.response?.data?.code ??
       parsed.data.response?.data?.errorCode ??

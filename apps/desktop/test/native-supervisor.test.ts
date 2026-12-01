@@ -7,7 +7,12 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BundleInstallation, type ClipboardWriter } from '@hey-hey/cli/local-supervisor';
+import { NativeChild } from '../src/native-process.ts';
+import {
+  BundleInstallation,
+  safeStartupCause,
+  type ClipboardWriter,
+} from '@hey-hey/cli/local-supervisor';
 import { NativeSupervisor, type SupervisorState } from '../src/native-supervisor.ts';
 import { QuitCheckpoint, type QuitConversation } from '../src/quit-checkpoint.ts';
 import { childEnvironment, childMarker, inspectChild } from '../src/process-identity.ts';
@@ -335,4 +340,28 @@ test('recovery leaves live processes alone when their start time, marker or prof
     await exited(child);
     await app.shutdown();
   }
+});
+
+test('a bridge storage refusal survives child exit with its macOS cause', async () => {
+  const profile = await temporaryDirectory('heyhey-bridge-failure-');
+  const child = new NativeChild(
+    'bridge',
+    process.execPath,
+    [
+      '-e',
+      "process.send({kind:'storage-failed',code:'STORAGE_FAILURE',osStatus:-25308}, () => process.exit(1))",
+    ],
+    { cwd: profile, env: {}, onMessage() {} },
+    join(profile, 'bridge.log'),
+  );
+  await child.start(profile);
+  assert.equal(await child.waitForExit(5000), true);
+  assert.throws(
+    () => child.assertRunning(),
+    (error: unknown) => {
+      assert.deepEqual(safeStartupCause(error), { code: 'STORAGE_LOCKED', osStatus: -25308 });
+      assert.match(String(error), /locked/i);
+      return true;
+    },
+  );
 });

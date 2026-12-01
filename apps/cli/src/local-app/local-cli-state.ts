@@ -10,6 +10,7 @@ export class LocalCliState extends CliState {
     readonly localKeyPairStore = new LocalKeyPairStore(),
     apiOrigin = 'http://localhost:3000',
     credentials?: CredentialStore,
+    authorityDirectory?: string,
   ) {
     super(
       localKeyPairStore,
@@ -17,6 +18,7 @@ export class LocalCliState extends CliState {
       'heyhey:oauth:local-application',
       apiOrigin,
       credentials,
+      authorityDirectory,
     );
   }
 }

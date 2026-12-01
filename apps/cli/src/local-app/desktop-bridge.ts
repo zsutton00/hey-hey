@@ -1,3 +1,7 @@
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { isCredentialError } from '../credentials/errors';
+import type { KeyringEntryFactory } from '../credentials/platforms/keyring';
 import { createHash } from 'node:crypto';
 import { runPairCommand } from '../commands/pair';
 import { createDefaultMachineEnrollmentClient } from '../auth/machine-enrollment-client';
@@ -46,6 +50,52 @@ class WorkerCredentials extends CredentialStore {
   }
 }
 
+// Only the signed release entrypoint requests this binding. Resolve it alongside that
+// entrypoint so a missing or unloadable addon fails startup before any keyring access.
+function desktopKeyStore(
+  directory: string,
+  service: string,
+): { keys: LocalKeyPairStore; authorityDirectory?: string } {
+  if (!process.argv.includes('--mac-protected-storage')) {
+    return { keys: new LocalKeyPairStore(undefined, service) };
+  }
+  const require = createRequire(process.argv[1]!);
+  const operate: (
+    op: string,
+    service: string,
+    account: string,
+    value?: string,
+  ) => string | null = require('./credentials.node');
+  const namespace = operate('initialize', service, '');
+  if (!namespace) {
+    throw new Error('The Mac credential store returned no installation identity.');
+  }
+  const entry: KeyringEntryFactory = (_, account) => ({
+    getPassword: () => operate('get', namespace, account),
+    setPassword: (value) => {
+      operate('set', namespace, account, value);
+    },
+    deletePassword: () => {
+      operate('delete', namespace, account);
+      return true;
+    },
+  });
+  // A new connection cannot authenticate the old controller registry and replay files.
+  // Keep those intact and open a separate authority directory for the new integrity keys.
+  return {
+    keys: new LocalKeyPairStore(entry, service),
+    ...(namespace.startsWith(service + '-fresh-')
+      ? {
+          authorityDirectory: join(
+            directory,
+            'cli',
+            createHash('sha256').update(namespace).digest('hex'),
+          ),
+        }
+      : {}),
+  };
+}
+
 class DesktopBridge {
   private readonly logger = new StructuredServerLogger({}, { component: 'desktop-bridge' });
   private readonly state: LocalCliState;
@@ -70,16 +120,21 @@ class DesktopBridge {
     private readonly secret: string,
   ) {
     const namespace = createHash('sha256').update(directory).digest('hex');
+    const storage = desktopKeyStore(directory, `heyhey-desktop-${namespace}`);
     this.state = new LocalCliState(
       directory,
-      new LocalKeyPairStore(undefined, `heyhey-desktop-${namespace}`),
+      storage.keys,
       apiOrigin,
       new WorkerCredentials(),
+      storage.authorityDirectory,
     );
   }
 
-  async prepare(): Promise<void> {
+  async stateStorageReady(): Promise<void> {
     await this.state.keyPairStore.ensureProtectedStorageReady();
+  }
+
+  async prepare(): Promise<void> {
     await storeLocalCliCredentials(this.secret, this.state, this.apiOrigin);
   }
 
@@ -365,7 +420,26 @@ async function run(): Promise<void> {
   process.env['HEYHEY_CONTROLLER_RP_ID'] = LOCAL_WEB_RP_ID;
   const installation = new BundleInstallation(directory);
   const { admin } = await installation.secrets();
-  const bridge = new DesktopBridge(directory, apiOrigin, webOrigin, admin);
+  let bridge: DesktopBridge;
+  try {
+    bridge = new DesktopBridge(directory, apiOrigin, webOrigin, admin);
+    await bridge.stateStorageReady();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    const status = /\(OSStatus (-?\d+)\)/.exec(message)?.[1];
+    const code = isCredentialError(error) ? error.code : 'PLATFORM_UNAVAILABLE';
+    await new Promise<void>((resolve) =>
+      process.send?.(
+        {
+          kind: 'storage-failed',
+          code,
+          ...(status ? { osStatus: Number(status) } : {}),
+        },
+        () => resolve(),
+      ),
+    );
+    throw error;
+  }
   await bridge.prepare();
   const owners = new LocalLifecycleOwners(installation);
   const owner = await owners.register(bridge);
