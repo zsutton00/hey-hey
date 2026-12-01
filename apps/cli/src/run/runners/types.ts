@@ -146,6 +146,8 @@ export interface RunnerContext {
   providerSessionMintReason?: 'first-turn' | 'agent-transition';
   /** Pending recovery included only when this Turn must mint a replacement provider session. */
   serviceScopeRecovery?: ServiceScopeContinuation;
+  /** See `RunPromptArgs.largeToolResults`. Decided per Turn, never stored on the Run. */
+  largeToolResults?: boolean;
   /** Scoped platform MCP mount produced by the Turn-owned proxy. */
   browserMcpMount?: BrowserMcpMount;
   platformMcpProxyMount?: PlatformMcpProxyMount;

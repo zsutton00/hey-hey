@@ -5,6 +5,7 @@ import {
 } from './mcp-only-features';
 import { RunAttachmentStore } from '../../../server/run-attachment-store';
 import { RunAttachmentContentReader } from '../run-attachment-content-reader';
+import { CODEX_LARGE_RESULT_TOKEN_LIMIT } from '../../inline-result-allowance';
 import { withoutCodexInputEcho } from './codex-input-echo';
 import {
   HEY_HEY_SUBMISSION_SERVER,
@@ -129,13 +130,28 @@ export const resolveCodexPlatformPromptDeliveryMode = (
     ? PLATFORM_PROMPT_DELIVERY_MODE.BASE_INSTRUCTIONS
     : resolveProviderPlatformPromptDeliveryMode('codex');
 
-const toCodexPlatformMcpConfig = (entry: PlatformMcpServerEntry): CodexConfigOverrides | null => {
+/** The server-local names Codex config uses for qualified `mcp__<server>__<tool>` names. */
+const toCodexToolNames = (qualifiedNames: readonly string[]): string[] =>
+  qualifiedNames.map((name) => name.split('__').at(-1) ?? name);
+
+/** Server-entry settings that raise the output limit of exactly the named tools. */
+const toCodexLargeResultToolsConfig = (toolNames: readonly string[]): CodexConfigOverrides => ({
+  tools: Object.fromEntries(
+    toolNames.map((name) => [name, { output_token_limit: CODEX_LARGE_RESULT_TOKEN_LIMIT }]),
+  ),
+});
+
+const toCodexPlatformMcpConfig = (
+  entry: PlatformMcpServerEntry,
+  toolSettings: CodexConfigOverrides,
+): CodexConfigOverrides | null => {
   if (!entry.url) return null;
   return {
     mcp_servers: {
       'heyhey-platform': {
         url: entry.url,
         ...(entry.headers ? { http_headers: entry.headers } : {}),
+        ...toolSettings,
       },
     },
   };
@@ -684,6 +700,7 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
       additionalAllowedTools,
       browserMcpMount,
       platformMcpProxyMount,
+      largeToolResults,
       workspace: suppliedWorkspace,
       skillSelection,
       startupSegments,
@@ -1768,7 +1785,14 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
           const platformEntry = mcpConfig.mcpServers['heyhey-platform'] as
             | PlatformMcpServerEntry
             | undefined;
-          platformMcpConfig = platformEntry ? toCodexPlatformMcpConfig(platformEntry) : null;
+          platformMcpConfig = platformEntry
+            ? toCodexPlatformMcpConfig(
+                platformEntry,
+                largeToolResults
+                  ? toCodexLargeResultToolsConfig(toCodexToolNames(mcpConfig.allowedTools))
+                  : {},
+              )
+            : null;
           platformAllowedTools = mcpConfig.allowedTools;
           if (platformMcpConfig) {
             requestContext.log(this.logger, 'debug', 'local.runner.codex.mcp_config.built', {
@@ -1839,6 +1863,7 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
               ...(longestToolDurationMs > 0
                 ? { tool_timeout_sec: Math.ceil(longestToolDurationMs / 1000) }
                 : {}),
+              ...(largeToolResults ? toCodexLargeResultToolsConfig(activeSubmissionToolNames) : {}),
             },
           },
         };
@@ -1887,13 +1912,15 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
         browserMcpMount && cliBaseUrl
           ? buildBrowserToolsMcpConfig(browserMcpMount, cliBaseUrl)
           : null;
+      const browserToolNames = toCodexToolNames(BROWSER_ALLOWED_TOOLS);
       const browserMcpConfig: CodexConfigOverrides | null = browserConfig
         ? {
             mcp_servers: {
               [browserConfig.serverName]: {
                 url: browserConfig.serverEntry.url,
-                enabled_tools: BROWSER_ALLOWED_TOOLS.map((name) => name.split('__').at(-1)!),
+                enabled_tools: browserToolNames,
                 tool_timeout_sec: 30,
+                ...(largeToolResults ? toCodexLargeResultToolsConfig(browserToolNames) : {}),
               },
             },
           }
@@ -1930,6 +1957,17 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
         sandboxMode,
         platformPromptDeliveryMode,
         reviewer: sandboxMode === 'read-only' ? 'user' : 'user-configured',
+        largeToolResults: largeToolResults === true,
+        ...(largeToolResults
+          ? {
+              toolOutputTokenLimit: CODEX_LARGE_RESULT_TOKEN_LIMIT,
+              raisedToolCounts: {
+                platform: platformMcpConfig ? (platformAllowedTools?.length ?? 0) : 0,
+                submission: submissionToolsConfig ? activeSubmissionToolNames.length : 0,
+                browser: browserMcpConfig ? browserToolNames.length : 0,
+              },
+            }
+          : {}),
       });
 
       const freshPlatformPromptDelivery =
@@ -2477,6 +2515,7 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
     readOnlyFilesystem,
     browserMcpMount,
     platformMcpProxyMount,
+    largeToolResults,
     workspace,
   }: ResumeArgs): Promise<AgentRunResult> {
     const rawPersistedProviderSessionId = readTrimmed(session.provider_session_id);
@@ -2529,6 +2568,7 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
       ...(readOnlyFilesystem ? { readOnlyFilesystem } : {}),
       ...(browserMcpMount ? { browserMcpMount } : {}),
       ...(platformMcpProxyMount ? { platformMcpProxyMount } : {}),
+      ...(largeToolResults ? { largeToolResults } : {}),
       ...(skillSelection ? { skillSelection } : {}),
       ...(workspace ? { workspace } : {}),
       ...(signal ? { signal } : {}),

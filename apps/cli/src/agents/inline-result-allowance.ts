@@ -9,6 +9,13 @@ import type { AgentProviderId } from './providers/provider-config';
  */
 export const CLAUDE_MAX_INLINE_RESULT_CHARS = 500_000;
 
+/**
+ * Codex cuts the middle out of a tool result above about 10,000 tokens unless
+ * the server's config gives that tool a larger `output_token_limit`. This is
+ * Claude's ceiling at four characters per token.
+ */
+export const CODEX_LARGE_RESULT_TOKEN_LIMIT = CLAUDE_MAX_INLINE_RESULT_CHARS / 4;
+
 const MAX_RESULT_SIZE_META_KEY = 'anthropic/maxResultSizeChars';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -19,6 +26,12 @@ export const declaresInlineResultAllowance = (input: {
   provider: AgentProviderId;
   handlerId: string;
 }): boolean => input.provider === 'claude' && input.handlerId === 'project_assistant';
+
+/** Only Project Assistant sessions on Codex raise the per-tool output limit. */
+export const raisesCodexToolOutputLimit = (input: {
+  provider: AgentProviderId;
+  handlerId: string;
+}): boolean => input.provider === 'codex' && input.handlerId === 'project_assistant';
 
 /** Adds the allowance to one final `tools/list` entry, keeping any existing `_meta`. */
 export const withInlineResultAllowance = <T extends object>(
