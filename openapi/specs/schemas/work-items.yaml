@@ -875,6 +875,13 @@ TaskMonitorExecutionNodeLaunchConfiguration:
     - model
     - reasoningEffort
   properties:
+    testFreshnessAction:
+      type: string
+      enum: [RUN_ANYWAY, REGENERATE, SKIP]
+      description: The decision for this leaf at the accepted comparison revision.
+    acceptedFreshnessRevision:
+      type: string
+      description: Exact comparison the person reviewed when choosing to run this Test anyway.
     method:
       description: Required for a kind that offers coding methods. Omitted for a fixed-mode kind.
       $ref: "#/TaskMonitorLaunchMethod"

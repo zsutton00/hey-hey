@@ -4,7 +4,9 @@ import type { CapabilityCatalogLoadState } from "../../AgentSession/capabilityCa
 import { useTaskMonitorStart } from "../useTaskMonitorStart";
 
 const mutate = vi.fn();
+const freshness = vi.fn();
 vi.mock("../../../data/hooks", () => ({
+  useTestRunFreshness: () => freshness,
   useSubmitTaskMonitorCommand: () => ({ mutate }),
 }));
 const catalogMocks = vi.hoisted(() => ({
@@ -57,6 +59,47 @@ describe("useTaskMonitorStart", () => {
     mutate.mockResolvedValue({ commandId: "command-1", status: "ADMITTED" });
     reconcileProjection.mockReset();
     reconcileProjection.mockResolvedValue(undefined);
+  });
+
+  it("checks every selected Test and blocks Start when an accepted revision has changed", async () => {
+    freshness
+      .mockResolvedValueOnce({
+        revision: "one",
+        changedItems: [],
+        scriptState: "CURRENT",
+      })
+      .mockResolvedValueOnce({
+        revision: "two",
+        changedItems: [],
+        scriptState: "OLDER",
+      });
+    const { result } = renderHook(() =>
+      useTaskMonitorStart({
+        organizationId: "org-1",
+        projectId: "project-1",
+        monitorId: "monitor-1",
+        machineId: "machine-1",
+        launchNode,
+        launchPolicy,
+        coordinatorRuntime: null,
+        reconcileProjection,
+        testNodes: [
+          launchNode,
+          {
+            ...launchNode,
+            taskId: "task-2",
+            launchConfiguration: {
+              ...launchConfiguration,
+              acceptedFreshnessRevision: "old",
+            },
+          },
+        ],
+      }),
+    );
+    await act(() => result.current.start());
+    expect(freshness).toHaveBeenLastCalledWith("org-1", "project-1", "task-2");
+    expect(result.current.errorMessage).toBeTruthy();
+    expect(mutate).not.toHaveBeenCalled();
   });
 
   it.each(["idle", "loading"] as const)(

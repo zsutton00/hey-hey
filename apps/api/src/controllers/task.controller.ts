@@ -17,6 +17,7 @@ import {
 } from 'src/services/tasks/work-item-type-keys';
 import {
   Controller,
+  HttpCode,
   Post,
   Get,
   Patch,
@@ -596,6 +597,47 @@ export class TaskController {
       userToken ?? null,
       this.normalizeIncidentRelationshipTypes(incidentRelationshipTypes),
     );
+  }
+
+  @Get(':workItemId/test-run-freshness')
+  getTestRunFreshness(
+    @Param('workItemId', ParseUUIDPipe) workItemId: TaskId,
+    @Param('projectId', ParseUUIDPipe) projectId: ProjectId,
+    @CurrentOrganization() organizationId: OrganizationId,
+    @AuthToken() token: string | null,
+  ) {
+    return this.taskService.getTestRunFreshness(
+      organizationId,
+      projectId,
+      workItemId,
+      token,
+    );
+  }
+
+  @Post(':workItemId/test-run-freshness')
+  @HttpCode(200)
+  async confirmTestRunFreshness(
+    @Param('workItemId', ParseUUIDPipe) workItemId: TaskId,
+    @Param('projectId', ParseUUIDPipe) projectId: ProjectId,
+    @CurrentOrganization() organizationId: OrganizationId,
+    @AuthToken() token: string | null,
+    @Body() body: unknown,
+  ) {
+    const parsed = z.object({ revision: z.string() }).strict().safeParse(body);
+    if (!parsed.success) {
+      this.logger.warn('test_confirmation.invalid_revision', { workItemId });
+      throw new BadRequestException(
+        'A reviewed Test comparison revision is required.',
+      );
+    }
+    await this.taskService.confirmTestRunFreshness(
+      organizationId,
+      projectId,
+      workItemId,
+      token,
+      parsed.data.revision,
+    );
+    return { success: true };
   }
 
   @Get(':workItemId/ux-flows')

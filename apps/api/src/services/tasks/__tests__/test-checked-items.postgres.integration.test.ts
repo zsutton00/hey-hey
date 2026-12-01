@@ -12,15 +12,20 @@ import type {
   FindIncidentAgentEdgesRequest,
 } from '../../../generated/graphs';
 import { PrismaService } from '../../../prisma/prisma.service';
-import type { OrganizationId, ProjectId } from '../../../types';
+import type { OrganizationId, ProjectId, TaskId } from '../../../types';
 import { createCheckedItemFingerprinter } from '../test-checked-item-fingerprints';
 import { backfillTestCheckedItems } from '../test-checked-items-backfill';
 import { planTestCheckedItems } from '../test-checked-items-plan';
 import {
   checkedItemKey,
   readTestCheckedItems,
+  stampTestCheckedItems,
   testChecksEdgeId,
+  testWordingFingerprint,
 } from '../test-checked-items';
+import { TaskService } from '../task.service';
+import { WorkItemParentageValidator } from '../work-item-parentage-validator.service';
+import { WorkItemGraphParticipationComposer } from '../work-item-graph-participation';
 import { findTestsCheckingItem } from '../tests-checking-item';
 import { validateTestRequirementCitationsContent } from '../test-requirement-citations.validator';
 import { WorkItemTypeRegistryService } from '../work-item-type-registry.service';
@@ -214,6 +219,223 @@ describe('Test checked items on real stored data', () => {
     expect(section?.label).toBe('What this Test checks');
     expect(section?.writingStandard).toContain('"part":"CONTENT"');
     expect(section?.writingStandard).toContain('never write a `snapshot`');
+  });
+
+  it('rechecks a leaf Test before launch, including changed and removed checked content', async () => {
+    const registry = new WorkItemTypeRegistryService(prisma, {} as never);
+    await registry.refresh();
+    const graph = new FakeGraph();
+    const tasks = new TaskService(
+      prisma,
+      { publishInTransaction: jest.fn().mockResolvedValue(null) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      graph as never,
+      registry,
+      new WorkItemParentageValidator(registry),
+      new WorkItemGraphParticipationComposer(prisma, graph as never),
+    );
+    const featureId = randomUUID();
+    const requirementId = randomUUID();
+    const designId = randomUUID();
+    await createItem(featureId, 'FEATURE', 'Order totals', [
+      [
+        'requirements',
+        requirementsSection([
+          { id: requirementId, statement: 'Totals include tax.' },
+        ]),
+      ],
+    ]);
+    await createItem(designId, 'mockup', 'Order total display', [
+      ['mockup', '<main>Total including VAT</main>'],
+    ]);
+    const tax = { featureId: featureId, requirementId: requirementId };
+    const screen = { itemId: designId, part: 'CONTENT' as const };
+    const citations = await stampTestCheckedItems({
+      prior: [],
+      next: [tax, screen],
+      fingerprint: fingerprinter(),
+      takenAt: new Date(),
+    });
+    const testId = randomUUID() as TaskId;
+    await createItem(testId, 'TEST', 'Verify checkout tax', [
+      ['steps', 'Place a taxable order.'],
+      ['expectedOutcome', 'The order includes VAT.'],
+      ['requirements', JSON.stringify(citations)],
+    ]);
+    const check = () =>
+      tasks.getTestRunFreshness(organizationId, projectId, testId, null);
+    const first = await check();
+    expect(first).toMatchObject({ changedItems: [], scriptState: 'NONE' });
+    await setSection(
+      featureId,
+      'requirements',
+      requirementsSection([
+        { id: requirementId, statement: 'Totals include tax.' },
+        { id: randomUUID(), statement: 'Show the currency symbol.' },
+      ]),
+    );
+    await prisma.task.update({
+      where: { id: designId },
+      data: { name: 'Renamed checkout screen' },
+    });
+    expect((await check()).revision).toBe(first.revision);
+    const scriptVersion = new Date().toISOString();
+    const generated = await prisma.report.create({
+      data: {
+        organizationId,
+        projectId,
+        reportType: 'TEST_REPORT',
+        audience: 'PROJECT_VISIBLE',
+        payload: {
+          script: {
+            path: 'tests/vat.spec.ts',
+            commit: 'a'.repeat(40),
+            testVersion: scriptVersion,
+            wordingFingerprint: testWordingFingerprint(
+              'Place a taxable order.',
+              'The order includes VAT.',
+            ),
+          },
+        },
+        reportEntities: {
+          create: { entityType: 'TASK', entityId: testId, relation: 'PRIMARY' },
+        },
+      },
+    });
+    const withScript = await check();
+    expect(withScript).toMatchObject({
+      scriptState: 'CURRENT',
+      scriptVersion,
+      scriptPath: 'tests/vat.spec.ts',
+    });
+    await prisma.report.create({
+      data: {
+        organizationId,
+        projectId,
+        reportType: 'TEST_REPORT',
+        audience: 'PROJECT_VISIBLE',
+        payload: {
+          outcome: 'FAILED',
+          failureReason:
+            'The generated script provenance does not match the captured Test wording and version.',
+          freshness: withScript,
+          summary: `Rejected script.\nScript: tests/rejected.spec.ts at ${'b'.repeat(40)} (Test version 2026-11-20T00:00:00.000Z).`,
+        },
+        reportEntities: {
+          create: { entityType: 'TASK', entityId: testId, relation: 'PRIMARY' },
+        },
+      },
+    });
+    expect(await check()).toMatchObject({
+      scriptState: 'CURRENT',
+      scriptVersion,
+      scriptPath: 'tests/vat.spec.ts',
+      scriptCommit: 'a'.repeat(40),
+    });
+    await prisma.task.update({
+      where: { id: testId },
+      data: { name: 'Checkout totals' },
+    });
+    expect((await check()).revision).toBe(withScript.revision);
+    await prisma.report.update({
+      where: { id: generated.id },
+      data: {
+        payload: {
+          summary: `All checks passed.\nScript: tests/vat.spec.ts at ${'a'.repeat(40)} (Test version ${scriptVersion}).`,
+        },
+      },
+    });
+    expect(await check()).toMatchObject({
+      scriptState: 'CURRENT',
+      scriptVersion,
+      scriptCommit: 'a'.repeat(40),
+    });
+    await setSection(
+      testId,
+      'expectedOutcome',
+      'The order includes VAT and fees.',
+    );
+    // A legacy report whose source wording cannot be recovered still requires a decision.
+    expect(await check()).toMatchObject({
+      changedItems: [],
+      scriptState: 'UNKNOWN',
+      scriptVersion,
+    });
+    await prisma.report.update({
+      where: { id: generated.id },
+      data: {
+        payload: {
+          script: {
+            path: 'tests/vat.spec.ts',
+            commit: 'a'.repeat(40),
+            testVersion: scriptVersion,
+            wordingFingerprint: testWordingFingerprint(
+              'Place a taxable order.',
+              'The order includes VAT.',
+            ),
+          },
+        },
+      },
+    });
+    expect(await check()).toMatchObject({
+      changedItems: [],
+      scriptState: 'OLDER',
+      scriptVersion,
+    });
+
+    await setSection(
+      featureId,
+      'requirements',
+      requirementsSection([
+        { id: randomUUID(), statement: 'Show the currency symbol.' },
+      ]),
+    );
+    const behind = await check();
+    expect(behind.changedItems).toEqual([
+      {
+        item: citations.citations[0],
+        label: 'Removed requirement on Order totals',
+      },
+    ]);
+    expect(behind.revision).not.toBe(first.revision);
+    await setSection(designId, 'mockup', '<main>A different checkout</main>');
+    expect((await check()).changedItems.map((row) => row.item)).toEqual(
+      citations.citations,
+    );
+    await setSection(
+      featureId,
+      'requirements',
+      requirementsSection([
+        { id: requirementId, statement: 'Totals include all local taxes.' },
+      ]),
+    );
+    await expect(
+      tasks.confirmTestRunFreshness(
+        organizationId,
+        projectId,
+        testId,
+        null,
+        behind.revision,
+      ),
+    ).rejects.toThrow('comparison changed');
+    const reviewed = await check();
+    await tasks.confirmTestRunFreshness(
+      organizationId,
+      projectId,
+      testId,
+      null,
+      reviewed.revision,
+    );
+    expect(await check()).toMatchObject({
+      changedItems: [],
+      scriptState: 'OLDER',
+    });
+    await prisma.task.update({
+      where: { id: testId },
+      data: { archivedAt: new Date() },
+    });
   });
 
   it('changes a requirement snapshot only when that requirement is reworded', async () => {

@@ -84,12 +84,15 @@ export class TestAuthoringContextReader {
     );
   }
 
-  async read(): Promise<TestAuthoringContext> {
-    const [feature, tests] = await Promise.all([this.readFeature(), this.readExistingTests()]);
+  async read(target?: TaskResponseDto): Promise<TestAuthoringContext> {
+    const [feature, tests] = await Promise.all([
+      this.readFeature(target),
+      this.readExistingTests(),
+    ]);
     return { feature, ...tests };
   }
 
-  private async readFeature(): Promise<AuthoringFeature> {
+  async readTarget() {
     const { organizationId, projectId, featureId } = this.scope;
     const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet({
       organizationId,
@@ -97,10 +100,19 @@ export class TestAuthoringContextReader {
       taskId: featureId,
     });
     const task = response.data.data;
-    if (!task || task.projectId !== projectId || task.type !== 'FEATURE' || !isLive(task)) {
+    if (!task || task.projectId !== projectId || !isLive(task)) {
       throw new Error(`Test authoring needs a live Feature in this project; ${featureId} is not.`);
     }
 
+    return task;
+  }
+
+  private async readFeature(target?: TaskResponseDto): Promise<AuthoringFeature> {
+    const task = target ?? (await this.readTarget());
+    const featureId = task.id;
+    if (task.type !== 'FEATURE') {
+      throw new Error('Test authoring requires a Feature or a leaf Test.');
+    }
     const body = sectionText(task, 'requirements');
     const records = body.trim() ? parseRequirementRecords(body) : [];
     if (records === null) {

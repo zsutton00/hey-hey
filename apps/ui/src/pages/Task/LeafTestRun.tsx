@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
   Button,
   Link,
   MenuItem,
@@ -31,12 +35,17 @@ import {
   useReportHistory,
   useReports,
   useServices,
+  useTestRunFreshness,
+  useLeafTestFreshness,
+  useConfirmTestFreshness,
 } from "@hey-hey/ui-common/data";
 import { WebPathService } from "@hey-hey/ui-common/services";
 import { TEST_HISTORY_PAGE_SIZE } from "@hey-hey/ui-common/utils";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { TestResultHistory } from "./TestResultHistory";
+
+import type { TestRunFreshness } from "@hey-hey/ui-common/api";
 
 interface LeafTestRunProps {
   organizationId: string;
@@ -60,8 +69,19 @@ export function LeafTestRun({
   const [guidance, setGuidance] = useState("");
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [updateSessionId, setUpdateSessionId] = useState<string>();
   const [sessionId, setSessionId] = useState<string>();
   const [settledSessionId, setSettledSessionId] = useState<string>();
+  const [behind, setBehind] = useState<TestRunFreshness>();
+  const getFreshness = useTestRunFreshness();
+  const {
+    data: freshness,
+    error: comparisonError,
+    refetch: refreshComparison,
+  } = useLeafTestFreshness(organizationId, projectId, taskId);
+  const checking = useRef(false);
+  const acceptedRevision = useRef<string | undefined>(undefined);
+  const regenerate = useRef(false);
   const machine = useMachineResolution(null, undefined, 2000);
   const machineId = machine.selectedMachine?.machineId;
   const source = useMemo(
@@ -103,8 +123,16 @@ export function LeafTestRun({
     ) {
       setSettledSessionId(sessionId);
       markStale();
+      void refreshComparison();
     }
-  }, [currentState, markStale, revision, sessionId, settled]);
+  }, [
+    currentState,
+    markStale,
+    revision,
+    sessionId,
+    settled,
+    refreshComparison,
+  ]);
 
   const runReports = useReports(organizationId, {
     projectId,
@@ -167,21 +195,119 @@ export function LeafTestRun({
               promptType: "test_runner",
               testRun: {
                 targetItemId: taskId,
+                ...(regenerate.current
+                  ? { scriptAction: "REGENERATE" as const }
+                  : {}),
+                ...(acceptedRevision.current
+                  ? { acceptedFreshnessRevision: acceptedRevision.current }
+                  : {}),
                 ...(prompt ? { guidance: prompt } : {}),
               },
             }) satisfies RunCreatePayloadTestRunner,
         },
       }
     : null;
-  const launcher = useLaunchAgentSession(binding ?? undefined);
+  const confirm = useConfirmTestFreshness();
+  const updater = useLaunchAgentSession(
+    binding
+      ? {
+          ...binding,
+          session: { ...binding.session, title: t("testRun.update") },
+          start: {
+            handlerPromptType: "test_authoring",
+            payload: (prompt) => ({
+              promptType: "test_authoring",
+              entity: { entityType: "TASK", entityId: taskId },
+              userMessage: prompt,
+            }),
+          },
+        }
+      : undefined,
+  );
 
-  const handleRun = async () => {
-    if (launching || !machineId || !binding || servicesLoading) {
-      return;
-    }
+  const handleReview = async (
+    action: "update" | "confirm",
+    reviewed: TestRunFreshness,
+  ) => {
     setLaunching(true);
     setError(null);
     try {
+      if (action === "confirm") {
+        await confirm(organizationId, projectId, taskId, reviewed.revision);
+      } else if (machineId) {
+        const started = await updater.launch({
+          machineId,
+          prompt: JSON.stringify(reviewed.changedItems),
+        });
+        if (!started.ok) {
+          throw new Error(started.error);
+        }
+        setUpdateSessionId(started.session.id);
+        updater.resetLaunch();
+      }
+      setBehind(undefined);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : t("testRun.launchFailed"),
+      );
+    } finally {
+      setLaunching(false);
+    }
+  };
+  const reviewButtons = (comparison: TestRunFreshness) =>
+    comparison.changedItems.length > 0 && (
+      <Stack direction="row">
+        <Button
+          data-testid="test-update"
+          disabled={!machineId || !binding || launching}
+          onClick={() => handleReview("update", comparison)}
+        >
+          {t("testRun.update")}
+        </Button>
+        <Button
+          data-testid="test-confirm"
+          disabled={launching}
+          onClick={() => handleReview("confirm", comparison)}
+        >
+          {t("testRun.confirm")}
+        </Button>
+      </Stack>
+    );
+  const launcher = useLaunchAgentSession(binding ?? undefined);
+
+  const handleRun = async (
+    choice?: "run" | "regenerate",
+    reviewedRevision = behind?.revision,
+  ) => {
+    if (
+      checking.current ||
+      launching ||
+      !machineId ||
+      !binding ||
+      servicesLoading
+    ) {
+      return;
+    }
+    checking.current = true;
+    setLaunching(true);
+    setError(null);
+    try {
+      const comparison = await getFreshness(organizationId, projectId, taskId);
+      const needsDecision =
+        comparison.changedItems.length > 0 ||
+        ["OLDER", "UNKNOWN"].includes(comparison.scriptState);
+      if (
+        needsDecision &&
+        (!choice || reviewedRevision !== comparison.revision)
+      ) {
+        setBehind(comparison);
+        return;
+      }
+      acceptedRevision.current = needsDecision
+        ? comparison.revision
+        : undefined;
+      regenerate.current = choice === "regenerate";
+      setBehind(undefined);
       const started = await launcher.launch({ machineId, prompt: guidance });
       if (started.ok) {
         setSessionId(started.session.id);
@@ -197,12 +323,50 @@ export function LeafTestRun({
         cause instanceof Error ? cause.message : t("testRun.launchFailed"),
       );
     } finally {
+      checking.current = false;
       setLaunching(false);
     }
   };
 
   return (
     <Stack gap={1} data-testid="leaf-test-run">
+      {comparisonError && (
+        <Alert severity="error">{comparisonError.message}</Alert>
+      )}
+      {freshness && (
+        <Stack gap={0.5} data-testid="test-freshness-status">
+          {freshness.changedItems.length > 0 && (
+            <Typography fontWeight={600}>{t("testRun.needsReview")}</Typography>
+          )}
+          {freshness.changedItems.length === 0 &&
+            freshness.scriptState === "CURRENT" && (
+              <Typography>{t("testRun.upToDate")}</Typography>
+            )}
+          {reviewButtons(freshness)}
+          {freshness.changedItems.map(({ label, item }) => (
+            <Alert key={JSON.stringify(item)} severity="warning">
+              {t("testRun.changedItem", { label })}
+            </Alert>
+          ))}
+          {freshness.scriptState === "OLDER" && (
+            <Alert severity="warning">
+              {t("testRun.scriptOlder", { version: freshness.scriptVersion })}
+            </Alert>
+          )}
+          {(freshness.scriptState === "OLDER" ||
+            freshness.scriptState === "UNKNOWN") && (
+            <Button
+              disabled={!machineId || !binding || launching}
+              onClick={() => handleRun("regenerate", freshness.revision)}
+            >
+              {t("testRun.regenerateAndRun")}
+            </Button>
+          )}
+          {freshness.scriptState === "UNKNOWN" && (
+            <Alert severity="warning">{t("testRun.scriptUnknown")}</Alert>
+          )}
+        </Stack>
+      )}
       {result && latest && (
         <Stack gap={0.5} data-testid="test-latest-result">
           <Link
@@ -290,10 +454,21 @@ export function LeafTestRun({
           variant="contained"
           data-testid="test-run-start"
           disabled={!machineId || !runtime || servicesLoading || launching}
-          onClick={handleRun}
+          onClick={() => handleRun()}
         >
           {t("testRun.start")}
         </Button>
+        {updateSessionId && (
+          <Link
+            component={RouterLink}
+            to={WebPathService.agentSession({
+              projectId,
+              agentSessionId: updateSessionId,
+            })}
+          >
+            {t("testRun.openUpdate")}
+          </Link>
+        )}
         {sessionId && (
           <Link
             component={RouterLink}
@@ -307,6 +482,58 @@ export function LeafTestRun({
           </Link>
         )}
       </Stack>
+      <Dialog
+        data-testid="test-run-freshness-dialog"
+        open={Boolean(behind)}
+        onClose={() => {
+          if (!launching) {
+            setBehind(undefined);
+          }
+        }}
+      >
+        <DialogTitle>{t("testRun.checkBeforeRun")}</DialogTitle>
+        {behind && (
+          <DialogContent>
+            {behind.changedItems.map(({ label, item }) => (
+              <Typography key={JSON.stringify(item)}>
+                {t("testRun.changedItem", { label })}
+              </Typography>
+            ))}
+            {behind.scriptState === "OLDER" && (
+              <Typography>
+                {t("testRun.scriptOlder", { version: behind.scriptVersion })}
+              </Typography>
+            )}
+            {behind.scriptState === "UNKNOWN" && (
+              <Typography>{t("testRun.scriptUnknown")}</Typography>
+            )}
+          </DialogContent>
+        )}
+        <DialogActions>
+          {behind && reviewButtons(behind)}
+          <Button disabled={launching} onClick={() => setBehind(undefined)}>
+            {t("testRun.reviewFirst")}
+          </Button>
+          {behind && ["OLDER", "UNKNOWN"].includes(behind.scriptState) && (
+            <Button
+              disabled={launching}
+              onClick={() => handleRun("regenerate")}
+            >
+              {t("testRun.regenerateAndRun")}
+            </Button>
+          )}
+          <Button
+            data-testid="test-run-anyway"
+            disabled={
+              launching ||
+              (behind?.scriptState === "UNKNOWN" && !behind.scriptCommit)
+            }
+            onClick={() => handleRun("run")}
+          >
+            {t("testRun.runAnyway")}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

@@ -90,6 +90,15 @@ export interface UseTaskMonitorProjectionResult {
     taskId: string,
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
   ) => Promise<void>;
+  saveTestDecisions: (
+    decisions: Map<
+      string,
+      Pick<
+        TaskMonitorExecutionNodeLaunchConfiguration,
+        "testFreshnessAction" | "acceptedFreshnessRevision"
+      >
+    >,
+  ) => Promise<void>;
   saveCoordinatorRuntime: (
     runtime: TaskMonitorRuntimeSelection,
   ) => Promise<void>;
@@ -524,6 +533,31 @@ export const useTaskMonitorProjection = ({
       }),
     [saveDefinition],
   );
+  const saveTestDecisions = useCallback(
+    (
+      decisions: Map<
+        string,
+        Pick<
+          TaskMonitorExecutionNodeLaunchConfiguration,
+          "testFreshnessAction" | "acceptedFreshnessRevision"
+        >
+      >,
+    ) =>
+      saveDefinition((current) => ({
+        ...current,
+        executionPlan: current.executionPlan.map((node) => {
+          const decision = decisions.get(node.taskId);
+          if (!decision || node.agentSessionId) {
+            return node;
+          }
+          return {
+            ...node,
+            launchConfiguration: { ...node.launchConfiguration, ...decision },
+          };
+        }),
+      })),
+    [saveDefinition],
+  );
   const saveCoordinatorRuntime = useCallback(
     (runtime: TaskMonitorRuntimeSelection): Promise<void> =>
       saveDefinition((current) => ({
@@ -621,6 +655,7 @@ export const useTaskMonitorProjection = ({
     reconcileAfterCommand,
     appendItem,
     saveLaunchConfiguration,
+    saveTestDecisions,
     saveCoordinatorRuntime,
     saveReviewRuntime,
     saveLaunchPolicy,

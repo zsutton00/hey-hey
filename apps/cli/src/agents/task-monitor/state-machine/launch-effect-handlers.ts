@@ -79,6 +79,8 @@ export const taskMonitorLaunchInputFromDeclaration = (
     acceptanceCriteria: launch.taskAcceptanceCriteria,
     serviceIds: launch.serviceIds,
   },
+  regenerateTest: launch.testFreshnessAction === 'REGENERATE',
+  acceptedFreshnessRevision: launch.acceptedFreshnessRevision,
   planGuidance: toPlanGuidance(launch.planGuidance),
   launchConfig: {
     taskId: launch.taskId,

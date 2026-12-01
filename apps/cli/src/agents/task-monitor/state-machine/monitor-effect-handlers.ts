@@ -121,6 +121,8 @@ export const toExecutionPlan = (
     return {
       taskId: entry.taskId,
       dependsOnTaskIds: entry.dependsOnTaskIds,
+      testFreshnessAction: entry.launchConfiguration.testFreshnessAction,
+      acceptedFreshnessRevision: entry.launchConfiguration.acceptedFreshnessRevision,
       method: entry.launchConfiguration.method,
       provider: entry.launchConfiguration.provider,
       model: entry.launchConfiguration.model,
@@ -498,6 +500,18 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
         const entry = executionPlan[cursor];
         if (!entry || !kind) break;
         if (entry.outcome) continue;
+        if (
+          kind.fixedAgentMode === 'test_runner' &&
+          entry.testFreshnessAction === 'SKIP' &&
+          entry.acceptedFreshnessRevision
+        ) {
+          this.logger.info('task_monitor.test.left_out', {
+            monitorId: target.id,
+            taskId: entry.taskId,
+            cursor,
+          });
+          continue;
+        }
 
         for (const dependencyId of entry.dependsOnTaskIds) {
           const failure = failureOf(dependencyId);
@@ -1049,6 +1063,8 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
       taskId: effect.taskId,
       taskTitle: task.name,
       taskType: task.type,
+      testFreshnessAction: entry.testFreshnessAction,
+      acceptedFreshnessRevision: entry.acceptedFreshnessRevision,
       taskDescription: task.description,
       taskAcceptanceCriteria: task.acceptanceCriteria,
       ...(kind.fixedAgentMode === undefined ? {} : { fixedAgentMode: kind.fixedAgentMode }),

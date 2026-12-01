@@ -861,6 +861,17 @@ export class WebSocketHandler {
       changedBy: event.changedBy?.userId,
     });
 
+    if (event.projectId) {
+      this.invalidateQueryFilters({
+        queryKey: [
+          "testRunFreshness",
+          event.organizationId,
+          event.projectId,
+          event.taskId,
+        ],
+        exact: true,
+      });
+    }
     this.refreshWorkItemReads(
       event.organizationId,
       event.projectId,

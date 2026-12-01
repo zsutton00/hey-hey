@@ -547,11 +547,15 @@ describe('Task Monitor launch validation effect', () => {
     }));
     const executionPlanWithoutMethods = executionPlan.map((entry) => ({
       ...entry,
+      acceptedFreshnessRevision: 'reviewed-' + entry.taskId,
+      testFreshnessAction: 'REGENERATE' as const,
       dependsOnTaskIds: [],
       method: undefined,
     }));
     const storedMonitor = monitor(0, 'ACTIVE', null, kind.key);
     for (const node of storedMonitor.definition.executionPlan) {
+      node.launchConfiguration.acceptedFreshnessRevision = 'reviewed-' + node.taskId;
+      node.launchConfiguration.testFreshnessAction = 'REGENERATE';
       delete node.launchConfiguration.method;
       node.dependsOnTaskIds = [];
     }
@@ -598,7 +602,15 @@ describe('Task Monitor launch validation effect', () => {
       );
       expect(launch).toMatchObject({
         handlerPromptType: 'test_runner',
-        payload: { promptType: 'test_runner', testRun: { targetItemId: entry.taskId, guidance } },
+        payload: {
+          promptType: 'test_runner',
+          testRun: {
+            targetItemId: entry.taskId,
+            guidance,
+            scriptAction: 'REGENERATE',
+            acceptedFreshnessRevision: 'reviewed-' + entry.taskId,
+          },
+        },
       });
       expect(launch.config).not.toHaveProperty('method');
       expect(launch).toMatchObject({ serviceIds: [SERVICE_ID], launchServiceId: SERVICE_ID });

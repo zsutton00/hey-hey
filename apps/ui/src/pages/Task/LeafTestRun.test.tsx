@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LeafTestRun } from "./LeafTestRun";
 
 const mocks = vi.hoisted(() => ({
+  freshness: vi.fn(),
+  refreshComparison: vi.fn(),
   launch: vi.fn(),
   resetLaunch: vi.fn(),
   launcher: vi.fn(),
@@ -45,6 +47,12 @@ vi.mock("@hey-hey/ui-common/data", () => ({
   useReportHistory: mocks.reports,
   useReports: mocks.sessionReports,
   useAgentSessionCurrentState: mocks.currentState,
+  useConfirmTestFreshness: () => vi.fn(),
+  useLeafTestFreshness: () => ({
+    data: { changedItems: [], scriptState: "OLDER", scriptVersion: "v1" },
+    refetch: mocks.refreshComparison,
+  }),
+  useTestRunFreshness: () => mocks.freshness,
   useServices: () => ({ services: [{ id: "web" }], isLoading: false }),
 }));
 
@@ -66,6 +74,11 @@ function view() {
 describe("Run a leaf Test", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.freshness.mockResolvedValue({
+      revision: "v1",
+      changedItems: [],
+      scriptState: "NONE",
+    });
     mocks.reports.mockReturnValue({
       reports: [],
       refetch: mocks.refetch,
@@ -84,6 +97,45 @@ describe("Run a leaf Test", () => {
     mocks.launcher.mockReturnValue({
       launch: mocks.launch,
       resetLaunch: mocks.resetLaunch,
+    });
+  });
+
+  it("shows an older script before a run is requested", () => {
+    render(view());
+    expect(screen.getByTestId("test-freshness-status")).toHaveTextContent(
+      "testRun.scriptOlder",
+    );
+    expect(mocks.launch).not.toHaveBeenCalled();
+  });
+
+  it("requires a new decision when the comparison changes during confirmation", async () => {
+    const behind = {
+      revision: "v1",
+      changedItems: [
+        {
+          label: "Checkout mockup",
+          item: { itemId: "mockup", part: "CONTENT" },
+        },
+      ],
+      scriptState: "OLDER",
+      scriptVersion: "old",
+    };
+    mocks.freshness
+      .mockResolvedValueOnce(behind)
+      .mockResolvedValue({ ...behind, revision: "v2" });
+    mocks.launch.mockResolvedValue({ ok: true, session: { id: "session" } });
+    render(view());
+    fireEvent.click(screen.getByTestId("test-run-start"));
+    fireEvent.click(await screen.findByTestId("test-run-anyway"));
+    await waitFor(() => expect(mocks.freshness).toHaveBeenCalledTimes(2));
+    expect(mocks.launch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("test-run-anyway"));
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    const binding = mocks.launcher.mock.calls.at(
+      -1,
+    )![0] as AgentSessionLaunchBinding;
+    expect(binding.start.payload("", "conversation")).toMatchObject({
+      testRun: { acceptedFreshnessRevision: "v2" },
     });
   });
 

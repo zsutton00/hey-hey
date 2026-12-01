@@ -1,4 +1,4 @@
-import { Link, List, ListItem, Stack, Typography } from "@mui/material";
+import { Alert, Link, List, ListItem, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import type { TestReportPayload } from "../../../api";
 import { ReportLabeledText } from "./reportPrimitives";
@@ -13,6 +13,33 @@ export function TestRunReport({ payload }: { payload: TestReportPayload }) {
   const { t } = useTranslation();
   return (
     <Stack spacing={1.5} data-testid="test-run-report">
+      {payload.freshness &&
+        (payload.ranAnyway || payload.freshness.changedItems.length > 0) && (
+          <Alert severity="warning">
+            <Typography>Ran while behind</Typography>
+            <Typography>
+              {payload.ranAnyway
+                ? t("testRun.choseRunAnyway")
+                : t("testRun.regenerated")}
+            </Typography>
+            {payload.freshness.changedItems.map(({ label, item }) => (
+              <Typography key={JSON.stringify(item)}>
+                {t("testRun.changedItem", { label })}
+              </Typography>
+            ))}
+            {payload.ranAnyway && payload.freshness.scriptState === "OLDER" && (
+              <Typography>
+                {t("testRun.scriptOlder", {
+                  version: payload.freshness.scriptVersion,
+                })}
+              </Typography>
+            )}
+            {payload.ranAnyway &&
+              payload.freshness.scriptState === "UNKNOWN" && (
+                <Typography>{t("testRun.scriptUnknown")}</Typography>
+              )}
+          </Alert>
+        )}
       <Typography fontWeight={600}>{t(stepLabels[payload.outcome])}</Typography>
       <ReportLabeledText
         label={t("testRun.version")}

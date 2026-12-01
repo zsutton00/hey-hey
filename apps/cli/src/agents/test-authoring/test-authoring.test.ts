@@ -133,11 +133,11 @@ const existingTests = [
 ];
 
 /** Serves the Feature and the project's Tests at the network boundary. */
-const platformApi = (tests: () => unknown[]) =>
+const platformApi = (tests: () => unknown[], target: { id: string } = featureTask) =>
   vi.fn<typeof fetch>(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.pathname.endsWith(`/${featureId}`)) {
-      return Response.json({ data: featureTask });
+    if (url.pathname.endsWith(`/${target.id}`)) {
+      return Response.json({ data: target });
     }
     if (url.searchParams.get('type') === 'TEST') {
       return Response.json({ data: url.searchParams.get('page') === '1' ? tests() : [] });
@@ -145,16 +145,19 @@ const platformApi = (tests: () => unknown[]) =>
     return new Response('not found', { status: 404 });
   });
 
-const startAuthoring = async (tests: () => unknown[] = () => existingTests) => {
+const startAuthoring = async (
+  tests: () => unknown[] = () => existingTests,
+  target: { id: string } = featureTask,
+) => {
   const handler = new TestAuthoringHandler();
   const run = createTestRun();
-  run.session.entity = { entityType: 'TASK', entityId: featureId };
+  run.session.entity = { entityType: 'TASK', entityId: target.id };
   run.session.contextMetadata = {
     ...run.session.contextMetadata,
     organizationId: 'test-org-id',
     projectId: 'test-project-id',
   };
-  const fetchImpl = platformApi(tests);
+  const fetchImpl = platformApi(tests, target);
   const deps = {
     apiBaseUrl: 'https://platform.example.test',
     fetchImpl,
@@ -163,7 +166,7 @@ const startAuthoring = async (tests: () => unknown[] = () => existingTests) => {
   } as unknown as PromptTypeHandlerDeps;
   const payload = {
     promptType: 'test_authoring',
-    entity: { entityType: 'TASK', entityId: featureId },
+    entity: { entityType: 'TASK', entityId: target.id },
     userMessage: '',
   } satisfies RunCreatePayloadTestAuthoring;
 
@@ -389,6 +392,18 @@ describe('Test authoring', () => {
     ]);
   });
 
+  it('prepares a review on the existing leaf without enumerating other Tests', async () => {
+    const target = { ...existingTests[0]!, isTestSuite: false };
+    const listTests = vi.fn(() => existingTests);
+    const { prompt, handler, run } = await startAuthoring(listTests, target);
+    expect(prompt).toContain(target.id);
+    expect(prompt).toContain('edit_work_item');
+    expect(handler.resolveAdditionalAllowedTools({ session: run.session })).toContain(
+      'edit_work_item',
+    );
+    expect(listTests).not.toHaveBeenCalled();
+  });
+
   it('can only propose Tests, never write a work item or code directly', async () => {
     const { handler } = await startAuthoring();
     const tools = resolveMcpToolNames({ useCase: handler.mcpToolUseCase });
@@ -408,6 +423,6 @@ describe('Test authoring', () => {
       expect(tools).not.toContain(directWrite);
     }
     expect(handler.builtinTools).toEqual([]);
-    expect(handler.eligibleWorkItemTypeKeys).toEqual(['FEATURE']);
+    expect(handler.eligibleWorkItemTypeKeys).toEqual(['FEATURE', 'TEST']);
   });
 });

@@ -193,6 +193,8 @@ export interface TaskMonitorCodingSessionLaunchInput {
   monitorId: string;
   task: TaskMonitorCodingSessionTask;
   planGuidance: TaskMonitorPlanGuidance | null;
+  regenerateTest?: boolean;
+  acceptedFreshnessRevision?: string | undefined;
   launchConfig: TaskMonitorLaunchConfig;
   method: TaskMonitorLaunchConfig['method'];
   fixedAgentMode?: WorkItemTypeMonitorFixedAgentMode;
@@ -243,14 +245,26 @@ type TaskMonitorMethodDispatch =
 
 const fixedMonitorModeDispatch: Record<
   WorkItemTypeMonitorFixedAgentMode,
-  (nodeId: string, guidance: string) => TaskMonitorMethodDispatch
+  (
+    nodeId: string,
+    guidance: string,
+    acceptedFreshnessRevision?: string,
+    regenerateTest?: boolean,
+  ) => TaskMonitorMethodDispatch
 > = {
-  test_runner: (targetItemId, guidance) => ({
+  test_runner: (targetItemId, guidance, acceptedFreshnessRevision, regenerateTest) => ({
     attachments: [],
     handlerPromptType: LocalPromptType.TestRunner,
     payload: {
       promptType: LocalPromptType.TestRunner,
-      testRun: { targetItemId, ...(guidance ? { guidance } : {}) },
+      testRun: {
+        targetItemId,
+        ...(regenerateTest && acceptedFreshnessRevision
+          ? { scriptAction: 'REGENERATE' as const }
+          : {}),
+        ...(acceptedFreshnessRevision ? { acceptedFreshnessRevision } : {}),
+        ...(guidance ? { guidance } : {}),
+      },
     },
   }),
 };
@@ -260,12 +274,19 @@ const resolveTaskMonitorMethodDispatch = (
   taskId: string,
   userMessage: string,
   fixedAgentMode: WorkItemTypeMonitorFixedAgentMode | undefined,
+  acceptedFreshnessRevision?: string,
+  regenerateTest?: boolean,
 ): TaskMonitorMethodDispatch => {
   if (!taskId) {
     throw new SessionValidationError('Task Monitor launch requires a task identity.');
   }
   if (fixedAgentMode !== undefined) {
-    return fixedMonitorModeDispatch[fixedAgentMode](taskId, userMessage);
+    return fixedMonitorModeDispatch[fixedAgentMode](
+      taskId,
+      userMessage,
+      acceptedFreshnessRevision,
+      regenerateTest,
+    );
   }
   const entity = {
     entityType: RunEntityReferenceEntityTypeEnum.Task,
@@ -326,6 +347,8 @@ export const buildTaskMonitorRunEffectPayload = (
       input.task.id,
       userMessage,
       input.fixedAgentMode,
+      input.acceptedFreshnessRevision,
+      input.regenerateTest,
     ),
     model: input.launchConfig.model,
     reasoningEffort: input.launchConfig.reasoningEffort,

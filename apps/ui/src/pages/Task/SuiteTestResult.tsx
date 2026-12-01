@@ -1,5 +1,8 @@
 import { Alert, Link, Stack, Typography } from "@mui/material";
-import { useSuiteTestResult } from "@hey-hey/ui-common/components";
+import {
+  TestFreshnessIndicator,
+  useSuiteTestResult,
+} from "@hey-hey/ui-common/components";
 import { WebPathService } from "@hey-hey/ui-common/services";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
@@ -49,6 +52,15 @@ export function SuiteTestResult(props: SuiteTestResultProps) {
       <Typography variant="body2" fontWeight={600}>
         {t(outcomeKeys[result.outcome], { ...result })}
       </Typography>
+      {state.leaves.map((test) => (
+        <TestFreshnessIndicator
+          key={test.id}
+          organizationId={props.organizationId}
+          projectId={props.projectId}
+          taskId={test.id}
+          testName={test.name}
+        />
+      ))}
       {notRunTests.map((test) => (
         <Link
           key={test.id}

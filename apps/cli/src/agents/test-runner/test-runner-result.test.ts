@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -82,6 +83,64 @@ describe('Test runner reporting', () => {
     }
   });
 
+  it('records regeneration and the outstanding review when both the script and checked content changed', () => {
+    const wordingFingerprint =
+      'sha256:' +
+      createHash('sha256')
+        .update(JSON.stringify([test.steps, test.expectedOutcome]))
+        .digest('hex');
+    const run = {
+      ...finished,
+      test: {
+        ...test,
+        regenerate: true,
+        ranAnyway: false,
+        freshness: {
+          wordingFingerprint,
+          revision: 'accepted',
+          changedItems: [{ item: test.requirements[0]!, label: 'Receipt requirement' }],
+          scriptState: 'OLDER' as const,
+          scriptVersion: '2026-11-21T00:00:00.000Z',
+        },
+      },
+      conclusion: {
+        ...checkoutRun,
+        script: {
+          path: 'tests/checkout.spec.ts',
+          commit: 'd'.repeat(40),
+          testVersion: test.testVersion,
+          wordingFingerprint,
+        },
+      },
+    };
+    const { report } = buildTestRunReports(run);
+    expect(report).toMatchObject({
+      outcome: 'PASSED',
+      ranAnyway: false,
+      script: run.conclusion.script,
+    });
+    expect(report.summary).toMatch(/Regenerated.*Receipt requirement/);
+    const mismatched = buildTestRunReports({
+      ...run,
+      conclusion: {
+        ...run.conclusion,
+        script: { ...run.conclusion.script, wordingFingerprint: 'sha256:' + '0'.repeat(64) },
+      },
+    });
+    expect(mismatched.report.outcome).toBe('FAILED');
+    expect(mismatched.report).not.toHaveProperty('script');
+    const wrongVersion = buildTestRunReports({
+      ...run,
+      conclusion: {
+        ...run.conclusion,
+        script: { ...run.conclusion.script, testVersion: '2026-11-20T00:00:00.000Z' },
+      },
+    });
+    expect(wrongVersion.report.outcome).toBe('FAILED');
+    expect(wrongVersion.report).not.toHaveProperty('script');
+    expect(wrongVersion.report.summary).toContain(run.conclusion.script.commit);
+  });
+
   it('fails a run that passes every action but omits the final assertion', () => {
     const { report, verdict } = buildTestRunReports({
       ...finished,
@@ -142,43 +201,60 @@ it.each([
     vi.stubEnv('HEYHEY_SESSION_DIR', storage);
     const run = createTestRun({ projectId: 'project', conversationId: 'conversation' });
     run.session.promptType = 'test_runner';
-    const readTest = vi.fn<typeof fetch>().mockResolvedValue(
+    const taskResponse = Response.json({
+      data: {
+        id: test.testId,
+        name: 'Checkout',
+        projectId: run.session.contextMetadata.projectId,
+        updatedAt: test.testVersion,
+        isTestSuite: false,
+        sections: [
+          { key: 'steps', materializedMarkdown: 'Open the cart. Place the order.' },
+          {
+            key: 'expectedOutcome',
+            materializedMarkdown: 'The confirmation shows an order number.',
+          },
+          {
+            key: 'requirements',
+            materializedMarkdown: JSON.stringify({
+              citations: [
+                {
+                  ...test.requirements[0],
+                  snapshot: {
+                    fingerprint: `sha256:${'a'.repeat(64)}`,
+                    takenAt: test.testVersion,
+                  },
+                },
+                {
+                  itemId: '81737435-577b-47c4-ad63-60ad6cae9e2c',
+                  part: 'CONTENT',
+                  snapshot: {
+                    fingerprint: `sha256:${'b'.repeat(64)}`,
+                    takenAt: test.testVersion,
+                  },
+                },
+              ],
+            }),
+          },
+        ],
+      },
+    });
+    const readTest = vi.fn<typeof fetch>().mockResolvedValueOnce(taskResponse.clone());
+    const wordingFingerprint =
+      'sha256:' +
+      createHash('sha256')
+        .update(JSON.stringify([test.steps, test.expectedOutcome]))
+        .digest('hex');
+    readTest.mockResolvedValueOnce(
       Response.json({
         data: {
-          id: test.testId,
-          name: 'Checkout',
-          projectId: run.session.contextMetadata.projectId,
-          updatedAt: test.testVersion,
-          isTestSuite: false,
-          sections: [
-            { key: 'steps', materializedMarkdown: 'Open the cart. Place the order.' },
-            {
-              key: 'expectedOutcome',
-              materializedMarkdown: 'The confirmation shows an order number.',
-            },
-            {
-              key: 'requirements',
-              materializedMarkdown: JSON.stringify({
-                citations: [
-                  {
-                    ...test.requirements[0],
-                    snapshot: {
-                      fingerprint: `sha256:${'a'.repeat(64)}`,
-                      takenAt: test.testVersion,
-                    },
-                  },
-                  {
-                    itemId: '81737435-577b-47c4-ad63-60ad6cae9e2c',
-                    part: 'CONTENT',
-                    snapshot: {
-                      fingerprint: `sha256:${'b'.repeat(64)}`,
-                      takenAt: test.testVersion,
-                    },
-                  },
-                ],
-              }),
-            },
-          ],
+          revision: 'behind',
+          wordingFingerprint,
+          changedItems: [{ item: test.requirements[0], label: 'Receipt requirement' }],
+          scriptState: 'OLDER',
+          scriptVersion: '2026-11-22T00:00:00.000Z',
+          scriptPath: 'specs/checkout.spec.ts',
+          scriptCommit: 'd'.repeat(40),
         },
       }),
     );
@@ -192,7 +268,28 @@ it.each([
       promptType: 'test_runner',
       testRun: { targetItemId: test.testId, guidance: test.guidance },
     } satisfies RunCreatePayloadTestRunner;
-    const prepared = await testRunnerHandler.prepare(run.session, payload, config);
+    await expect(testRunnerHandler.prepare(run.session, payload, config)).rejects.toThrow(
+      'Run anyway',
+    );
+    readTest.mockResolvedValueOnce(taskResponse.clone());
+    readTest.mockResolvedValue(
+      Response.json({
+        data: {
+          revision: 'behind',
+          wordingFingerprint,
+          changedItems: [{ item: test.requirements[0], label: 'Receipt requirement' }],
+          scriptState: 'OLDER',
+          scriptVersion: '2026-11-22T00:00:00.000Z',
+          scriptPath: 'specs/checkout.spec.ts',
+          scriptCommit: 'd'.repeat(40),
+        },
+      }),
+    );
+    const prepared = await testRunnerHandler.prepare(
+      run.session,
+      { ...payload, testRun: { ...payload.testRun, acceptedFreshnessRevision: 'behind' } },
+      config,
+    );
     const prompt = testRunnerHandler.buildPrompt(prepared.payload);
     expect(prompt).toContain('Open the cart. Place the order.');
     expect(prompt).toContain('The confirmation shows an order number.');
@@ -207,7 +304,7 @@ it.each([
     expect(resolveMcpToolNames({ useCase: testRunnerHandler.mcpToolUseCase })).toEqual([
       'get_report_schema',
     ]);
-    expect(readTest).toHaveBeenCalledOnce();
+    expect(readTest).toHaveBeenCalled();
 
     run.setActiveTurn(
       new Turn({
@@ -242,11 +339,15 @@ it.each([
     );
     expect(restored?.checklist).toEqual(checklist);
     expect(restored?.results).toEqual(observations);
-    const resumed = await testRunnerHandler.prepare(run.session, payload, config);
+    const resumed = await testRunnerHandler.prepare(
+      run.session,
+      { ...payload, testRun: { ...payload.testRun, acceptedFreshnessRevision: 'behind' } },
+      config,
+    );
     expect(testRunnerHandler.buildPrompt(resumed.payload)).toContain(
       'The order request completed.',
     );
-    expect(readTest).toHaveBeenCalledOnce();
+    expect(readTest).toHaveBeenCalled();
 
     const proxy = makeCreateReportProxy();
     vi.mocked(proxy.create)
@@ -257,7 +358,19 @@ it.each([
     const submission = {
       run,
       runId: run.runId,
-      args: { reportType: 'TEST_REPORT', audience: 'PROJECT_VISIBLE', payload: checkoutRun },
+      args: {
+        reportType: 'TEST_REPORT',
+        audience: 'PROJECT_VISIBLE',
+        payload: {
+          ...checkoutRun,
+          script: {
+            path: 'specs/checkout.spec.ts',
+            commit: 'd'.repeat(40),
+            testVersion: '2026-11-22T00:00:00.000Z',
+            wordingFingerprint: 'sha256:' + 'c'.repeat(64),
+          },
+        },
+      },
     };
     await Promise.all([
       expect(tool.execute(submission)).rejects.toThrow('Verdict storage unavailable'),
@@ -293,6 +406,12 @@ it.each([
         testVersion: test.testVersion,
         requirements: test.requirements,
         ...checkoutRun,
+        ranAnyway: true,
+        freshness: {
+          revision: 'behind',
+          changedItems: [{ item: test.requirements[0], label: 'Receipt requirement' }],
+          scriptState: 'OLDER',
+        },
         outcome: reportOutcome,
         failureReason:
           runResult === 'FAILED' ? expect.stringContaining(test.expectedOutcome) : null,

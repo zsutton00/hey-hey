@@ -1,3 +1,4 @@
+import { findTestsCheckingItem } from '../tasks/tests-checking-item';
 import { DesignDocService } from '../design-doc/design-doc.service';
 import { v5 as uuidv5 } from 'uuid';
 import type { DesignDocId } from 'src/types';
@@ -4254,7 +4255,49 @@ export class WorkItemChangeSetMaterializerService {
       );
     }
 
-    return this.prisma.db.$transaction(async (tx) => {
+    const changedTargets = new Set<string>();
+    for (const operation of request.operations) {
+      if (
+        operation.op === 'section.replace' ||
+        operation.op === 'section.clear' ||
+        operation.op === 'workItem.delete'
+      ) {
+        changedTargets.add(
+          this.resolveWorkItemId(operation.ref, mappings.workItems),
+        );
+      }
+    }
+    // Diagram fingerprints include their elements' sections. Notify Tests
+    // checking the owning Diagram as well as those checking the edited item.
+    const changedElements = await this.prisma.db.task.findMany({
+      where: {
+        id: { in: [...changedTargets] },
+        organizationId: params.organizationId,
+        projectId: params.projectId,
+        type: WORK_ITEM_TYPE_KEYS.DiagramElement,
+      },
+      select: { parentTaskId: true },
+    });
+    for (const element of changedElements) {
+      if (element.parentTaskId) {
+        changedTargets.add(element.parentTaskId);
+      }
+    }
+    const linkedIds = new Set<string>();
+    const token = this.tokenFactory(params.organizationId, params.projectId);
+    for (const target of changedTargets) {
+      for (const id of await findTestsCheckingItem(
+        this.agentEdgeClient,
+        params.organizationId,
+        params.projectId,
+        target,
+        token,
+      )) {
+        linkedIds.add(id);
+      }
+    }
+
+    return this.prisma.db.$transaction(async (tx: AnyTransactionClient) => {
       await this.assertClaimOwned(tx, materializationId, claimToken);
       const ownedIntent =
         await tx.workItemChangeSetMaterialization.findUniqueOrThrow({
@@ -4291,6 +4334,15 @@ export class WorkItemChangeSetMaterializerService {
           });
         },
       );
+      if (linkedIds.size) {
+        await this.taskService.notifyTestsCheckingChangedItems(
+          tx,
+          params.organizationId,
+          params.projectId,
+          linkedIds,
+          token,
+        );
+      }
       const futureApplication = (
         ownedIntent.targetProjection as unknown as StoredProjection
       ).futureApplication;

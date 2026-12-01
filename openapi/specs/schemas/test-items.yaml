@@ -94,6 +94,38 @@ TestRequirementCitations:
       items:
         $ref: "#/TestCheckedItem"
 
+TestRunFreshness:
+  type: object
+  additionalProperties: false
+  required: [revision, wordingFingerprint, changedItems, scriptState]
+  properties:
+    revision:
+      type: string
+      description: Identifies the exact comparison the person saw.
+    wordingFingerprint:
+      type: string
+      description: Fingerprint of the Test steps and expected outcome.
+    changedItems:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required: [item, label]
+        properties:
+          item:
+            $ref: "#/TestCheckedItem"
+          label:
+            type: string
+    scriptState:
+      type: string
+      enum: [NONE, CURRENT, OLDER, UNKNOWN]
+    scriptVersion:
+      type: string
+    scriptPath:
+      type: string
+    scriptCommit:
+      type: string
+
 TestRunStartInput:
   type: object
   additionalProperties: false
@@ -106,3 +138,9 @@ TestRunStartInput:
     guidance:
       type: string
       description: Optional free text passed to the runner agent unchanged.
+    acceptedFreshnessRevision:
+      type: string
+      description: The behind comparison the user chose to run anyway.
+    scriptAction:
+      type: string
+      enum: [REGENERATE]

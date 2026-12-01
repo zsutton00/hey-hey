@@ -20,6 +20,7 @@ export type SuiteTestResultState =
       status: "ready";
       result: SuiteTestResult;
       /** An incomplete suite's Tests with no result, in tree order. */
+      leaves: { id: string; name: string }[];
       notRunTests: { id: string; name: string }[];
     };
 
@@ -100,5 +101,9 @@ export const useSuiteTestResult = ({
     return name === undefined ? [] : [{ id, name }];
   });
 
-  return { status: "ready", result, notRunTests };
+  const namedLeaves = leafIds.flatMap((id) => {
+    const name = leaves.data?.names.get(id);
+    return name === undefined ? [] : [{ id, name }];
+  });
+  return { status: "ready", result, notRunTests, leaves: namedLeaves };
 };

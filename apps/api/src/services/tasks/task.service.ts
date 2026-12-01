@@ -1,3 +1,8 @@
+import {
+  legacyScriptMatchesWording,
+  readRecordedTestScript,
+} from './test-script-provenance';
+import { createHash } from 'node:crypto';
 import { restrictTaskWhere } from 'src/read-restriction/read-policy';
 import { isDeepStrictEqual } from 'node:util';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
@@ -322,6 +327,18 @@ type TaskSectionCreatePayload = {
   order: number;
   materializedMarkdown: string | null;
 };
+
+import type { TestRunFreshness } from '@hey-hey/contracts/api/models';
+import { restrictReportWhere } from '../../read-restriction/read-policy';
+import {
+  createCheckedItemFingerprinter,
+  graphDiagramConnectionReader,
+} from './test-checked-item-fingerprints';
+import {
+  readTestCheckedItems,
+  testWordingFingerprint,
+  checkedItemKey,
+} from './test-checked-items';
 
 @Injectable()
 export class TaskService {
@@ -4367,6 +4384,308 @@ export class TaskService {
       userToken,
       edgeTypes,
     );
+  }
+
+  async getTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+  ): Promise<TestRunFreshness> {
+    return (
+      await this.compareTestRunFreshness(
+        organizationId,
+        projectId,
+        workItemId,
+        token,
+      )
+    ).freshness;
+  }
+
+  async notifyTestsCheckingChangedItems(
+    tx: Prisma.TransactionClient,
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    testIds: ReadonlySet<string>,
+    token: string,
+  ) {
+    const tests = await tx.task.findMany({
+      where: {
+        organizationId,
+        projectId,
+        archivedAt: null,
+        id: { in: [...testIds] },
+        type: WORK_ITEM_TYPE_KEYS.Test,
+      },
+      select: {
+        id: true,
+        sections: {
+          where: { key: 'requirements' },
+          select: { materializedMarkdown: true },
+        },
+      },
+    });
+    const fingerprint = createCheckedItemFingerprinter({
+      db: tx,
+      organizationId,
+      projectId,
+      allowMissingTargets: true,
+      readDiagramConnections: graphDiagramConnectionReader(
+        this.agentEdgeClient,
+        organizationId,
+        projectId,
+        token,
+      ),
+    });
+    for (const test of tests) {
+      const entries = readTestCheckedItems(
+        test.sections[0]?.materializedMarkdown,
+      );
+      const current = await fingerprint(entries);
+      // A change can restore the snapshot wording, so invalidate both transitions.
+      this.logger.debug('test_review.compared', {
+        testId: test.id,
+        changed: entries.filter(
+          (entry) =>
+            !entry.snapshot ||
+            entry.snapshot.fingerprint !== current.get(checkedItemKey(entry)),
+        ).length,
+      });
+      await this.publishTaskUpdatedEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: test.id as TaskId,
+        initiativeId: null,
+        update: {},
+      });
+    }
+  }
+
+  async confirmTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+    revision: string,
+  ): Promise<void> {
+    const { freshness, entries, current, original } =
+      await this.compareTestRunFreshness(
+        organizationId,
+        projectId,
+        workItemId,
+        token,
+      );
+    if (freshness.revision !== revision) {
+      this.logger.warn('test_confirmation.comparison_changed', {
+        organizationId,
+        projectId,
+        workItemId,
+      });
+      throw new ConflictException(
+        'The comparison changed. Review the Test again.',
+      );
+    }
+    if (freshness.changedItems.length === 0) {
+      return;
+    }
+    const takenAt = new Date().toISOString();
+    const citations = entries.map((entry) => {
+      const fingerprint = current.get(checkedItemKey(entry));
+      if (!fingerprint) {
+        this.logger.warn('test_confirmation.checked_item_missing', {
+          workItemId,
+          key: checkedItemKey(entry),
+        });
+        throw new ConflictException(
+          'A checked item is missing. Update what the Test checks.',
+        );
+      }
+      return entry.snapshot?.fingerprint === fingerprint
+        ? entry
+        : { ...entry, snapshot: { fingerprint, takenAt } };
+    });
+    await this.prisma.withTransaction(async (tx) => {
+      await this.assertWorkItemWriteAllowed(tx, organizationId, projectId, [
+        workItemId,
+      ]);
+      const saved = await tx.taskSection.updateMany({
+        where: {
+          taskId: workItemId,
+          key: 'requirements',
+          materializedMarkdown: original,
+        },
+        data: { materializedMarkdown: JSON.stringify({ citations }) },
+      });
+      if (saved.count !== 1) {
+        this.logger.warn('test_confirmation.snapshots_changed', {
+          organizationId,
+          projectId,
+          workItemId,
+        });
+        throw new ConflictException(
+          'What this Test checks changed during confirmation.',
+        );
+      }
+      await this.publishTaskUpdatedEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: workItemId,
+        initiativeId: null,
+        update: {},
+      });
+    });
+  }
+
+  private async compareTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+  ) {
+    const task = await this.findOneByOrganization(
+      organizationId,
+      workItemId,
+      false,
+      false,
+      false,
+      false,
+      token,
+    );
+    if (!task || task.projectId !== projectId || task.isTestSuite !== false) {
+      this.logger.warn('test_run_freshness.invalid_target', {
+        organizationId,
+        projectId,
+        workItemId,
+        code: task ? 'not_leaf_test' : 'test_not_found',
+      });
+      if (!task || task.projectId !== projectId) {
+        throw new NotFoundException('Test not found');
+      }
+      throw new BadRequestException(
+        'Freshness can be checked only for a leaf Test',
+      );
+    }
+    const section = (key: string) =>
+      task.sections?.find((row) => row.key === key)?.materializedMarkdown ?? '';
+    const entries = readTestCheckedItems(section('requirements') || undefined);
+    const labels = new Map<string, string>();
+    const current = await this.prisma.withTransaction((db) =>
+      createCheckedItemFingerprinter({
+        db,
+        organizationId,
+        projectId,
+        allowMissingTargets: true,
+        labels,
+        readDiagramConnections: async (ids) => {
+          if (!token) {
+            throw new BadRequestException(
+              'Diagram comparison requires an authenticated token',
+            );
+          }
+          return graphDiagramConnectionReader(
+            this.agentEdgeClient,
+            organizationId,
+            projectId,
+            token,
+          )(ids);
+        },
+      })(entries),
+    );
+    const compared = entries.map((entry) => [
+      checkedItemKey(entry),
+      current.get(checkedItemKey(entry)) ?? null,
+    ]);
+    const changedItems = entries
+      .filter(
+        (entry) =>
+          !entry.snapshot ||
+          entry.snapshot.fingerprint !== current.get(checkedItemKey(entry)),
+      )
+      .map((item) => ({
+        item,
+        label: labels.get(checkedItemKey(item)) ?? checkedItemKey(item),
+      }));
+    const wordingFingerprint = testWordingFingerprint(
+      section('steps'),
+      section('expectedOutcome'),
+    );
+    const previous = await this.prisma.db.report.findFirst({
+      where: restrictReportWhere({
+        organizationId,
+        projectId,
+        reportType: 'TEST_REPORT',
+        reportEntities: {
+          some: {
+            entityId: workItemId,
+            entityType: 'TASK',
+            relation: 'PRIMARY',
+          },
+        },
+        OR: [
+          { payload: { path: ['script'], not: Prisma.AnyNull } },
+          {
+            AND: [
+              { payload: { path: ['freshness'], equals: Prisma.AnyNull } },
+              { payload: { path: ['summary'], string_contains: '\nScript: ' } },
+            ],
+          },
+        ],
+      }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { payload: true },
+    });
+    const script = previous
+      ? readRecordedTestScript(previous.payload)
+      : undefined;
+    const scriptVersion = script?.testVersion;
+    const scriptPath = script?.path;
+    const scriptCommit = script?.commit;
+    const matchesLegacy =
+      script &&
+      !script.wordingFingerprint &&
+      legacyScriptMatchesWording(
+        await this.prisma.db.taskSection.findMany({
+          where: {
+            taskId: workItemId,
+            key: { in: ['steps', 'expectedOutcome'] },
+          },
+          select: { key: true, createdAt: true, updatedAt: true },
+        }),
+        script.testVersion,
+      );
+    const scriptState = !previous
+      ? 'NONE'
+      : !script
+        ? 'UNKNOWN'
+        : script.wordingFingerprint
+          ? script.wordingFingerprint === wordingFingerprint
+            ? 'CURRENT'
+            : 'OLDER'
+          : matchesLegacy
+            ? 'CURRENT'
+            : 'UNKNOWN';
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          workItemId,
+          entries,
+          compared,
+          wordingFingerprint,
+          script ?? null,
+          scriptState,
+        ]),
+      )
+      .digest('hex');
+    const freshness: TestRunFreshness = {
+      revision,
+      wordingFingerprint,
+      changedItems,
+      scriptState,
+      ...(scriptVersion ? { scriptVersion } : {}),
+      ...(scriptPath ? { scriptPath } : {}),
+      ...(scriptCommit ? { scriptCommit } : {}),
+    };
+    return { freshness, entries, current, original: section('requirements') };
   }
 
   async getUxFlowMemberships(

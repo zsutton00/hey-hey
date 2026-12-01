@@ -203,3 +203,10 @@ export async function stampTestCheckedItems(params: {
   });
   return { citations };
 }
+
+export function testWordingFingerprint(
+  steps: string,
+  expectedOutcome: string,
+): string {
+  return fingerprintCheckedContent(JSON.stringify([steps, expectedOutcome]));
+}

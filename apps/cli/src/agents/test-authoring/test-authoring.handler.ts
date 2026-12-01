@@ -8,6 +8,7 @@ import type { AgenticSession } from '../../session/types';
 import {
   defaultAddUserMessage,
   type PrepareResult,
+  type ResolveAdditionalAllowedToolsArgs,
   type PromptTypeHandlerContext,
   type PromptTypeHandlerDeps,
   type UserLaunchablePromptTypeHandler,
@@ -51,7 +52,7 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
   public readonly service = 'optional';
   public readonly launchEntity = 'required';
   public readonly implementationReadiness = 'none';
-  public readonly eligibleWorkItemTypeKeys = ['FEATURE'] as const;
+  public readonly eligibleWorkItemTypeKeys = ['FEATURE', 'TEST'] as const;
   public readonly allowsEmptyUserMessage = true;
   public readonly runnerKind = 'provider_session' as const;
   public readonly providerSessionCountsForContext = true;
@@ -61,6 +62,8 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
   public readonly builtinTools: readonly string[] = [];
   public readonly addUserMessage = defaultAddUserMessage;
 
+  private readonly updateTurns = new WeakMap<AgenticSession, AbortSignal>();
+  private readonly updates = new WeakMap<AbortSignal, string>();
   private readonly prepared = new WeakMap<AbortSignal, PreparedAuthoring>();
 
   public readonly submissionTools: PassThroughSubmissionToolDeclaration[] = [
@@ -84,6 +87,16 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
     },
   ];
 
+  public resolveAdditionalAllowedTools({
+    session,
+  }: Pick<
+    ResolveAdditionalAllowedToolsArgs<RunCreatePayloadTestAuthoring>,
+    'session'
+  >): readonly string[] {
+    const turn = this.updateTurns.get(session);
+    return turn && !turn.aborted ? ['edit_work_item'] : [];
+  }
+
   public async prepare(
     run: AgenticSession,
     payload: RunCreatePayloadTestAuthoring,
@@ -96,7 +109,28 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         throw new Error('Test authoring requires an active Turn.');
       }
       const reader = new TestAuthoringContextReader(scopeOf(run), deps);
-      const context = await reader.read();
+      const target = await reader.readTarget();
+      if (target.isTestSuite === false) {
+        const sections = target.sections?.map(({ key, materializedMarkdown }) => ({
+          key,
+          content: materializedMarkdown,
+        }));
+        this.updateTurns.set(run, signal);
+        this.updates.set(
+          signal,
+          [
+            'Review and update this single existing Test. Read the current content of the items it checks, compare with its steps and expected outcome, and propose the smallest necessary edit with edit_work_item. Keep its identity and checked items unless the evidence calls for a change. Follow project authoring guidance.',
+            JSON.stringify({
+              id: target.id,
+              name: target.name,
+              sections,
+              reviewedChanges: payload.userMessage,
+            }),
+          ].join('\n'),
+        );
+        return { payload };
+      }
+      const context = await reader.read(target);
       signal.throwIfAborted();
       this.prepared.set(signal, { reader, context });
       deps.logger.debug('test_authoring.prepared', {
@@ -122,6 +156,10 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
     ctx?: PromptTypeHandlerContext,
   ): string {
     const signal = ctx?.abortSignal?.();
+    const update = signal && !signal.aborted ? this.updates.get(signal) : undefined;
+    if (update) {
+      return update;
+    }
     const prepared = signal && !signal.aborted ? this.prepared.get(signal) : undefined;
     if (!prepared) {
       throw new Error('The Test authoring prompt needs a prepared Feature.');

@@ -1,3 +1,4 @@
+import { restrictTaskWhere } from '../../read-restriction/read-policy';
 import type { Prisma } from '@prisma/client';
 import type { TestCheckedItem } from '@hey-hey/contracts/api/models';
 import type { AgentEdge } from '../../generated/graphs';
@@ -30,6 +31,7 @@ type StoredSection = { key: string; materializedMarkdown: string | null };
 type StoredItem = {
   id: string;
   type: string;
+  name: string;
   sections: StoredSection[];
 };
 
@@ -128,6 +130,9 @@ export function createCheckedItemFingerprinter(params: {
   organizationId: string;
   projectId: string;
   readDiagramConnections: DiagramConnectionReader;
+  /** A pre-run comparison treats a removed target as changed. */
+  allowMissingTargets?: boolean;
+  labels?: Map<string, string>;
 }): CheckedItemFingerprinter {
   return async (entries) => {
     const itemIds = [
@@ -138,13 +143,13 @@ export function createCheckedItemFingerprinter(params: {
       ),
     ];
     const items: StoredItem[] = await params.db.task.findMany({
-      where: {
+      where: restrictTaskWhere({
         id: { in: itemIds },
         organizationId: params.organizationId,
         projectId: params.projectId,
         archivedAt: null,
-      },
-      select: { id: true, type: true, sections: SECTION_SELECT },
+      }),
+      select: { id: true, name: true, type: true, sections: SECTION_SELECT },
     });
     const itemsById = new Map(items.map((item) => [item.id, item]));
 
@@ -156,13 +161,46 @@ export function createCheckedItemFingerprinter(params: {
     const result = new Map<string, string>();
     for (const entry of entries) {
       const key = checkedItemKey(entry);
-      const content = canonicalCheckedContent(
-        entry,
-        key,
-        itemsById,
-        diagramContent,
-      );
-      result.set(key, fingerprintCheckedContent(content));
+      if (params.labels) {
+        const item = itemsById.get(
+          isRequirementEntry(entry) ? entry.featureId : entry.itemId,
+        );
+        const requirement =
+          item && isRequirementEntry(entry)
+            ? inspectFeatureRequirementsSection(
+                sectionContent(item, FEATURE_REQUIREMENTS_SECTION_KEY),
+              ).section?.records.find(
+                (record) => record.id === entry.requirementId,
+              )
+            : undefined;
+        params.labels.set(
+          key,
+          requirement?.statement ??
+            (item && isRequirementEntry(entry)
+              ? `Removed requirement on ${item.name}`
+              : (item?.name ?? 'Removed checked item')),
+        );
+      }
+      try {
+        const content = canonicalCheckedContent(
+          entry,
+          key,
+          itemsById,
+          diagramContent,
+        );
+        result.set(key, fingerprintCheckedContent(content));
+      } catch (error) {
+        if (
+          params.allowMissingTargets &&
+          error instanceof CheckedItemResolutionError &&
+          (error.code === 'checked_item_not_found' ||
+            error.code === 'checked_requirement_not_found' ||
+            error.code === 'checked_item_wrong_type')
+        ) {
+          continue;
+        }
+        throw error;
+      }
     }
     return result;
   };

@@ -2557,6 +2557,19 @@ TestReportPayload:
           evidence,
         ]
       properties:
+        freshness:
+          $ref: "./test-items.yaml#/TestRunFreshness"
+        ranAnyway:
+          type: boolean
+        script:
+          type: object
+          additionalProperties: false
+          required: [path, commit, testVersion, wordingFingerprint]
+          properties:
+            path: { type: string }
+            commit: { type: string }
+            testVersion: { type: string }
+            wordingFingerprint: { type: string }
         reportType:
           type: string
           enum: [TEST_REPORT]

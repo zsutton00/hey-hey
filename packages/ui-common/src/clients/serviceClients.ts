@@ -924,6 +924,23 @@ export class UnifiedApiClient {
     return this.clients.initiatives.removeInitiative(...args);
   }
 
+  confirmTestRunFreshness(
+    ...args: Parameters<ApiClientSet["tasks"]["confirmTestRunFreshness"]>
+  ) {
+    return this.clients.tasks.confirmTestRunFreshness(...args);
+  }
+
+  getTestRunFreshness(
+    params: {
+      organizationId: string;
+      projectId: string;
+      workItemId: string;
+    },
+    options?: AxiosRequestConfig,
+  ) {
+    return this.clients.tasks.getTestRunFreshness(params, options);
+  }
+
   async getUxFlowsForWorkItem(
     params: { organizationId: string; projectId: string; workItemId: string },
     options?: AxiosRequestConfig,

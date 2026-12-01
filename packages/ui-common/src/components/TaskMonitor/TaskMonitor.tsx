@@ -124,6 +124,12 @@ export const TaskMonitor = ({
     monitorId,
     machineId: selectedMachine?.machineId ?? null,
     userMessage,
+    testNodes:
+      monitorKind?.fixedAgentMode === "test_runner"
+        ? projection.definition?.executionPlan.slice(
+            projection.definition.cursor,
+          )
+        : undefined,
     launchNode,
     launchPolicy: projection.definition?.launchPolicy ?? null,
     coordinatorRuntime: monitorHasCoordinatorRuntimeSettings(monitorKind)
@@ -228,6 +234,7 @@ export const TaskMonitor = ({
               onSaveCoordinatorRuntime={projection.saveCoordinatorRuntime}
               onSaveReviewRuntime={projection.saveReviewRuntime}
               onSaveLaunchPolicy={projection.saveLaunchPolicy}
+              onSaveTestDecisions={projection.saveTestDecisions}
               onAppendItem={projection.appendItem}
               onApplyToUnstartedTasks={projection.applyToUnstartedTasks}
               startMessage={userMessage ?? ""}

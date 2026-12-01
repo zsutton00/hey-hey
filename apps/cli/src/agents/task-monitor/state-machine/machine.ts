@@ -211,6 +211,8 @@ const nodeFailureOutcomeSchema = z.discriminatedUnion('status', [
 ]);
 const executionNodeSchema = z
   .object({
+    testFreshnessAction: z.enum(['RUN_ANYWAY', 'REGENERATE', 'SKIP']).optional(),
+    acceptedFreshnessRevision: z.string().optional(),
     taskId: z.string(),
     dependsOnTaskIds: z.array(z.string()),
     outcome: nodeFailureOutcomeSchema.optional(),
@@ -267,14 +269,12 @@ const planGuidanceSchema = z
     step: planGuidanceStepSchema,
   })
   .strict()
-  .transform(
-    (value): TaskMonitorPlanGuidanceProjection => ({
-      plan: value.plan,
-      ...(value.designDoc === undefined ? {} : { designDoc: value.designDoc }),
-      stage: value.stage,
-      step: value.step,
-    }),
-  ) satisfies z.ZodType<TaskMonitorPlanGuidanceProjection>;
+  .transform((value): TaskMonitorPlanGuidanceProjection => ({
+    plan: value.plan,
+    ...(value.designDoc === undefined ? {} : { designDoc: value.designDoc }),
+    stage: value.stage,
+    step: value.step,
+  })) satisfies z.ZodType<TaskMonitorPlanGuidanceProjection>;
 const launchDeclarationSchema = z
   .object({
     authorityCommandId: z.string().optional(),
@@ -288,6 +288,8 @@ const launchDeclarationSchema = z
     taskAcceptanceCriteria: z.string().nullable(),
     cursor: z.number().int().nonnegative(),
     fixedAgentMode: z.enum(WorkItemTypeMonitorFixedAgentMode).optional(),
+    testFreshnessAction: z.enum(['RUN_ANYWAY', 'REGENERATE', 'SKIP']).optional(),
+    acceptedFreshnessRevision: z.string().optional(),
     method: methodSchema.optional(),
     provider: providerSchema,
     model: z.string(),

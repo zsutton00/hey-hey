@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod/v4';
 import { TasksApi } from '@hey-hey/contracts/api';
 import { Configuration } from '@hey-hey/contracts/api/configuration';
@@ -141,9 +142,17 @@ export const testRunnerHandler = {
       if (stored) {
         if (
           stored.test.testId !== taskId ||
-          stored.test.guidance !== (payload.testRun.guidance ?? null)
+          stored.test.guidance !== (payload.testRun.guidance ?? null) ||
+          Boolean(stored.test.regenerate) !== (payload.testRun.scriptAction === 'REGENERATE') ||
+          (stored.test.ranAnyway &&
+            stored.test.freshness?.revision !== payload.testRun.acceptedFreshnessRevision)
         ) {
           throw new Error('A Test run must keep its original Test and guidance.');
+        }
+        if (!stored.test.freshness && !stored.conclusion) {
+          throw new Error(
+            'This unfinished run predates the freshness check. Start the Test again.',
+          );
         }
         preparedTests.set(preparedPayload, { runId, progress: stored, repositories });
         return { payload: preparedPayload };
@@ -180,25 +189,42 @@ export const testRunnerHandler = {
           ? [{ featureId: entry.featureId, requirementId: entry.requirementId }]
           : [],
       );
-      const comparison = await api.getTestRunFreshness({organizationId, projectId, workItemId: taskId});
+      const comparison = await api.getTestRunFreshness({
+        organizationId,
+        projectId,
+        workItemId: taskId,
+      });
       const freshness = comparison.data.data;
-      const wording = [getSection('steps'), getSection('expectedOutcome')];
-      const {createHash} = await import('node:crypto');
+      const steps = getSection('steps');
+      const expectedOutcome = getSection('expectedOutcome');
+      const wording = [steps, expectedOutcome];
       const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(wording)).digest('hex');
       if (!freshness || digest !== freshness.wordingFingerprint) {
-        throw new Error('Test wording changed during the pre-run check. Check again before running.');
+        throw new Error(
+          'Test wording changed during the pre-run check. Check again before running.',
+        );
       }
-      const ranAnyway = freshness.changedItems.length > 0 || ['OLDER', 'UNKNOWN'].includes(freshness.scriptState);
-      if (ranAnyway && payload.testRun.acceptedFreshnessRevision !== freshness.revision) {
-        throw new Error('This Test is behind. Review the current changes and choose Run anyway before starting.');
+      const regenerate = payload.testRun.scriptAction === 'REGENERATE';
+      const behind =
+        freshness.changedItems.length > 0 || ['OLDER', 'UNKNOWN'].includes(freshness.scriptState);
+      const ranAnyway = behind && !regenerate;
+      if (
+        (behind || regenerate) &&
+        payload.testRun.acceptedFreshnessRevision !== freshness.revision
+      ) {
+        throw new Error(
+          'This Test is behind. Review the current changes and choose Run anyway before starting.',
+        );
       }
       const progress = await testRunProgress.capture(runId, {
         testId: task.id,
         testVersion: task.updatedAt,
-        freshness, ranAnyway,
+        freshness,
+        ranAnyway,
+        regenerate,
         name: task.name,
-        steps: getSection('steps'),
-        expectedOutcome: getSection('expectedOutcome'),
+        steps,
+        expectedOutcome,
         requirements,
         guidance: payload.testRun.guidance ?? null,
       });
@@ -218,15 +244,20 @@ export const testRunnerHandler = {
     const { progress, repositories } = readPreparedTest(payload);
     return `# Playwright test runner
 
-Run this one Test and verify its written expected outcome. Find the Test Service among the admitted repositories by inspecting their package scripts, Playwright config, existing tests and setup fixtures. Use the project's installed Playwright runner, configuration, authentication and fixtures. Look for the script previously committed for the captured testId using the Hey-Hey-Test trailer in the run branch's history. Read its Hey-Hey-Script path and Hey-Hey-Test-Version from that commit. Reuse the matching spec when present.
+Run this one Test and verify its written expected outcome. Find the Test Service among the admitted repositories by inspecting their package scripts, Playwright config, existing tests and setup fixtures. Use the project's installed Playwright runner, configuration, authentication and fixtures.
 
-If no matching spec exists, write a permanent spec under the project's normal test directory from the captured steps and expected outcome. Use Playwright only to execute the spec. Execute the selected spec once and inspect the actual output. After executing a newly written spec, including when its assertion fails, commit only the script on the run branch. Include these Git trailers in the commit message, substituting the captured values and repository-relative path:
+${
+  progress.test.regenerate || progress.test.freshness?.scriptState === 'NONE'
+    ? `Write a permanent spec under the project's normal test directory from the captured steps and expected outcome. Execute it once and inspect the output. Commit only the script on the run branch, including when its assertion fails. Include these Git trailers:
 Hey-Hey-Test: ${progress.test.testId}
 Hey-Hey-Test-Version: ${progress.test.testVersion}
 Hey-Hey-Script: <repository-relative path>
 Hey-Hey-Test-Wording: ${progress.test.freshness?.wordingFingerprint}
+Verify that the committed tree contains the script at that path. Include the path, full commit hash, Test version and wording fingerprint in the script field of the report submission.`
+    : `Run the previously committed script from the repository at the exact revision recorded in the pre-run check: ${progress.test.freshness?.scriptPath ?? 'see earlier Test report'} at ${progress.test.freshness?.scriptCommit ?? 'see earlier Test report'}. Verify its source Test version and wording fingerprint from the commit. Include its original path, commit, Test version and fingerprint (when recorded) in the report, including when it is out of date. If the script is unavailable, record the failure and stop.`
+}
 
-Verify that the committed tree contains the script at that path. Include script with path, full commit hash and source Test version (testVersion) in the report submission. On reuse, retain the original script commit, source version and Hey-Hey-Test-Wording fingerprint. Supply the fingerprint as wordingFingerprint. If the stored script cannot be located, report the cause instead of substituting a different script. If committing or verifying fails, record the cause in failureReason. Preserve the Test and application code.
+Use Playwright only to execute the selected spec. If committing or verifying fails, record the cause in failureReason. Preserve the Test and application code.
 
 Apply the run guidance when supplied. With no guidance, use the project's existing setup as it is. Keep credentials and sensitive URL parameters out of reports and evidence links.
 
