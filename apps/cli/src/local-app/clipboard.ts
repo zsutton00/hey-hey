@@ -17,11 +17,16 @@ const TOOLS: Record<'darwin' | 'win32' | 'linux', ClipboardTool[]> = {
 
 export type ClipboardResult = { copied: true; tool: string } | { copied: false; cause: string };
 
+/** Anything that can put the prompt on the clipboard: a platform program, or the desktop app's clipboard. */
+export interface ClipboardWriter {
+  copy(text: string): Promise<ClipboardResult>;
+}
+
 /**
  * Copies through the platform's clipboard program. Success is the program's own exit status,
  * which is why terminal escape sequences (no confirmation) are not used.
  */
-export class Clipboard {
+export class Clipboard implements ClipboardWriter {
   constructor(
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly timeoutMs = 3000,

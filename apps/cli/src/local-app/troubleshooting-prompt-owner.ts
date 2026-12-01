@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { version } from '../../package.json';
 import { StructuredServerLogger } from '../server/logger';
-import { Clipboard } from './clipboard';
+import { Clipboard, type ClipboardWriter } from './clipboard';
 import { bundledDocsDirectory, findOfflineDocs, type OfflineDocsLookup } from './offline-docs';
 import type { StartupDiagnostics } from './startup-diagnostics';
 import {
@@ -14,7 +14,12 @@ import {
   readNewestFailureEvidence,
   type TroubleshootingEvidence,
 } from './troubleshooting-evidence';
-import { buildTroubleshootingPrompt, failureHeadline } from './troubleshooting-prompt';
+import {
+  buildTroubleshootingPrompt,
+  CLI_TROUBLESHOOTING_CHANNEL,
+  failureHeadline,
+  type TroubleshootingChannel,
+} from './troubleshooting-prompt';
 import { safeStartupCause } from './startup-diagnostic-boundary';
 
 const BANNER_WIDTH = 44;
@@ -22,6 +27,19 @@ export const PROMPT_FILE = 'troubleshooting-prompt.md';
 export const TROUBLESHOOT_COMMAND = 'heyhey local troubleshoot';
 export const defaultDiagnosticsDirectory = () =>
   join(homedir(), '.heyhey', 'local-application', 'diagnostics');
+
+/** How a person gets the prompt back after it has gone from the screen. */
+export interface PromptReopening {
+  /** Completes "select it on screen or …" when the prompt could not be saved. */
+  fallback: string;
+  /** Said after the prompt is shown, to find it again later. */
+  again: string;
+}
+
+export const CLI_PROMPT_REOPENING: PromptReopening = {
+  fallback: `run ${TROUBLESHOOT_COMMAND}`,
+  again: `Show it again with: ${TROUBLESHOOT_COMMAND}`,
+};
 
 export interface PreparedPrompt {
   text: string;
@@ -39,10 +57,12 @@ export class TroubleshootingPrompt {
   private announced = false;
 
   constructor(
-    private readonly clipboard = new Clipboard(),
+    private readonly clipboard: ClipboardWriter = new Clipboard(),
     private readonly cliVersion = version,
     private readonly write: (text: string) => void = (text) => console.log(text),
     private readonly docsDirectory: () => Promise<string> = bundledDocsDirectory,
+    private readonly reopening: PromptReopening = CLI_PROMPT_REOPENING,
+    private readonly channel: TroubleshootingChannel = CLI_TROUBLESHOOTING_CHANNEL,
   ) {}
 
   /** After the screen closes the frame is gone, so say where the prompt is and how to see it again. */
@@ -118,12 +138,12 @@ export class TroubleshootingPrompt {
   savedLine(prepared: PreparedPrompt): string {
     return prepared.savedPath
       ? `Saved to ${prepared.savedPath}.`
-      : `The prompt could not be saved (${prepared.saveFailure ?? 'unknown reason'}); select it on screen or run ${TROUBLESHOOT_COMMAND}.`;
+      : `The prompt could not be saved (${prepared.saveFailure ?? 'unknown reason'}); select it on screen or ${this.reopening.fallback}.`;
   }
 
   /** What to say after the screen is gone: the saved path and how to get the prompt again. */
   afterwards(prepared: PreparedPrompt): string {
-    return `Troubleshooting prompt: ${this.savedLine(prepared)} Show it again with: ${TROUBLESHOOT_COMMAND}`;
+    return `Troubleshooting prompt: ${this.savedLine(prepared)} ${this.reopening.again}`;
   }
 
   private async prepare(evidence: TroubleshootingEvidence): Promise<PreparedPrompt> {
@@ -131,6 +151,7 @@ export class TroubleshootingPrompt {
       evidence,
       docs: await this.docs(),
       runningCliVersion: this.cliVersion,
+      channel: this.channel,
     });
     const headline = failureHeadline(evidence);
     try {
