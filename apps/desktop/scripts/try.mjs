@@ -2,9 +2,9 @@
 // Remembers runtimes, builds and test installs so nobody has to track versions or paths.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +13,7 @@ const workspace = join(homedir(), 'Library/Caches/dev.heyhey.desktop-local');
 const runtimes = join(workspace, 'runtimes');
 const builds = join(workspace, 'builds');
 const statePath = join(workspace, 'state.json');
+const keptBuilds = 5;
 const prompt = createInterface({ input: process.stdin, output: process.stdout });
 
 async function loadState() {
@@ -115,6 +116,8 @@ async function newBuild(state) {
   run(process.execPath, ['apps/desktop/scripts/release.mjs', mode, version, runtime, output]);
   const build = { version, mode, app: join(output, 'Hey Hey.app'), builtAt: new Date().toISOString() };
   state.builds.push(build);
+  const dropped = state.builds.splice(0, Math.max(0, state.builds.length - keptBuilds));
+  await Promise.all(dropped.map((old) => rm(dirname(old.app), { recursive: true, force: true })));
   await saveState(state);
   return build;
 }
@@ -124,11 +127,13 @@ async function pickBuild(state, { newerThan } = {}) {
     .filter((build) => existsSync(build.app))
     .filter((build) => !newerThan || compareVersions(build.version, newerThan) > 0)
     .reverse();
-  const options = usable.slice(0, 5).map((build) => ({
-    label: `Use ${build.version} (${build.mode}, built ${age(build.builtAt)})`,
-    value: build,
-  }));
-  options.push({ label: 'Build a new version from this checkout', value: null });
+  const options = [
+    { label: 'Build a new version from this checkout', value: null },
+    ...usable.slice(0, keptBuilds).map((build) => ({
+      label: `Use ${build.version} (${build.mode}, built ${age(build.builtAt)})`,
+      value: build,
+    })),
+  ];
   return (await choose('Which app build?', options)) ?? newBuild(state);
 }
 
