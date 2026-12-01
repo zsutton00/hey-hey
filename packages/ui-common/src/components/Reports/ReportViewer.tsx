@@ -236,7 +236,7 @@ const renderReportBody = (
     case ReportType.ChangeWalkthrough:
       return renderChangeWalkthroughReport(report, reportTestId);
     case ReportType.Review:
-      return renderReviewReport(report, reportTestId);
+      return renderReviewReport(report, reportTestId, !evaluationOutput);
     case ReportType.EvidencePipeline:
       return (
         <EvidencePipelineReport
@@ -493,6 +493,7 @@ const isDefectRatedReview = (
 const renderReviewReport = (
   report: ReportDto,
   reportTestId: string,
+  offersSessions: boolean,
 ): React.ReactElement => {
   const payload = report.payload as ReviewReportPayload;
 
@@ -500,6 +501,7 @@ const renderReviewReport = (
     if (isDefectRatedReview(report.schemaVersion, payload)) {
       return (
         <ReviewReport
+          offersSessions={offersSessions}
           payload={payload}
           report={report}
           reportTestId={reportTestId}
@@ -509,6 +511,7 @@ const renderReviewReport = (
 
     return (
       <ReachabilityReviewReport
+        offersSessions={offersSessions}
         payload={payload}
         report={report}
         reportTestId={reportTestId}

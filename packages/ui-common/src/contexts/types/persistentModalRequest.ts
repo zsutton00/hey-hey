@@ -25,6 +25,19 @@ const discuss = z
     contextPreview: z.string().optional(),
   })
   .strict();
+const reviewFinding = z
+  .object({
+    type: z.literal("reviewFinding"),
+    ...scope,
+    reportId: z.string().min(1),
+    reportTitle: z.string().min(1),
+    /** The session that saved the report. */
+    agentSessionId: z.string().min(1),
+    findingPosition: z.number().int().positive(),
+    /** The whole finding, as shown and as sent. */
+    findingMarkdown: z.string().min(1),
+  })
+  .strict();
 const triage = z.object({ type: z.literal("triage"), ...scope }).strict();
 const preview = z
   .object({
@@ -56,9 +69,15 @@ const preview = z
     ]),
   })
   .strict();
-const schema = z.discriminatedUnion("type", [discuss, triage, preview]);
+const schema = z.discriminatedUnion("type", [
+  discuss,
+  reviewFinding,
+  triage,
+  preview,
+]);
 export type PersistentModalRequest = z.infer<typeof schema>;
 export type DiscussOpeningRequest = z.infer<typeof discuss>;
+export type ReviewFindingOpeningRequest = z.infer<typeof reviewFinding>;
 
 /** Inspect descriptors before parsing: accessors must never execute at this boundary. */
 export function isPlainOpeningData(
@@ -115,6 +134,8 @@ export function persistentModalIdentity(
   switch (request.type) {
     case "discuss":
       return `${prefix}:${request.entityType}:${request.entityId}`;
+    case "reviewFinding":
+      return `${prefix}:${request.reportId}:${request.findingPosition}`;
     case "triage":
       return prefix;
     case "preview": {

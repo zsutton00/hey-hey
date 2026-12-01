@@ -64,6 +64,9 @@ export const CODE_REVIEW_SURFACE_ID = "code-review";
  */
 export const COMMIT_SURFACE_ID = "commit";
 
+/** Stable memory id for the Quick session started from a Review finding. */
+export const REVIEW_FINDING_SURFACE_ID = "review-finding";
+
 /** Stable memory id for generic entity-conversation route setup. */
 export const ENTITY_CONVERSATION_SURFACE_ID = "entity-conversation";
 

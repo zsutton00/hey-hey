@@ -18,6 +18,10 @@ import type {
   AgentSessionInteractionAccess,
   BoundStartSessionInput,
 } from "./AgentOperationCoordinator";
+import type { AgentOperationSnapshot } from "./agentOperationReducer";
+import type { LaunchPlaces } from "../launchPlaceChoices";
+import isEqual from "lodash/isEqual.js";
+import { log } from "../../../utils/logger";
 import {
   toOpenApiConversationId,
   toOpenApiProjectId,
@@ -54,6 +58,11 @@ export interface AgentSessionLaunchBinding {
     /** Typed, versioned configuration persisted on the session and sent with the start. */
     config: AgentSessionConfig;
   };
+  /**
+   * Where each Service works, sent with the start. The caller saves the same
+   * places in `runtime.config`.
+   */
+  places?: LaunchPlaces;
   conversation:
     | { kind: "new"; body: CreateAgentSessionConversationDto }
     | { kind: "existingWorkflow"; conversationId: string; workflowId: string };
@@ -80,6 +89,8 @@ export interface AgentSessionLaunchAttempt {
   session: AgentSessionDto | null;
   conversationId: string | null;
   boundMachineId: string | null;
+  /** The configuration last saved on the session. */
+  savedConfig: AgentSessionConfig | null;
   /** Recorded once a start was submitted; a retry returns it instead of resubmitting. */
   outcome: AgentOperationResult | null;
   inFlight: Promise<AgentSessionLaunchResult> | null;
@@ -90,6 +101,7 @@ export const newAgentSessionLaunchAttempt = (): AgentSessionLaunchAttempt => ({
   session: null,
   conversationId: null,
   boundMachineId: null,
+  savedConfig: null,
   outcome: null,
   inFlight: null,
 });
@@ -133,9 +145,17 @@ export interface AgentSessionLaunchDependencies {
   bindMachine(
     input: Pick<
       UpdateAgentSessionRecordInput,
-      "organizationId" | "projectId" | "agentSessionId" | "machineId"
+      "organizationId" | "projectId" | "agentSessionId" | "machineId" | "config"
     >,
   ): Promise<UpdateAgentSessionRecordResult>;
+  /** The platform's current record of a session this launch created. */
+  readSession(input: {
+    organizationId: string;
+    projectId: string;
+    agentSessionId: string;
+  }): Promise<AgentSessionDto>;
+  /** The platform's record of a start this launch submitted. */
+  reconcileStart(operationId: string): Promise<AgentOperationSnapshot>;
   createConversation(variables: {
     organizationId: string;
     projectId: string;
@@ -162,7 +182,7 @@ const buildIntent = (
   session: AgentSessionDto,
   conversationId: string,
 ): BoundStartSessionInput["intent"] => {
-  const { runtime, start, session: scope } = binding;
+  const { runtime, start, session: scope, places } = binding;
   return {
     ...(start.handlerPromptType
       ? { handlerPromptType: start.handlerPromptType }
@@ -184,6 +204,12 @@ const buildIntent = (
       : {}),
     ...(scope.launchServiceId
       ? { launchServiceId: scope.launchServiceId }
+      : {}),
+    ...(places?.worktree
+      ? { worktree: { enabled: true, branch: places.worktree } }
+      : {}),
+    ...(places?.servicePlaceChoices?.length
+      ? { servicePlaceChoices: places.servicePlaceChoices }
       : {}),
     contextMetadata: buildContextMetadata(binding, session.id),
   };
@@ -229,8 +255,7 @@ const settled = (
 };
 
 type Prepared<T> =
-  | { ok: true; value: T }
-  | { ok: false; result: AgentSessionLaunchResult };
+  { ok: true; value: T } | { ok: false; result: AgentSessionLaunchResult };
 
 const prepareSession = async (
   deps: AgentSessionLaunchDependencies,
@@ -264,6 +289,7 @@ const prepareSession = async (
       },
     });
     attempt.session = created;
+    attempt.savedConfig = runtime.config;
     return { ok: true, value: created };
   } catch (error) {
     return {
@@ -286,7 +312,10 @@ const bindMachine = async (
   session: AgentSessionDto,
   machineId: string,
 ): Promise<Prepared<AgentSessionDto>> => {
-  if (attempt.boundMachineId === machineId) {
+  const { config } = binding.runtime;
+  // A retry may carry different configuration than the session was saved with.
+  const configChanged = !isEqual(attempt.savedConfig, config);
+  if (attempt.boundMachineId === machineId && !configChanged) {
     return { ok: true, value: session };
   }
   const bound = await deps.bindMachine({
@@ -294,6 +323,7 @@ const bindMachine = async (
     projectId: binding.projectId,
     agentSessionId: session.id,
     machineId,
+    ...(configChanged ? { config } : {}),
   });
   if (!bound.ok) {
     return {
@@ -303,6 +333,7 @@ const bindMachine = async (
   }
   attempt.session = bound.session;
   attempt.boundMachineId = machineId;
+  attempt.savedConfig = config;
   return { ok: true, value: bound.session };
 };
 
@@ -310,6 +341,29 @@ interface PreparedConversation {
   session: AgentSessionDto;
   conversationId: string;
 }
+
+const readRecordedConversation = async (
+  deps: AgentSessionLaunchDependencies,
+  binding: AgentSessionLaunchBinding,
+  session: AgentSessionDto,
+): Promise<PreparedConversation | null> => {
+  try {
+    const current = await deps.readSession({
+      organizationId: binding.organizationId,
+      projectId: binding.projectId,
+      agentSessionId: session.id,
+    });
+    return current.conversationId
+      ? { session: current, conversationId: current.conversationId }
+      : null;
+  } catch (error) {
+    log.warn("api", "agent_launch.session_read_failed", {
+      agentSessionId: session.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+};
 
 const prepareConversation = async (
   deps: AgentSessionLaunchDependencies,
@@ -347,6 +401,14 @@ const prepareConversation = async (
       },
     };
   } catch (error) {
+    // The platform may have attached the Conversation before the response was
+    // lost, and refuses a second one, so adopt the one it recorded.
+    const recorded = await readRecordedConversation(deps, binding, session);
+    if (recorded) {
+      attempt.conversationId = recorded.conversationId;
+      attempt.session = recorded.session;
+      return { ok: true, value: recorded };
+    }
     return {
       ok: false,
       result: failure(
@@ -447,4 +509,62 @@ export const launchAgentSession = (
   });
   attempt.inFlight = run;
   return run;
+};
+
+const isNotFound = (error: unknown): boolean =>
+  (error as { response?: { status?: number } } | null)?.response?.status ===
+  404;
+
+/**
+ * Asks the platform what became of the last submitted start before the user
+ * retries it. Null means no run came of it, so a new start is safe; otherwise
+ * the result says that it did start, or why that cannot be ruled out yet.
+ */
+export const reconcileLaunchForRetry = async (
+  deps: AgentSessionLaunchDependencies,
+  attempt: AgentSessionLaunchAttempt,
+): Promise<AgentSessionLaunchResult | null> => {
+  const { outcome } = attempt;
+  if (!outcome) {
+    return null;
+  }
+  if (outcome.state === "accepted" || outcome.state === "succeeded") {
+    return settled(attempt, outcome);
+  }
+  let recorded: AgentOperationSnapshot;
+  try {
+    recorded = await deps.reconcileStart(attempt.operationId);
+  } catch (error) {
+    // The platform never recorded this start, for example because
+    // authorization was refused before it was submitted.
+    if (isNotFound(error)) {
+      return null;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    log.warn("api", "agent_launch.reconcile_failed", {
+      operationId: attempt.operationId,
+      error: message,
+    });
+    return failure(
+      "start",
+      `Could not confirm whether the previous start went through. ${message}`,
+      attempt,
+    );
+  }
+  switch (recorded.state) {
+    case "accepted":
+    case "succeeded":
+      attempt.outcome = recorded;
+      return settled(attempt, recorded);
+    case "failed":
+    case "denied":
+    case "cancelled":
+      return null;
+    default:
+      return failure(
+        "start",
+        "The previous start is still being confirmed. Try again in a moment.",
+        attempt,
+      );
+  }
 };
