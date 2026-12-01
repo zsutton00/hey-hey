@@ -742,7 +742,7 @@ describe('Work-item change-set projection shapes', () => {
         shape('DIAGRAM groups section replace'),
       );
       expect(workItemKeys).toEqual(
-        [key(DIAGRAM), key(ELEMENT), key(OTHER_ELEMENT)].sort(),
+        [DIAGRAM, ELEMENT, OTHER_ELEMENT, START_ELEMENT].map(key).sort(),
       );
     });
 

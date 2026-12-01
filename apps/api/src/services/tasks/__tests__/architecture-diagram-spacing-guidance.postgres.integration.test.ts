@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   startInMemoryPostgres,
   type InMemoryPostgres,
@@ -93,6 +93,20 @@ describe('Architecture Diagram spacing guidance migration', () => {
     await prisma.workItemType.create({
       data: {
         ...definition,
+        sectionDefinitions: definition.sectionDefinitions ?? Prisma.JsonNull,
+        allowedParentTypes: definition.allowedParentTypes ?? Prisma.JsonNull,
+        edgeTargets: definition.edgeTargets ?? Prisma.JsonNull,
+        statuses: definition.statuses ?? Prisma.JsonNull,
+        requiredScalars: definition.requiredScalars ?? Prisma.JsonNull,
+        forbiddenScalars: definition.forbiddenScalars ?? Prisma.JsonNull,
+        parentage: definition.parentage ?? Prisma.JsonNull,
+        tracking: definition.tracking ?? Prisma.JsonNull,
+        agentSettableStatuses:
+          definition.agentSettableStatuses ?? Prisma.JsonNull,
+        anchorableReportTypes:
+          definition.anchorableReportTypes ?? Prisma.JsonNull,
+        acceptedConfigKinds: definition.acceptedConfigKinds ?? Prisma.JsonNull,
+        capabilities: definition.capabilities ?? Prisma.JsonNull,
         sessionRoleGuidance: sessionRoleGuidance ?? undefined,
         graphConfiguration: graphConfiguration ?? undefined,
         projectId,
@@ -100,7 +114,7 @@ describe('Architecture Diagram spacing guidance migration', () => {
           ...canonical,
           create: withoutNote(canonical.create),
           edit: withoutNote(canonical.edit),
-        } as unknown as Prisma.InputJsonValue,
+        },
       },
     });
 

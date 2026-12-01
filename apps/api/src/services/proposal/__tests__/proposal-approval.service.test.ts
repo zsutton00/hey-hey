@@ -711,7 +711,14 @@ describe('ProposalApprovalService', () => {
                 tags: [],
                 sections: [],
               };
-        const reviewedFuture = { result: content } as any;
+        const reviewedFuture = {
+          baseline: {
+            kind: 'LIVE',
+            revision: 'live-revision-1',
+            content: { ...content, name: 'Current content' },
+          },
+          result: content,
+        } as any;
         const stage = jest.spyOn(futureRevisions, 'stageFutureRevision');
         try {
           const result = await service.applyInTransaction(

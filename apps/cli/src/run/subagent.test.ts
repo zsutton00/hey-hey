@@ -1,5 +1,5 @@
 import { oneMessageInputs } from '../agents/run-eval/eval-case-inputs.fixture';
-import { evalJudgeHandler, parseEvalJudgeOutput } from '../agents/run-eval/eval-judge.handler';
+import { evalJudgeHandler } from '../agents/run-eval/eval-judge.handler';
 import type { EvalRunCaseInput } from '@hey-hey/contracts/api/models';
 import {
   childPlatformMcpProxies,
@@ -231,7 +231,7 @@ const makeSubAgent = (
 
 describe('SubAgent — unified runtime contract', () => {
   it.each(['claude', 'codex'] as const)(
-    'judges supplied evidence with no %s tools or prior reports',
+    'gives the %s judge only the supplied evidence and denies external tools',
     async (provider) => {
       const caseInput: EvalRunCaseInput = {
         id: 'case',
@@ -244,17 +244,11 @@ describe('SubAgent — unified runtime contract', () => {
         },
         grading: { checks: [], rubric: [] },
       };
-      const answer = JSON.stringify({
-        checkResults: [],
-        recognition: { recognized: true, explanation: 'Evidence supplied' },
-        quality: [],
-      });
+      const answer = 'Assessment submitted.';
       let permission: unknown;
       if (provider === 'claude') {
         startSessionMock.mockImplementationOnce(async (config) => {
           expect(config).toMatchObject({ mcpServers: {}, allowedTools: [] });
-          expect(JSON.stringify(config)).toContain('Recorded situation');
-          expect(JSON.stringify(config)).toContain('Recorded answer');
           const decide = onPermissionRequestMock.mock.calls.at(-1)![0] as (
             name: string,
             input: unknown,
@@ -321,15 +315,17 @@ describe('SubAgent — unified runtime contract', () => {
         expect(permission).toMatchObject({ behavior: 'deny' });
       }
       expect(result.assistantCompleted).toBe(true);
-      expect(
-        parseEvalJudgeOutput(result.outputText!, caseInput, 'now').recognition.recognized,
-      ).toBe(true);
+      expect(result.outputText).toBe(answer);
       expect(result.usage).not.toHaveProperty('inputTokens');
       expect(result.usage).not.toHaveProperty('outputTokens');
       const config = (
         provider === 'claude' ? startSessionMock : codexStartSessionMock
       ).mock.calls.at(-1)![0];
-      expect(JSON.stringify(config)).not.toContain('SECRET-REPORT');
+      const providerConfig = JSON.stringify(config);
+      expect(providerConfig).toContain('Recorded situation');
+      expect(providerConfig).toContain('Recorded answer');
+      expect(providerConfig).toContain('submit_eval_assessment');
+      expect(providerConfig).not.toContain('SECRET-REPORT');
     },
   );
 
