@@ -1,3 +1,4 @@
+import { startEventLoopMonitor } from './process-stall-diagnostics';
 import { SharedBrowserSettingsStore } from '../browser/shared-browser-settings';
 import { join } from 'node:path';
 import { CliState } from '../credentials/cli-state';
@@ -84,6 +85,7 @@ export class LocalAgentInfrastructure {
   private initialization: Promise<void> | null = null;
   private _initialAccessToken: string | null = null;
   private disposed = false;
+  private stopEventLoopMonitor?: () => void;
 
   public constructor(options: LocalAgentInfrastructureOptions = {}) {
     const state = options.state ?? new CliState();
@@ -255,6 +257,7 @@ export class LocalAgentInfrastructure {
 
   private async initializeOnce(): Promise<void> {
     this.logger.debug('local.infrastructure.initialize.started');
+    this.stopEventLoopMonitor ??= startEventLoopMonitor(this.diagnosticFeed);
     this.processFailureReporter.start();
     const runStoreStartedAt = Date.now();
     this.logger.debug('local.infrastructure.run_store.initialize_started');
@@ -335,6 +338,7 @@ export class LocalAgentInfrastructure {
     if (this.disposed) return;
     this.disposed = true;
     this.logger.debug('local.infrastructure.dispose.started');
+    this.stopEventLoopMonitor?.();
     this.processFailureReporter.dispose();
     this.platformWebSocketManager.disconnect();
     // Closing on exit also releases the profile lock for the next launch.
