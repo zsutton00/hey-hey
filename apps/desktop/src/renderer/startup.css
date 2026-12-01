@@ -149,13 +149,38 @@ h1 {
 }
 .step {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
   gap: 0.25rem 0.65rem;
   padding: 0.8rem 0;
   font-size: 0.9rem;
 }
 .step + .step {
   border-top: 1px solid rgb(255 255 255 / 16%);
+}
+.step-marker {
+  display: grid;
+  place-items: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  border: 1px solid rgb(255 255 255 / 55%);
+  border-radius: 50%;
+  font-size: 0.75rem;
+}
+.step[data-status='complete'] .step-marker {
+  border-color: #3fa7b5;
+  background: #3fa7b5;
+  color: #fff;
+}
+/* The running step: an accent ring, as the First Launch preview draws it. */
+.step[data-status='current'] .step-marker {
+  border: 2px solid #3fa7b5;
+  background: #3fa7b5;
+  box-shadow: inset 0 0 0 3px #444;
+}
+.step[data-status='failed'] .step-marker {
+  border-color: #ff9d90;
+  color: #ff9d90;
 }
 .step-label {
   font-weight: 500;
@@ -164,12 +189,14 @@ h1 {
   font-weight: 700;
 }
 .step-status,
-.step-note {
+.step-note,
+.step-elapsed {
   color: rgb(255 255 255 / 75%);
   font-size: 0.77rem;
 }
-.step-note {
-  grid-column: 1 / -1;
+.step-note,
+.step-elapsed {
+  grid-column: 2 / -1;
 }
 .step[data-status='current'] .step-status {
   color: #80d5de;

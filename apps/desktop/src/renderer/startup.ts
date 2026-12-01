@@ -1,6 +1,6 @@
 import { SPLASH_DURATION_MS, SPLASH_TIMEOUT_MS } from '../splash-gate.ts';
 import type { StartupApi, StartupDetails } from '../startup-bridge.ts';
-import type { StartupStep, StartupView } from '../startup-view.ts';
+import { formatElapsed, type StartupStep, type StartupView } from '../startup-view.ts';
 
 declare global {
   interface Window {
@@ -13,6 +13,13 @@ const STATUS_TEXT: Record<StartupStep['status'], string> = {
   current: 'In progress',
   waiting: 'Waiting',
   failed: 'Failed',
+};
+
+const MARKER_TEXT: Record<StartupStep['status'], string> = {
+  complete: '✓',
+  current: '',
+  waiting: '',
+  failed: '!',
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -53,6 +60,30 @@ let watchdog: ReturnType<typeof setTimeout> | undefined;
 let detailsOpen = false;
 let latest: StartupView | null = null;
 let detailsRequest = 0;
+let runningSince: number | undefined;
+let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+
+function elapsedText(startedAt: number): string {
+  return `Elapsed ${formatElapsed(Date.now() - startedAt)}`;
+}
+
+/** Moves only the running row's elapsed text, so the live list is not rebuilt every second. */
+function tickElapsed(): void {
+  const node = stepList.querySelector<HTMLElement>('.step-elapsed');
+  if (node && runningSince !== undefined) {
+    node.textContent = elapsedText(runningSince);
+  }
+}
+
+function followRunningStep(startedAt: number | undefined): void {
+  runningSince = startedAt;
+  if (startedAt === undefined) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+    return;
+  }
+  elapsedTimer ??= setInterval(tickElapsed, 1_000);
+}
 
 function renderSteps(view: StartupView): void {
   stepList.replaceChildren(
@@ -60,7 +91,10 @@ function renderSteps(view: StartupView): void {
       const item = element('li', 'step');
       item.dataset['testid'] = `${step.id}-step`;
       item.dataset['status'] = step.status;
+      const marker = element('span', 'step-marker', MARKER_TEXT[step.status]);
+      marker.setAttribute('aria-hidden', 'true');
       item.append(
+        marker,
         element('span', 'step-label', step.label),
         element('span', 'step-status', STATUS_TEXT[step.status]),
       );
@@ -70,6 +104,12 @@ function renderSteps(view: StartupView): void {
           : step.note;
       if (note) {
         item.append(element('span', 'step-note', note));
+      }
+      if (step.startedAt !== undefined) {
+        const elapsed = element('span', 'step-elapsed', elapsedText(step.startedAt));
+        // Hidden from assistive technology: announcing every tick would drown the step changes.
+        elapsed.setAttribute('aria-hidden', 'true');
+        item.append(elapsed);
       }
       return item;
     }),
@@ -159,6 +199,7 @@ function render(view: StartupView): void {
   }
   heading.textContent = view.heading;
   renderSteps(view);
+  followRunningStep(view.steps.find((step) => step.startedAt !== undefined)?.startedAt);
   retry.hidden = view.failure === null;
   cleanUp.hidden = !view.failure?.canCleanUp;
   if (detailsOpen) {

@@ -32,6 +32,12 @@ import { migrateWorkspace } from '../migrations.mjs';
 import { collectNativeEvidence } from './native-evidence.ts';
 import { NativeChild, runTool, type ProcessOptions, type StopOutcome } from './native-process.ts';
 import {
+  idleServiceSteps,
+  SERVICE_STEPS,
+  type ServiceStep,
+  type ServiceSteps,
+} from './service-steps.ts';
+import {
   ChildOwnershipError,
   ChildStopError,
   markerBelongsToProfile,
@@ -100,6 +106,7 @@ export type SupervisorState =
       /** Null until the model on disk has been checked. */
       modelNeeded: boolean | null;
       detail: DownloadDetail | null;
+      steps: ServiceSteps;
     }
   | { kind: 'ready'; origin: string; workspaceUrl: string; modelDownloaded: boolean }
   | {
@@ -107,6 +114,7 @@ export type SupervisorState =
       stage: NativeStartupStage;
       modelNeeded: boolean | null;
       failure: StartupFailure;
+      steps: ServiceSteps;
     }
   | { kind: 'stopping' }
   | { kind: 'stopped' };
@@ -163,6 +171,15 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/** Startup fails only inside the step that was running, so that step is the one that failed. */
+function failRunningStep(steps: ServiceSteps): ServiceSteps {
+  const running = SERVICE_STEPS.find((step) => steps[step].phase === 'started');
+  if (running === undefined) {
+    return steps;
+  }
+  return { ...steps, [running]: { ...steps[running], phase: 'failed' } };
+}
+
 /**
  * Runs Hey Hey's services as native processes from the app bundle, entirely under the profile's
  * lifecycle lock. Starts them in dependency order and opens the browser-facing origin last, so
@@ -174,6 +191,7 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
     stage: 'Locking the workspace data',
     modelNeeded: null,
     detail: null,
+    steps: idleServiceSteps(),
   };
 
   readonly profile: DesktopProfile;
@@ -187,6 +205,7 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
   private attempt = 0;
   private releaseLock: (() => Promise<void>) | undefined;
   private modelNeeded: boolean | null = null;
+  private steps: ServiceSteps = idleServiceSteps();
   private starting: Promise<boolean> | undefined;
   private cancelled = false;
   private browserHandoff: (() => Promise<string>) | undefined;
@@ -240,6 +259,7 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
   private async startOnce(): Promise<boolean> {
     this.cancelled = false;
     this.beginAttempt();
+    this.steps = idleServiceSteps();
     let stage: NativeStartupStage = 'Locking the workspace data';
     let modelDownloaded = false;
     const enter = (next: NativeStartupStage) => {
@@ -248,7 +268,13 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
       }
       stage = next;
       this.logger.info('local.application.state', { state: 'progress', action: next });
-      this.show({ kind: 'starting', stage, modelNeeded: this.modelNeeded, detail: null });
+      this.show({
+        kind: 'starting',
+        stage,
+        modelNeeded: this.modelNeeded,
+        detail: null,
+        steps: this.steps,
+      });
     };
 
     try {
@@ -306,15 +332,16 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
       }
 
       enter('Starting the private API');
-      await this.startApi(manifest, secrets, endpoints);
+      await this.runStep('api', () => this.startApi(manifest, secrets, endpoints));
 
       enter('Starting graph and search');
-      await this.startGraphSearch(secrets, endpoints);
+      await this.runStep('graph-search', () => this.startGraphSearch(secrets, endpoints));
 
       enter('Starting the Agent Bridge');
-      await this.startBridge(manifest, endpoints);
+      await this.runStep('bridge', () => this.startBridge(manifest, endpoints));
 
       enter('Opening the workspace');
+      this.reportStep('workspace', 'started');
       await this.startUi(manifest, endpoints);
 
       if (recorded !== this.options.release) {
@@ -347,6 +374,8 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
       this.browserHandoff = browserHandoff;
       this.ingress.admit();
       this.children.get('bridge')?.send('workspace-ready');
+      // Reported before the ready state, so the last row shows complete before the workspace opens.
+      this.reportStep('workspace', 'ready');
       this.logger.info('local.native.ready', { webPort: ports.web, modelDownloaded });
       this.show({
         kind: 'ready',
@@ -456,10 +485,12 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
     const cause = safeStartupCause(error);
     const message =
       error instanceof Error ? error.message : 'Startup failed for an unknown reason.';
+    this.steps = failRunningStep(this.steps);
     this.show({
       kind: 'failed',
       stage,
       modelNeeded: this.modelNeeded,
+      steps: this.steps,
       failure: {
         code: cause.code,
         message: `${stage}: ${message}${cleanupMessage}`,
@@ -590,6 +621,22 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
         this.logger.error('local.native.readiness_timeout', { service: child.service });
       }
       throw error;
+    }
+  }
+
+  /** Runs one service start, reporting it started and then ready. A throw leaves it started. */
+  private async runStep(step: ServiceStep, start: () => Promise<void>): Promise<void> {
+    this.reportStep(step, 'started');
+    await start();
+    this.reportStep(step, 'ready');
+  }
+
+  /** Records a step's progress and, while startup runs, tells the state's listeners. */
+  private reportStep(step: ServiceStep, phase: 'started' | 'ready'): void {
+    const startedAt = phase === 'started' ? Date.now() : this.steps[step].startedAt;
+    this.steps = { ...this.steps, [step]: { phase, startedAt } };
+    if (this.state.kind === 'starting') {
+      this.show({ ...this.state, steps: this.steps });
     }
   }
 
@@ -808,6 +855,8 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
         cwd: this.profile.directory,
         env: {
           ...this.baseEnvironment(),
+          // Disable the bundled ONNX collector before the native library is loaded.
+          ORT_DISABLE_TELEMETRY: '1',
           GRAPH_SEARCH_DATABASE_URL: `postgres://graph_search:${secrets.graph}@${LOOPBACK}:${String(endpoints.postgres)}/heyhey_graph_search`,
           GRAPH_SEARCH_BIND: `${LOOPBACK}:${String(endpoints.graphSearch)}`,
           GRAPH_SEARCH_JWKS_URL: `http://${LOOPBACK}:${String(endpoints.api)}/api/v1/auth/jwks`,

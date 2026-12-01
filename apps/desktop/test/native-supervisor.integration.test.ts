@@ -27,6 +27,7 @@ import {
   type SupervisorState,
 } from '../src/native-supervisor.ts';
 import { QuitCheckpoint, type QuitConversation } from '../src/quit-checkpoint.ts';
+import { idleServiceSteps, SERVICE_STEPS } from '../src/service-steps.ts';
 import { repository, temporaryDirectory } from './fake-runtime.ts';
 
 const runtimeDirectory = process.env['HEYHEY_DESKTOP_RUNTIME'];
@@ -114,11 +115,27 @@ async function webPort(profile: string): Promise<number> {
   return JSON.parse(await readFile(join(profile, 'ports.json'), 'utf8')).web;
 }
 
-/** Records every stage, and whether the browser-facing port accepted connections at that stage. */
+/**
+ * Records every stage, whether the browser-facing port accepted connections at that stage, and
+ * each service step's reported transitions in order, ending with the ready state.
+ */
 function watch(app: NativeSupervisor, profile: string) {
   const stages: string[] = [];
+  const steps: string[] = [];
   const earlyIngress: Array<Promise<string | null>> = [];
+  let previous = idleServiceSteps();
   app.on('change', (state: SupervisorState) => {
+    if (state.kind === 'ready') {
+      steps.push('ready');
+    }
+    if (state.kind === 'starting' || state.kind === 'failed') {
+      for (const step of SERVICE_STEPS) {
+        if (state.steps[step].phase !== previous[step].phase) {
+          steps.push(`${step}:${state.steps[step].phase}`);
+        }
+      }
+      previous = state.steps;
+    }
     if (state.kind !== 'starting' || stages.at(-1) === state.stage) {
       return;
     }
@@ -135,6 +152,7 @@ function watch(app: NativeSupervisor, profile: string) {
   });
   return {
     stages,
+    steps,
     async ingressBeforeReady(): Promise<string[]> {
       return (await Promise.all(earlyIngress)).filter((stage) => stage !== null);
     },
@@ -228,6 +246,19 @@ test(
       'Starting graph and search',
       'Starting the Agent Bridge',
       'Opening the workspace',
+    ]);
+    // Each service reports started, then ready, in start order. The workspace completes before
+    // the ready state, so its row is complete before the workspace opens.
+    assert.deepEqual(progress.steps, [
+      'api:started',
+      'api:ready',
+      'graph-search:started',
+      'graph-search:ready',
+      'bridge:started',
+      'bridge:ready',
+      'workspace:started',
+      'workspace:ready',
+      'ready',
     ]);
     assert.deepEqual(await progress.ingressBeforeReady(), []);
     assert.equal(first.state.kind, 'ready');
@@ -374,11 +405,18 @@ test(
     }, 100);
     t.after(() => clearInterval(probe));
     const readyStates: SupervisorState[] = [];
+    let graphKilled = false;
     const killGraph = (state: SupervisorState) => {
       if (state.kind === 'ready') {
         readyStates.push(state);
       }
-      if (state.kind === 'starting' && state.stage === 'Starting the Agent Bridge') {
+      // The stage is announced again as each step reports, so kill the graph service only once.
+      if (
+        state.kind === 'starting' &&
+        state.stage === 'Starting the Agent Bridge' &&
+        !graphKilled
+      ) {
+        graphKilled = true;
         const children = JSON.parse(readFileSync(join(profile, 'children.json'), 'utf8'));
         const graph = children.find(
           (child: { service: string }) => child.service === 'graph-search',
@@ -395,6 +433,10 @@ test(
     assert.deepEqual(readyStates, []);
     assert.deepEqual(admitted, []);
     assert.equal(app.state.kind === 'failed' && app.state.failure.code, 'CHILD_EXITED');
+    // The step that failed is marked failed; none is left in progress.
+    const failedState = app.state;
+    assert.ok(failedState.kind === 'failed');
+    assert.ok(SERVICE_STEPS.every((step) => failedState.steps[step].phase !== 'started'));
     assert.equal(await accepts(await webPort(profile)), false);
     const prompt = await app.troubleshootingPrompt();
     assert.ok(prompt?.savedPath);
