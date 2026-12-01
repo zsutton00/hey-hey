@@ -7,8 +7,12 @@ import {
   fetchDemoSandboxAvailable,
   landingCtaByState,
 } from "../../components/Homepage/landingPageCta";
+import { landingMoleculeMarkup } from "../../components/Homepage/landingHeroMolecule";
+import { getMacDownloadUrl } from "../../components/Homepage/landingRuntimeConfig";
+import "../../components/Homepage/landingHero.css";
 import "./landing.css";
 import { startLandingAnalytics } from "./landingAnalytics";
+import { wasSignedIn } from "./signInMemory";
 
 // Copy is shared with the in-app home page; no application runtime is imported.
 const escapeHtml = (value: string) =>
@@ -24,12 +28,52 @@ const escapeHtml = (value: string) =>
       })[char]!,
   );
 
+type LandingEntry = (typeof landingCtaByState)["signed-out"][
+  "primary" | "demo" | "secondary"];
+
+const entryCard = (entry: LandingEntry, modifier = "") => `
+  <a class="landing-entry__card${modifier}" href="${entry.path}">
+    <svg class="landing-entry__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${entry.iconPath}" /></svg>
+    <span class="landing-entry__title">${escapeHtml(entry.label)}</span>
+    <span class="landing-entry__go" aria-hidden="true">→</span>
+  </a>`;
+
+const macDownload = () => {
+  const url = getMacDownloadUrl();
+  const { download } = landingPageCopy.hero;
+  if (!url) return "";
+  return `
+    <div class="landing-download">
+      <a class="landing-download__button" href="${escapeHtml(url)}" download>
+        <svg class="landing-download__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${download.iconPath}" /></svg>
+        <span>
+          <span class="landing-download__label">${escapeHtml(download.label)}</span>
+          <span class="landing-download__meta">${escapeHtml(download.requirements)}</span>
+        </span>
+      </a>
+      <p class="landing-download__soon">${escapeHtml(download.comingSoon)}</p>
+    </div>`;
+};
+
+// A signed-in visitor gets their project destination in place of the ways in.
+const showProjectEntry = (root: HTMLElement) => {
+  const { primary } = landingCtaByState.authenticated;
+  root.querySelector(".landing-entry")!.outerHTML = `
+    <div class="landing-project-entry">
+      <a class="landing-button" href="${primary.path}">${escapeHtml(primary.label)}</a>
+    </div>`;
+  const betaAction = root.querySelector<HTMLAnchorElement>(".landing-beta a")!;
+  betaAction.href = primary.path;
+  betaAction.textContent = landingPageCopy.beta.authenticatedAction;
+};
+
 export function mountLanding(root: HTMLElement) {
   const { sourceLink, hero, capabilities, beta } = landingPageCopy;
   const cta = landingCtaByState["signed-out"];
   root.innerHTML = `
     <main class="landing" data-testid="landing-page">
-      <section class="landing-hero" data-testid="landing-hero">
+      <section class="landing-hero landing-hero-surface" data-testid="landing-hero">
+        <div class="landing-molecule" aria-hidden="true">${landingMoleculeMarkup}</div>
         <a class="landing-source-link" href="${sourceLink.href}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${sourceLink.iconPath}"/></svg>
           ${escapeHtml(sourceLink.label)}
@@ -38,11 +82,12 @@ export function mountLanding(root: HTMLElement) {
           <h1 class="landing-brand"><span>H</span>ey <span>H</span>ey</h1>
           <h2>${escapeHtml(hero.title)}</h2>
           <p class="landing-description">${escapeHtml(hero.description)}</p>
-          <div class="landing-actions">
-            <a class="landing-button" href="${cta.primary.path}">${cta.primary.label}</a>
+          <nav class="landing-entry" aria-label="${escapeHtml(hero.entryLabel)}">
+            ${entryCard(cta.primary, " landing-entry__card--primary")}
             <span data-demo-entry hidden></span>
-            <a class="landing-button landing-button-outline" href="${cta.secondary.path}">${cta.secondary.label}</a>
-          </div>
+            ${entryCard(cta.secondary)}
+          </nav>
+          ${macDownload()}
           <section class="landing-videos" aria-label="Hey Hey product videos">
             <div class="landing-video-phase">
               <div class="landing-media"></div>
@@ -78,14 +123,21 @@ export function mountLanding(root: HTMLElement) {
   let unmounted = false;
   void fetchDemoSandboxAvailable().then((available) => {
     if (!available || unmounted) return;
-    const link = Object.assign(document.createElement("a"), {
-      className: "landing-button landing-button-outline",
-      href: cta.demo.path,
-      textContent: cta.demo.label,
-    });
-    link.dataset.testid = "landing-view-demo";
-    root.querySelector("[data-demo-entry]")?.replaceWith(link);
+    const placeholder = root.querySelector("[data-demo-entry]");
+    if (placeholder) placeholder.outerHTML = entryCard(cta.demo);
   });
+
+  // Only returning users load the session check, after the page is drawn.
+  if (wasSignedIn()) {
+    void import("./restoreBrowserSession")
+      .then(({ restoreBrowserSession }) => restoreBrowserSession())
+      .then(() => {
+        if (!unmounted) showProjectEntry(root);
+      })
+      .catch((error: unknown) => {
+        console.warn("Landing page is showing the signed-out actions.", error);
+      });
+  }
 
   const container = root.querySelector<HTMLElement>(".landing-videos")!;
   const phase = container.querySelector<HTMLElement>(".landing-video-phase")!;

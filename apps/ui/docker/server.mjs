@@ -9,6 +9,10 @@ const distDir = process.env.DIST_DIR || path.join(process.cwd(), "dist");
 const host = process.env.HOST || "0.0.0.0";
 const port = Number.parseInt(process.env.PORT || "5173", 10);
 const logLevel = process.env.LOG_LEVEL || "info";
+// Opt-in: the desktop app keeps runtime configuration in its writable profile
+// so the signed, read-only bundle is never modified. Unset, it lives in dist.
+const runtimeConfigPath =
+  process.env.RUNTIME_CONFIG_PATH || path.join(distDir, "runtime-config.js");
 
 const logLevels = {
   debug: 10,
@@ -205,16 +209,16 @@ async function writeRuntimeConfig() {
     goatCounterEndpoint: readRuntimeValue("VITE_GOATCOUNTER_ENDPOINT", ""),
     localAgentPort: readRuntimeValue("VITE_LOCAL_AGENT_PORT", ""),
     botCheckSiteKey: readRuntimeValue("VITE_BOT_CHECK_SITE_KEY", ""),
+    macDownloadUrl: readRuntimeValue("VITE_MAC_DOWNLOAD_URL", ""),
   };
 
-  const runtimeConfigPath = path.join(distDir, "runtime-config.js");
   const runtimeConfigContent = `window.__HEY_HEY_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify(
     runtimeConfig,
     null,
     2,
   )});\n`;
 
-  await mkdir(distDir, { recursive: true });
+  await mkdir(path.dirname(runtimeConfigPath), { recursive: true });
   await writeFile(runtimeConfigPath, runtimeConfigContent, "utf8");
 
   log("info", "runtime_config_ready", {
@@ -245,6 +249,10 @@ function getFilePathFromRequestPath(requestPath) {
 }
 
 async function resolvePathToServe(requestPath) {
+  if (requestPath === "/runtime-config.js") {
+    return runtimeConfigPath;
+  }
+
   const directPath = getFilePathFromRequestPath(requestPath);
   if (!directPath) {
     return null;

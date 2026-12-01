@@ -1,10 +1,29 @@
+import { readLandingRuntimeConfig } from "./landingRuntimeConfig";
+
 export type LandingCtaState = "welcome" | "signed-out" | "authenticated";
 
 export const landingCtaByState = {
   "signed-out": {
-    primary: { label: "Sign up", path: "/request-access" },
-    demo: { label: "View demo", path: "/demo" },
-    secondary: { label: "Existing User Sign In", path: "/login" },
+    primary: {
+      label: "Join",
+      // Person with a plus: a new account.
+      iconPath:
+        "M9 11a4 4 0 100-8 4 4 0 000 8zM2.5 20a6.5 6.5 0 0113 0M19 8v6M16 11h6",
+      path: "/request-access",
+    },
+    demo: {
+      label: "Try demo",
+      // Play.
+      iconPath: "M7 4.5v15L19.5 12z",
+      path: "/demo",
+    },
+    secondary: {
+      label: "Sign in",
+      // Key.
+      iconPath:
+        "M8 19a4 4 0 100-8 4 4 0 000 8zM10.8 12.2L19.5 3.5M16 7l3 3M13.5 9.5l2 2",
+      path: "/login",
+    },
   },
   authenticated: {
     primary: { label: "Go to my projects", path: "/home" },
@@ -13,18 +32,10 @@ export const landingCtaByState = {
 
 // The landing page is static and cannot use the application runtime, so it
 // reads the API's public availability answer with a plain request. Anything
-// short of a confirmed "available" hides View demo rather than offering a
+// short of a confirmed "available" hides the demo entry rather than offering a
 // start that could be refused.
 export async function fetchDemoSandboxAvailable(): Promise<boolean> {
-  const config = (
-    window as typeof window & {
-      __HEY_HEY_RUNTIME_CONFIG__?: { apiUrl?: unknown };
-    }
-  ).__HEY_HEY_RUNTIME_CONFIG__;
-  const apiUrl =
-    typeof config?.apiUrl === "string" && config.apiUrl
-      ? config.apiUrl
-      : "/api/v1";
+  const apiUrl = readLandingRuntimeConfig().apiUrl || "/api/v1";
   try {
     const response = await fetch(
       `${apiUrl.replace(/\/$/, "")}/demo-sandboxes/availability`,
