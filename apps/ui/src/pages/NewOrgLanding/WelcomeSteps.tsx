@@ -1,8 +1,12 @@
 import type { ReactNode } from "react";
 import { Box, Stack } from "@mui/material";
+import { useTranslation } from "react-i18next";
 import {
   BRANDED_FADE_IN_SX,
-  HeyHeyBranding,
+  BrandedCard,
+  BrandedHeadline,
+  BrandedPage,
+  BrandedWordmark,
 } from "@hey-hey/ui-common/components";
 
 import { useSuppressLayoutMainBottomSpacing } from "../../components/Layout/LayoutMainBottomSpacingContext";
@@ -28,6 +32,9 @@ export function WelcomeSteps({
   heading,
   bottomInset = 0,
 }: WelcomeStepsProps) {
+  const { t } = useTranslation();
+  const title =
+    heading ?? t("newOrgLanding.header", "Creating your first project");
   const { index, count, onFinalStep, visitedFinalStep, goTo } = useWelcomeStep(
     finalStep != null,
   );
@@ -40,74 +47,84 @@ export function WelcomeSteps({
   const handleNext = () => goTo(index + 1);
 
   return (
-    <Stack
-      ref={containerRef}
-      sx={{
-        width: "100%",
-        maxWidth: 1280,
-        mx: "auto",
-        height: height ?? "100dvh",
-        px: { xs: 1.5, sm: 3 },
-        overflow: "hidden",
-      }}
-    >
-      <Box
+    <Box ref={containerRef}>
+      <BrandedPage
+        as="div"
+        appearance="theme"
         sx={{
-          textAlign: "center",
-          flexShrink: 0,
-          pt: 1,
-          "& > span": { color: "text.primary" },
-        }}
-      >
-        <HeyHeyBranding variant="hero" fontSize="clamp(1.25rem, 4vw, 2rem)" />
-      </Box>
-      <Stack
-        key={index}
-        hidden={onFinalStep}
-        sx={{
-          display: onFinalStep ? "none" : "flex",
-          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          maxWidth: 1280,
+          mx: "auto",
           minHeight: 0,
-          overflowY: "auto",
-          alignItems: "center",
-          ...BRANDED_FADE_IN_SX,
+          height: height ?? "100dvh",
+          pt: { xs: 1, sm: 2 },
+          pb: 0,
+          px: { xs: 1.5, sm: 3 },
+          overflow: "hidden",
+          "& > footer": { animation: "none" },
         }}
       >
-        {index === 0 ? (
-          <WelcomeIntroduction heading={heading} />
-        ) : (
-          <Stack sx={{ width: "100%", flex: 1, minHeight: 0 }}>
-            <Box sx={{ flex: 1, minHeight: 0 }}>
-              <WelcomeExplanation index={index - 1} />
-            </Box>
-            {index === count - 1 && endingNotice}
-          </Stack>
-        )}
-      </Stack>
-      {visitedFinalStep && (
-        <Stack
-          hidden={!onFinalStep}
-          sx={{
-            display: onFinalStep ? "flex" : "none",
-            flex: 1,
-            minHeight: 0,
-            overflowY: "auto",
-            alignItems: "center",
-            ...BRANDED_FADE_IN_SX,
-          }}
-        >
-          <Box sx={{ width: "100%", maxWidth: 720, my: "auto", py: 2 }}>
-            {finalStep}
-          </Box>
+        <BrandedWordmark sx={{ flexShrink: 0 }}>HEY HEY</BrandedWordmark>
+        <Stack sx={{ flex: 1, minHeight: 0, "&&": { animation: "none" } }}>
+          {!onFinalStep && (
+            <Stack
+              key={index}
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: "auto",
+                pb: 2,
+                ...BRANDED_FADE_IN_SX,
+              }}
+            >
+              {index === 0 ? (
+                <>
+                  <BrandedHeadline>{title}</BrandedHeadline>
+                  <BrandedCard
+                    aria-label={t("newOrgLanding.intro.heading")}
+                    data-testid="welcome-introduction-card"
+                    sx={{ width: "100%", maxWidth: 560 }}
+                  >
+                    <WelcomeIntroduction />
+                  </BrandedCard>
+                </>
+              ) : (
+                <WelcomeExplanation
+                  index={index - 1}
+                  heading={title}
+                  notice={index === count - 1 ? endingNotice : undefined}
+                />
+              )}
+            </Stack>
+          )}
+          {visitedFinalStep && (
+            <Stack
+              hidden={!onFinalStep}
+              sx={{
+                display: onFinalStep ? "flex" : "none",
+                flex: 1,
+                minHeight: 0,
+                overflowY: "auto",
+                pb: 2,
+                ...BRANDED_FADE_IN_SX,
+              }}
+            >
+              <BrandedHeadline>{title}</BrandedHeadline>
+              <BrandedCard sx={{ width: "100%", maxWidth: 720 }}>
+                {finalStep}
+              </BrandedCard>
+            </Stack>
+          )}
         </Stack>
-      )}
-      <WelcomeStepFooter
-        index={index}
-        count={count}
-        onBack={handleBack}
-        onNext={handleNext}
-        ending={cta}
-      />
-    </Stack>
+        <WelcomeStepFooter
+          index={index}
+          count={count}
+          onBack={handleBack}
+          onNext={handleNext}
+          ending={cta}
+        />
+      </BrandedPage>
+    </Box>
   );
 }

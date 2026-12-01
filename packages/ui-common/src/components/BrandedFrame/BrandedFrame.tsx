@@ -12,7 +12,7 @@ export const BRANDED_NESTED_HEADER_FILL = "rgb(255 255 255 / 6%)";
 export const BRANDED_NESTED_RULE_COLOR = "rgb(255 255 255 / 16%)";
 
 const PAGE_BACKGROUND = BRANDED_PAGE_BACKGROUND;
-const WORDMARK_COLOR = BRANDED_TEAL;
+const LIGHT_BRANDED_TEAL = "#2f7f8c";
 const RULE_COLOR = BRANDED_RULE_COLOR;
 
 const fadeIn = keyframes`
@@ -62,7 +62,10 @@ export const BrandedCardTitle = styled("h2")({
  * screen of a multi-screen flow its own `key` so the next screen fades in too.
  * Fonts come from apps/ui/index.html.
  */
-export const BrandedPage = styled("main")({
+export const BrandedPage = styled("main", {
+  shouldForwardProp: (prop) =>
+    prop !== "appearance" && prop !== "as" && prop !== "sx" && prop !== "theme",
+})<{ appearance?: "fixed-dark" | "theme" }>(({ appearance, theme }) => ({
   "& > *": BRANDED_FADE_IN_SX,
   boxSizing: "border-box",
   minHeight: "100vh",
@@ -72,11 +75,25 @@ export const BrandedPage = styled("main")({
   fontFamily: '"Atkinson Hyperlegible", Arial, sans-serif',
   lineHeight: 1.5,
   textAlign: "center",
-});
+  // Scope the palette to this frame, including pieces nested inside its content.
+  "--branded-wordmark": BRANDED_TEAL,
+  "--branded-line": "rgb(255 255 255 / 72%)",
+  "--branded-card-rule": RULE_COLOR,
+  "--branded-card-fill": BRANDED_CARD_FILL,
+  ...(appearance === "theme" && {
+    background: theme.palette.background.default,
+    color: theme.palette.text.primary,
+    "--branded-wordmark":
+      theme.palette.mode === "light" ? LIGHT_BRANDED_TEAL : BRANDED_TEAL,
+    "--branded-line": theme.palette.text.secondary,
+    "--branded-card-rule": theme.palette.divider,
+    "--branded-card-fill": theme.palette.action.hover,
+  }),
+}));
 
 export const BrandedWordmark = styled("p")({
   margin: "0 0 1.5rem",
-  color: WORDMARK_COLOR,
+  color: `var(--branded-wordmark, ${BRANDED_TEAL})`,
   fontFamily: 'Monoton, "Arial Black", Arial, sans-serif',
   fontSize: "2.2rem",
   fontWeight: 400,
@@ -95,7 +112,7 @@ const HeadlineText = styled("h1")({
 const HeadlineLine = styled("p")({
   maxWidth: "32rem",
   margin: "0.75rem auto 0",
-  color: "rgb(255 255 255 / 72%)",
+  color: "var(--branded-line, rgb(255 255 255 / 72%))",
 });
 
 export interface BrandedHeadlineProps {
@@ -122,9 +139,10 @@ export const BrandedCard = styled("section")({
   maxWidth: "440px",
   margin: "0 auto",
   padding: "1.5rem",
-  border: `1px solid ${RULE_COLOR}`,
+  border: "1px solid",
+  borderColor: `var(--branded-card-rule, ${RULE_COLOR})`,
   borderRadius: "10px",
-  background: BRANDED_CARD_FILL,
+  backgroundColor: `var(--branded-card-fill, ${BRANDED_CARD_FILL})`,
   textAlign: "left",
 });
 

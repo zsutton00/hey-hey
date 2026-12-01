@@ -295,8 +295,24 @@ describe("NewOrgLandingPage Integration Tests", () => {
   it("shows one screen at a time, then creates the project from the last explanation", async () => {
     renderLanding("?welcomeStep=start");
 
-    expect(screen.getByTestId("new-org-landing-intro")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Step 1 of 4");
+    const wordmark = screen.getByText("HEY HEY");
+    const headline = screen.getByRole("heading", { level: 1 });
+    const card = screen.getByTestId("welcome-introduction-card");
+    const footer = screen.getByTestId("welcome-step-footer");
+    expect(wordmark.compareDocumentPosition(headline)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(headline.compareDocumentPosition(card)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(card).toContainElement(screen.getByRole("img"));
+    expect(card).toContainElement(
+      screen.getByTestId("new-org-landing-intro-body"),
+    );
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: "Next" }),
+    );
+    expect(footer).toContainElement(screen.getByText("Step 1 of 4"));
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 
     for (const [index, id] of [
@@ -308,7 +324,12 @@ describe("NewOrgLandingPage Integration Tests", () => {
       expect(
         await screen.findByTestId(`mini-demo-scene-${id}`),
       ).toBeInTheDocument();
-      expect(screen.getAllByTestId("mini-demo-player")).toHaveLength(1);
+      const player = screen.getByTestId("mini-demo-player");
+      const caption = screen.getByTestId("welcome-explanation-caption");
+      expect(player.closest("section")).toContainElement(caption);
+      expect(caption.compareDocumentPosition(player)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
       expect(screen.getByRole("status")).toHaveTextContent(
         `Step ${index + 2} of 4`,
       );

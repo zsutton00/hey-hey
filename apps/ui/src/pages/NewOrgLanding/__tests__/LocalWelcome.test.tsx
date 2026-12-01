@@ -315,7 +315,25 @@ afterEach(() => {
 describe("local /welcome", () => {
   it("shows five steps and keeps the ready runtime available after going back", async () => {
     renderWelcome("unknown");
-    expect(screen.getByText("Step 1 of 5")).toBeVisible();
+    const wordmark = screen.getByText("HEY HEY");
+    const headline = screen.getByRole("heading", { level: 1 });
+    const card = screen.getByTestId("welcome-introduction-card");
+    const footer = screen.getByTestId("welcome-step-footer");
+    expect(wordmark.compareDocumentPosition(headline)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(headline.compareDocumentPosition(card)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(card).toContainElement(screen.getByRole("img"));
+    expect(card).toContainElement(
+      screen.getByTestId("new-org-landing-intro-body"),
+    );
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: "Next" }),
+    );
+    expect(footer).toContainElement(screen.getByText("Step 1 of 5"));
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 
     for (const step of [2, 3, 4, 5]) {
       await userEvent.click(screen.getByRole("button", { name: "Next" }));

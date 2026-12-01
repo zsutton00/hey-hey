@@ -8,7 +8,11 @@ import {
 import { Box, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 
-import { MiniDemoPlayer } from "@hey-hey/ui-common/components";
+import {
+  BrandedCard,
+  BrandedHeadline,
+  MiniDemoPlayer,
+} from "@hey-hey/ui-common/components";
 
 import { type NewOrgLandingSectionId } from "./newOrgLandingFixture";
 import { FeaturesScene } from "./scenes/FeaturesScene";
@@ -77,7 +81,15 @@ const useSections = (): SectionScaffold[] => {
   );
 };
 
-export function WelcomeExplanation({ index }: { index: number }) {
+export function WelcomeExplanation({
+  index,
+  heading,
+  notice,
+}: {
+  index: number;
+  heading: ReactNode;
+  notice?: ReactNode;
+}) {
   const sections = useSections();
   const section = sections[index];
   const playerRef = useRef<HTMLDivElement>(null);
@@ -106,44 +118,55 @@ export function WelcomeExplanation({ index }: { index: number }) {
 
   return (
     <Stack
-      spacing={2}
       alignItems="center"
-      sx={{ height: "100%", width: "100%", py: 2 }}
+      sx={{ flex: 1, minHeight: 0, width: "100%" }}
       data-testid={`new-org-landing-section-${section.id}`}
     >
-      <Typography
-        component="h1"
-        variant="body1"
-        textAlign="center"
-        sx={{ maxWidth: 640 }}
-        data-testid={`new-org-landing-section-description-${section.id}`}
-      >
-        {section.caption}
-      </Typography>
-      <Box
-        ref={playerRef}
+      <BrandedHeadline>{heading}</BrandedHeadline>
+      <BrandedCard
         sx={{
+          display: "flex",
+          flexDirection: "column",
           flex: 1,
-          minHeight: 0,
+          minHeight: 120,
           width: "100%",
-          display: "grid",
-          placeItems: "center",
+          maxWidth: 768,
+          p: { xs: 1, sm: 2 },
         }}
       >
-        <MiniDemoPlayer
-          scenes={[
-            {
-              id: section.id,
-              content: section.sceneContent,
-              durationMs: section.durationMs,
-            },
-          ]}
-          loop
-          sceneWidth={SCENE_WIDTH}
-          sceneHeight={SCENE_HEIGHT}
-          containerWidth={width}
-        />
-      </Box>
+        <Typography
+          color="text.secondary"
+          data-testid="welcome-explanation-caption"
+          sx={{ maxWidth: "32rem", mx: "auto", mb: 1.5, textAlign: "center" }}
+        >
+          {section.caption}
+        </Typography>
+        <Box
+          ref={playerRef}
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            width: "100%",
+            display: "grid",
+            placeItems: "center",
+          }}
+        >
+          <MiniDemoPlayer
+            scenes={[
+              {
+                id: section.id,
+                content: section.sceneContent,
+                durationMs: section.durationMs,
+              },
+            ]}
+            loop
+            sceneWidth={SCENE_WIDTH}
+            sceneHeight={SCENE_HEIGHT}
+            containerWidth={width}
+          />
+        </Box>
+        {notice}
+      </BrandedCard>
     </Stack>
   );
 }
