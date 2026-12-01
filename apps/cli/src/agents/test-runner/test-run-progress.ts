@@ -14,6 +14,17 @@ const testSnapshot = z.strictObject({
   steps: z.string(),
   expectedOutcome: z.string(),
   guidance: z.string().nullable(),
+  freshness: z.strictObject({
+    revision: text,
+    wordingFingerprint: text,
+    changedItems: z.array(z.union([
+      z.object({featureId: z.uuid(), requirementId: z.uuid()}),
+      z.object({itemId: z.uuid(), part: z.enum(['CONTENT','DESCRIPTION'])}),
+    ])),
+    scriptState: z.enum(['NONE','CURRENT','OLDER','UNKNOWN']),
+    scriptVersion: z.string().optional(),
+  }).optional(),
+  ranAnyway: z.boolean().optional(),
   requirements: z.array(z.strictObject({ featureId: z.uuid(), requirementId: z.uuid() })),
 });
 
@@ -26,6 +37,14 @@ export const testCheckResult = z.strictObject({
   detail: text,
 });
 export const testRunConclusion = z.object({
+  script: z
+    .strictObject({
+      path: text,
+      commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+      testVersion: z.iso.datetime({ offset: true }),
+      wordingFingerprint: text.optional(),
+    })
+    .optional(),
   target: text.nullable(),
   failureReason: text.nullable(),
   evidence: z.array(z.strictObject({ label: text, url: z.url({ protocol: /^https?$/ }) })),

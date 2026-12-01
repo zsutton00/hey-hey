@@ -26,6 +26,20 @@ export function buildTestRunReports(run: FinishedTestRun) {
       (target === null ? 'No execution target was observed.' : null));
 
   const summary = failureReason ?? 'All Test steps and the expected outcome passed.';
+  const { script } = run.conclusion;
+  const scriptReference = script
+    ? `Script: ${script.path} at ${script.commit} (Test version ${script.testVersion}).`
+    : null;
+  const { freshness, ranAnyway } = run.test;
+  const warning = ranAnyway && freshness ? [
+    'Ran anyway after the pre-run check.',
+    ...freshness.changedItems.map(item => 'featureId' in item
+      ? `Changed requirement ${item.requirementId} on Feature ${item.featureId}.`
+      : `Changed ${item.part} on item ${item.itemId}.`),
+    ...(freshness.scriptState === 'OLDER' ? [`Script came from older Test version ${freshness.scriptVersion}.`] : []),
+    ...(freshness.scriptState === 'UNKNOWN' ? ['Script source wording was unverified.'] : []),
+  ].join(' ') : null;
+  const annotatedSummary = [warning, summary, scriptReference].filter(Boolean).join('\n');
   const report = {
     testId,
     testVersion,
@@ -35,14 +49,18 @@ export function buildTestRunReports(run: FinishedTestRun) {
     evidence,
     steps,
     reportType: 'TEST_REPORT',
-    summary,
+    ...(freshness ? {freshness, ranAnyway: ranAnyway ?? false} : {}),
+    ...(script && (script.wordingFingerprint || freshness?.scriptState === 'NONE') ? {
+      script: {...script, wordingFingerprint: script.wordingFingerprint ?? freshness!.wordingFingerprint}
+    } : {}),
+    summary: annotatedSummary,
     outcome: failureReason === null ? 'PASSED' : 'FAILED',
     failureReason,
   } satisfies TestReportPayload;
 
   const verdict = {
     reportType: 'MONITOR_NODE_RESULT',
-    summary,
+    summary: warning ? `${warning}\n${summary}` : summary,
     nodeId: testId,
     outcome: failureReason === null ? 'ACCEPTED' : 'FAILED',
     reason: summary,
