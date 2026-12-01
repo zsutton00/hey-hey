@@ -1,11 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { I18nextProvider } from "react-i18next";
@@ -30,7 +24,8 @@ const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
 const NEW_PROJECT_ID = "33333333-3333-4333-8333-333333333333";
 
-const projectsState: { projects: ProjectResponseDto[] } = { projects: [] };
+const projectsState: { projects: ProjectResponseDto[]; error: string | null } =
+  { projects: [], error: null };
 const permissionsState = { createProjects: true };
 const entitlementState = {
   canCreateProject: true,
@@ -134,7 +129,7 @@ vi.mock("@hey-hey/ui-common/data", () => ({
     isFetching: false,
     isFetched: true,
     isReady: true,
-    error: null,
+    error: projectsState.error,
     isStale: false,
     fetchingProjects: false,
     create: createProjectMock,
@@ -245,6 +240,7 @@ describe("NewOrgLandingPage Integration Tests", () => {
     vi.clearAllMocks();
     window.localStorage.clear();
     projectsState.projects = [];
+    projectsState.error = null;
     permissionsState.createProjects = true;
     entitlementState.canCreateProject = true;
     entitlementState.creationUnavailableReason = null;
@@ -253,7 +249,7 @@ describe("NewOrgLandingPage Integration Tests", () => {
   it("replaces the start button with an owner-or-admin message for roles that cannot create projects", async () => {
     permissionsState.createProjects = false;
 
-    renderLanding();
+    renderLanding("?welcomeStep=features");
 
     expect(
       await screen.findByTestId("new-org-landing-create-unavailable"),
@@ -269,7 +265,7 @@ describe("NewOrgLandingPage Integration Tests", () => {
     entitlementState.creationUnavailableReason =
       "This organization has reached its project limit (2). Ask an organization owner or admin to increase the limit.";
 
-    renderLanding();
+    renderLanding("?welcomeStep=features");
 
     expect(
       await screen.findByTestId("new-org-project-limit-message"),
@@ -277,86 +273,55 @@ describe("NewOrgLandingPage Integration Tests", () => {
     expect(screen.getByTestId("new-org-landing-advance")).toBeDisabled();
   });
 
+  it("keeps the last explanation open when project creation fails", async () => {
+    renderLanding("?welcomeStep=features");
+    createProjectMock.mockImplementationOnce(async () => {
+      projectsState.error = "Could not create the project";
+      return false;
+    });
+
+    fireEvent.click(screen.getByTestId("new-org-landing-advance"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not create the project",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Step 4 of 4");
+    expect(screen.getByTestId("new-org-landing-advance")).toBeEnabled();
+  });
+
   afterEach(() => {
     window.localStorage.clear();
   });
 
-  it("renders all three sections together and hands off to the project-creation flow on advance", async () => {
-    projectsState.projects = [];
-    renderLanding();
+  it("shows one screen at a time, then creates the project from the last explanation", async () => {
+    renderLanding("?welcomeStep=start");
 
-    await waitFor(() => {
-      expect(screen.getByTestId("new-org-landing-page")).toBeInTheDocument();
-    });
+    expect(screen.getByTestId("new-org-landing-intro")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Step 1 of 4");
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 
-    // The welcome intro block greets the user before the onboarding steps.
-    const intro = screen.getByTestId("new-org-landing-intro");
-    expect(intro).toBeInTheDocument();
-    const mascot = screen.getByTestId("new-org-landing-intro-mascot");
-    expect(mascot).toBeInTheDocument();
-    expect(mascot).toHaveAttribute("alt");
+    for (const [index, id] of [
+      "project-description",
+      "followups",
+      "features",
+    ].entries()) {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(
+        await screen.findByTestId(`mini-demo-scene-${id}`),
+      ).toBeInTheDocument();
+      expect(screen.getAllByTestId("mini-demo-player")).toHaveLength(1);
+      expect(screen.getByRole("status")).toHaveTextContent(
+        `Step ${index + 2} of 4`,
+      );
+    }
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(createProjectMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(
-      screen.getByTestId("new-org-landing-intro-heading"),
+      await screen.findByTestId("mini-demo-scene-followups"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("new-org-landing-intro-body"),
-    ).toBeInTheDocument();
-
-    // The intro renders ahead of the first onboarding section scene.
-    const firstSection = screen.getByTestId(
-      "new-org-landing-section-project-description",
-    );
-    expect(
-      intro.compareDocumentPosition(firstSection) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    // All three section scenes are present on a single screen.
-    expect(
-      screen.getByTestId("mini-demo-scene-project-description"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("mini-demo-scene-followups")).toBeInTheDocument();
-    expect(screen.getByTestId("mini-demo-scene-features")).toBeInTheDocument();
-
-    // Each section renders its own bespoke scripted scene.
-    expect(
-      screen.getByTestId("new-org-landing-project-description-scene"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("new-org-landing-followups-scene"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("new-org-landing-features-scene"),
-    ).toBeInTheDocument();
-
-    // Each section pairs the demo with its description.
-    expect(
-      screen.getByTestId(
-        "new-org-landing-section-description-project-description",
-      ),
-    ).toHaveTextContent(
-      "Describe your project — more detail is better, but a paragraph is enough to get started.",
-    );
-    expect(
-      screen.getByTestId("new-org-landing-section-description-followups"),
-    ).toHaveTextContent(
-      "We'll ask follow-up questions to understand goals; you can answer N/A to skip any question you don't want to answer.",
-    );
-    expect(
-      screen.getByTestId("new-org-landing-section-description-features"),
-    ).toHaveTextContent(
-      "At the end of the conversation, Hey Hey breaks the project down into a starter set of features.",
-    );
-
-    // The single advance button stands up a placeholder project and hands off
-    // to the project-scoped onboarding intake.
-    expect(screen.getByTestId("new-org-landing-advance")).toHaveTextContent(
-      "Start setting up your project",
-    );
-
-    act(() => {
-      fireEvent.click(screen.getByTestId("new-org-landing-advance"));
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByTestId("new-org-landing-advance"));
 
     const handoff = await screen.findByTestId("onboarding-handoff");
     expect(createProjectMock).toHaveBeenCalledTimes(1);

@@ -33,6 +33,8 @@ import {
   WEBAUTHN_ACCESS_GROUP_RESOURCE,
   type PasskeyAccount,
 } from './passkeys.ts';
+import { DesktopProfile } from './profile.ts';
+import { SplashGate, SPLASH_TIMEOUT_MS } from './splash-gate.ts';
 import {
   QuitCheckpoint,
   type QuitConversation,
@@ -180,6 +182,9 @@ class DesktopShell {
   private readonly target: ConnectionTarget;
   private supervisor: NativeSupervisor | undefined;
   private checkpoint: QuitCheckpoint | undefined;
+  private readonly profile = new DesktopProfile(profileDirectory);
+  private splash: SplashGate | undefined;
+  private splashTimeout: ReturnType<typeof setTimeout> | undefined;
   private startupWindow: BrowserWindow | undefined;
   private workspaceWindow: BrowserWindow | undefined;
   private prompt: PreparedPrompt | null = null;
@@ -236,7 +241,17 @@ class DesktopShell {
     }
     this.registerIpc();
     await this.configurePasskeys();
-    this.showStartupWindow();
+    const played = await this.profile.hasPlayedSplash().catch((error: unknown) => {
+      logger.warn('local.native.splash_marker_read_failed', { cause: safeStartupCause(error) });
+      return false;
+    });
+    this.splash = new SplashGate(!played);
+    if (!played) {
+      await this.profile.recordSplashPlayed().catch((error: unknown) => {
+        logger.warn('local.native.splash_marker_write_failed', { cause: safeStartupCause(error) });
+      });
+    }
+    this.showStartupWindow(true);
     let supervisor: NativeSupervisor;
     try {
       supervisor = new NativeSupervisor({
@@ -272,6 +287,9 @@ class DesktopShell {
           connected: false,
           machineId: this.bridgeConnection?.machineId ?? null,
         });
+      }
+      if (state.kind === 'failed') {
+        this.releaseSplash();
       }
       if (state.kind === 'ready') {
         this.openWorkspace(state.origin, state.workspaceUrl);
@@ -472,6 +490,9 @@ class DesktopShell {
 
   /** Clicking the Dock icon after the last window closed brings the right window back. */
   reopen(): void {
+    if (!this.supervisor && !this.startupWindow) {
+      return;
+    }
     if (this.supervisor?.state.kind === 'ready') {
       if (this.workspaceWindow) {
         this.workspaceWindow.focus();
@@ -513,7 +534,7 @@ class DesktopShell {
     return this.workspaceWindow ?? this.startupWindow;
   }
 
-  private showStartupWindow(): void {
+  private showStartupWindow(playSplash = false): void {
     if (this.startupWindow) {
       this.startupWindow.focus();
       return;
@@ -522,6 +543,8 @@ class DesktopShell {
       ...initialWindowSize,
       title: 'Hey Hey',
       resizable: false,
+      backgroundColor: '#333',
+      titleBarStyle: 'hidden',
       webPreferences: {
         preload: join(here, 'preload.cjs'),
         contextIsolation: true,
@@ -532,18 +555,64 @@ class DesktopShell {
     window.webContents.on('will-navigate', (event) => event.preventDefault());
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.once('did-finish-load', () => {
+      if (playSplash && this.splash?.playing) {
+        this.splashTimeout = setTimeout(() => this.skipSplash('finish_timeout'), SPLASH_TIMEOUT_MS);
+      }
       if (this.supervisor) {
         window.webContents.send(STARTUP_CHANNELS.view, startupView(this.supervisor.state));
       }
     });
+    window.webContents.on('render-process-gone', (_event, details) => {
+      if (playSplash) {
+        this.skipSplash('renderer_gone', details);
+      }
+    });
     window.on('closed', () => {
       this.startupWindow = undefined;
+      if (playSplash) {
+        this.skipSplash('window_closed');
+      }
     });
-    void window.loadFile(join(here, 'startup.html'));
     this.startupWindow = window;
+    void window
+      .loadFile(join(here, 'startup.html'), { query: playSplash ? { splash: '1' } : {} })
+      .catch((error: unknown) => {
+        const cause = safeStartupCause(error);
+        logger.warn('local.native.startup_page_load_failed', { cause });
+        if (playSplash) {
+          this.skipSplash('page_load_failed', cause);
+        }
+      });
+  }
+
+  private skipSplash(reason: string, detail?: unknown): void {
+    if (!this.splash?.playing) {
+      return;
+    }
+    logger.warn('local.native.splash_interrupted', { reason, detail });
+    this.releaseSplash();
+  }
+
+  private releaseSplash(): void {
+    clearTimeout(this.splashTimeout);
+    const address = this.splash?.release();
+    if (address) {
+      this.openWorkspace(address.origin, address.url);
+    }
   }
 
   private openWorkspace(origin: string, url: string): void {
+    if (
+      this.quitPending ||
+      this.quitComplete ||
+      this.supervisor?.state.kind !== 'ready' ||
+      this.supervisor.state.origin !== origin
+    ) {
+      return;
+    }
+    if (this.splash?.hold({ origin, url })) {
+      return;
+    }
     if (this.workspaceWindow) {
       this.workspaceWindow.focus();
       return;
@@ -580,6 +649,7 @@ class DesktopShell {
     });
     void window.loadURL(url);
     this.workspaceWindow = window;
+    this.releaseSplash();
     this.startupWindow?.close();
   }
 
@@ -722,6 +792,24 @@ class DesktopShell {
 
     const fromStartup = (event: Electron.IpcMainInvokeEvent) =>
       event.sender === this.startupWindow?.webContents;
+    const fromStartupMainFrame = (event: Electron.IpcMainInvokeEvent) =>
+      fromStartup(event) && event.senderFrame === event.sender.mainFrame;
+    ipcMain.handle(STARTUP_CHANNELS.splashFinished, (event) => {
+      if (
+        !fromStartupMainFrame(event) ||
+        !this.splash?.playing ||
+        this.quitPending ||
+        this.quitComplete
+      ) {
+        return;
+      }
+      this.releaseSplash();
+    });
+    ipcMain.handle(STARTUP_CHANNELS.splashUnavailable, (event) => {
+      if (fromStartupMainFrame(event)) {
+        this.skipSplash('image_load_failed');
+      }
+    });
     ipcMain.handle(STARTUP_CHANNELS.retry, async (event) => {
       if (fromStartup(event)) {
         this.prompt = null;

@@ -225,6 +225,21 @@ export class DesktopProfile {
     });
   }
 
+  async hasPlayedSplash(): Promise<boolean> {
+    try {
+      return (await readFile(join(this.directory, 'splash-played.json'), 'utf8')) === 'true';
+    } catch (error) {
+      if (isMissing(error)) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async recordSplashPlayed(): Promise<void> {
+    await this.atomicWrite(join(this.directory, 'splash-played.json'), true);
+  }
+
   private async atomicWrite(path: string, value: unknown): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const temporary = `${path}.${String(process.pid)}.tmp`;

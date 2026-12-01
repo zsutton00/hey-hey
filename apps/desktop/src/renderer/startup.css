@@ -1,3 +1,72 @@
+@font-face {
+  font-family: Monoton;
+  src: url('monoton.woff2') format('woff2');
+  font-display: swap;
+}
+
+[hidden] {
+  display: none !important;
+}
+.title-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 28px;
+  z-index: 1;
+  text-align: center;
+  background: #333;
+  color: rgb(255 255 255 / 75%);
+  font-size: 0.8rem;
+  line-height: 28px;
+  app-region: drag;
+}
+.splash {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+}
+.splash img {
+  width: min(480px, 75vw, 68vh);
+  height: auto;
+}
+.splash .splash-title {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+}
+.splash-title span {
+  animation: reveal-letter 1ms step-end both;
+}
+.splash-title span:nth-child(2) {
+  animation-delay: 300ms;
+}
+.splash-title span:nth-child(3) {
+  animation-delay: 600ms;
+}
+.splash-title span:nth-child(4) {
+  animation-delay: 1s;
+}
+.splash-title span:nth-child(5) {
+  animation-delay: 1.4s;
+}
+.splash-title span:nth-child(6) {
+  animation-delay: 1.9s;
+}
+
+@keyframes reveal-letter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-title span {
+    animation: none;
+  }
+}
+
 :root {
   color-scheme: dark;
   font-family: 'Atkinson Hyperlegible', Arial, sans-serif;

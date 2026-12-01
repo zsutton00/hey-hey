@@ -1,7 +1,8 @@
-import { WebPathService } from "@hey-hey/ui-common";
+import { useAuth } from "@hey-hey/ui-common/context";
+import { WebPathService } from "@hey-hey/ui-common/services";
 import { Box, Button } from "@mui/material";
-import React, { useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { WelcomeSteps } from "../../NewOrgLanding/WelcomeSteps";
 
 export interface ProjectSetupIntroductionProps {
@@ -9,39 +10,32 @@ export interface ProjectSetupIntroductionProps {
   projectName: string;
 }
 
-export const ProjectSetupIntroduction: React.FC<
-  ProjectSetupIntroductionProps
-> = ({ projectId, projectName }) => {
-  const navigate = useNavigate();
-  const handleStart = useCallback(() => {
-    navigate(WebPathService.onboarding({ projectId, isNew: true }));
-  }, [navigate, projectId]);
+export function ProjectSetupIntroduction({
+  projectId,
+  projectName,
+}: ProjectSetupIntroductionProps) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const destination = user?.isLocalAccount
+    ? `/welcome?${new URLSearchParams({ projectId, welcomeStep: "start" })}`
+    : WebPathService.onboarding({ projectId, isNew: true });
 
   return (
-    <Box
-      component="main"
-      data-testid="project-setup-introduction"
-      sx={{
-        display: "flex",
-        justifyContent: "center",
-        px: { xs: 2, sm: 3 },
-        py: 4,
-      }}
-    >
+    <Box data-testid="project-setup-introduction">
       <WelcomeSteps
-        heading={`Setting up ${projectName}`}
+        heading={t("newOrgLanding.projectHeading", { project: projectName })}
+        bottomInset={37}
         cta={
           <Button
+            component={Link}
+            to={destination}
             variant="contained"
-            size="large"
-            onClick={handleStart}
             data-testid="project-setup-start"
-            sx={{ px: 6, py: 1.75, fontSize: "1.125rem" }}
           >
-            Start setting up your project
+            {t("newOrgLanding.advance.start")}
           </Button>
         }
       />
     </Box>
   );
-};
+}

@@ -1,3 +1,4 @@
+import { SPLASH_DURATION_MS, SPLASH_TIMEOUT_MS } from '../splash-gate.ts';
 import type { StartupApi, StartupDetails } from '../startup-bridge.ts';
 import type { StartupStep, StartupView } from '../startup-view.ts';
 
@@ -44,6 +45,11 @@ const details = byId('details', HTMLElement);
 const retry = byId('retry', HTMLButtonElement);
 const cleanUp = byId('clean-up', HTMLButtonElement);
 const showDetails = byId('startup-details', HTMLButtonElement);
+const splash = byId('splash', HTMLElement);
+const progress = byId('progress', HTMLElement);
+const windowTitle = byId('window-title', HTMLElement);
+let playback: ReturnType<typeof setTimeout> | undefined;
+let watchdog: ReturnType<typeof setTimeout> | undefined;
 let detailsOpen = false;
 let latest: StartupView | null = null;
 let detailsRequest = 0;
@@ -128,8 +134,28 @@ function renderDetails(shown: StartupDetails): void {
   details.replaceChildren(...children);
 }
 
+function showProgress(): void {
+  clearTimeout(playback);
+  clearTimeout(watchdog);
+  splash.hidden = true;
+  progress.hidden = false;
+  windowTitle.hidden = false;
+}
+
+function setDetailsOpen(open: boolean): void {
+  detailsOpen = open;
+  details.hidden = !open;
+  showDetails.setAttribute('aria-expanded', String(open));
+  showDetails.textContent = open ? 'Hide startup details' : 'View startup details';
+}
+
 function render(view: StartupView): void {
   latest = view;
+  if (view.failure && !splash.hidden) {
+    showProgress();
+    setDetailsOpen(true);
+    renderDetails({ view, prompt: null });
+  }
   heading.textContent = view.heading;
   renderSteps(view);
   retry.hidden = view.failure === null;
@@ -153,13 +179,39 @@ async function refreshDetails(): Promise<void> {
 }
 
 api.onView(render);
+if (new URLSearchParams(location.search).has('splash')) {
+  const coffee = byId('coffee', HTMLImageElement);
+  splash.hidden = false;
+  watchdog = setTimeout(showProgress, SPLASH_TIMEOUT_MS);
+  coffee.addEventListener(
+    'load',
+    () => {
+      playback = setTimeout(() => {
+        clearTimeout(watchdog);
+        if (!latest?.ready) {
+          showProgress();
+        }
+        void api.splashFinished();
+      }, SPLASH_DURATION_MS);
+    },
+    { once: true },
+  );
+  coffee.addEventListener(
+    'error',
+    () => {
+      showProgress();
+      void api.splashUnavailable();
+    },
+    { once: true },
+  );
+  coffee.src = 'coffee.gif';
+} else {
+  showProgress();
+}
 retry.addEventListener('click', () => void api.retry());
 cleanUp.addEventListener('click', () => void api.cleanUpAndRetry());
 showDetails.addEventListener('click', async () => {
-  detailsOpen = !detailsOpen;
-  details.hidden = !detailsOpen;
-  showDetails.setAttribute('aria-expanded', String(detailsOpen));
-  showDetails.textContent = detailsOpen ? 'Hide startup details' : 'View startup details';
+  setDetailsOpen(!detailsOpen);
   if (detailsOpen) {
     if (latest && !latest.failure) {
       renderDetails({ view: latest, prompt: null });

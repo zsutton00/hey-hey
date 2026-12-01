@@ -58,6 +58,11 @@ await esbuild.build({
   logLevel: 'info',
 });
 
-for (const file of ['startup.html', 'startup.css']) {
+for (const file of ['startup.html', 'startup.css', 'monoton.woff2', 'monoton-LICENSE.txt']) {
   await copyFile(path.join(root, 'src/renderer', file), path.join(dist, file));
 }
+
+await copyFile(
+  path.join(root, '../../packages/ui-common/hattie/coffee.gif'),
+  path.join(dist, 'coffee.gif'),
+);

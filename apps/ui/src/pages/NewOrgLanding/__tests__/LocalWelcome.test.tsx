@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NuqsAdapter } from "nuqs/adapters/react-router";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { I18nextProvider } from "react-i18next";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -34,6 +35,8 @@ const platform = vi.hoisted(() => {
     startStates: [] as string[],
     nextId: 1,
     missingProject: false,
+    sessionReadError: null as Error | null,
+    startedSession: false,
     machine: undefined as unknown,
   };
   const forbidden = () =>
@@ -159,7 +162,20 @@ vi.mock("@hey-hey/ui-common/data", async (original) => ({
     },
     error: null,
   }),
-  useAgentSessions: () => ({ agentSessions: [], isLoading: false }),
+  useAgentSessions: (
+    _organizationId: string,
+    _projectId: string,
+    options: { enabled: boolean; conversationId: string },
+  ) => ({
+    agentSessions:
+      platform.state.startedSession &&
+      options.enabled &&
+      options.conversationId === conversationId
+        ? [{ id: "started", status: "RUNNING" }]
+        : [],
+    isLoading: false,
+    error: platform.state.sessionReadError,
+  }),
 }));
 vi.mock(
   "../../../../../../packages/ui-common/src/data/hooks/useUserPairedMachines",
@@ -195,19 +211,25 @@ function Destination() {
   return <div data-testid="destination">{location.pathname}</div>;
 }
 
-function renderWelcome() {
+function renderWelcome(step = "start") {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <I18nextProvider i18n={i18n}>
         <ThemeProvider theme={createTheme()}>
-          <MemoryRouter initialEntries={[`/welcome?projectId=${projectId}`]}>
-            <Routes>
-              <Route path="/welcome" element={<LocalWelcome />} />
-              <Route
-                path="/projects/:projectId/onboarding"
-                element={<Destination />}
-              />
-            </Routes>
+          <MemoryRouter
+            initialEntries={[
+              `/welcome?projectId=${projectId}&welcomeStep=${step}`,
+            ]}
+          >
+            <NuqsAdapter>
+              <Routes>
+                <Route path="/welcome" element={<LocalWelcome />} />
+                <Route
+                  path="/projects/:projectId/onboarding"
+                  element={<Destination />}
+                />
+              </Routes>
+            </NuqsAdapter>
           </MemoryRouter>
         </ThemeProvider>
       </I18nextProvider>
@@ -250,6 +272,8 @@ beforeEach(() => {
     machine: readyMachine,
     missingProject: false,
     nextId: 1,
+    startedSession: false,
+    sessionReadError: null,
   });
   platform.state.sessions.clear();
   platform.state.events.length = 0;
@@ -289,6 +313,41 @@ afterEach(() => {
 });
 
 describe("local /welcome", () => {
+  it("shows five steps and keeps the ready runtime available after going back", async () => {
+    renderWelcome("unknown");
+    expect(screen.getByText("Step 1 of 5")).toBeVisible();
+
+    for (const step of [2, 3, 4, 5]) {
+      await userEvent.click(screen.getByRole("button", { name: "Next" }));
+      await screen.findByText(`Step ${step} of 5`);
+    }
+    const start = await enabledStart();
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("Step 4 of 5")).toBeVisible();
+    expect(start).not.toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await enabledStart()).toBe(start);
+  });
+
+  it("opens an existing onboarding conversation directly from the introduction", async () => {
+    platform.state.startedSession = true;
+    renderWelcome("intro");
+    expect(await screen.findByTestId("destination")).toHaveTextContent(
+      `/projects/${projectId}/onboarding`,
+    );
+  });
+
+  it("shows a session read error on the start step and blocks launch", async () => {
+    platform.state.sessionReadError = new Error(
+      "Could not read onboarding sessions",
+    );
+    renderWelcome();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not read onboarding sessions",
+    );
+    expect(screen.queryByTestId("local-onboarding-launch")).toBeNull();
+  });
+
   it("starts onboarding with the chosen runtime for the existing project, binding the machine before authorization", async () => {
     renderWelcome();
     expect(screen.getByTestId("onboarding-model-guidance")).toBeInTheDocument();
