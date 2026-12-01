@@ -37,6 +37,7 @@ const MockedWorkflowSignalHelper = WorkflowSignalHelper as jest.Mocked<
 >;
 
 describe('MessageController - Retry Endpoint', () => {
+  const findByConversation = jest.fn();
   let controller: MessageController;
   let messageService: jest.Mocked<MessageService>;
   let conversationService: jest.Mocked<ConversationService>;
@@ -67,6 +68,7 @@ describe('MessageController - Retry Endpoint', () => {
         {
           provide: FlowExecutionService,
           useValue: {
+            findByConversation,
             findPausedByConversation: jest.fn().mockResolvedValue(null),
             resolveConversationPromptType: jest.fn().mockResolvedValue({
               promptType: null,
@@ -119,6 +121,35 @@ describe('MessageController - Retry Endpoint', () => {
   });
 
   describe('Happy Path Tests', () => {
+    it('keeps a CLI-owned onboarding answer available to its reader even with a workflow ID', async () => {
+      findByConversation.mockResolvedValueOnce({
+        flowId: WorkflowName.Onboarding,
+        flowState: { executionOwner: 'CLI' },
+      });
+      conversationService.findOne.mockResolvedValue(
+        TestUtils.createMockConversation({
+          workflowName: WorkflowName.Onboarding,
+        }),
+      );
+      messageService.getMessageForAdapter.mockResolvedValue(
+        TestUtils.createMockMessage({
+          type: 'USER',
+          parentMessageId: testIds.message,
+        }),
+      );
+
+      const result = await controller.retryMessage(
+        testIds.organization,
+        testIds.message,
+      );
+
+      expect(result.data?.status).toBe(
+        MessageRetryResponse.StatusEnum.RetryInitiated,
+      );
+      expect(messageService.deleteMessage).not.toHaveBeenCalled();
+      expect(temporalClient.workflow.getHandle).not.toHaveBeenCalled();
+    });
+
     it('should successfully retry a message workflow', async () => {
       // Arrange
       const messageId = testIds.message;
@@ -431,6 +462,7 @@ describe('MessageController - Retry Endpoint', () => {
         await expect(
           controller.retryMessage(organizationId, messageId),
         ).rejects.toThrow('Failed to retry workflow: Signal delivery failed');
+        expect(messageService.deleteMessage).not.toHaveBeenCalled();
 
         expect(MockedWorkflowSignalHelper.sendReplayNode).toHaveBeenCalledWith(
           mockWorkflowHandle,
