@@ -151,7 +151,10 @@ if (profileFlagIndex !== -1) {
   }
 }
 
-setTerminalTitle(platformEnvironment, process.env['HEYHEY_PROFILE']);
+const isTerminalRenderer = process.send !== undefined && process.argv[2] === '--terminal-renderer';
+if (!isTerminalRenderer) {
+  setTerminalTitle(platformEnvironment, process.env['HEYHEY_PROFILE']);
+}
 
 const args = process.argv.slice(2).filter((arg, index) => {
   if (
@@ -395,4 +398,8 @@ const run = async (): Promise<void> => {
   }
 };
 
-void run();
+if (isTerminalRenderer) {
+  void import('./tui/renderer').then(({ runRenderer }) => runRenderer());
+} else {
+  void run();
+}
