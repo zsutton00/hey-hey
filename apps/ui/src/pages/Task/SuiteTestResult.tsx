@@ -1,6 +1,8 @@
-import { Alert, Typography } from "@mui/material";
+import { Alert, Link, Stack, Typography } from "@mui/material";
 import { useSuiteTestResult } from "@hey-hey/ui-common/components";
+import { WebPathService } from "@hey-hey/ui-common/services";
 import { useTranslation } from "react-i18next";
+import { Link as RouterLink } from "react-router-dom";
 
 interface SuiteTestResultProps {
   organizationId: string;
@@ -36,15 +38,32 @@ export function SuiteTestResult(props: SuiteTestResultProps) {
     );
   }
 
-  const { result } = state;
+  const { result, notRunTests } = state;
   return (
-    <Typography
-      variant="body2"
-      fontWeight={600}
+    <Stack
+      gap={0.25}
+      alignItems="flex-start"
       data-testid="test-suite-result"
       data-outcome={result.outcome}
     >
-      {t(outcomeKeys[result.outcome], result)}
-    </Typography>
+      <Typography variant="body2" fontWeight={600}>
+        {t(outcomeKeys[result.outcome], { ...result })}
+      </Typography>
+      {notRunTests.map((test) => (
+        <Link
+          key={test.id}
+          variant="body2"
+          component={RouterLink}
+          to={WebPathService.task({
+            projectId: props.projectId,
+            taskId: test.id,
+          })}
+          data-testid="test-suite-not-run-test"
+          data-test-id={test.id}
+        >
+          {test.name}
+        </Link>
+      ))}
+    </Stack>
   );
 }
