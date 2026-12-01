@@ -1,17 +1,22 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, createReadStream, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import { constants, createReadStream, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
 import { cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { desktopUpdateUrl } from '../src/desktop-update.ts';
+import { WEBAUTHN_ACCESS_GROUP_RESOURCE } from '../src/passkeys.ts';
 import { verifyRuntime } from '../../../scripts/desktop-runtime/manifest.mjs';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const repo = resolve(desktop, '../..');
 const bundleId = 'dev.heyhey.desktop';
+// Neither is secret: both ship inside every signed copy of the app.
+const teamId = '7W4BJWSN7R';
+const provisioningProfile = join(desktop, 'signing/developer-id.provisionprofile');
+const modes = ['dev', 'signed', 'release'];
 const api = join(repo, 'apps/api');
 const cli = join(repo, 'apps/cli');
 const ui = join(repo, 'apps/ui');
@@ -148,6 +153,10 @@ async function copyWorkers(runtime, staging) {
   const requireApi = createRequire(join(api, 'package.json'));
   const requirePrisma = createRequire(requireApi.resolve('@prisma/client/package.json'));
   const generatedPrisma = dirname(requirePrisma.resolve('.prisma/client/default'));
+  // pnpm install leaves a placeholder client with no schema; it fails only when the API starts.
+  if (!existsSync(join(generatedPrisma, 'schema.prisma'))) {
+    throw new Error(`The Prisma client at ${generatedPrisma} was never generated.`);
+  }
   await copy(generatedPrisma, worker('api', 'node_modules/.prisma/client'));
   for (const name of ['dist', 'prisma', 'config', 'db/flyway', 'content', 'package.json']) {
     await copy(join(api, name), worker('api', name));
@@ -221,6 +230,57 @@ function sign(path, identity, entitlements) {
     ...(entitlements ? ['--entitlements', entitlements] : []),
     path,
   ]);
+}
+
+function plistValue(path, key) {
+  return readCommand('/usr/libexec/PlistBuddy', ['-c', `Print ${key}`, path]);
+}
+
+/**
+ * Touch ID passkeys live in the data-protection keychain under the app's own access group.
+ * That entitlement is provisioning-profile backed, so a signed release embeds the Developer ID
+ * profile that grants it and signs only the main app with it; helpers keep the base entitlements.
+ * Returns the main app's entitlements.
+ */
+async function authorizePasskeys(contents, resources, staging, baseEntitlements) {
+  const team = teamId;
+  const profile = provisioningProfile;
+  const applicationId = `${team}.${bundleId}`;
+  const accessGroup = `${applicationId}.webauthn`;
+
+  const decoded = join(staging, 'provisioning-profile.plist');
+  await writeFile(decoded, readCommand('/usr/bin/security', ['cms', '-D', '-i', profile]));
+  const profileApplicationId = plistValue(
+    decoded,
+    ':Entitlements:com.apple.application-identifier',
+  );
+  const profileGroups = plistValue(decoded, ':Entitlements:keychain-access-groups')
+    .split('\n')
+    .map((line) => line.trim());
+  if (profileApplicationId !== applicationId) {
+    throw new Error(
+      `The provisioning profile is for ${profileApplicationId}, not ${applicationId}.`,
+    );
+  }
+  if (!profileGroups.includes(accessGroup) && !profileGroups.includes(`${team}.*`)) {
+    throw new Error(
+      `The provisioning profile does not grant keychain access group ${accessGroup}.`,
+    );
+  }
+  await copy(profile, join(contents, 'embedded.provisionprofile'));
+
+  const entitlements = join(staging, 'app-entitlements.plist');
+  await copy(baseEntitlements, entitlements);
+  for (const command of [
+    `Add :com.apple.application-identifier string ${applicationId}`,
+    `Add :com.apple.developer.team-identifier string ${team}`,
+    'Add :keychain-access-groups array',
+    `Add :keychain-access-groups:0 string ${accessGroup}`,
+  ]) {
+    run('/usr/libexec/PlistBuddy', ['-c', command, entitlements]);
+  }
+  await writeFile(join(resources, WEBAUTHN_ACCESS_GROUP_RESOURCE), accessGroup);
+  return entitlements;
 }
 
 function setPlist(path, key, value) {
@@ -298,6 +358,11 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
   await writeFile(join(resources, 'desktop-update-url'), channel.href);
 
   const entitlements = join(desktop, 'scripts/entitlements.mac.plist');
+  // An ad-hoc test assembly cannot hold restricted entitlements, so it has no Touch ID passkeys.
+  const appEntitlements =
+    identity === '-'
+      ? entitlements
+      : await authorizePasskeys(contents, resources, staging, entitlements);
   await signNested(contents, identity, entitlements);
   const descriptor = join(staging, 'workers.json');
   await writeFile(
@@ -315,7 +380,7 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
     version,
     descriptor,
   ]);
-  sign(bundle, identity, entitlements);
+  sign(bundle, identity, appEntitlements);
   await verifyRuntime(runtime, version);
 }
 
@@ -347,6 +412,16 @@ async function distribute(bundle, staging, output, version, channel, identity, c
   const zip = (path) =>
     run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', bundle, path]);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', bundle]);
+  const signedEntitlements = readCommand('/usr/bin/codesign', [
+    '--display',
+    '--entitlements',
+    '-',
+    '--xml',
+    bundle,
+  ]);
+  if (!signedEntitlements.includes(`.${bundleId}.webauthn<`)) {
+    throw new Error('The signed app is missing its Touch ID passkey keychain access group.');
+  }
   zip(submission);
   notarize(submission, credentials);
   run('/usr/bin/xcrun', ['stapler', 'staple', bundle]);
@@ -403,48 +478,86 @@ async function distribute(bundle, staging, output, version, channel, identity, c
   await writeFile(join(output, `releases-${version}.json`), `${feed}\n`);
 }
 
-function requiredEnv(name) {
+function requiredEnv(name, mode) {
   const value = process.env[name];
   if (!value) {
-    throw new Error(`${name} is required for a signed desktop release.`);
+    throw new Error(`${name} is required for a ${mode} desktop build.`);
   }
   return value;
 }
 
-async function main([version, runtime, destination, mode]) {
+/**
+ * Finds the team's Developer ID Application certificate in the keychain search list and
+ * returns its SHA-1, which stays unambiguous if an older certificate with the same name remains.
+ */
+function developerIdIdentity() {
+  const listing = readCommand('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning']);
+  const identities = listing
+    .split('\n')
+    .map((line) => line.match(/^\s*\d+\)\s+([0-9A-F]{40})\s+"(Developer ID Application: .+)"$/))
+    .filter((match) => match?.[2].endsWith(`(${teamId})`));
+  if (identities.length === 0) {
+    throw new Error(
+      `No "Developer ID Application: … (${teamId})" certificate with its private key is in the keychain. ` +
+        'Install it from the Apple Developer portal or Xcode, then check with: security find-identity -v -p codesigning',
+    );
+  }
+  const [, hash, name] = identities[0];
+  console.log(`Signing with ${name} (${hash}).`);
+  return hash;
+}
+
+function usage() {
+  return [
+    'On an Apple Silicon Mac, run release.mjs MODE VERSION STAGED_RUNTIME NEW_OUTPUT_DIRECTORY.',
+    '  dev      ad-hoc signed app for everyday testing; no Touch ID passkeys',
+    '  signed   Developer ID signed app with Touch ID passkeys, for testing on this Mac',
+    '  release  signed, notarized app, DMG and update feed; needs HEYHEY_DESKTOP_NOTARY_PROFILE',
+    '           and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN is optional)',
+  ].join('\n');
+}
+
+async function main([mode, version, runtime, destination]) {
   if (
     process.platform !== 'darwin' ||
     process.arch !== 'arm64' ||
+    !modes.includes(mode) ||
     !/^(0|[1-9]\d{0,7})(\.(0|[1-9]\d{0,7})){2}$/.test(version ?? '') ||
     !runtime ||
-    !destination ||
-    (mode && mode !== '--assemble-only')
+    !destination
   ) {
-    throw new Error(
-      'On an Apple Silicon Mac, run release.mjs VERSION STAGED_RUNTIME NEW_OUTPUT_DIRECTORY [--assemble-only].',
-    );
+    throw new Error(usage());
   }
-  const local = mode === '--assemble-only';
+  const local = mode !== 'release';
   const channel = desktopUpdateUrl(
-    local ? 'https://example.invalid/releases.json' : requiredEnv('HEYHEY_DESKTOP_UPDATE_URL'),
+    local
+      ? 'https://example.invalid/releases.json'
+      : requiredEnv('HEYHEY_DESKTOP_UPDATE_URL', mode),
   );
   if (basename(channel.pathname) !== 'releases.json') {
     throw new Error('The desktop update URL must end in releases.json.');
   }
-  const identity = local ? '-' : requiredEnv('HEYHEY_DESKTOP_SIGNING_IDENTITY');
   const credentials = local
     ? []
     : [
         '--keychain-profile',
-        requiredEnv('HEYHEY_DESKTOP_NOTARY_PROFILE'),
-        '--keychain',
-        requiredEnv('HEYHEY_DESKTOP_SIGNING_KEYCHAIN'),
+        requiredEnv('HEYHEY_DESKTOP_NOTARY_PROFILE', mode),
+        ...(process.env.HEYHEY_DESKTOP_SIGNING_KEYCHAIN
+          ? ['--keychain', process.env.HEYHEY_DESKTOP_SIGNING_KEYCHAIN]
+          : []),
       ];
+  const identity = mode === 'dev' ? '-' : developerIdIdentity();
   const staging = realpathSync(mkdtempSync(join(tmpdir(), 'heyhey-desktop-release-')));
   const output = resolve(destination);
   try {
     await mkdir(output);
     const bundle = join(local ? output : staging, 'Hey Hey.app');
+    // Build every packaged worker from this checkout, including the API and its generated
+    // Prisma client, so a local build never ships stale or ungenerated output.
+    run('pnpm', ['--dir', api, 'run', 'build:unlocked']);
+    run('pnpm', ['--dir', cli, 'run', 'build:unlocked']);
+    run('pnpm', ['--dir', ui, 'run', 'build:unlocked']);
+    run('pnpm', ['--dir', desktop, 'run', 'build']);
     await assemble(bundle, realpathSync(runtime), version, channel, staging, identity);
     if (!local) {
       await distribute(bundle, staging, output, version, channel, identity, credentials);

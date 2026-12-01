@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { forgetLocalPairing } from "../pages/Settings/localApproval";
@@ -156,6 +156,45 @@ const serveSetup = (): SetupServer => {
 
 const webSocket = vi.fn();
 
+/** What the Hey Hey desktop app's isolated preload exposes to the workspace page. */
+const desktopApp = (touchIdAvailable: boolean) => {
+  vi.stubGlobal("heyHeyDesktop", {
+    action: vi.fn().mockResolvedValue(true),
+    connection: vi.fn().mockResolvedValue(null),
+    onConnection: vi.fn(() => () => undefined),
+    onFailure: vi.fn(() => () => undefined),
+  });
+  vi.stubGlobal("PublicKeyCredential", {
+    isUserVerifyingPlatformAuthenticatorAvailable: vi
+      .fn()
+      .mockResolvedValue(touchIdAvailable),
+  });
+};
+
+/** A passkey request nothing answers: it only settles when the page aborts it. */
+const unansweredPasskey = (options: CredentialCreationOptions) =>
+  new Promise<never>((_resolve, reject) => {
+    options.signal?.addEventListener("abort", () =>
+      reject(new DOMException("The request was aborted.", "AbortError")),
+    );
+  });
+
+const openPairing = async (user: ReturnType<typeof userEvent.setup>) => {
+  window.history.replaceState(
+    {},
+    "",
+    `/local?pairing=started#code=BCDFGHJKLM&approval=${APPROVAL_SECRET}&handoff=${HANDOFF_TOKEN}`,
+  );
+  render(<LocalSetupApp />);
+  await user.type(await screen.findByLabelText("Name"), "Ada");
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  const createPasskey = await screen.findByTestId(
+    "local-pairing-create-passkey",
+  );
+  await waitFor(() => expect(createPasskey).toBeEnabled());
+  return createPasskey;
+};
+
 beforeEach(() => {
   forgetSetupSession();
   forgetLocalPairing();
@@ -168,6 +207,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
   vi.mocked(loadDocument).mockClear();
@@ -287,4 +327,63 @@ describe("local setup app", () => {
       expect(server.refreshes).toBe(1);
     },
   );
+
+  it("in the desktop app, a passkey prompt nothing answers stops at its deadline and offers Try again", async () => {
+    serveSetup();
+    desktopApp(true);
+    const create = vi
+      .fn()
+      .mockImplementationOnce(unansweredPasskey)
+      .mockResolvedValue(createdPasskey());
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { create },
+    });
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    const createPasskey = await openPairing(user);
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await user.click(createPasskey);
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+
+    expect(await screen.findByTestId("local-pairing-retry")).toHaveTextContent(
+      "timed out",
+    );
+    expect(createPasskey).toBeEnabled();
+    // The shell persists only this fixed-shape line, never ceremony data.
+    expect(info).toHaveBeenCalledWith(
+      "[desktop-passkey] create timed_out AbortError",
+    );
+
+    vi.useRealTimers();
+    await user.click(createPasskey);
+    expect(
+      await screen.findByTestId("local-pairing-progress"),
+    ).toBeInTheDocument();
+    expect(getSetupSession()?.accessToken).toBe("passkey-token");
+    expect(info).toHaveBeenCalledWith(
+      "[desktop-passkey] create succeeded none",
+    );
+  }, 15000);
+
+  it("in a desktop app without Touch ID, Create passkey says why at once instead of waiting", async () => {
+    serveSetup();
+    desktopApp(false);
+    const create = vi.fn();
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { create },
+    });
+    const user = userEvent.setup();
+    const createPasskey = await openPairing(user);
+
+    await user.click(createPasskey);
+
+    expect(await screen.findByTestId("local-pairing-retry")).toHaveTextContent(
+      "This Mac could not open passkey approval",
+    );
+    expect(createPasskey).toBeEnabled();
+    expect(create).not.toHaveBeenCalled();
+  }, 15000);
 });

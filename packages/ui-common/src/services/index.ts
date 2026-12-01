@@ -1,5 +1,6 @@
 export * from "./authService";
 export * from "./accountPasskeys";
+export * from "./passkeyCeremony";
 export * from "./collab";
 export * from "./configService";
 export * from "./globalTrackingInitializer";

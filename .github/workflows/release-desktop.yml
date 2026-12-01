@@ -50,14 +50,8 @@ jobs:
           toolchain="$(awk -F '"' '/^channel =/{print $2}' rust-toolchain.toml)"
           rustup toolchain install "$toolchain" --profile minimal
       - run: pnpm install --frozen-lockfile
-      - name: Build matched workspace workers and desktop shell
-        run: |
-          node scripts/generate-contracts.mjs --with-lock --build-contracts -- bash -e -c '
-            pnpm --filter hey-hey-api run build:unlocked
-            pnpm --filter @hey-hey/cli run build:unlocked
-            pnpm --filter ./apps/ui run build:unlocked
-            pnpm --filter @hey-hey/desktop run build
-          '
+      - name: Generate contracts
+        run: node scripts/generate-contracts.mjs --with-lock --build-contracts -- true
       - name: Build verified native runtime
         run: bash scripts/desktop-runtime/build.sh "$RUNNER_TEMP/heyhey-runtime"
       - name: Sign, notarize and verify release
@@ -66,15 +60,14 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.HEYHEY_DESKTOP_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.HEYHEY_DESKTOP_APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.HEYHEY_DESKTOP_APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.HEYHEY_DESKTOP_APPLE_TEAM_ID }}
-          HEYHEY_DESKTOP_SIGNING_IDENTITY: ${{ secrets.HEYHEY_DESKTOP_SIGNING_IDENTITY }}
+          # The team ID and provisioning profile are committed in release.mjs and apps/desktop/signing.
+          APPLE_TEAM_ID: 7W4BJWSN7R
         run: |
           set -euo pipefail
           : "${APPLE_CERTIFICATE:?Missing Developer ID certificate}"
           : "${APPLE_CERTIFICATE_PASSWORD:?Missing certificate password}"
           : "${APPLE_ID:?Missing notarization account}"
           : "${APPLE_PASSWORD:?Missing notarization app-specific password}"
-          : "${APPLE_TEAM_ID:?Missing Apple team ID}"
           export HEYHEY_DESKTOP_SIGNING_KEYCHAIN="$RUNNER_TEMP/heyhey-desktop.keychain-db"
           export HEYHEY_DESKTOP_NOTARY_PROFILE=heyhey-desktop
           certificate="$RUNNER_TEMP/heyhey-desktop.p12"
@@ -89,7 +82,7 @@ jobs:
           security list-keychains -d user -s "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
           xcrun notarytool store-credentials "$HEYHEY_DESKTOP_NOTARY_PROFILE" --keychain "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN" \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
-          node apps/desktop/scripts/release.mjs "$DESKTOP_VERSION" "$RUNNER_TEMP/heyhey-runtime" "$RUNNER_TEMP/heyhey-desktop-release"
+          node apps/desktop/scripts/release.mjs release "$DESKTOP_VERSION" "$RUNNER_TEMP/heyhey-runtime" "$RUNNER_TEMP/heyhey-desktop-release"
       - id: candidate
         uses: actions/upload-artifact@v4
         with:
@@ -110,7 +103,7 @@ jobs:
 
           Install this DMG on a clean Apple Silicon Mac without Docker, system Node/npm,
           Java or Temporal. Use the production embedded Agent Bridge. Record startup
-          progress, single-passkey setup, connected Bridge, provider/model selection,
+          progress, single-passkey setup in the real Touch ID prompt, connected Bridge, provider/model selection,
           project creation, a completed agent turn and return sign-in. Complete local
           plan generation, Coding Plan with approval, repository import and work-tracker
           import without Temporal, exercising the actual workflow transitions.
