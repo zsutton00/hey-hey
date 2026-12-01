@@ -35,17 +35,14 @@ const renderScreen = (
 };
 
 describe("LocalPairingScreen", () => {
-  it.each([false, true])(
-    "asks for no duration and says access lasts until revoked, subject to policy (desktop: %s)",
-    (desktop) => {
-      renderScreen({ desktop });
+  it("asks for no duration and says in the browser that access lasts until revoked", () => {
+    renderScreen();
 
-      expect(screen.queryAllByRole("radio")).toHaveLength(0);
-      expect(screen.getByTestId("local-pairing-permission")).toHaveTextContent(
-        /until you revoke access.*organization may limit/i,
-      );
-    },
-  );
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByTestId("local-pairing-permission")).toHaveTextContent(
+      /until you revoke access/i,
+    );
+  });
 
   it("says where to confirm, with no access promise, when the terminal confirms the pairing", () => {
     renderScreen({ grantsAccess: false });
@@ -60,7 +57,7 @@ describe("LocalPairingScreen", () => {
     renderScreen();
 
     expect(screen.getByTestId("local-pairing-privacy")).toHaveTextContent(
-      "No data ever leaves this computer",
+      "no data leaves this computer",
     );
     expect(screen.getByTestId("local-pairing-agent-claude")).toHaveTextContent(
       "Claude CodeInstalled",

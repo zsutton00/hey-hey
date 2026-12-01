@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ComponentProps, ReactNode } from "react";
-import { Box, ButtonBase, styled } from "@mui/material";
+import { Box, ButtonBase, keyframes, styled } from "@mui/material";
 
 export const BRANDED_PAGE_BACKGROUND = "#333";
 export const BRANDED_TEAL = "#3fa7b5";
@@ -14,6 +14,26 @@ export const BRANDED_NESTED_RULE_COLOR = "rgb(255 255 255 / 16%)";
 const PAGE_BACKGROUND = BRANDED_PAGE_BACKGROUND;
 const WORDMARK_COLOR = BRANDED_TEAL;
 const RULE_COLOR = BRANDED_RULE_COLOR;
+
+const fadeIn = keyframes`
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+`;
+
+/**
+ * Fades content in when it first shows, so moving between screens is not a hard
+ * cut. Put it on the content, not on a dark page background, which must not flash.
+ */
+export const BRANDED_FADE_IN_SX = {
+  animation: `${fadeIn} 400ms cubic-bezier(0.4, 0, 0.2, 1) both`,
+  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+} as const;
 
 const BrandedAppearanceContext = createContext(false);
 
@@ -37,8 +57,13 @@ export const BrandedCardTitle = styled("h2")({
   textTransform: "uppercase",
 });
 
-/** The standalone frame screen: dark page, centred content. Fonts come from apps/ui/index.html. */
+/**
+ * The standalone frame screen: dark page, centred content that fades in. Give each
+ * screen of a multi-screen flow its own `key` so the next screen fades in too.
+ * Fonts come from apps/ui/index.html.
+ */
 export const BrandedPage = styled("main")({
+  "& > *": BRANDED_FADE_IN_SX,
   boxSizing: "border-box",
   minHeight: "100vh",
   padding: "clamp(2rem, 6vw, 5rem) 1.5rem",

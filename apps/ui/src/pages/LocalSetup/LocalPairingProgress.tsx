@@ -40,7 +40,15 @@ export function LocalPairingProgress({
 
   return (
     <div data-testid="local-pairing-progress" aria-live="polite">
-      {!unavailable && !failed && <p>{t("localSetup.progress.explanation")}</p>}
+      {!unavailable && !failed && (
+        <p>
+          {t(
+            desktop && !confirmAtTerminal
+              ? "localSetup.progress.explanationDesktop"
+              : "localSetup.progress.explanation",
+          )}
+        </p>
+      )}
       {!unavailable &&
         !failed &&
         (confirmAtTerminal ? (
@@ -51,13 +59,9 @@ export function LocalPairingProgress({
                 : "localSetup.progress.confirmInTerminal",
             )}
           </p>
-        ) : (
+        ) : desktop ? null : (
           <p data-testid="local-pairing-terminal-hint">
-            {t(
-              desktop
-                ? "desktopBridge.connecting"
-                : "localSetup.progress.terminalHint",
-            )}
+            {t("localSetup.progress.terminalHint")}
           </p>
         ))}
       {failed || unavailable ? (
@@ -65,7 +69,7 @@ export function LocalPairingProgress({
           <p role="alert" data-testid="local-pairing-progress-error">
             {t(desktop ? "desktopBridge.connectionFailed" : failureKey)}
           </p>
-          {desktop && <DesktopBridgeActions showBrowser />}
+          {desktop && <DesktopBridgeActions />}
           {!unavailable && (
             <button
               data-testid="local-pairing-progress-retry"

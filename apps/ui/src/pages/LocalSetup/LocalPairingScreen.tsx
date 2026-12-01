@@ -20,8 +20,6 @@ interface LocalPairingScreenProps {
   retryMessage: string | null;
   onCreatePasskey: () => void;
   onCancel: () => void;
-  /** Only true when the deployment lets this passkey double as the sign-in passkey. */
-  sharedPasskeysAllowed?: boolean;
   /** This computer was set up before: the button asks for the existing passkey. */
   returning?: boolean;
   desktop?: boolean;
@@ -61,7 +59,6 @@ export function LocalPairingScreen({
   retryMessage,
   onCreatePasskey,
   onCancel,
-  sharedPasskeysAllowed = false,
   returning = false,
   desktop = false,
   grantsAccess = true,
@@ -143,9 +140,11 @@ export function LocalPairingScreen({
       ) : null}
 
       {grantsAccess ? (
-        <p data-testid="local-pairing-permission">
-          {t("localSetup.pairing.permission")}
-        </p>
+        desktop ? null : (
+          <p data-testid="local-pairing-permission">
+            {t("localSetup.pairing.permission")}
+          </p>
+        )
       ) : (
         <p data-testid="local-pairing-terminal-confirmation">
           {t(
@@ -155,15 +154,6 @@ export function LocalPairingScreen({
           )}
         </p>
       )}
-
-      {sharedPasskeysAllowed ? (
-        <p
-          className="local-pairing__signin"
-          data-testid="local-pairing-signin-note"
-        >
-          {t("localSetup.pairing.signInNote")}
-        </p>
-      ) : null}
 
       <details data-testid="local-pairing-technical">
         <summary>{t("localSetup.pairing.technical.heading")}</summary>
@@ -207,9 +197,6 @@ export function LocalPairingScreen({
                 : t("localSetup.pairing.createPasskey")}
         </button>
       </div>
-      <p data-testid="local-pairing-signin-note">
-        {t("localSetup.pairing.signInNote")}
-      </p>
     </div>
   );
 }

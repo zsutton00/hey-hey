@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { Box, Stack } from "@mui/material";
-import { HeyHeyBranding } from "@hey-hey/ui-common/components";
+import {
+  BRANDED_FADE_IN_SX,
+  HeyHeyBranding,
+} from "@hey-hey/ui-common/components";
 
 import { useSuppressLayoutMainBottomSpacing } from "../../components/Layout/LayoutMainBottomSpacingContext";
 import { useRemainingViewportHeight } from "../../hooks/useRemainingViewportHeight";
@@ -67,6 +70,7 @@ export function WelcomeSteps({
           minHeight: 0,
           overflowY: "auto",
           alignItems: "center",
+          ...BRANDED_FADE_IN_SX,
         }}
       >
         {index === 0 ? (
@@ -89,6 +93,7 @@ export function WelcomeSteps({
             minHeight: 0,
             overflowY: "auto",
             alignItems: "center",
+            ...BRANDED_FADE_IN_SX,
           }}
         >
           <Box sx={{ width: "100%", maxWidth: 720, my: "auto", py: 2 }}>

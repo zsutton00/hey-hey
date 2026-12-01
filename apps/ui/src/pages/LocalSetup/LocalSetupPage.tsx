@@ -388,7 +388,7 @@ export function LocalSetupPage(): React.JSX.Element {
 
   if (step === "error") {
     return (
-      <BrandedPage className="local-setup">
+      <BrandedPage key="error" className="local-setup">
         <BrandedWordmark>HEY HEY</BrandedWordmark>
         <BrandedHeadline>LOCAL SETUP NEEDS ATTENTION</BrandedHeadline>
         <p role="alert">{error}</p>
@@ -399,7 +399,7 @@ export function LocalSetupPage(): React.JSX.Element {
 
   if (opening || !session || step === "loading" || !status) {
     return (
-      <BrandedPage className="local-setup" aria-live="polite">
+      <BrandedPage key="opening" className="local-setup" aria-live="polite">
         <BrandedWordmark>HEY HEY</BrandedWordmark>
         <p>Opening your local workspace…</p>
       </BrandedPage>
@@ -412,7 +412,7 @@ export function LocalSetupPage(): React.JSX.Element {
       passkeyCreated)
   ) {
     return (
-      <BrandedPage className="local-setup">
+      <BrandedPage key="connecting" className="local-setup">
         <BrandedWordmark>HEY HEY</BrandedWordmark>
         <BrandedHeadline>{t("localSetup.progress.title")}</BrandedHeadline>
         <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
@@ -434,7 +434,7 @@ export function LocalSetupPage(): React.JSX.Element {
 
   if (!status.nameComplete) {
     return (
-      <BrandedPage className="local-setup">
+      <BrandedPage key="name" className="local-setup">
         <BrandedWordmark>HEY HEY</BrandedWordmark>
         <BrandedHeadline>WHAT SHOULD WE CALL YOU?</BrandedHeadline>
         <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
@@ -459,20 +459,21 @@ export function LocalSetupPage(): React.JSX.Element {
   }
 
   return (
-    <BrandedPage className="local-setup">
+    <BrandedPage key="passkey" className="local-setup">
       <BrandedWordmark>HEY HEY</BrandedWordmark>
       {pairingStarted && pairing ? (
         <header>
-          <p className="local-setup__eyebrow">
-            {t("localSetup.pairing.eyebrow")}
-          </p>
           <BrandedHeadline
             line={
               returningPasskey.returning
                 ? t("localSetup.pairing.returning.purpose")
                 : returningPasskey.repaired
                   ? t("localSetup.repair.completed")
-                  : t("localSetup.pairing.purpose")
+                  : t(
+                      desktop
+                        ? "localSetup.pairing.purposeDesktop"
+                        : "localSetup.pairing.purpose",
+                    )
             }
           >
             {returningPasskey.returning

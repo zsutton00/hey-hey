@@ -32,10 +32,17 @@
 }
 .splash .splash-title {
   margin: 0;
+  color: #fff;
   font-size: clamp(2rem, 5vw, 3.5rem);
 }
+/* The H of each word takes the brand accent, as in the Hey Hey branding elsewhere. */
+.splash-title span:nth-child(1),
+.splash-title span:nth-child(4) {
+  color: rgb(8 126 139);
+}
 .splash-title span {
-  animation: reveal-letter 1ms step-end both;
+  display: inline-block;
+  animation: reveal-letter 650ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 .splash-title span:nth-child(2) {
   animation-delay: 300ms;
@@ -53,16 +60,41 @@
   animation-delay: 1.9s;
 }
 
+/* Each letter drops in with a small tilt and settles with a slight bounce. */
 @keyframes reveal-letter {
   from {
     opacity: 0;
+    transform: translateY(-0.6em) rotate(-12deg) scale(0.6);
+  }
+  60% {
+    opacity: 1;
   }
   to {
     opacity: 1;
+    transform: none;
   }
 }
+
+/* Each screen fades in instead of cutting in; the dark background stays put. */
+.splash,
+.startup {
+  animation: fade-in 400ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .splash-title span {
+  .splash-title span,
+  .splash,
+  .startup {
     animation: none;
   }
 }

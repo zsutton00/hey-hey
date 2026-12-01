@@ -277,14 +277,13 @@ export const en = {
   "localLogin.unsupported":
     "This browser does not support passkeys. Open Hey Hey in a browser that supports passkeys.",
 
-  "localSetup.pairing.eyebrow": "LOCAL SETUP · CONNECT",
-  "localSetup.pairing.signInNote":
-    "This passkey is also your Hey Hey sign-in passkey. Removing it later also disconnects this computer.",
-  "localSetup.pairing.title": "Let Hey Hey work with your coding agents",
+  "localSetup.pairing.title": "Create your passkey",
   "localSetup.pairing.purpose":
-    "You're creating a passkey so Hey Hey can work with the coding agents on this computer. Your browser will ask you to approve it once.",
+    "A passkey adds a bit of extra security to Hey Hey on this computer. Your browser will ask you to approve it once.",
+  "localSetup.pairing.purposeDesktop":
+    "A passkey adds a bit of extra security to Hey Hey on this computer. Your Mac will ask you to approve it once.",
   "localSetup.pairing.privacy":
-    "No data ever leaves this computer. Hey Hey runs here, on your machine.",
+    "Hey Hey runs locally, no data leaves this computer.",
   "localSetup.pairing.computer": "This computer",
   "localSetup.pairing.agents.heading": "Coding agents found on this computer",
   "localSetup.pairing.agents.claude": "Claude Code",
@@ -306,7 +305,7 @@ export const en = {
   "localSetup.pairing.technical.organization": "Organization",
   "localSetup.pairing.technical.passkeyName": "Passkey name",
   "localSetup.pairing.permission":
-    "This browser can use this computer until you revoke access. Your organization may limit how long access lasts.",
+    "This browser can use this computer until you revoke access.",
   "localSetup.pairing.preparing": "Getting ready…",
   "localSetup.pairing.createPasskey": "Create passkey",
   "localSetup.pairing.tryAgain": "Try creating passkey again",
@@ -350,7 +349,9 @@ export const en = {
     "Your passkey worked. Now confirm in the terminal where heyhey local is running, and keep it open.",
   "localSetup.progress.title": "Connecting your computer",
   "localSetup.progress.explanation":
-    "Hey Hey is getting set up on this computer. This page continues on its own.",
+    "Hey Hey is getting set up on this computer.",
+  "localSetup.progress.explanationDesktop":
+    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge on this Mac.",
   "localSetup.progress.terminalHint":
     "If your terminal asks you to confirm, confirm it there. Keep it open.",
   "localSetup.progress.failed":
