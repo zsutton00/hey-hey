@@ -13,6 +13,8 @@
  * terminal and console as they were before the menu mounted.
  */
 
+import type { ServerLogSink } from '../server/logger';
+import { observeOutputWrite } from '../server/process-stall-diagnostics';
 import { format } from 'node:util';
 import {
   isDirectOutputActive,
@@ -31,6 +33,7 @@ const CONSOLE_STREAM: Record<ConsoleMethod, CapturedConsoleStream> = {
   error: 'stderr',
 };
 
+type WriteCallback = (error?: Error | null) => void;
 type WriteFunction = NodeJS.WriteStream['write'];
 
 export interface TerminalCaptureTarget {
@@ -59,7 +62,7 @@ const chunkText = (chunk: unknown, encoding: unknown): string => {
 const trimNewline = (text: string): string => text.replace(/\r?\n$/u, '');
 
 export const installTerminalCapture = (
-  sink: DiagnosticCaptureSink,
+  sink: DiagnosticCaptureSink & Partial<ServerLogSink>,
   target: TerminalCaptureTarget = { console, stdout: process.stdout, stderr: process.stderr },
   now: () => Date = () => new Date(),
 ): TerminalCapture => {
@@ -89,17 +92,27 @@ export const installTerminalCapture = (
     // Restored onto the same stream object, so its receiver stays correct.
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const original = stream.write;
-    const captured = function (
-      this: unknown,
-      chunk: unknown,
-      encoding?: unknown,
-      callback?: unknown,
-    ) {
-      record({ stream: name, source: 'write', text: trimNewline(chunkText(chunk, encoding)) });
-      const done = typeof encoding === 'function' ? encoding : callback;
-      if (typeof done === 'function') process.nextTick(done);
+    const captured: WriteFunction = (
+      chunk: string | Uint8Array,
+      encodingOrCallback?: BufferEncoding | WriteCallback,
+      callback?: WriteCallback,
+    ) => {
+      const encoding = typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined;
+      observeOutputWrite(
+        sink,
+        'diagnostic_capture',
+        name,
+        chunk,
+        () =>
+          record({ stream: name, source: 'write', text: trimNewline(chunkText(chunk, encoding)) }),
+        encoding,
+      );
+      const done = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback;
+      if (done) {
+        process.nextTick(done);
+      }
       return true;
-    } as WriteFunction;
+    };
     stream.write = captured;
     return original;
   };
@@ -108,9 +121,24 @@ export const installTerminalCapture = (
 
   // A view of stdout whose `write` bypasses capture. Every other member —
   // size, TTY state, resize events — is the real stream's.
+  const writeFrame: WriteFunction = (
+    ...args: [
+      chunk: string | Uint8Array,
+      encodingOrCallback?: BufferEncoding | WriteCallback,
+      callback?: WriteCallback,
+    ]
+  ) =>
+    observeOutputWrite(
+      sink,
+      'terminal_renderer',
+      'stdout',
+      args[0],
+      () => Reflect.apply(originalStdoutWrite, target.stdout, args),
+      typeof args[1] === 'string' ? args[1] : undefined,
+    );
   const rendererStdout = new Proxy(target.stdout, {
     get: (stream, property) => {
-      if (property === 'write') return originalStdoutWrite.bind(stream);
+      if (property === 'write') return writeFrame;
       const value: unknown = Reflect.get(stream, property, stream);
       return typeof value === 'function'
         ? (value as (...args: unknown[]) => unknown).bind(stream)

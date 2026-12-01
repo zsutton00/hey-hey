@@ -1,3 +1,4 @@
+import { observeOutputWrite } from './process-stall-diagnostics';
 import { writeDirectOutput } from './diagnostic-feed';
 
 export type ServerLogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
@@ -168,7 +169,12 @@ class StructuredLogRuntime {
       ? (line) => writeDirectOutput(() => options.writeLine?.(line))
       : (line, level) => {
           const formattedLine = useAnsiColors ? colorizeLine(line, level) : line;
-          writeDirectOutput(() => process.stdout.write(`${formattedLine}\n`));
+          const chunk = `${formattedLine}\n`;
+          writeDirectOutput(() =>
+            observeOutputWrite(this.sink, 'structured_logger', 'stdout', chunk, () =>
+              process.stdout.write(chunk),
+            ),
+          );
         };
   }
 }
