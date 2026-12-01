@@ -144,6 +144,17 @@ class DialogConversation implements QuitConversation {
       : await dialog.showMessageBox(options);
     return response === 1;
   }
+
+  leaving(reason: QuitReason): void {
+    if (reason !== 'quit') {
+      return;
+    }
+    // The person asked to quit: the app is gone from their screen now; services stop out of sight.
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.destroy();
+    }
+    app.dock?.hide();
+  }
 }
 
 /** The thin shell: shows supervisor progress, opens the workspace, and asks before quitting. */
@@ -506,6 +517,9 @@ class DesktopShell {
   }
 
   private showStartupWindow(playSplash = false): void {
+    if (this.quitPending || this.quitComplete) {
+      return;
+    }
     if (this.startupWindow) {
       this.startupWindow.focus();
       return;

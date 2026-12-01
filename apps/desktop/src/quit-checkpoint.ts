@@ -7,7 +7,12 @@ export type QuitReason = 'quit' | 'update';
 export interface QuitConversation {
   /** True only for an explicit "Quit and interrupt". Keep running is the default answer. */
   confirmInterrupt(activeCount: number, reason: QuitReason): Promise<boolean>;
+  /** Shutdown has begun: the app should disappear now rather than wait for its services. */
+  leaving?(reason: QuitReason): void;
 }
+
+/** Longest the app keeps itself alive stopping services; the next launch recovers leftovers. */
+const SHUTDOWN_DEADLINE_MS = 20_000;
 
 export type QuitOutcome = 'stopped' | 'cancelled' | 'stop-failed';
 
@@ -29,9 +34,16 @@ export class QuitCheckpoint {
   private shutdownAuthorized = false;
   private running: Promise<QuitOutcome> | undefined;
 
-  constructor(supervisor: NativeSupervisor, conversation: QuitConversation) {
+  private readonly deadlineMs: number;
+
+  constructor(
+    supervisor: NativeSupervisor,
+    conversation: QuitConversation,
+    deadlineMs = SHUTDOWN_DEADLINE_MS,
+  ) {
     this.supervisor = supervisor;
     this.conversation = conversation;
+    this.deadlineMs = deadlineMs;
   }
 
   /** Resolves 'stopped' only when every service has stopped and the lock is released. */
@@ -82,13 +94,28 @@ export class QuitCheckpoint {
 
   private async stop(reason: QuitReason): Promise<QuitOutcome> {
     this.shutdownAuthorized = true;
+    this.conversation.leaving?.(reason);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<'timed-out'>((resolve) => {
+      timer = setTimeout(() => resolve('timed-out'), this.deadlineMs);
+    });
     try {
-      await this.supervisor.shutdown();
+      const result = await Promise.race([this.supervisor.shutdown(), deadline]);
+      if (result === 'timed-out') {
+        this.logger.error('local.native.quit', {
+          reason,
+          outcome: 'shutdown_timed_out',
+          deadlineMs: this.deadlineMs,
+        });
+        return 'stop-failed';
+      }
       this.logger.info('local.native.quit', { reason, outcome: 'stopped' });
       return 'stopped';
     } catch (error) {
       this.logger.error('local.native.quit', { reason, outcome: 'shutdown_failed', error });
       return 'stop-failed';
+    } finally {
+      clearTimeout(timer);
     }
   }
 

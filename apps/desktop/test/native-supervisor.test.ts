@@ -356,3 +356,28 @@ test('a bridge storage refusal survives child exit with its macOS cause', async 
     },
   );
 });
+
+test('quit leaves at once and does not wait on a shutdown that never finishes', async (t) => {
+  const runtime = await fakeRuntime();
+  const profile = await temporaryDirectory('heyhey-profile-');
+  const app = supervisor(runtime, profile);
+  t.after(() => app.shutdown());
+  await app.start();
+  // A setup step that is still running holds shutdown open indefinitely.
+  const stuck = t.mock.method(app, 'shutdown', () => new Promise<void>(() => undefined));
+
+  const left: string[] = [];
+  const checkpoint = new QuitCheckpoint(
+    app,
+    {
+      confirmInterrupt: async () => {
+        throw new Error('No runs are active');
+      },
+      leaving: (reason) => left.push(reason),
+    },
+    50,
+  );
+  assert.equal(await checkpoint.run('quit'), 'stop-failed');
+  assert.deepEqual(left, ['quit']);
+  stuck.mock.restore();
+});
