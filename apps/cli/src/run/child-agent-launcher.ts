@@ -46,6 +46,8 @@ export interface ChildLaunchRequest {
   reasoningEffort?: LocalReasoningEffort;
   /** Runs the child on this provider instead of the parent session's. */
   provider?: AgenticSession['provider'];
+  /** Restrict this child to configured MCP tools and their discovery mechanisms. */
+  mcpOnly?: boolean;
   fastMode?: boolean;
   /** Present for an admitted /subagent interaction; [] selects graph-only execution. */
   serviceIds?: readonly string[];
@@ -285,6 +287,7 @@ export class ChildAgentLauncher {
       ...(request.childSubmissionTool ? { childSubmissionTool: request.childSubmissionTool } : {}),
       config: {
         ...config,
+        ...(request.mcpOnly ? { mcpOnly: true, builtinAllowedTools: ['ToolSearch'] } : {}),
         // Child execution keeps the handler's payload-dependent authority;
         // SubAgent withholds direct live mutations only after this resolution.
         mcpAllowedTools: [

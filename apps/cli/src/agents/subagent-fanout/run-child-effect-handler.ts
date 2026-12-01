@@ -77,6 +77,7 @@ export const createRunChildEffectHandler = (
     try {
       const result = await deps.launcher.launchRegistered(SUBAGENT_FANOUT_CHILD_HANDLER_ID, {
         parentSession: call.parentSession,
+        mcpOnly: true,
         payload: {
           userMessage: effect.objective,
           _projectAssistantChecks: call.projectAssistantChecks,

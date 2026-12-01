@@ -610,9 +610,11 @@ export class SubAgent {
       config.mcpAllowedTools.length === 0 &&
       config.builtinAllowedTools.length === 0 &&
       config.submissionTools === 'none';
-    const mcpConfig = toolFree
-      ? { mcpServers: {} }
-      : await buildMcpServerConfig(oauthClient, mcpContext);
+    const useScopedMcpProxy = session.inert || config.mcpOnly;
+    const mcpConfig =
+      toolFree || useScopedMcpProxy
+        ? { mcpServers: {} }
+        : await buildMcpServerConfig(oauthClient, mcpContext);
 
     const providerId = resolveAgentProviderId(session.provider);
     if (providerId !== 'claude' && providerId !== 'codex') {
@@ -661,9 +663,9 @@ export class SubAgent {
     const cliBaseUrl = localAgentEndpoint.get();
     let submissionAllowedTools: readonly string[] = [];
     let mcpServers: Record<string, unknown> = mcpConfig.mcpServers;
-    if (session.inert && mcpAllowedShortNames.length > 0) {
+    if (useScopedMcpProxy && mcpAllowedShortNames.length > 0) {
       if (!cliBaseUrl) {
-        throw new Error('Inert children require the local MCP endpoint.');
+        throw new Error('Scoped child MCP tools require the local MCP endpoint.');
       }
       const proxy = new TurnPlatformMcpProxy({
         runId,
@@ -768,7 +770,7 @@ export class SubAgent {
           : {}),
       mcpServers,
       allowedTools,
-      ...(session.inert
+      ...(session.inert || config.mcpOnly
         ? { builtinTools: [...config.builtinAllowedTools], strictMcpConfig: true }
         : {}),
       ...(toolFree ? { builtinTools: [], strictMcpConfig: true } : {}),
@@ -1266,10 +1268,11 @@ export class SubAgent {
       config.builtinAllowedTools.length === 0 &&
       config.submissionTools === 'none';
     const codexConfig =
-      session.inert || toolFree
+      session.inert || toolFree || config.mcpOnly
         ? {
             ...baseCodexConfig,
             features: CODEX_MCP_ONLY_FEATURE_OVERRIDES,
+            ...(config.mcpOnly ? { web_search: 'disabled' } : {}),
             ...(toolFree ? { mcp_servers: {}, web_search: 'disabled' } : {}),
           }
         : baseCodexConfig;
@@ -1630,7 +1633,7 @@ export class SubAgent {
             ? { baseInstructions: delivery.baseInstructions }
             : {}),
           cwd: codexPermissionPlan.cwd,
-          ...(toolFree || session.inert ? { disableMcpServers: true } : {}),
+          ...(toolFree || session.inert || config.mcpOnly ? { disableMcpServers: true } : {}),
           ...(codexPermissionPlan.sandboxMode ? { sandbox: codexPermissionPlan.sandboxMode } : {}),
           ...(codexPermissionPlan.extraWritableDirs.length > 0
             ? { extraWritableDirs: codexPermissionPlan.extraWritableDirs }

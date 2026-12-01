@@ -651,6 +651,59 @@ describe('SubAgent — unified runtime contract', () => {
     },
   );
 
+  it.each([
+    { provider: 'claude', inert: false },
+    { provider: 'claude', inert: true },
+    { provider: 'codex', inert: false },
+    { provider: 'codex', inert: true },
+  ] as const)(
+    'keeps delegated $provider research on platform tools (inert=$inert)',
+    async ({ provider, inert }) => {
+      const endpoint = new LocalAgentEndpoint();
+      endpoint.set('http://127.0.0.1:3849');
+      const launcher = new ChildAgentLauncher({
+        handlerDeps: createPromptTypeHandlerTestDeps(),
+        promptTypeRegistry: new PromptTypeRegistry(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES),
+        repoStore: createTestRepoMappingStore(),
+        oauthClient: makeOauth(),
+        submissionToolRegistry: new SubmissionToolRegistry(),
+        localAgentEndpoint: endpoint,
+        logger: makeLogger(),
+      });
+
+      await launcher.launchRegistered('research', {
+        parentSession: makeSession({ provider, inert }),
+        mcpOnly: true,
+        payload: { userMessage: 'Find graph evidence' },
+        signal: new AbortController().signal,
+        serviceIds: [],
+      });
+
+      if (provider === 'codex') {
+        expect(codexStartSessionMock.mock.calls[0]?.[0]).toMatchObject({
+          disableMcpServers: true,
+          config: {
+            features: { shell_tool: false, unified_exec: false, view_image: false },
+            mcp_servers: { 'heyhey-platform': expect.any(Object) },
+            web_search: 'disabled',
+          },
+        });
+        return;
+      }
+
+      const launch = startSessionMock.mock.calls[0]?.[0] as {
+        allowedTools: string[];
+        builtinTools: string[];
+      };
+      expect(launch.builtinTools).toEqual(['ToolSearch']);
+      expect(launch.allowedTools).toContain('ToolSearch');
+      expect(launch.allowedTools).toContain('mcp__heyhey-platform__get_context');
+      expect(launch.allowedTools.filter((name) => !name.startsWith('mcp__'))).toEqual([
+        'ToolSearch',
+      ]);
+    },
+  );
+
   it.each(['codex', 'claude'] as const)(
     'delivers effective advice in rebuilt %s child prompts before the request',
     async (provider) => {
