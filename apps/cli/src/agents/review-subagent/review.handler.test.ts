@@ -58,17 +58,16 @@ describe('reviewHandler', () => {
   it('has no individual-file approval tool', () => {
     expect(reviewHandler.submissionTools?.map((tool) => tool.name)).toEqual([]);
   });
-  it('requires the change walkthrough and keeps REVIEW as optional evidence', () => {
+  it('requires the change walkthrough and the REVIEW report', () => {
     expect(reviewHandler.reports).toEqual([
       {
         reportType: ReportType.ChangeWalkthrough,
         audience: ReportAudience.ProjectVisible,
         required: true,
       },
-      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: false },
+      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
     ]);
     expect(REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS).toContain('get_report_schema');
-    expect(reviewHandler.onSubagentComplete).toBeUndefined();
   });
 
   it('accepts an empty Review payload scoped by the selected Agent Session', async () => {
@@ -92,8 +91,43 @@ describe('reviewHandler', () => {
       serviceCount: 0,
       hasLaunchServiceId: false,
       worktreeServiceCount: 0,
+      includeWalkthrough: true,
       integrationTrigger: null,
     });
+  });
+
+  it.each([{}, { includeWalkthrough: true }])(
+    'asks for and requires the walkthrough for %o',
+    async (payload) => {
+      const prepared = await reviewHandler.prepare!(
+        { agentic_session_id: '55555555-5555-4555-8555-555555555555' } as AgenticSession,
+        payload,
+        { logger: logger() } as unknown as PromptTypeHandlerDeps,
+        contextWithReplies([]),
+      );
+
+      expect(reviewHandler.buildPrompt(prepared.payload)).toContain('## Guided change explanation');
+      expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual(reviewHandler.reports);
+    },
+  );
+
+  it('neither asks for nor requires the walkthrough when the Review opted out', async () => {
+    const prepared = await reviewHandler.prepare!(
+      { agentic_session_id: '55555555-5555-4555-8555-555555555555' } as AgenticSession,
+      { includeWalkthrough: false },
+      { logger: logger() } as unknown as PromptTypeHandlerDeps,
+      contextWithReplies([]),
+    );
+    const prompt = reviewHandler.buildPrompt(prepared.payload);
+
+    expect(prompt).not.toContain('## Guided change explanation');
+    expect(prompt).not.toContain('required CHANGE_WALKTHROUGH');
+    expect(prompt).toContain('No change walkthrough is requested for this run');
+    expect(prompt).toContain('## Hint Review');
+    expect(prompt).toContain('Do not edit code, tests, configuration or project artifacts');
+    expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual([
+      { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
+    ]);
   });
 
   it('retains every recent user reply on the prepared payload for the subagent prompt', async () => {
@@ -159,9 +193,9 @@ describe('reviewHandler', () => {
     const prompt = reviewHandler.buildPrompt(prepared.payload);
 
     expect(prompt).toContain(
-      '- Launch service `service-a` at `/worktrees/service-a` — this is the launch Service workspace and working directory for the session.',
+      '- Launch service `service-a`: worktree `/worktrees/service-a` on branch',
     );
-    expect(prompt).toContain('- `service-b` at `/worktrees/service-b`');
+    expect(prompt).toContain('- `service-b`: worktree `/worktrees/service-b`');
     expect(prompt).toContain(
       'Do not use a host checkout as a fallback location for edits or other mutations',
     );

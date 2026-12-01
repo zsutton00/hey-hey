@@ -21,7 +21,7 @@ import { PlanPage } from "../Plan/PlanPage";
 import { TaskMonitorPage } from "./TaskMonitorPage";
 import { WorkflowDetailPage } from "./WorkflowDetailPage";
 import { WorkflowStepPage } from "./WorkflowStepPage";
-import { isWorkflowStepType } from "./workflowStepEdges";
+import { isWorkflowStepType } from "../../utils/workflowStepEdges";
 
 export const TaskRouter: React.FC = () => {
   const {

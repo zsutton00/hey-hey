@@ -1,5 +1,7 @@
 import {
   BUG_TASK_TYPE,
+  DIAGRAM_TASK_TYPE,
+  DIAGRAM_ELEMENT_TASK_TYPE,
   FEATURE_TASK_TYPE,
   GOAL_TASK_TYPE,
   STANDARD_TASK_TYPE,
@@ -13,6 +15,9 @@ const MENTION_TYPE_TO_WORK_ITEM_TYPE_KEY: Readonly<Record<string, string>> = {
   feature: FEATURE_TASK_TYPE,
   goal: GOAL_TASK_TYPE,
   contract: "CONTRACT",
+  diagram: DIAGRAM_TASK_TYPE,
+  diagram_element: DIAGRAM_ELEMENT_TASK_TYPE,
+  diagramelement: DIAGRAM_ELEMENT_TASK_TYPE,
   workflow: WORKFLOW_TASK_TYPE,
   workflow_step: WORKFLOW_STEP_TASK_TYPE,
   workflowstep: WORKFLOW_STEP_TASK_TYPE,
@@ -22,7 +27,7 @@ const MENTION_TYPE_TO_WORK_ITEM_TYPE_KEY: Readonly<Record<string, string>> = {
 
 /** Platform mention kinds whose registry key is a fixed alias. */
 export const resolveMentionWorkItemTypeAlias = (
-  entityType: string
+  entityType: string,
 ): string | undefined =>
   MENTION_TYPE_TO_WORK_ITEM_TYPE_KEY[entityType.toLowerCase()];
 
@@ -35,7 +40,7 @@ export const resolveMentionWorkItemTypeAlias = (
  */
 export const resolveMentionWorkItemTypeKey = (
   entityType: string,
-  registeredKeys: readonly string[]
+  registeredKeys: readonly string[],
 ): string | undefined => {
   const alias = resolveMentionWorkItemTypeAlias(entityType);
   if (alias) return alias;

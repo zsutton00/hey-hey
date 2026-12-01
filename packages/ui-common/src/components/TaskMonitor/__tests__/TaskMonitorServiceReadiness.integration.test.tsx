@@ -245,7 +245,10 @@ describe("Task Monitor Service readiness", () => {
         "task-monitor-task-setup-summary",
       ),
     ).toHaveTextContent(/^No Service ·/);
-    const readyCard = screen.getByTestId("task-monitor-coordinator-prestart");
+    // Setup appears once the monitor's state has been read.
+    const readyCard = await screen.findByTestId(
+      "task-monitor-coordinator-prestart",
+    );
     expect(readyCard).toHaveTextContent("Not ready to start");
     expect(readyCard).toHaveTextContent("3. Verify end to end");
     const capsuleStart = screen.getByRole("button", { name: "Start" });

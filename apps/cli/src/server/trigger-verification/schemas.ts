@@ -142,7 +142,7 @@ const taskMonitorLaunchConfigSchema = z.object(taskMonitorLaunchConfigShape).str
 const taskMonitorJudgmentResponseShape = {
   requestMessageId: z.string().uuid(),
   label: z.string().max(240),
-  conclusion: z.string().max(500),
+  conclusion: z.string(),
 } satisfies Record<keyof TaskMonitorJudgmentResponse, z.ZodTypeAny>;
 
 const taskMonitorJudgmentResponseSchema = z.object(taskMonitorJudgmentResponseShape).strict();

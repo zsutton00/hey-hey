@@ -15,12 +15,13 @@ export const AttemptToolCalls: React.FC<{ attempt: EvalAttemptReport }> = ({
     return null;
   }
 
-  return (
-    <Box sx={{ mb: 2 }} data-testid="eval-attempt-tool-calls">
-      <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
-        {t("eval.results.toolCalls.title")}
-      </Typography>
-      {recorded.state === "UNAVAILABLE" ? (
+  // Stays visible, with no count, so it never reads as the agent making none.
+  if (recorded.state === "UNAVAILABLE") {
+    return (
+      <Box sx={{ mb: 2 }} data-testid="eval-attempt-tool-calls">
+        <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
+          {t("eval.results.toolCalls.title")}
+        </Typography>
         <Typography
           variant="body2"
           color="text.secondary"
@@ -28,42 +29,64 @@ export const AttemptToolCalls: React.FC<{ attempt: EvalAttemptReport }> = ({
         >
           {t("eval.results.toolCalls.unavailable")}
         </Typography>
-      ) : (
-        <Stack spacing={0.5}>
-          {recorded.calls.map((call, index) => (
+      </Box>
+    );
+  }
+
+  const totalCalls = recorded.calls.length + (recorded.omittedCalls ?? 0);
+
+  return (
+    <Box
+      component="details"
+      sx={{ mb: 2 }}
+      data-testid="eval-attempt-tool-calls"
+    >
+      <Box
+        component="summary"
+        data-testid="eval-tool-calls-toggle"
+        sx={{ cursor: "pointer" }}
+      >
+        <Typography
+          variant="subtitle2"
+          component="h3"
+          sx={{ display: "inline" }}
+        >
+          {t("eval.results.toolCalls.titleWithCount", { count: totalCalls })}
+        </Typography>
+      </Box>
+      <Stack spacing={0.5} sx={{ mt: 1 }}>
+        {recorded.calls.map((call, index) => (
+          <Box
+            key={index}
+            component="details"
+            data-testid="eval-tool-call"
+            sx={{ typography: "body2" }}
+          >
+            <summary>
+              {index + 1}. {call.toolName}
+              {call.truncated && ` (${t("eval.results.toolCalls.truncated")})`}
+            </summary>
             <Box
-              key={index}
-              component="details"
-              data-testid="eval-tool-call"
-              sx={{ typography: "body2" }}
+              component="pre"
+              data-testid="eval-tool-call-arguments"
+              sx={{ m: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}
             >
-              <summary>
-                {index + 1}. {call.toolName}
-                {call.truncated &&
-                  ` (${t("eval.results.toolCalls.truncated")})`}
-              </summary>
-              <Box
-                component="pre"
-                data-testid="eval-tool-call-arguments"
-                sx={{ m: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}
-              >
-                {call.arguments ?? ""}
-              </Box>
+              {call.arguments ?? ""}
             </Box>
-          ))}
-          {recorded.omittedCalls !== undefined && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              data-testid="eval-tool-calls-omitted"
-            >
-              {t("eval.results.toolCalls.omitted", {
-                count: recorded.omittedCalls,
-              })}
-            </Typography>
-          )}
-        </Stack>
-      )}
+          </Box>
+        ))}
+        {recorded.omittedCalls !== undefined && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="eval-tool-calls-omitted"
+          >
+            {t("eval.results.toolCalls.omitted", {
+              count: recorded.omittedCalls,
+            })}
+          </Typography>
+        )}
+      </Stack>
     </Box>
   );
 };

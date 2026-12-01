@@ -163,10 +163,14 @@ export class CommitHandler implements UserLaunchablePromptTypeHandler<LocalCommi
     run: AgenticSession,
     payload: LocalCommitPromptPayload,
   ): Promise<PrepareResult<LocalCommitPromptPayload>> {
+    const scopedServiceId = payload.commitScope?.serviceId;
+    const services = run.services.filter(
+      (service) => !scopedServiceId || service.id === scopedServiceId,
+    );
     return {
       payload: {
         ...payload,
-        ...(run.services.length > 0 ? { services: run.services } : {}),
+        ...(services.length > 0 ? { services } : {}),
       },
     };
   }

@@ -1,3 +1,4 @@
+import type { AgenticSession } from '../../session/types';
 import { SessionRole } from '@hey-hey/contracts/agent-bridge';
 import type { LocalCodeReviewPromptPayload } from '../../shared/agent-bridge-contract/index';
 import { ReportAudience, ReportType } from '../../shared/api/index';
@@ -6,6 +7,7 @@ import type {
   ResolvedServiceBinding,
 } from '../../shared/agent-bridge-contract/contract';
 import type {
+  OnSubagentCompleteContext,
   PromptTypeHandlerContext,
   RecentUserReply,
   UserLaunchablePromptTypeHandler,
@@ -19,14 +21,21 @@ import {
   ReviewIntegrationContextResolver,
   type ReviewIntegrationContext,
 } from './review-integration-context';
+import {
+  ReviewFulfilledRequirementsResolver,
+  type ReviewFulfilledRequirements,
+} from './review-fulfilled-requirements';
+import { ReviewReportMissingError } from './review-report-missing-error';
 
 type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
   _recentUserReplies?: ReadonlyArray<RecentUserReply>;
   _services?: ResolvedServiceBinding[];
   _launchServiceId?: string;
   _worktreeState?: LocalWorktreeStateByService;
+  _mainFolderBranches?: AgenticSession['mainFolderBranches'];
   _touchedFiles?: readonly string[];
   _integrationContext?: ReviewIntegrationContext;
+  _fulfilledRequirements?: ReviewFulfilledRequirements;
   _sessionId?: string;
 };
 
@@ -42,7 +51,7 @@ export const REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS: readonly string[] = [
   'get_context',
   'get_edges',
   'get_full_entity',
-  // Diagram Elements for the walkthrough's parts; both are reads.
+  // Diagram Elements for the walkthrough's steps; both are reads.
   'get_diagram',
   'find_diagram_elements',
   'get_agent_sessions',
@@ -52,10 +61,6 @@ export const REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS: readonly string[] = [
   // Search
   'unified_search',
   'get_entity_identities',
-  'task_search',
-  'plan_search',
-  'search_features',
-  'search_design_docs',
   'get_hints_for_items',
   'get_hints_by_session',
   // Hints are the one thing Review may change: it corrects or deletes the target session's hints.
@@ -79,6 +84,10 @@ const REVIEW_SUBAGENT_BUILTIN_ALLOWED_TOOLS: readonly string[] = [
  */
 const reviewAddUserMessage = (): string | null => null;
 
+/** A caller that does not say, including automated Review, gets the walkthrough. */
+const includesWalkthrough = (payload: LocalCodeReviewPromptPayload): boolean =>
+  payload.includeWalkthrough ?? true;
+
 export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromptPayload> = {
   id: 'code_review',
   sessionRole: SessionRole.Review,
@@ -96,7 +105,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       audience: ReportAudience.ProjectVisible,
       required: true,
     },
-    { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: false },
+    { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
   ],
   submissionTools: [],
   subagentConfig: {
@@ -107,6 +116,14 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
     adapterId: 'review-subagent',
   },
 
+  reportsForTurn(payload: LocalCodeReviewPromptPayload) {
+    if (includesWalkthrough(payload)) {
+      return this.reports;
+    }
+
+    return this.reports.filter((report) => report.reportType !== ReportType.ChangeWalkthrough);
+  },
+
   async prepare(run, payload, deps, ctx?: PromptTypeHandlerContext) {
     const services = run.services ?? [];
     const recentUserReplies = ctx?.recentUserReplies ?? [];
@@ -115,6 +132,12 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       apiBaseUrl: deps.apiBaseUrl,
       logger: deps.logger,
     }).resolve(run);
+    const fulfilledRequirements = await new ReviewFulfilledRequirementsResolver({
+      auth: deps.auth,
+      apiBaseUrl: deps.apiBaseUrl,
+      logger: deps.logger,
+      readRestriction: deps.readRestriction,
+    }).resolve(run);
     const enriched: EnrichedCodeReviewPromptPayload = {
       ...payload,
       _recentUserReplies: recentUserReplies,
@@ -122,11 +145,14 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       ...(services.length > 0 ? { _services: services } : {}),
       ...(run.launchServiceId ? { _launchServiceId: run.launchServiceId } : {}),
       ...(run.worktreeState ? { _worktreeState: run.worktreeState } : {}),
+      ...(run.mainFolderBranches ? { _mainFolderBranches: run.mainFolderBranches } : {}),
       ...(integrationContext ? { _integrationContext: integrationContext } : {}),
+      ...(fulfilledRequirements ? { _fulfilledRequirements: fulfilledRequirements } : {}),
     };
     deps.logger.debug('local.review.prepare.session_scoped', {
       runId: run.agentic_session_id,
       hasFocusMessage: payload.userMessage !== undefined,
+      includeWalkthrough: includesWalkthrough(payload),
       recentUserReplyCount: recentUserReplies.length,
       serviceCount: services.length,
       hasLaunchServiceId: Boolean(run.launchServiceId),
@@ -144,10 +170,37 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       services: enriched._services,
       launchServiceId: enriched._launchServiceId,
       worktreeState: enriched._worktreeState,
+      mainFolderBranches: enriched._mainFolderBranches,
       recentUserReplies: enriched._recentUserReplies ?? [],
       ...(enriched._integrationContext ? { integrationContext: enriched._integrationContext } : {}),
+      ...(enriched._fulfilledRequirements
+        ? { fulfilledRequirements: enriched._fulfilledRequirements }
+        : {}),
       ...(payload.userMessage !== undefined ? { userMessage: payload.userMessage } : {}),
+      includeWalkthrough: includesWalkthrough(payload),
     });
+  },
+
+  /**
+   * A Review succeeds only once this Turn saved its REVIEW report. The report
+   * chain gains an entry only after the platform persists a report, so a rejected
+   * submission, the reply alone or an earlier Review's report do not count.
+   */
+  async onSubagentComplete(ctx: OnSubagentCompleteContext): Promise<void> {
+    const turnReports = ctx.run.readReportChain().slice(ctx.reportChainLengthBefore);
+    if (turnReports.some((report) => report.reportType === ReportType.Review)) {
+      return;
+    }
+
+    const error = new ReviewReportMissingError();
+    ctx.logger.error('local.review.report.missing', {
+      runId: ctx.run.runId,
+      turnId: ctx.run.activeTurn?.turnId ?? null,
+      code: error.code,
+      assistantCompleted: ctx.result.assistantCompleted,
+      turnReportTypes: turnReports.map((report) => report.reportType),
+    });
+    throw error;
   },
 
   addUserMessage: reviewAddUserMessage,

@@ -31,6 +31,8 @@ export {
   applySectionInputsToMaterialized,
   getTaskContentFromSections,
   getTaskSectionContent,
+  selectInlineWorkItemSections,
+  selectWorkItemSections,
   taskContentToSectionInputs,
   type WorkItemSectionKey,
   type WorkItemSectionContent,

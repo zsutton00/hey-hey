@@ -24,6 +24,7 @@ LocalPromptType:
     - free_form
     - debug
     - research
+    - system_design
     - run_eval
     - local_onboarding
     - quick
@@ -329,6 +330,7 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadFreeForm"
     - $ref: "#/RunCreatePayloadDebug"
     - $ref: "#/RunCreatePayloadResearch"
+    - $ref: "#/RunCreatePayloadSystemDesign"
     - $ref: "#/RunCreatePayloadRunEval"
     - $ref: "#/RunCreatePayloadLocalOnboarding"
     - $ref: "#/RunCreatePayloadQuick"
@@ -377,6 +379,7 @@ RunCreatePayload:
       free_form: "#/RunCreatePayloadFreeForm"
       debug: "#/RunCreatePayloadDebug"
       research: "#/RunCreatePayloadResearch"
+      system_design: "#/RunCreatePayloadSystemDesign"
       run_eval: "#/RunCreatePayloadRunEval"
       local_onboarding: "#/RunCreatePayloadLocalOnboarding"
       quick: "#/RunCreatePayloadQuick"
@@ -512,6 +515,22 @@ RunCreatePayloadDebug:
         entity:
           $ref: "./run-entity.yaml#/RunEntityReference"
     - $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalDebugPromptPayload"
+
+RunCreatePayloadSystemDesign:
+  allOf:
+    - type: object
+      required:
+        - promptType
+        - userMessage
+        - entity
+      properties:
+        promptType:
+          type: string
+          enum:
+            - system_design
+        entity:
+          $ref: "./run-entity.yaml#/RunEntityReference"
+    - $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalSystemDesignPromptPayload"
 
 RunCreatePayloadResearch:
   allOf:

@@ -51,7 +51,7 @@ const roleState = vi.hoisted(() => ({
   isPlatformAdmin: false,
 }));
 const focalWorkItemState = vi.hoisted(() => ({
-  workItem: { type: "STANDARD" } as { type: string } | undefined,
+  workItem: { type: "STANDARD" } as { type: string; name?: string } | undefined,
   workItemTypeSummary: undefined as
     { definition: unknown; effectiveSource?: unknown } | undefined,
 }));
@@ -299,13 +299,37 @@ vi.mock("../../data/hooks/useUserPairedMachines", () => ({
   }),
 }));
 
-vi.mock("../AgentSession/ServicesWorkIn", () => ({
-  ServicesWorkIn: ({
+const workInState = vi.hoisted(() => ({ real: false }));
+vi.mock("../AgentSession/runtime/hooks/useServicePlaces", () => ({
+  useServicePlaces: () => ({
+    status: "ready",
+    searching: false,
+    searchError: null,
+    byServiceId: {
+      "service-1": {
+        status: "ready",
+        mainFolder: { path: "/repo", branch: "dev" },
+        worktrees: [],
+        recentBranches: [],
+        branchMatches: [],
+        branchMatchesTruncated: false,
+      },
+    },
+  }),
+}));
+vi.mock("../AgentSession/runtime/hooks/readServicePlaces", () => ({
+  readServicePlaces: async () => new Map(),
+}));
+
+vi.mock("../AgentSession/ServicesWorkIn", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../AgentSession/ServicesWorkIn")>();
+  const MockServicesWorkIn = ({
     services,
     onChange,
     onUnavailableChange,
   }: {
-    services: { serviceId: string }[];
+    services: readonly { serviceId: string }[];
     onChange: (choice: unknown) => void;
     onUnavailableChange: (unavailable: boolean) => void;
   }) => {
@@ -339,8 +363,19 @@ vi.mock("../AgentSession/ServicesWorkIn", () => ({
         </button>
       </>
     );
-  },
-}));
+  };
+
+  return {
+    ServicesWorkIn: (
+      props: React.ComponentProps<typeof actual.ServicesWorkIn>,
+    ) =>
+      workInState.real ? (
+        <actual.ServicesWorkIn {...props} />
+      ) : (
+        <MockServicesWorkIn {...props} />
+      ),
+  };
+});
 
 vi.mock("../Selectors/ServiceSelector", () => ({
   ServiceSelector: ({
@@ -445,6 +480,7 @@ beforeEach(() => {
   roleState.isPlatformAdmin = false;
   focalWorkItemState.workItem = { type: "STANDARD" };
   focalWorkItemState.workItemTypeSummary = undefined;
+  workInState.real = false;
   localStorage.clear();
   setCapabilityCatalogForTests(TEST_CAPABILITY_CATALOG);
   setCapabilityCatalogForTests(TEST_CAPABILITY_CATALOG);
@@ -832,7 +868,7 @@ describe("DiscussModal submit and close behavior", () => {
         <DiscussModal {...props} open />
       </MemoryRouter>,
     );
-    await userEvent.click(screen.getByText("Cancel"));
+    await userEvent.click(screen.getByTestId("modal-close"));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -1020,6 +1056,47 @@ describe("DiscussModal submit and close behavior", () => {
     await userEvent.click(screen.getByTestId("discuss-modal-ask"));
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
     expect(props.onSubmit.mock.calls[0][0]).not.toHaveProperty("serviceId");
+  });
+
+  it("has no Cancel button and blocks closing while a conversation starts", async () => {
+    const onClose = vi.fn();
+    const { props, rerender } = renderModal({ onClose });
+
+    expect(
+      screen.queryByRole("button", { name: "Cancel" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <MemoryRouter>
+        <DiscussModal {...props} isLoading />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("modal-close"));
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shortens both launch labels on narrow screens and keeps their full names", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width:899"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+
+    renderModal();
+
+    const quick = screen.getByRole("button", { name: "Quick Question" });
+    expect(quick).toHaveTextContent(/^Quick$/);
+    expect(within(quick).getByTestId("HelpOutlineIcon")).toBeInTheDocument();
+
+    const start = screen.getByRole("button", { name: "Start Conversation" });
+    expect(start).toHaveTextContent(/^Start$/);
+    expect(start.querySelector("svg")).not.toBeNull();
+
+    vi.unstubAllGlobals();
   });
 
   it("shows the pending spinner in Quick Question and restores both labels after failure", async () => {
@@ -1215,7 +1292,7 @@ describe("DiscussModal submit and close behavior", () => {
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByText("Cancel"));
+    await user.click(screen.getByTestId("modal-close"));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onClearSubmitError).toHaveBeenCalledTimes(1);
 
@@ -1867,5 +1944,358 @@ describe("pre-conversation Skill selection", () => {
     expect(screen.getByTestId("mock-discuss-select-skill")).toHaveTextContent(
       "Choose Skill",
     );
+  });
+});
+
+describe("DiscussModal while a new worktree name is open", () => {
+  const startButtons = () => [
+    screen.getByTestId("discuss-modal-ask"),
+    screen.getByTestId("discuss-modal-submit"),
+  ];
+  const pressSubmitShortcut = () =>
+    act(() => {
+      editorCommands.enter?.({
+        metaKey: true,
+        isComposing: false,
+        preventDefault: () => {},
+      });
+    });
+  const openNameField = async () => {
+    fireEvent.change(screen.getByTestId("mock-editor-input"), {
+      target: { value: "start on a new branch" },
+    });
+    fireEvent.click(screen.getByTestId("mock-select-service-1"));
+    await userEvent.click(screen.getByTestId("work-in-new-worktree-button"));
+  };
+
+  beforeEach(() => {
+    workInState.real = true;
+    focalWorkItemState.workItem = {
+      type: "STANDARD",
+      name: "Fix the pairing poll",
+    };
+  });
+
+  it("holds both starts and the shortcut, and Escape closes only the name field", async () => {
+    const { props } = renderModal();
+    await openNameField();
+    await screen.findByDisplayValue("fix-the-pairing-poll");
+
+    for (const button of startButtons()) {
+      expect(button).toBeDisabled();
+    }
+    expect(
+      screen.getByText("Accept or cancel the new branch name to start."),
+    ).toBeInTheDocument();
+    pressSubmitShortcut();
+    expect(props.onSubmit).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByTestId("work-in-new-input"), "{Escape}");
+
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("work-in-select")).toHaveValue(
+      "dev · main folder",
+    );
+    for (const button of startButtons()) {
+      expect(button).toBeEnabled();
+    }
+    expect(screen.getByText("Press Cmd+Enter to submit.")).toBeInTheDocument();
+  });
+
+  it("holds launch during a pending name edit and submits the revised choice", async () => {
+    const { props } = renderModal();
+    await openNameField();
+    await screen.findByDisplayValue("fix-the-pairing-poll");
+
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit worktree name" }),
+    );
+    const name = screen.getByTestId("work-in-new-input");
+    expect(name).toHaveValue("fix-the-pairing-poll");
+    for (const button of startButtons()) {
+      expect(button).toBeDisabled();
+    }
+    await userEvent.clear(name);
+    await userEvent.type(name, "revised-place{Enter}");
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+
+    expect(props.onSubmit.mock.calls[0]?.[0].servicePlaceChoices).toEqual([
+      {
+        serviceId: "service-1",
+        kind: "WORKTREE",
+        branch: "revised-place",
+        newBranch: true,
+      },
+    ]);
+  });
+
+  it("releases the hold when the Service, and so the field, is removed", async () => {
+    renderModal();
+    await openNameField();
+
+    fireEvent.click(screen.getByTestId("mock-select-service-none"));
+
+    expect(screen.queryByTestId("work-in-new")).toBeNull();
+    for (const button of startButtons()) {
+      expect(button).toBeEnabled();
+    }
+  });
+
+  it("keeps a half-typed name, still held, through minimization", async () => {
+    render(
+      <MemoryRouter>
+        <HostedModalFixture>
+          <DiscussModal {...defaultProps()} />
+          <ModalRestoreControls />
+        </HostedModalFixture>
+      </MemoryRouter>,
+    );
+    await openNameField();
+    const nameField = screen.getByTestId("work-in-new-input");
+    fireEvent.change(nameField, { target: { value: "half-typ" } });
+
+    await userEvent.click(screen.getByTestId("modal-minimize"));
+    await userEvent.click(
+      screen.getByRole("button", { name: /Restore Discuss/ }),
+    );
+
+    expect(screen.getByTestId("work-in-new-input")).toHaveValue("half-typ");
+    expect(screen.getByTestId("discuss-modal-submit")).toBeDisabled();
+  });
+});
+
+describe("DiscussModal mode menu", () => {
+  const typePrompt = (value: string) =>
+    fireEvent.change(screen.getByTestId("mock-editor-input"), {
+      target: { value },
+    });
+
+  const chooseMode = async (mode: string) => {
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("discuss-mode-button"));
+    const option = screen
+      .getAllByTestId("discuss-mode-option")
+      .find((item) => item.dataset.mode === mode);
+    if (!option) throw new Error(`No ${mode} option`);
+    await user.click(option);
+  };
+
+  it.each(["STANDARD", "BUG", "FEATURE"])(
+    "opens on Conversation for a %s, with Quick Question and the menu beside Start",
+    async (type) => {
+      focalWorkItemState.workItem = { type };
+      renderModal({ offersModes: true });
+
+      const menuButton = screen.getByRole("button", {
+        name: "Mode: Conversation",
+      });
+      expect(menuButton).toHaveAttribute("aria-haspopup", "menu");
+      expect(
+        within(menuButton).getByTestId("ArrowDropDownIcon"),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("discuss-modal-ask")).toBeInTheDocument();
+
+      const actions = within(screen.getByTestId("modal-primary-actions"))
+        .getAllByRole("button")
+        .map((button) => button.dataset.testid);
+      expect(actions).toEqual([
+        "discuss-modal-ask",
+        "discuss-modal-submit",
+        "discuss-mode-button",
+      ]);
+
+      await userEvent.click(menuButton);
+      const options = screen.getAllByTestId("discuss-mode-option");
+      expect(options.map((option) => option.dataset.mode)).toEqual([
+        "conversation",
+        "design",
+      ]);
+      expect(options[1]).toHaveTextContent("Design");
+      expect(options[1]).toHaveTextContent(
+        "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
+      );
+    },
+  );
+
+  it("shows nothing extra where no mode applies or the entry point decides the run", () => {
+    focalWorkItemState.workItem = { type: "GOAL" };
+    const { unmount } = renderModal({ offersModes: true });
+    expect(screen.queryByTestId("discuss-mode-button")).toBeNull();
+    expect(screen.getByTestId("discuss-modal-ask")).toBeInTheDocument();
+    unmount();
+
+    focalWorkItemState.workItem = { type: "STANDARD" };
+    renderModal();
+    expect(screen.queryByTestId("discuss-mode-button")).toBeNull();
+  });
+
+  it("starts Design with everything prepared, and switching back restores Conversation", async () => {
+    const stored: SurfaceSelection = {
+      provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+      model: "gpt-5.6-sol",
+      reasoningEffort: "high",
+      fastMode: true,
+    };
+    localStorage.setItem(SURFACE_KEY, JSON.stringify(stored));
+    focalWorkItemState.workItem = { type: "FEATURE" };
+    const { props } = renderModal({ offersModes: true });
+
+    fireEvent.click(screen.getByTestId("mock-select-service-1"));
+    fireEvent.click(screen.getByTestId("mock-work-in"));
+    typePrompt("Sketch the onboarding screens");
+    await chooseMode("design");
+
+    const menuButton = screen.getByRole("button", { name: "Mode: Design" });
+    expect(menuButton).toHaveAttribute("data-mode", "design");
+    expect(
+      within(menuButton).getByTestId("ArchitectureOutlinedIcon"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Start Design" }),
+    ).toHaveTextContent(/^Start Design$/);
+    expect(screen.queryByTestId("discuss-modal-ask")).toBeNull();
+
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+    expect(props.onSubmit).toHaveBeenCalledWith({
+      prompt: "Sketch the onboarding screens",
+      attachments: [],
+      stagedBrowserTab: null,
+      provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+      model: "gpt-5.6-sol",
+      reasoningEffort: "high",
+      machineId: "machine-1",
+      fastMode: true,
+      serviceId: "service-1",
+      servicePlaceChoices: [
+        {
+          serviceId: "service-1",
+          kind: "WORKTREE",
+          branch: "feat/x",
+          newBranch: false,
+        },
+      ],
+      sessionMethod: "design",
+    });
+
+    await chooseMode("conversation");
+    expect(
+      screen.getByRole("button", { name: "Mode: Conversation" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Start Conversation" }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("discuss-modal-ask"));
+    expect(props.onSubmit.mock.calls[1]?.[0]).not.toHaveProperty(
+      "sessionMethod",
+    );
+    expect(props.onSubmit.mock.calls[1]?.[0]).toMatchObject({
+      projectAssistant: { enabled: false },
+    });
+  });
+
+  it("keeps Design and the draft after a failed start", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(false);
+    renderModal({ offersModes: true, onSubmit });
+
+    typePrompt("Design the retry flow");
+    await chooseMode("design");
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionMethod: "design" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Start Design" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("mock-editor-input")).toHaveValue(
+      "Design the retry flow",
+    );
+  });
+
+  it("shows launch progress on the start button while Design is starting", async () => {
+    const { props, rerender } = renderModal({ offersModes: true });
+
+    typePrompt("Design the retry flow");
+    await chooseMode("design");
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+    rerender(
+      <MemoryRouter>
+        <DiscussModal {...props} isLoading />
+      </MemoryRouter>,
+    );
+
+    const start = screen.getByRole("button", {
+      name: "Start Design, starting conversation",
+    });
+    expect(start).toBeDisabled();
+    expect(
+      within(start).getByRole("progressbar", { name: "Starting conversation" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens on Conversation again after a Design start when the owner keeps the modal mounted", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const { props, rerender } = renderModal({ offersModes: true, onSubmit });
+
+    typePrompt("Design the retry flow");
+    await chooseMode("design");
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionMethod: "design" }),
+    );
+
+    rerender(
+      <MemoryRouter>
+        <DiscussModal {...props} open={false} />
+      </MemoryRouter>,
+    );
+    rerender(
+      <MemoryRouter>
+        <DiscussModal {...props} open />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Mode: Conversation" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("discuss-modal-ask")).toBeInTheDocument();
+  });
+
+  it("can be operated from the keyboard", async () => {
+    renderModal({ offersModes: true });
+    const user = userEvent.setup();
+
+    screen.getByTestId("discuss-mode-button").focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    await user.keyboard("{ArrowDown}{Enter}");
+
+    expect(
+      screen.getByRole("button", { name: "Mode: Design" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names the selected mode on the start button on narrow screens", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width:899"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    renderModal({ offersModes: true });
+
+    expect(
+      screen.getByRole("button", { name: "Start Conversation" }),
+    ).toHaveTextContent(/^Start$/);
+    await chooseMode("design");
+
+    expect(
+      screen.getByRole("button", { name: "Start Design" }),
+    ).toHaveTextContent(/^Start Design$/);
+    vi.unstubAllGlobals();
   });
 });

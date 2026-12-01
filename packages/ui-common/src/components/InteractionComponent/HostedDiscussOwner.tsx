@@ -152,6 +152,7 @@ export function HostedDiscussOwner({
       entityTitle={entityTitle}
       organizationId={organizationId}
       projectId={projectId}
+      offersModes
       focalEntity={focalEntity}
       walkthroughEntity={walkthroughEntity}
       fileReferenceScope={fileReferenceScope}

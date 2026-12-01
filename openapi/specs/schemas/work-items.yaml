@@ -362,6 +362,51 @@ UxFlowMembershipResponseDto:
       items:
         $ref: "#/UxFlowMembership"
 
+FulfilledFeatureRequirement:
+  type: object
+  additionalProperties: false
+  required: [featureId, featureName, requirement]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    featureName:
+      type: string
+    requirement:
+      $ref: "./tasks.yaml#/FeatureRequirementRecord"
+
+UnreadableFeatureRequirements:
+  type: object
+  additionalProperties: false
+  required: [featureId, featureName, reason]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    featureName:
+      type: string
+    reason:
+      type: string
+      description: Why the stored requirements section could not be read.
+
+FulfilledRequirementsResponseDto:
+  type: object
+  additionalProperties: false
+  required: [requirements, unreadableFeatures]
+  properties:
+    requirements:
+      type: array
+      description: Ordered by Feature name, then by stored requirement order.
+      items:
+        $ref: "#/FulfilledFeatureRequirement"
+    unreadableFeatures:
+      type: array
+      description: >
+        Features whose requirements mention the work item but could not be read,
+        so whether they cite it is unknown.
+      items:
+        $ref: "#/UnreadableFeatureRequirements"
+
 WorkItemGraphParticipationType:
   type: string
   enum: [GUARANTEES, IMPLEMENTS, CONSUMES]
@@ -724,7 +769,6 @@ TaskMonitorJudgmentResponse:
     conclusion:
       type: string
       minLength: 1
-      maxLength: 500
       description: User-authored judgment text delivered to the Task Monitor.
 
 TaskMonitorLaunchProvider:
@@ -1339,8 +1383,11 @@ DiagramElementRole:
     from topology. START labels the
     trigger entering a depicted process; END labels the outcome terminating one
     depicted path without implying completion of every parallel path. Both are
-    optional explicit descriptive markers, may occur multiple times, and are
-    never inferred from topology or used as runtime instructions. Extensions require a
+    explicit descriptive markers, may occur multiple times, and are never
+    inferred from topology or used as runtime instructions. A PROCESS Diagram
+    needs at least one START and one END when it is created or its kind
+    changes to PROCESS, and no change may remove its last START or last END;
+    other kinds keep both optional. Extensions require a
     role definition with stable notation in the effective type definition.
 
 DiagramCanonicalReference:

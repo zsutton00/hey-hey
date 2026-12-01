@@ -81,7 +81,14 @@ export const collectEvidence = ({ image: name, imageId, tag }) => {
       dockerignore: sha256(".dockerignore"),
       lockfile: sha256("pnpm-lock.yaml"),
       workspace: sha256("pnpm-workspace.yaml"),
-      generatedContracts: sha256("generated-contracts.json"),
+      // The record is not committed, so carry it: it names the specification
+      // and output digests of every generated target in the image.
+      generatedContracts: JSON.parse(
+        fs.readFileSync(
+          path.join(checkoutRoot, "generated-contracts.json"),
+          "utf8",
+        ),
+      ),
       openapiClosure: digestClosure(path.join(checkoutRoot, "openapi")),
       ...(name === "graph-search"
         ? {

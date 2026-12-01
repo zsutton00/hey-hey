@@ -102,6 +102,20 @@ const snapshotReport: ReportDto = {
   } satisfies SnapshotReportPayload,
 } as ReportDto;
 
+/** A Review report as saved before findings were structured. */
+const historicalReviewReport = {
+  ...baseFixture,
+  id: "dispatch-review",
+  reportType: ReportType.Review,
+  title: "Review",
+  payload: {
+    reportType: "REVIEW",
+    summary:
+      "The earlier High finding (Load more skipping a newly readable record) is withdrawn; no paging fix is needed and the hold on acceptance is lifted.",
+    disposition: "CLEAN",
+  },
+} as ReportDto;
+
 const validationReport: ReportDto = {
   ...baseFixture,
   id: "dispatch-validation",
@@ -565,6 +579,17 @@ describe("ReportViewer dispatcher", () => {
         .getAllByRole("button", { name: /\.ts:1/ })
         .every((button) => button.hasAttribute("disabled")),
     ).toBe(true);
+  });
+
+  it("opens a historical REVIEW report with its saved summary and verdict", () => {
+    render(<ReportViewer report={historicalReviewReport} />);
+
+    expect(
+      screen.getByTestId("report-viewer-dispatch-review-review-summary"),
+    ).toHaveTextContent("no paging fix is needed");
+    expect(
+      screen.getByTestId("report-viewer-dispatch-review-review-verdict"),
+    ).toHaveTextContent("Clean");
   });
 
   it("routes SNAPSHOT reports to the typed snapshot renderer composed against ReportLabeledText", () => {

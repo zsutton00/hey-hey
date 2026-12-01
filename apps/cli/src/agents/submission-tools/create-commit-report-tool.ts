@@ -53,6 +53,7 @@ const CREATE_COMMIT_REPORT_INPUT_SCHEMA = {
             uniqueItems: true,
             items: { type: 'string', format: 'uuid' },
           },
+          requestId: { type: 'string', format: 'uuid' },
         },
       },
     },
@@ -114,9 +115,11 @@ export class CommitReportTool implements PassThroughSubmissionToolDeclaration {
             .array(z.string().uuid())
             .refine((ids) => new Set(ids).size === ids.length)
             .default([]),
+          requestId: z.string().uuid().optional(),
         }),
       )
-      .parse(hashesRaw);
+      .parse(hashesRaw)
+      .map(({ requestId, ...hash }) => ({ ...hash, ...(requestId ? { requestId } : {}) }));
 
     const entities =
       !commitsAsAgentSession(run) && run.taskId

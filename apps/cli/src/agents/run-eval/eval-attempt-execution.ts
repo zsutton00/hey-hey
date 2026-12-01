@@ -36,7 +36,7 @@ export class EvalAttemptExecution {
   public recordPreparation(runId: string, elapsedMs: number): void {
     const measurement = this.preparation.get(runId);
     if (measurement) {
-      measurement.elapsedMs += elapsedMs;
+      measurement.elapsedMs += Math.round(elapsedMs);
       measurement.observations += 1;
     }
   }

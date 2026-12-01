@@ -166,7 +166,9 @@ class DeferredIntersectionObserver {
   unobserve(): void {}
 }
 
-const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+const ContextWrapper: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => (
   <MemoryRouter>
     <ThemeProvider theme={createTheme()}>
       <ProjectContext.Provider
@@ -182,6 +184,13 @@ const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </MemoryRouter>
 );
 
+const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <ContextWrapper>
+    <MentionExpansionProvider presentation="inline">
+      {children}
+    </MentionExpansionProvider>
+  </ContextWrapper>
+);
 describe("WorkItemMentionInlineRenderer", () => {
   beforeEach(() => {
     hooks.useWorkItem.mockReturnValue(readyWorkItem());
@@ -913,16 +922,6 @@ describe("WorkItemMentionInlineRenderer", () => {
         screen.queryByTestId("workflow-inline-mention"),
       ).not.toBeInTheDocument();
     });
-
-    it("still expands registry inline types the card cannot draw by default", () => {
-      render(<WorkItemMentionInlineRenderer mention={mention} />, { wrapper });
-      expect(
-        screen.getByTestId("work-item-inline-mention"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByTestId("work-item-inline-section-switcher"),
-      ).toBeInTheDocument();
-    });
   });
 
   describe("presentation modes for Mockups and Diagrams", () => {
@@ -942,7 +941,7 @@ describe("WorkItemMentionInlineRenderer", () => {
         presentation?: MentionPresentation,
       ): React.FC<{ children: React.ReactNode }> =>
       ({ children }) =>
-        wrapper({
+        ContextWrapper({
           children: (
             <PreviewHostProvider host={{ openPreview }}>
               {presentation ? (
@@ -1000,7 +999,11 @@ describe("WorkItemMentionInlineRenderer", () => {
         screen.getByTestId("visual-artifact-card-mockup-1-open"),
       );
       expect(openPreview).toHaveBeenCalledWith(
-        expect.objectContaining({ entityId: "mockup-1" }),
+        expect.objectContaining({
+          entityId: "mockup-1",
+          presentation: "content",
+          visual: "mockup",
+        }),
       );
     });
 
@@ -1019,7 +1022,51 @@ describe("WorkItemMentionInlineRenderer", () => {
       ).toBeInTheDocument();
     });
 
+    it("opens a custom structured Mockup through the default card", async () => {
+      render(<WorkItemMentionInlineRenderer mention={mention} />, {
+        wrapper: withPresentation(),
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: `Open ${task.name}` }),
+      );
+      expect(openPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityId: task.id,
+          presentation: "content",
+          visual: "mockup",
+        }),
+      );
+    });
+
+    it("opens a Diagram Element in content Preview and keeps its canonical href", async () => {
+      render(
+        <WorkItemMentionInlineRenderer
+          mention={{
+            entityType: "diagram_element",
+            entityId: "screen-1",
+            entityName: "Review",
+          }}
+        />,
+        { wrapper: withPresentation() },
+      );
+      const element = screen.getByRole("link", { name: "Review" });
+      expect(element).toHaveAttribute(
+        "href",
+        "/projects/project-1/tasks/screen-1",
+      );
+      await userEvent.click(element);
+      expect(openPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityId: "screen-1",
+          title: "Review",
+          presentation: "content",
+          visual: "diagram_element",
+        }),
+      );
+    });
+
     it("renders a diagram token as a card without the graph surface", () => {
+      hooks.useWorkItemTypeByKey.mockReturnValue(typeFor("DIAGRAM"));
       render(<WorkflowMentionInlineRenderer mention={diagramToken} />, {
         wrapper: withPresentation(),
       });

@@ -22,9 +22,8 @@ always resolves the latest release, and any specific release is addressable as
   this runbook.
 - **A clean checkout of `main`** at the commit you intend to release, with no
   uncommitted changes.
-- **The matching OpenAPI repository checkout** available at `../openapi`, or
-  `HEY_HEY_OPENAPI_ROOT` set to its location. Publishing verifies that the
-  committed clients and runtime schema match that checkout.
+- **Generated contracts** for that commit: run `pnpm generate:contracts` from the
+  repository root. They are not committed.
 
 ## Procedure
 
@@ -54,9 +53,9 @@ This runs the esbuild bundler (`scripts/build.mjs`), which first builds the
 npm publish
 ```
 
-The `prepublishOnly` lifecycle runs `pnpm generate:check` before npm creates or
-uploads the package. Publishing stops if regenerating from OpenAPI changes any
-committed API client or runtime schema file.
+The `prepack` lifecycle type-checks and builds before npm creates the package.
+Publishing stops if the generated contracts are missing or don't match the
+specifications.
 
 This packs `dist/` plus `package.json` and uploads it to the npm registry as
 `@hey-hey/cli@X.Y.Z`. The package is scoped, so it would publish privately by
@@ -98,6 +97,13 @@ It is gated by the protected `release` environment and needs an `NPM_TOKEN` secr
 4. Publishes `@hey-hey/cli` to npm.
 5. Verifies: every manifest image pulls anonymously on both architectures, and the
    published package installs, runs `heyhey --version` and ships the same manifest.
+
+A release can come from a later commit than the **Build images** run it ships,
+and reuses that run's images when nothing they are built from has changed. A
+version bump or changelog entry qualifies. The workflow stops, naming the cause,
+if a later change affects an image (the web app, API, UI Common, graph and search,
+the specifications or root build files) or if the release commit's contracts
+differ from those the images were built with. Build the images again in that case.
 
 Each GHCR package must be set to **public** once, after its first publish, or the
 anonymous pull check fails. Agents is not part of the release set.

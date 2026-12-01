@@ -175,6 +175,64 @@ export const FEATURE_SPLIT_CUE_GUIDANCE = [
   'While creating or editing a feature, notice when it is becoming too large to read cheaply when pulled in whole: roughly 16–20 or more requirements, a very long description, or more than one coherent product capability. When it is, tell the user and ask whether to split it. Wait for the answer; never split, block, or truncate the feature on your own, and do not ask when the feature is comfortably small. If the user agrees, propose smaller capability-focused child features under it, keep a short parent body that links to them, and reparent or link the affected tasks.',
 ].join('\n');
 
+const FEATURE_REQUIREMENT_CITE_GUIDANCE = [
+  'Each cite is `{ entityType, entityId }`:',
+  '- `designedBy`: `DESIGN_DOC` for a Design Doc, `MOCKUP` for a Mockup,',
+  '  `DIAGRAM` for a Diagram.',
+  '- `fulfilledBy`: `PLAN` for a Plan; `TASK` for a Feature, an eligible work',
+  '  item or a Diagram Element, never a Contract, Mockup or Diagram. Legacy',
+  '  workflow identities are supported during the Diagram transition.',
+  '- `contracts`: `CONTRACT`.',
+  '',
+  '`group` is a label of letters, digits, spaces and hyphens that starts and',
+  'ends with a letter or digit.',
+];
+
+// Payload mechanics for FEATURE requirements; what each cite slot means lives
+// in the type's writing standards.
+export const FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE = {
+  create: [
+    '## Feature requirement payload',
+    '',
+    'Pass requirements in `initialRequirements`; do not also send a',
+    '`requirements` section in `sections[]`. Each record is',
+    '`{ statement, group?, designedBy?, fulfilledBy?, contracts? }`.',
+    '',
+    ...FEATURE_REQUIREMENT_CITE_GUIDANCE,
+    '',
+    'The server mints a durable UUID for each record, returns the ID to',
+    'statement map as `mintedRequirementIds`, and stores the reviewed',
+    'collection as canonical JSON in the requirements section. Change',
+    'requirements later with `edit_work_item` `requirementOps`, using those IDs.',
+  ].join('\n'),
+  edit: [
+    '## Feature requirement operations',
+    '',
+    'Change requirements through `requirementOps`; do not also send a',
+    '`requirements` section in `sections[]`. Operations apply in order:',
+    '',
+    '- `add`: `{ op: "add", value: { statement, group?, designedBy?,',
+    '  fulfilledBy?, contracts? }, before? }`. `before` is the durable ID to',
+    '  insert ahead of; without it, or when it is not found, the requirement is',
+    '  appended. New IDs are returned as `mintedRequirementIds`.',
+    '- `update`: `{ op: "update", targetId, statement?, group?, designedBy?,',
+    '  fulfilledBy?, contracts? }`. Each cite slot takes `{ add?, remove? }`.',
+    '  Changing the statement keeps the durable ID. Omit `group` to keep it,',
+    '  send a label to set it, or `null` to clear it.',
+    '- `delete`: `{ op: "delete", targetId }`.',
+    '',
+    ...FEATURE_REQUIREMENT_CITE_GUIDANCE,
+    '',
+    'Examples:',
+    '```json',
+    '{ "op": "update", "targetId": "<requirement-id>", "fulfilledBy": { "add": [{ "entityType": "TASK", "entityId": "<uuid>" }] } }',
+    '{ "op": "add", "value": { "statement": "The system does X", "designedBy": [{ "entityType": "DESIGN_DOC", "entityId": "<uuid>" }] } }',
+    '{ "op": "update", "targetId": "<requirement-id>", "statement": "New statement text" }',
+    '{ "op": "delete", "targetId": "<requirement-id>" }',
+    '```',
+  ].join('\n'),
+};
+
 const FLOW_RELATIONSHIP_VARIANT_GUIDANCE = [
   '',
   '## Flow relationship variants',
@@ -418,7 +476,9 @@ function buildWorkItemGuidanceBody(
           'existing work item; the link is created when the Diagram is approved.',
           'Use `targetEntityType: "PROPOSAL"` for a same-project CREATE proposal',
           'from this round; the link is created from the element when that',
-          'proposal is approved. Do not repeat the element identity elsewhere.',
+          'proposal is approved. PROPOSAL-target element links accept only',
+          'RELATED_TO, DEPENDS_ON, DERIVES_FROM, CONTRADICTS and EVOLVES.',
+          'Do not repeat the element identity elsewhere.',
           '',
           ...(diagramElementLinkTypes(cfg).length > 0
             ? [
@@ -502,10 +562,10 @@ function buildWorkItemGuidanceBody(
             '',
             '## Links from the whole Diagram',
             '',
-            'Use outer `edges` only for links from the Diagram itself, such as a',
-            'deferred ENTITY-mode link to a same-project CREATE proposal that has',
-            'not been rejected. Links from a Diagram Element belong in its',
-            '`diagramElements[].edges` entry.',
+            'Use outer `edges` only for links from the Diagram itself. A deferred',
+            'ENTITY-mode link to a PROPOSAL target must name a same-project CREATE',
+            'proposal that has not been rejected. Links from a Diagram Element',
+            'belong in its `diagramElements[].edges` entry.',
           ]
         : [
             '',
@@ -529,7 +589,7 @@ function buildWorkItemGuidanceBody(
   const standardTaskDependencyGuidance = (typeKey: string): string[] =>
     typeKey === 'STANDARD' ? ['', STANDARD_TASK_DEPENDENCY_GUIDANCE] : [];
 
-  // Canonical standards carry this block once the migration has run; the
+  // Canonical standards carry the advice blocks once the migration has run; the
   // tool-level reminder covers project overrides without repeating it.
   const featureStandardsGuidance = (
     typeKey: string,
@@ -537,6 +597,7 @@ function buildWorkItemGuidanceBody(
   ): string[] =>
     typeKey === 'FEATURE'
       ? [
+          FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE[mode],
           FEATURE_REQUIREMENT_CONCISION_GUIDANCE,
           FEATURE_SPLIT_CUE_GUIDANCE,
         ].flatMap((block) =>

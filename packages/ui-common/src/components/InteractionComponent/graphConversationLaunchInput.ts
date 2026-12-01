@@ -8,6 +8,7 @@ import type {
 import type { ReasoningEffort } from "../AgentSession/runtime/types";
 import type { StartRunWorktree } from "../AgentSession/useLaunchRunOrchestration";
 import type { AgentSessionConfigEntityConversationV1 } from "../../api/api";
+import type { SessionMethod } from "../../agents/coordination/types";
 
 export type EntityConversationProjectAssistantConfig = NonNullable<
   AgentSessionConfigEntityConversationV1["projectAssistant"]
@@ -31,6 +32,12 @@ export interface GraphConversationLaunchInput {
   fastMode?: boolean;
   projectAssistant?: EntityConversationProjectAssistantConfig;
   disableCodexSystemPrompt?: boolean;
+  /**
+   * The built-in mode chosen in Discuss. Omitted for an ordinary
+   * conversation; when present its handler runs every turn instead of the
+   * Entity Conversation handler.
+   */
+  sessionMethod?: SessionMethod;
 }
 
 /** The session-wide worktree is set only for a WORKTREE choice. */

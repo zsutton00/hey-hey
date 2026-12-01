@@ -303,11 +303,13 @@ describe('prompt-type-registry', () => {
       });
     }
 
-    expect(registry.get(LocalPromptType.EntityConversation)?.projectAssistant).toEqual({
-      allowEdgeUpdates: false,
-      notifyDiscrepancies: false,
-      workItemProposalMode: 'none',
-    });
+    for (const promptType of [LocalPromptType.EntityConversation, LocalPromptType.SystemDesign]) {
+      expect(registry.get(promptType)?.projectAssistant).toEqual({
+        allowEdgeUpdates: false,
+        notifyDiscrepancies: false,
+        workItemProposalMode: 'none',
+      });
+    }
     expect(registry.get(LocalPromptType.CodingFreeform)?.projectAssistant).toBeUndefined();
   });
 

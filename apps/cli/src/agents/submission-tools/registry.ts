@@ -70,6 +70,8 @@ export interface SubmissionToolRegistration {
    * for the current handler plus base tools.
    */
   activeToolNames?: readonly string[];
+  /** Declare Claude's inline result allowance on every listed tool for this turn. */
+  inlineResultAllowance?: boolean;
 }
 
 const generateToken = (): string => randomBytes(24).toString('base64url');
@@ -77,7 +79,12 @@ const generateToken = (): string => randomBytes(24).toString('base64url');
 export type SubmissionToolRegistrationPatch = Partial<
   Pick<
     SubmissionToolRegistration,
-    'tools' | 'activeToolNames' | 'externalAgentNodeId' | 'triggerMessageId' | 'usageTurnId'
+    | 'tools'
+    | 'activeToolNames'
+    | 'externalAgentNodeId'
+    | 'triggerMessageId'
+    | 'usageTurnId'
+    | 'inlineResultAllowance'
   >
 >;
 
@@ -87,9 +94,15 @@ export class SubmissionToolRegistry {
 
   public registerChild(
     parent: SubmissionToolRegistration,
-    executionId: string,
+    executionId?: string,
   ): SubmissionToolRegistration {
-    const registration = { ...parent, token: generateToken(), usageExecutionId: executionId };
+    const registration = {
+      ...parent,
+      // Child agents are separate sessions; the parent's allowance stays with the parent.
+      inlineResultAllowance: false,
+      token: generateToken(),
+      ...(executionId ? { usageExecutionId: executionId } : {}),
+    };
     this.registrations.set(registration.token, registration);
     return registration;
   }

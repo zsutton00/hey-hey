@@ -5,7 +5,13 @@ import {
   SCHEMA_BACKED_REPORT_TYPES,
   validateReportPayload,
 } from '../report-payload.validation';
-import { STUB_UUID, VALID_PAYLOAD_BY_TYPE } from './report-payload.fixtures';
+import {
+  REVIEW_REPORT_V2,
+  REVIEW_REPORT_V3,
+  REVIEW_REPORT_V4,
+  STUB_UUID,
+  VALID_PAYLOAD_BY_TYPE,
+} from './report-payload.fixtures';
 import { projectReportPayload } from './project-report.fixture';
 
 const writtenResearch = {
@@ -190,6 +196,399 @@ describe('shared report payload validation', () => {
         allowedValues: [1, 2],
       }),
     ]);
+  });
+
+  describe('CHANGE_WALKTHROUGH versions', () => {
+    const excerpt = {
+      serviceId: STUB_UUID,
+      file: 'src/policy.ts',
+      startLine: 1,
+      endLine: 1,
+      language: 'typescript',
+      code: 'allow = false;',
+      sourceVersion: { kind: 'WORKSPACE' },
+      verification: {
+        status: 'UNRESOLVED',
+        reason: 'Service workspace unavailable',
+      },
+    };
+    const flowV2 = {
+      reportType: 'CHANGE_WALKTHROUGH',
+      summary: 'Deny access by default.',
+      targetRunId: STUB_UUID,
+      steps: [
+        {
+          name: 'policy',
+          role: 'Decides whether a request is allowed.',
+          whatChanged: 'Requests are denied unless a rule allows them.',
+          walkthrough: [{ excerpt, explanation: 'The new default' }],
+          behavioralConsequence: 'Unmatched requests are refused.',
+        },
+        {
+          name: 'consumer',
+          role: 'Acts on checked requests.',
+          bridgeBefore: 'The request is logged and queued as before.',
+          diagramElementRefs: [{ diagramElementId: STUB_UUID }],
+          whatChanged: 'It asks the policy first.',
+          walkthrough: [{ excerpt, explanation: 'The check' }],
+          behavioralConsequence: 'Refused requests never run.',
+        },
+      ],
+      supportingChanges: [
+        {
+          kind: 'TESTS',
+          title: 'Tests',
+          changes: [{ title: 'Default denial', explanation: 'Guards it.' }],
+        },
+      ],
+    };
+    const legacyWithParts = {
+      ...VALID_PAYLOAD_BY_TYPE.CHANGE_WALKTHROUGH,
+      parts: [
+        {
+          name: 'policy',
+          role: 'Decides access.',
+          relations: 'Used by the consumer.',
+        },
+      ],
+    };
+    const validate = (payload: unknown, schemaVersion: number) => () =>
+      validateReportPayload({
+        reportType: 'CHANGE_WALKTHROUGH',
+        payload,
+        schemaVersion,
+      });
+
+    it('accepts saved V1 walkthroughs with or without parts, and V2 flow walkthroughs', () => {
+      expect(
+        validate(VALID_PAYLOAD_BY_TYPE.CHANGE_WALKTHROUGH, 1),
+      ).not.toThrow();
+      expect(validate(legacyWithParts, 1)).not.toThrow();
+      expect(validate(flowV2, 2)).not.toThrow();
+      expect(
+        validate({ ...flowV2, steps: [], supportingChanges: undefined }, 2),
+      ).not.toThrow();
+    });
+
+    it('rejects a payload whose shape belongs to the other version', () => {
+      expect(
+        failureOf({
+          reportType: 'CHANGE_WALKTHROUGH',
+          payload: flowV2,
+          schemaVersion: 1,
+        }).issues,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'groups' }),
+        ]),
+      );
+      expect(
+        failureOf({
+          reportType: 'CHANGE_WALKTHROUGH',
+          payload: legacyWithParts,
+          schemaVersion: 2,
+        }).issues,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'steps' }),
+        ]),
+      );
+      expect(validate({ ...flowV2, groups: [] }, 2)).toThrow(
+        ReportPayloadValidationException,
+      );
+      expect(validate({ ...flowV2, schemaVersion: 2 }, 2)).toThrow(
+        ReportPayloadValidationException,
+      );
+    });
+
+    it('names missing and empty fields inside a flow step', () => {
+      const [first] = flowV2.steps;
+      const { behavioralConsequence: _dropped, ...withoutConsequence } = first!;
+      const failure = failureOf({
+        reportType: 'CHANGE_WALKTHROUGH',
+        schemaVersion: 2,
+        payload: {
+          ...flowV2,
+          steps: [{ ...withoutConsequence, walkthrough: [] }],
+        },
+      });
+      expect(failure.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/steps/0/behavioralConsequence',
+            keyword: 'required',
+          }),
+          expect.objectContaining({
+            path: '/steps/0/walkthrough',
+            keyword: 'minItems',
+          }),
+        ]),
+      );
+    });
+
+    it('rejects unsupported walkthrough versions and lists the supported ones', () => {
+      expect(
+        failureOf({
+          reportType: 'CHANGE_WALKTHROUGH',
+          payload: flowV2,
+          schemaVersion: 3,
+        }).issues,
+      ).toEqual([
+        expect.objectContaining({
+          path: '/schemaVersion',
+          allowedValues: [1, 2],
+        }),
+      ]);
+    });
+  });
+
+  describe('REVIEW versions', () => {
+    const issuesFor = (payload: unknown, schemaVersion = 2) =>
+      failureOf({ reportType: 'REVIEW', payload, schemaVersion }).issues;
+    const [finding] = REVIEW_REPORT_V2.findings;
+    const withFinding = (changed: Record<string, unknown>) => ({
+      ...REVIEW_REPORT_V2,
+      findings: [{ ...finding, ...changed }],
+    });
+    const withTaskOutcome = (changed: Record<string, unknown>) => ({
+      ...REVIEW_REPORT_V2,
+      assessment: {
+        ...REVIEW_REPORT_V2.assessment,
+        taskOutcome: {
+          ...REVIEW_REPORT_V2.assessment.taskOutcome,
+          ...changed,
+        },
+      },
+    });
+
+    it('accepts a version 2 result, with or without findings and questions', () => {
+      const clean = { ...REVIEW_REPORT_V2, findings: [], questions: [] };
+
+      for (const payload of [REVIEW_REPORT_V2, clean]) {
+        expect(() =>
+          validateReportPayload({
+            reportType: 'REVIEW',
+            payload,
+            schemaVersion: 2,
+          }),
+        ).not.toThrow();
+      }
+    });
+
+    it.each([
+      [
+        'a criterion check without a result',
+        withTaskOutcome({ result: undefined }),
+        '/assessment/taskOutcome/result',
+      ],
+      [
+        'a criterion check with blank evidence',
+        withTaskOutcome({ evidence: '  ' }),
+        '/assessment/taskOutcome/evidence',
+      ],
+      [
+        'an unknown result',
+        withTaskOutcome({ result: 'PARTLY' }),
+        '/assessment/taskOutcome/result',
+      ],
+      [
+        'an assessment without the task outcome',
+        {
+          ...REVIEW_REPORT_V2,
+          assessment: { acceptanceCriteria: [] },
+        },
+        '/assessment/taskOutcome',
+      ],
+      [
+        'a finding missing a rating',
+        withFinding({ reachability: undefined }),
+        '/findings/0/reachability',
+      ],
+      [
+        'a rating without a reason',
+        withFinding({ productImpact: { level: 'LOW' } }),
+        '/findings/0/productImpact/reason',
+      ],
+      [
+        'a rating with an empty reason',
+        withFinding({ correctness: { level: 'HIGH', reason: '' } }),
+        '/findings/0/correctness/reason',
+      ],
+      [
+        'a finding with a combined severity',
+        withFinding({ severity: 'HIGH' }),
+        '/findings/0/severity',
+      ],
+    ])('names the field for %s', (_name, payload, path) => {
+      expect(issuesFor(JSON.parse(JSON.stringify(payload)))).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path })]),
+      );
+    });
+
+    it('keeps an overall verdict or severity out of version 2', () => {
+      for (const extra of [{ disposition: 'CLEAN' }, { severity: 'HIGH' }]) {
+        expect(issuesFor({ ...REVIEW_REPORT_V2, ...extra })).toEqual(
+          expect.arrayContaining([expect.objectContaining({ keyword: 'not' })]),
+        );
+      }
+    });
+
+    it('never reads an incomplete version 2 result as a historical one', () => {
+      expect(issuesFor(REVIEW_REPORT_V2, 1)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'disposition' }),
+        ]),
+      );
+      expect(issuesFor(VALID_PAYLOAD_BY_TYPE.REVIEW)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ missingProperty: 'assessment' }),
+        ]),
+      );
+    });
+
+    it('rejects an unsupported version and a mismatched discriminator', () => {
+      expect(issuesFor(REVIEW_REPORT_V2, 5)).toEqual([
+        expect.objectContaining({
+          path: '/schemaVersion',
+          allowedValues: [1, 2, 3, 4],
+        }),
+      ]);
+      expect(issuesFor({ ...REVIEW_REPORT_V2, reportType: 'COMMIT' })).toEqual([
+        expect.objectContaining({ keyword: 'reportTypeMismatch' }),
+      ]);
+    });
+  });
+
+  describe('REVIEW version 3', () => {
+    const issuesFor = (payload: unknown) =>
+      failureOf({ reportType: 'REVIEW', payload, schemaVersion: 3 }).issues;
+    const [finding] = REVIEW_REPORT_V3.findings;
+    const withFinding = (changed: Record<string, unknown>) =>
+      JSON.parse(
+        JSON.stringify({
+          ...REVIEW_REPORT_V3,
+          findings: [{ ...finding, ...changed }],
+        }),
+      );
+
+    it('accepts a result rated by behavior mismatch, frequency and product impact', () => {
+      const clean = { ...REVIEW_REPORT_V3, findings: [], questions: [] };
+
+      for (const payload of [REVIEW_REPORT_V3, clean]) {
+        expect(() =>
+          validateReportPayload({
+            reportType: 'REVIEW',
+            payload,
+            schemaVersion: 3,
+          }),
+        ).not.toThrow();
+      }
+    });
+
+    it.each([
+      [
+        'a finding missing a rating',
+        { frequency: undefined },
+        '/findings/0/frequency',
+      ],
+      [
+        'a rating with a blank reason',
+        { behaviorMismatch: { level: 'HIGH', reason: ' ' } },
+        '/findings/0/behaviorMismatch/reason',
+      ],
+      [
+        'a leftover correctness rating',
+        { correctness: { level: 'HIGH', reason: 'Sure.' } },
+        '/findings/0/correctness',
+      ],
+      [
+        'a leftover reachability rating',
+        { reachability: { level: 'LOW', reason: 'Rare.' } },
+        '/findings/0/reachability',
+      ],
+    ])('names the field for %s', (_name, changed, path) => {
+      expect(issuesFor(withFinding(changed))).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path })]),
+      );
+    });
+
+    it('keeps the two rating meanings apart across versions', () => {
+      expect(issuesFor(REVIEW_REPORT_V2)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: '/findings/0/correctness' }),
+        ]),
+      );
+      expect(
+        failureOf({
+          reportType: 'REVIEW',
+          payload: REVIEW_REPORT_V3,
+          schemaVersion: 2,
+        }).issues,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: '/findings/0/behaviorMismatch' }),
+        ]),
+      );
+    });
+  });
+
+  describe('REVIEW version 4', () => {
+    const issuesFor = (payload: unknown, schemaVersion = 4) =>
+      failureOf({ reportType: 'REVIEW', payload, schemaVersion }).issues;
+    const [row] = REVIEW_REPORT_V4.assessment.featureRequirements;
+    const withRows = (featureRequirements: unknown[]) =>
+      JSON.parse(
+        JSON.stringify({
+          ...REVIEW_REPORT_V4,
+          assessment: { ...REVIEW_REPORT_V4.assessment, featureRequirements },
+        }),
+      );
+
+    it('accepts requirement checks, including none', () => {
+      for (const payload of [REVIEW_REPORT_V4, withRows([])]) {
+        expect(() =>
+          validateReportPayload({
+            reportType: 'REVIEW',
+            payload,
+            schemaVersion: 4,
+          }),
+        ).not.toThrow();
+      }
+    });
+
+    it.each([
+      ['no result', { result: undefined }, 'result'],
+      ['blank evidence', { evidence: ' ' }, 'evidence'],
+      ['no Feature', { featureId: undefined }, 'featureId'],
+      ['a blank statement', { requirement: '' }, 'requirement'],
+    ])('names the field for a row with %s', (_name, changed, field) => {
+      expect(issuesFor(withRows([{ ...row, ...changed }]))).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: `/assessment/featureRequirements/0/${field}`,
+          }),
+        ]),
+      );
+    });
+
+    it('requires the requirement checks that earlier versions do not allow', () => {
+      expect(issuesFor(REVIEW_REPORT_V3)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/assessment/featureRequirements',
+            keyword: 'required',
+          }),
+        ]),
+      );
+      expect(issuesFor(REVIEW_REPORT_V4, 3)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/assessment/featureRequirements',
+            keyword: 'additionalProperties',
+          }),
+        ]),
+      );
+    });
   });
 
   it('keeps accepting any positive version for non-versioned report types', () => {

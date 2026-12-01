@@ -16,7 +16,6 @@ import {
   Alert,
   AlertTitle,
   Box,
-  Button,
   CircularProgress,
   Checkbox,
   DialogContent,
@@ -56,6 +55,7 @@ import { SessionErrorAlert } from "../AgentSession/SessionErrorAlert";
 import { NO_CLI_CONNECTION_CODE } from "../AgentSession/classifySessionError";
 import type { EntityConversationLaunchError } from "./useEntityConversationLauncher";
 import { ServicesWorkIn } from "../AgentSession/ServicesWorkIn";
+import { useOpenNameFields } from "../AgentSession/useOpenNameFields";
 import { resolveChoice } from "../AgentSession/resolveChoice";
 import { ServiceSelector } from "../Selectors/ServiceSelector";
 import type {
@@ -70,6 +70,14 @@ import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { getInputBorderSx } from "../../contexts/ThemeContext";
+import { EntityActionButton } from "../EntityActionButton";
+import { TERMS } from "../../i18n/terminology";
+import {
+  getMethodConfig,
+  listDiscussSessionMethods,
+} from "../../agents/coordination/sessionMethodRegistry";
+import type { SessionMethod } from "../../agents/coordination/types";
+import { DiscussModeMenu } from "./DiscussModeMenu";
 
 export type DiscussModalSubmitInput = GraphConversationLaunchInput;
 
@@ -97,6 +105,11 @@ export interface DiscussModalProps {
   /** Prefer the machine that owns the source run when the modal opens. */
   preferredMachineId?: string | null;
   fixedServiceScope?: FixedServiceScope;
+  /**
+   * Offer the configured modes beside Start Conversation. Entry points that
+   * already decide how the conversation runs leave this off.
+   */
+  offersModes?: boolean;
   focalEntity: SlashFocalEntityState;
   /** Walkthrough identity of the discussed entity; null when not guidable. */
   walkthroughEntity: GuidableEntity | null;
@@ -128,6 +141,40 @@ const DEFAULT_PLACEHOLDER =
 const NOOP_CLEAR_SUBMIT_ERROR = () => {};
 type DiscussLaunchAction = "quickQuestion" | "startConversation";
 const CLEARED_EDITOR = { key: 0, value: "" } as const;
+const PENDING_SPINNER_NAME = "Starting conversation";
+
+/** On phones the dialog and footer give up margin so the footer fits one line. */
+const PHONE_FOOTER_SX = {
+  "& .MuiDialog-paper": {
+    m: { xs: 1.5, sm: 4 },
+    width: { xs: "calc(100% - 24px)", sm: "calc(100% - 64px)" },
+  },
+  "& .MuiDialogActions-root": {
+    px: { xs: 1.5, sm: 3 },
+    gap: { xs: 1, sm: 1.5 },
+  },
+  "& [data-testid='modal-primary-actions']": { gap: { xs: 0.75, sm: 1 } },
+  "& .MuiDialogActions-root .MuiButton-root": { px: { xs: 1, sm: 2 } },
+  "& .MuiDialogActions-root [data-testid='discuss-mode-button']": { px: 0.5 },
+  "& .MuiDialogActions-root .MuiButton-startIcon": {
+    ml: { xs: 0, sm: -0.5 },
+    mr: { xs: 0.5, sm: 1 },
+  },
+} as const;
+
+/**
+ * With a mode selected the start button carries its name, so that button gives
+ * up width, rather than the footer wrapping, when the name is long.
+ */
+const NAMED_MODE_FOOTER_SX = {
+  "& .MuiDialogActions-root [data-testid='modal-primary-actions']": {
+    flex: "1 1 0%",
+    minWidth: 0,
+    flexWrap: "nowrap",
+  },
+  "& [data-testid='modal-primary-actions'] [data-testid='discuss-modal-submit']":
+    { flexShrink: 1, minWidth: 0 },
+} as const;
 
 const DiscussSubmitError: React.FC<{
   error: EntityConversationLaunchError | null;
@@ -161,6 +208,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
   projectId,
   preferredMachineId = null,
   fixedServiceScope,
+  offersModes = false,
   focalEntity,
   walkthroughEntity,
   fileReferenceScope,
@@ -178,6 +226,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     useState<AgentSkillSelection | null>(null);
   const [prompt, setPrompt] = useState(initialValue ?? "");
   const [placesUnavailable, setPlacesUnavailable] = useState(false);
+  const { nameOpen, registerOpenNameField } = useOpenNameFields();
   const [disableCodexSystemPrompt, setDisableCodexSystemPrompt] =
     useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -204,6 +253,29 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     projectId,
     workItemTypeKey,
   );
+  const discussMethods = useMemo(
+    () =>
+      offersModes && workItemTypeKey
+        ? listDiscussSessionMethods(workItemTypeKey)
+        : [],
+    [offersModes, workItemTypeKey],
+  );
+  const [chosenMethod, setChosenMethod] = useState<SessionMethod | null>(null);
+  // Owners that keep the modal mounted close it through `open`; each fresh
+  // opening starts on Conversation.
+  useEffect(() => {
+    if (!open) {
+      setChosenMethod(null);
+    }
+  }, [open]);
+  // Conversation unless the chosen mode applies to this subject.
+  const selectedMethod =
+    chosenMethod !== null && discussMethods.includes(chosenMethod)
+      ? chosenMethod
+      : null;
+  const selectedModeLabel =
+    selectedMethod === null ? null : getMethodConfig(selectedMethod).label;
+  const startNoun = selectedModeLabel ?? TERMS.Conversation;
 
   useEffect(() => {
     if (wasLoading.current && !isLoading) {
@@ -314,6 +386,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     entity: walkthroughEntity,
     prompt,
     fillPrompt,
+    selectedModeLabel,
   });
   const { reportStartConversationOutcome } = walkthrough;
 
@@ -324,6 +397,10 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       projectAssistant?: EntityConversationProjectAssistantConfig,
       initiatingAction?: DiscussLaunchAction,
     ) => {
+      // The hint under the editor already says why nothing starts.
+      if (nameOpen) {
+        return;
+      }
       if (placesUnavailable) {
         setValidationError(
           "Where the Service works could not be loaded. Pick another machine or Service, or remove the Service, to start.",
@@ -389,6 +466,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
               ],
             }),
         ...(projectAssistant === undefined ? {} : { projectAssistant }),
+        ...(selectedMethod === null ? {} : { sessionMethod: selectedMethod }),
         ...(canConfigureCodexSystemPrompt &&
         selection.provider === ConversationStartRunRequestDtoProviderEnum.Codex
           ? { disableCodexSystemPrompt }
@@ -397,9 +475,11 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       if (launched) {
         attachments.clearSubmitted(submittedAttachments);
         stagedBrowser.clearSubmitted(submittedBrowserTab);
+        // The next Discuss opens on Conversation; a failed start keeps the mode.
+        setChosenMethod(null);
       }
-      // Quick Question disables the Project Assistant bootstrap; only the
-      // contextual Start Conversation launch completes the walkthrough.
+      // Quick Question disables the Project Assistant bootstrap; only
+      // Start Conversation, in any mode, completes the walkthrough.
       if (projectAssistant === undefined) {
         reportStartConversationOutcome(launched);
       }
@@ -424,6 +504,8 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       selectedServiceId,
       placeChoice,
       placesUnavailable,
+      nameOpen,
+      selectedMethod,
     ],
   );
 
@@ -434,6 +516,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     setEditorReset((prev) => ({ key: prev.key + 1, value: "" }));
     setAttachmentScope((prev) => prev + 1);
     setPendingAction(null);
+    setChosenMethod(null);
     onClearSubmitError();
     onClose();
   }, [isLoading, onClearSubmitError, onClose]);
@@ -462,6 +545,11 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       ? { organizationId, projectId, conversationId: null }
       : null;
 
+  const promptHint = nameOpen
+    ? "Accept or cancel the new branch name to start."
+    : (validationError ?? "Press Cmd+Enter to submit.");
+  const showsValidationError = !nameOpen && validationError !== null;
+
   const entityTypeLabel =
     workItemTypeSummary?.definition.name ??
     (focalEntity.kind === "entity" && !focalWorkItemId
@@ -470,6 +558,17 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
   const workTitle = entityTitle
     ? `Discuss ${entityTypeLabel ? `${entityTypeLabel}: ` : ""}${entityTitle}`
     : "Discuss";
+
+  const launchDisabled =
+    isLoading ||
+    !canSubmitPrompt ||
+    !selectedMachineId ||
+    !selection ||
+    attachments.blocked ||
+    placesUnavailable ||
+    nameOpen;
+  const quickQuestionPending = pendingAction === "quickQuestion" && isLoading;
+  const startPending = pendingAction === "startConversation" && isLoading;
 
   return (
     <Dialog
@@ -487,14 +586,16 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       data-testid="discuss-modal"
       onKeyDown={(e) => e.stopPropagation()}
       disablePortal={disablePortal}
-      sx={
+      sx={[
+        PHONE_FOOTER_SX,
+        selectedMethod === null ? {} : NAMED_MODE_FOOTER_SX,
         disablePortal
           ? {
               position: "absolute",
               "& .MuiBackdrop-root": { position: "absolute" },
             }
-          : undefined
-      }
+          : {},
+      ]}
     >
       <DialogTitle>
         Discuss
@@ -651,10 +752,10 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
         />
         <Typography
           variant="caption"
-          color={validationError ? "error.main" : "text.secondary"}
+          color={showsValidationError ? "error.main" : "text.secondary"}
           sx={{ mt: 0.5, display: "block", px: 1.5 }}
         >
-          {validationError ?? "Press Cmd+Enter to submit."}
+          {promptHint}
         </Typography>
         <DiscussSubmitError error={submitError} />
         {machines.length === 0 ? (
@@ -769,6 +870,8 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
                 services={[{ serviceId: placeServiceId }]}
                 choices={placeChoice ? { [placeServiceId]: placeChoice } : {}}
                 disabled={isLoading}
+                workItemName={focalWorkItem?.name ?? null}
+                registerOpenNameField={registerOpenNameField}
                 onChange={setPlaceChoice}
                 onUnavailableChange={setPlacesUnavailable}
               />
@@ -776,7 +879,19 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           ) : null}
         </Box>
       </DialogContent>
+      {stagedBrowser.failure ? (
+        <Typography
+          variant="caption"
+          color="error.main"
+          role="alert"
+          data-testid="discuss-open-browser-error"
+          sx={{ px: { xs: 2, sm: 3 }, pt: 1 }}
+        >
+          {stagedBrowser.failure.reason}
+        </Typography>
+      ) : null}
       <ModalActions
+        disableSpacing
         contextualActions={
           <Box
             data-testid="discuss-launch-tools"
@@ -846,83 +961,64 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
                 </IconButton>
               </span>
             </Tooltip>
-            {stagedBrowser.failure ? (
-              <Typography
-                variant="caption"
-                color="error.main"
-                role="alert"
-                data-testid="discuss-open-browser-error"
-              >
-                {stagedBrowser.failure.reason}
-              </Typography>
-            ) : null}
           </Box>
         }
       >
-        <Button onClick={handleClose} disabled={isLoading}>
-          Cancel
-        </Button>
-        <Button
-          variant="outlined"
-          onClick={() =>
-            void handleSubmit(PROJECT_ASSISTANT_DISABLED, "quickQuestion")
-          }
-          disabled={
-            isLoading ||
-            !canSubmitPrompt ||
-            !selectedMachineId ||
-            !selection ||
-            attachments.blocked ||
-            placesUnavailable
-          }
-          data-testid="discuss-modal-ask"
-          aria-label={
-            pendingAction === "quickQuestion" && isLoading
-              ? "Quick Question, starting conversation"
-              : "Quick Question"
-          }
-          aria-busy={pendingAction === "quickQuestion" && isLoading}
-        >
-          {pendingAction === "quickQuestion" && isLoading ? (
-            <CircularProgress
-              size={18}
-              color="inherit"
-              aria-label="Starting conversation"
-            />
-          ) : (
-            "Quick Question"
-          )}
-        </Button>
-        <Button
+        {selectedMethod === null ? (
+          <EntityActionButton
+            variant="outlined"
+            verb="quick"
+            noun={TERMS.Question}
+            loading={quickQuestionPending}
+            loadingSpinnerName={PENDING_SPINNER_NAME}
+            onClick={() =>
+              void handleSubmit(PROJECT_ASSISTANT_DISABLED, "quickQuestion")
+            }
+            disabled={launchDisabled}
+            data-testid="discuss-modal-ask"
+            aria-label={
+              quickQuestionPending
+                ? `Quick ${TERMS.Question}, starting conversation`
+                : undefined
+            }
+            aria-busy={quickQuestionPending}
+          />
+        ) : null}
+        <EntityActionButton
           variant="contained"
+          verb="start"
+          noun={startNoun}
+          keepNoun={selectedMethod !== null}
+          entityType="conversation"
+          startIcon={null}
+          loading={startPending}
+          loadingSpinnerName={PENDING_SPINNER_NAME}
           ref={walkthrough.startTargetRef}
           onClick={() => void handleSubmit(undefined, "startConversation")}
-          disabled={
-            isLoading ||
-            !canSubmitPrompt ||
-            !selectedMachineId ||
-            !selection ||
-            attachments.blocked ||
-            placesUnavailable
-          }
+          disabled={launchDisabled}
           data-testid="discuss-modal-submit"
           aria-label={
-            pendingAction === "startConversation" && isLoading
-              ? "Start Conversation, starting conversation"
-              : "Start Conversation"
+            startPending
+              ? `Start ${startNoun}, starting conversation`
+              : undefined
           }
-          aria-busy={pendingAction === "startConversation" && isLoading}
-        >
-          {pendingAction === "startConversation" && isLoading ? (
-            <CircularProgress
-              size={18}
-              color="inherit"
-              aria-label="Starting conversation"
-            />
-          ) : (
-            "Start Conversation"
-          )}
-        </Button>
+          aria-busy={startPending}
+          // The mode menu beside it carries the conversation icon, which
+          // keeps the phone footer on one line.
+          sx={
+            discussMethods.length > 0
+              ? { "& .MuiButton-startIcon": { display: "none" } }
+              : undefined
+          }
+        />
+        {discussMethods.length > 0 ? (
+          <DiscussModeMenu
+            methods={discussMethods}
+            selected={selectedMethod}
+            onSelect={setChosenMethod}
+            disabled={isLoading}
+          />
+        ) : null}
       </ModalActions>
     </Dialog>
   );

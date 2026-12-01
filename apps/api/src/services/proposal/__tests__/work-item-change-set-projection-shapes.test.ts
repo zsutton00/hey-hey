@@ -42,6 +42,9 @@ const DIAGRAM = 'aaaaaaaa-0000-4000-8000-000000000007';
 const ELEMENT = 'aaaaaaaa-0000-4000-8000-000000000008';
 const OTHER_ELEMENT = 'aaaaaaaa-0000-4000-8000-000000000009';
 const STANDARD_UNDER_FEATURE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const START_ELEMENT = 'aaaaaaaa-0000-4000-8000-00000000000b';
+const PROCESS_DIAGRAM = 'aaaaaaaa-0000-4000-8000-00000000000c';
+const PROCESS_START = 'aaaaaaaa-0000-4000-8000-00000000000d';
 const EDGE = 'bbbbbbbb-0000-4000-8000-000000000001';
 const SERVICE = 'cccccccc-0000-4000-8000-000000000001';
 
@@ -52,8 +55,11 @@ const temporary = (tempId: string) => ({
 });
 const key = (id: string) => `existing:${id}`;
 
-/** Stored type and parent of every existing node a shape touches. */
-const STORED: Record<string, { type: string; parent?: string }> = {
+/** Stored type, parent and sections of every existing node a shape touches. */
+const STORED: Record<
+  string,
+  { type: string; parent?: string; sections?: ProjectedNode['sections'] }
+> = {
   [FEATURE]: { type: 'FEATURE' },
   [TASK]: { type: 'STANDARD', parent: STAGE },
   [OTHER_TASK]: { type: 'STANDARD', parent: STAGE },
@@ -64,6 +70,36 @@ const STORED: Record<string, { type: string; parent?: string }> = {
   [ELEMENT]: { type: 'DIAGRAM_ELEMENT', parent: DIAGRAM },
   [OTHER_ELEMENT]: { type: 'DIAGRAM_ELEMENT', parent: DIAGRAM },
   [STANDARD_UNDER_FEATURE]: { type: 'STANDARD', parent: FEATURE },
+  [START_ELEMENT]: {
+    type: 'DIAGRAM_ELEMENT',
+    parent: DIAGRAM,
+    sections: [
+      {
+        key: 'diagramElementMetadata',
+        content: JSON.stringify({ role: 'START' }),
+      },
+    ],
+  },
+  [PROCESS_DIAGRAM]: {
+    type: 'DIAGRAM',
+    parent: FEATURE,
+    sections: [
+      {
+        key: 'diagramMetadata',
+        content: JSON.stringify({ kind: 'PROCESS', level: 'OVERVIEW' }),
+      },
+    ],
+  },
+  [PROCESS_START]: {
+    type: 'DIAGRAM_ELEMENT',
+    parent: PROCESS_DIAGRAM,
+    sections: [
+      {
+        key: 'diagramElementMetadata',
+        content: JSON.stringify({ role: 'START' }),
+      },
+    ],
+  },
 };
 
 const BASE_RULES = [
@@ -399,13 +435,89 @@ const SHAPES: ShapeRow[] = [
     ],
   },
   {
-    shape: 'DIAGRAM element delete',
+    shape: 'DIAGRAM element delete of a step that is not a START or END',
     request: {
       root: existing(DIAGRAM),
       operations: [{ op: 'workItem.delete', ref: existing(ELEMENT) }],
     },
     rules: [...BASE_RULES, 'diagram.groups', 'diagram.uxFlow'],
     loads: [{ kind: 'diagramGraph', of: key(DIAGRAM) }],
+  },
+  {
+    // The named Diagram is hydrated and stored as GENERAL, so losing a START
+    // cannot matter and the marker rule requests nothing.
+    shape: 'stored START delete on a GENERAL DIAGRAM',
+    request: {
+      root: existing(DIAGRAM),
+      operations: [{ op: 'workItem.delete', ref: existing(START_ELEMENT) }],
+    },
+    rules: [...BASE_RULES, 'diagram.groups', 'diagram.uxFlow'],
+    loads: [{ kind: 'diagramGraph', of: key(DIAGRAM) }],
+  },
+  {
+    shape: 'stored START delete on a PROCESS DIAGRAM',
+    request: {
+      root: existing(PROCESS_DIAGRAM),
+      operations: [{ op: 'workItem.delete', ref: existing(PROCESS_START) }],
+    },
+    rules: [
+      ...BASE_RULES,
+      'diagram.groups',
+      'diagram.uxFlow',
+      'diagram.processMarkers',
+    ],
+    loads: [{ kind: 'diagramGraph', of: key(PROCESS_DIAGRAM) }],
+  },
+  {
+    // Only the element is named, so its Diagram's kind is unknown before
+    // loads and the rule keeps it in scope.
+    shape: 'element-rooted re-role of a stored START',
+    request: {
+      root: existing(PROCESS_START),
+      operations: [
+        {
+          op: 'section.replace',
+          ref: existing(PROCESS_START),
+          key: 'diagramElementMetadata',
+          content: { role: 'GENERIC' },
+        },
+      ],
+    },
+    rules: [
+      ...BASE_RULES,
+      'section.schema',
+      'diagram.metadata',
+      'diagram.uxFlow',
+      'diagram.processMarkers',
+    ],
+    loads: [
+      { kind: 'diagramTargets', of: [key(PROCESS_START)] },
+      { kind: 'diagramGraph', of: key(PROCESS_DIAGRAM) },
+    ],
+  },
+  {
+    shape: 'DIAGRAM metadata replace switching the kind to PROCESS',
+    request: {
+      root: existing(DIAGRAM),
+      operations: [
+        {
+          op: 'section.replace',
+          ref: existing(DIAGRAM),
+          key: 'diagramMetadata',
+          content: { kind: 'PROCESS', level: 'OVERVIEW' },
+        },
+      ],
+    },
+    rules: [
+      ...BASE_RULES,
+      'section.schema',
+      'diagram.metadata',
+      'diagram.processMarkers',
+    ],
+    loads: [
+      { kind: 'diagramTargets', of: [key(DIAGRAM)] },
+      { kind: 'diagramGraph', of: key(DIAGRAM) },
+    ],
   },
   {
     shape: 'DIAGRAM description replace',
@@ -451,7 +563,7 @@ function factsState(request: WorkItemChangeSetValidationRequest) {
       type: stored.type,
       name: id,
       parent: stored.parent ? existing(stored.parent) : undefined,
-      sections: [],
+      sections: stored.sections ?? [],
       deleted: false,
     } as ProjectedNode);
   }
@@ -630,7 +742,7 @@ describe('Work-item change-set projection shapes', () => {
         shape('DIAGRAM groups section replace'),
       );
       expect(workItemKeys).toEqual(
-        [key(DIAGRAM), key(ELEMENT), key(OTHER_ELEMENT)].sort(),
+        [DIAGRAM, ELEMENT, OTHER_ELEMENT, START_ELEMENT].map(key).sort(),
       );
     });
 

@@ -5,6 +5,7 @@ import { PlatformMcpForwarder } from './forwarder';
 import type { JsonObject, JsonRpcRequest, JsonValue } from './session';
 import type { OAuthClient } from '../../auth/index';
 import { PLATFORM_SCHEMA_LOOKUP_TOOL } from './mcp-config';
+import { withInlineResultAllowance } from '../inline-result-allowance';
 import { childPlatformMcpProxies, type ChildPlatformMcpProxy } from './child-proxy-registry';
 
 const describeTool = PLATFORM_SCHEMA_LOOKUP_TOOL;
@@ -179,7 +180,9 @@ export class PlatformMcpProxyHttpController {
               ),
             );
           }
-          payload['tools'] = listed;
+          payload['tools'] = proxy.inlineResultAllowance
+            ? listed.map(withInlineResultAllowance)
+            : listed;
         }
       }
       if (result.body === undefined) {

@@ -1,14 +1,8 @@
 import { AttachmentDropZone } from "./AttachmentDropZone";
 import { AttachmentChips } from "./AttachmentChips";
+import { SESSION_METHOD_ICONS } from "./sessionMethodIcons";
 import type { useFileAttachments } from "./runtime/hooks/useFileAttachments";
-import AccountTreeOutlined from "@mui/icons-material/AccountTreeOutlined";
 import type { SvgIconComponent } from "@mui/icons-material";
-import BoltOutlined from "@mui/icons-material/BoltOutlined";
-import BugReportOutlined from "@mui/icons-material/BugReportOutlined";
-import CallSplitOutlined from "@mui/icons-material/CallSplitOutlined";
-import ChatOutlined from "@mui/icons-material/ChatOutlined";
-import ListAltOutlined from "@mui/icons-material/ListAltOutlined";
-import ScienceOutlined from "@mui/icons-material/ScienceOutlined";
 import {
   Alert,
   Box,
@@ -17,10 +11,10 @@ import {
   CardActionArea,
   CardContent,
   Checkbox,
+  FormControlLabel,
   Radio,
   Skeleton,
   Stack,
-  Link,
   TextField,
   Typography,
 } from "@mui/material";
@@ -45,7 +39,6 @@ import {
   SESSION_METHOD_GROUP_LISTINGS,
   SESSION_METHOD_REGISTRY,
   type SessionMethodGroup as RegistrySessionMethodGroup,
-  type SessionMethodIconKey,
   type SessionMethodStep,
   type SessionMethodTone,
 } from "../../agents/coordination/sessionMethodRegistry";
@@ -59,6 +52,11 @@ import type {
   ServicePlacesEntry,
   ServicePlacesState,
 } from "./runtime/hooks/useServicePlaces";
+import type { SuggestBranchName } from "./runtime/hooks/useBranchNameSuggester";
+import {
+  useOpenNameFields,
+  type RegisterOpenNameField,
+} from "./useOpenNameFields";
 import type { MachineResolutionMode } from "./runtime/coding/useMachineResolution";
 import type { AgentBridgeRecoveryState } from "./agentBridgeRecoveryState";
 import { ServiceDirectoryBindingControl } from "../Services/ServiceDirectoryBindingControl";
@@ -79,18 +77,9 @@ interface SessionMethodGroupUi {
   options: readonly SessionMethodOption[];
 }
 
-const ICON_BY_KEY: Record<SessionMethodIconKey, SvgIconComponent> = {
-  ListAlt: ListAltOutlined,
-  Chat: ChatOutlined,
-  Bolt: BoltOutlined,
-  BugReport: BugReportOutlined,
-  Science: ScienceOutlined,
-  AccountTree: AccountTreeOutlined,
-  CallSplit: CallSplitOutlined,
-};
-
 const GROUP_LABEL: Record<RegistrySessionMethodGroup, string> = {
   work: "Work",
+  design: "Design",
   debug: "Debug",
   split: "Split",
 };
@@ -103,7 +92,7 @@ const SESSION_METHOD_GROUPS: readonly SessionMethodGroupUi[] =
         value: method,
         label: config.label,
         description: config.description,
-        Icon: ICON_BY_KEY[config.iconKey],
+        Icon: SESSION_METHOD_ICONS[config.iconKey],
         ...(config.steps ? { steps: config.steps } : {}),
       };
     });
@@ -461,6 +450,8 @@ interface WorkInChoicesProps {
   disabled: boolean;
   sessionChoice: ServicePlaceChoice | null;
   perServiceChoices: Readonly<Record<string, ServicePlaceChoice>> | null;
+  suggestBranchName: SuggestBranchName | null;
+  registerOpenNameField: RegisterOpenNameField;
   onBranchQueryChange: (query: string) => void;
   onChangeSession: (choice: ServicePlaceChoice) => void;
   onChangeService: (choice: ServicePlaceChoice) => void;
@@ -476,6 +467,8 @@ const WorkInChoices = ({
   disabled,
   sessionChoice,
   perServiceChoices,
+  suggestBranchName,
+  registerOpenNameField,
   onBranchQueryChange,
   onChangeSession,
   onChangeService,
@@ -510,6 +503,8 @@ const WorkInChoices = ({
     searching,
     searchError,
     disabled,
+    suggestBranchName,
+    registerOpenNameField,
     onBranchQueryChange,
   };
 
@@ -526,6 +521,7 @@ const WorkInChoices = ({
               serviceId={serviceId}
               entry={entryFor(serviceId)}
               value={placeFor(serviceId, { sessionChoice, perServiceChoices })}
+              branchNameServiceIds={[serviceId]}
               onChange={onChangeService}
             />
           </Stack>
@@ -536,24 +532,24 @@ const WorkInChoices = ({
           serviceId={launchServiceId}
           entry={entryFor(launchServiceId)}
           value={sessionChoice}
+          branchNameServiceIds={serviceIds}
           onChange={onChangeSession}
         />
       )}
       {lockedBranch === null ? (
-        <Link
-          component="button"
-          type="button"
-          variant="body2"
-          underline="hover"
+        <FormControlLabel
+          control={
+            <Checkbox
+              size="small"
+              checked={perService}
+              onChange={(_event, checked) => onTogglePerService(checked)}
+            />
+          }
+          label="Use a different branch or worktree per Service"
           disabled={disabled}
-          onClick={() => onTogglePerService(!perService)}
-          data-testid="coding-work-in-per-service-link"
+          data-testid="coding-work-in-per-service-checkbox"
           sx={{ alignSelf: "flex-start" }}
-        >
-          {perService
-            ? "Use one branch or worktree for every Service"
-            : "Use a different branch or worktree per Service"}
-        </Link>
+        />
       ) : null}
     </Stack>
   );
@@ -589,6 +585,8 @@ export interface AgentSetupViewProps {
   /** A Plan's branch; when set, Work in shows it and cannot be changed. */
   lockedWorktreeBranch: string | null;
   servicePlaces: ServicePlacesState;
+  /** Names a new worktree after the work item; null when there is none. */
+  suggestBranchName: SuggestBranchName | null;
   onBranchQueryChange: (query: string) => void;
   /** The one choice for every Service; null is the default (main folder). */
   sessionPlaceChoice: ServicePlaceChoice | null;
@@ -662,6 +660,7 @@ export const AgentSetupView = ({
   repositoryPaths,
   lockedWorktreeBranch,
   servicePlaces,
+  suggestBranchName,
   onBranchQueryChange,
   sessionPlaceChoice,
   perServicePlaceChoices,
@@ -697,6 +696,18 @@ export const AgentSetupView = ({
   onAddService,
 }: AgentSetupViewProps) => {
   const [serviceSearchValue, setServiceSearchValue] = useState("");
+  const { nameOpen, registerOpenNameField } = useOpenNameFields();
+  // The prompt editor's keyboard shortcut submits even while the button is off.
+  const handleSubmitPrompt = (): void => {
+    if (!nameOpen) {
+      onSubmitPrompt();
+    }
+  };
+  const submitDisabledReason = nameOpen
+    ? "Accept or cancel the new branch name before submitting."
+    : canStartCoding
+      ? null
+      : "Complete the Service, repository, runtime, and machine setup before submitting.";
   const compatibleSessionMethodGroups = useMemo(() => {
     const compatibleMethods = new Set(compatibleSessionMethods);
     return SESSION_METHOD_GROUPS.map((group) => ({
@@ -1068,6 +1079,8 @@ export const AgentSetupView = ({
                     disabled={submittingPrompt}
                     sessionChoice={sessionPlaceChoice}
                     perServiceChoices={perServicePlaceChoices}
+                    suggestBranchName={suggestBranchName}
+                    registerOpenNameField={registerOpenNameField}
                     onBranchQueryChange={onBranchQueryChange}
                     onChangeSession={onChangeSessionPlace}
                     onChangeService={onChangeServicePlace}
@@ -1141,15 +1154,12 @@ export const AgentSetupView = ({
                   submitDisabled={
                     submittingPrompt ||
                     !canStartCoding ||
+                    nameOpen ||
                     Boolean(promptAttachments?.blocked)
                   }
-                  submitDisabledReason={
-                    canStartCoding
-                      ? null
-                      : "Complete the Service, repository, runtime, and machine setup before submitting."
-                  }
+                  submitDisabledReason={submitDisabledReason}
                   onPromptChange={onPromptDraftChange}
-                  onSubmitPrompt={onSubmitPrompt}
+                  onSubmitPrompt={handleSubmitPrompt}
                   errorMessages={launchErrorMessages}
                   {...(promptPlaceholder
                     ? { placeholder: promptPlaceholder }

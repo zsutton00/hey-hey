@@ -23,8 +23,8 @@ SessionMethod:
     - plan
     - open
     - quick
+    - design
     - debug
-    - research
     - split_by_service
     - split_by_function
   description: |
@@ -292,6 +292,13 @@ AgentSessionConfigEntityConversationV1:
         fresh provider thread is started. False or omission preserves the
         existing initial-prefix delivery mode. The persisted value remains
         authoritative when the AgentSession is resumed.
+    method:
+      $ref: "#/SessionMethod"
+      description: |
+        Built-in mode chosen when the conversation was started from Discuss.
+        Its handler owns every turn of the conversation, including replies
+        after the session is reopened. Omission means an ordinary Entity
+        Conversation.
     verifyFeature:
       type: object
       additionalProperties: false
@@ -1163,6 +1170,7 @@ AgentSessionServicePlace:
     - kind
     - branch
     - recordedAt
+    - changedDuringSession
   properties:
     serviceId:
       type: string
@@ -1179,6 +1187,58 @@ AgentSessionServicePlace:
     recordedAt:
       type: string
       format: date-time
+    changedDuringSession:
+      type: boolean
+      description: True once the place was changed after launch by an approved worktree attach.
+    launchPlace:
+      $ref: "#/AgentSessionServiceLocation"
+
+AgentSessionServiceLocation:
+  type: object
+  additionalProperties: false
+  required:
+    - kind
+    - branch
+  description: >-
+    A recorded location a Service works in: the main folder (branch as checked
+    out, or null) or a worktree with its branch and folder. Used for the launch
+    place and for the place a worktree-attach request would change.
+  properties:
+    kind:
+      $ref: "#/AgentSessionServicePlaceKind"
+    branch:
+      type: string
+      nullable: true
+    worktreePath:
+      type: string
+
+AttachAgentSessionServicePlaceDto:
+  type: object
+  additionalProperties: false
+  required:
+    - machineId
+    - serviceId
+    - branch
+    - worktreePath
+    - requestId
+  properties:
+    machineId:
+      type: string
+      format: uuid
+      description: Authenticated CLI machine bound to the Agent Session.
+    serviceId:
+      type: string
+      format: uuid
+    branch:
+      type: string
+      minLength: 1
+    worktreePath:
+      type: string
+      minLength: 1
+    requestId:
+      type: string
+      minLength: 1
+      description: Worktree-attach request this change was approved under.
 
 ReportedAgentSessionServicePlace:
   type: object

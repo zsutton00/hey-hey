@@ -4,7 +4,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChangeWalkthroughExcerpt } from '../../shared/api';
-import { verifyWalkthroughExcerpt, verifyChangeWalkthrough, walkthroughServiceRoot } from './change-walkthrough-sources';
+import {
+  verifyWalkthroughExcerpt,
+  verifyChangeWalkthrough,
+  walkthroughServiceRoot,
+} from './change-walkthrough-sources';
 import { createTestRun } from '../../run/run.test-support';
 
 const serviceId = '11111111-1111-4111-8111-111111111111';
@@ -95,12 +99,13 @@ describe('walkthrough sources', () => {
     );
   });
 
-  it('stamps target identity, uses worktrees, and preserves ordered multi-file changes with one invalid source', async () => {
+  it('stamps target identity, uses worktrees, and checks excerpts in flow steps and supporting changes', async () => {
     const host = await workspace();
     const worktree = await workspace();
     await writeFile(path.join(host, 'policy.ts'), 'wrong checkout\n');
     await mkdir(path.join(worktree, 'src'));
     await writeFile(path.join(worktree, 'src/consumer.ts'), 'checkPermission();\n');
+    await writeFile(path.join(worktree, 'src/policy.test.ts'), 'expect(allow).toBe(false);\n');
     const session = createTestRun().session;
     session.agentic_session_id = targetRunId;
     session.services = [{ id: serviceId, path: host }];
@@ -111,42 +116,76 @@ describe('walkthrough sources', () => {
       {
         reportType: 'CHANGE_WALKTHROUGH',
         targetRunId: serviceId,
-        summary: 'Important behavior first',
-        groups: [
+        summary: 'Deny access by default.',
+        steps: [
           {
-            title: 'Permission behavior',
-            changes: [
+            name: 'policy',
+            role: 'Decides whether a request is allowed.',
+            whatChanged: 'Requests are now denied unless a rule allows them.',
+            walkthrough: [{ excerpt, explanation: 'A small change controls authorization' }],
+            behavioralConsequence: 'Unmatched requests are refused',
+          },
+          {
+            name: 'consumer',
+            role: 'Handles the request once it is checked.',
+            bridgeBefore: 'The request is then logged and queued as before.',
+            diagramElementRefs: [],
+            whatChanged: 'It asks the policy before acting.',
+            walkthrough: [
               {
-                title: 'Deny by default',
-                context: 'One policy feeds the consumer',
-                walkthrough: [
-                  { excerpt, explanation: 'A small change controls authorization' },
-                  {
-                    excerpt: { ...excerpt, file: 'src/consumer.ts', code: 'checkPermission();' },
-                    explanation: 'The consumer enforces it',
-                  },
-                  {
-                    excerpt: { ...excerpt, file: 'missing.ts' },
-                    explanation: 'Unavailable supporting evidence',
-                  },
-                ],
-                behavioralConsequence: 'Unauthorized access is denied',
+                excerpt: { ...excerpt, file: 'src/consumer.ts', code: 'checkPermission();' },
+                explanation: 'The consumer enforces it',
+              },
+              {
+                excerpt: { ...excerpt, file: 'missing.ts' },
+                explanation: 'Unavailable supporting evidence',
               },
             ],
+            behavioralConsequence: 'Unauthorized access is denied',
           },
-          { title: 'Supporting changes', changes: [] },
+        ],
+        supportingChanges: [
+          {
+            kind: 'TESTS',
+            title: 'Tests',
+            changes: [
+              {
+                title: 'Default denial',
+                explanation: 'Guards the new default',
+                walkthrough: [
+                  {
+                    excerpt: {
+                      ...excerpt,
+                      file: 'src/policy.test.ts',
+                      code: 'expect(allow).toBe(false);',
+                    },
+                    explanation: 'Asserts the default',
+                  },
+                  {
+                    excerpt: { ...excerpt, file: 'src/policy.test.ts', code: 'invented' },
+                    explanation: 'Does not match the file',
+                  },
+                ],
+              },
+              { title: 'Fixture rename', explanation: 'No excerpt needed' },
+            ],
+          },
         ],
       },
       session,
       checkedAt,
     );
     expect(result.targetRunId).toBe(targetRunId);
-    expect(result.groups.map((g) => g.title)).toEqual([
-      'Permission behavior',
-      'Supporting changes',
-    ]);
+    expect(result.steps.map((step) => step.name)).toEqual(['policy', 'consumer']);
     expect(
-      result.groups[0]?.changes[0]?.walkthrough.map((s) => s.excerpt.verification.status),
-    ).toEqual(['VERIFIED', 'VERIFIED', 'UNRESOLVED']);
+      result.steps.map((step) => step.walkthrough.map((s) => s.excerpt.verification.status)),
+    ).toEqual([['VERIFIED'], ['VERIFIED', 'UNRESOLVED']]);
+    expect(result.steps[1]?.bridgeBefore).toBe('The request is then logged and queued as before.');
+    const tests = result.supportingChanges?.[0]?.changes;
+    expect(tests?.[0]?.walkthrough?.map((s) => s.excerpt.verification.status)).toEqual([
+      'VERIFIED',
+      'UNRESOLVED',
+    ]);
+    expect(tests?.[1]).toEqual({ title: 'Fixture rename', explanation: 'No excerpt needed' });
   });
 });

@@ -1,7 +1,27 @@
 import {
+  getDiagramRoleDefinitions,
+  getDiagramRoleIcon,
+} from "./diagramElementRoles";
+import {
+  estimateJourneyScreenBoxes,
+  JOURNEY_CANVAS_COLOR,
   JourneyCanvas,
   type JourneyChangeState,
 } from "../ProposalGroupReview/JourneyCanvas";
+import type { ScreenBox } from "../ProposalGroupReview/routeJourneyConnectors";
+import { useTranslation } from "react-i18next";
+import {
+  countHiddenConnections,
+  DIAGRAM_CLOSEUP_MIN_HEIGHT,
+  DIAGRAM_CLOSEUP_MIN_ZOOM,
+  frameDiagramCloseup,
+  getDiagramCloseupRegions,
+} from "./diagramCloseupFraming";
+import { useElementWidth } from "./useElementWidth";
+import {
+  DIAGRAM_DRAWING_ATTRIBUTES,
+  diagramDrawingFontSx,
+} from "./diagramDrawing";
 import {
   toOpenApiOrganizationId,
   toOpenApiProjectId,
@@ -12,11 +32,25 @@ import { useModalState } from "../Modals/useModalState";
 import { ModalWorkOwner } from "../Modals/ModalWorkOwner";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import { DiagramReferenceActions } from "./DiagramReferenceActions";
-import { DIAGRAM_TASK_TYPE } from "../../constants/taskTypes";
-import { MentionArtifactCard } from "./MentionArtifactCard";
+import { DiagramElementCardFace } from "./DiagramElementCardFace";
+import { DiagramElementChangedSummary } from "./DiagramElementChangedSummary";
+import { DiagramRoleIconBadge } from "./DiagramRoleIconBadge";
+import {
+  DIAGRAM_CARD_ICON_BUTTON_SIZE,
+  type DiagramCardGeometry,
+  getDiagramCardGeometry,
+  getDiagramCardText,
+  getDiagramCardLinkStripWidth,
+  getDiagramCardRowReserve,
+} from "./diagramElementCardGeometry";
 import { useMentionExpansion } from "./MentionExpansionContext";
 import { useAutomaticDiagramLayout } from "./useAutomaticDiagramLayout";
 import {
+  computeAutomaticDiagramLayout,
+  type DiagramLayoutInput,
+} from "./automaticDiagramLayout";
+import {
+  VISUAL_ARTIFACT_PREVIEW_HEIGHT,
   VisualArtifactPreviewContent,
   VisualArtifactPreviewLoading,
 } from "./VisualArtifactPreview";
@@ -33,8 +67,6 @@ import CloseIcon from "@mui/icons-material/Close";
 import FitScreenIcon from "@mui/icons-material/FitScreen";
 import OpenInFullIcon from "@mui/icons-material/OpenInFull";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
-import StopCircleOutlinedIcon from "@mui/icons-material/StopCircleOutlined";
 import LoginIcon from "@mui/icons-material/Login";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
@@ -67,7 +99,34 @@ import {
 import {
   displayToSavedPosition,
   savedToDisplayPosition,
+  type SavedPositionSpread,
 } from "./workflowGraphSavedPositions";
+import {
+  ARCHITECTURE_CARD_RADIUS,
+  ARCHITECTURE_DARK_EDGE,
+  ARCHITECTURE_EDGE_WIDTH,
+  ARCHITECTURE_LIGHT_CANVAS,
+  ARCHITECTURE_LIGHT_EDGE,
+  ARCHITECTURE_MONOSPACE_FONT,
+  ARCHITECTURE_TEXT_COLOR,
+  type ArchitectureCardColors,
+  type ArchitectureTier,
+  DEFAULT_DIAGRAM_PRESENTATION,
+  DIAGRAM_NEUTRAL_OUTLINE,
+  type DiagramCardSize,
+  type DiagramPresentation,
+  getArchitectureCardColors,
+  getDiagramCardSize,
+  getDiagramMarkerBadgeColors,
+  getDiagramPositionSpread,
+  getDiagramPresentation,
+  getDiagramRoleColors,
+} from "./diagramArchitecturePresentation";
+import { getDiagramBoundarySx } from "./diagramBoundaryStyle";
+import {
+  DiagramThumbnailBoundaries,
+  DiagramThumbnailGroupNames,
+} from "./DiagramThumbnailGroups";
 import {
   Box,
   Alert,
@@ -91,6 +150,7 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -111,7 +171,6 @@ import {
   ReactFlow,
   ReactFlowProvider,
   applyNodeChanges,
-  getNodesBounds,
   getViewportForBounds,
   getSmoothStepPath,
   type Edge,
@@ -146,18 +205,15 @@ import { renderInlineMentions } from "../SmarterTextAreaCard/renderInlineMention
 import type { EntityMention } from "../SmarterTextAreaCard/types";
 import { InteractionComponent } from "../InteractionComponent";
 import { getPathService } from "../../services/webPathService";
+import { resolveWorkItemIcon } from "../../utils/entityIcons";
 import {
-  getFallbackEntityColors,
-  resolveWorkItemIcon,
-} from "../../utils/entityIcons";
-import {
+  arrangeCardEntityLinks,
   getDirectEntityLinksByNodeId,
   getEdgeNodeName,
   isFlowEdge,
   type FlowEdgeType,
   WorkflowGraphDirectEntityLinkStrip,
   formatDiagramSemanticLabel,
-  getDiagramRoleIcon,
   type WorkflowGraphDirectEntityLink,
   type WorkflowGraphRenderedEntityLink,
 } from "./diagramElementDirectLinks";
@@ -181,11 +237,17 @@ import {
   type WorkItemGraphEmptyCanvasContextMenu,
   type WorkItemGraphNodeContextMenu,
 } from "./workflowGraphInteractions";
-import { getAuthoredWorkflowStepColor } from "./workflowGraphNodePresentation";
 import {
-  DiagramElementScreenBody,
-  DiagramElementScreenUnavailable,
-} from "./DiagramElementScreen";
+  computeDiagramDrawingBounds,
+  DIAGRAM_BOUNDARY_LABEL_INSET,
+  DIAGRAM_EDGE_LABEL_HEIGHT,
+  getDiagramElementRect,
+  unionDiagramRects,
+  type DiagramRect,
+} from "./diagramDrawingBounds";
+import { useDiagramCanvasOffset } from "./useDiagramCanvasOffset";
+import { getAuthoredWorkflowStepColor } from "./workflowGraphNodePresentation";
+import { DiagramElementScreenBody } from "./DiagramElementScreen";
 import {
   type DiagramElementScreenState,
   getDiagramScreenPlacement,
@@ -215,7 +277,6 @@ const WORKFLOW_GRAPH_CONDITIONAL_MARKER_LENGTH = 18;
 const WORKFLOW_GRAPH_CONDITIONAL_MARKER_HALF_WIDTH = 8;
 const WORKFLOW_GRAPH_CONDITIONAL_MARKER_OUTLINE_WIDTH = 2;
 const WORKFLOW_GRAPH_LOCAL_RETURN_CLEARANCE = 12;
-const WORKFLOW_GRAPH_LOCAL_RETURN_LABEL_HEIGHT = 36;
 const WORKFLOW_GRAPH_MIN_GROUPS_PER_BAND = 2;
 const WORKFLOW_GRAPH_MAX_BANDS = 3;
 const WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE = 20;
@@ -229,6 +290,8 @@ const WORKFLOW_GRAPH_MIN_ZOOM = 0.3;
 const WORKFLOW_GRAPH_MAX_ZOOM = 1.75;
 const WORKFLOW_GRAPH_DIALOG_HEIGHT = "92vh";
 const WORKFLOW_FULFILLED_COUNT_SIZE = 28;
+/** Enough text to fill the largest card; the card cuts it to whole lines. */
+const DIAGRAM_CARD_SUMMARY_MAX_LENGTH = 800;
 
 // React Flow disables pointer events for non-selectable edges unless it receives a click handler.
 const enableReadOnlyWorkflowEdgeHover = (): void => {};
@@ -333,7 +396,7 @@ type WorkflowGraphFlowInstance = ReactFlowInstance<
   WorkflowGraphNode,
   WorkflowGraphEdge
 >;
-type WorkflowGraphSurfaceVariant = "inline" | "fullscreen";
+type WorkflowGraphSurfaceVariant = "inline" | "fullscreen" | "container";
 
 export type WorkflowGraphPresentationState = "added" | "authored";
 
@@ -387,6 +450,11 @@ interface WorkflowStepNodeData extends Record<string, unknown> {
   canStartConnection: boolean;
   title: string;
   summary: string;
+  /**
+   * The summary an update preview replaces. Set only on an existing Diagram
+   * element the update edits, once the current Diagram has loaded.
+   */
+  replacedSummary?: string;
   description: string;
   handles: WorkflowStepHandleState;
   onNodeHover?: (nodeId: string | undefined) => void;
@@ -405,6 +473,15 @@ interface WorkflowStepNodeData extends Record<string, unknown> {
   fulfilledByTargets: WorkflowFulfillmentTargetData[];
   sizeConfig: WorkflowGraphSizeConfig;
   sizeMode: WorkflowGraphSizeMode;
+  /** The card's footprint; square except on Architecture Diagrams. */
+  cardSize: DiagramCardSize;
+  /** Set only on Architecture Diagrams: the solid block's look. */
+  architecture?: ArchitectureCardStyle;
+}
+
+interface ArchitectureCardStyle {
+  tier: ArchitectureTier;
+  colors: ArchitectureCardColors;
 }
 
 interface WorkflowStepHandleState {
@@ -463,6 +540,8 @@ interface WorkflowFlowEdgeData extends Record<string, unknown> {
   diffStatus?: WorkflowGraphDiffStatus;
   sizeConfig: WorkflowGraphSizeConfig;
   sizeMode: WorkflowGraphSizeMode;
+  /** Architecture connectors turn at right angles and use the slate stroke. */
+  isArchitecture: boolean;
 }
 
 type WorkflowLayoutEdge = AgentEdgeResponseDto & {
@@ -473,8 +552,7 @@ type WorkflowLayoutEdge = AgentEdgeResponseDto & {
 export interface WorkflowGraphModel {
   nodes: WorkflowGraphNode[];
   edges: WorkflowGraphEdge[];
-  width: number;
-  height: number;
+  /** Height the elements and the gutters below them take from the origin. */
   canvasHeight: number;
   layoutMode: "horizontal" | "wrapped";
   preferredLayout?: WorkflowGraphPreferredLayoutSummary;
@@ -486,9 +564,17 @@ export interface WorkflowGraphPreferredLayoutSummary {
   departures: readonly PreferredLayoutDeparture[];
 }
 
+/** The element id, or ids, a Diagram draws highlighted. */
+export type DiagramHighlight = string | readonly string[];
+
+const toHighlightedIds = (
+  highlight: DiagramHighlight | undefined,
+): ReadonlySet<string> =>
+  new Set(typeof highlight === "string" ? [highlight] : highlight);
+
 interface WorkflowGraphModelOptions {
   disableLinks: boolean;
-  highlightedStepId?: string;
+  highlightedStepId?: DiagramHighlight;
   highlightedEdgeId?: string;
   hoveredNodeId?: string;
   sizeMode?: WorkflowGraphSizeMode;
@@ -506,6 +592,12 @@ interface WorkflowGraphModelOptions {
   diffEdgeColors?: Readonly<Record<WorkflowGraphDiffStatus, string>>;
   onExpandReference?: (entityId: string) => void;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  /** The current Diagram's elements, when previewing an update to it. */
+  currentElements?: readonly GraphWorkItem[];
+  /** Views that do not pass one draw the default presentation. */
+  presentation?: DiagramPresentation;
+  /** Connector color for the Architecture presentation in the current theme. */
+  architectureEdgeColor?: string;
 }
 
 const DEFAULT_WORKFLOW_GRAPH_MODEL_OPTIONS: WorkflowGraphModelOptions = {
@@ -696,10 +788,11 @@ export interface WorkItemGraphEmptyCanvasDrop {
 
 interface WorkflowGraphSurfaceProps {
   graphData?: WorkflowGraphSurfaceData;
+  sizing?: "container";
   projection?: WorkItemGraphProjectionData;
   allowFullscreen?: boolean;
   disableLinks?: boolean;
-  highlightedStepId?: string;
+  highlightedStepId?: DiagramHighlight;
   createdElements?: WorkflowGraphCreatedElements;
   diffElements?: WorkflowGraphDiffElements;
   presentationState?: WorkflowGraphPresentationState;
@@ -727,6 +820,8 @@ interface WorkflowGraphSurfaceProps {
   explorationAncestors?: readonly string[];
   participation?: WorkItemGraphParticipationResponseDto | null;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  /** The current Diagram's elements, when previewing an update to it. */
+  currentElements?: readonly GraphWorkItem[];
   /** For a saved UX flow: the screen marked "You are here"; the flow stays in grid view. */
   currentUxFlowStepId?: string;
 }
@@ -736,7 +831,7 @@ interface WorkflowGraphViewportSurfaceProps {
   projection?: WorkItemGraphProjectionData;
   graphSizeMode: WorkflowGraphSizeMode;
   disableLinks: boolean;
-  highlightedStepId?: string;
+  highlightedStepId?: DiagramHighlight;
   highlightedEdgeId?: string;
   hoveredNodeId?: string;
   onNodeHover?: (nodeId: string | undefined) => void;
@@ -754,6 +849,7 @@ interface WorkflowGraphViewportSurfaceProps {
   open?: boolean;
   onExpandReference?: (entityId: string) => void;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  currentElements?: readonly GraphWorkItem[];
   interaction?: Pick<
     WorkflowGraphSurfaceProps,
     | "mode"
@@ -773,11 +869,16 @@ interface WorkflowGraphViewportSurfaceProps {
 }
 
 interface WorkflowGraphViewportControllerProps {
-  boundaryBoxes: readonly DiagramBoundaryBox[];
-  enableInitialFit: boolean;
+  /** Keep the drawing fitted to the canvas as `fitKey` or its size change. */
+  fitsDrawing: boolean;
+  fitKey: string;
   hasGraphNodes: boolean;
+  onFit: (instance: WorkflowGraphFlowInstance) => void;
   onReady: (instance: WorkflowGraphFlowInstance) => void;
+  onShowTopLeft: (instance: WorkflowGraphFlowInstance) => void;
   open: boolean;
+  /** A change returns a mounted canvas to the drawing's top-left. */
+  topLeftKey: string;
 }
 
 interface WorkflowGraphTitleProps {
@@ -800,6 +901,8 @@ interface WorkflowEdgeLabelProps {
   isTooltipOpen?: boolean;
   diffStatus?: WorkflowGraphDiffStatus;
   presentationState?: WorkflowGraphPresentationState;
+  /** Sits on a paper chip, as Architecture connector labels do. */
+  onChip?: boolean;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
 }
@@ -861,7 +964,178 @@ const diagramLayoutGroupsFor = (
   return hints ? { groups: hints } : {};
 };
 
+/** Saved element positions, as stored: in medium-size pixels. */
+const getSavedNodePositions = (
+  layout: WorkflowGraphSurfaceData["layout"],
+): (readonly [string, WorkItemChangeSetPosition])[] =>
+  (layout?.nodes ?? []).flatMap(({ node, position }) =>
+    node.kind === "persistedWorkItem"
+      ? [[node.workItemId, position] as const]
+      : [],
+  );
+
+const getSavedDisplayPositions = (
+  layout: WorkflowGraphSurfaceData["layout"],
+  sizeMode: WorkflowGraphSizeMode,
+  spread?: SavedPositionSpread,
+): Map<string, WorkItemChangeSetPosition> | undefined =>
+  layout
+    ? new Map(
+        getSavedNodePositions(layout).map(([id, position]) => [
+          id,
+          savedToDisplayPosition(position, sizeMode, spread),
+        ]),
+      )
+    : undefined;
+
+/** What the automatic layout arranges for a Diagram without saved positions. */
+const getDiagramLayoutInput = (
+  model: Pick<WorkflowGraphModel, "nodes" | "edges">,
+  groups: readonly DiagramGroup[],
+): DiagramLayoutInput => ({
+  ...diagramLayoutGroupsFor(
+    groups,
+    model.nodes.map((node) => node.id),
+  ),
+  nodes: model.nodes.map((node) => ({
+    id: node.id,
+    title: node.data.title,
+    width: node.data.cardSize.width,
+    height: node.data.cardSize.height,
+  })),
+  edges: model.edges.map((edge) => ({
+    source: edge.source,
+    target: edge.target,
+    label: edge.data?.label ?? "",
+  })),
+});
+
+const getDiagramCanvasColor = (theme: Theme): string =>
+  theme.palette.mode === "dark"
+    ? theme.palette.grey[900]
+    : theme.palette.grey[100];
+
+/** Architecture Diagrams draw on white in light theme, the dark canvas in dark. */
+const getPresentationCanvasColor =
+  (presentation: DiagramPresentation) =>
+  (theme: Theme): string =>
+    presentation.kind === "architecture" && theme.palette.mode === "light"
+      ? ARCHITECTURE_LIGHT_CANVAS
+      : getDiagramCanvasColor(theme);
+
+interface ArchitectureLegendRole {
+  key: string;
+  label: string;
+  colors: ArchitectureCardColors;
+  isCylinder: boolean;
+}
+
+/** One entry per role drawn on an Architecture Diagram, in first-seen order. */
+const getArchitectureLegendRoles = (
+  nodes: readonly WorkflowGraphNode[],
+): ArchitectureLegendRole[] => {
+  const byKey = new Map<string, ArchitectureLegendRole>();
+  nodes.forEach(({ data }) => {
+    const key = data.diagramRoleKey;
+    if (!data.architecture || !key || !data.diagramRole || byKey.has(key)) {
+      return;
+    }
+    byKey.set(key, {
+      key,
+      label: data.diagramRole,
+      colors: data.architecture.colors,
+      isCylinder: data.diagramNotation === "cylinder",
+    });
+  });
+  return [...byKey.values()];
+};
+
+const getArchitectureEdgeColor = (theme: Theme): string =>
+  theme.palette.mode === "dark"
+    ? ARCHITECTURE_DARK_EDGE
+    : ARCHITECTURE_LIGHT_EDGE;
+
+/**
+ * How a Diagram is drawn, from its kind and level. Every view of a Diagram
+ * (full surface, inline preview card, walkthrough close-up) reads it here so
+ * they show the same footprint, spacing and colors.
+ */
+const useDiagramPresentationStyle = (
+  workflow: Pick<GraphWorkItem, "sections">,
+) => {
+  const theme = useTheme();
+  const { sections } = workflow;
+  const presentation = useMemo(
+    () => getDiagramPresentation(getDiagramMetadata({ sections })),
+    [sections],
+  );
+  const positionSpread = useMemo(
+    () => getDiagramPositionSpread(presentation),
+    [presentation],
+  );
+  const canvasColor = useMemo(
+    () => getPresentationCanvasColor(presentation),
+    [presentation],
+  );
+  return {
+    presentation,
+    positionSpread,
+    canvasColor,
+    isArchitecture: presentation.kind === "architecture",
+    architectureEdgeColor: getArchitectureEdgeColor(theme),
+  };
+};
+
 const DIAGRAM_BOUNDARY_INTRUSION_SIZE = 20;
+
+/** Reports its rendered width, which can run past the boundary it names. */
+const DiagramBoundaryLabel: React.FC<{
+  groupId: string;
+  label: string;
+  color: string;
+  onWidthChange: (groupId: string, width: number) => void;
+}> = ({ groupId, label, color, onWidthChange }) => {
+  const theme = useTheme();
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+
+  useLayoutEffect(() => {
+    const element = labelRef.current;
+    if (!element) {
+      return;
+    }
+    const report = () => onWidthChange(groupId, element.offsetWidth);
+    report();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    // Web fonts can load after the first measurement.
+    const resizeObserver = new ResizeObserver(report);
+    resizeObserver.observe(element);
+    return () => resizeObserver.disconnect();
+  }, [groupId, label, onWidthChange]);
+
+  return (
+    <Typography
+      ref={labelRef}
+      variant="caption"
+      sx={{
+        position: "absolute",
+        top: 4,
+        left: DIAGRAM_BOUNDARY_LABEL_INSET,
+        color,
+        backgroundColor: theme.palette.background.paper,
+        border: `1px solid ${alpha(color, 0.5)}`,
+        borderRadius: 1,
+        px: 0.75,
+        fontWeight: 600,
+        fontStyle: "normal",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {label}
+    </Typography>
+  );
+};
 
 /**
  * Boundaries are painted beneath nodes inside the flow viewport, so they pan
@@ -874,7 +1148,16 @@ const DiagramBoundaryLayer: React.FC<{
     { x: number; y: number; width: number; height: number }
   >;
   testIdPrefix: string;
-}> = ({ boxes, nodeRects, testIdPrefix }) => {
+  onLabelWidthChange: (groupId: string, width: number) => void;
+  /** Architecture groups take a faint tint so solid blocks keep contrast. */
+  isArchitecture: boolean;
+}> = ({
+  boxes,
+  nodeRects,
+  testIdPrefix,
+  onLabelWidthChange,
+  isArchitecture,
+}) => {
   const theme = useTheme();
   const intrusions = boxes.flatMap((box) =>
     box.intrudingNodeIds.map((nodeId) => ({ box, nodeId })),
@@ -906,33 +1189,15 @@ const DiagramBoundaryLayer: React.FC<{
                 width: box.width,
                 height: box.height,
                 borderRadius: 2,
-                borderWidth: box.factual ? 1.5 : 1,
-                borderStyle: box.factual ? "solid" : "dashed",
-                borderColor: alpha(color, 0.8),
-                backgroundColor: alpha(
-                  color,
-                  Math.min(0.08 + box.depth * 0.025, 0.18),
-                ),
+                ...getDiagramBoundarySx(theme, box, isArchitecture),
               }}
             >
-              <Typography
-                variant="caption"
-                sx={{
-                  position: "absolute",
-                  top: 4,
-                  left: 10,
-                  color,
-                  backgroundColor: theme.palette.background.paper,
-                  border: `1px solid ${alpha(color, 0.5)}`,
-                  borderRadius: 1,
-                  px: 0.75,
-                  fontWeight: 600,
-                  fontStyle: "normal",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {box.label}
-              </Typography>
+              <DiagramBoundaryLabel
+                groupId={box.id}
+                label={box.label}
+                color={color}
+                onWidthChange={onLabelWidthChange}
+              />
             </Box>
           );
         })}
@@ -969,13 +1234,6 @@ const DiagramBoundaryLayer: React.FC<{
     </ViewportPortal>
   );
 };
-
-const getDiagramRoleDefinitions = (
-  definition?: WorkItemTypeDefinitionDto,
-): DiagramElementRoleDefinition[] =>
-  definition?.sections.find(
-    (section) => section.key === "diagramElementMetadata",
-  )?.diagramElementPolicy?.roles ?? [];
 
 const isReportMention = (mention: EntityMention): boolean =>
   mention.entityType === REPORT_MENTION_ENTITY_TYPE;
@@ -1288,9 +1546,10 @@ export const hydrateWorkflowGraphEdges = (
   ]),
 });
 
-const getStepSummary = (step: GraphWorkItem): string =>
+const getStepSummary = (step: GraphWorkItem, maxLength?: number): string =>
   formatWorkflowCompactDescription(
     getTaskContentFromSections(step.sections).description,
+    maxLength,
   );
 
 const getStepDescription = (step: GraphWorkItem): string =>
@@ -1450,6 +1709,7 @@ export const WorkflowEdgeLabel: React.FC<WorkflowEdgeLabelProps> = ({
   isTooltipOpen,
   diffStatus,
   presentationState = DEFAULT_WORKFLOW_GRAPH_PRESENTATION_STATE,
+  onChip = false,
   onMouseEnter,
   onMouseLeave,
 }) => {
@@ -1510,7 +1770,7 @@ export const WorkflowEdgeLabel: React.FC<WorkflowEdgeLabelProps> = ({
           zIndex: isHighlighted ? 1 : 0,
           bgcolor: diffColor
             ? alpha(diffColor, theme.palette.mode === "dark" ? 0.22 : 0.1)
-            : isHighlighted
+            : isHighlighted || onChip
               ? "background.paper"
               : "transparent",
           border: diffColor ? `1px solid ${diffColor}` : undefined,
@@ -1566,7 +1826,10 @@ const WorkflowFlowEdge = memo(
       targetY,
       targetPosition,
     };
-    const [smoothPath, pathLabelX, pathLabelY] = getSmoothStepPath(pathOptions);
+    const [smoothPath, pathLabelX, pathLabelY] = getSmoothStepPath({
+      ...pathOptions,
+      ...(data?.isArchitecture ? { borderRadius: 0 } : {}),
+    });
     const edgePath =
       data?.route.kind === "return"
         ? getReturnEdgePath({
@@ -1694,6 +1957,7 @@ const WorkflowFlowEdge = memo(
               isTooltipOpen={data?.isTooltipOpen === true}
               diffStatus={data?.diffStatus}
               presentationState={data?.presentationState}
+              onChip={data?.isArchitecture === true}
               onMouseEnter={() => {
                 data?.onHoverStart?.();
               }}
@@ -2153,9 +2417,7 @@ const getLocalReturnCandidate = ({
           right: gutterX + labelHalfWidth,
           top: labelY + sizeConfig.edgeLabelYOffset,
           bottom:
-            labelY +
-            sizeConfig.edgeLabelYOffset +
-            WORKFLOW_GRAPH_LOCAL_RETURN_LABEL_HEIGHT,
+            labelY + sizeConfig.edgeLabelYOffset + DIAGRAM_EDGE_LABEL_HEIGHT,
         }
       : undefined,
     length:
@@ -3824,6 +4086,8 @@ export const buildWorkflowGraphModel = (
   const presentationState =
     options.presentationState ?? DEFAULT_WORKFLOW_GRAPH_PRESENTATION_STATE;
   const sizeConfig = WORKFLOW_GRAPH_SIZE_CONFIGS[sizeMode];
+  const presentation = options.presentation ?? DEFAULT_DIAGRAM_PRESENTATION;
+  const isArchitecture = presentation.kind === "architecture";
   const diagramRoleByKey = new Map(
     getDiagramRoleDefinitions(nodeTypeDefinition).map((role) => [
       role.key,
@@ -3834,6 +4098,12 @@ export const buildWorkflowGraphModel = (
   const flowEdges = edges.filter(isFlowEdge);
   const stepById = new Map(steps.map((step) => [step.id, step]));
   const stepIds = new Set(stepById.keys());
+  const currentElementById = new Map(
+    options.currentElements?.map((element) => [element.id, element]),
+  );
+  const summaryMaxLength = isDiagram
+    ? DIAGRAM_CARD_SUMMARY_MAX_LENGTH
+    : undefined;
   // Canonical targets present in the displayed graph keep their displayed
   // (projected) content; only targets outside it are read from the server.
   const projectedReferenceTargetById = new Map<
@@ -3855,8 +4125,10 @@ export const buildWorkflowGraphModel = (
         edges,
         options.directEntityLinks ?? [],
         workflow.projectId,
+        options.diffStatusByEdgeId,
       )
     : new Map<string, WorkflowGraphRenderedEntityLink[]>();
+  const highlightedStepIds = toHighlightedIds(options.highlightedStepId);
   const highlightedEndpointIds = new Set<string>();
   const highlightedFlowEdge = flowEdges.find(
     (edge) => edge.id === options.highlightedEdgeId,
@@ -3994,6 +4266,19 @@ export const buildWorkflowGraphModel = (
     )
     .map(({ position, step }) => {
       const diffStatus = options.diffStatusByNodeId?.get(step.id);
+      const isCreated =
+        diffStatus === "added" ||
+        (options.createdNodeIds?.has(step.id) ?? false);
+      // An update preview emphasizes what changed on an element that stays.
+      const isUpdatedElement =
+        isDiagram &&
+        presentationState === "added" &&
+        !isCreated &&
+        diffStatus !== "deleted";
+      const currentElement =
+        isUpdatedElement && diffStatus === "changed"
+          ? currentElementById.get(step.id)
+          : undefined;
       const diagramElementMetadata = getDiagramElementMetadata(step);
       const explorationTargetId = resolveDiagramExplorationTarget(
         diagramElementMetadata,
@@ -4003,12 +4288,19 @@ export const buildWorkflowGraphModel = (
       const diagramRole = diagramElementMetadata
         ? diagramRoleByKey.get(diagramElementMetadata.role)
         : undefined;
+      const diagramRoleKey = diagramRole?.key ?? diagramElementMetadata?.role;
+      const cardSize = getDiagramCardSize(
+        presentation,
+        diagramRoleKey,
+        sizeMode,
+        sizeConfig.nodeSize,
+      );
       return {
         id: step.id,
         type: WORKFLOW_STEP_NODE_TYPE,
         position,
-        initialWidth: sizeConfig.nodeSize,
-        initialHeight: sizeConfig.nodeSize,
+        initialWidth: cardSize.width,
+        initialHeight: cardSize.height,
         data: {
           entityId: step.id,
           entityType: TargetEntityType.Task,
@@ -4045,18 +4337,19 @@ export const buildWorkflowGraphModel = (
           isEditable: Boolean(options.editable),
           canStartConnection: false,
           title: step.name,
-          summary: getStepSummary(step),
+          summary: getStepSummary(step, summaryMaxLength),
+          replacedSummary: currentElement
+            ? getStepSummary(currentElement, summaryMaxLength)
+            : undefined,
           description: getStepDescription(step),
           handles:
             requiredHandlesByStepId.get(step.id) ?? createEmptyHandleState(),
           isDropTarget: false,
           isHighlighted:
-            options.highlightedStepId === step.id ||
+            highlightedStepIds.has(step.id) ||
             options.hoveredNodeId === step.id ||
             highlightedEndpointIds.has(step.id),
-          isCreated:
-            diffStatus === "added" ||
-            (options.createdNodeIds?.has(step.id) ?? false),
+          isCreated,
           presentationState,
           diffStatus,
           authoredColor: getAuthoredWorkflowStepColor(step.sections),
@@ -4066,7 +4359,7 @@ export const buildWorkflowGraphModel = (
             (diagramElementMetadata
               ? formatDiagramSemanticLabel(diagramElementMetadata.role)
               : undefined),
-          diagramRoleKey: diagramRole?.key ?? diagramElementMetadata?.role,
+          diagramRoleKey,
           diagramRoleIcon: diagramElementMetadata
             ? getDiagramRoleIcon(
                 diagramElementMetadata.role,
@@ -4074,15 +4367,31 @@ export const buildWorkflowGraphModel = (
               )
             : undefined,
           diagramNotation: diagramRole?.notation,
-          directEntityLinks: directEntityLinksByStepId.get(step.id) ?? [],
+          directEntityLinks: arrangeCardEntityLinks(
+            directEntityLinksByStepId.get(step.id) ?? [],
+            isUpdatedElement,
+          ),
           fulfilledByTargets: isDiagram
             ? []
             : (fulfilledByTargetsByStepId.get(step.id) ?? []),
           sizeConfig,
           sizeMode,
+          cardSize,
+          ...(presentation.kind === "architecture"
+            ? {
+                architecture: {
+                  tier: presentation.tier,
+                  colors: getArchitectureCardColors(
+                    presentation.tier,
+                    diagramRoleKey,
+                    diagramRole?.notation,
+                  ),
+                },
+              }
+            : {}),
         },
         zIndex:
-          options.highlightedStepId === step.id ||
+          highlightedStepIds.has(step.id) ||
           options.hoveredNodeId === step.id ||
           highlightedEndpointIds.has(step.id)
             ? 2
@@ -4092,19 +4401,12 @@ export const buildWorkflowGraphModel = (
       };
     });
 
-  const maxNodeX = nodes.reduce(
-    (currentMax, node) => Math.max(currentMax, node.position.x),
-    sizeConfig.padding,
+  const maxNodeBottom = nodes.reduce(
+    (currentMax, node) =>
+      Math.max(currentMax, node.position.y + node.data.cardSize.height),
+    sizeConfig.padding + sizeConfig.nodeSize,
   );
-  const maxNodeY = nodes.reduce(
-    (currentMax, node) => Math.max(currentMax, node.position.y),
-    sizeConfig.padding,
-  );
-  const baseWidth = wrappedLayout
-    ? (options.viewportWidth ??
-      maxNodeX + sizeConfig.nodeSize + sizeConfig.padding)
-    : maxNodeX + sizeConfig.nodeSize + sizeConfig.padding;
-  const baseCanvasHeight = maxNodeY + sizeConfig.nodeSize + sizeConfig.padding;
+  const baseCanvasHeight = maxNodeBottom + sizeConfig.padding;
   const returnLaneSpacing =
     sizeConfig.nodeSize * WORKFLOW_GRAPH_RETURN_EDGE_GUTTER_RATIO;
   const loopEdgeGutter = flowEdges.some(
@@ -4117,22 +4419,7 @@ export const buildWorkflowGraphModel = (
     : 0;
   const flowEdgeGutterHeight =
     returnHandleAssignments.laneCount * returnLaneSpacing + loopEdgeGutter;
-  const localReturnRight = Array.from(
-    localReturnRouteAssignments.routeByEdgeId.values(),
-  ).reduce(
-    (currentMax, route) =>
-      Math.max(
-        currentMax,
-        route.gutterX + sizeConfig.edgeLabelWidth / 2 + sizeConfig.padding,
-      ),
-    0,
-  );
-  const width = Math.max(baseWidth, localReturnRight);
   const canvasHeight = baseCanvasHeight + flowEdgeGutterHeight;
-  const viewportHeight = Math.min(
-    WORKFLOW_GRAPH_MAX_HEIGHT,
-    canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE,
-  );
 
   const nodeIds = new Set(nodes.map((node) => node.id));
   const graphEdges: WorkflowGraphModel["edges"] = flowEdges
@@ -4205,6 +4492,7 @@ export const buildWorkflowGraphModel = (
           diffStatus,
           sizeConfig,
           sizeMode,
+          isArchitecture,
         },
         animated: false,
         selectable: options.editable ?? false,
@@ -4222,10 +4510,21 @@ export const buildWorkflowGraphModel = (
                   ? { color: diffColor }
                   : isAddedPresentation && options.createdEdgeColor
                     ? { color: options.createdEdgeColor }
-                    : {}),
+                    : isArchitecture && options.architectureEdgeColor
+                      ? { color: options.architectureEdgeColor }
+                      : {}),
               },
         style: {
           ...getEdgeStyle(edge),
+          ...(isArchitecture
+            ? {
+                strokeWidth: ARCHITECTURE_EDGE_WIDTH,
+                strokeLinejoin: "miter" as const,
+                ...(options.architectureEdgeColor
+                  ? { stroke: options.architectureEdgeColor }
+                  : {}),
+              }
+            : {}),
           ...(diffColor ? { stroke: diffColor, opacity: 1 } : {}),
           ...(diffStatus === "deleted" ? { strokeDasharray: "6 4" } : {}),
         },
@@ -4235,8 +4534,6 @@ export const buildWorkflowGraphModel = (
   return {
     nodes,
     edges: graphEdges,
-    width,
-    height: viewportHeight,
     canvasHeight,
     layoutMode: wrappedLayout ? "wrapped" : "horizontal",
     ...(preferredLayout && options.preferredLayout
@@ -4531,8 +4828,25 @@ const getWorkflowStepCardSx = (
   presentationState: WorkflowGraphPresentationState,
   authoredColor: string | undefined,
   sizeConfig: WorkflowGraphSizeConfig,
-  notation?: DiagramElementRoleDefinition["notation"],
+  notation: DiagramElementRoleDefinition["notation"] | undefined,
+  contentInsets: DiagramCardGeometry["content"] | undefined,
+  architecture: ArchitectureCardStyle | undefined,
+  sizeMode: WorkflowGraphSizeMode,
 ): SxProps<Theme> => {
+  if (architecture) {
+    return getArchitectureCardSx({
+      disableLinks,
+      isDropTarget,
+      isHighlighted,
+      isCreated,
+      diffStatus,
+      presentationState,
+      notation,
+      contentInsets,
+      colors: architecture.colors,
+      sizeMode,
+    });
+  }
   const hasCreatedPresentation = isWorkflowGraphAddedPresentation({
     isCreated,
     diffStatus,
@@ -4544,6 +4858,24 @@ const getWorkflowStepCardSx = (
   );
   const hasSuccessPresentation =
     hasCreatedPresentation || (hasDiffPresentation && diffStatus !== "deleted");
+  const isFrame = notation === "frame";
+  const hasThickBorder =
+    isHighlighted ||
+    isDropTarget ||
+    hasCreatedPresentation ||
+    hasDiffPresentation;
+  // A double border needs three pixels before it reads as two lines.
+  const borderWidth = (isFrame ? 2 : 0) + (hasThickBorder ? 2 : 1);
+  const padding = contentInsets
+    ? [
+        contentInsets.top,
+        contentInsets.side,
+        contentInsets.bottom,
+        contentInsets.side,
+      ]
+        .map((inset) => `${inset - borderWidth}px`)
+        .join(" ")
+    : sizeConfig.cardPadding;
   return {
     display: "block",
     position: "relative",
@@ -4552,14 +4884,7 @@ const getWorkflowStepCardSx = (
     height: "100%",
     boxSizing: "border-box",
     border: (theme) =>
-      `${
-        isHighlighted ||
-        isDropTarget ||
-        hasCreatedPresentation ||
-        hasDiffPresentation
-          ? 2
-          : 1
-      }px solid ${
+      `${borderWidth}px solid ${
         isHighlighted || isDropTarget
           ? theme.palette.primary.main
           : diffStatus === "deleted"
@@ -4568,12 +4893,14 @@ const getWorkflowStepCardSx = (
               ? theme.palette.success.main
               : authoredColor
                 ? authoredColor
-                : theme.palette.mode === "dark"
-                  ? theme.palette.grey[700]
-                  : theme.palette.grey[300]
+                : isFrame
+                  ? theme.palette.grey[500]
+                  : theme.palette.mode === "dark"
+                    ? theme.palette.grey[700]
+                    : theme.palette.grey[300]
       }`,
     borderRadius: notation === "cylinder" ? "45% / 12%" : 1,
-    borderStyle: notation === "frame" ? "double" : "solid",
+    borderStyle: isFrame ? "double" : "solid",
     bgcolor: (theme) =>
       isHighlighted
         ? theme.palette.background.paper
@@ -4615,7 +4942,7 @@ const getWorkflowStepCardSx = (
               }`
             : "none",
     color: "text.primary",
-    p: sizeConfig.cardPadding,
+    p: padding,
     overflow: "hidden",
     cursor: disableLinks ? "default" : "pointer",
     pointerEvents: "all",
@@ -4657,11 +4984,134 @@ const getWorkflowStepCardSx = (
   };
 };
 
+/**
+ * A solid, role-colored Architecture block. A highlight border would vanish on
+ * a blue block, so highlight, selection and hover draw an offset outer ring.
+ */
+const getArchitectureCardSx = ({
+  disableLinks,
+  isDropTarget,
+  isHighlighted,
+  isCreated,
+  diffStatus,
+  presentationState,
+  notation,
+  contentInsets,
+  colors,
+  sizeMode,
+}: {
+  disableLinks: boolean;
+  isDropTarget: boolean;
+  isHighlighted: boolean;
+  isCreated: boolean;
+  diffStatus: WorkflowGraphDiffStatus | undefined;
+  presentationState: WorkflowGraphPresentationState;
+  notation: DiagramElementRoleDefinition["notation"] | undefined;
+  contentInsets: DiagramCardGeometry["content"] | undefined;
+  colors: ArchitectureCardColors;
+  sizeMode: WorkflowGraphSizeMode;
+}): SxProps<Theme> => {
+  const hasSuccessPresentation =
+    isWorkflowGraphAddedPresentation({
+      isCreated,
+      diffStatus,
+      presentationState,
+    }) ||
+    (isWorkflowGraphDiffPresentation(diffStatus, presentationState) &&
+      diffStatus !== "deleted");
+  const isFrame = notation === "frame";
+  const isCylinder = notation === "cylinder";
+  const hasDiffBorder = diffStatus === "deleted" || hasSuccessPresentation;
+  const borderWidth = isFrame ? 3 : hasDiffBorder ? 2 : 1;
+  const padding = contentInsets
+    ? [
+        contentInsets.top,
+        contentInsets.side,
+        contentInsets.bottom,
+        contentInsets.side,
+      ]
+        .map((inset) => `${inset - borderWidth}px`)
+        .join(" ")
+    : 0;
+  const ring = (color: string) => ({
+    outline: `2px solid ${color}`,
+    outlineOffset: "2px",
+  });
+
+  return {
+    display: "block",
+    position: "relative",
+    zIndex: isHighlighted ? 1 : 0,
+    width: "100%",
+    height: "100%",
+    boxSizing: "border-box",
+    border: (theme) =>
+      `${borderWidth}px ${
+        isFrame ? "double" : colors.dashedBorder ? "dashed" : "solid"
+      } ${
+        diffStatus === "deleted"
+          ? theme.palette.error.main
+          : hasSuccessPresentation
+            ? theme.palette.success.main
+            : isFrame || colors.dashedBorder
+              ? alpha(ARCHITECTURE_TEXT_COLOR, 0.8)
+              : colors.fill
+      }`,
+    borderRadius: isCylinder
+      ? "45% / 12%"
+      : `${ARCHITECTURE_CARD_RADIUS[sizeMode]}px`,
+    // The cap is the cylinder's top ellipse, drawn in the lighter blue.
+    background:
+      isCylinder && colors.cap
+        ? `radial-gradient(ellipse 50% 12% at 50% 12%, ${colors.cap} 98%, ${colors.fill} 100%)`
+        : colors.fill,
+    ...(isHighlighted || isDropTarget
+      ? {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+          outlineOffset: "2px",
+        }
+      : {}),
+    color: ARCHITECTURE_TEXT_COLOR,
+    p: padding,
+    overflow: "hidden",
+    cursor: disableLinks ? "default" : "pointer",
+    pointerEvents: "all",
+    textDecoration: "none",
+    ...(disableLinks
+      ? {}
+      : {
+          transition: "outline-color 120ms ease",
+          "&:hover": {
+            textDecoration: "none",
+            ...(isHighlighted || isDropTarget ? {} : ring("transparent")),
+            outlineColor: (theme: Theme) =>
+              alpha(theme.palette.primary.main, 0.6),
+          },
+          "&:focus-visible": {
+            ...ring("transparent"),
+            outlineColor: "primary.main",
+          },
+          "[data-interaction-state='hovering'] &": {
+            ...ring("transparent"),
+            outlineColor: (theme: Theme) =>
+              alpha(theme.palette.primary.main, 0.6),
+          },
+          "[data-interaction-state='menuOpen'] &": {
+            ...ring("transparent"),
+            outlineColor: "primary.dark",
+          },
+        }),
+  };
+};
+
 const WorkflowStepCardContent: React.FC<{
   data: WorkflowStepNodeData;
   screen: DiagramElementScreenState;
   screenLayout: ReturnType<typeof useDiagramScreenLayout>;
-}> = ({ data, screen, screenLayout }) => {
+  /** Height the plain Diagram card keeps clear for its bottom icon row. */
+  rowReserve: number;
+}> = ({ data, screen, screenLayout, rowReserve }) => {
   const theme = useTheme();
   const {
     hasLeftSourceHandle,
@@ -4698,20 +5148,65 @@ const WorkflowStepCardContent: React.FC<{
     screen.kind === "ready"
       ? (() => {
           const placement = getDiagramScreenPlacement(
-            data.sizeConfig.nodeSize,
+            data.cardSize.width,
             screen,
           );
           return { top: placement.top - 1 + 6, left: placement.left - 1 + 6 };
         })()
       : { top: 6, left: 6 };
-  const forwardSourceHandleStyle = {
-    right: -7,
-    width: 14,
-    height: 2,
-    border: 0,
-    borderRadius: 0,
-    background: theme.palette.divider,
-  };
+  // A reference's open control covers its icon and carries the tooltip.
+  const isCoveredByReferenceControl =
+    data.diagramRoleKey === "DIAGRAM_REFERENCE" && Boolean(data.referenceIcon);
+  const roleIcon =
+    data.isDiagram && DiagramRoleIcon ? (
+      <Tooltip
+        title={data.diagramRole ?? "Diagram element"}
+        arrow
+        disableHoverListener={isCoveredByReferenceControl}
+      >
+        <Box
+          component="span"
+          role="img"
+          aria-label={`${data.diagramRole ?? "Generic"} role`}
+          data-testid="diagram-element-role-icon"
+          sx={{
+            display: "inline-flex",
+            flexShrink: 0,
+            opacity: isCoveredByReferenceControl ? 0 : 1,
+            // Over a screen the icon floats; on the plain card it starts the
+            // title row.
+            ...(showsScreen
+              ? {
+                  position: "absolute",
+                  top: roleIconOffset.top,
+                  left: roleIconOffset.left,
+                  zIndex: 1,
+                }
+              : {}),
+          }}
+        >
+          <DiagramRoleIconBadge
+            Icon={DiagramRoleIcon}
+            iconTestId={diagramRoleIconTestId}
+            onSolid={Boolean(data.architecture) && !showsScreen}
+            roleKey={data.diagramRoleKey}
+          />
+        </Box>
+      </Tooltip>
+    ) : null;
+  // Architecture connectors start at the block's outer edge with no stub. Both
+  // React Flow stylesheets can be loaded, so the offset and transform are set
+  // here rather than left to whichever loads last.
+  const forwardSourceHandleStyle = data.architecture
+    ? { right: -1, transform: "translate(0, -50%)", opacity: 0 }
+    : {
+        right: -7,
+        width: 14,
+        height: 2,
+        border: 0,
+        borderRadius: 0,
+        background: theme.palette.divider,
+      };
 
   return (
     <>
@@ -4851,37 +5346,7 @@ const WorkflowStepCardContent: React.FC<{
           }}
         />
       ))}
-      {data.isDiagram && DiagramRoleIcon ? (
-        <Tooltip title={data.diagramRole ?? "Diagram element"} arrow>
-          <Box
-            component="span"
-            role="img"
-            aria-label={`${data.diagramRole ?? "Generic"} role`}
-            data-testid="diagram-element-role-icon"
-            sx={{
-              position: "absolute",
-              top: roleIconOffset.top,
-              left: roleIconOffset.left,
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 20,
-              height: 20,
-              borderRadius: "2px",
-              bgcolor: getFallbackEntityColors().background,
-              color: getFallbackEntityColors().color,
-              lineHeight: 0,
-              zIndex: 1,
-            }}
-          >
-            <DiagramRoleIcon
-              aria-hidden
-              data-testid={diagramRoleIconTestId}
-              sx={{ fontSize: "1rem" }}
-            />
-          </Box>
-        </Tooltip>
-      ) : null}
+      {showsScreen ? roleIcon : null}
       {showsScreen ? (
         <DiagramElementScreenBody
           state={screen}
@@ -4893,6 +5358,41 @@ const WorkflowStepCardContent: React.FC<{
           }
           organizationId={data.organizationId}
           projectId={data.projectId}
+        />
+      ) : data.isDiagram ? (
+        <DiagramElementCardFace
+          roleIcon={roleIcon}
+          title={data.title}
+          summary={
+            data.replacedSummary === undefined ? (
+              renderInlineMentions(data.summary, "minimal", {
+                disableLinks: data.disableLinks,
+              })
+            ) : (
+              <DiagramElementChangedSummary
+                replacedSummary={data.replacedSummary}
+                summary={data.summary}
+                disableLinks={data.disableLinks}
+                onSolid={Boolean(data.architecture)}
+              />
+            )
+          }
+          textColor={
+            data.architecture
+              ? ARCHITECTURE_TEXT_COLOR
+              : data.isHighlighted
+                ? highlightTextColor
+                : undefined
+          }
+          titleFontFamily={
+            data.architecture?.tier === "code"
+              ? ARCHITECTURE_MONOSPACE_FONT
+              : undefined
+          }
+          text={getDiagramCardText(data.sizeMode, data.architecture?.tier)}
+          isSmall={data.sizeMode === "small"}
+          isScreenUnavailable={screen.kind === "unavailable"}
+          bottomReserve={rowReserve}
         />
       ) : (
         <Stack
@@ -4910,11 +5410,9 @@ const WorkflowStepCardContent: React.FC<{
                 : fulfilledByCount > 0
                   ? 3
                   : 0,
-            pt: data.isDiagram ? 3 : 0,
           }}
         >
-          {(!data.isDiagram || data.diagramRoleKey === "DIAGRAM_REFERENCE") &&
-          data.diagramRole ? (
+          {data.diagramRole ? (
             <Typography
               variant="caption"
               data-testid="diagram-element-role"
@@ -4947,9 +5445,6 @@ const WorkflowStepCardContent: React.FC<{
           >
             {data.title}
           </Typography>
-          {screen.kind === "unavailable" ? (
-            <DiagramElementScreenUnavailable />
-          ) : null}
           {data.summary && (
             <Typography
               data-testid="workflow-inline-step-summary"
@@ -5020,7 +5515,12 @@ const WorkflowStepNode = memo(
     }, [handleSignature, id, updateNodeInternals]);
     // Content arriving later fills the fixed card footprint; it never feeds
     // back into node data, layout, or positions.
-    const screenLayout = useDiagramScreenLayout(data.sizeConfig);
+    // Screens fit the card's shorter side, so a wide Architecture block keeps
+    // the screen's proportions.
+    const screenLayout = useDiagramScreenLayout({
+      ...data.sizeConfig,
+      nodeSize: Math.min(data.cardSize.width, data.cardSize.height),
+    });
     const screen = useDiagramElementScreen({
       canonicalReference: data.isDiagram ? data.canonicalReference : undefined,
       organizationId: data.organizationId,
@@ -5030,17 +5530,46 @@ const WorkflowStepNode = memo(
     });
     const screenPlacement =
       screen.kind === "ready"
-        ? getDiagramScreenPlacement(data.sizeConfig.nodeSize, screen)
+        ? getDiagramScreenPlacement(data.cardSize.width, screen)
         : undefined;
     const screenInset = screenPlacement
       ? {
           left: screenPlacement.left + 4,
           bottom:
-            data.sizeConfig.nodeSize -
+            data.cardSize.height -
             (screenPlacement.top + screenPlacement.height) +
             4,
         }
       : undefined;
+    const showsScreen = screen.kind === "loading" || screen.kind === "ready";
+    const diagramGeometry = data.isDiagram
+      ? getDiagramCardGeometry(
+          data.sizeMode,
+          data.cardSize,
+          data.diagramNotation,
+          data.architecture?.tier,
+        )
+      : undefined;
+    // A changed Diagram element keeps its ordinary colors; only what changed
+    // on it is emphasized. Workflow steps still mark the whole card.
+    const cardDiffStatus =
+      data.isDiagram && data.diffStatus === "changed"
+        ? undefined
+        : data.diffStatus;
+    // Mockup screens keep their own surface; only plain blocks are solid.
+    const architecture = showsScreen ? undefined : data.architecture;
+    // Layout of the plain Diagram card; screens and workflow steps keep their
+    // own.
+    const cardGeometry = showsScreen ? undefined : diagramGeometry;
+    const isDiagramReference = data.diagramRoleKey === "DIAGRAM_REFERENCE";
+    const openableReference =
+      !isDiagramReference && !data.disableLinks
+        ? data.canonicalReference
+        : undefined;
+    const hasBottomRow =
+      data.directEntityLinks.length > 0 || Boolean(openableReference);
+    const rowReserve =
+      cardGeometry && hasBottomRow ? getDiagramCardRowReserve(cardGeometry) : 0;
 
     return (
       <Box>
@@ -5096,9 +5625,12 @@ const WorkflowStepNode = memo(
             data-workflow-graph-size={data.sizeMode}
             data-diagram-role={data.diagramRole}
             data-diagram-notation={data.diagramNotation}
+            data-diagram-presentation={
+              data.architecture ? "architecture" : "default"
+            }
             sx={{
-              width: data.sizeConfig.nodeSize,
-              height: data.sizeConfig.nodeSize,
+              width: data.cardSize.width,
+              height: data.cardSize.height,
               pointerEvents: "all",
               "& > [data-testid='interaction-component']": {
                 display: "block",
@@ -5126,17 +5658,21 @@ const WorkflowStepNode = memo(
                   data.isDropTarget,
                   data.isHighlighted,
                   data.isCreated,
-                  data.diffStatus,
+                  cardDiffStatus,
                   data.presentationState,
                   data.authoredColor,
                   data.sizeConfig,
                   data.diagramNotation,
+                  cardGeometry?.content,
+                  architecture,
+                  data.sizeMode,
                 )}
               >
                 <WorkflowStepCardContent
                   data={data}
                   screen={screen}
                   screenLayout={screenLayout}
+                  rowReserve={rowReserve}
                 />
               </Box>
             ) : (
@@ -5171,17 +5707,21 @@ const WorkflowStepNode = memo(
                     data.isDropTarget,
                     data.isHighlighted,
                     data.isCreated,
-                    data.diffStatus,
+                    cardDiffStatus,
                     data.presentationState,
                     data.authoredColor,
                     data.sizeConfig,
                     data.diagramNotation,
+                    cardGeometry?.content,
+                    architecture,
+                    data.sizeMode,
                   )}
                 >
                   <WorkflowStepCardContent
                     data={data}
                     screen={screen}
                     screenLayout={screenLayout}
+                    rowReserve={rowReserve}
                   />
                 </Box>
               </InteractionComponent>
@@ -5190,12 +5730,36 @@ const WorkflowStepNode = memo(
               links={data.directEntityLinks}
               organizationId={data.organizationId}
               projectId={data.projectId}
-              inset={screenInset}
+              inset={
+                cardGeometry
+                  ? {
+                      left: cardGeometry.row.side,
+                      bottom: cardGeometry.row.bottom,
+                    }
+                  : screenInset
+              }
+              buttonSize={
+                cardGeometry ? DIAGRAM_CARD_ICON_BUTTON_SIZE : undefined
+              }
+              onSolid={Boolean(architecture)}
+              maxWidth={
+                cardGeometry
+                  ? getDiagramCardLinkStripWidth(
+                      cardGeometry,
+                      data.cardSize.width,
+                      Boolean(openableReference),
+                    )
+                  : undefined
+              }
             />
-            {data.diagramRoleKey === "DIAGRAM_REFERENCE" &&
-            data.referenceIcon ? (
+            {isDiagramReference && data.referenceIcon && diagramGeometry ? (
               <DiagramReferenceActions
                 Icon={data.referenceIcon}
+                roleLabel={data.diagramRole ?? "Diagram reference"}
+                position={{
+                  top: diagramGeometry.content.top,
+                  left: diagramGeometry.content.side,
+                }}
                 href={
                   !data.disableLinks &&
                   data.canonicalReference?.entityType ===
@@ -5211,11 +5775,8 @@ const WorkflowStepNode = memo(
                 onExplore={data.onExpandReference}
               />
             ) : null}
-            {data.diagramRoleKey !== "DIAGRAM_REFERENCE" &&
-            data.canonicalReference &&
-            !data.disableLinks ? (
-              <Stack
-                direction="row"
+            {openableReference ? (
+              <Box
                 className="nodrag nopan"
                 sx={
                   screenPlacement
@@ -5225,7 +5786,7 @@ const WorkflowStepNode = memo(
                         position: "absolute",
                         top: screenPlacement.top + 4,
                         right:
-                          data.sizeConfig.nodeSize -
+                          data.cardSize.width -
                           (screenPlacement.left + screenPlacement.width) +
                           4,
                         zIndex: 3,
@@ -5235,11 +5796,10 @@ const WorkflowStepNode = memo(
                       }
                     : {
                         position: "absolute",
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        justifyContent: "center",
-                        bgcolor: "background.paper",
+                        right: cardGeometry?.row.side,
+                        bottom: cardGeometry?.row.bottom,
+                        zIndex: 3,
+                        lineHeight: 0,
                       }
                 }
               >
@@ -5248,33 +5808,35 @@ const WorkflowStepNode = memo(
                     size="small"
                     component={RouterLink}
                     to={
-                      data.canonicalReference.entityType ===
-                      TargetEntityType.Task
+                      openableReference.entityType === TargetEntityType.Task
                         ? getPathService().task({
                             projectId: data.projectId,
-                            taskId: data.canonicalReference.entityId,
+                            taskId: openableReference.entityId,
                           })
                         : getPathService().service({
                             projectId: data.projectId,
-                            serviceId: data.canonicalReference.entityId,
+                            serviceId: openableReference.entityId,
                           })
                     }
                     aria-label="Open reference"
                     data-testid="diagram-reference-open"
+                    sx={
+                      cardGeometry
+                        ? {
+                            width: DIAGRAM_CARD_ICON_BUTTON_SIZE,
+                            height: DIAGRAM_CARD_ICON_BUTTON_SIZE,
+                            p: 0,
+                            ...(architecture
+                              ? { color: ARCHITECTURE_TEXT_COLOR }
+                              : {}),
+                          }
+                        : undefined
+                    }
                   >
                     <OpenInNewIcon sx={{ fontSize: "1rem" }} />
                   </IconButton>
                 </Tooltip>
-                {data.onExpandReference ? (
-                  <Button
-                    size="small"
-                    onClick={data.onExpandReference}
-                    data-testid="diagram-reference-expand"
-                  >
-                    Expand
-                  </Button>
-                ) : null}
-              </Stack>
+              </Box>
             ) : null}
           </Box>
         </Tooltip>
@@ -5282,7 +5844,7 @@ const WorkflowStepNode = memo(
           <Box
             className="nodrag nopan"
             data-testid="journey-screen-review-controls"
-            sx={{ width: data.sizeConfig.nodeSize, pt: 1 }}
+            sx={{ width: data.cardSize.width, pt: 1 }}
           >
             {data.referenceReviewControl}
           </Box>
@@ -5461,23 +6023,18 @@ const WorkflowGraphControls: React.FC<{
   </Stack>
 );
 
-/** Bounds of the nodes plus every group box, so padding and labels stay in view. */
-const getBoundsWithBoundaryBoxes = (
-  nodes: Parameters<typeof getNodesBounds>[0],
-  boxes: readonly DiagramBoundaryBox[],
-) => {
-  const nodeBounds = getNodesBounds(nodes);
-  const rects = [nodeBounds, ...boxes];
-  const left = Math.min(...rects.map((rect) => rect.x));
-  const top = Math.min(...rects.map((rect) => rect.y));
-  const right = Math.max(...rects.map((rect) => rect.x + rect.width));
-  const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
-  return { x: left, y: top, width: right - left, height: bottom - top };
-};
-
 const WorkflowGraphViewportController: React.FC<
   WorkflowGraphViewportControllerProps
-> = ({ boundaryBoxes, enableInitialFit, hasGraphNodes, onReady, open }) => {
+> = ({
+  fitsDrawing,
+  fitKey,
+  hasGraphNodes,
+  onFit,
+  onReady,
+  onShowTopLeft,
+  open,
+  topLeftKey,
+}) => {
   const reactFlow = useReactFlow<WorkflowGraphNode, WorkflowGraphEdge>();
   const canvasWidth = useStore((state) => state.width);
   const canvasHeight = useStore((state) => state.height);
@@ -5486,6 +6043,14 @@ const WorkflowGraphViewportController: React.FC<
   });
   const viewportInitialized = reactFlow.viewportInitialized;
   const readyInstanceRef = useRef<WorkflowGraphFlowInstance | null>(null);
+  const fittedKeyRef = useRef<string | null>(null);
+  const shownTopLeftKeyRef = useRef(topLeftKey);
+  // The fit callback changes with every presentation update, such as a hover.
+  // Only the keys below may move the view.
+  const onFitRef = useRef(onFit);
+  useLayoutEffect(() => {
+    onFitRef.current = onFit;
+  }, [onFit]);
 
   useEffect(() => {
     if (readyInstanceRef.current === reactFlow) {
@@ -5496,49 +6061,38 @@ const WorkflowGraphViewportController: React.FC<
   }, [onReady, reactFlow]);
 
   useEffect(() => {
+    if (!open) {
+      fittedKeyRef.current = null;
+      return;
+    }
     if (
-      !enableInitialFit ||
-      !open ||
+      !fitsDrawing ||
       !hasGraphNodes ||
       !nodesInitialized ||
-      !viewportInitialized
+      !viewportInitialized ||
+      canvasWidth <= 0 ||
+      canvasHeight <= 0
     ) {
+      return;
+    }
+    const nextKey = `${canvasWidth}x${canvasHeight}:${fitKey}`;
+    if (fittedKeyRef.current === nextKey) {
       return;
     }
 
     const frameId = window.requestAnimationFrame(() => {
-      if (boundaryBoxes.length > 0 && canvasWidth > 0 && canvasHeight > 0) {
-        const bounds = getBoundsWithBoundaryBoxes(
-          reactFlow.getNodes(),
-          boundaryBoxes,
-        );
-        void reactFlow.setViewport(
-          getViewportForBounds(
-            bounds,
-            canvasWidth,
-            canvasHeight,
-            WORKFLOW_GRAPH_MIN_ZOOM,
-            WORKFLOW_GRAPH_MAX_ZOOM,
-            WORKFLOW_GRAPH_FIT_VIEW_PADDING,
-          ),
-          { duration: 0 },
-        );
-        return;
-      }
-      void reactFlow.fitView({
-        duration: 0,
-        padding: WORKFLOW_GRAPH_FIT_VIEW_PADDING,
-      });
+      fittedKeyRef.current = nextKey;
+      onFitRef.current(reactFlow);
     });
 
     return () => {
       window.cancelAnimationFrame(frameId);
     };
   }, [
-    boundaryBoxes,
     canvasHeight,
     canvasWidth,
-    enableInitialFit,
+    fitKey,
+    fitsDrawing,
     hasGraphNodes,
     nodesInitialized,
     open,
@@ -5546,8 +6100,38 @@ const WorkflowGraphViewportController: React.FC<
     viewportInitialized,
   ]);
 
+  useEffect(() => {
+    if (!viewportInitialized || shownTopLeftKeyRef.current === topLeftKey) {
+      return;
+    }
+    shownTopLeftKeyRef.current = topLeftKey;
+    if (!fitsDrawing) {
+      onShowTopLeft(reactFlow);
+    }
+  }, [fitsDrawing, onShowTopLeft, reactFlow, topLeftKey, viewportInitialized]);
+
   return null;
 };
+
+const resetScroll = (element: HTMLElement | null): void => {
+  if (element) {
+    element.scrollLeft = 0;
+    element.scrollTop = 0;
+  }
+};
+
+/** The inline canvas runs from its origin past the drawing, plus a margin. */
+const getInlineCanvasSize = (
+  bounds: DiagramRect | undefined,
+  offset: WorkflowGraphPosition,
+  margin: number,
+): { width: number; height: number } =>
+  bounds
+    ? {
+        width: offset.x + bounds.x + bounds.width + margin,
+        height: offset.y + bounds.y + bounds.height + margin,
+      }
+    : { width: 0, height: 0 };
 
 interface DiagramExplorationTarget {
   diagramId: string;
@@ -5580,6 +6164,7 @@ const WorkflowGraphViewportSurface: React.FC<
   onExpandReference,
   interaction,
   directEntityLinks,
+  currentElements,
 }) => {
   const reactFlowId = `workflow-graph-${useId().replace(/:/g, "")}`;
   const theme = useTheme();
@@ -5589,32 +6174,29 @@ const WorkflowGraphViewportSurface: React.FC<
   const [viewportWidth, setViewportWidth] = useState<number>();
   const canEdit = interaction?.mode === "edit";
   const [selectedReferenceId, setSelectedReferenceId] = useState<string>();
+  const {
+    presentation,
+    positionSpread,
+    canvasColor,
+    isArchitecture,
+    architectureEdgeColor,
+  } = useDiagramPresentationStyle(graphData.workflow);
   const authoredPositions = useMemo(() => {
     if (projection) {
       if (projection.layoutSource === "canonical") return undefined;
       return new Map(
         projection.effectiveLayout.nodes.map(({ node, position }) => [
           workItemIdentityKey(node),
-          savedToDisplayPosition(position, graphSizeMode),
+          savedToDisplayPosition(position, graphSizeMode, positionSpread),
         ]),
       );
     }
-    if (!graphData.layout) {
-      return undefined;
-    }
-    return new Map(
-      graphData.layout.nodes.flatMap(({ node, position }) =>
-        node.kind === "persistedWorkItem"
-          ? [
-              [
-                node.workItemId,
-                savedToDisplayPosition(position, graphSizeMode),
-              ] as const,
-            ]
-          : [],
-      ),
+    return getSavedDisplayPositions(
+      graphData.layout,
+      graphSizeMode,
+      positionSpread,
     );
-  }, [graphData.layout, graphSizeMode, projection]);
+  }, [graphData.layout, graphSizeMode, positionSpread, projection]);
   const reconnectableEdgeIds = useMemo(
     () =>
       new Set(
@@ -5661,11 +6243,16 @@ const WorkflowGraphViewportSurface: React.FC<
         },
         onExpandReference,
         directEntityLinks,
+        currentElements,
+        presentation,
+        architectureEdgeColor,
       }),
     [
+      architectureEdgeColor,
       disableLinks,
       graphData,
       graphSizeMode,
+      presentation,
       highlightedEdgeId,
       hoveredNodeId,
       highlightedStepId,
@@ -5676,6 +6263,7 @@ const WorkflowGraphViewportSurface: React.FC<
       diffStatusByEdgeId,
       diffStatusByNodeId,
       directEntityLinks,
+      currentElements,
       theme.palette.success.main,
       theme.palette.error.main,
       viewportWidth,
@@ -5689,32 +6277,7 @@ const WorkflowGraphViewportSurface: React.FC<
   const hasSavedPositions = Boolean(authoredPositions?.size);
   const diagramGroups = useMemo(() => getDiagramGroups(graphData), [graphData]);
   const comparison = useAutomaticDiagramLayout(
-    {
-      ...diagramLayoutGroupsFor(
-        diagramGroups,
-        baseGraphModel.nodes.flatMap((node) =>
-          node.type === WORKFLOW_STEP_NODE_TYPE ? [node.id] : [],
-        ),
-      ),
-      nodes: baseGraphModel.nodes.flatMap((node) =>
-        node.type === WORKFLOW_STEP_NODE_TYPE
-          ? [
-              {
-                id: node.id,
-                title: node.data.title,
-                width: node.data.sizeConfig.nodeSize,
-                height: node.data.sizeConfig.nodeSize,
-              },
-            ]
-          : [],
-      ),
-      edges: baseGraphModel.edges.map((edge) => ({
-        source: edge.source,
-        target: edge.target,
-        label:
-          edge.type === WORKFLOW_FLOW_EDGE_TYPE ? (edge.data?.label ?? "") : "",
-      })),
-    },
+    getDiagramLayoutInput(baseGraphModel, diagramGroups),
     !hasSavedPositions,
   );
   const isEditing = canEdit;
@@ -5742,10 +6305,70 @@ const WorkflowGraphViewportSurface: React.FC<
   );
   const testIdPrefix = getGraphTestIdPrefix(variant);
   const hasGraphNodes = graphModel.nodes.length > 0;
-  const isFullscreen = variant === "fullscreen";
+  const fillsViewport = variant !== "inline";
   const canCreateEmptyCanvas =
     isEditing && Boolean(interaction?.onEmptyCanvasContextMenu);
-  const startsFitToView = isFullscreen;
+  const startsFitToView = fillsViewport;
+  const [groupLabelWidths, setGroupLabelWidths] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
+  const handleGroupLabelWidthChange = useCallback(
+    (groupId: string, width: number) => {
+      setGroupLabelWidths((current) =>
+        current.get(groupId) === width
+          ? current
+          : new Map(current).set(groupId, width),
+      );
+    },
+    [],
+  );
+  const drawingBounds = useMemo(
+    () =>
+      computeDiagramDrawingBounds({
+        model: graphModel,
+        groups: diagramGroups,
+        groupLabelWidths,
+        getLabelPosition: getWorkflowEdgeLabelPosition,
+      }),
+    [diagramGroups, graphModel, groupLabelWidths],
+  );
+  const showsCanvas = !isArranging && (hasGraphNodes || canCreateEmptyCanvas);
+  const canvasId = `${variant}-${graphSizeMode}`;
+  const drawingMargin = WORKFLOW_GRAPH_SIZE_CONFIGS[graphSizeMode].padding;
+  const { offset: canvasOffset, resetKey: topLeftKey } = useDiagramCanvasOffset(
+    {
+      topLeft: drawingBounds
+        ? {
+            x: drawingMargin - drawingBounds.x,
+            y: drawingMargin - drawingBounds.y,
+          }
+        : { x: 0, y: 0 },
+      isEditing,
+      canvasId: showsCanvas ? canvasId : null,
+      arrangement: comparison.positions,
+    },
+  );
+  const { width: canvasWidth, height: canvasHeight } = getInlineCanvasSize(
+    drawingBounds,
+    canvasOffset,
+    drawingMargin,
+  );
+  const inlineWindowHeight = Math.min(
+    WORKFLOW_GRAPH_MAX_HEIGHT,
+    Math.max(
+      WORKFLOW_GRAPH_MIN_VIEWPORT_HEIGHT,
+      canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE,
+    ),
+  );
+  // An editor refits only when its canvas opens or changes size.
+  const fitKey =
+    isEditing || !drawingBounds ? "" : Object.values(drawingBounds).join(",");
+  // Fitting a very large drawing needs to zoom out past the usual limit.
+  const [fittedZoom, setFittedZoom] = useState<number>();
+  const minZoom = Math.min(
+    WORKFLOW_GRAPH_MIN_ZOOM,
+    fittedZoom ?? WORKFLOW_GRAPH_MIN_ZOOM,
+  );
   const [dragTargetStepId, setDragTargetStepId] = useState<
     string | undefined
   >();
@@ -5836,11 +6459,11 @@ const WorkflowGraphViewportSurface: React.FC<
                     width:
                       node.measured?.width ??
                       node.width ??
-                      node.data.sizeConfig.nodeSize,
+                      node.data.cardSize.width,
                     height:
                       node.measured?.height ??
                       node.height ??
-                      node.data.sizeConfig.nodeSize,
+                      node.data.cardSize.height,
                   },
                 ] as const,
               ]
@@ -5922,8 +6545,8 @@ const WorkflowGraphViewportSurface: React.FC<
 
   const toSavedPosition = useCallback(
     (position: WorkItemChangeSetPosition) =>
-      displayToSavedPosition(position, graphSizeMode),
-    [graphSizeMode],
+      displayToSavedPosition(position, graphSizeMode, positionSpread),
+    [graphSizeMode, positionSpread],
   );
   const onVisibleCanvasPositionChange =
     interaction?.onVisibleCanvasPositionChange;
@@ -6050,48 +6673,56 @@ const WorkflowGraphViewportSurface: React.FC<
     [resolveGestureTarget],
   );
 
-  const fitGraphToViewport = useCallback(() => {
-    if (!reactFlowInstance || !hasGraphNodes) {
-      return;
-    }
-
-    if (!isFullscreen) {
+  const fitDrawing = useCallback(
+    (instance: WorkflowGraphFlowInstance) => {
       const viewportElement = viewportElementRef.current;
       const width = viewportElement?.clientWidth ?? 0;
       const height = viewportElement?.clientHeight ?? 0;
-
-      if (width > 0 && height > 0) {
-        const bounds = getBoundsWithBoundaryBoxes(
-          graphModel.nodes,
-          boundaryBoxes,
-        );
-        const nextViewport = getViewportForBounds(
-          bounds,
-          width,
-          height,
-          WORKFLOW_GRAPH_MIN_ZOOM,
-          WORKFLOW_GRAPH_MAX_ZOOM,
-          WORKFLOW_GRAPH_FIT_VIEW_PADDING,
-        );
-
-        void reactFlowInstance.setViewport(nextViewport, {
-          duration: 0,
-        });
+      if (!viewportElement || !drawingBounds || width <= 0 || height <= 0) {
         return;
       }
-    }
 
-    void reactFlowInstance.fitView({
-      duration: 0,
-      padding: WORKFLOW_GRAPH_FIT_VIEW_PADDING,
-    });
-  }, [
-    boundaryBoxes,
-    graphModel.nodes,
-    hasGraphNodes,
-    isFullscreen,
-    reactFlowInstance,
-  ]);
+      const viewport = getViewportForBounds(
+        drawingBounds,
+        width,
+        height,
+        0,
+        WORKFLOW_GRAPH_MAX_ZOOM,
+        WORKFLOW_GRAPH_FIT_VIEW_PADDING,
+      );
+      setFittedZoom(viewport.zoom);
+      void instance.setViewport(viewport, { duration: 0 });
+      resetScroll(viewportElement);
+    },
+    [drawingBounds],
+  );
+
+  const showTopLeft = useCallback(
+    (instance: WorkflowGraphFlowInstance) => {
+      void instance.setViewport(
+        { x: canvasOffset.x, y: canvasOffset.y, zoom: 1 },
+        { duration: 0 },
+      );
+      resetScroll(viewportElementRef.current);
+    },
+    [canvasOffset.x, canvasOffset.y],
+  );
+
+  // Each new canvas starts at the top-left with the usual zoom limit.
+  const handleCanvasReady = useCallback(
+    (instance: WorkflowGraphFlowInstance) => {
+      setReactFlowInstance(instance);
+      setFittedZoom(undefined);
+      resetScroll(viewportElementRef.current);
+    },
+    [],
+  );
+
+  const fitGraphToViewport = useCallback(() => {
+    if (reactFlowInstance) {
+      fitDrawing(reactFlowInstance);
+    }
+  }, [fitDrawing, reactFlowInstance]);
 
   const zoomIn = useCallback(() => {
     if (!reactFlowInstance) {
@@ -6111,6 +6742,7 @@ const WorkflowGraphViewportSurface: React.FC<
 
   return (
     <Box
+      {...DIAGRAM_DRAWING_ATTRIBUTES}
       data-testid={testIdPrefix}
       data-workflow-id={graphData.workflow.id}
       data-workflow-graph-size={graphSizeMode}
@@ -6125,36 +6757,38 @@ const WorkflowGraphViewportSurface: React.FC<
             : "empty"
       }
       sx={{
+        ...diagramDrawingFontSx,
         display: "flex",
         flexDirection: "column",
-        border: (theme) => `1px solid ${theme.palette.divider}`,
-        borderRadius: 1,
-        my: isFullscreen ? 0 : 1,
-        bgcolor: "background.default",
+        border: (theme) =>
+          variant === "container" ? 0 : `1px solid ${theme.palette.divider}`,
+        borderRadius: variant === "container" ? 0 : 1,
+        my: fillsViewport ? 0 : 1,
+        bgcolor: canvasColor,
         overflow: "hidden",
         width: "100%",
-        height: isFullscreen ? "100%" : "auto",
+        height: fillsViewport ? "100%" : "auto",
         maxWidth: "none",
       }}
     >
       <Stack
         direction="row"
         spacing={1}
+        useFlexGap
         alignItems="center"
         sx={{
           display: "flex",
           px: 1.5,
           py: 1,
-          borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-          bgcolor: "background.paper",
         }}
       >
-        <AccountTreeIcon color="primary" sx={{ fontSize: 20 }} />
-        <WorkflowGraphTitle
-          graphData={graphData}
-          testId={`${testIdPrefix}-title-link`}
-          workflowHref={workflowHref}
-        />
+        {variant !== "container" && (
+          <WorkflowGraphTitle
+            graphData={graphData}
+            testId={`${testIdPrefix}-title-link`}
+            workflowHref={workflowHref}
+          />
+        )}
         <Stack
           direction="row"
           spacing={0.5}
@@ -6164,7 +6798,7 @@ const WorkflowGraphViewportSurface: React.FC<
           <WorkflowGraphControls
             disabled={!hasGraphNodes}
             graphSizeMode={graphSizeMode}
-            showFullscreenToggle={allowFullscreen && !isFullscreen}
+            showFullscreenToggle={allowFullscreen && !fillsViewport}
             testIdPrefix={testIdPrefix}
             onFitToView={fitGraphToViewport}
             onSizeModeChange={onSizeModeChange}
@@ -6186,7 +6820,12 @@ const WorkflowGraphViewportSurface: React.FC<
           );
         const showsProcessMarkers = hasRole("START", "END");
         const showsUiStart = hasRole("UI_START");
-        if (!showsProcessMarkers && !showsUiStart) {
+        const architectureRoles = getArchitectureLegendRoles(graphModel.nodes);
+        if (
+          !showsProcessMarkers &&
+          !showsUiStart &&
+          architectureRoles.length === 0
+        ) {
           return null;
         }
 
@@ -6194,19 +6833,51 @@ const WorkflowGraphViewportSurface: React.FC<
           <Stack
             direction="row"
             spacing={2}
-            sx={{ px: 1.5, py: 1 }}
+            useFlexGap
+            sx={{ px: 1.5, py: 1, flexWrap: "wrap", rowGap: 0.5 }}
             data-testid="diagram-legend"
           >
+            {architectureRoles.map((role) => (
+              <Stack
+                key={role.key}
+                direction="row"
+                spacing={0.5}
+                alignItems="center"
+                data-testid="diagram-legend-role"
+                data-role-key={role.key}
+              >
+                <Box
+                  component="span"
+                  sx={{
+                    width: 12,
+                    height: 12,
+                    borderRadius: role.isCylinder ? "50% / 25%" : "2px",
+                    bgcolor: role.colors.fill,
+                    border: role.colors.dashedBorder
+                      ? `1px dashed ${ARCHITECTURE_TEXT_COLOR}`
+                      : "none",
+                    flexShrink: 0,
+                  }}
+                />
+                <Typography variant="caption">{role.label}</Typography>
+              </Stack>
+            ))}
             {showsProcessMarkers ? (
               <>
                 <Stack direction="row" spacing={0.5} alignItems="center">
-                  <PlayCircleOutlineIcon fontSize="small" />
+                  <DiagramRoleIconBadge
+                    Icon={getDiagramRoleIcon("START")}
+                    roleKey="START"
+                  />
                   <Typography variant="caption">
                     Start: trigger entering the depicted process
                   </Typography>
                 </Stack>
                 <Stack direction="row" spacing={0.5} alignItems="center">
-                  <StopCircleOutlinedIcon fontSize="small" />
+                  <DiagramRoleIconBadge
+                    Icon={getDiagramRoleIcon("END")}
+                    roleKey="END"
+                  />
                   <Typography variant="caption">
                     End: outcome of one path; parallel paths may continue
                   </Typography>
@@ -6265,18 +6936,17 @@ const WorkflowGraphViewportSurface: React.FC<
         }}
         sx={{
           display: "block",
-          flex: 1,
-          height: isFullscreen ? "100%" : graphModel.height,
-          minHeight: isFullscreen ? 0 : WORKFLOW_GRAPH_MIN_VIEWPORT_HEIGHT,
-          bgcolor: (theme) =>
-            theme.palette.mode === "dark"
-              ? theme.palette.grey[900]
-              : theme.palette.grey[100],
-          overflowX: isFullscreen ? "hidden" : "auto",
-          overflowY: isFullscreen
+          // A flexible basis would size the inline window to its content and
+          // ignore the height limit.
+          flex: fillsViewport ? 1 : "none",
+          height: fillsViewport ? "100%" : inlineWindowHeight,
+          minHeight: fillsViewport ? 0 : WORKFLOW_GRAPH_MIN_VIEWPORT_HEIGHT,
+          bgcolor: canvasColor,
+          overflowX: fillsViewport ? "hidden" : "auto",
+          overflowY: fillsViewport
             ? "hidden"
-            : graphModel.canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE >
-                graphModel.height
+            : canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE >
+                inlineWindowHeight
               ? "auto"
               : "hidden",
           cursor: hasGraphNodes ? "grab" : "default",
@@ -6285,27 +6955,29 @@ const WorkflowGraphViewportSurface: React.FC<
           },
         }}
       >
-        {!isArranging && (hasGraphNodes || canCreateEmptyCanvas) ? (
+        {showsCanvas ? (
           <Box
+            data-testid={`${testIdPrefix}-canvas`}
             sx={{
               position: "relative",
               width: "100%",
-              minWidth: isFullscreen ? "100%" : graphModel.width,
-              height: isFullscreen ? "100%" : graphModel.canvasHeight,
+              minWidth: fillsViewport ? "100%" : canvasWidth,
+              height: fillsViewport ? "100%" : canvasHeight,
+              minHeight: "100%",
             }}
           >
             <ReactFlowProvider>
               <ReactFlow
                 id={reactFlowId}
-                key={`${variant}-${graphSizeMode}`}
+                key={canvasId}
                 nodes={interactiveNodes}
                 edges={interactiveEdges}
                 nodeTypes={workflowNodeTypes}
                 edgeTypes={workflowEdgeTypes}
                 defaultViewport={
-                  isFullscreen ? undefined : { x: 0, y: 0, zoom: 1 }
+                  fillsViewport ? undefined : { ...canvasOffset, zoom: 1 }
                 }
-                minZoom={WORKFLOW_GRAPH_MIN_ZOOM}
+                minZoom={minZoom}
                 maxZoom={WORKFLOW_GRAPH_MAX_ZOOM}
                 nodesDraggable={
                   isEditing && Boolean(interaction?.allowNodeDragging)
@@ -6499,14 +7171,19 @@ const WorkflowGraphViewportSurface: React.FC<
                     boxes={boundaryBoxes}
                     nodeRects={boundaryNodeRects}
                     testIdPrefix={testIdPrefix}
+                    onLabelWidthChange={handleGroupLabelWidthChange}
+                    isArchitecture={isArchitecture}
                   />
                 )}
                 <WorkflowGraphViewportController
-                  boundaryBoxes={boundaryBoxes}
-                  enableInitialFit={startsFitToView}
+                  fitsDrawing={startsFitToView}
+                  fitKey={fitKey}
                   hasGraphNodes={hasGraphNodes}
-                  onReady={setReactFlowInstance}
+                  onFit={fitDrawing}
+                  onReady={handleCanvasReady}
+                  onShowTopLeft={showTopLeft}
                   open={open}
+                  topLeftKey={topLeftKey}
                 />
               </ReactFlow>
             </ReactFlowProvider>
@@ -6562,7 +7239,7 @@ interface WorkflowGraphFullscreenDialogProps {
   projection?: WorkItemGraphProjectionData;
   graphSizeMode: WorkflowGraphSizeMode;
   disableLinks: boolean;
-  highlightedStepId?: string;
+  highlightedStepId?: DiagramHighlight;
   highlightedEdgeId?: string;
   hoveredNodeId?: string;
   onNodeHover?: (nodeId: string | undefined) => void;
@@ -6578,6 +7255,7 @@ interface WorkflowGraphFullscreenDialogProps {
   onClose: () => void;
   onExpandReference: (entityId: string) => void;
   directEntityLinks?: readonly WorkflowGraphDirectEntityLink[];
+  currentElements?: readonly GraphWorkItem[];
   interaction?: WorkflowGraphViewportSurfaceProps["interaction"];
 }
 
@@ -6604,6 +7282,7 @@ const WorkflowGraphFullscreenDialog: React.FC<
   onClose,
   onExpandReference,
   directEntityLinks,
+  currentElements,
   interaction,
 }) => (
   <Dialog
@@ -6680,6 +7359,7 @@ const WorkflowGraphFullscreenDialog: React.FC<
         open={open}
         onExpandReference={onExpandReference}
         directEntityLinks={directEntityLinks}
+        currentElements={currentElements}
       />
     </DialogContent>
   </Dialog>
@@ -6779,12 +7459,64 @@ const DiagramExplorationDialog: React.FC<{
   );
 };
 
+/** Outlines a screen the reader is pointed at. */
+const UX_FLOW_SCREEN_OUTLINE_SX = {
+  outline: "3px solid",
+  outlineColor: "primary.main",
+  outlineOffset: 4,
+  borderRadius: 1,
+} as const;
+
+const getUxFlowScreenScope = (workflow: GraphWorkItem) => ({
+  organizationId: toOpenApiOrganizationId(workflow.organizationId),
+  projectId: toOpenApiProjectId(workflow.projectId),
+});
+
+/** The screen a UX-flow step shows: its linked work item, read live. */
+const renderLinkedScreen = ({
+  step,
+  scope,
+  fullSize = false,
+  onOpenFullSize,
+}: {
+  step: GraphWorkItem;
+  scope: ReturnType<typeof getUxFlowScreenScope>;
+  fullSize?: boolean;
+  onOpenFullSize?: () => void;
+}): React.ReactElement => {
+  const reference = getDiagramElementMetadata(step)?.canonicalReference;
+
+  if (reference?.entityType !== "TASK") {
+    return <Alert severity="info">Screen unavailable</Alert>;
+  }
+
+  return (
+    <SavedJourneyScreen
+      id={reference.entityId}
+      name={step.name}
+      group={scope}
+      fullSize={fullSize}
+      onOpenFullSize={onOpenFullSize}
+    />
+  );
+};
+
+const renderHighlightedScreen = (
+  screen: React.ReactElement,
+): React.ReactElement => (
+  <Box data-testid="ux-flow-highlighted-screen" sx={UX_FLOW_SCREEN_OUTLINE_SX}>
+    {screen}
+  </Box>
+);
+
 /** A saved UX flow as a grid of screens; any screen opens in the one-at-a-time walkthrough. */
 const UxFlowSavedView: React.FC<{
   graphData: WorkflowGraphSurfaceData;
   savedPositions: ReadonlyMap<string, { x: number; y: number }>;
   walkthroughPositions: ReadonlyMap<string, { x: number; y: number }>;
   currentStepId: string | null;
+  sizing?: "container";
+  highlightedStepId?: DiagramHighlight;
   /** Set only when reviewing a proposal; a saved flow has no change state. */
   createdElements?: WorkflowGraphCreatedElements;
   diffElements?: WorkflowGraphDiffElements;
@@ -6794,10 +7526,13 @@ const UxFlowSavedView: React.FC<{
   savedPositions,
   walkthroughPositions,
   currentStepId,
+  sizing,
+  highlightedStepId,
   createdElements,
   diffElements,
   presentationState,
 }) => {
+  const highlightedStepIds = toHighlightedIds(highlightedStepId);
   const changes = useMemo(
     () =>
       createdElements || diffElements
@@ -6853,26 +7588,14 @@ const UxFlowSavedView: React.FC<{
   const [walkthroughStepId, setWalkthroughStepId] = useState<string | null>(
     null,
   );
-  const scope = {
-    organizationId: toOpenApiOrganizationId(graphData.workflow.organizationId),
-    projectId: toOpenApiProjectId(graphData.workflow.projectId),
-  };
+  const scope = getUxFlowScreenScope(graphData.workflow);
   const renderScreen = (step: GraphWorkItem, fullSize = false) => {
-    const reference = getDiagramElementMetadata(step)?.canonicalReference;
-
-    if (reference?.entityType !== "TASK") {
-      return <Alert severity="info">Screen unavailable</Alert>;
-    }
-
-    const savedScreen = (
-      <SavedJourneyScreen
-        id={reference.entityId}
-        name={step.name}
-        group={scope}
-        fullSize={fullSize}
-        onOpenFullSize={() => setWalkthroughStepId(step.id)}
-      />
-    );
+    const savedScreen = renderLinkedScreen({
+      step,
+      scope,
+      fullSize,
+      onOpenFullSize: () => setWalkthroughStepId(step.id),
+    });
     const changeState = journeyChangeStates?.steps.get(step.id);
     // The grid marks changed screens on its own wrapper; the walkthrough does it here.
     const screen =
@@ -6894,16 +7617,12 @@ const UxFlowSavedView: React.FC<{
         savedScreen
       );
 
+    if (!fullSize && highlightedStepIds.has(step.id)) {
+      return renderHighlightedScreen(screen);
+    }
+
     return !fullSize && step.id === currentStepId ? (
-      <Box
-        data-testid="ux-flow-current-screen"
-        sx={{
-          outline: "3px solid",
-          outlineColor: "primary.main",
-          outlineOffset: 4,
-          borderRadius: 1,
-        }}
-      >
+      <Box data-testid="ux-flow-current-screen" sx={UX_FLOW_SCREEN_OUTLINE_SX}>
         <Typography
           variant="caption"
           fontWeight={700}
@@ -6926,6 +7645,7 @@ const UxFlowSavedView: React.FC<{
         steps={graphData.steps}
         edges={graphData.edges}
         savedPositions={savedPositions}
+        sizing={sizing}
         changeStates={journeyChangeStates}
         renderScreen={(step) => renderScreen(step)}
       />
@@ -6968,8 +7688,73 @@ const UxFlowSavedView: React.FC<{
   );
 };
 
+/**
+ * Graph data as the surface draws it: Diagram type definitions filled in where
+ * the caller did not supply them, and connection endpoints named.
+ */
+const useHydratedDiagramData = (
+  resolvedGraphData: WorkflowGraphSurfaceData | undefined,
+  participation?: WorkItemGraphParticipationResponseDto | null,
+): WorkflowGraphSurfaceData | undefined => {
+  const needsDiagramDefinitions =
+    resolvedGraphData?.workflow.type.toUpperCase() === "DIAGRAM";
+  const rootDefinition = useWorkItemTypeByKey(
+    needsDiagramDefinitions
+      ? resolvedGraphData?.workflow.organizationId
+      : undefined,
+    needsDiagramDefinitions ? resolvedGraphData?.workflow.projectId : undefined,
+    needsDiagramDefinitions && !resolvedGraphData?.workflowTypeDefinition
+      ? resolvedGraphData?.workflow.type
+      : undefined,
+  );
+  const elementDefinition = useWorkItemTypeByKey(
+    needsDiagramDefinitions
+      ? resolvedGraphData?.workflow.organizationId
+      : undefined,
+    needsDiagramDefinitions ? resolvedGraphData?.workflow.projectId : undefined,
+    needsDiagramDefinitions && !resolvedGraphData?.nodeTypeDefinition
+      ? ((
+          resolvedGraphData?.workflowTypeDefinition ??
+          rootDefinition.workItemTypeDefinition
+        )?.capabilities?.graph?.nodeChildType ??
+          resolvedGraphData?.steps[0]?.type)
+      : undefined,
+  );
+  const graphDataWithParticipation = useMemo(
+    () =>
+      resolvedGraphData
+        ? {
+            ...resolvedGraphData,
+            workflowTypeDefinition:
+              resolvedGraphData.workflowTypeDefinition ??
+              rootDefinition.workItemTypeDefinition,
+            nodeTypeDefinition:
+              resolvedGraphData.nodeTypeDefinition ??
+              elementDefinition.workItemTypeDefinition,
+            ...(participation !== undefined ? { participation } : {}),
+          }
+        : undefined,
+    [
+      participation,
+      resolvedGraphData,
+      rootDefinition.workItemTypeDefinition,
+      elementDefinition.workItemTypeDefinition,
+    ],
+  );
+
+  const hydratedGraphData = useMemo(
+    () =>
+      graphDataWithParticipation
+        ? hydrateWorkflowGraphEdges(graphDataWithParticipation)
+        : undefined,
+    [graphDataWithParticipation],
+  );
+  return hydratedGraphData;
+};
+
 export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   graphData,
+  sizing,
   projection,
   allowFullscreen = false,
   disableLinks = false,
@@ -6983,6 +7768,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   explorationAncestors,
   participation,
   directEntityLinks,
+  currentElements,
   currentUxFlowStepId,
   ...interaction
 }) => {
@@ -7037,58 +7823,9 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
     [diffElements, graphData, organizationId, projectId, projection],
   );
 
-  const needsDiagramDefinitions =
-    resolvedGraphData?.workflow.type.toUpperCase() === "DIAGRAM";
-  const rootDefinition = useWorkItemTypeByKey(
-    needsDiagramDefinitions
-      ? resolvedGraphData?.workflow.organizationId
-      : undefined,
-    needsDiagramDefinitions ? resolvedGraphData?.workflow.projectId : undefined,
-    needsDiagramDefinitions && !resolvedGraphData?.workflowTypeDefinition
-      ? resolvedGraphData?.workflow.type
-      : undefined,
-  );
-  const elementDefinition = useWorkItemTypeByKey(
-    needsDiagramDefinitions
-      ? resolvedGraphData?.workflow.organizationId
-      : undefined,
-    needsDiagramDefinitions ? resolvedGraphData?.workflow.projectId : undefined,
-    needsDiagramDefinitions && !resolvedGraphData?.nodeTypeDefinition
-      ? ((
-          resolvedGraphData?.workflowTypeDefinition ??
-          rootDefinition.workItemTypeDefinition
-        )?.capabilities?.graph?.nodeChildType ??
-          resolvedGraphData?.steps[0]?.type)
-      : undefined,
-  );
-  const graphDataWithParticipation = useMemo(
-    () =>
-      resolvedGraphData
-        ? {
-            ...resolvedGraphData,
-            workflowTypeDefinition:
-              resolvedGraphData.workflowTypeDefinition ??
-              rootDefinition.workItemTypeDefinition,
-            nodeTypeDefinition:
-              resolvedGraphData.nodeTypeDefinition ??
-              elementDefinition.workItemTypeDefinition,
-            ...(participation !== undefined ? { participation } : {}),
-          }
-        : undefined,
-    [
-      participation,
-      resolvedGraphData,
-      rootDefinition.workItemTypeDefinition,
-      elementDefinition.workItemTypeDefinition,
-    ],
-  );
-
-  const hydratedGraphData = useMemo(
-    () =>
-      graphDataWithParticipation
-        ? hydrateWorkflowGraphEdges(graphDataWithParticipation)
-        : undefined,
-    [graphDataWithParticipation],
+  const hydratedGraphData = useHydratedDiagramData(
+    resolvedGraphData,
+    participation,
   );
   if (
     !hydratedGraphData ||
@@ -7125,6 +7862,8 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         savedPositions={savedPositions}
         walkthroughPositions={walkthroughPositions}
         currentStepId={currentUxFlowStepId ?? null}
+        sizing={sizing}
+        highlightedStepId={highlightedStepId}
         createdElements={createdElements}
         diffElements={diffElements}
         presentationState={presentationState}
@@ -7155,10 +7894,11 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         diffElements={diffElements}
         presentationState={presentationState}
         workflowHref={resolvedDisableLinks ? undefined : workflowHref}
-        variant="inline"
+        variant={sizing ?? "inline"}
         allowFullscreen={allowFullscreen}
         interaction={{ mode, ...interaction }}
         directEntityLinks={directEntityLinks}
+        currentElements={currentElements}
         onSizeModeChange={setGraphSizeMode}
         onOpenFullscreen={() => {
           setHighlightedEdgeId(undefined);
@@ -7186,6 +7926,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
           workflowHref={resolvedDisableLinks ? undefined : workflowHref}
           interaction={{ mode, ...interaction }}
           directEntityLinks={directEntityLinks}
+          currentElements={currentElements}
           onSizeModeChange={setGraphSizeMode}
           onExpandReference={openExploration}
           open={isFullscreenOpen}
@@ -7211,6 +7952,472 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   return hasRouter ? content : <MemoryRouter>{content}</MemoryRouter>;
 };
 
+interface DiagramCloseupProps {
+  graphData: WorkflowGraphSurfaceData;
+  highlightedStepIds: readonly string[];
+}
+
+const DiagramCloseupPlaceholder: React.FC<{ children?: React.ReactNode }> = ({
+  children,
+}) => (
+  <Stack
+    alignItems="center"
+    justifyContent="center"
+    data-testid="diagram-closeup-placeholder"
+    sx={{
+      height: DIAGRAM_CLOSEUP_MIN_HEIGHT,
+      border: (theme) => `1px solid ${theme.palette.divider}`,
+      borderRadius: 1,
+      bgcolor: getDiagramCanvasColor,
+      color: "text.secondary",
+      typography: "body2",
+    }}
+  >
+    {children}
+  </Stack>
+);
+
+/** The clipped window of a close-up, with its count of out-of-view connections. */
+const DiagramCloseupWindow: React.FC<{
+  diagramId: string;
+  height: number;
+  hiddenConnectionCount: number;
+  background: (theme: Theme) => string;
+  children: React.ReactNode;
+}> = ({ diagramId, height, hiddenConnectionCount, background, children }) => {
+  const { t } = useTranslation();
+
+  return (
+    <Box
+      data-testid="diagram-closeup"
+      data-workflow-id={diagramId}
+      sx={{
+        position: "relative",
+        overflow: "hidden",
+        height,
+        border: (theme) => `1px solid ${theme.palette.divider}`,
+        borderRadius: 1,
+        bgcolor: background,
+        "& .react-flow__pane, & [data-testid='workflow-inline-step']": {
+          cursor: "pointer",
+        },
+      }}
+    >
+      {children}
+      {hiddenConnectionCount > 0 ? (
+        <Box
+          data-testid="diagram-closeup-more-connections"
+          sx={{
+            position: "absolute",
+            right: 10,
+            bottom: 10,
+            zIndex: 5,
+            px: 1.5,
+            py: 0.25,
+            border: (theme) => `1px solid ${theme.palette.divider}`,
+            borderRadius: 999,
+            bgcolor: "background.paper",
+            typography: "caption",
+          }}
+        >
+          {t("diagramCloseup.moreConnections", {
+            count: hiddenConnectionCount,
+          })}
+        </Box>
+      ) : null}
+    </Box>
+  );
+};
+
+/** Flow and structure Diagrams: the canvas's own elements and connections. */
+const DiagramGraphCloseup: React.FC<
+  DiagramCloseupProps & { width: number }
+> = ({ graphData, highlightedStepIds, width }) => {
+  const reactFlowId = `diagram-closeup-${useId().replace(/:/g, "")}`;
+  // The close-up shows the elements as the opened Diagram draws them.
+  const {
+    presentation,
+    positionSpread,
+    canvasColor,
+    isArchitecture,
+    architectureEdgeColor,
+  } = useDiagramPresentationStyle(graphData.workflow);
+  const authoredPositions = useMemo(
+    () =>
+      getSavedDisplayPositions(
+        graphData.layout,
+        DEFAULT_WORKFLOW_GRAPH_SIZE_MODE,
+        positionSpread,
+      ),
+    [graphData.layout, positionSpread],
+  );
+  const buildModel = useCallback(
+    (positions: WorkflowGraphModelOptions["authoredPositions"]) => {
+      const model = buildWorkflowGraphModel(graphData, {
+        authoredPositions: positions,
+        // Selecting anywhere opens the Diagram, so elements never navigate.
+        disableLinks: true,
+        highlightedStepId: highlightedStepIds,
+        presentation,
+        architectureEdgeColor,
+      });
+      return {
+        ...model,
+        nodes: model.nodes.map((node) => ({
+          ...node,
+          // Without it, a reference element shows its plain role icon.
+          data: { ...node.data, referenceIcon: undefined },
+        })),
+      };
+    },
+    [architectureEdgeColor, graphData, highlightedStepIds, presentation],
+  );
+  const baseModel = useMemo(
+    () => buildModel(authoredPositions),
+    [authoredPositions, buildModel],
+  );
+  const groups = useMemo(() => getDiagramGroups(graphData), [graphData]);
+  const arrangement = useAutomaticDiagramLayout(
+    getDiagramLayoutInput(baseModel, groups),
+    !authoredPositions?.size,
+  );
+  const model = useMemo(
+    () =>
+      arrangement.positions ? buildModel(arrangement.positions) : baseModel,
+    [arrangement.positions, baseModel, buildModel],
+  );
+  const [groupLabelWidths, setGroupLabelWidths] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
+  const handleGroupLabelWidthChange = useCallback(
+    (groupId: string, labelWidth: number) => {
+      setGroupLabelWidths((current) =>
+        current.get(groupId) === labelWidth
+          ? current
+          : new Map(current).set(groupId, labelWidth),
+      );
+    },
+    [],
+  );
+
+  if (arrangement.error) {
+    return (
+      <Alert severity="error" data-testid="diagram-layout-error">
+        {arrangement.error}
+      </Alert>
+    );
+  }
+  if (arrangement.pending) {
+    return <DiagramCloseupPlaceholder>Arranging…</DiagramCloseupPlaceholder>;
+  }
+
+  const highlightedIds = new Set(highlightedStepIds);
+  const regions = getDiagramCloseupRegions({
+    model,
+    groups,
+    groupLabelWidths,
+    highlightedIds,
+    getLabelPosition: getWorkflowEdgeLabelPosition,
+  });
+  if (!regions) {
+    return null;
+  }
+
+  const frame = frameDiagramCloseup({ width, ...regions });
+  const boundaryBoxes = computeBoundaryBoxes(
+    groups,
+    [...regions.elementRects].map(([id, rect]) => ({ id, ...rect })),
+  );
+
+  return (
+    <DiagramCloseupWindow
+      diagramId={graphData.workflow.id}
+      height={frame.height}
+      hiddenConnectionCount={countHiddenConnections({
+        connections: model.edges,
+        highlightedIds,
+        elementRects: regions.elementRects,
+        frame,
+        width,
+      })}
+      background={canvasColor}
+    >
+      <Box sx={{ position: "absolute", inset: 0 }}>
+        <ReactFlowProvider>
+          <ReactFlow
+            id={reactFlowId}
+            nodes={model.nodes}
+            edges={model.edges}
+            nodeTypes={workflowNodeTypes}
+            edgeTypes={workflowEdgeTypes}
+            viewport={frame.viewport}
+            minZoom={DIAGRAM_CLOSEUP_MIN_ZOOM}
+            maxZoom={1}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            elementsSelectable={false}
+            disableKeyboardA11y
+            deleteKeyCode={null}
+            // Wheel and touch gestures belong to the page around the close-up.
+            panOnDrag={false}
+            panOnScroll={false}
+            zoomOnScroll={false}
+            zoomOnPinch={false}
+            zoomOnDoubleClick={false}
+            preventScrolling={false}
+            proOptions={{ hideAttribution: true }}
+          >
+            {boundaryBoxes.length > 0 && (
+              <DiagramBoundaryLayer
+                boxes={boundaryBoxes}
+                nodeRects={regions.elementRects}
+                testIdPrefix="diagram-closeup"
+                onLabelWidthChange={handleGroupLabelWidthChange}
+                isArchitecture={isArchitecture}
+              />
+            )}
+          </ReactFlow>
+        </ReactFlowProvider>
+      </Box>
+    </DiagramCloseupWindow>
+  );
+};
+
+/** The screen canvas as a close-up draws it: static, at natural size. */
+const ScreenFlowStill: React.FC<{
+  graphData: WorkflowGraphSurfaceData;
+  highlightedIds: ReadonlySet<string>;
+  onLayout: React.ComponentProps<typeof JourneyCanvas>["onLayout"];
+}> = ({ graphData, highlightedIds, onLayout }) => {
+  const savedPositions = useMemo(
+    () => new Map(getSavedNodePositions(graphData.layout)),
+    [graphData.layout],
+  );
+  const scope = getUxFlowScreenScope(graphData.workflow);
+
+  return (
+    <Box
+      sx={{
+        width: "max-content",
+        "& [data-testid='html-css-open-in-browser']": { display: "none" },
+      }}
+    >
+      <JourneyCanvas
+        readOnly
+        steps={graphData.steps}
+        edges={graphData.edges}
+        savedPositions={savedPositions}
+        onLayout={onLayout}
+        renderScreen={(step) => {
+          const screen = renderLinkedScreen({ step, scope });
+          return highlightedIds.has(step.id)
+            ? renderHighlightedScreen(screen)
+            : screen;
+        }}
+      />
+    </Box>
+  );
+};
+
+const NO_HIGHLIGHT: ReadonlySet<string> = new Set();
+
+/**
+ * Draws a screen flow out of sight and reports where its screens land, again
+ * whenever their measured sizes change. Screen sizes are only known once drawn.
+ */
+export const DiagramScreenFlowMeasure: React.FC<{
+  graphData: WorkflowGraphSurfaceData;
+  onMeasure: (
+    diagramId: string,
+    screens: ReadonlyMap<string, DiagramRect>,
+  ) => void;
+}> = ({ graphData, onMeasure }) => {
+  const diagramId = graphData.workflow.id;
+  const handleLayout = useCallback(
+    (screens: ReadonlyMap<string, ScreenBox>, isMeasured: boolean) => {
+      if (isMeasured) {
+        onMeasure(diagramId, screens);
+      }
+    },
+    [diagramId, onMeasure],
+  );
+
+  return (
+    <Box
+      inert
+      aria-hidden
+      data-testid="diagram-screen-flow-measure"
+      sx={{
+        position: "absolute",
+        width: 0,
+        height: 0,
+        overflow: "hidden",
+        visibility: "hidden",
+      }}
+    >
+      <ScreenFlowStill
+        graphData={graphData}
+        highlightedIds={NO_HIGHLIGHT}
+        onLayout={handleLayout}
+      />
+    </Box>
+  );
+};
+
+/** Screen flows: the same screen canvas, cropped around the highlighted screens. */
+const DiagramScreenFlowCloseup: React.FC<
+  DiagramCloseupProps & { width: number }
+> = ({ graphData, highlightedStepIds, width }) => {
+  // Known once the canvas has placed its screens; it reports again as they load.
+  const [screens, setScreens] = useState<ReadonlyMap<string, ScreenBox>>();
+  const highlightedIds = new Set(highlightedStepIds);
+  const connections = graphData.edges.map((edge) => ({
+    source: edge.sourceNodeId,
+    target: edge.targetNodeId,
+  }));
+  const focusIds = new Set([
+    ...highlightedIds,
+    ...connections
+      .filter(
+        ({ source, target }) =>
+          highlightedIds.has(source) || highlightedIds.has(target),
+      )
+      .flatMap(({ source, target }) => [source, target]),
+  ]);
+  const unionScreens = (ids: ReadonlySet<string>) =>
+    unionDiagramRects(
+      [...(screens ?? [])].flatMap(([id, box]) => (ids.has(id) ? [box] : [])),
+    );
+  const focus = unionScreens(focusIds);
+  const highlight = unionScreens(highlightedIds);
+  const frame =
+    focus && highlight
+      ? frameDiagramCloseup({ width, focus, highlight })
+      : undefined;
+
+  return (
+    <DiagramCloseupWindow
+      diagramId={graphData.workflow.id}
+      height={frame?.height ?? DIAGRAM_CLOSEUP_MIN_HEIGHT}
+      hiddenConnectionCount={
+        frame && screens
+          ? countHiddenConnections({
+              connections,
+              highlightedIds,
+              elementRects: screens,
+              frame,
+              width,
+            })
+          : 0
+      }
+      background={(theme) => JOURNEY_CANVAS_COLOR[theme.palette.mode]}
+    >
+      <Box
+        inert
+        sx={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: "max-content",
+          pointerEvents: "none",
+          visibility: frame ? "visible" : "hidden",
+          transformOrigin: "0 0",
+          transform: frame
+            ? `translate(${frame.viewport.x}px, ${frame.viewport.y}px) scale(${frame.viewport.zoom})`
+            : undefined,
+        }}
+      >
+        <ScreenFlowStill
+          graphData={graphData}
+          highlightedIds={highlightedIds}
+          onLayout={setScreens}
+        />
+      </Box>
+    </DiagramCloseupWindow>
+  );
+};
+
+export const isScreenFlow = (graphData: WorkflowGraphSurfaceData): boolean =>
+  getDiagramMetadata(graphData.workflow)?.kind === "UX_FLOW";
+
+/**
+ * Where a close-up would place each element, in the pixels it draws them in.
+ * A screen flow's rows are estimated until `DiagramScreenFlowMeasure` reports
+ * them.
+ */
+export const resolveDiagramCloseupRects = async (
+  graphData: WorkflowGraphSurfaceData,
+): Promise<ReadonlyMap<string, DiagramRect>> => {
+  const hydrated = hydrateWorkflowGraphEdges(graphData);
+  if (isScreenFlow(hydrated)) {
+    return estimateJourneyScreenBoxes(
+      hydrated.steps,
+      hydrated.edges,
+      new Map(getSavedNodePositions(hydrated.layout)),
+    );
+  }
+
+  const authoredPositions = getSavedDisplayPositions(
+    hydrated.layout,
+    DEFAULT_WORKFLOW_GRAPH_SIZE_MODE,
+  );
+  const buildModel = (
+    positions: WorkflowGraphModelOptions["authoredPositions"],
+  ) =>
+    buildWorkflowGraphModel(hydrated, {
+      authoredPositions: positions,
+      disableLinks: true,
+    });
+  let model = buildModel(authoredPositions);
+  if (!authoredPositions?.size) {
+    const arranged = await computeAutomaticDiagramLayout(
+      getDiagramLayoutInput(model, getDiagramGroups(hydrated)),
+    );
+    model = buildModel(arranged);
+  }
+
+  return new Map(
+    model.nodes.map((node) => [node.id, getDiagramElementRect(node)]),
+  );
+};
+
+/**
+ * A static close-up of a Diagram, zoomed to the highlighted elements and what
+ * connects directly to them. It draws what the full Diagram draws, and neither
+ * pans nor zooms.
+ */
+export const DiagramCloseup: React.FC<DiagramCloseupProps> = ({
+  graphData,
+  highlightedStepIds,
+}) => {
+  const [measureRef, width] = useElementWidth();
+  const hydrated = useHydratedDiagramData(graphData);
+  const Closeup =
+    hydrated && isScreenFlow(hydrated)
+      ? DiagramScreenFlowCloseup
+      : DiagramGraphCloseup;
+
+  return (
+    <Box
+      {...DIAGRAM_DRAWING_ATTRIBUTES}
+      ref={measureRef}
+      sx={{ ...diagramDrawingFontSx, width: "100%", minWidth: 0 }}
+    >
+      {hydrated && width > 0 ? (
+        <Closeup
+          graphData={hydrated}
+          highlightedStepIds={highlightedStepIds}
+          width={width}
+        />
+      ) : (
+        <DiagramCloseupPlaceholder />
+      )}
+    </Box>
+  );
+};
+
 export const WorkflowMentionInlineRenderer: React.FC<
   WorkflowMentionInlineRendererProps
 > = (props) => {
@@ -7222,28 +8429,9 @@ export const WorkflowMentionInlineRenderer: React.FC<
   // The shared card draws Diagram graphs only; legacy workflow tokens keep the
   // inline graph surface.
   if (presentation === "card" && isDiagramMention(props.mention)) {
-    return <DiagramMentionCard {...props} />;
+    return <WorkItemMentionInlineRenderer {...props} />;
   }
   return <ExpandedWorkflowMention {...props} />;
-};
-
-const DiagramMentionCard: React.FC<WorkflowMentionInlineRendererProps> = ({
-  mention,
-  mode,
-}) => {
-  const editorContext = useContext(MentionEditorContext);
-  const projectContext = useProjectContext();
-  const context = editorContext ?? projectContext;
-  return context ? (
-    <MentionArtifactCard
-      mention={mention}
-      typeKey={DIAGRAM_TASK_TYPE}
-      organizationId={context.organizationId}
-      projectId={context.projectId}
-    />
-  ) : (
-    <MentionBadgeInner mention={mention} mode={mode} />
-  );
 };
 
 const ExpandedWorkflowMention: React.FC<WorkflowMentionInlineRendererProps> = ({
@@ -7410,59 +8598,97 @@ export const renderMentionNode = (
   );
 
 const WORKFLOW_GRAPH_THUMBNAIL_PADDING = 24;
-const WORKFLOW_GRAPH_THUMBNAIL_FALLBACK_NODE_SIZE = 104;
 
 const getThumbnailNodeSize = (
   node: WorkflowGraphNode,
-): { width: number; height: number } => {
-  const dataSize = (node.data as { sizeConfig?: { nodeSize?: number } })
-    .sizeConfig?.nodeSize;
-  const fallback = dataSize ?? WORKFLOW_GRAPH_THUMBNAIL_FALLBACK_NODE_SIZE;
-  return {
-    width: node.width ?? node.measured?.width ?? fallback,
-    height: node.height ?? node.measured?.height ?? fallback,
-  };
-};
+): { width: number; height: number } => ({
+  width: node.width ?? node.measured?.width ?? node.data.cardSize.width,
+  height: node.height ?? node.measured?.height ?? node.data.cardSize.height,
+});
+
+/** The element's role color; without one it is drawn as a neutral box. */
+const getThumbnailElementColors = ({
+  data,
+}: WorkflowGraphNode): ArchitectureCardColors | undefined =>
+  data.architecture?.colors ??
+  getDiagramRoleColors(data.diagramRoleKey, data.diagramNotation);
+
+function DiagramThumbnailName({
+  name,
+  width,
+}: {
+  name: string;
+  width: number;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [fits, setFits] = useState(false);
+
+  useLayoutEffect(() => {
+    const label = ref.current;
+    if (label) {
+      setFits(
+        label.scrollHeight <= 28 && label.scrollWidth <= label.clientWidth,
+      );
+    }
+  }, [name, width]);
+
+  return (
+    <Box
+      component="span"
+      ref={ref}
+      data-testid="diagram-thumbnail-name"
+      sx={{
+        position: fits ? "static" : "absolute",
+        visibility: fits ? "visible" : "hidden",
+        width,
+        flexShrink: 0,
+        fontSize: 12,
+        lineHeight: "14px",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {name}
+    </Box>
+  );
+}
 
 export interface WorkflowGraphThumbnailProps {
   graphData: WorkflowGraphSurfaceData;
-  description: string;
 }
 
 /**
  * Read-only miniature of a whole Diagram or workflow graph. Saved authored
  * positions win; otherwise the remembered layout engine arranges the graph.
- * Every node and connection is drawn as a plain, text-free shape scaled so
- * the whole graph fits the box at any aspect ratio, with no interaction.
+ * The entire graph fits proportionally, with role colors and icons, group
+ * boundaries and readable names.
  */
 export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
   graphData,
-  description,
 }) => {
   const hydratedGraphData = useMemo(
     () => hydrateWorkflowGraphEdges(graphData),
     [graphData],
   );
+  // The miniature keeps the opened Diagram's footprints, spacing and colors.
+  const { presentation, positionSpread, canvasColor, architectureEdgeColor } =
+    useDiagramPresentationStyle(hydratedGraphData.workflow);
   const authoredPositions = useMemo(
     () =>
-      hydratedGraphData.layout
-        ? new Map(
-            hydratedGraphData.layout.nodes.flatMap(({ node, position }) =>
-              node.kind === "persistedWorkItem"
-                ? [[node.workItemId, position] as const]
-                : [],
-            ),
-          )
-        : undefined,
-    [hydratedGraphData.layout],
+      getSavedDisplayPositions(
+        hydratedGraphData.layout,
+        DEFAULT_WORKFLOW_GRAPH_SIZE_MODE,
+        positionSpread,
+      ),
+    [hydratedGraphData.layout, positionSpread],
   );
   const baseModel = useMemo(
     () =>
       buildWorkflowGraphModel(hydratedGraphData, {
         disableLinks: true,
         authoredPositions,
+        presentation,
       }),
-    [authoredPositions, hydratedGraphData],
+    [authoredPositions, hydratedGraphData, presentation],
   );
   const hasAuthoredLayout = Boolean(authoredPositions?.size);
   const thumbnailGroups = useMemo(
@@ -7483,8 +8709,8 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
               {
                 id: node.id,
                 title: node.data.title,
-                width: node.data.sizeConfig.nodeSize,
-                height: node.data.sizeConfig.nodeSize,
+                width: node.data.cardSize.width,
+                height: node.data.cardSize.height,
               },
             ]
           : [],
@@ -7504,13 +8730,13 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
         ? buildWorkflowGraphModel(hydratedGraphData, {
             disableLinks: true,
             authoredPositions: comparison.positions,
+            presentation,
           })
         : baseModel,
-    [baseModel, comparison.positions, hydratedGraphData],
+    [baseModel, comparison.positions, hydratedGraphData, presentation],
   );
   const theme = useTheme();
-  // Plain shapes with no text: the miniature conveys structure only, and the
-  // viewBox always contains every node whatever the graph's aspect ratio.
+  const [measureRef, width] = useElementWidth();
   const shapes = useMemo(() => {
     const boxes = new Map(
       graphModel.nodes.map((node) => {
@@ -7522,16 +8748,21 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
             y: node.position.y,
             ...size,
             round: node.type === WORKFLOW_STEP_NODE_TYPE,
+            architecture:
+              node.type === WORKFLOW_STEP_NODE_TYPE
+                ? node.data.architecture
+                : undefined,
+            colors: getThumbnailElementColors(node),
           },
         ] as const;
       }),
     );
     if (boxes.size === 0) return null;
-    const all = Array.from(boxes.values());
-    const minX = Math.min(...all.map((box) => box.x));
-    const minY = Math.min(...all.map((box) => box.y));
-    const maxX = Math.max(...all.map((box) => box.x + box.width));
-    const maxY = Math.max(...all.map((box) => box.y + box.height));
+    const boundaryBoxes = computeBoundaryBoxes(
+      thumbnailGroups,
+      Array.from(boxes, ([id, box]) => ({ id, ...box })),
+    );
+    const bounds = unionDiagramRects([...boxes.values(), ...boundaryBoxes])!;
     const pad = WORKFLOW_GRAPH_THUMBNAIL_PADDING;
     const lines = graphModel.edges.flatMap((edge) => {
       const source = boxes.get(edge.source);
@@ -7549,52 +8780,99 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
         : [];
     });
     return {
-      viewBox: `${minX - pad} ${minY - pad} ${maxX - minX + pad * 2} ${
-        maxY - minY + pad * 2
-      }`,
+      x: bounds.x - pad,
+      y: bounds.y - pad,
+      width: bounds.width + pad * 2,
+      height: bounds.height + pad * 2,
       boxes: Array.from(boxes.entries()),
+      boundaryBoxes,
       lines,
-      strokeScale: Math.max(maxX - minX, maxY - minY) / 300,
+      strokeScale: Math.max(bounds.width, bounds.height) / 300,
     };
-  }, [graphModel.edges, graphModel.nodes]);
+  }, [graphModel.edges, graphModel.nodes, thumbnailGroups]);
 
   if (comparison.pending) {
     return <VisualArtifactPreviewLoading testId="diagram-thumbnail-loading" />;
   }
 
+  const scale = shapes
+    ? Math.min(
+        width / shapes.width,
+        VISUAL_ARTIFACT_PREVIEW_HEIGHT / shapes.height,
+      )
+    : 0;
+  // Everything drawn over the picture is placed in the card's own pixels.
+  const toPreviewRect = (rect: DiagramRect): DiagramRect => {
+    const origin = shapes ?? { x: 0, y: 0, width: 0, height: 0 };
+    return {
+      x: (width - origin.width * scale) / 2 + (rect.x - origin.x) * scale,
+      y:
+        (VISUAL_ARTIFACT_PREVIEW_HEIGHT - origin.height * scale) / 2 +
+        (rect.y - origin.y) * scale,
+      width: rect.width * scale,
+      height: rect.height * scale,
+    };
+  };
+  const strokeWidth = Math.max(2, (shapes?.strokeScale ?? 0) * 2);
+  const previewBoundaries =
+    scale > 0
+      ? (shapes?.boundaryBoxes ?? []).map((box) => ({
+          ...box,
+          ...toPreviewRect(box),
+        }))
+      : [];
+  // An element's outline reaches half its width past the element.
+  const previewElementRects = (shapes?.boxes ?? []).map(([, box]) =>
+    toPreviewRect({
+      x: box.x - strokeWidth / 2,
+      y: box.y - strokeWidth / 2,
+      width: box.width + strokeWidth,
+      height: box.height + strokeWidth,
+    }),
+  );
+
   return (
-    <VisualArtifactPreviewContent
-      caption={description}
-      captionTestId="diagram-thumbnail-description"
-    >
+    <VisualArtifactPreviewContent>
       <Box
+        {...DIAGRAM_DRAWING_ATTRIBUTES}
+        ref={measureRef}
+        data-diagram-preview
         data-testid="workflow-graph-thumbnail"
         aria-hidden
         sx={{
+          ...diagramDrawingFontSx,
           position: "relative",
           width: "100%",
           height: "100%",
           overflow: "hidden",
           borderRadius: 1,
           pointerEvents: "none",
-          bgcolor:
-            theme.palette.mode === "dark"
-              ? theme.palette.grey[900]
-              : theme.palette.grey[100],
+          bgcolor: canvasColor,
         }}
       >
+        <DiagramThumbnailBoundaries
+          boxes={previewBoundaries}
+          scale={scale}
+          isArchitecture={presentation.kind === "architecture"}
+        />
         {shapes && (
           <svg
+            // Positioned so connections and elements paint above boundaries.
+            style={{ position: "relative" }}
             width="100%"
             height="100%"
-            viewBox={shapes.viewBox}
+            viewBox={`${shapes.x} ${shapes.y} ${shapes.width} ${shapes.height}`}
             preserveAspectRatio="xMidYMid meet"
           >
             {shapes.lines.map((line) => (
               <line
                 key={line.id}
                 {...{ x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 }}
-                stroke={theme.palette.text.secondary}
+                stroke={
+                  presentation.kind === "architecture"
+                    ? architectureEdgeColor
+                    : theme.palette.text.secondary
+                }
                 strokeWidth={Math.max(2, shapes.strokeScale * 1.5)}
               />
             ))}
@@ -7606,14 +8884,118 @@ export const WorkflowGraphThumbnail: React.FC<WorkflowGraphThumbnailProps> = ({
                 y={box.y}
                 width={box.width}
                 height={box.height}
-                rx={Math.min(box.width, box.height) / (box.round ? 6 : 10)}
-                fill={theme.palette.background.paper}
-                stroke={theme.palette.primary.main}
-                strokeWidth={Math.max(2, shapes.strokeScale * 2)}
+                data-diagram-presentation={
+                  box.architecture ? "architecture" : "default"
+                }
+                rx={
+                  Math.min(box.width, box.height) /
+                  (box.architecture ? 24 : box.round ? 6 : 10)
+                }
+                fill={box.colors?.fill ?? theme.palette.background.paper}
+                stroke={box.colors?.fill ?? DIAGRAM_NEUTRAL_OUTLINE}
+                strokeWidth={strokeWidth}
               />
             ))}
           </svg>
         )}
+        {shapes &&
+          scale > 0 &&
+          graphModel.nodes.map((node) => {
+            if (node.type !== WORKFLOW_STEP_NODE_TYPE) {
+              return null;
+            }
+
+            const size = getThumbnailNodeSize(node);
+            const {
+              x: left,
+              y: top,
+              width: boxWidth,
+              height: boxHeight,
+            } = toPreviewRect({ ...node.position, ...size });
+            const iconSize = Math.min(18, boxWidth * 0.65, boxHeight * 0.65);
+            const labelWidth = boxWidth - iconSize - 12;
+            const labelLeft = node.position.x + (iconSize + 6) / scale;
+            const canShowName =
+              labelWidth >= 40 &&
+              boxHeight >= 32 &&
+              !shapes.boxes.some(
+                ([id, box]) =>
+                  id !== node.id &&
+                  box.round &&
+                  box.x < node.position.x + size.width &&
+                  box.x + box.width > labelLeft &&
+                  box.y < node.position.y + size.height &&
+                  box.y + box.height > node.position.y,
+              );
+            const Icon =
+              node.data.diagramRoleIcon ?? getDiagramRoleIcon("GENERIC");
+            // Start and End sit on their round badge, sized to the icon so
+            // the card keeps its height; the element itself stays neutral.
+            const markerColors = getDiagramMarkerBadgeColors(
+              node.data.diagramRoleKey,
+              theme.palette.mode,
+            );
+            const roleIcon = markerColors ? (
+              <Box
+                component="span"
+                data-testid="diagram-thumbnail-marker-badge"
+                data-diagram-marker={node.data.diagramRoleKey}
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  width: iconSize,
+                  height: iconSize,
+                  borderRadius: "50%",
+                  bgcolor: markerColors.background,
+                  color: markerColors.color,
+                }}
+              >
+                <Icon
+                  data-testid="diagram-thumbnail-role-icon"
+                  sx={{ fontSize: iconSize * 0.8 }}
+                />
+              </Box>
+            ) : (
+              <Icon
+                data-testid="diagram-thumbnail-role-icon"
+                sx={{ fontSize: iconSize, flexShrink: 0 }}
+              />
+            );
+
+            return (
+              <Box
+                key={node.id}
+                sx={{
+                  position: "absolute",
+                  left,
+                  top,
+                  width: boxWidth,
+                  height: boxHeight,
+                  display: "flex",
+                  justifyContent: "center",
+                  alignItems: "center",
+                  gap: "4px",
+                  color: getThumbnailElementColors(node)
+                    ? ARCHITECTURE_TEXT_COLOR
+                    : "text.primary",
+                }}
+              >
+                {roleIcon}
+                {canShowName && (
+                  <DiagramThumbnailName
+                    name={node.data.title}
+                    width={labelWidth}
+                  />
+                )}
+              </Box>
+            );
+          })}
+        <DiagramThumbnailGroupNames
+          boxes={previewBoundaries}
+          elementRects={previewElementRects}
+        />
       </Box>
     </VisualArtifactPreviewContent>
   );

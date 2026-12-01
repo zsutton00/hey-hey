@@ -15,15 +15,12 @@ import type { RunStore } from '../../run-store/run-store';
  */
 
 import { z } from 'zod';
-import Ajv from 'ajv';
-import addFormats from 'ajv-formats';
-import type {
-  ApiErrorResponse,
-  CreateReportCompletedAttemptError,
-  CreateReportValidationError,
-  CreateReportValidationIssue,
-} from '@hey-hey/contracts/api/models';
-import { reportErrorSchemas } from '../../shared/api/generated/report-error-schemas';
+import type { CreateReportValidationIssue } from '@hey-hey/contracts/api/models';
+import {
+  parsePlatformError,
+  parseValidationError,
+  parseCompletedAttempt,
+} from '../../shared/api/report-error-validators';
 import { extractOrganizationIdFromToken } from '../../auth/index';
 import { NOOP_LOGGER, type ServerLogger } from '../../server/logger';
 import type { ReportEmissionEvents } from './report-emission-events';
@@ -38,21 +35,10 @@ const reportGuidanceSchema = z.object({
   actions: z.array(z.string()),
 });
 
-const errorValidator = new Ajv({ strict: false });
-addFormats(errorValidator);
-const parsePlatformError = errorValidator.compile<ApiErrorResponse>(
-  reportErrorSchemas.ApiErrorResponse,
-);
-const parseValidationError = errorValidator.compile<CreateReportValidationError>(
-  reportErrorSchemas.CreateReportValidationError,
-);
-const parseCompletedAttempt = errorValidator.compile<CreateReportCompletedAttemptError>(
-  reportErrorSchemas.CreateReportCompletedAttemptError,
-);
-
 const reportResourceSchema = z
   .object({
     id: z.string().min(1).optional(),
+    createdAt: z.string().datetime({ offset: true }).optional(),
     mention: z.string().min(1).optional(),
     reportGuidance: reportGuidanceSchema.optional(),
   })
@@ -151,6 +137,8 @@ export interface CreateReportProxyResult {
    * Run's report-chain invariant.
    */
   reportId: string;
+  /** Platform creation time, when the response carries the created report. */
+  createdAt?: string;
 }
 
 export class CreateReportProxyError extends Error {
@@ -370,9 +358,11 @@ export class CreateReportProxy {
       });
     }
 
+    const createdAt = parsed.data.data?.createdAt;
     return {
       content,
       reportId: payload.reportId,
+      ...(createdAt ? { createdAt } : {}),
     };
   }
 }

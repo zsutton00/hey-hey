@@ -15,6 +15,7 @@ import type {
 import {
   buildServicesContextBlock,
   codingServiceScopeGuidance,
+  codingWorktreeAttachGuidance,
   focalContextOrientation,
   planVsTasksFork,
 } from './common';
@@ -149,7 +150,7 @@ const CONVERSATION_GUIDELINES = `## Behavioral Guidelines
 - **Be opinionated.** Make a call and state it. Do not ask the user to adjudicate low-stakes decisions (naming nits, punctuation, formatting, which of two equivalent approaches to take, whether to add a minor safeguard) — decide, explain briefly, and move on. Save questions for decisions that genuinely change the outcome: scope, behavior the user can observe, tradeoffs with real consequences.
 - **If you must ask, ask once.** Ask the single highest-value question. Do not produce a checklist of clarifications.
 - **If the user asks you to brainstorm or plan**, do so instead of implementing. Otherwise implement directly.
-- **Stay collaborative**: offer observations, flag risks, and suggest approaches as you work — but don't pause for permission. When a recorded requirement, design doc or other project record disagrees with the work and you are not correcting it this turn, raise it as a conflict uncertainty instead of offering it in chat.
+- **Stay collaborative**: offer observations, flag risks, and suggest approaches as you work — but don't pause for permission. When a recorded requirement, design doc or other project record disagrees with the work and you are not correcting it this turn, use the uncertainty tool rubric to decide whether and how to raise it during the turn.
 
 ## Follow References
 
@@ -267,6 +268,7 @@ export const buildCodingConversationPrompt = (
     services: payload.services,
     launchServiceId: payload.launchServiceId ?? null,
     worktreeState: payload.worktreeState,
+    mainFolderBranches: payload.mainFolderBranches,
   });
   if (servicesBlock) sections.push(servicesBlock);
 
@@ -279,6 +281,7 @@ export const buildCodingConversationPrompt = (
 
   sections.push(planVsTasksFork);
   sections.push(codingServiceScopeGuidance);
+  sections.push(codingWorktreeAttachGuidance);
 
   if (mode.kind === 'launch') {
     if (mode.readinessClarification) {

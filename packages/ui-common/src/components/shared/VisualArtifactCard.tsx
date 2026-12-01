@@ -1,9 +1,7 @@
 import { Box, ButtonBase, ThemeProvider, Typography } from "@mui/material";
 import React, { useEffect, useRef, useState } from "react";
-import {
-  type WorkItemTypeSectionDefinition,
-  WorkItemTypeSectionDefinitionKindEnum,
-} from "../../api";
+import { WorkItemTypeSectionDefinitionKindEnum } from "../../api";
+import { DIAGRAM_TASK_TYPE } from "../../constants/taskTypes";
 import { usePreviewHost } from "../../contexts/PreviewHostContext";
 import { createHeyTheme } from "../../contexts/ThemeContext";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
@@ -14,13 +12,17 @@ import {
   getEntityIcon,
   resolveWorkItemIconPresentation,
 } from "../../utils/entityIcons";
-import { getTaskSectionContent } from "../../utils/workItemSections";
+import {
+  getTaskSectionContent,
+  selectInlineWorkItemSections,
+  selectWorkItemSections,
+} from "../../utils/workItemSections";
 import { Card } from "../Card";
 import { DiagramThumbnail } from "./DiagramThumbnail";
 import { useRefElementWidth } from "./useRefElementWidth";
 import { HtmlCssSectionThumbnail } from "./HtmlCssSectionThumbnail";
 import { StructuredMockupSectionThumbnail } from "./StructuredMockupSectionThumbnail";
-import { MOCKUP_TYPE_KEY, type VisualArtifact } from "./visualArtifacts";
+import { type VisualArtifact } from "./visualArtifacts";
 import {
   VISUAL_ARTIFACT_PREVIEW_HEIGHT,
   VISUAL_ARTIFACT_THUMBNAIL_HEIGHT,
@@ -64,11 +66,6 @@ const PREVIEW_CARD_PALETTE_VARIABLES = {
   "--mui-palette-heyhey-main": LIGHT.heyhey.main,
 } as const;
 
-const MOCKUP_SECTION_KINDS = new Set<string>([
-  WorkItemTypeSectionDefinitionKindEnum.HtmlCss,
-  WorkItemTypeSectionDefinitionKindEnum.StructuredMockup,
-]);
-
 const useNearViewport = (ref: React.RefObject<HTMLElement | null>): boolean => {
   const [isNear, setIsNear] = useState(
     () => typeof IntersectionObserver === "undefined",
@@ -96,19 +93,16 @@ const MockupPreview: React.FC<{
   organizationId: string;
   projectId: string;
   mockupId: string;
+  typeKey: string;
   width: number;
-}> = ({ organizationId, projectId, mockupId, width }) => {
+}> = ({ organizationId, projectId, mockupId, typeKey, width }) => {
   const { workItem, isFetched } = useWorkItem(
     organizationId,
     "task",
     mockupId,
     { projectId },
   );
-  const typeQuery = useWorkItemTypeByKey(
-    organizationId,
-    projectId,
-    MOCKUP_TYPE_KEY,
-  );
+  const typeQuery = useWorkItemTypeByKey(organizationId, projectId, typeKey);
 
   if (!isFetched || !typeQuery.isFetched || width <= 0) {
     return (
@@ -116,16 +110,24 @@ const MockupPreview: React.FC<{
     );
   }
 
-  // The mockup section is found by its declared kind, never by section key.
-  const sections: readonly WorkItemTypeSectionDefinition[] =
-    typeQuery.workItemTypeDefinition?.sections ?? [];
-  const mockup = sections
-    .filter((definition) => MOCKUP_SECTION_KINDS.has(definition.kind ?? ""))
-    .map((definition) => ({
-      definition,
-      content: getTaskSectionContent(workItem?.sections, definition.key),
-    }))
-    .find(({ content }) => content.trim().length > 0);
+  const selection = selectInlineWorkItemSections(
+    selectWorkItemSections({
+      typeKey: workItem?.type,
+      definition: typeQuery.error
+        ? undefined
+        : typeQuery.workItemTypeDefinition,
+      isFetched: typeQuery.isFetched,
+    }),
+  );
+  const mockup =
+    selection.status === "resolved"
+      ? selection.sections
+          .map((definition) => ({
+            definition,
+            content: getTaskSectionContent(workItem?.sections, definition.key),
+          }))
+          .find(({ content }) => content.trim().length > 0)
+      : undefined;
 
   if (!mockup) {
     return (
@@ -190,6 +192,7 @@ const MockupPreview: React.FC<{
 
 export interface VisualArtifactCardProps {
   artifact: VisualArtifact;
+  previewPresentation?: "page" | "content";
   organizationId: string;
   projectId: string;
 }
@@ -201,6 +204,7 @@ export interface VisualArtifactCardProps {
  */
 export const VisualArtifactCard: React.FC<VisualArtifactCardProps> = ({
   artifact,
+  previewPresentation = "page",
   organizationId,
   projectId,
 }) => {
@@ -208,7 +212,7 @@ export const VisualArtifactCard: React.FC<VisualArtifactCardProps> = ({
   const previewRef = useRef<HTMLDivElement | null>(null);
   const isNear = useNearViewport(previewRef);
   const width = useRefElementWidth(previewRef);
-  const isDiagram = artifact.typeKey !== MOCKUP_TYPE_KEY;
+  const isDiagram = artifact.typeKey === DIAGRAM_TASK_TYPE;
   const testId = `visual-artifact-card-${artifact.entityId}`;
   const typeQuery = useWorkItemTypeByKey(
     organizationId,
@@ -227,7 +231,17 @@ export const VisualArtifactCard: React.FC<VisualArtifactCardProps> = ({
   const colors = presentation?.colors ?? getEntityColors(artifact.typeKey);
 
   const handleOpen = (): void => {
-    previewHost.openPreview(createOpenItemEntity("task", artifact.entityId));
+    const entity = createOpenItemEntity("task", artifact.entityId);
+    previewHost.openPreview(
+      previewPresentation === "content"
+        ? {
+            ...entity,
+            presentation: "content",
+            visual: isDiagram ? "diagram" : "mockup",
+            title: artifact.displayName,
+          }
+        : entity,
+    );
   };
 
   return (
@@ -305,6 +319,7 @@ export const VisualArtifactCard: React.FC<VisualArtifactCardProps> = ({
                   organizationId={organizationId}
                   projectId={projectId}
                   mockupId={artifact.entityId}
+                  typeKey={artifact.typeKey}
                   width={width}
                 />
               )}

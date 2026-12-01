@@ -22,6 +22,7 @@ export interface StructuredMockupSectionRendererProps {
   content: WorkItemStructuredMockupSectionContent | string | unknown;
   definition: WorkItemTypeSectionDefinition;
   context: HtmlCssRenderingContext;
+  centerCanvas?: boolean;
   materializedProposalId?: string;
   organizationId?: string;
   projectId?: string;
@@ -36,6 +37,7 @@ export const StructuredMockupSectionRenderer: React.FC<
   content,
   definition,
   context,
+  centerCanvas = false,
   materializedProposalId,
   organizationId,
   projectId,
@@ -109,6 +111,7 @@ export const StructuredMockupSectionRenderer: React.FC<
           minWidth: context === "page" ? (resolvedSize?.width ?? 0) : 0,
           height: resolvedSize?.height ?? "auto",
           minHeight: 80,
+          marginInline: centerCanvas ? "auto" : undefined,
           overflow: "auto",
           contain: "layout paint style",
           isolation: "isolate",

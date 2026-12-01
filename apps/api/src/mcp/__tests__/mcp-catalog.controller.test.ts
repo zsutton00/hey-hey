@@ -1,8 +1,6 @@
 import { McpCatalogController } from '../mcp-catalog.controller';
 import {
   unifiedSearchParameters,
-  taskSearchParameters,
-  planSearchParameters,
   getHelpNodeOutput,
   getHelpNodeParameters,
   helpSearchOutput,
@@ -30,8 +28,6 @@ function mockTool(
 ): DiscoveredCapability<ToolMetadata> {
   const parametersMap: Record<string, unknown> = {
     unified_search: unifiedSearchParameters,
-    task_search: taskSearchParameters,
-    plan_search: planSearchParameters,
     search_help: helpSearchParameters,
     get_help_node: getHelpNodeParameters,
     get_diagram: getDiagramParameters,
@@ -69,8 +65,6 @@ function mockRegistry(
 
 const SEARCH_TOOLS = [
   mockTool('unified_search', 'Search across all content types'),
-  mockTool('task_search', 'Search for tasks within a project'),
-  mockTool('plan_search', 'Search for plans within a project'),
   mockTool('search_help', 'Search the global published Help corpus'),
   mockTool('get_help_node', 'Open one canonical published Help node'),
 ];
@@ -101,8 +95,8 @@ describe('McpCatalogController', () => {
     const controller = new McpCatalogController(mockRegistry(REGISTERED_TOOLS));
     const result = controller.getToolCatalog();
 
-    expect(result.tools).toHaveLength(9);
-    expect(result.count).toBe(9);
+    expect(result.tools).toHaveLength(7);
+    expect(result.count).toBe(7);
   });
 
   it('includes tool metadata with schemas', () => {
@@ -124,8 +118,6 @@ describe('McpCatalogController', () => {
     const names = tools.map((t) => t.name);
 
     expect(names).toContain('unified_search');
-    expect(names).toContain('task_search');
-    expect(names).toContain('plan_search');
     expect(names).toContain('search_help');
     expect(names).toContain('get_help_node');
     expect(names).toContain('get_report_schema');

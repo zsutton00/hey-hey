@@ -58,6 +58,7 @@ const PROMPT_TYPES = [
   'free_form',
   'debug',
   'research',
+  'system_design',
   'run_eval',
   'quick',
   'daily_session',

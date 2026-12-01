@@ -65,6 +65,8 @@ export const DesignDocUpdateRenderer: React.FC<{
     inputProposal,
     inputExisting,
   );
+  const showFinalContent =
+    presentationAction !== ProposalAction.VersionedUpdate;
   const { isApplied, collapsible, expanded, toggleExpanded } =
     useUpdateProposalExpansion(
       inputProposal,
@@ -72,6 +74,7 @@ export const DesignDocUpdateRenderer: React.FC<{
       presentationAction,
       hideDiff,
       !!overrides?.startExpanded,
+      !!overrides?.hideHeader,
     );
 
   const pathService = usePathService();
@@ -150,7 +153,7 @@ export const DesignDocUpdateRenderer: React.FC<{
           <Collapse in={expanded && !hideDiff}>
             <Stack spacing={1.5}>
               {notice}
-              {isApplied ? (
+              {isApplied && showFinalContent ? (
                 <Box sx={{ px: 1 }}>
                   <MarkdownRenderer allowMentionEscapes>
                     {newContent}

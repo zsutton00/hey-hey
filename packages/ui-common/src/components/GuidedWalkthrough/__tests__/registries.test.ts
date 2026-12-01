@@ -38,6 +38,7 @@ const idle: WalkthroughActionState = {
   currentPage: null,
   discussModal: null,
   promptReady: false,
+  discussModeLabel: null,
   sectionExpanded: () => null,
   createServiceForm: null,
 };

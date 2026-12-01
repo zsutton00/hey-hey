@@ -1,4 +1,7 @@
-import { AgentSessionConfigEntityConversationV1EffortEnum } from '@hey-hey/contracts/agent-bridge/models';
+import {
+  AgentSessionConfigEntityConversationV1EffortEnum,
+  SessionMethod,
+} from '@hey-hey/contracts/agent-bridge/models';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -16,6 +19,8 @@ const isProjectAssistantConfig = (value: unknown): boolean =>
 const entityConversationEfforts: ReadonlySet<string> = new Set(
   Object.values(AgentSessionConfigEntityConversationV1EffortEnum),
 );
+
+const sessionMethods: ReadonlySet<string> = new Set(Object.values(SessionMethod));
 
 const isUuid = (value: unknown): value is string =>
   typeof value === 'string' &&
@@ -58,6 +63,8 @@ export const isAgentSessionConfig = (value: unknown): boolean => {
       (value['projectAssistant'] === undefined ||
         isProjectAssistantConfig(value['projectAssistant'])) &&
       isOptionalBoolean(value['disableCodexSystemPrompt']) &&
+      (value['method'] === undefined ||
+        (typeof value['method'] === 'string' && sessionMethods.has(value['method']))) &&
       (value['verifyFeature'] === undefined || isVerifyFeatureConfig(value['verifyFeature']))
     );
   }

@@ -205,6 +205,7 @@ export function useEvalRunSession(): UseEvalRunSessionReturn {
                 kind: "agent_session",
                 label: t("eval.run.sessionTitle"),
                 sessionType: AgentSessionType.ProjectConversation,
+                evalRunRoute: { evalId: run.payload.evalId, runId: run.id },
               },
             ),
           );

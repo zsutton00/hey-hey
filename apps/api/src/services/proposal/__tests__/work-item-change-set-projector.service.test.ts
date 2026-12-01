@@ -6,6 +6,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { PlanSubmissionAdmissionService } from '../../plan/plan-submission-admission.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import type {
+  WorkItemChangeSetIdentity,
   WorkItemChangeSetOperation,
   WorkItemChangeSetValidationRequest,
 } from '@hey-hey/contracts/api/models';
@@ -210,6 +211,16 @@ async function createProjector(
                       key: 'DIAGRAM_REFERENCE' as const,
                       label: 'Diagram reference',
                       notation: 'frame' as const,
+                    },
+                    {
+                      key: 'START' as const,
+                      label: 'Start',
+                      notation: 'box' as const,
+                    },
+                    {
+                      key: 'END' as const,
+                      label: 'End',
+                      notation: 'box' as const,
                     },
                   ],
                   referenceTargets: [
@@ -3663,6 +3674,347 @@ describe('UX flow constraints', () => {
     expect(projected.issues.map((issue) => issue.code)).toContain(
       'transition_role_requires_flow_relationship',
     );
+  });
+});
+
+describe('Process Diagram Start and End markers', () => {
+  const FEATURE = '91919191-9191-4191-8191-919191919191';
+  const DIAGRAM = '92929292-9292-4292-8292-929292929292';
+  const OTHER_DIAGRAM = '93939393-9393-4393-8393-939393939393';
+  const RECEIVE = '94949494-9494-4494-8494-949494949494';
+  const VALIDATE = '95959595-9595-4595-8595-959595959595';
+  const PUBLISH = '96969696-9696-4696-8696-969696969696';
+  const CANCEL = '97979797-9797-4797-8797-979797979797';
+
+  const existing = (id: string) => ({ refType: 'existing' as const, id });
+  const temporary = (tempId: string) => ({
+    refType: 'temporary' as const,
+    tempId,
+  });
+  const MISSING_CODES = ['missing_process_start', 'missing_process_end'];
+
+  type StoredElement = { id: string; name: string; role: string };
+  /** A stored Diagram of the given kind with its elements' stored roles. */
+  async function project(
+    stored: { kind: string; elements: StoredElement[] },
+    operations: WorkItemChangeSetOperation[],
+    root: WorkItemChangeSetIdentity = existing(DIAGRAM),
+  ) {
+    const { projector, prisma } = await createProjector(
+      undefined,
+      undefined,
+      true,
+    );
+    const rows = [
+      persistedTask(FEATURE, 'Plan generation', 'FEATURE'),
+      {
+        ...persistedTask(
+          DIAGRAM,
+          'Plan generation process',
+          'DIAGRAM',
+          FEATURE,
+        ),
+        parentTask: { type: 'FEATURE' },
+        sections: [
+          {
+            key: 'diagramMetadata',
+            materializedMarkdown: JSON.stringify({
+              kind: stored.kind,
+              level: 'OVERVIEW',
+            }),
+          },
+        ],
+      },
+      {
+        ...persistedTask(
+          OTHER_DIAGRAM,
+          'Plan review process',
+          'DIAGRAM',
+          FEATURE,
+        ),
+        parentTask: { type: 'FEATURE' },
+        sections: [
+          {
+            key: 'diagramMetadata',
+            materializedMarkdown: JSON.stringify({
+              kind: 'PROCESS',
+              level: 'OVERVIEW',
+            }),
+          },
+        ],
+      },
+      ...stored.elements.map(({ id, name, role }) => ({
+        ...persistedTask(id, name, 'DIAGRAM_ELEMENT', DIAGRAM),
+        parentTask: { type: 'DIAGRAM' },
+        sections: [
+          {
+            key: 'diagramElementMetadata',
+            materializedMarkdown: JSON.stringify({ role }),
+          },
+        ],
+      })),
+    ];
+    (prisma.db.task.findMany as jest.Mock).mockImplementation(
+      async ({ where }) =>
+        rows.filter(
+          (row) =>
+            where.id?.in?.includes(row.id) ||
+            where.id === row.id ||
+            (where.parentTaskId && row.parentTaskId === where.parentTaskId),
+        ),
+    );
+
+    return projector.project({
+      organizationId,
+      projectId,
+      request: { root, operations },
+    });
+  }
+
+  const markerCodes = (result: { issues: Array<{ code: string }> }) =>
+    result.issues
+      .map((issue) => issue.code)
+      .filter((code) => MISSING_CODES.includes(code))
+      .sort();
+
+  const withMarkers: StoredElement[] = [
+    { id: RECEIVE, name: 'User requests plan generation', role: 'START' },
+    { id: VALIDATE, name: 'Validate request', role: 'GENERIC' },
+    { id: PUBLISH, name: 'Plan published', role: 'END' },
+  ];
+  const withoutMarkers: StoredElement[] = [
+    { id: RECEIVE, name: 'Receive request', role: 'GENERIC' },
+    { id: VALIDATE, name: 'Validate request', role: 'GENERIC' },
+  ];
+
+  /** A new Diagram of `kind` under the Feature, with elements of these roles. */
+  function createDiagram(
+    kind: string,
+    roles: string[],
+  ): WorkItemChangeSetOperation[] {
+    return [
+      {
+        op: 'workItem.create',
+        ref: temporary('diagram'),
+        name: 'Checkout process',
+        type: 'DIAGRAM',
+        parent: existing(FEATURE),
+      },
+      {
+        op: 'section.replace',
+        ref: temporary('diagram'),
+        key: 'diagramMetadata',
+        content: { kind, level: 'OVERVIEW' },
+      },
+      ...roles.flatMap((role, index): WorkItemChangeSetOperation[] => [
+        {
+          op: 'workItem.create',
+          ref: temporary(`element-${index}`),
+          name: `Step ${index + 1}`,
+          type: 'DIAGRAM_ELEMENT',
+          parent: temporary('diagram'),
+        },
+        {
+          op: 'section.replace',
+          ref: temporary(`element-${index}`),
+          key: 'diagramElementMetadata',
+          content: { role },
+        },
+      ]),
+    ];
+  }
+
+  const setRole = (id: string, role: string): WorkItemChangeSetOperation => ({
+    op: 'section.replace',
+    ref: existing(id),
+    key: 'diagramElementMetadata',
+    content: { role },
+  });
+
+  it.each([
+    ['a START and no END', ['START', 'GENERIC'], ['missing_process_end']],
+    [
+      'neither marker',
+      ['GENERIC', 'GENERIC'],
+      ['missing_process_end', 'missing_process_start'],
+    ],
+  ])(
+    'rejects creating a Process Diagram with %s',
+    async (_label, roles, codes) => {
+      const result = await project(
+        { kind: 'GENERAL', elements: [] },
+        createDiagram('PROCESS', roles),
+        temporary('diagram'),
+      );
+
+      expect(result.valid).toBe(false);
+      expect(markerCodes(result)).toEqual(codes);
+      expect(result.issues).toContainEqual(
+        expect.objectContaining({
+          field: 'nodes.temporary:diagram.sections.diagramMetadata',
+          code: codes[0],
+        }),
+      );
+    },
+  );
+
+  it('accepts a new Process Diagram with one START and two ENDs', async () => {
+    const result = await project(
+      { kind: 'GENERAL', elements: [] },
+      createDiagram('PROCESS', ['START', 'GENERIC', 'END', 'END']),
+      temporary('diagram'),
+    );
+
+    expect(markerCodes(result)).toEqual([]);
+  });
+
+  it.each(['GENERAL', 'ARCHITECTURE', 'DYNAMIC', 'DEPLOYMENT'])(
+    'keeps both markers optional on a new %s Diagram',
+    async (kind) => {
+      const result = await project(
+        { kind: 'GENERAL', elements: [] },
+        createDiagram(kind, ['GENERIC']),
+        temporary('diagram'),
+      );
+
+      expect(markerCodes(result)).toEqual([]);
+    },
+  );
+
+  it('rejects switching a marker-less Diagram to Process', async () => {
+    const result = await project(
+      { kind: 'GENERAL', elements: withoutMarkers },
+      [
+        {
+          op: 'section.replace',
+          ref: existing(DIAGRAM),
+          key: 'diagramMetadata',
+          content: { kind: 'PROCESS', level: 'OVERVIEW' },
+        },
+      ],
+    );
+
+    expect(result.valid).toBe(false);
+    expect(markerCodes(result)).toEqual([
+      'missing_process_end',
+      'missing_process_start',
+    ]);
+  });
+
+  it('rejects deleting the only START', async () => {
+    const result = await project({ kind: 'PROCESS', elements: withMarkers }, [
+      { op: 'workItem.delete', ref: existing(RECEIVE) },
+    ]);
+
+    expect(result.valid).toBe(false);
+    expect(markerCodes(result)).toEqual(['missing_process_start']);
+  });
+
+  it('rejects re-roling the only END', async () => {
+    const result = await project({ kind: 'PROCESS', elements: withMarkers }, [
+      setRole(PUBLISH, 'GENERIC'),
+    ]);
+
+    expect(result.valid).toBe(false);
+    expect(markerCodes(result)).toEqual(['missing_process_end']);
+  });
+
+  it('rejects re-roling the only END from an edit on the element alone', async () => {
+    const result = await project(
+      { kind: 'PROCESS', elements: withMarkers },
+      [setRole(PUBLISH, 'GENERIC')],
+      existing(PUBLISH),
+    );
+
+    expect(result.valid).toBe(false);
+    expect(markerCodes(result)).toEqual(['missing_process_end']);
+  });
+
+  it('accepts removing the only START from a General Diagram', async () => {
+    const result = await project({ kind: 'GENERAL', elements: withMarkers }, [
+      { op: 'workItem.delete', ref: existing(RECEIVE) },
+    ]);
+
+    expect(markerCodes(result)).toEqual([]);
+  });
+
+  it('rejects moving the only START to another Diagram', async () => {
+    const result = await project({ kind: 'PROCESS', elements: withMarkers }, [
+      {
+        op: 'workItem.update',
+        ref: existing(RECEIVE),
+        parent: existing(OTHER_DIAGRAM),
+      },
+    ]);
+
+    expect(markerCodes(result)).toEqual(['missing_process_start']);
+  });
+
+  it('accepts deleting one of two STARTs', async () => {
+    const result = await project(
+      {
+        kind: 'PROCESS',
+        elements: [
+          ...withMarkers,
+          { id: CANCEL, name: 'User resumes a draft', role: 'START' },
+        ],
+      },
+      [{ op: 'workItem.delete', ref: existing(RECEIVE) }],
+    );
+
+    expect(markerCodes(result)).toEqual([]);
+  });
+
+  describe('on an older Process Diagram without markers', () => {
+    const older = { kind: 'PROCESS', elements: withoutMarkers };
+
+    it.each<[string, WorkItemChangeSetOperation[], WorkItemChangeSetIdentity]>([
+      [
+        'adding a step',
+        [
+          {
+            op: 'workItem.create',
+            ref: temporary('step'),
+            name: 'Notify reviewer',
+            type: 'DIAGRAM_ELEMENT',
+            parent: existing(DIAGRAM),
+          },
+          {
+            op: 'section.replace',
+            ref: temporary('step'),
+            key: 'diagramElementMetadata',
+            content: { role: 'GENERIC' },
+          },
+        ],
+        existing(DIAGRAM),
+      ],
+      [
+        'editing its description',
+        [
+          {
+            op: 'section.replace',
+            ref: existing(DIAGRAM),
+            key: 'description',
+            content: 'How a plan request is validated.',
+          },
+        ],
+        existing(DIAGRAM),
+      ],
+      [
+        'deleting a step',
+        [{ op: 'workItem.delete', ref: existing(VALIDATE) }],
+        existing(DIAGRAM),
+      ],
+      [
+        'changing a step to another role',
+        [setRole(VALIDATE, 'DIAGRAM_REFERENCE')],
+        existing(VALIDATE),
+      ],
+    ])('accepts %s', async (_label, operations, root) => {
+      const result = await project(older, operations, root);
+
+      expect(markerCodes(result)).toEqual([]);
+    });
   });
 });
 

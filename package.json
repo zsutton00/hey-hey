@@ -10,7 +10,6 @@
     "prepare": "if command -v husky >/dev/null 2>&1; then husky; fi",
     "bootstrap": "pnpm install --frozen-lockfile",
     "generate:contracts": "node scripts/generate-contracts.mjs",
-    "generate:check": "node scripts/generate-contracts.mjs --check",
     "generate:verify": "node scripts/generate-contracts.mjs --verify",
     "openapi:identity": "node scripts/openapi-source.cjs --identity",
     "build": "pnpm generate:verify && pnpm --filter @hey-hey/contracts build && pnpm check:controller-producers && pnpm --filter ./apps/ui build && pnpm --filter ./apps/cli build && pnpm --filter ./apps/api build && pnpm --filter @hey-hey/graph-search build",

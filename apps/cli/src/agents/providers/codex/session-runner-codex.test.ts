@@ -9,6 +9,7 @@ import { ExecutionRecorder } from '../execution-recorder/execution-recorder';
 import { ExecutionCaptureSession } from '../execution-recorder/capture-session';
 import { NOOP_LOGGER } from '../../../server/logger';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { CodexNoContextSnapshotError } from '../../../agent-runtime/index';
 import type { LocalContextData } from '../../../shared/agent-bridge-contract/contract';
 import { toServiceId, type RepoMappingStore } from '../../../repo/index';
@@ -40,6 +41,7 @@ import { LocalAgentEndpoint } from '../../../server/local-base-url';
 import { PROVIDER_PLATFORM_PROMPT_DELIVERY_MODE } from '../platform-prompt-delivery';
 import {
   createProviderTestAgentOutputOwner,
+  createWorktreeAttachWaitingTestOwner,
   createProviderTestRepoMappingStore,
   createProviderTestRunStore,
 } from '../provider-owner.test-support';
@@ -1391,6 +1393,78 @@ describe('session-runner-codex', () => {
         },
       },
     });
+  });
+
+  it('raises the output limit of every mounted Hey Hey tool only on Turns that ask for it', async () => {
+    localAgentEndpoint.set('http://127.0.0.1:3847');
+    submissionToolRegistry.register({
+      runId: 'agentic-1',
+      organizationId: 'org-1',
+      projectId: 'project-1',
+      conversationId: 'conv-1',
+      externalAgentNodeId: 'node-1',
+      triggerMessageId: 'message-1',
+      tools: [fakeSubmissionTool],
+    });
+    const runner = new CodexAgentSessionRunner({
+      localAgentEndpoint,
+      submissionToolRegistry,
+      runStore: makeRunStore(),
+      repoStore: makeRepoStore(),
+      oauthClient: createProviderTestOAuthClient(),
+    });
+    const browserMcpMount = {
+      runId: 'agentic-1',
+      projectId: 'project-1',
+      turnId: 't1',
+      token: 'browser-one',
+    };
+    const resumedSession = makeSession({ provider_session_id: 'codex-thread-1' });
+    const serverSchema = z.object({
+      enabled_tools: z.array(z.string()).optional(),
+      tools: z.record(z.string(), z.unknown()).optional(),
+    });
+    const sentConfigSchema = z.object({
+      config: z.object({ mcp_servers: z.record(z.string(), serverSchema) }),
+    });
+    const sentServers = (sent: unknown) => sentConfigSchema.parse(sent).config.mcp_servers;
+    const raised = { output_token_limit: 125_000 };
+
+    await runner.runPrompt({
+      session: makeSession(),
+      prompt: 'research',
+      browserMcpMount,
+      largeToolResults: true,
+    });
+    await runner.resumeSession({
+      session: resumedSession,
+      prompt: 'continue',
+      browserMcpMount,
+      largeToolResults: true,
+    });
+
+    const raisedConfigs = [
+      sdkStartSessionMock.mock.calls[0]?.[0],
+      sdkResumeSessionMock.mock.calls[0]?.[1],
+    ];
+    for (const sent of raisedConfigs) {
+      const servers = sentServers(sent);
+      expect(servers['heyhey-platform']?.tools).toEqual({ get_context: raised });
+      expect(servers['heyhey-submission-tools']?.tools).toEqual({ submit_research: raised });
+      const browser = servers['heyhey-browser'];
+      expect(browser?.enabled_tools).toContain('snapshot');
+      expect(browser?.tools).toEqual(
+        Object.fromEntries((browser?.enabled_tools ?? []).map((name) => [name, raised])),
+      );
+    }
+
+    await runner.resumeSession({ session: resumedSession, prompt: 'write', browserMcpMount });
+
+    const laterServers = sentServers(sdkResumeSessionMock.mock.calls[1]?.[1]);
+    expect(Object.keys(laterServers)).toHaveLength(3);
+    for (const server of Object.values(laterServers)) {
+      expect(server.tools).toBeUndefined();
+    }
   });
 
   it('attaches heyhey-platform MCP to the Codex app-server config', async () => {
@@ -2979,6 +3053,34 @@ describe('session-runner-codex', () => {
   });
 
   // ----- negative paths: RUN_FAILED / SESSION_NOT_FOUND / mismatch ----------
+
+  it('treats the abort that enters a worktree-attach wait as expected control flow', async () => {
+    const runStore = makeRunStore();
+    const agentOutputOwner = createWorktreeAttachWaitingTestOwner();
+    const controller = agentOutputOwner.createAbortController();
+    sdkStartSessionMock.mockImplementation(async () => {
+      emitSdkEvent('thread/started', { thread: { id: 'codex-thread-1' } });
+      controller.abort();
+      throw new Error('Aborted');
+    });
+    const runner = new CodexAgentSessionRunner({
+      localAgentEndpoint,
+      submissionToolRegistry,
+      runStore,
+      repoStore: makeRepoStore(),
+      agentOutputOwner,
+    });
+
+    await expect(
+      runner.runPrompt({
+        session: makeSession(),
+        prompt: 'Attach another worktree.',
+        signal: controller.signal,
+      }),
+    ).resolves.toMatchObject({ providerSessionId: 'codex-thread-1', errorCount: 0 });
+
+    expect(runStore.updateRunStatus).toHaveBeenLastCalledWith('agentic-1', 'idle');
+  });
 
   it('treats an automatically settled Service-scope abort as expected control flow', async () => {
     const runStore = makeRunStore();

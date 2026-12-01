@@ -95,7 +95,7 @@ export const buildProjectReportPrompt = (payload: PreparedProjectReportPromptPay
     '## Writing the report',
     '',
     'Write the summary and the narrative that connects the work: what the evidence together says about the question, and where areas depend on, reinforce or pull against each other. Keep the report organized by product area.',
-    'Spot-check with get_full_entity, get_context, get_edges, list_reports_by_entity, get_report_body, unified_search, task_search or search_features only when a claim needs it.',
+    'Spot-check with get_full_entity, get_context, get_edges, list_reports_by_entity, get_report_body or unified_search (narrowed with workItemTypes when useful) only when a claim needs it.',
     'Excluded subjects may be read only as context for included work; never make one a report subject. When an excluded subject shapes a finding, say so in the body.',
     'Sessions, statuses, counts and timestamps are evidence for a finding, never the finding itself. Do not narrate that a task or session completed; say what changed and why it matters.',
     '',

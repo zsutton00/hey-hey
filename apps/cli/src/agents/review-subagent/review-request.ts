@@ -10,9 +10,11 @@ export const buildCodeReviewRequest = (
   userMessage?: string,
   skillSelection?: AgentSkillSelection,
   runtime?: ImplementRuntimeSelection,
+  includeWalkthrough?: boolean,
 ): LocalRunPromptRequest => {
   const payload: LocalCodeReviewPromptPayload = {
     ...(userMessage !== undefined ? { userMessage } : {}),
+    ...(includeWalkthrough !== undefined ? { includeWalkthrough } : {}),
   };
   return {
     promptType: LocalPromptType.CodeReview,

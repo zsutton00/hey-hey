@@ -222,6 +222,7 @@ export const taskMonitorStateProjection = ({
   return {
     execution,
     availableActions,
+    activeTaskId: context.selectedTaskId,
     outstandingPermissions: requests.map((request) => ({
       interventionId: request.interventionId,
       runId: request.runId,

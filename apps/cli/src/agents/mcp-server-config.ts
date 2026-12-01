@@ -104,10 +104,6 @@ const MCP_TOOL_LIST: readonly McpTool[] = [
   { name: 'get_authoring_guidance', useCases: ['coding', 'general'] },
   { name: 'list_reports_by_entity', useCases: ['coding', 'general'] },
   { name: 'list_features', useCases: ['coding', 'general'] },
-  { name: 'plan_search', useCases: ['coding', 'general'] },
-  { name: 'search_design_docs', useCases: ['coding', 'general'] },
-  { name: 'search_features', useCases: ['coding', 'general'] },
-  { name: 'task_search', useCases: ['coding', 'general'] },
   { name: 'unified_search', useCases: ['coding', 'general'] },
   { name: 'get_entity_identities', useCases: ['coding', 'general'] },
   { name: 'update_edge', useCases: ['coding', 'general'] },
@@ -203,7 +199,7 @@ export const PLAN_SHAPING_MCP_TOOLS: readonly string[] = [
  * Read-only investigation surface for the `research` mode. Curated to the
  * exact set of platform read tools a research turn needs to map the graph
  * surrounding a focal task: context/edges/full-entity for direct neighborhood
- * walks, and the four searches for cross-hierarchy discovery. No `create_*`, `edit_*`,
+ * walks, and `unified_search` for cross-hierarchy discovery. No `create_*`, `edit_*`,
  * `create_edge`, proposal, or report tools — the research handler must not
  * mutate the graph or persist reports as a side effect of its turn.
  */
@@ -215,9 +211,6 @@ export const RESEARCH_MCP_TOOLS: readonly string[] = [
   'get_work_item_type_guidance_batch',
   'unified_search',
   'get_entity_identities',
-  'search_features',
-  'task_search',
-  'search_design_docs',
 ];
 
 /**
@@ -259,10 +252,7 @@ export const SESSION_MONITOR_MCP_TOOLS: readonly string[] = ['get_report_body'];
  * The coordinator's single provider session serves every Turn, so permission
  * and conversation Turns see the same reads; none of them can mutate anything.
  */
-export const TASK_MONITOR_MCP_TOOLS: readonly string[] = [
-  ...SHARED_READ_MCP_TOOLS,
-  'search_design_docs',
-];
+export const TASK_MONITOR_MCP_TOOLS: readonly string[] = [...SHARED_READ_MCP_TOOLS];
 
 /**
  * Project report evidence comes from the host's request-bound reader plus
@@ -277,8 +267,6 @@ export const PROJECT_REPORT_MCP_TOOLS: readonly string[] = [
   'get_edges',
   'unified_search',
   'get_entity_identities',
-  'task_search',
-  'search_features',
   'list_reports_by_entity',
   'get_report_body',
 ];

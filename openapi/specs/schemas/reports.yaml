@@ -1217,6 +1217,10 @@ CommitReportPayload:
                 items:
                   type: string
                   format: uuid
+              requestId:
+                type: string
+                format: uuid
+                description: The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits.
               service:
                 type: string
                 description: Session service id of the repository this commit landed in.
@@ -1668,21 +1672,280 @@ ImplementReportEditPlace:
 ReviewReportDisposition:
   type: string
   description: >
-    Optional durable outcome recorded by Review. CLEAN means the reviewed scope
-    has no remaining findings. FIX_REQUIRED means Review could not safely finish
-    or verify a required high-severity fix. USER_JUDGMENT means only
-    non-blocking suggestions or explicit scope decisions remain for a person to
-    evaluate.
+    Overall verdict saved by historical (V1) REVIEW reports. CLEAN means the
+    reviewed scope had no remaining findings. FIX_REQUIRED means Review could
+    not safely finish or verify a required fix. USER_JUDGMENT means only
+    suggestions or scope decisions remained for a person. New reviews record no
+    overall verdict.
   enum:
     - CLEAN
     - FIX_REQUIRED
     - USER_JUDGMENT
 
-ReviewReportPayload:
+ReviewReportCriterionResult:
+  type: string
+  enum:
+    - MET
+    - NOT_MET
+    - NO_EVIDENCE
+
+ReviewReportCriterionCheck:
+  type: object
+  additionalProperties: false
+  required: [criterion, result, evidence]
+  properties:
+    criterion:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The acceptance criterion or task outcome being checked.
+    result:
+      $ref: "#/ReviewReportCriterionResult"
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: >
+        What shows the result. For NO_EVIDENCE, what was inspected and what is
+        missing.
+
+ReviewReportAssessment:
+  type: object
+  additionalProperties: false
+  required: [taskOutcome, acceptanceCriteria]
+  properties:
+    taskOutcome:
+      allOf:
+        - $ref: "#/ReviewReportCriterionCheck"
+      description: >
+        The task's stated outcome. When the task context is sparse, the recorded
+        session objective where available, stating what was unavailable.
+    acceptanceCriteria:
+      type: array
+      description: One row per acceptance criterion, in the task's order. Empty only when none are recorded.
+      items:
+        $ref: "#/ReviewReportCriterionCheck"
+
+ReviewReportRequirementCheck:
+  type: object
+  additionalProperties: false
   description: >
-    Optional durable findings outcome from Review. Review scope and prior
-    evidence are resolved from the target Agent Session rather than copied into
-    this payload.
+    One current Feature requirement that names the originating task in
+    fulfilledBy, judged on this task's contribution. A requirement can have
+    other fulfillers, and the citation alone is not evidence.
+  required:
+    - featureId
+    - featureName
+    - requirementId
+    - requirement
+    - result
+    - evidence
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature that owns the requirement.
+    featureName:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    requirementId:
+      type: string
+      format: uuid
+      description: Durable identity of the requirement record.
+    requirement:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The requirement statement as Review checked it.
+    result:
+      allOf:
+        - $ref: "#/ReviewReportCriterionResult"
+      description: >
+        MET when evidence shows this task delivers its part, NOT_MET when
+        evidence establishes its part is missing or wrong, NO_EVIDENCE when it
+        could not be verified. Parts other work supplies do not count against
+        this task.
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: >
+        What this task contributes and what shows the result, naming any part
+        other work supplies. For NO_EVIDENCE, what was inspected and what is
+        missing.
+
+ReviewReportRequirementAssessment:
+  type: object
+  additionalProperties: false
+  required: [taskOutcome, acceptanceCriteria, featureRequirements]
+  properties:
+    taskOutcome:
+      allOf:
+        - $ref: "#/ReviewReportCriterionCheck"
+      description: >
+        The task's stated outcome. When the task context is sparse, the recorded
+        session objective where available, stating what was unavailable.
+    acceptanceCriteria:
+      type: array
+      description: One row per acceptance criterion, in the task's order. Empty only when none are recorded.
+      items:
+        $ref: "#/ReviewReportCriterionCheck"
+    featureRequirements:
+      type: array
+      description: >
+        One row per Feature requirement that names the originating task in
+        fulfilledBy. Empty when none does. Other governing requirements and
+        Contracts get no row here.
+      items:
+        $ref: "#/ReviewReportRequirementCheck"
+
+ReviewReportRatingLevel:
+  type: string
+  enum:
+    - LOW
+    - MEDIUM
+    - HIGH
+
+ReviewReportRating:
+  type: object
+  additionalProperties: false
+  required: [level, reason]
+  properties:
+    level:
+      $ref: "#/ReviewReportRatingLevel"
+    reason:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: One line saying why this level applies.
+
+ReviewReportFinding:
+  type: object
+  additionalProperties: false
+  description: >
+    Historical (V2) Review finding. Its ratings keep the meaning they were
+    saved with: correctness is how sure Review was, reachability how often
+    normal use made it happen. New reviews save ReviewReportDefectFinding.
+  required:
+    - title
+    - correctness
+    - reachability
+    - productImpact
+    - evidence
+    - recommendation
+  properties:
+    title:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    correctness:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: How sure Review is that the behavior is wrong.
+    reachability:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        How often normal use makes it happen. LOW for rare or unusual
+        conditions, MEDIUM for occasional normal use, HIGH for routine use.
+    productImpact:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        What the problem costs people using the product, judged against how
+        products normally behave. LOW for a minor issue or one a retry or reload
+        fixes, MEDIUM for a consequential but recoverable result, HIGH for data
+        loss, corruption, unintended exposure or failure of the task's intended
+        outcome.
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The code, tests or recorded sources that establish the finding.
+    recommendation:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The recommended correction or the decision needed.
+
+ReviewReportDefectFinding:
+  type: object
+  additionalProperties: false
+  description: >
+    A demonstrated defect: evidence shows the behavior departs from what is
+    expected, and a code-backed user action or system event triggers it. How
+    sure Review is decides whether to file a finding at all; it is not a
+    rating. The three ratings are judged independently and never combined.
+  required:
+    - title
+    - behaviorMismatch
+    - frequency
+    - productImpact
+    - evidence
+    - recommendation
+  properties:
+    title:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    behaviorMismatch:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        How far the observed or code-demonstrated behavior departs from what is
+        expected. LOW when it is mostly as expected with a small visible
+        departure, MEDIUM when the expected result is partly delivered or
+        noticeably wrong, HIGH when the expected behavior is absent, reversed
+        or replaced. The reason describes the departure.
+    frequency:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        How often the trigger produces the defect in normal use. LOW for rare
+        or unusual conditions, MEDIUM for occasional normal use, HIGH for
+        routine use or every time. The reason describes how often the trigger
+        produces the defect.
+    productImpact:
+      allOf:
+        - $ref: "#/ReviewReportRating"
+      description: >
+        What one occurrence costs the person using the product, judged per
+        occurrence and not multiplied by frequency. LOW for a minor issue or
+        one a retry or reload fixes, MEDIUM for a consequential but
+        recoverable result, HIGH for data loss, corruption, unintended
+        exposure or failure of the task's intended outcome. The reason
+        describes the cost of one occurrence.
+    evidence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The code, tests or recorded sources that establish the defect and its trigger.
+    recommendation:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The recommended correction or the decision needed.
+
+ReviewReportQuestion:
+  type: object
+  additionalProperties: false
+  required: [unknown, consequence]
+  properties:
+    unknown:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What is unknown.
+    consequence:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What would be wrong if the answer turned out badly.
+
+ReviewReportPayloadV1:
+  description: >
+    Historical findings outcome from Review: a summary and an overall verdict.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -1696,6 +1959,145 @@ ReviewReportPayload:
             - REVIEW
         disposition:
           $ref: "#/ReviewReportDisposition"
+
+ReviewReportPayloadV2:
+  description: >
+    Historical Review result: criteria checks, findings rated by correctness,
+    reachability and impact, and unrated questions, with no overall verdict or
+    combined severity. Saved with schemaVersion 2 on the envelope. Review scope
+    and prior evidence are resolved from the target Agent Session rather than
+    copied into this payload.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, assessment, findings, questions]
+      not:
+        type: object
+        anyOf:
+          - required: [disposition]
+          - required: [severity]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [REVIEW]
+        assessment:
+          $ref: "#/ReviewReportAssessment"
+        findings:
+          type: array
+          description: Confirmed defects and missing evidence, in the order Review wrote them. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportFinding"
+        questions:
+          type: array
+          description: Unrated unknowns, which never count as findings. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportQuestion"
+
+ReviewReportPayloadV3:
+  description: >
+    Historical Review result: criteria checks, demonstrated defects rated by
+    behavior mismatch, frequency and product impact, and unrated questions,
+    with no Feature requirement checks, overall verdict or combined severity.
+    Saved with schemaVersion 3 on the envelope. New reviews save
+    ReviewReportPayloadV4.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, assessment, findings, questions]
+      not:
+        type: object
+        anyOf:
+          - required: [disposition]
+          - required: [severity]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [REVIEW]
+        assessment:
+          $ref: "#/ReviewReportAssessment"
+        findings:
+          type: array
+          description: >
+            Demonstrated defects with a code-backed trigger, in the order Review
+            wrote them. Empty when there are none. A criterion or outcome
+            without evidence belongs in assessment as NO_EVIDENCE, and an
+            established missing deliverable as NOT_MET. Missing, skipped or
+            failed checks belong in the reply's verification, not here.
+          items:
+            $ref: "#/ReviewReportDefectFinding"
+        questions:
+          type: array
+          description: >
+            Unrated concerns whose trigger is established but whose behavior is
+            uncertain. They never count as findings. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportQuestion"
+
+ReviewReportPayloadV4:
+  description: >
+    The result of a Review: its task and criteria checks, a check of each
+    Feature requirement the task is cited as fulfilling, demonstrated defects
+    rated by behavior mismatch, frequency and product impact, and unrated
+    questions, with no overall verdict or combined severity. Set schemaVersion
+    to 4 on the envelope, never inside the payload. Review scope and prior
+    evidence are resolved from the target Agent Session rather than copied into
+    this payload.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, assessment, findings, questions]
+      not:
+        type: object
+        anyOf:
+          - required: [disposition]
+          - required: [severity]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [REVIEW]
+        assessment:
+          $ref: "#/ReviewReportRequirementAssessment"
+        findings:
+          type: array
+          description: >
+            Demonstrated defects with a code-backed trigger, in the order Review
+            wrote them. Empty when there are none. A criterion, outcome or
+            requirement without evidence belongs in assessment as NO_EVIDENCE,
+            and an established missing deliverable as NOT_MET. Missing, skipped
+            or failed checks belong in the reply's verification, not here.
+          items:
+            $ref: "#/ReviewReportDefectFinding"
+        questions:
+          type: array
+          description: >
+            Unrated concerns whose trigger is established but whose behavior is
+            uncertain. They never count as findings. Empty when there are none.
+          items:
+            $ref: "#/ReviewReportQuestion"
+
+ReviewReportPayload:
+  x-schema-union: true
+  x-schema-candidates:
+    - model: ReviewReportPayloadV1
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV1
+    - model: ReviewReportPayloadV2
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV2
+    - model: ReviewReportPayloadV3
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV3
+    - model: ReviewReportPayloadV4
+      schema: openapi:/event-schemas/reports.yaml#/ReviewReportPayloadV4
+  description: >
+    Exclusive versioned Review payloads. Persisted V1, V2 and V3 remain
+    readable with their original meaning; Review saves V4 with schemaVersion 4
+    on the envelope.
+  oneOf:
+    - $ref: "#/ReviewReportPayloadV1"
+    - $ref: "#/ReviewReportPayloadV2"
+    - $ref: "#/ReviewReportPayloadV3"
+    - $ref: "#/ReviewReportPayloadV4"
 
 FeatureSyncReportSourceType:
   type: string
@@ -3289,7 +3691,7 @@ ChangeWalkthroughPart:
       description: Diagram Elements the part belongs to, set only when a recorded project link (the originating task, the part's Service or Contracts, Contract participation, or FULFILLED_BY) leads to the element. Empty when no link exists; never guessed from names. Elements that no longer resolve are omitted when the report is shown.
       items:
         $ref: "#/ChangeWalkthroughDiagramElementRef"
-ChangeWalkthroughReportPayload:
+ChangeWalkthroughReportPayloadV1:
   description: Guided behavioral changes in importance order with inspected literal excerpts and immediate explanations. Required Review output, not a repair-authority gate.
   allOf:
     - $ref: "#/BaseReportPayload"
@@ -3315,6 +3717,138 @@ ChangeWalkthroughReportPayload:
           type: array
           items:
             $ref: "#/ChangeWalkthroughGroup"
+
+ChangeWalkthroughFlowStep:
+  description: >
+    One changed part of the system, in the order the changed behavior runs or
+    its data flows. Only changed parts are steps; unchanged parts in between are
+    covered by the next step's `bridgeBefore`.
+  type: object
+  required: [name, role, whatChanged, walkthrough, behavioralConsequence]
+  properties:
+    name:
+      type: string
+      minLength: 1
+      description: The part's name as it appears in the code.
+    role:
+      type: string
+      minLength: 1
+      description: What the part does in the product, for a reader who does not know its name.
+    bridgeBefore:
+      type: string
+      minLength: 1
+      description: >
+        Optional one or two sentences on what happens in the unchanged parts
+        between the previous step (or the start of the flow) and this one.
+        Summarizes them without explaining each.
+    diagramElementRefs:
+      type: array
+      description: Diagram Elements the part belongs to, set only when a recorded project link (the originating task, the part's Service or Contracts, Contract participation, or FULFILLED_BY) leads to the element. Empty or omitted when no link exists; never guessed from names. Elements that no longer resolve are omitted when the report is shown.
+      items:
+        $ref: "#/ChangeWalkthroughDiagramElementRef"
+    whatChanged:
+      type: string
+      minLength: 1
+      description: Plain-language explanation of what changed in this part and why.
+    walkthrough:
+      type: array
+      minItems: 1
+      description: Ordered literal code excerpts, each followed by its explanation.
+      items:
+        $ref: "#/ChangeWalkthroughStep"
+    behavioralConsequence:
+      type: string
+      minLength: 1
+      description: The observable behavior this step's change produces.
+ChangeWalkthroughSupportingChange:
+  type: object
+  required: [title, explanation]
+  properties:
+    title:
+      type: string
+      minLength: 1
+    explanation:
+      type: string
+      minLength: 1
+      description: What this supporting change does for the main story.
+    walkthrough:
+      type: array
+      description: Optional literal excerpts, when the code helps.
+      items:
+        $ref: "#/ChangeWalkthroughStep"
+ChangeWalkthroughSupportingChangeKind:
+  type: string
+  enum: [TESTS, DATABASE, API_CONTRACT, GENERATED, BOOKKEEPING, OTHER]
+  description: >
+    TESTS for tests and fixtures; DATABASE for migrations and schema; API_CONTRACT
+    for API specifications; GENERATED for generated code; BOOKKEEPING for
+    wiring, configuration and other plumbing; OTHER for anything else.
+ChangeWalkthroughSupportingGroup:
+  type: object
+  required: [kind, title, changes]
+  properties:
+    kind:
+      $ref: "#/ChangeWalkthroughSupportingChangeKind"
+    title:
+      type: string
+      minLength: 1
+    changes:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/ChangeWalkthroughSupportingChange"
+ChangeWalkthroughReportPayloadV2:
+  description: >
+    The change told as an ordered flow of the changed parts of the system, with
+    supporting changes kept apart. Set schemaVersion to 2 on the envelope, never
+    inside the payload. Submitters omit targetRunId and each excerpt's
+    verification; the host supplies both. Required Review output, not a
+    repair-authority gate.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required: [reportType, summary, targetRunId, steps]
+      not:
+        type: object
+        anyOf:
+          - required: [groups]
+          - required: [parts]
+          - required: [schemaVersion]
+      properties:
+        reportType:
+          type: string
+          enum: [CHANGE_WALKTHROUGH]
+        summary:
+          type: string
+          description: One sentence on what the Run set out to do. Takes precedence over the shared 50-100 word handoff guidance; do not put outcomes, decisions or the steps here.
+        targetRunId:
+          type: string
+          format: uuid
+          description: Host-stamped reviewed Run identity whose resolved Service workspaces supply source authority. Submitters omit it.
+        steps:
+          type: array
+          description: Changed parts in execution or data-flow order. Empty only when the Run changed nothing.
+          items:
+            $ref: "#/ChangeWalkthroughFlowStep"
+        supportingChanges:
+          type: array
+          description: Tests, database, API specification, generated and bookkeeping changes, kept out of the main flow.
+          items:
+            $ref: "#/ChangeWalkthroughSupportingGroup"
+
+ChangeWalkthroughReportPayload:
+  x-schema-union: true
+  x-schema-candidates:
+    - model: ChangeWalkthroughReportPayloadV1
+      schema: openapi:/event-schemas/reports.yaml#/ChangeWalkthroughReportPayloadV1
+    - model: ChangeWalkthroughReportPayloadV2
+      schema: openapi:/event-schemas/reports.yaml#/ChangeWalkthroughReportPayloadV2
+  description: >
+    Exclusive versioned walkthrough payloads. Persisted V1 remains readable; new
+    Review walkthroughs use V2 with schemaVersion 2 on the envelope.
+  oneOf:
+    - $ref: "#/ChangeWalkthroughReportPayloadV1"
+    - $ref: "#/ChangeWalkthroughReportPayloadV2"
 
 ReportUsageTrendKind:
   description: Execution kind a usage trend sample is attributed to. CHANGE_WALKTHROUGH reports count as REVIEW.
@@ -3529,6 +4063,127 @@ ProjectChangePlace:
     recordCount:
       type: integer
       minimum: 0
+ProjectChangeCommitTarget:
+  type: object
+  additionalProperties: false
+  description: >-
+    One session and Service with uncommitted change records. A commit takes
+    the whole pending file set of the pair, so `pendingPlace` and the file
+    count cover every uncommitted record of the pair, not only the records
+    the filters matched.
+  required:
+    - agentSessionId
+    - serviceId
+    - serviceName
+    - subject
+    - title
+    - machineId
+    - provider
+    - providerRunId
+    - conversationId
+    - fileCount
+    - implementReportIds
+    - pendingPlace
+    - activePlace
+  properties:
+    agentSessionId:
+      type: string
+      format: uuid
+    serviceId:
+      type: string
+      format: uuid
+    serviceName:
+      type: string
+    subject:
+      type: string
+      enum: [TASK, CONVERSATION]
+      description: TASK for a coding session on a task; CONVERSATION for an Entity Conversation.
+    title:
+      type: string
+      nullable: true
+      description: >-
+        The task name, or the conversation name. Null when an Entity
+        Conversation has no name.
+    machineId:
+      type: string
+      format: uuid
+      nullable: true
+      description: Machine that ran the session. Null when it was not recorded.
+    provider:
+      type: string
+      nullable: true
+    providerRunId:
+      type: string
+      description: Provider session bound to the Run, or the session id when none is bound.
+    conversationId:
+      type: string
+      format: uuid
+      nullable: true
+    fileCount:
+      type: integer
+      minimum: 0
+      description: Distinct files across the pair's uncommitted records.
+    implementReportIds:
+      type: array
+      description: Every uncommitted change record of the pair.
+      items:
+        type: string
+        format: uuid
+    pendingPlace:
+      $ref: "#/ProjectChangeCommitPendingPlace"
+    activePlace:
+      allOf:
+        - $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+      nullable: true
+      description: Where the Service works in the session now. Null when not recorded.
+
+ProjectChangeCommitPendingPlace:
+  type: object
+  additionalProperties: false
+  required: [status]
+  description: >-
+    The place saved with the pair's pending edits. `unknown` when any pending
+    edit has no saved place; `mixed` when they span more than one place.
+  properties:
+    status:
+      type: string
+      enum: [recorded, unknown, mixed]
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+
+ProjectChangeCommitTargets:
+  type: object
+  required: [targets, hasMore]
+  properties:
+    targets:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitTarget"
+    hasMore:
+      type: boolean
+      description: True when more pairs match than were returned.
+
+ProjectChangeCommitOutcome:
+  type: object
+  additionalProperties: false
+  required: [status]
+  description: >-
+    What happened to one commit request, matched by its request id only.
+    `committed` once a COMMIT report records a hash for the Service stamped
+    with the request id; `skipped`, `changed` or `failed` once the session
+    posts a commit outcome notice for the request id and Service; `pending`
+    until either.
+  properties:
+    status:
+      type: string
+      enum: [pending, committed, skipped, changed, failed]
+    hash:
+      type: string
+    branch:
+      type: string
+    reason:
+      type: string
+
 ProjectChangePlaces:
   type: object
   required: [places]

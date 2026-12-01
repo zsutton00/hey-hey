@@ -14,10 +14,16 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
 
 import {
+  AgentSessionType,
   EvalAttemptStatus,
   EvalRunStatus,
   EvalTargetHandlerKey,
 } from "@hey-hey/contracts/api";
+import {
+  CanonicalPageBoundary,
+  createCanonicalPageDescriptor,
+  type CanonicalPageComposition,
+} from "@hey-hey/ui-common/context";
 import {
   evalRunName,
   evalRunStatusLabel,
@@ -28,6 +34,8 @@ import {
   type EvalRunReport,
 } from "@hey-hey/ui-common/data";
 import { useUserIdentity } from "@hey-hey/ui-common/hooks";
+
+import { useAcknowledgeAgentSessionOutputAttentionOnOpen } from "../AgentSession/useAcknowledgeAgentSessionOutputAttentionOnOpen";
 
 import { AttemptGrid } from "./AttemptGrid";
 import { CompareSetups } from "./CompareSetups";
@@ -238,6 +246,37 @@ const EvalRunView: React.FC<EvalRunViewProps> = ({
     [run, attempts],
   );
 
+  // The run page is the coordinator session's own page: its Open Items row
+  // opens here, is highlighted here, and its "New response" clears here.
+  const coordinatorId = run?.payload.coordinatorAgentSessionId ?? null;
+  useAcknowledgeAgentSessionOutputAttentionOnOpen({
+    organizationId,
+    projectId,
+    agentSessionId: coordinatorId,
+    enabled: !!coordinatorId,
+  });
+  const pageComposition = useMemo<CanonicalPageComposition>(() => {
+    // A launch that was recorded but never started stays out of Open Items.
+    if (!run || !coordinatorId || run.payload.status === EvalRunStatus.Queued) {
+      return { kind: "observational" };
+    }
+
+    return {
+      kind: "canonical",
+      descriptor: createCanonicalPageDescriptor(
+        "agent_session",
+        coordinatorId,
+        lineage,
+        {
+          kind: "agent_session",
+          label: t("eval.run.sessionTitle"),
+          sessionType: AgentSessionType.ProjectConversation,
+          evalRunRoute: { evalId: run.payload.evalId, runId: run.id },
+        },
+      ),
+    };
+  }, [coordinatorId, lineage, run, t]);
+
   if (error) {
     return (
       <Alert severity="error" data-testid="eval-run-load-error">
@@ -284,7 +323,7 @@ const EvalRunView: React.FC<EvalRunViewProps> = ({
     (startedHere ? null : (navigationState?.startError ?? null));
 
   return (
-    <>
+    <CanonicalPageBoundary composition={pageComposition}>
       <RunNameHeading
         organizationId={organizationId}
         projectId={projectId}
@@ -387,7 +426,7 @@ const EvalRunView: React.FC<EvalRunViewProps> = ({
           now={now}
         />
       )}
-    </>
+    </CanonicalPageBoundary>
   );
 };
 

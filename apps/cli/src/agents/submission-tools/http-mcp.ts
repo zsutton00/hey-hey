@@ -31,6 +31,7 @@
  *   the agent sees a typed failure instead of a silent swallow.
  */
 
+import { withInlineResultAllowance } from '../inline-result-allowance';
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
 import type { Request, Response } from 'express';
@@ -341,7 +342,11 @@ export class SubmissionToolsHttpController {
         case 'tools/list':
           res.json(
             success(id, {
-              tools: registration.tools.map(toolListEntry),
+              tools: registration.tools.map((tool) =>
+                registration.inlineResultAllowance
+                  ? withInlineResultAllowance(toolListEntry(tool))
+                  : toolListEntry(tool),
+              ),
             }),
           );
           return;

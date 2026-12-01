@@ -1953,19 +1953,14 @@ export class UnifiedSearchService {
     return undefined;
   }
 
-  private toGraphTaskType(type: WorkItemTypeKey): string | undefined {
-    const canonicalType = this.toCanonicalSearchTaskType(type);
-    const mapping: Record<string, string> = {
-      [WORK_ITEM_TYPE_KEYS.Standard]: WORK_ITEM_TYPE_KEYS.Standard,
-      [WORK_ITEM_TYPE_KEYS.Bug]: WORK_ITEM_TYPE_KEYS.Bug,
-      [WORK_ITEM_TYPE_KEYS.Feature]: WORK_ITEM_TYPE_KEYS.Feature,
-      [WORK_ITEM_TYPE_KEYS.Goal]: WORK_ITEM_TYPE_KEYS.Goal,
-      [WORK_ITEM_TYPE_KEYS.Contract]: WORK_ITEM_TYPE_KEYS.Contract,
-      [WORK_ITEM_TYPE_KEYS.Diagram]: WORK_ITEM_TYPE_KEYS.Diagram,
-      [WORK_ITEM_TYPE_KEYS.DiagramElement]: WORK_ITEM_TYPE_KEYS.DiagramElement,
-      [WORK_ITEM_TYPE_KEYS.TaskMonitor]: WORK_ITEM_TYPE_KEYS.TaskMonitor,
-    };
-    return mapping[canonicalType];
+  /**
+   * The graph service matches task types as stored strings, so every
+   * registry key, project-defined ones included, passes through. A fixed
+   * list here would silently drop unlisted types from the graph filter and
+   * let link-following return tasks of any type.
+   */
+  private toGraphTaskType(type: WorkItemTypeKey): string {
+    return this.toCanonicalSearchTaskType(type);
   }
 
   private toCanonicalSearchTaskType(type: WorkItemTypeKey): WorkItemTypeKey {
@@ -2070,9 +2065,9 @@ export class UnifiedSearchService {
     const resolvedEntityTypes = graphEntityTypes
       ?.map((type) => this.toGraphEntityType(type))
       .filter((type): type is GraphEntityType => !!type);
-    const resolvedTaskTypes = taskTypes
-      ?.map((t) => this.toGraphTaskType(t))
-      .filter((t): t is string => !!t);
+    const resolvedTaskTypes = taskTypes?.length
+      ? taskTypes.map((t) => this.toGraphTaskType(t))
+      : undefined;
     const excludeTaskTypes = this.resolveExcludedTaskTypes(request);
     const excludeReportTypes = this.resolveExcludedReportTypes(request);
     const excludeEntityIds = this.resolveExcludedEntityIdsFromFilters(request);

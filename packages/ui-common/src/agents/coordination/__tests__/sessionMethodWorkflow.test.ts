@@ -9,7 +9,7 @@ import {
 describe("resolveCodingSessionWorkflowType", () => {
   it("routes plan mode to the feature-sync workflow", () => {
     expect(resolveCodingSessionWorkflowType("plan")).toBe(
-      WorkflowName.FeatureSync
+      WorkflowName.FeatureSync,
     );
   });
 
@@ -17,61 +17,55 @@ describe("resolveCodingSessionWorkflowType", () => {
     // The override is the conversation's durable workflow identity; it wins so a
     // reload that drops the sessionMethod query params can still approve plans.
     expect(
-      resolveCodingSessionWorkflowType("open", WorkflowName.FeatureSync)
+      resolveCodingSessionWorkflowType("open", WorkflowName.FeatureSync),
     ).toBe(WorkflowName.FeatureSync);
   });
 
   it("falls back to the override when the method is undefined (params lost)", () => {
     expect(
-      resolveCodingSessionWorkflowType(undefined, WorkflowName.FeatureSync)
+      resolveCodingSessionWorkflowType(undefined, WorkflowName.FeatureSync),
     ).toBe(WorkflowName.FeatureSync);
   });
 
   it("returns undefined when neither a method nor an override is available", () => {
     expect(resolveCodingSessionWorkflowType(undefined, undefined)).toBe(
-      undefined
+      undefined,
     );
   });
 
   it("resolves from the method when no override is provided", () => {
     expect(resolveCodingSessionWorkflowType("plan", undefined)).toBe(
-      WorkflowName.FeatureSync
+      WorkflowName.FeatureSync,
     );
   });
 
   it("routes open mode to the agent-session workflow", () => {
     expect(resolveCodingSessionWorkflowType("open")).toBe(
-      WorkflowName.AgentSession
+      WorkflowName.AgentSession,
     );
   });
 
   it("routes split_by_function mode to the agent-session workflow", () => {
     expect(resolveCodingSessionWorkflowType("split_by_function")).toBe(
-      WorkflowName.AgentSession
+      WorkflowName.AgentSession,
     );
   });
 
   it("routes split_by_service mode to the agent-session workflow", () => {
     expect(resolveCodingSessionWorkflowType("split_by_service")).toBe(
-      WorkflowName.AgentSession
+      WorkflowName.AgentSession,
     );
   });
 
   it("routes debug mode to the agent-session workflow", () => {
     expect(resolveCodingSessionWorkflowType("debug")).toBe(
-      WorkflowName.AgentSession
-    );
-  });
-
-  it("routes research mode to the agent-session workflow", () => {
-    expect(resolveCodingSessionWorkflowType("research")).toBe(
-      WorkflowName.AgentSession
+      WorkflowName.AgentSession,
     );
   });
 
   it("routes quick mode to the agent-session workflow", () => {
     expect(resolveCodingSessionWorkflowType("quick")).toBe(
-      WorkflowName.AgentSession
+      WorkflowName.AgentSession,
     );
   });
 });
@@ -88,7 +82,6 @@ describe("isWorkflowOrchestratedLaunch", () => {
     "split_by_function",
     "split_by_service",
     "debug",
-    "research",
     "quick",
   ] as const)("treats %s (AgentSession) as start-run launched", (method) => {
     expect(isWorkflowOrchestratedLaunch(method)).toBe(false);

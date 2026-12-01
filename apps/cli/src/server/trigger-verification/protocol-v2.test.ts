@@ -552,14 +552,20 @@ describe('protocol-2 generated monitor judgment contract', () => {
           judgment: {
             requestMessageId: '00000000-0000-4000-8000-000000000011',
             label: 'Your judgment',
-            conclusion: 'Proceed with the safer behavior.',
+            conclusion: [
+              'Proceed with the shared composer after confirming that a failed submission leaves the draft available for retry.',
+              'Check that refreshing during a pending submission preserves the original request and does not create a second response.',
+              'Confirm that the monitor resumes the intended task and keeps the full reply in the conversation.',
+              'Verify the result with a real monitor conversation and a second reply containing several paragraphs of supporting context.',
+              'Record which cases you exercised and leave the judgment open if any of those checks fail.',
+            ].join('\n\n'),
           },
         },
       },
     },
   };
 
-  it('accepts the generated judgment response shape', () => {
+  it('accepts a multi-paragraph judgment in a signed command frame', () => {
     expect(triggerMonitorCommandFrameV2Schema.safeParse(frame).success).toBe(true);
   });
 

@@ -15,15 +15,44 @@ export interface ProjectCollectionPreviewRequest {
   collection: ProjectCollectionKind;
 }
 
-export type EntityPreviewRequest = OpenItemEntity;
-export type PreviewRequest = EntityPreviewRequest | ProjectCollectionPreviewRequest;
+export type EntityPreviewRequest = OpenItemEntity & {
+  /**
+   * For a task that is a Diagram: the Diagram Elements Preview shows
+   * highlighted.
+   */
+  diagramElementIds?: string[];
+};
+export const VISUAL_PREVIEW_KINDS = [
+  "diagram",
+  "diagram_element",
+  "mockup",
+] as const;
+export type VisualPreviewKind = (typeof VISUAL_PREVIEW_KINDS)[number];
+
+export type ContentPreviewRequest = OpenItemEntity<"task"> & {
+  presentation: "content";
+  visual: VisualPreviewKind;
+  title: string;
+};
+
+export type PreviewRequest =
+  | EntityPreviewRequest
+  | ContentPreviewRequest
+  | ProjectCollectionPreviewRequest;
+
+export const isContentPreviewRequest = (
+  request: PreviewRequest,
+): request is ContentPreviewRequest => "presentation" in request;
 
 export const createProjectCollectionPreviewRequest = (
-  collection: ProjectCollectionKind
-): ProjectCollectionPreviewRequest => ({ kind: "project_collection", collection });
+  collection: ProjectCollectionKind,
+): ProjectCollectionPreviewRequest => ({
+  kind: "project_collection",
+  collection,
+});
 
 export const isProjectCollectionPreviewRequest = (
-  request: PreviewRequest
+  request: PreviewRequest,
 ): request is ProjectCollectionPreviewRequest =>
   "kind" in request && request.kind === "project_collection";
 
@@ -39,7 +68,7 @@ export interface PreviewHostProviderProps {
 const missingPreviewHost: PreviewHost = {
   openPreview: () => {
     throw new Error(
-      "PreviewHostProvider is required for previewable InteractionComponent entities."
+      "PreviewHostProvider is required for previewable InteractionComponent entities.",
     );
   },
 };
@@ -59,7 +88,7 @@ export const PreviewHostProvider: React.FC<PreviewHostProviderProps> = ({
         hostRef.current.openPreview(request);
       },
     }),
-    []
+    [],
   );
 
   return (

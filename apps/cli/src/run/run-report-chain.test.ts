@@ -17,6 +17,7 @@ import {
 } from '../agents/prompt-type-handler.test-support';
 import type { InternalRunPromptRequest } from '../shared/agent-bridge-contract/contract';
 import type { ReportChainEntry } from './types';
+import { ReviewReportHistory } from './review-report-history';
 
 const makeSession = (overrides?: Partial<AgenticSession>): AgenticSession =>
   ({
@@ -542,5 +543,53 @@ describe('Run.readReportChain → resolvePrompt — A→B→A re-entry', () => {
     const bIdx = resolved.indexOf('rep-b1');
     expect(aIdx).toBeGreaterThanOrEqual(0);
     expect(bIdx).toBeGreaterThan(aIdx);
+  });
+});
+
+describe('Review references for a handler that opts out of prior reports', () => {
+  it('neither reads the session history nor lists any report', async () => {
+    const PHASE = 'rrc_opted_out';
+    registeredHandlers.set(PHASE, {
+      promptType: PHASE,
+      buildPrompt: () => 'OPTED_OUT_SYSTEM',
+      subagentConfig: { includePriorReports: false },
+    } as unknown as PromptTypeHandler<unknown>);
+    registeredPromptTypes.push(PHASE);
+    const history = new ReviewReportHistory(
+      {
+        read: vi
+          .fn()
+          .mockResolvedValue([makeEntry({ reportId: 'saved-review', reportType: 'REVIEW' })]),
+      },
+      { agentSessionId: 'run-1', projectId: 'proj-1' },
+      makeHandlerDeps().logger,
+    );
+    const read = vi.spyOn(history, 'read');
+
+    const result = await resolvePrompt({
+      handler: registeredHandlers.get(PHASE)!,
+      run: makeSession(),
+      runState: {
+        currentPromptType: PHASE,
+        isFirstTurn: false,
+        previousProviderSession: null,
+        reportChain: [],
+        memos: [],
+        startedPromptTypes: new Set(),
+      },
+      input: {
+        promptType: asPromptType(PHASE),
+        payload: { promptType: asPromptType(PHASE), userMessage: 'can you see finding 1?' },
+        references: { resolved: [], unresolved: [] },
+      } as unknown as InternalRunPromptRequest,
+      handlerDeps: { ...makeHandlerDeps(), reviewReportHistory: history },
+      turnId: 'turn-1',
+      abortSignal: () => undefined,
+      recentUserReplies: [],
+      triggerParentMessageId: null,
+    });
+
+    expect(read).not.toHaveBeenCalled();
+    expect(result.resolvedPrompt).not.toContain('## Prior reports on this task');
   });
 });

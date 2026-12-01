@@ -16,6 +16,7 @@ import { OpenItemsTriageAction } from "./OpenItemsTriageAction";
 import { OpenItemsSyncStatus } from "./OpenItemsSyncStatus";
 import { OpenItemsPromotionDialog } from "./OpenItemsPromotionDialog";
 import { OpenItemGoalWork } from "./OpenItemGoalWork";
+import { OpenItemStatusIcon, type OpenItemStatus } from "./OpenItemStatusIcon";
 import {
   resolveOpenItemDragContent,
   resolveOpenItemTargets,
@@ -35,6 +36,8 @@ import {
   AgentSessionType,
   ConversationPhase,
   EntityType,
+  EvalRunStatus,
+  type EvalSessionStatus,
   OpenItemGoalTrackedWorkFilter,
   TargetEntityType,
   type WorkItemTypeDefinitionDto,
@@ -44,7 +47,10 @@ import {
   ConversationPhaseIndicator,
   AgentSessionCurrentStateIndicator,
   AgentSessionOutputAttentionIndicator,
+  AGENT_SESSION_MESSAGE_READY_LABEL,
+  getAgentSessionCurrentStatePresentation,
   getAgentSessionRowSignalPresentation,
+  getConversationPhasePresentation,
   type AgentSessionRowLifecycleSignal,
   type AgentSessionRowSignalPresentation,
   TASK_MONITOR_ROW_LABELS,
@@ -84,6 +90,7 @@ import {
   Popper,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
@@ -158,6 +165,12 @@ const pathFor = (item: OpenItem, projectId: string): string | null => {
 
   switch (item.entityType) {
     case "agent_session":
+      if (agentSessionPresentation?.evalRunRoute) {
+        return WebPathService.evalRun({
+          projectId,
+          ...agentSessionPresentation.evalRunRoute,
+        });
+      }
       if (
         agentSessionPresentation?.sessionType ===
         AgentSessionType.EntityConversation
@@ -502,7 +515,7 @@ type OpenItemRowProps = {
   activeOnlyAction: OpenItemActiveOnlyAction;
   organizationId: string;
   projectId: string;
-  evalStatusLabel?: string;
+  evalRun?: EvalSessionStatus;
   currentState?: AgentSessionCurrentState;
   monitorSignal?: TaskMonitorRowSignal;
   outputAttentionState?: AgentSessionOutputAttentionState;
@@ -513,20 +526,37 @@ type OpenItemRowProps = {
   allowClose?: boolean;
 };
 
+/** The shared indicators already name themselves to screen readers. */
+const withHoverName = (name: string, indicator: React.ReactElement) => (
+  <Tooltip title={name} disableInteractive>
+    <Box
+      component="span"
+      aria-label={undefined}
+      sx={{ display: "inline-flex", flexShrink: 0 }}
+    >
+      {indicator}
+    </Box>
+  </Tooltip>
+);
+
 const renderAgentSessionLifecycleSignal = (
   signal: AgentSessionRowLifecycleSignal,
 ): React.ReactNode => {
   switch (signal.kind) {
     case "currentState":
-      return (
+      return withHoverName(
+        getAgentSessionCurrentStatePresentation(signal.currentState).ariaLabel,
         <AgentSessionCurrentStateIndicator
           currentState={signal.currentState}
           presentation="icon"
           sx={{ flexShrink: 0 }}
-        />
+        />,
       );
     case "conversationPhase":
-      return <ConversationPhaseIndicator phase={signal.phase} />;
+      return withHoverName(
+        getConversationPhasePresentation(signal.phase).ariaLabel,
+        <ConversationPhaseIndicator phase={signal.phase} />,
+      );
     case "none":
       return null;
   }
@@ -537,14 +567,50 @@ const renderAgentSessionRowSignals = (
 ): React.ReactNode => (
   <>
     {renderAgentSessionLifecycleSignal(signals.lifecycle)}
-    {signals.showMessageReadyIcon ? (
-      <AgentSessionOutputAttentionIndicator
-        state={AgentSessionOutputAttentionState.MessageReady}
-        sx={{ flexShrink: 0 }}
-      />
-    ) : null}
+    {signals.showMessageReadyIcon
+      ? withHoverName(
+          AGENT_SESSION_MESSAGE_READY_LABEL,
+          <AgentSessionOutputAttentionIndicator
+            state={AgentSessionOutputAttentionState.MessageReady}
+            sx={{ flexShrink: 0 }}
+          />,
+        )
+      : null}
   </>
 );
+
+/** A queued or running eval run's own icon stands for its session's activity. */
+const withoutEvalRunActivity = (
+  signals: AgentSessionRowSignalPresentation,
+  evalRun: EvalSessionStatus | undefined,
+): AgentSessionRowSignalPresentation => {
+  const runInProgress =
+    evalRun?.status === EvalRunStatus.Queued ||
+    evalRun?.status === EvalRunStatus.Running;
+  const showsActivity =
+    signals.lifecycle.kind === "currentState" &&
+    getAgentSessionCurrentStatePresentation(signals.lifecycle.currentState)
+      .isActive;
+
+  if (runInProgress && showsActivity) {
+    return { ...signals, lifecycle: { kind: "none" } };
+  }
+
+  return signals;
+};
+
+const evalRunOpenItemStatus = (run: EvalSessionStatus): OpenItemStatus => {
+  switch (run.status) {
+    case EvalRunStatus.Queued:
+      return "queued";
+    case EvalRunStatus.Running:
+      return "running";
+    case EvalRunStatus.Stopped:
+      return "stopped";
+    case EvalRunStatus.Finished:
+      return run.errors > 0 ? "finished_with_errors" : "finished";
+  }
+};
 
 const OpenItemRowContent: React.FC<OpenItemRowProps> = ({
   starred,
@@ -567,7 +633,7 @@ const OpenItemRowContent: React.FC<OpenItemRowProps> = ({
   projectId,
   currentState,
   monitorSignal,
-  evalStatusLabel,
+  evalRun,
   outputAttentionState,
   conversationPhase,
   workItemTypeDefinitions,
@@ -612,10 +678,13 @@ const OpenItemRowContent: React.FC<OpenItemRowProps> = ({
   // Shared lifecycle and user-scoped output attention render independently.
   // Canonical-page acknowledgment owns readiness mutation; route-local active
   // identity must not hide an outstanding readiness projection.
-  const rowSignals = getAgentSessionRowSignalPresentation(
-    currentState,
-    outputAttentionState === AgentSessionOutputAttentionState.MessageReady,
-    conversationPhase,
+  const rowSignals = withoutEvalRunActivity(
+    getAgentSessionRowSignalPresentation(
+      currentState,
+      outputAttentionState === AgentSessionOutputAttentionState.MessageReady,
+      conversationPhase,
+    ),
+    evalRun,
   );
   const interactionEntityType = targetTypeFor(item);
   const entitySubtype =
@@ -1016,6 +1085,25 @@ const OpenItemRowContent: React.FC<OpenItemRowProps> = ({
               />
             </Box>
             {renderAgentSessionRowSignals(rowSignals)}
+            {monitorSignal?.kind === "status" ? (
+              <OpenItemStatusIcon
+                status={monitorSignal.status}
+                label={
+                  monitorSignal.stale
+                    ? `Last known: ${TASK_MONITOR_ROW_LABELS[monitorSignal.status]}`
+                    : TASK_MONITOR_ROW_LABELS[monitorSignal.status]
+                }
+                stale={monitorSignal.stale}
+                testId="open-item-monitor-status"
+              />
+            ) : null}
+            {evalRun ? (
+              <OpenItemStatusIcon
+                status={evalRunOpenItemStatus(evalRun)}
+                label={evalRunStatusLabel(t, evalRun)}
+                testId="open-item-eval-status"
+              />
+            ) : null}
             <Typography
               variant="body2"
               noWrap
@@ -1026,35 +1114,6 @@ const OpenItemRowContent: React.FC<OpenItemRowProps> = ({
             >
               {label}
             </Typography>
-            {monitorSignal?.kind === "status" ? (
-              <Typography
-                variant="caption"
-                color={
-                  monitorSignal.status === "needs_feedback" ||
-                  monitorSignal.status === "awaiting_approval" ||
-                  monitorSignal.status === "failed"
-                    ? "warning.main"
-                    : "text.secondary"
-                }
-                noWrap
-                data-testid="open-item-monitor-status"
-                data-stale={monitorSignal.stale}
-                sx={{ opacity: monitorSignal.stale ? 0.6 : 1 }}
-              >
-                {monitorSignal.stale ? "Last known: " : ""}
-                {TASK_MONITOR_ROW_LABELS[monitorSignal.status]}
-              </Typography>
-            ) : null}
-            {evalStatusLabel ? (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                noWrap
-                data-testid="open-item-eval-status"
-              >
-                {evalStatusLabel}
-              </Typography>
-            ) : null}
             {starred ? (
               <StarIcon
                 role="img"
@@ -1174,7 +1233,6 @@ export const OpenItemsSection: React.FC<{
   searchTerm?: string;
   onVisibleCountChange?: (count: number) => void;
 }> = ({ organizationId, projectId, searchTerm = "", onVisibleCountChange }) => {
-  const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const {
     items,
@@ -1632,11 +1690,7 @@ export const OpenItemsSection: React.FC<{
         activeOnlyAction={activeOnlyAction}
         organizationId={organizationId}
         projectId={projectId}
-        evalStatusLabel={
-          evalStatuses[item.entityId]
-            ? evalRunStatusLabel(t, evalStatuses[item.entityId])
-            : undefined
-        }
+        evalRun={evalStatuses[item.entityId]}
         currentState={
           item.entityType === "agent_session"
             ? currentStateById[item.entityId]?.currentState

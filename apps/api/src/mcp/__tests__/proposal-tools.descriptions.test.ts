@@ -59,6 +59,19 @@ describe('generic task edit tool descriptions', () => {
     },
   );
 
+  it.each([
+    ['create_work_item', createWorkItemParameters],
+    ['edit_work_item', editWorkItemParameters],
+  ])(
+    'tells %s that typed cross-entity relationships belong in edges',
+    (_name, parameters) => {
+      // Link-only edits need no guidance read, so the field itself says so.
+      expect(parameters.shape.edges.description).toMatch(
+        /typed cross-entity relationships .* belong here/i,
+      );
+    },
+  );
+
   it('keeps parameter-facing guidance aligned with the same policy', () => {
     expect(editWorkItemParameters.shape.reason.description).toBe(
       'Why this change is being proposed',

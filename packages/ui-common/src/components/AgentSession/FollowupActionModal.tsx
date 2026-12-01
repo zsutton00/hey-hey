@@ -2,9 +2,11 @@ import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import {
   Box,
   Button,
+  Checkbox,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
 } from "@mui/material";
 import { useCallback, useState } from "react";
 import type {
@@ -15,6 +17,9 @@ import { SmarterTextAreaCard } from "../SmarterTextAreaCard";
 import { RuntimeModelSelector } from "./RuntimeModelSelector";
 import { supportsFastMode } from "./capabilityCatalog";
 import {
+  CODE_REVIEW_SURFACE_ID,
+  readIncludeWalkthrough,
+  writeIncludeWalkthrough,
   writeSurfaceSelection,
   type SurfaceSelection,
 } from "./surfaceSelectionMemory";
@@ -27,6 +32,8 @@ export interface FollowupActionSubmission {
   model: string;
   reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
   fastMode?: boolean;
+  /** Set only by Review. */
+  includeWalkthrough?: boolean;
 }
 
 interface FollowupActionModalProps {
@@ -61,6 +68,16 @@ export const FollowupActionModal = ({
     catalogSource,
     resetKey: open,
   });
+  const isCodeReview = surfaceId === CODE_REVIEW_SURFACE_ID;
+  const [includeWalkthrough, setIncludeWalkthrough] = useState(
+    readIncludeWalkthrough,
+  );
+  // Another session's modal may have changed the remembered choice.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    setIncludeWalkthrough(readIncludeWalkthrough());
+  }
 
   const updateSelection = useCallback(
     (patch: (prev: SurfaceSelection) => SurfaceSelection) => {
@@ -103,6 +120,14 @@ export const FollowupActionModal = ({
     [updateSelection],
   );
 
+  const handleIncludeWalkthroughChange = useCallback(
+    (_event: unknown, checked: boolean) => {
+      setIncludeWalkthrough(checked);
+      writeIncludeWalkthrough(checked);
+    },
+    [],
+  );
+
   const handleClose = () => {
     setInstructions("");
     onClose();
@@ -122,6 +147,7 @@ export const FollowupActionModal = ({
       ...(supportsFastMode(currentSelection.provider, currentSelection.model)
         ? { fastMode: currentSelection.fastMode ?? false }
         : {}),
+      ...(isCodeReview ? { includeWalkthrough } : {}),
     });
     setInstructions("");
   };
@@ -165,6 +191,20 @@ export const FollowupActionModal = ({
           onFastModeChange={handleFastModeChange}
           disabled={submitting}
         />
+        {isCodeReview ? (
+          <FormControlLabel
+            data-testid="code-review-include-walkthrough"
+            label="Include change walkthrough"
+            sx={{ alignSelf: "flex-start" }}
+            control={
+              <Checkbox
+                checked={includeWalkthrough}
+                onChange={handleIncludeWalkthroughChange}
+                disabled={submitting}
+              />
+            }
+          />
+        ) : null}
         <Box
           sx={{
             display: "flex",

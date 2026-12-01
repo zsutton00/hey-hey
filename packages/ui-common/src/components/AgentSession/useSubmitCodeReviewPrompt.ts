@@ -13,6 +13,7 @@ import type { AgentSessionInteractionAccess } from "./operations/AgentOperationC
 
 type SubmitCodeReviewPromptInput = FollowupAgentOverride & {
   additionalInstructions?: string;
+  includeWalkthrough?: boolean;
 };
 
 export function useSubmitCodeReviewPrompt({
@@ -49,6 +50,7 @@ export function useSubmitCodeReviewPrompt({
       model,
       reasoningEffort,
       fastMode,
+      includeWalkthrough,
     }: SubmitCodeReviewPromptInput) => {
       if (!runId) {
         throw new Error("No active run available.");
@@ -80,6 +82,7 @@ export function useSubmitCodeReviewPrompt({
             reasoningEffort,
             ...(fastMode !== undefined ? { fastMode } : {}),
           },
+          ...(includeWalkthrough !== undefined ? { includeWalkthrough } : {}),
         });
         trackSubmitPromptTelemetry(result);
         if (!result.ok) {
@@ -102,6 +105,6 @@ export function useSubmitCodeReviewPrompt({
       trackSubmitPromptTelemetry,
       setSubmittingPrompt,
       setSubmittingFollowupAction,
-    ]
+    ],
   );
 }

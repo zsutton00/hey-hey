@@ -226,7 +226,14 @@ describe("useEvalRunSession", () => {
           entityId: startInput.lineage[0].entityId,
         },
       ],
-      presentation: { agentSessionType: "PROJECT_CONVERSATION" },
+      presentation: {
+        agentSessionType: "PROJECT_CONVERSATION",
+        // The row opens the run's page, not the coordinator's session page.
+        routeParams: {
+          evalId: runReport(EvalRunStatus.Queued).payload.evalId,
+          evalRunId: "run-1",
+        },
+      },
     });
     expect(serverItems[3].presentation).not.toHaveProperty("status");
     expect(runReport(EvalRunStatus.Queued).payload.status).toBe(

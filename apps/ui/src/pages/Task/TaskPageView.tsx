@@ -46,7 +46,10 @@ import {
   type UseTaskGenerationCapsuleActionResult,
 } from "@hey-hey/ui-common/components";
 import { TrackingProvider } from "@hey-hey/ui-common/context";
-import { useWorkItemStatusVocabularies } from "@hey-hey/ui-common/data";
+import {
+  useProposals,
+  useWorkItemStatusVocabularies,
+} from "@hey-hey/ui-common/data";
 import { createNavigationLineageEntry, type Stable } from "@hey-hey/ui-common";
 import { WebPathService } from "@hey-hey/ui-common/services";
 import AddIcon from "@mui/icons-material/Add";
@@ -257,6 +260,15 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   const isTypeDefinitionResolved =
     workItemSectionSelection.status === "resolved" &&
     workItemTypeDefinition?.key === task.type;
+  const { pagination: versionsPagination } = useProposals(
+    organizationId,
+    projectId,
+    {
+      completionDependencyId: taskId,
+      enabled: isTypeDefinitionResolved && activeTab !== "versions",
+    },
+  );
+  const versionsCount = versionsPagination?.total ?? 0;
   const typeDisplayName = isTypeDefinitionResolved
     ? getWorkItemTypeDisplayName(workItemTypeDefinition)
     : undefined;
@@ -359,6 +371,14 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
       built.push({ value: "files", label: "Files" });
     }
 
+    built.push({
+      value: "versions",
+      label:
+        versionsCount > 0
+          ? `${t("workItem.versions", "Versions")} (${versionsCount})`
+          : t("workItem.versions", "Versions"),
+    });
+
     built.push(
       {
         value: "documents",
@@ -386,8 +406,10 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
     isPlatformAdmin,
     filesTabSupported,
     isTypeDefinitionResolved,
+    t,
     task?.designDocCount,
     typeDisplayName,
+    versionsCount,
   ]);
 
   const displayedTab = activeChildNavigationGroup?.role ?? activeTab;
@@ -675,22 +697,14 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                           </>
                         }
                         sidebar={
-                          <Box>
-                            <DependentFutures
-                              key={task.id}
-                              organizationId={organizationId}
-                              projectId={projectId}
-                              taskId={task.id}
-                            />
-                            <TaskDetailSidebar
-                              organizationId={organizationId}
-                              workItemId={taskId}
-                              projectId={projectId}
-                              featureAncestors={featureAncestors}
-                              relatedEntities={relatedEntities}
-                              proposals={proposals}
-                            />
-                          </Box>
+                          <TaskDetailSidebar
+                            organizationId={organizationId}
+                            workItemId={taskId}
+                            projectId={projectId}
+                            featureAncestors={featureAncestors}
+                            relatedEntities={relatedEntities}
+                            proposals={proposals}
+                          />
                         }
                       />
                     </Box>
@@ -823,6 +837,24 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       emptyMessage="No coding sessions found for this task yet."
                     />
                   )}
+                </motion.div>
+              )}
+
+              {activeTab === "versions" && (
+                <motion.div
+                  key="versions"
+                  variants={tabTransitionVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                >
+                  <DependentFutures
+                    key={taskId}
+                    organizationId={organizationId}
+                    projectId={projectId}
+                    taskId={taskId}
+                    inVersionsTab
+                  />
                 </motion.div>
               )}
 

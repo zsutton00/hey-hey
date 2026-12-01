@@ -22,6 +22,7 @@ import {
 import { proposalsClient } from "../../clients/serviceClients";
 import { useApplyProposalFuture } from "../../data/hooks/useApplyProposalFuture";
 import { useCancelProposalFuture } from "../../data/hooks/useCancelProposalFuture";
+import { useProposalFutureApplicability } from "../../data/hooks/useProposalFutureApplicability";
 import { ProposalReconciliationContext } from "../ProposalReconciliation/ProposalReconciliationReview";
 import { FutureProposalLink } from "./FutureProposalLink";
 import { FutureRevisionSteps, FutureStepDone } from "./FutureRevisionSteps";
@@ -96,28 +97,7 @@ export function FutureApplication({
   const apply = useApplyProposalFuture();
   const cancel = useCancelProposalFuture();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const applicability = useQuery({
-    queryKey: [
-      "proposal-future-applicability",
-      organizationId,
-      projectId,
-      futureId,
-      future.revision,
-      future.outcome,
-      future.completionEligibility.eligible,
-    ],
-    queryFn: async () => {
-      const result = await proposalsClient.getProposalFutureApplicability({
-        organizationId,
-        projectId,
-        futureId,
-      });
-      if (!result.data.data)
-        throw new Error("Application readiness unavailable");
-      return result.data.data;
-    },
-    staleTime: 0,
-  });
+  const applicability = useProposalFutureApplicability(future, reconciliation);
   const reviewState = reconciliation?.state;
   const reviewedBasisVersion =
     reviewState?.futureRevision === future.revision
@@ -220,19 +200,14 @@ export function FutureApplication({
   };
   const applied =
     response?.status === "APPLIED" || future.outcome === "APPLIED";
-  const ready =
-    applicability.data?.canApply &&
-    applicability.data.revision === future.revision &&
-    (reviewState?.futureRevision === undefined ||
-      reviewState.futureRevision === future.revision) &&
-    !reconciliation?.approvalDisabled;
+  const ready = applicability.readiness === "ready";
   const stepped = approveStep !== undefined;
   const refresh = !applied && !ready && (
     <Button
       size="small"
       aria-label="Refresh linked work status"
       data-testid="future-refresh-readiness"
-      disabled={applicability.isFetching}
+      disabled={applicability.readiness === "checking"}
       sx={{ flexShrink: 0 }}
       onClick={() =>
         void (async () => {
@@ -274,7 +249,7 @@ export function FutureApplication({
         size="small"
         sx={{ flexShrink: 0 }}
         data-testid="future-apply"
-        disabled={!ready || apply.isPending || applicability.isFetching}
+        disabled={!ready || apply.isPending}
         onClick={() => void submit()}
       >
         {apply.isPending ? "Applying…" : "Apply"}
@@ -286,13 +261,15 @@ export function FutureApplication({
           color="text.secondary"
           data-testid="future-readiness"
         >
-          {applicability.isPending
+          {applicability.readiness === "checking"
             ? "Checking readiness…"
-            : ready
-              ? "Ready to apply"
-              : applicability.data?.blockers.includes("COMPLETION_INCOMPLETE")
-                ? "Waiting for linked work"
-                : "Not ready to apply"}
+            : applicability.readiness === "unavailable"
+              ? "Readiness unavailable"
+              : ready
+                ? "Ready to apply"
+                : applicability.blockers?.includes("COMPLETION_INCOMPLETE")
+                  ? "Waiting for linked work"
+                  : "Not ready to apply"}
         </Typography>
       )}
     </>
@@ -321,7 +298,7 @@ export function FutureApplication({
           {(!stepped || conditionCount === 0) && refresh && (
             <span>{refresh}</span>
           )}
-          {applicability.isPending && (
+          {applicability.readiness === "checking" && (
             <Typography variant="body2">
               Checking whether this can be applied…
             </Typography>
@@ -329,7 +306,7 @@ export function FutureApplication({
           {applicability.error && (
             <Alert severity="error">{applicability.error.message}</Alert>
           )}
-          {applicability.data?.blockers.map((blocker) =>
+          {applicability.blockers?.map((blocker) =>
             blocker === "COMPLETION_INCOMPLETE" ? (
               stepped ? null : (
                 <Typography
@@ -499,12 +476,7 @@ export function FutureApplication({
           </Button>
           <Button
             data-testid="future-apply-confirm"
-            disabled={
-              apply.isPending ||
-              !confirmation ||
-              !ready ||
-              applicability.isFetching
-            }
+            disabled={apply.isPending || !confirmation || !ready}
             onClick={() => confirmation && void submit(confirmation)}
           >
             Apply approved version

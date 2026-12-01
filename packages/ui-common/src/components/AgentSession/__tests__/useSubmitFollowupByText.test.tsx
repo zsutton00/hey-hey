@@ -123,11 +123,6 @@ describe("useSubmitFollowupByText: handler methods use the mode-agnostic coding 
     expect(arg.localPromptType).toBe("coding_freeform");
   });
 
-  it("'research' → coding_freeform", async () => {
-    const arg = await dispatchFollowup(buildSessionMethod("research"));
-    expect(arg.localPromptType).toBe("coding_freeform");
-  });
-
   it("'split_by_function' → coding_freeform", async () => {
     const arg = await dispatchFollowup(buildSessionMethod("split_by_function"));
     expect(arg.localPromptType).toBe("coding_freeform");

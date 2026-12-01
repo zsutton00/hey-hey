@@ -46,7 +46,9 @@ export function createModalStore() {
       }
       if (
         !request &&
-        ["discuss", "triage", "preview"].includes(discriminator.value)
+        ["discuss", "reviewFinding", "triage", "preview"].includes(
+          discriminator.value,
+        )
       )
         throw new Error("Invalid persistent modal opening request");
       set((state) => ({

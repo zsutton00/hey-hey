@@ -13,7 +13,10 @@ export type {
   RepositoryImportReplySubmission,
 } from "./ConversationViewer";
 export { ConversationHistoryList } from "./Components";
-export { ConversationPhaseIndicator } from "./Components";
+export {
+  ConversationPhaseIndicator,
+  getConversationPhasePresentation,
+} from "./Components";
 export type { ConversationPhaseIndicatorProps } from "./Components";
 export { SystemMessage } from "./Components/SystemMessage";
 export { ThinkingText } from "./Components/ThinkingText";

@@ -60,6 +60,7 @@ import {
   UpdateTaskResponseDto,
   WorkItemGraphAggregateResponseDto,
   UxFlowMembershipResponseDto,
+  FulfilledRequirementsResponseDto,
   WorkItemGraphParticipationType,
   WorkStatus,
 } from '@hey-hey/contracts/api/models';
@@ -610,6 +611,31 @@ export class TaskController {
       projectId,
       workItemId,
       userToken ?? null,
+    );
+  }
+
+  @Get(':workItemId/fulfilled-requirements')
+  @ApiOperation({
+    summary: 'List the Feature requirements a work item is cited as fulfilling',
+  })
+  @ApiParam({ name: 'organizationId', description: 'Organization ID' })
+  @ApiParam({ name: 'projectId', description: 'Project ID' })
+  @ApiParam({ name: 'workItemId', description: 'Work item ID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Requirements that name the work item as a fulfiller.',
+  })
+  @ApiResponse({ status: 401, description: 'Authentication token is required' })
+  @ApiResponse({ status: 404, description: 'Work item not found' })
+  async getFulfilledRequirements(
+    @Param('workItemId', ParseUUIDPipe) workItemId: TaskId,
+    @Param('projectId', ParseUUIDPipe) projectId: ProjectId,
+    @CurrentOrganization() organizationId: OrganizationId,
+  ): Promise<FulfilledRequirementsResponseDto> {
+    return this.taskService.getFulfilledRequirements(
+      organizationId,
+      projectId,
+      workItemId,
     );
   }
 

@@ -57,6 +57,7 @@ export interface HtmlCssSectionRendererProps {
   content: WorkItemHtmlCssSectionContent | string | unknown;
   definition: WorkItemTypeSectionDefinition;
   context: HtmlCssRenderingContext;
+  preserveCanvasWidth?: boolean;
   title?: string;
   organizationId?: string;
   /** Where the pencil's page reads this mockup from; omit when it has no page (e.g. a proposal's "before" state). */
@@ -153,6 +154,7 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
   content,
   definition,
   context,
+  preserveCanvasWidth = false,
   title = "HTML/CSS mockup preview",
   organizationId,
   mockupSource,
@@ -448,6 +450,8 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
     <Stack
       ref={containerRef}
       spacing={1}
+      useFlexGap={preserveCanvasWidth}
+      sx={{ overflowX: preserveCanvasWidth ? "auto" : undefined }}
       data-testid="html-css-section-renderer"
     >
       <Stack
@@ -549,6 +553,8 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
           position: "relative",
           width: "100%",
           maxWidth: resolvedSize?.width ?? "100%",
+          minWidth: preserveCanvasWidth ? resolvedSize?.width : undefined,
+          marginInline: preserveCanvasWidth ? "auto" : undefined,
           height: resolvedSize?.height ?? 1,
           overflow: "hidden",
         }}

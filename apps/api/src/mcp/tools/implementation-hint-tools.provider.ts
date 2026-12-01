@@ -247,10 +247,6 @@ export class ImplementationHintToolsProvider {
 
     const { query, limit, offset } = params;
 
-    const scopeKey = this.searchCache.buildScopeKey(
-      auth.organizationId,
-      projectId,
-    );
     const cacheParams = {
       tool: 'search_implementation_hints',
       query,
@@ -261,16 +257,12 @@ export class ImplementationHintToolsProvider {
       offset,
     };
     const cacheKey = this.searchCache.generateKey(cacheParams);
-    const filterFp = this.searchCache.buildFilterFingerprint(cacheParams);
 
     const cached =
-      this.searchCache.get<ImplementationHintSearchOutput>(cacheKey) ??
-      this.searchCache.findSimilar<ImplementationHintSearchOutput>(
-        query,
-        scopeKey,
-        filterFp,
-      );
-    if (cached) return cached;
+      this.searchCache.get<ImplementationHintSearchOutput>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     try {
       const searchRequest: UnifiedSearchRequest = {
@@ -330,7 +322,7 @@ export class ImplementationHintToolsProvider {
       // Cache TTL is 60s — writes via create/edit/delete will not invalidate
       // search results immediately, so newly created hints may not appear
       // in search until the cache entry expires.
-      this.searchCache.set(cacheKey, query, scopeKey, filterFp, result);
+      this.searchCache.set(cacheKey, result);
       return result;
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';

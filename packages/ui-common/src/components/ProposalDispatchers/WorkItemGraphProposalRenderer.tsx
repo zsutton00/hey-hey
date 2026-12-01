@@ -242,6 +242,7 @@ const ProjectedWorkItemGraph: FC<{
       projectId={projectId}
       projection={projection}
       participation={baselineGraphQuery.data?.participation ?? null}
+      currentElements={baselineGraphQuery.data?.children}
       createdElements={createdElements}
       diffElements={diffElements}
       presentationState={presentationState}
@@ -401,6 +402,8 @@ export const getProposalElementEntityLinks = ({
             targetEntityType,
             targetTitle,
             relationshipType: edge.edgeType,
+            // A declared edge is one this proposal adds.
+            isProposedAddition: true,
           },
         ]
       : [];
@@ -797,6 +800,9 @@ export const WorkItemGraphProposalRenderer: FC<
   const materializationActive =
     proposal.materialization?.state ===
     WorkItemChangeSetMaterializationState.Applying;
+  const progressBarVisible =
+    proposal.materialization?.state ===
+      WorkItemChangeSetMaterializationState.Queued || materializationActive;
   const confirmationDisabled =
     disabled ||
     !authorityAvailable ||
@@ -964,12 +970,6 @@ export const WorkItemGraphProposalRenderer: FC<
       {proposal.materialization ? (
         <WorkItemGraphMaterializationProgress
           progress={proposal.materialization}
-          operations={proposal.updates.operations}
-          relationships={
-            reviewState.kind === "ready"
-              ? reviewState.projection.incidentRelationships
-              : []
-          }
         />
       ) : null}
       {siblingProposals ? (
@@ -982,17 +982,18 @@ export const WorkItemGraphProposalRenderer: FC<
           resolveSourceLabel={resolveEdgeSourceLabel}
         />
       ) : null}
-      {!overrides?.hideStateIndicator && (
-        <ProposalStateIndicator
-          status={status}
-          action={proposal.action}
-          onApply={onApply}
-          onReject={onReject}
-          disabled={confirmationDisabled}
-          approvalProgress={approvalProgress}
-          applyLabel="Confirm graph changes"
-        />
-      )}
+      {!overrides?.hideStateIndicator &&
+        !(status.state === "applying" && progressBarVisible) && (
+          <ProposalStateIndicator
+            status={status}
+            action={proposal.action}
+            onApply={onApply}
+            onReject={onReject}
+            disabled={confirmationDisabled}
+            approvalProgress={approvalProgress}
+            applyLabel="Confirm graph changes"
+          />
+        )}
     </Stack>
   );
 

@@ -1,5 +1,6 @@
 import { PartialCommitError } from '../../agents/commit/commit-git-error';
 import { projectPendingCommit } from '../../agents/commit/commit-intent';
+import { readCommitScope } from '../../agents/commit/commit-scope';
 import path from 'node:path';
 import type { SubagentConfig } from '../../agents/prompt-type-handler';
 import type { ServerLogger } from '../../server/logger';
@@ -69,13 +70,18 @@ export class SubagentRunner implements Runner {
     }
     const reportChainLengthBefore = run.readReportChain().length;
     const recoveringReport = isCommit && run.reportProvenance.pending !== undefined;
+    // A scoped commit sees, reads and stages only its one Service's canonical files.
+    const commitServiceId = isCommit ? readCommitScope(basePayload)?.serviceId : undefined;
+    const commitProjection = run
+      .getFileChangeProjection()
+      .filter((projection) => !commitServiceId || projection.serviceId === commitServiceId);
     const filesForSubagent = recoveringReport
       ? []
       : isCommit
         ? (
             await this.deps.runChangedFilesReader.getLiveRunChangedFiles(
               run.session,
-              run.getFileChangeProjection(),
+              commitProjection,
             )
           ).map((diff) => path.resolve(diff.repoPath, diff.filePath))
         : run.getRunLifetimeTouchedFiles();

@@ -1,6 +1,6 @@
 {
   "name": "@hey-hey/cli",
-  "version": "4.6.1",
+  "version": "4.7.0",
   "description": "Hey Hey Agent Bridge — a local CLI that runs agent coding sessions and bridges the Hey Hey platform with Claude Code.",
   "main": "dist/index.mjs",
   "bin": {
@@ -74,7 +74,6 @@
     "generate:api": "node ../../scripts/generate-contracts.mjs --target=contracts-api",
     "generate": "node ../../scripts/generate-contracts.mjs --target=cli",
     "generate:all": "node ../../scripts/generate-contracts.mjs --target=cli",
-    "generate:check": "node ../../scripts/generate-contracts.mjs --check --target=cli",
     "prepack": "tsx scripts/verify-release-manifest.ts && pnpm typecheck && pnpm build",
     "format:check": "prettier --check .",
     "codex:smoke": "tsx scripts/codex-smoke.ts",

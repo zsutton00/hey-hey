@@ -35,6 +35,10 @@ import { NodeType } from 'src/types/flow-internal.types';
 import { OrganizationId, ProjectId } from 'src/types';
 import { ReportService } from '../report.service';
 import { projectReportPayload } from './project-report.fixture';
+import {
+  REVIEW_REPORT_V2,
+  VALID_PAYLOAD_BY_TYPE,
+} from './report-payload.fixtures';
 
 const createMockEntityRegistryService = () => ({
   getEntitiesByIds: jest.fn().mockResolvedValue([]),
@@ -195,6 +199,50 @@ describe('ReportService', () => {
         payload: { reportType: 'REVIEW', summary: 'Wrong variant' } as any,
       }),
     ).rejects.toThrow('must match the envelope reportType');
+  });
+
+  it.each([
+    ['a version 2 Review result', REVIEW_REPORT_V2, 2],
+    [
+      'a historical Review result that omits the version',
+      VALID_PAYLOAD_BY_TYPE.REVIEW,
+      undefined,
+    ],
+  ])('saves and reads back %s', async (_name, payload, schemaVersion) => {
+    const organizationId =
+      '11111111-1111-4111-8111-111111111111' as OrganizationId;
+    let row: Record<string, unknown> = {};
+    prisma.db.report.create.mockImplementation(async ({ data }) => {
+      row = {
+        id: '33333333-3333-4333-8333-333333333333',
+        organizationId,
+        reportType: data.reportType,
+        audience: data.audience,
+        payload: data.payload,
+        schemaVersion: data.schemaVersion,
+        usage: null,
+        version: 1,
+        sourceExecutionId: null,
+        parentReportId: null,
+        createdAt: new Date(),
+        expiresAt: new Date('2026-12-30T00:00:00Z'),
+        reportEntities: [],
+        projectId: null,
+      };
+      return row;
+    });
+    prisma.db.report.findFirst.mockImplementation(async () => row);
+
+    await service.create(organizationId, {
+      reportType: ReportType.Review,
+      audience: ReportAudience.ProjectVisible,
+      payload,
+      ...(schemaVersion ? { schemaVersion } : {}),
+    } as CreateReportDto);
+    const read = await service.findOne(organizationId, String(row['id']));
+
+    expect(read.schemaVersion).toBe(schemaVersion ?? 1);
+    expect(read.payload).toEqual(payload);
   });
 
   let prisma: ReturnType<typeof createMockPrismaService>;
@@ -2660,7 +2708,7 @@ describe('ReportService', () => {
 
       expect(prisma.db.report.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 50,
         }),
       );
@@ -2677,7 +2725,7 @@ describe('ReportService', () => {
 
       expect(prisma.db.report.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { createdAt: 'asc' },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           take: 3,
         }),
       );

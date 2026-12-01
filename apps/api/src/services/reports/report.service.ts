@@ -1,5 +1,10 @@
 import type { ReportsApiListProjectChangesRequest } from '@hey-hey/contracts/api/apis/reports-api';
 import { readReportUsage } from './report-usage.validation';
+import {
+  summarizePendingPairs,
+  toActivePlace,
+  type PendingChangeRow,
+} from './change-commit-targets';
 import { readEvalCaseTarget } from '../eval-runs/eval-case-input.mapper';
 import {
   aggregateUsageTrends,
@@ -75,6 +80,11 @@ import {
   ImplementReportPayload,
   ProjectChangePlaces,
   ProjectChangesPage,
+  ProjectChangeCommitOutcome,
+  ProjectChangeCommitOutcomeStatusEnum,
+  ProjectChangeCommitTarget,
+  ProjectChangeCommitTargets,
+  ProjectChangeCommitTargetSubjectEnum,
   LinkedReportEntityRef,
   OtherReportPayload,
   ReportAudience,
@@ -116,6 +126,25 @@ type ReportWithEntities = Prisma.ReportGetPayload<{
 }>;
 
 const REPORT_ENVELOPE_METADATA_KEY = '__reportEnvelope';
+
+type CommitNoticeStatus = Exclude<
+  ProjectChangeCommitOutcome['status'],
+  'pending' | 'committed'
+>;
+const COMMIT_NOTICE_STATUSES: ReadonlySet<string> = new Set<CommitNoticeStatus>(
+  [
+    ProjectChangeCommitOutcomeStatusEnum.Skipped,
+    ProjectChangeCommitOutcomeStatusEnum.Changed,
+    ProjectChangeCommitOutcomeStatusEnum.Failed,
+  ],
+);
+const isCommitNoticeStatus = (status: string): status is CommitNoticeStatus =>
+  COMMIT_NOTICE_STATUSES.has(status);
+/** A stored notice status this API does not know reads as failed, never as success. */
+const toCommitNoticeStatus = (status: string): CommitNoticeStatus =>
+  isCommitNoticeStatus(status)
+    ? status
+    : ProjectChangeCommitOutcomeStatusEnum.Failed;
 
 type FileTouchIndexingResult = {
   reportId: string;
@@ -184,6 +213,8 @@ export type ListReportsFilters = {
   offset?: number;
   sortBy?: ReportSortBy;
   sortOrder?: ReportSortOrder;
+  /** Continue after this (createdAt, id) position in the listing order. */
+  continueAfter?: { createdAt: Date; id: string };
 };
 
 export type CreateCodingResearchReportInput = {
@@ -899,6 +930,234 @@ export class ReportService {
     return { records, hasMore: ids.length > filters.limit };
   }
 
+  /** Most session and Service pairs one bulk-commit preview returns. */
+  private static readonly MAX_COMMIT_TARGETS = 200;
+
+  /**
+   * The session and Service pairs a bulk commit of the filtered Changes list
+   * would commit, across all pages. Filters choose the pairs; each pair then
+   * describes all of its uncommitted records, because a commit takes the
+   * pair's whole file set.
+   */
+  async listProjectChangeCommitTargets(
+    organizationId: OrganizationId,
+    projectId: string,
+    filters: Omit<
+      ReportsApiListProjectChangesRequest,
+      'organizationId' | 'projectId' | 'limit' | 'offset'
+    >,
+  ): Promise<ProjectChangeCommitTargets> {
+    if (
+      filters.committed === true ||
+      ReadPolicyContext.current().excludedReportTypes.includes(
+        PrismaReportType.IMPLEMENT,
+      )
+    ) {
+      return { targets: [], hasMore: false };
+    }
+
+    const conditions = this.projectChangeConditions(organizationId, projectId, {
+      ...filters,
+      committed: false,
+    });
+    if (filters.placeKey !== undefined) {
+      conditions.push(this.implementPlacePredicate(filters.placeKey));
+    }
+    const pairs = await this.prisma.db.$queryRaw<
+      Array<{ agentSessionId: string; serviceId: string }>
+    >(Prisma.sql`
+      SELECT DISTINCT s.entity_id AS "agentSessionId", v.entity_id AS "serviceId"
+      FROM reports
+      JOIN report_entities s ON s.report_id = reports.id
+        AND s.entity_type::text = 'AGENT_SESSION'
+      JOIN report_entities v ON v.report_id = reports.id
+        AND v.entity_type::text = 'SERVICE'
+      WHERE ${Prisma.join(conditions, ' AND ')}
+      ORDER BY 1, 2
+      LIMIT ${ReportService.MAX_COMMIT_TARGETS + 1}
+    `);
+    const hasMore = pairs.length > ReportService.MAX_COMMIT_TARGETS;
+    const selected = pairs.slice(0, ReportService.MAX_COMMIT_TARGETS);
+    if (selected.length === 0) {
+      return { targets: [], hasMore: false };
+    }
+
+    const pendingConditions = this.projectChangeConditions(
+      organizationId,
+      projectId,
+      { committed: false },
+    );
+    const pairValues = Prisma.join(
+      selected.map(
+        (pair) => Prisma.sql`(${pair.agentSessionId}, ${pair.serviceId})`,
+      ),
+    );
+    const rows = await this.prisma.db.$queryRaw<PendingChangeRow[]>(Prisma.sql`
+      SELECT reports.id, s.entity_id AS "agentSessionId", v.entity_id AS "serviceId",
+        reports.payload->'filesChanged' AS files, reports.payload->'edits' AS edits
+      FROM reports
+      JOIN report_entities s ON s.report_id = reports.id
+        AND s.entity_type::text = 'AGENT_SESSION'
+      JOIN report_entities v ON v.report_id = reports.id
+        AND v.entity_type::text = 'SERVICE'
+      WHERE ${Prisma.join(pendingConditions, ' AND ')}
+        AND (s.entity_id, v.entity_id) IN (${pairValues})
+    `);
+    const summaries = summarizePendingPairs(rows);
+
+    const sessionIds = [
+      ...new Set(summaries.map((pair) => pair.agentSessionId)),
+    ];
+    const sessions = await this.prisma.db.agentSession.findMany({
+      where: { id: { in: sessionIds }, organizationId, projectId },
+      select: {
+        id: true,
+        title: true,
+        type: true,
+        entityType: true,
+        entityId: true,
+        conversationId: true,
+        machineId: true,
+        provider: true,
+        providerAgentSessionId: true,
+        conversation: { select: { title: true } },
+        serviceRelations: {
+          select: {
+            serviceId: true,
+            placeKind: true,
+            placeBranch: true,
+            placeWorktreePath: true,
+            service: { select: { name: true } },
+          },
+        },
+      },
+    });
+    const sessionsById = new Map<string, (typeof sessions)[number]>(
+      sessions.map((session) => [session.id, session]),
+    );
+    const taskIds = sessions
+      .filter((session) => session.entityType === 'TASK' && session.entityId)
+      .map((session) => session.entityId as string);
+    const tasks =
+      taskIds.length === 0
+        ? []
+        : await this.prisma.db.task.findMany({
+            where: { id: { in: taskIds }, organizationId, projectId },
+            select: { id: true, name: true },
+          });
+    const taskNames = new Map<string, string>(
+      tasks.map((task) => [task.id, task.name]),
+    );
+
+    const targets: ProjectChangeCommitTarget[] = [];
+    for (const pair of summaries) {
+      const session = sessionsById.get(pair.agentSessionId);
+      const relation = session?.serviceRelations.find(
+        (candidate) => candidate.serviceId === pair.serviceId,
+      );
+      if (!session || !relation) {
+        // A record whose session or Service link is gone cannot be committed.
+        this.logger.warn('report.changes.commit_target_unavailable', {
+          organizationId,
+          projectId,
+          agentSessionId: pair.agentSessionId,
+          serviceId: pair.serviceId,
+          reason: session ? 'service_not_in_session' : 'session_not_found',
+        });
+        continue;
+      }
+      const isConversation = session.type === 'ENTITY_CONVERSATION';
+      targets.push({
+        agentSessionId: session.id,
+        serviceId: pair.serviceId,
+        serviceName: relation.service.name,
+        subject: isConversation
+          ? ProjectChangeCommitTargetSubjectEnum.Conversation
+          : ProjectChangeCommitTargetSubjectEnum.Task,
+        title: isConversation
+          ? session.conversation?.title || null
+          : ((session.entityId && taskNames.get(session.entityId)) ??
+            session.title),
+        machineId: session.machineId,
+        provider: session.provider,
+        providerRunId: session.providerAgentSessionId ?? session.id,
+        conversationId: session.conversationId,
+        fileCount: pair.fileCount,
+        implementReportIds: pair.implementReportIds,
+        pendingPlace: pair.pendingPlace,
+        activePlace: toActivePlace(relation),
+      } satisfies ProjectChangeCommitTarget);
+    }
+    return { targets, hasMore };
+  }
+
+  /**
+   * What happened to one Changes-page commit request, matched only by the
+   * request id the requester chose and the Service: committed once a COMMIT
+   * report hash carries both; skipped, changed or failed once the session posts
+   * a commit outcome notice carrying both. Time order is never used, so a
+   * neighbouring request's result can never answer this one.
+   */
+  async getProjectChangeCommitOutcome(
+    organizationId: OrganizationId,
+    projectId: string,
+    query: {
+      agentSessionId: string;
+      serviceId: string;
+      requestId: string;
+    },
+  ): Promise<ProjectChangeCommitOutcome> {
+    const session = await this.prisma.db.agentSession.findFirst({
+      where: { id: query.agentSessionId, organizationId, projectId },
+      select: { conversationId: true },
+    });
+    if (!session?.conversationId) {
+      throw new NotFoundException(
+        'The agent session was not found in the project, or it has no conversation.',
+      );
+    }
+
+    const [commit] = await this.prisma.db.$queryRaw<
+      Array<{ hash: string; branch: string | null }>
+    >(Prisma.sql`
+      SELECT h.value->>'hash' AS hash, h.value->>'branch' AS branch
+      FROM reports c
+      CROSS JOIN LATERAL jsonb_array_elements(c.payload->'hashes') h(value)
+      WHERE c.organization_id = ${organizationId} AND c.project_id = ${projectId}
+        AND c.report_type = 'COMMIT'
+        AND h.value->>'service' = ${query.serviceId}
+        AND h.value->>'requestId' = ${query.requestId}
+      LIMIT 1
+    `);
+    if (commit) {
+      return {
+        status: ProjectChangeCommitOutcomeStatusEnum.Committed,
+        hash: commit.hash,
+        ...(commit.branch ? { branch: commit.branch } : {}),
+      };
+    }
+
+    const [notice] = await this.prisma.db.$queryRaw<
+      Array<{ status: string; reason: string | null }>
+    >(Prisma.sql`
+      SELECT m.data->'commitOutcome'->>'status' AS status,
+        m.data->>'response' AS reason
+      FROM messages m
+      WHERE m.conversation_id = ${session.conversationId}
+        AND m.project_id = ${projectId}
+        AND m.type::text = 'SYSTEM'
+        AND m.data->'commitOutcome'->>'requestId' = ${query.requestId}
+        AND m.data->'commitOutcome'->>'serviceId' = ${query.serviceId}
+      LIMIT 1
+    `);
+    if (!notice) {
+      return { status: ProjectChangeCommitOutcomeStatusEnum.Pending };
+    }
+
+    const status = toCommitNoticeStatus(notice.status);
+    return { status, ...(notice.reason ? { reason: notice.reason } : {}) };
+  }
+
   async findAll(
     organizationId: OrganizationId,
     filters: ListReportsFilters = {},
@@ -921,23 +1180,29 @@ export class ReportService {
       sortBy,
       sortOrder,
       includeExpired,
+      continued: filters.continueAfter !== undefined,
     });
+
+    const listConditions: Prisma.ReportWhereInput[] = [
+      ...(filters.accessibleProjectIds
+        ? [
+            {
+              OR: [
+                { projectId: null },
+                { projectId: { in: filters.accessibleProjectIds } },
+              ],
+            },
+          ]
+        : []),
+      ...(filters.continueAfter
+        ? [this.continueAfterWhere(filters.continueAfter, sortOrder)]
+        : []),
+    ];
 
     const reports = await this.prisma.db.report.findMany({
       where: restrictReportWhere({
         organizationId,
-        ...(filters.accessibleProjectIds
-          ? {
-              AND: [
-                {
-                  OR: [
-                    { projectId: null },
-                    { projectId: { in: filters.accessibleProjectIds } },
-                  ],
-                },
-              ],
-            }
-          : {}),
+        ...(listConditions.length > 0 ? { AND: listConditions } : {}),
         ...(filters.projectId ? { projectId: filters.projectId } : {}),
         ...reportTypesFilter,
         // Both HTTP list surfaces are user-facing. An explicit audience can
@@ -991,13 +1256,29 @@ export class ReportService {
           orderBy: { createdAt: 'asc' },
         },
       },
-      orderBy: { [sortBy]: sortOrder },
+      // The ID tie-breaker gives equal timestamps one order, so a
+      // continuation boundary neither skips nor repeats a report.
+      orderBy: [{ [sortBy]: sortOrder }, { id: sortOrder }],
       skip: offset,
       take: limit,
     });
 
     const nameMap = await this.resolveEntityNames(organizationId, reports);
     return reports.map((report) => this.toDto(report, nameMap));
+  }
+
+  private continueAfterWhere(
+    boundary: NonNullable<ListReportsFilters['continueAfter']>,
+    sortOrder: 'asc' | 'desc',
+  ): Prisma.ReportWhereInput {
+    const beyond = sortOrder === 'asc' ? 'gt' : 'lt';
+
+    return {
+      OR: [
+        { createdAt: { [beyond]: boundary.createdAt } },
+        { createdAt: boundary.createdAt, id: { [beyond]: boundary.id } },
+      ],
+    };
   }
 
   async loadReportsForMessageIds(

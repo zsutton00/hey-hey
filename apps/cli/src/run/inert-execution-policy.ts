@@ -21,10 +21,6 @@ const INERT_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'unified_search',
   'get_entity_identities',
   'unified_search_batch',
-  'plan_search',
-  'search_design_docs',
-  'search_features',
-  'task_search',
   'create_work_item',
   'edit_work_item',
   'create_design_doc',
@@ -87,6 +83,7 @@ const INERT_SAFE_SUBMISSIONS = new Set([
   'suggest_feature_verification',
   'search_session',
   'submit_session_name',
+  'submit_eval_assessment',
 ]);
 
 export const isInertSubmissionToolAllowed = (name: string): boolean =>

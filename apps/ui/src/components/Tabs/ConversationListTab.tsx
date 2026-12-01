@@ -329,6 +329,7 @@ export const ConversationListTab: React.FC<ConversationListTabProps> = ({
         isLoading={launcher.isLoading}
         organizationId={organizationId}
         projectId={projectId}
+        offersModes
         focalEntity={focalEntity}
         fileReferenceScope={null}
         submitError={launcher.error}

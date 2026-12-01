@@ -10,10 +10,12 @@ const hashSchema = z
     hash: z.string(),
     branch: z.string(),
     implementReportIds: z.array(z.string().uuid()).optional(),
+    requestId: z.string().uuid().optional(),
   })
-  .transform(({ implementReportIds, ...hash }) => ({
+  .transform(({ implementReportIds, requestId, ...hash }) => ({
     ...hash,
     ...(implementReportIds !== undefined ? { implementReportIds } : {}),
+    ...(requestId !== undefined ? { requestId } : {}),
   }));
 const entrySchema = z.object({
   createdAt: z.string(),

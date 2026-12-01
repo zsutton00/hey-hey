@@ -1,5 +1,9 @@
+import { inputQueueV19Schemas } from './storage-schema/v19';
+import { migrateSessionFileV18ToV19 } from './storage-schema/v18-to-v19';
 import { inputQueueV17Schemas } from './storage-schema/v17';
+import { inputQueueV18Schemas } from './storage-schema/v18';
 import { migrateSessionFileV16ToV17 } from './storage-schema/v16-to-v17';
+import { migrateSessionFileV17ToV18 } from './storage-schema/v17-to-v18';
 import { inputQueueV16Schemas } from './storage-schema/v16';
 import { migrateSessionFileV15ToV16 } from './storage-schema/v15-to-v16';
 import { inputQueueV15Schemas } from './storage-schema/v15';
@@ -53,6 +57,8 @@ export const INPUT_QUEUE_MIGRATIONS: ReadonlyMap<number, (body: JsonValue) => Js
   [14, migrateSessionFileV14ToV15],
   [15, migrateSessionFileV15ToV16],
   [16, migrateSessionFileV16ToV17],
+  [17, migrateSessionFileV17ToV18],
+  [18, migrateSessionFileV18ToV19],
 ]);
 
 /** SHA-256 of the canonical JSON Schema of every schema that reads one stored version. */
@@ -197,9 +203,23 @@ export const SHIPPED_INPUT_QUEUE_VERSIONS: readonly ShippedInputQueueVersion[] =
   },
   {
     schemaVersion: 17,
-    fixture: null,
+    fixture: '__fixtures__/input-queue-v17.json',
     expectedQuarantinedKeys: [],
     schemas: inputQueueV17Schemas,
-    fingerprint: '230f24068e531bf0efb21ec625475bf51220c97ff504c37d0e6739e0e9cb7bda',
+    fingerprint: 'fa61456e19cddcb98ed288bb55957e5d129e8effa788bbaa059c24bd3107f4c3',
+  },
+  {
+    schemaVersion: 18,
+    fixture: '__fixtures__/input-queue-v18.json',
+    expectedQuarantinedKeys: [],
+    schemas: inputQueueV18Schemas,
+    fingerprint: '4b18a6536fb37aeaa4d79abc06c4b471ef2fd66f74a0bdcf8e7c5c7e1b00b591',
+  },
+  {
+    schemaVersion: 19,
+    fixture: null,
+    expectedQuarantinedKeys: [],
+    schemas: inputQueueV19Schemas,
+    fingerprint: 'b95034e9ec4d019a223bae57b51dfda38fd6e0c9a1978ad96b8fea30f73f1697',
   },
 ];

@@ -53,6 +53,8 @@ interface SubmitPromptInput {
   localPromptType: LocalPromptType;
   agentOverride?: FollowupAgentOverride;
   displayText?: string;
+  /** Review only: whether it writes the change walkthrough. */
+  includeWalkthrough?: boolean;
 }
 
 interface SubmitPromptSuccess {
@@ -126,6 +128,7 @@ export const submitPromptForRun = async ({
   localPromptType,
   agentOverride,
   displayText,
+  includeWalkthrough,
 }: SubmitPromptInput): Promise<SubmitPromptResult> => {
   log("called", {
     runId: run.runId,
@@ -191,6 +194,8 @@ export const submitPromptForRun = async ({
         localPromptType,
         prompt,
         agentOverride,
+        undefined,
+        includeWalkthrough,
       ),
       references: {
         resolved: [],

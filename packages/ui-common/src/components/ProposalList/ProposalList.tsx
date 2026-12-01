@@ -11,13 +11,16 @@ export interface ProposalListProps {
   loading?: boolean;
   onClickProposal?: (
     proposal: ProposalResponseDto,
-    event: React.MouseEvent<HTMLElement>
+    event: React.MouseEvent<HTMLElement>,
   ) => void;
+  emptyMessage?: string;
+  getTargetName?: (proposal: ProposalResponseDto) => string | undefined;
   getProposalHref?: (proposal: ProposalResponseDto) => string;
+  renderStatusAdornment?: (proposal: ProposalResponseDto) => React.ReactNode;
 }
 
 function computeApprovalProgress(
-  proposal: ProposalResponseDto
+  proposal: ProposalResponseDto,
 ): ApprovalProgress {
   return getApprovalProgress(proposal.requiredApprovals, proposal.approvals);
 }
@@ -27,10 +30,13 @@ export const ProposalList: React.FC<ProposalListProps> = ({
   loading = false,
   onClickProposal,
   getProposalHref,
+  emptyMessage = "No proposals found",
+  getTargetName,
+  renderStatusAdornment,
 }) => {
   const progressMap = useMemo(
     () => new Map(proposals.map((p) => [p.id, computeApprovalProgress(p)])),
-    [proposals]
+    [proposals],
   );
 
   return (
@@ -56,7 +62,9 @@ export const ProposalList: React.FC<ProposalListProps> = ({
           const content = (
             <ProposalListItem
               proposal={proposal}
+              targetName={getTargetName?.(proposal)}
               approvalProgress={progressMap.get(proposal.id)}
+              statusAdornment={renderStatusAdornment?.(proposal)}
             />
           );
 
@@ -88,7 +96,7 @@ export const ProposalList: React.FC<ProposalListProps> = ({
           );
         }}
         keyExtractor={(proposal) => proposal.id}
-        emptyMessage="No proposals found"
+        emptyMessage={emptyMessage}
       />
     </Box>
   );

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -18,7 +18,13 @@ import type { CanonicalFileChangeFact } from '../../../run/file-change-facts';
 import { CommitReportTool } from '../../submission-tools/create-commit-report-tool';
 import { makeCreateReportProxy } from '../../submission-tools/create-report-proxy.test-support';
 import { failureMessage } from '../../../run/failure-message';
-import { CommitGitError, CommitReportError } from '../commit-git-error';
+import {
+  CommitGitError,
+  CommitReportError,
+  CommitScopeChangedError,
+  CommitValidationError,
+  NothingToCommitError,
+} from '../commit-git-error';
 import { executeCanonicalCommit } from '../commit-executor';
 
 const execFileAsync = promisify(execFile);
@@ -822,5 +828,219 @@ describe('executeCanonicalCommit', () => {
     ).rejects.toThrow();
 
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe('executeCanonicalCommit with a Changes page commit scope', () => {
+  const twoServiceRun = async () => {
+    const firstRepo = await createRepo();
+    const secondRepo = await createRepo();
+    await git(secondRepo, ['checkout', '-b', 'dev']);
+    const run = await makeRun(firstRepo, {
+      services: [
+        { id: 'service-1', path: firstRepo },
+        { id: 'service-2', path: secondRepo },
+      ],
+      projections: [
+        { serviceId: 'service-1', repoRelativePath: 'a.ts' },
+        { serviceId: 'service-2', repoRelativePath: 'a.ts' },
+      ],
+    });
+    recordImplement(run, FIRST_SERVICE_RECORD, 'service-1');
+    recordImplement(run, CONFIRMED_RECORD, 'service-2');
+    return { firstRepo, secondRepo, run };
+  };
+  const REQUEST_ID = '0b9c6a52-4a8e-4c43-9a3e-6f1d2c7b8e90';
+  const FIRST_SERVICE_RECORD = '5a1f0c3e-2b4d-4e6f-8a9b-0c1d2e3f4a5b';
+  const CONFIRMED_RECORD = '6b2e1d4f-3c5e-4f70-9bac-1d2e3f4a5b6c';
+  const LATE_RECORD = '7c3f2e50-4d6f-4081-8cbd-2e3f4a5b6c7d';
+  const recordImplement = (run: Run, reportId: string, serviceId: string) =>
+    run.appendReportChainEntry({
+      reportId,
+      sourceRunId: run.runId,
+      serviceId,
+      reportType: 'IMPLEMENT',
+      phase: 'implement',
+      createdAt: new Date().toISOString(),
+      summary: 'Changed canonical file',
+      audience: 'EXTERNAL',
+    });
+  const devScope = {
+    requestId: REQUEST_ID,
+    serviceId: 'service-2',
+    implementReportIds: [CONFIRMED_RECORD],
+    place: { kind: 'MAIN_FOLDER' as const, branch: 'dev' },
+  };
+
+  it('commits only the confirmed Service and leaves unrelated staged work alone', async () => {
+    const { firstRepo, secondRepo, run } = await twoServiceRun();
+    await writeFile(path.join(secondRepo, 'unrelated.ts'), 'export const unrelated = 9;\n');
+    await git(secondRepo, ['add', 'unrelated.ts']);
+    const firstHead = await git(firstRepo, ['rev-parse', 'HEAD']);
+    const execute = vi.fn().mockResolvedValue({ content: [] });
+
+    await executeCanonicalCommit({
+      run,
+      payload: { userMessage: '', taskId: 'task-1', commitScope: devScope },
+      liveFiles: [path.join(firstRepo, 'a.ts'), path.join(secondRepo, 'a.ts')],
+      message: 'fix: commit one service',
+      commitReportTool: makeCommitReportTool(execute),
+      logger: makeLogger() as never,
+    });
+
+    expect(await git(secondRepo, ['show', '--format=', '--name-only', 'HEAD'])).toBe('a.ts');
+    expect(await git(secondRepo, ['diff', '--cached', '--name-only'])).toBe('unrelated.ts');
+    expect(await git(firstRepo, ['rev-parse', 'HEAD'])).toBe(firstHead);
+    expect(await git(firstRepo, ['status', '--short', '--', 'a.ts'])).toBe('M a.ts');
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: expect.objectContaining({
+          hashes: [
+            expect.objectContaining({
+              service: 'service-2',
+              branch: 'dev',
+              hash: await git(secondRepo, ['rev-parse', '--short', 'HEAD']),
+              implementReportIds: [CONFIRMED_RECORD],
+              requestId: REQUEST_ID,
+            }),
+          ],
+        }),
+      }),
+    );
+  });
+
+  it('stops before staging when the workspace moved to another branch after the preview', async () => {
+    const { secondRepo, run } = await twoServiceRun();
+    await git(secondRepo, ['checkout', '-b', 'moved']);
+    const head = await git(secondRepo, ['rev-parse', 'HEAD']);
+    const execute = vi.fn();
+
+    const result = executeCanonicalCommit({
+      run,
+      payload: { userMessage: '', taskId: 'task-1', commitScope: devScope },
+      liveFiles: [path.join(secondRepo, 'a.ts')],
+      message: 'fix: must not land on moved',
+      commitReportTool: makeCommitReportTool(execute),
+      logger: makeLogger() as never,
+    });
+
+    await expect(result).rejects.toBeInstanceOf(CommitValidationError);
+    await expect(result).rejects.toThrow('Nothing was staged');
+    expect(await git(secondRepo, ['rev-parse', 'HEAD'])).toBe(head);
+    expect(await git(secondRepo, ['diff', '--cached', '--name-only'])).toBe('');
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('commits in the confirmed worktree, compared as git reports it', async () => {
+    const repo = await createRepo();
+    const worktree = await mkdtemp(path.join(os.tmpdir(), 'heyhey-scoped-worktree-'));
+    tempDirs.push(worktree);
+    await rm(worktree, { recursive: true, force: true });
+    await git(repo, ['worktree', 'add', '-b', 'feature-x', worktree]);
+    await writeFile(path.join(worktree, 'a.ts'), 'export const value = 4;\n');
+    const run = await makeRun(repo, {
+      worktreeState: {
+        'service-1': { repoPath: repo, worktreePath: worktree, branch: 'feature-x' },
+      },
+    });
+    recordImplement(run, CONFIRMED_RECORD, 'service-1');
+
+    await executeCanonicalCommit({
+      run,
+      payload: {
+        userMessage: '',
+        taskId: 'task-1',
+        commitScope: {
+          requestId: REQUEST_ID,
+          serviceId: 'service-1',
+          implementReportIds: [CONFIRMED_RECORD],
+          place: {
+            kind: 'WORKTREE',
+            branch: 'feature-x',
+            worktreePath: await git(worktree, ['rev-parse', '--show-toplevel']),
+          },
+        },
+      },
+      liveFiles: [path.join(worktree, 'a.ts')],
+      message: 'fix: commit in the worktree',
+      commitReportTool: makeCommitReportTool(),
+      logger: makeLogger() as never,
+    });
+
+    expect(await git(worktree, ['show', '--format=', '--name-only', 'HEAD'])).toBe('a.ts');
+  });
+
+  it('stops before staging when a change record was added after the user confirmed', async () => {
+    const { secondRepo, run } = await twoServiceRun();
+    recordImplement(run, LATE_RECORD, 'service-2');
+    const head = await git(secondRepo, ['rev-parse', 'HEAD']);
+    const execute = vi.fn();
+
+    const result = executeCanonicalCommit({
+      run,
+      payload: { userMessage: '', taskId: 'task-1', commitScope: devScope },
+      liveFiles: [path.join(secondRepo, 'a.ts')],
+      message: 'fix: must not include the late record',
+      commitReportTool: makeCommitReportTool(execute),
+      logger: makeLogger() as never,
+    });
+
+    await expect(result).rejects.toBeInstanceOf(CommitScopeChangedError);
+    expect(await git(secondRepo, ['rev-parse', 'HEAD'])).toBe(head);
+    expect(await git(secondRepo, ['diff', '--cached', '--name-only'])).toBe('');
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('treats a symlinked spelling of the confirmed worktree as the same place', async () => {
+    const repo = await createRepo();
+    const worktree = await mkdtemp(path.join(os.tmpdir(), 'heyhey-scoped-worktree-'));
+    const links = await mkdtemp(path.join(os.tmpdir(), 'heyhey-scoped-links-'));
+    tempDirs.push(worktree, links);
+    await rm(worktree, { recursive: true, force: true });
+    await git(repo, ['worktree', 'add', '-b', 'feature-y', worktree]);
+    await writeFile(path.join(worktree, 'a.ts'), 'export const value = 5;\n');
+    const linkedWorktree = path.join(links, 'linked');
+    await symlink(worktree, linkedWorktree);
+    const run = await makeRun(repo, {
+      worktreeState: {
+        'service-1': { repoPath: repo, worktreePath: linkedWorktree, branch: 'feature-y' },
+      },
+    });
+    recordImplement(run, CONFIRMED_RECORD, 'service-1');
+
+    await executeCanonicalCommit({
+      run,
+      payload: {
+        userMessage: '',
+        taskId: 'task-1',
+        commitScope: {
+          requestId: REQUEST_ID,
+          serviceId: 'service-1',
+          implementReportIds: [CONFIRMED_RECORD],
+          place: { kind: 'WORKTREE', branch: 'feature-y', worktreePath: linkedWorktree },
+        },
+      },
+      liveFiles: [path.join(linkedWorktree, 'a.ts')],
+      message: 'fix: commit through the link',
+      commitReportTool: makeCommitReportTool(),
+      logger: makeLogger() as never,
+    });
+
+    expect(await git(worktree, ['show', '--format=', '--name-only', 'HEAD'])).toBe('a.ts');
+  });
+
+  it('skips a Service with nothing left to commit', async () => {
+    const { firstRepo, run } = await twoServiceRun();
+
+    await expect(
+      executeCanonicalCommit({
+        run,
+        payload: { userMessage: '', taskId: 'task-1', commitScope: devScope },
+        liveFiles: [path.join(firstRepo, 'a.ts')],
+        message: 'fix: nothing here',
+        commitReportTool: makeCommitReportTool(),
+        logger: makeLogger() as never,
+      }),
+    ).rejects.toBeInstanceOf(NothingToCommitError);
   });
 });

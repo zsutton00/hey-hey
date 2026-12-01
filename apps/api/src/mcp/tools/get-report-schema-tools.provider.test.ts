@@ -87,6 +87,26 @@ describe('GetReportSchemaToolsProvider', () => {
     });
   });
 
+  it('exposes the V2 flow walkthrough Review authors alongside the saved V1 shape', async () => {
+    const result = await provider.getReportSchema(
+      { reportType: 'CHANGE_WALKTHROUGH' },
+      {} as any,
+    );
+    const { schema } = parseToolText(result);
+    const validate = ajv.compile(schema as object);
+
+    expect(
+      validate({
+        reportType: 'CHANGE_WALKTHROUGH',
+        summary: 'Deny access by default.',
+        targetRunId: '11111111-1111-4111-8111-111111111111',
+        steps: [],
+        supportingChanges: [],
+      }),
+    ).toBe(true);
+    expect(validate(VALID_PAYLOAD_BY_TYPE.CHANGE_WALKTHROUGH)).toBe(true);
+  });
+
   it('rejects an unknown reportType through the zod input parser', () => {
     // The @Tool decorator would normally apply this; we assert the schema
     // directly so the test is independent of the MCP runtime harness.

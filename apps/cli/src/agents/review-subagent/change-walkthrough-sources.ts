@@ -2,22 +2,49 @@ import path from 'node:path';
 import { readFile, realpath } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import Ajv from 'ajv';
+import Ajv, { type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
 import type {
   ChangeWalkthroughExcerpt,
-  ChangeWalkthroughReportPayload,
+  ChangeWalkthroughReportPayloadV2,
+  ChangeWalkthroughStep,
 } from '../../shared/api/index';
 import { reportErrorSchemas } from '../../shared/api/generated/report-error-schemas';
 import type { AgenticSession } from '../../session/types';
+import {
+  SubmissionToolCorrectableError,
+  type SubmissionToolCorrectableFinding,
+} from '../submission-tools/types';
 
 const execFileAsync = promisify(execFile);
-const parsePayload = addFormats(new Ajv({ strict: false })).compile<ChangeWalkthroughReportPayload>(
-  reportErrorSchemas.ChangeWalkthroughReportPayload,
+const ajv = addFormats(new Ajv({ strict: false, allErrors: true }));
+const parsePayloadV2 = ajv.compile<ChangeWalkthroughReportPayloadV2>(
+  reportErrorSchemas.ChangeWalkthroughReportPayloadV2,
 );
 
-export function parseChangeWalkthroughPayload(value: unknown): ChangeWalkthroughReportPayload {
-  if (!parsePayload(value)) throw new Error('Invalid CHANGE_WALKTHROUGH payload');
+const toFinding = (error: ErrorObject): SubmissionToolCorrectableFinding => {
+  const missing = error.keyword === 'required' ? String(error.params['missingProperty']) : null;
+  const field = `${error.instancePath}${missing === null ? '' : `/${missing}`}` || '/';
+  return {
+    field,
+    code: error.keyword,
+    reason:
+      missing === null ? (error.message ?? 'is invalid') : `missing required property "${missing}"`,
+    correction: `Correct ${field} to match the CHANGE_WALKTHROUGH schemaVersion 2 definition, then submit the report again.`,
+  };
+};
+
+/**
+ * Review writes only V2 walkthroughs. Nothing is saved on failure, so the rejection names each
+ * field the agent can correct before resubmitting.
+ */
+export function parseChangeWalkthroughPayload(value: unknown): ChangeWalkthroughReportPayloadV2 {
+  if (!parsePayloadV2(value)) {
+    throw new SubmissionToolCorrectableError({
+      reason: 'CHANGE_WALKTHROUGH schemaVersion 2 payload is invalid',
+      findings: (parsePayloadV2.errors ?? []).map(toFinding),
+    });
+  }
   return value;
 }
 
@@ -127,61 +154,109 @@ export async function verifyWalkthroughExcerpt(
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const mapRecords = (items: unknown, map: (item: Record<string, unknown>) => unknown): unknown =>
+  Array.isArray(items) ? items.map((item) => (isRecord(item) ? map(item) : item)) : items;
+
+/** Puts a placeholder `verification` on each excerpt of an untrusted `walkthrough` array. */
+const withPlaceholderVerification = (walkthrough: unknown): unknown =>
+  mapRecords(walkthrough, (step) => ({
+    ...step,
+    excerpt: isRecord(step['excerpt'])
+      ? {
+          ...step['excerpt'],
+          verification: { status: 'UNRESOLVED', reason: 'Awaiting host verification' },
+        }
+      : step['excerpt'],
+  }));
+
 /**
  * Review submits the walkthrough without the host-owned `targetRunId` and per-excerpt
- * `verification`. Fill placeholders so the full schema check covers everything the agent
- * does own; `verifyChangeWalkthrough` then overwrites both with host-computed values.
+ * `verification`. Fill placeholders on every excerpt, in the flow steps and the supporting
+ * changes, so the full schema check covers everything the agent does own;
+ * `verifyChangeWalkthrough` then overwrites both with host-computed values.
  */
 export function withHostOwnedWalkthroughFields(value: unknown): unknown {
-  if (!isRecord(value) || !Array.isArray(value['groups'])) return value;
-  const placeholder = { status: 'UNRESOLVED', reason: 'Awaiting host verification' };
-  const mapItems = (items: unknown, map: (item: Record<string, unknown>) => unknown): unknown =>
-    Array.isArray(items) ? items.map((item) => (isRecord(item) ? map(item) : item)) : items;
+  if (!isRecord(value)) return value;
+
   return {
     ...value,
     targetRunId: '00000000-0000-4000-8000-000000000000',
-    groups: mapItems(value['groups'], (group) => ({
-      ...group,
-      changes: mapItems(group['changes'], (change) => ({
-        ...change,
-        walkthrough: mapItems(change['walkthrough'], (step) => ({
-          ...step,
-          excerpt: isRecord(step['excerpt'])
-            ? { ...step['excerpt'], verification: placeholder }
-            : step['excerpt'],
-        })),
-      })),
+    steps: mapRecords(value['steps'], (step) => ({
+      ...step,
+      walkthrough: withPlaceholderVerification(step['walkthrough']),
     })),
+    ...(value['supportingChanges'] === undefined
+      ? {}
+      : {
+          supportingChanges: mapRecords(value['supportingChanges'], (group) => ({
+            ...group,
+            changes: mapRecords(group['changes'], (change) =>
+              change['walkthrough'] === undefined
+                ? change
+                : { ...change, walkthrough: withPlaceholderVerification(change['walkthrough']) },
+            ),
+          })),
+        }),
   };
 }
 
-export async function verifyChangeWalkthrough(
-  payload: ChangeWalkthroughReportPayload,
-  session: Pick<AgenticSession, 'agentic_session_id' | 'services' | 'worktreeState' | 'worktree'>,
+type WalkthroughSession = Pick<
+  AgenticSession,
+  'agentic_session_id' | 'services' | 'worktreeState' | 'worktree'
+>;
+
+const verifyExcerptSteps = (
+  walkthrough: readonly ChangeWalkthroughStep[],
+  session: WalkthroughSession,
   checkedAt: string,
-): Promise<ChangeWalkthroughReportPayload> {
+): Promise<ChangeWalkthroughStep[]> =>
+  Promise.all(
+    walkthrough.map(async (step) => ({
+      ...step,
+      excerpt: await verifyWalkthroughExcerpt(
+        step.excerpt,
+        walkthroughServiceRoot(session, step.excerpt.serviceId),
+        checkedAt,
+      ),
+    })),
+  );
+
+/** Stamps the reviewed Run and checks every excerpt, in flow steps and supporting changes. */
+export async function verifyChangeWalkthrough(
+  payload: ChangeWalkthroughReportPayloadV2,
+  session: WalkthroughSession,
+  checkedAt: string,
+): Promise<ChangeWalkthroughReportPayloadV2> {
+  const steps = await Promise.all(
+    payload.steps.map(async (step) => ({
+      ...step,
+      walkthrough: await verifyExcerptSteps(step.walkthrough, session, checkedAt),
+    })),
+  );
+
+  const supportingChanges =
+    payload.supportingChanges === undefined
+      ? undefined
+      : await Promise.all(
+          payload.supportingChanges.map(async (group) => ({
+            ...group,
+            changes: await Promise.all(
+              group.changes.map(async (change) =>
+                change.walkthrough === undefined
+                  ? change
+                  : {
+                      ...change,
+                      walkthrough: await verifyExcerptSteps(change.walkthrough, session, checkedAt),
+                    },
+              ),
+            ),
+          })),
+        );
+
   return {
     ...payload,
     targetRunId: session.agentic_session_id,
-    groups: await Promise.all(
-      payload.groups.map(async (group) => ({
-        ...group,
-        changes: await Promise.all(
-          group.changes.map(async (change) => ({
-            ...change,
-            walkthrough: await Promise.all(
-              change.walkthrough.map(async (step) => ({
-                ...step,
-                excerpt: await verifyWalkthroughExcerpt(
-                  step.excerpt,
-                  walkthroughServiceRoot(session, step.excerpt.serviceId),
-                  checkedAt,
-                ),
-              })),
-            ),
-          })),
-        ),
-      })),
-    ),
+    steps,
+    ...(supportingChanges === undefined ? {} : { supportingChanges }),
   };
 }

@@ -1,3 +1,4 @@
+import { AgentSessionServicePlaceKind } from '@hey-hey/contracts/api/models';
 import {
   taskMonitorLaunchConfigSchema,
   startRunWorktreePayloadSchema,
@@ -194,7 +195,9 @@ const featureTreeConversationPayloadSchema = z.object({
   userMessage: z.string().optional(),
 });
 
-const codeReviewPromptPayloadSchema = z.object({ userMessage: z.string().optional() }).strict();
+const codeReviewPromptPayloadSchema = z
+  .object({ userMessage: z.string().optional(), includeWalkthrough: z.boolean().optional() })
+  .strict();
 
 const runtimeSelectionSchema = z
   .object({
@@ -202,6 +205,24 @@ const runtimeSelectionSchema = z
     model: z.string().min(1),
     reasoningEffort: z.nativeEnum(LocalReasoningEffort).optional(),
     fastMode: z.boolean().optional(),
+  })
+  .strict();
+
+const commitScopeSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    serviceId: z.string().uuid(),
+    implementReportIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, 'implementReportIds must be unique'),
+    place: z
+      .object({
+        kind: z.nativeEnum(AgentSessionServicePlaceKind),
+        branch: z.string().nullable(),
+        worktreePath: z.string().optional(),
+      })
+      .strict(),
   })
   .strict();
 
@@ -523,7 +544,7 @@ export const START_RUN_TRIGGER_SENTINEL = 'start_run' as const;
 const taskMonitorJudgmentResponseShape = {
   requestMessageId: z.string().uuid().transform(toOpenApiMessageId),
   label: z.string().min(1).max(240),
-  conclusion: z.string().min(1).max(500),
+  conclusion: z.string().min(1),
 } satisfies Record<keyof TaskMonitorJudgmentResponse, z.ZodTypeAny>;
 
 const taskMonitorJudgmentResponseSchema = z.object(taskMonitorJudgmentResponseShape).strict();
@@ -615,6 +636,8 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
       taskMonitorPayload: taskMonitorPromptPayloadSchema.optional(),
       featureSyncContext: featureSyncUserMessageContextSchema.optional(),
       runtime: runtimeSelectionSchema.optional(),
+      commitScope: commitScopeSchema.optional(),
+      includeWalkthrough: z.boolean().optional(),
     })
     .superRefine((data, ctx) => {
       if (
@@ -696,6 +719,23 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
           code: z.ZodIssueCode.custom,
           path: ['runtime'],
           message: 'runtime is only valid for commit and code_review follow-ups',
+        });
+      }
+      if (data.commitScope !== undefined && data.handlerPromptType !== LocalPromptType.Commit) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['commitScope'],
+          message: 'commitScope is only valid for commit follow-ups',
+        });
+      }
+      if (
+        data.includeWalkthrough !== undefined &&
+        data.handlerPromptType !== LocalPromptType.CodeReview
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['includeWalkthrough'],
+          message: 'includeWalkthrough is only valid for code_review follow-ups',
         });
       }
     });
@@ -1065,6 +1105,15 @@ type _UserMessageUserMessageType = Expect<
 >;
 type _UserMessageRuntimeType = Expect<
   Equal<z.infer<UserMessagePayloadSchema>['runtime'], UserMessagePromptPayload['runtime']>
+>;
+type _UserMessageCommitScopeType = Expect<
+  Equal<z.infer<UserMessagePayloadSchema>['commitScope'], UserMessagePromptPayload['commitScope']>
+>;
+type _UserMessageIncludeWalkthroughType = Expect<
+  Equal<
+    z.infer<UserMessagePayloadSchema>['includeWalkthrough'],
+    UserMessagePromptPayload['includeWalkthrough']
+  >
 >;
 /* eslint-enable @typescript-eslint/no-unused-vars */
 

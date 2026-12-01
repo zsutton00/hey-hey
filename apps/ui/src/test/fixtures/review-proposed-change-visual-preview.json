@@ -1,0 +1,273 @@
+{
+  "graph": {
+    "root": {
+      "id": "3a769a01-a527-435f-b235-890793ce6745",
+      "name": "Review a Proposed Change",
+      "type": "DIAGRAM",
+      "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+      "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+      "status": "BACKLOG",
+      "source": "system",
+      "parentTaskId": "f631c50a-1f3f-4d89-96fa-f8f729371653",
+      "sections": [
+        {
+          "key": "description",
+          "order": 0,
+          "materializedMarkdown": "UX flow, overview level: a reviewer decides an ordinary proposal on @[feature:f631c50a-1f3f-4d89-96fa-f8f729371653|Proposal Page]. It covers approve, reject, and the item changing after the proposal was written. The reconciliation process behind the last two screens is @[diagram:2fd9690d-b093-4ab5-8c93-595dff273c7a|Reconcile a Proposal with Current Content]. Future revisions have their own flow. Grouped proposals, the manual section editor, the agent conversation and approvals needing several people are not drawn."
+        },
+        {
+          "key": "diagramMetadata",
+          "order": 1,
+          "materializedMarkdown": "{\"kind\":\"UX_FLOW\",\"level\":\"OVERVIEW\"}"
+        }
+      ]
+    },
+    "children": [
+      {
+        "id": "cc81bb19-5a7a-433d-9435-3d61c4ae3581",
+        "name": "Change awaiting review",
+        "type": "DIAGRAM_ELEMENT",
+        "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+        "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+        "status": "BACKLOG",
+        "source": "system",
+        "parentTaskId": "3a769a01-a527-435f-b235-890793ce6745",
+        "sections": [
+          {
+            "key": "diagramElementMetadata",
+            "order": 0,
+            "materializedMarkdown": "{\"role\":\"UI_START\",\"canonicalReference\":{\"entityId\":\"69ce8e00-6c01-4064-bfac-03881a144fe0\",\"entityType\":\"TASK\"}}"
+          }
+        ]
+      },
+      {
+        "id": "99af4d8e-a48b-4274-b3d2-bdb074d9a9cc",
+        "name": "Approved change",
+        "type": "DIAGRAM_ELEMENT",
+        "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+        "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+        "status": "BACKLOG",
+        "source": "system",
+        "parentTaskId": "3a769a01-a527-435f-b235-890793ce6745",
+        "sections": [
+          {
+            "key": "diagramElementMetadata",
+            "order": 0,
+            "materializedMarkdown": "{\"role\":\"UI\",\"canonicalReference\":{\"entityId\":\"810cb996-47b7-4b38-ac5e-a737618d0e89\",\"entityType\":\"TASK\"}}"
+          }
+        ]
+      },
+      {
+        "id": "1be7b437-c1e2-42b6-93b2-f2c6a5580216",
+        "name": "Rejected change",
+        "type": "DIAGRAM_ELEMENT",
+        "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+        "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+        "status": "BACKLOG",
+        "source": "system",
+        "parentTaskId": "3a769a01-a527-435f-b235-890793ce6745",
+        "sections": [
+          {
+            "key": "diagramElementMetadata",
+            "order": 0,
+            "materializedMarkdown": "{\"role\":\"UI\",\"canonicalReference\":{\"entityId\":\"e48aee3f-8ff9-4611-81d4-cdb008c7f064\",\"entityType\":\"TASK\"}}"
+          }
+        ]
+      },
+      {
+        "id": "8c116604-0ca5-4b24-9e4e-df57cd821160",
+        "name": "Out of date, merges cleanly",
+        "type": "DIAGRAM_ELEMENT",
+        "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+        "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+        "status": "BACKLOG",
+        "source": "system",
+        "parentTaskId": "3a769a01-a527-435f-b235-890793ce6745",
+        "sections": [
+          {
+            "key": "diagramElementMetadata",
+            "order": 0,
+            "materializedMarkdown": "{\"role\":\"UI\",\"canonicalReference\":{\"entityId\":\"20d9aeac-962f-4f79-9225-389c077ad85b\",\"entityType\":\"TASK\"}}"
+          }
+        ]
+      },
+      {
+        "id": "dab2e4a2-be4a-4237-8b60-6b975747fdb5",
+        "name": "Overlapping change",
+        "type": "DIAGRAM_ELEMENT",
+        "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+        "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+        "status": "BACKLOG",
+        "source": "system",
+        "parentTaskId": "3a769a01-a527-435f-b235-890793ce6745",
+        "sections": [
+          {
+            "key": "diagramElementMetadata",
+            "order": 0,
+            "materializedMarkdown": "{\"role\":\"UI\",\"canonicalReference\":{\"entityId\":\"06e28b19-09e7-4598-bf56-fb2b69617d25\",\"entityType\":\"TASK\"}}"
+          }
+        ]
+      }
+    ],
+    "relationships": [
+      {
+        "id": "86a116f1-eb9b-4a89-be6a-e9d645b27611",
+        "sourceNodeId": "dab2e4a2-be4a-4237-8b60-6b975747fdb5",
+        "targetNodeId": "1be7b437-c1e2-42b6-93b2-f2c6a5580216",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Clicks Reject",
+        "transitionRole": "RECOVERY"
+      },
+      {
+        "id": "ba17f284-2535-4dfd-86ba-6a2294c3ea4b",
+        "sourceNodeId": "dab2e4a2-be4a-4237-8b60-6b975747fdb5",
+        "targetNodeId": "cc81bb19-5a7a-433d-9435-3d61c4ae3581",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "backward",
+        "actionLabel": "Resolves it and saves with Update proposal",
+        "transitionRole": "RECOVERY"
+      },
+      {
+        "id": "4f09a60b-40a3-4ff3-a139-fddc863379ac",
+        "sourceNodeId": "8c116604-0ca5-4b24-9e4e-df57cd821160",
+        "targetNodeId": "1be7b437-c1e2-42b6-93b2-f2c6a5580216",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Clicks Reject",
+        "transitionRole": "RECOVERY"
+      },
+      {
+        "id": "db546c6b-f313-4277-97a1-4fc643c22c7b",
+        "sourceNodeId": "8c116604-0ca5-4b24-9e4e-df57cd821160",
+        "targetNodeId": "99af4d8e-a48b-4274-b3d2-bdb074d9a9cc",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Clicks Approve on the merged result",
+        "transitionRole": "RECOVERY"
+      },
+      {
+        "id": "d0701c60-02b7-4951-a915-57c640cfcf11",
+        "sourceNodeId": "cc81bb19-5a7a-433d-9435-3d61c4ae3581",
+        "targetNodeId": "dab2e4a2-be4a-4237-8b60-6b975747fdb5",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Opens it after an overlapping change was approved",
+        "transitionRole": "ERROR_PATH"
+      },
+      {
+        "id": "d4f39831-f66a-40bd-beb5-c2535e68d9c1",
+        "sourceNodeId": "cc81bb19-5a7a-433d-9435-3d61c4ae3581",
+        "targetNodeId": "8c116604-0ca5-4b24-9e4e-df57cd821160",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Opens it after a non-overlapping change was approved",
+        "transitionRole": "ERROR_PATH"
+      },
+      {
+        "id": "56d80576-3d81-4a07-8326-aab6b4d4e9c0",
+        "sourceNodeId": "cc81bb19-5a7a-433d-9435-3d61c4ae3581",
+        "targetNodeId": "1be7b437-c1e2-42b6-93b2-f2c6a5580216",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Clicks Reject",
+        "transitionRole": "PRIMARY_PROGRESSION"
+      },
+      {
+        "id": "a5225946-50f8-4642-86c1-b9e36346dfea",
+        "sourceNodeId": "cc81bb19-5a7a-433d-9435-3d61c4ae3581",
+        "targetNodeId": "99af4d8e-a48b-4274-b3d2-bdb074d9a9cc",
+        "predicate": "leads_to",
+        "edgeType": "STANDARD",
+        "direction": "forward",
+        "actionLabel": "Clicks Approve",
+        "transitionRole": "PRIMARY_PROGRESSION"
+      }
+    ],
+    "layout": {
+      "schemaVersion": "work-item-graph-layout.v1",
+      "nodes": [
+        {
+          "node": {
+            "kind": "persistedWorkItem",
+            "workItemId": "cc81bb19-5a7a-433d-9435-3d61c4ae3581"
+          },
+          "position": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "node": {
+            "kind": "persistedWorkItem",
+            "workItemId": "99af4d8e-a48b-4274-b3d2-bdb074d9a9cc"
+          },
+          "position": {
+            "x": 300,
+            "y": 0
+          }
+        },
+        {
+          "node": {
+            "kind": "persistedWorkItem",
+            "workItemId": "1be7b437-c1e2-42b6-93b2-f2c6a5580216"
+          },
+          "position": {
+            "x": 900,
+            "y": 0
+          }
+        },
+        {
+          "node": {
+            "kind": "persistedWorkItem",
+            "workItemId": "8c116604-0ca5-4b24-9e4e-df57cd821160"
+          },
+          "position": {
+            "x": 300,
+            "y": 220
+          }
+        },
+        {
+          "node": {
+            "kind": "persistedWorkItem",
+            "workItemId": "dab2e4a2-be4a-4237-8b60-6b975747fdb5"
+          },
+          "position": {
+            "x": 600,
+            "y": 220
+          }
+        }
+      ]
+    },
+    "participation": null
+  },
+  "mockup": {
+    "id": "69ce8e00-6c01-4064-bfac-03881a144fe0",
+    "name": "Proposal Page: change awaiting review",
+    "type": "mockup",
+    "organizationId": "99e0a635-9fe1-48c3-b145-6a61b89b9d76",
+    "projectId": "96c5429a-84d1-4813-b661-75be18f2b3c2",
+    "status": "ACTIVE",
+    "source": "system",
+    "parentTaskId": "f631c50a-1f3f-4d89-96fa-f8f729371653",
+    "sections": [
+      {
+        "key": "purpose",
+        "order": 0,
+        "materializedMarkdown": "Shows the whole @[feature:f631c50a-1f3f-4d89-96fa-f8f729371653|Proposal Page] while an ordinary change waits for review. A reviewer opening a proposal needs to know where it came from before deciding, so a **From** line under Target names the originating conversation and links to it. The From line is a proposed addition; the rest follows the page as it is today."
+      },
+      {
+        "key": "mockup",
+        "order": 1,
+        "materializedMarkdown": "{\"html\":\"<main data-hh-id=\\\"page\\\"><p class=\\\"crumbs\\\" data-hh-id=\\\"breadcrumbs\\\">Projects / Sample project / Proposals / Proposal</p><div class=\\\"page\\\"><nav class=\\\"tabs\\\" data-hh-id=\\\"tabs\\\"><span class=\\\"on\\\">Review</span><span>Conversations</span><span>Admin</span></nav><div class=\\\"chips\\\" data-hh-id=\\\"status-chips\\\"><span class=\\\"chip\\\">Needs review</span><span class=\\\"chip line\\\">Update</span></div><p class=\\\"meta\\\" data-hh-id=\\\"proposal-target\\\">Target: <a class=\\\"link\\\">Feature</a></p><p class=\\\"meta\\\" data-hh-id=\\\"proposal-origin\\\">From: <a class=\\\"link\\\">Add spreadsheet export</a> conversation</p><article class=\\\"card\\\" data-hh-id=\\\"proposal-card\\\"><header class=\\\"head\\\"><h2 data-hh-id=\\\"proposal-title\\\">Report Export</h2><span class=\\\"chip\\\">Feature</span></header><p class=\\\"why\\\" data-hh-id=\\\"explanation\\\">Lets people export a report as a spreadsheet file.</p><div class=\\\"toggle\\\" data-hh-id=\\\"diff-mode\\\"><span>Inline</span><span class=\\\"on\\\">Split</span></div><div class=\\\"diff\\\" data-hh-id=\\\"comparison\\\"><section class=\\\"col\\\"><h3>Current</h3><p>People can export a report as PDF.</p></section><section class=\\\"col\\\"><h3>Suggested</h3><p>People can export a report as PDF <mark>or CSV</mark>.</p></section></div><footer class=\\\"actions\\\" data-hh-id=\\\"review-actions\\\"><button class=\\\"approve\\\" data-hh-id=\\\"approve\\\">Approve</button><button class=\\\"reject\\\" data-hh-id=\\\"reject\\\">Reject</button><span class=\\\"muted\\\">0 of 1 approvals</span></footer></article></div></main>\",\"css\":\":root{color-scheme:light}body{margin:0;padding:24px;font-family:system-ui,sans-serif;font-size:14px;color:#222;background:#f5f7fa}.crumbs{color:#2b6f8f;margin:0 0 16px}.page{background:#fff;border:1px solid #dce2e9;border-radius:10px;padding:20px}.tabs{display:flex;gap:28px;border-bottom:1px solid #ddd;margin-bottom:18px}.tabs span{padding:0 4px 10px;color:#666}.tabs .on{color:#2563eb;border-bottom:2px solid #2563eb;font-weight:600}.chips{display:flex;gap:8px;margin-bottom:10px}.chip{padding:3px 10px;border-radius:7px;background:#eceef1;font-size:12px}.chip.line{background:#fff;border:1px solid #bbb}.meta{margin:4px 0;color:#666}.link{color:#2563eb;text-decoration:underline}.card{border:1px solid #dce2e9;border-radius:10px;padding:16px;margin-top:16px}.head{display:flex;justify-content:space-between;gap:12px}.head h2{font-size:17px;margin:0;color:#2563eb}.why{background:#f5f6f8;border-radius:8px;padding:12px}.toggle{display:flex;justify-content:flex-end;gap:4px;margin-bottom:8px}.toggle span{border:1px solid #bbb;border-radius:6px;padding:4px 12px;font-size:12px}.toggle .on{background:#2563eb;border-color:#2563eb;color:#fff}.diff{display:grid;grid-template-columns:1fr 1fr;gap:10px}.col{border:1px solid #ddd;border-radius:8px;padding:12px}.col h3{font-size:11px;text-transform:uppercase;color:#777;margin:0}mark{background:#dff2e5}.actions{display:flex;gap:10px;align-items:center;margin-top:14px}button{font:inherit;font-weight:600;padding:7px 14px;border-radius:7px;border:1px solid #bbb;background:#fff}.approve{background:#2f9670;border-color:#2f9670;color:#fff}.reject{border-color:#df6258;color:#d64e45}.muted{color:#737982}@media(max-width:700px){body{padding:10px}.diff{grid-template-columns:1fr}}\",\"sizeKey\":\"desktop\"}"
+      }
+    ]
+  }
+}

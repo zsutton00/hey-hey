@@ -49,6 +49,7 @@ export interface WorkItemReadViewProps {
   requirementsPreview?: WorkItemRequirementsPreview;
   htmlCssRenderingContext?: "inline" | "page";
   visualSectionTitle?: string;
+  visualOnly?: boolean;
   visualSectionEntity?: WorkItemVisualSectionEntity;
   visualSectionActions?: React.ReactNode;
   /**
@@ -125,6 +126,7 @@ export const WorkItemReadView: React.FC<WorkItemReadViewProps> = ({
   requirementsPreview,
   htmlCssRenderingContext = "inline",
   visualSectionTitle,
+  visualOnly = false,
   visualSectionEntity,
   visualSectionActions,
   renderSection,
@@ -355,11 +357,12 @@ export const WorkItemReadView: React.FC<WorkItemReadViewProps> = ({
                   data-testid="work-item-section"
                   data-section-key={section.key}
                 >
-                  {renderVisualSectionHeader(section.label)}
+                  {!visualOnly && renderVisualSectionHeader(section.label)}
                   <HtmlCssSectionRenderer
                     content={value}
                     definition={section}
                     context={htmlCssRenderingContext}
+                    preserveCanvasWidth={visualOnly}
                     title={`${visualSectionLabel} mockup`}
                     organizationId={
                       visualSectionEntity?.organizationId ??
@@ -382,11 +385,12 @@ export const WorkItemReadView: React.FC<WorkItemReadViewProps> = ({
                   data-testid="work-item-section"
                   data-section-key={section.key}
                 >
-                  {renderVisualSectionHeader(section.label)}
+                  {!visualOnly && renderVisualSectionHeader(section.label)}
                   <StructuredMockupSectionRenderer
                     content={value}
                     definition={section}
                     context={htmlCssRenderingContext}
+                    centerCanvas={visualOnly}
                     materializedProposalId={sectionProposalId}
                     organizationId={mentionConfig?.organizationId}
                     projectId={mentionConfig?.projectId}

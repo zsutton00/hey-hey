@@ -52,6 +52,7 @@ describe("followup action submit hooks", () => {
       model: "gpt-5.4",
       reasoningEffort: "high",
       fastMode: true,
+      includeWalkthrough: false,
     });
 
     expect(submitPromptForRunMock).toHaveBeenCalledWith(
@@ -59,13 +60,14 @@ describe("followup action submit hooks", () => {
         promptDraft: "focus on tests",
         displayText: `${CODE_REVIEW_DISPLAY_TEXT}\n\nfocus on tests`,
         localPromptType: LocalPromptType.CodeReview,
+        includeWalkthrough: false,
         agentOverride: {
           provider: ConversationStartRunRequestDtoProviderEnum.Codex,
           model: "gpt-5.4",
           reasoningEffort: "high",
           fastMode: true,
         },
-      })
+      }),
     );
   });
 
@@ -93,7 +95,7 @@ describe("followup action submit hooks", () => {
           reasoningEffort: "medium",
           fastMode: false,
         },
-      })
+      }),
     );
   });
 
@@ -101,7 +103,7 @@ describe("followup action submit hooks", () => {
     submitPromptForRunMock.mockReset();
     submitPromptForRunMock.mockResolvedValue(submitResult);
     const { result } = renderHook(() =>
-      useSubmitCommitPrompt(buildHookInput())
+      useSubmitCommitPrompt(buildHookInput()),
     );
 
     await result.current({
@@ -112,7 +114,7 @@ describe("followup action submit hooks", () => {
     });
 
     expect(
-      submitPromptForRunMock.mock.calls[0]?.[0].agentOverride
+      submitPromptForRunMock.mock.calls[0]?.[0].agentOverride,
     ).not.toHaveProperty("fastMode");
   });
 });

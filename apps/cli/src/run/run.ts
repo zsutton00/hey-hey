@@ -1,10 +1,20 @@
 import type { AgentProviderId } from '../agents/providers/provider-config';
-import { CommitGitError, CommitReportError } from '../agents/commit/commit-git-error';
+import {
+  declaresInlineResultAllowance,
+  raisesCodexToolOutputLimit,
+} from '../agents/inline-result-allowance';
+import { CommitScopeChangedError, NothingToCommitError } from '../agents/commit/commit-git-error';
+import { readCommitScope } from '../agents/commit/commit-scope';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
 import { isAxiosError } from 'axios';
-import { startupFailureCause, type FailureReason } from './failure-message';
+import {
+  isAuthoredTurnFailure,
+  startupFailureCause,
+  type AuthoredTurnFailure,
+  type FailureReason,
+} from './failure-message';
 import { isInertSubmissionToolAllowed } from './inert-execution-policy';
 import { SessionRoleGuidance } from '../agents/session-role-guidance/session-role-guidance';
 import { createContextTrimmer } from '../agents/context-trimming/create-trimmer';
@@ -84,6 +94,7 @@ import type {
   PromptTypeHandlerDeps,
   PromptTypeHandler,
   RecentUserReply,
+  ReportSpec,
 } from '../agents/prompt-type-handler';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
 import {
@@ -131,8 +142,10 @@ import type {
 } from '../session/types';
 import type {
   AgentSessionReviewFileScopeRequest,
+  CommitOutcomeMarker,
   ImplementationReadinessDisposition,
 } from '@hey-hey/contracts/api/models';
+import { CommitOutcomeMarkerStatusEnum } from '@hey-hey/contracts/api/models';
 import {
   MessageType,
   MessageStatus,
@@ -171,7 +184,8 @@ import { validateResolvedPromptReferences } from '../server/services/run.service
 import { EventDispatcher } from './event-dispatcher';
 import type { MessagePoster } from './message-poster';
 import { normalizeEvent } from './normalize';
-import { isLegacyHandoffReport } from '../agents/prompts/report-chain';
+import { isFollowUpReport, isLegacyHandoffReport } from '../agents/prompts/report-chain';
+import { ReviewReportHistory } from './review-report-history';
 import { evaluateDeclaredReports } from './report-enforcement';
 import { emitTurnImplementReports } from './turn-implement-reports';
 import { resolvePrompt } from './resolve-prompt';
@@ -212,6 +226,7 @@ import {
   type CodexShellObservationIdentity,
 } from './codex-shell-change-observer';
 import { AgentSessionServiceScopeCoordinator } from '../agents/service-scope-request/service-scope-coordinator';
+import { WorktreeAttachCoordinator } from '../agents/worktree-attach-request/worktree-attach-coordinator';
 import {
   RunServiceScope,
   type HeldAdmission,
@@ -753,6 +768,7 @@ export class Run {
   >();
   readonly serviceScope: RunServiceScope;
   readonly serviceScopeCoordinator: AgentSessionServiceScopeCoordinator;
+  readonly worktreeAttachCoordinator: WorktreeAttachCoordinator;
   private readonly servicePlaceReporter: ServicePlaceReporter;
   private readonly reviewFileScopeCoordinator: ReviewFileScopeCoordinator;
   private activeTurnInput: InternalRunPromptRequest | null = null;
@@ -903,6 +919,8 @@ export class Run {
    */
   private _currentHandlerSpan: {
     promptType: string;
+    /** Everything the span's Turns declared; one Turn may declare fewer than another. */
+    declaredReports: ReportSpec[];
     chainStartIndex: number;
     madeChanges: boolean;
   } | null = null;
@@ -984,9 +1002,19 @@ export class Run {
     this.poster = args.session.inert ? collaborators.poster.inertSibling() : collaborators.poster;
     this.submissionActionPoster = new SubmissionActionPoster(this.poster);
     this.broadcaster = collaborators.broadcaster;
+    const sessionReviewReportReader = collaborators.handlerDeps.sessionReviewReportReader;
     this.handlerDeps = {
       ...collaborators.handlerDeps,
       readRestriction: readRestrictionFor({ inert: args.session.inert }),
+      ...(sessionReviewReportReader
+        ? {
+            reviewReportHistory: new ReviewReportHistory(
+              sessionReviewReportReader,
+              { agentSessionId: this.runId, projectId: this.projectId },
+              collaborators.logger,
+            ),
+          }
+        : {}),
     };
     this.sessionRoleGuidance = new SessionRoleGuidance(
       { ...this.handlerDeps, logger: collaborators.logger },
@@ -1200,6 +1228,24 @@ export class Run {
       applyApprovedServiceScope: (input) => this.applyApprovedServiceScope(input),
       recordResolvedServiceWorktree: (serviceId, worktree) =>
         this.recordResolvedServiceWorktree(serviceId, worktree),
+    });
+    this.worktreeAttachCoordinator = new WorktreeAttachCoordinator({
+      runStore: this.runStore,
+      repoStore: this.repoStore,
+      poster: this.poster,
+      logger: this.logger,
+      serviceScope: this.serviceScope,
+      runId: this.runId,
+      organizationId: this.organizationId,
+      projectId: this.projectId,
+      conversationId: this.conversationId,
+      provider: () => this.provider,
+      session: () => this.session,
+      currentAgentId: () => this.currentAgentId(),
+      changePlace: (change) => this.servicePlaceReporter.changePlace(change),
+      applyApprovedWorktreeAttach: (input) => this.applyApprovedWorktreeAttach(input),
+      hasProviderSession: () => this.hasProviderSession,
+      startFreshProviderSession: () => this.discardProviderSessionForScopeChange(),
     });
     this.servicePlaceReporter = new ServicePlaceReporter({
       runId: this.runId,
@@ -1797,6 +1843,7 @@ export class Run {
         reconciledScope.services,
         reconciledScope.launchServiceId,
         this.session.worktreeState,
+        this.session.mainFolderBranches,
       ),
       workspaceBoundaryChanged: reconciledScope.workspaceBoundaryChanged,
     };
@@ -2967,6 +3014,63 @@ export class Run {
     await this.servicePlaceReporter.report(input.workspace);
   }
 
+  /**
+   * Moves one Service's editable folder to an approved worktree the platform already recorded.
+   * The folder it worked in is replaced, never kept beside it, and the launch Service stays the
+   * same. Changed files reported afterwards resolve against the new worktree.
+   */
+  public async applyApprovedWorktreeAttach(input: {
+    serviceId: string;
+    worktree: LocalWorktreeState;
+  }): Promise<void> {
+    const { serviceId, worktree } = input;
+    const service = this.session.services.find((entry) => entry.id === serviceId);
+    if (!service) {
+      throw new Error(`Service ${serviceId} is not in this Run.`);
+    }
+
+    const priorScope = this.session.scope;
+    const priorWorktree = this.session.worktreeState;
+    const priorChoices = this.session.servicePlaceChoices;
+    const previousRoot = path.resolve(priorWorktree?.[serviceId]?.worktreePath ?? service.path);
+    const attachedScope: LocalRunScope | null = priorScope
+      ? {
+          ...priorScope,
+          allowedRepositoryRoots: Array.from(
+            new Set([
+              ...priorScope.allowedRepositoryRoots.filter(
+                (rootPath) => path.resolve(rootPath) !== previousRoot,
+              ),
+              worktree.worktreePath,
+            ]),
+          ),
+        }
+      : null;
+    const attachedWorktree = { ...priorWorktree, [serviceId]: worktree };
+    const attachedChoices: ServicePlaceChoice[] = [
+      ...(priorChoices ?? []).filter((choice) => choice.serviceId !== serviceId),
+      { serviceId, kind: 'WORKTREE', branch: worktree.branch, newBranch: false },
+    ];
+
+    const attachedWorkspace = {
+      ...(attachedScope ? { scope: attachedScope } : {}),
+      worktreeState: attachedWorktree,
+      servicePlaceChoices: attachedChoices,
+    };
+    await this.runStore.saveAttachedWorktree(this.runId, attachedWorkspace);
+    this.refreshSessionFields(attachedWorkspace);
+    // The boundary was built from the folder the Service left.
+    await this.resetWorkspaceWriteBoundaryForScopeChange();
+    this.logger.info('local.run.worktree_attach.applied', {
+      runId: this.runId,
+      serviceId,
+      previousRoot,
+      worktreePath: worktree.worktreePath,
+      branch: worktree.branch,
+      allowedRepositoryRoots: attachedScope?.allowedRepositoryRoots ?? null,
+    });
+  }
+
   private async reconcileAdmittedServiceScope(
     admitted: UserMessageAdmittedServiceScope,
   ): Promise<void> {
@@ -3061,7 +3165,10 @@ export class Run {
   }
 
   private hasPendingScopeReview(): boolean {
-    return this.serviceScope.hasPendingServiceScopeRequest();
+    return (
+      this.serviceScope.hasPendingServiceScopeRequest() ||
+      this.serviceScope.hasPendingWorktreeAttachRequest()
+    );
   }
 
   public submitReviewFileScopeDecision(
@@ -4580,7 +4687,13 @@ export class Run {
         await rejectedAdmission.onRejected(reason === 'STOPPED' ? 'ABORTED' : 'FAILED');
         this.projectedInputStartTurnIds.delete(rejectedAdmission.turnId);
       }
-      await this.postFailureMessage(reason, error);
+      await this.postFailureMessage(
+        reason,
+        error,
+        reason === 'STOPPED'
+          ? undefined
+          : this.commitOutcomeFor(input.promptType, input.payload, error),
+      );
       if (
         error instanceof ProjectAssistantPreparationError ||
         error instanceof AgentStartupPromptInputError
@@ -4605,7 +4718,11 @@ export class Run {
         await this.runStore.recordRunStartedPromptType(this.runId, ctx.handler.promptType);
         this._startedPromptTypes.add(ctx.handler.promptType);
       }
-      this.openOrTransitionHandlerSpan(ctx.handler.promptType);
+      const turnPayload = ctx.preparedPayload ?? input.payload;
+      this.openOrTransitionHandlerSpan(
+        ctx.handler.promptType,
+        ctx.handler.reportsForTurn?.(turnPayload) ?? ctx.handler.reports,
+      );
 
       turn = new Turn({
         turnId,
@@ -4614,7 +4731,7 @@ export class Run {
         attachments: ctx.input.attachments ?? [],
         handler: ctx.handler,
         effectiveRole: resolveHandlerSessionRole(ctx.handler, this.session),
-        payload: ctx.preparedPayload ?? input.payload,
+        payload: turnPayload,
         externalAgentNodeId: this.triggerContext?.externalAgentNodeId ?? null,
         triggerMessageId: this.triggerContext?.triggerMessageId ?? null,
         runner,
@@ -4664,7 +4781,11 @@ export class Run {
       if (failedAdmission) {
         await failedAdmission.onRejected();
       }
-      await this.postFailureMessage(failureReason, error);
+      await this.postFailureMessage(
+        failureReason,
+        error,
+        this.commitOutcomeFor(input.promptType, input.payload, error),
+      );
       void this.drainQueue();
       return;
     }
@@ -4732,9 +4853,13 @@ export class Run {
    * `chainStartIndex` reflects the chain length at the moment this handler
    * began running.
    */
-  private openOrTransitionHandlerSpan(promptType: string): void {
+  private openOrTransitionHandlerSpan(
+    promptType: string,
+    declaredReports: readonly ReportSpec[],
+  ): void {
     const current = this._currentHandlerSpan;
     if (current?.promptType === promptType) {
+      current.declaredReports.push(...declaredReports);
       return;
     }
     const priorPromptType = current?.promptType ?? null;
@@ -4743,6 +4868,7 @@ export class Run {
     }
     this._currentHandlerSpan = {
       promptType,
+      declaredReports: [...declaredReports],
       chainStartIndex: this._reportChain.length,
       madeChanges: false,
     };
@@ -4769,13 +4895,8 @@ export class Run {
     }
     this._currentHandlerSpan = null;
 
-    const handler = this.promptTypeRegistry.get(span.promptType);
-    if (!handler) {
-      return;
-    }
-
     const spanReports = this._reportChain.slice(span.chainStartIndex);
-    const miss = evaluateDeclaredReports(handler, spanReports, span.madeChanges);
+    const miss = evaluateDeclaredReports(span.declaredReports, spanReports, span.madeChanges);
     if (!miss) return;
 
     this.logger.warn('runtime.handler_span.report_contract_missed', {
@@ -4960,11 +5081,38 @@ export class Run {
     return fallback;
   }
 
-  private readonly terminalCommitFailures = new Map<string, CommitGitError | CommitReportError>();
+  private readonly terminalAuthoredFailures = new Map<string, AuthoredTurnFailure>();
+
+  /**
+   * A scoped commit Turn that did not commit says so in a structured outcome on
+   * its notice, stamped with the request and Service it answers.
+   */
+  private commitOutcomeFor(
+    promptType: LocalPromptType,
+    payload: unknown,
+    error: unknown,
+  ): CommitOutcomeMarker | undefined {
+    const scope = promptType === LocalPromptType.Commit ? readCommitScope(payload) : undefined;
+    if (!scope) {
+      return undefined;
+    }
+
+    const status =
+      error instanceof NothingToCommitError
+        ? CommitOutcomeMarkerStatusEnum.Skipped
+        : error instanceof CommitScopeChangedError
+          ? CommitOutcomeMarkerStatusEnum.Changed
+          : CommitOutcomeMarkerStatusEnum.Failed;
+    return { status, requestId: scope.requestId, serviceId: scope.serviceId };
+  }
 
   private readonly terminalFailureReasons = new Map<string, FailureReason>();
 
-  private async postFailureMessage(reason: FailureReason, error?: unknown): Promise<void> {
+  private async postFailureMessage(
+    reason: FailureReason,
+    error?: unknown,
+    commitOutcome?: CommitOutcomeMarker,
+  ): Promise<void> {
     // A Turn aborted to wait for Service approval is paused, not stopped; the approval request
     // already tells the user what is happening.
     if (reason === 'STOPPED' && this.serviceScope.hasServiceScopeContinuation()) {
@@ -4978,9 +5126,10 @@ export class Run {
       reason,
       ...(reason === 'STARTUP_FAILED'
         ? { cause: startupFailureCause(error), reference: `run ${this.runId}` }
-        : error instanceof CommitGitError || error instanceof CommitReportError
+        : isAuthoredTurnFailure(error)
           ? { cause: error.message }
           : {}),
+      ...(commitOutcome ? { commitOutcome } : {}),
       inert: this.session.inert === true,
     });
   }
@@ -5033,8 +5182,8 @@ export class Run {
   }
 
   async onTurnRunnerFailed(turn: Turn, error: unknown): Promise<void> {
-    if (error instanceof CommitGitError || error instanceof CommitReportError) {
-      this.terminalCommitFailures.set(turn.turnId, error);
+    if (isAuthoredTurnFailure(error)) {
+      this.terminalAuthoredFailures.set(turn.turnId, error);
     }
     this.terminalFailureReasons.set(turn.turnId, this.failureReasonFor(error, 'EXECUTION_FAILED'));
     const runnerFailureAction = turn.handler.getRunnerFailureAction?.(error, turn.payload) ?? null;
@@ -5137,7 +5286,14 @@ export class Run {
           turn.terminalOutcome === 'ABORTED'
             ? 'STOPPED'
             : (this.terminalFailureReasons.get(turn.turnId) ?? 'EXECUTION_FAILED');
-        await this.postFailureMessage(reason, this.terminalCommitFailures.get(turn.turnId));
+        const authoredFailure = this.terminalAuthoredFailures.get(turn.turnId);
+        await this.postFailureMessage(
+          reason,
+          authoredFailure,
+          turn.terminalOutcome === 'ABORTED'
+            ? undefined
+            : this.commitOutcomeFor(turn.handler.promptType, turn.payload, authoredFailure),
+        );
         const bootstrapAdmission =
           !settledAdmission && this.activeTurnInput
             ? readBootstrapInputAdmission(this.activeTurnInput)
@@ -5149,7 +5305,7 @@ export class Run {
         }
       }
       this.terminalFailureReasons.delete(turn.turnId);
-      this.terminalCommitFailures.delete(turn.turnId);
+      this.terminalAuthoredFailures.delete(turn.turnId);
       const inputSettlement = this.serviceScope.settleTurnInput(
         turn.turnId,
         settledAdmission,
@@ -5817,17 +5973,23 @@ export class Run {
     // opt out before the chain is read, preventing reports from becoming
     // either prompt context or an implicit execution dependency.
     // Entity templates can read any report type, so template resolution gets the
-    // whole snapshot. Runners and the appended handoff block keep the types
-    // coding agents have always been shown.
+    // whole snapshot. Runners keep the types coding agents have always been
+    // shown; an ordinary reply's handoff block also lists Review's reports.
     const reportHistory =
       handler.subagentConfig?.includePriorReports === false ? [] : this.readReportChain();
     const priorReports = reportHistory.filter(isLegacyHandoffReport);
+    const followUpReports = reportHistory.filter((entry) => isFollowUpReport(entry, this.runId));
 
     // A handler with a run evidence directory starts children in `prepare`, and
     // those children read their evidence through Run-registered tools, so the
     // registration must exist before `prepare` runs.
     if (handler.runEvidenceDirectory) {
-      this.registerSubmissionTools(handler, turnId, input.awaitingUserReview === true);
+      this.registerSubmissionTools(
+        handler,
+        turnId,
+        input.awaitingUserReview === true,
+        declaresInlineResultAllowance({ provider: this.provider, handlerId: handler.id }),
+      );
     }
 
     const resolvePromptStartedAt = performance.now();
@@ -5838,7 +6000,7 @@ export class Run {
         currentPromptType: session.promptType ?? null,
         isFirstTurn,
         previousProviderSession: session.previousProviderSession ?? null,
-        reportChain: priorReports,
+        reportChain: followUpReports,
         reportHistory,
         memos: session.memos ?? [],
         startupPromptInput: this.startupPromptInputResult,
@@ -5983,7 +6145,20 @@ export class Run {
       isSubagentOwned,
     });
 
-    this.registerSubmissionTools(handler, turnId, input.awaitingUserReview === true);
+    const inlineResultAllowance = declaresInlineResultAllowance({
+      provider: this.provider,
+      handlerId: handler.id,
+    });
+    this.registerSubmissionTools(
+      handler,
+      turnId,
+      input.awaitingUserReview === true,
+      inlineResultAllowance,
+    );
+    const largeToolResults = raisesCodexToolOutputLimit({
+      provider: this.provider,
+      handlerId: handler.id,
+    });
     const dynamicAdditionalAllowedTools = handler.resolveAdditionalAllowedTools?.({
       session,
       input,
@@ -5991,7 +6166,12 @@ export class Run {
     });
     const browserMcpMount = session.inert
       ? undefined
-      : await this.browserMcpAccess?.mount(this.runId, this.projectId, turnId);
+      : await this.browserMcpAccess?.mount(
+          this.runId,
+          this.projectId,
+          turnId,
+          inlineResultAllowance,
+        );
     const platformMcpAdditionalAllowedTools = Array.from(
       new Set([
         ...(handler.additionalAllowedTools ?? []),
@@ -6022,6 +6202,7 @@ export class Run {
       catalog: platformMcpCatalog,
       activeHandlerPromptType: handler.promptType,
       logger: this.logger,
+      inlineResultAllowance,
       ...(graphResultNarrower ? { graphResultNarrower } : {}),
     });
     this.logger.debug('local.run.platform_mcp_proxy_registered', {
@@ -6149,7 +6330,11 @@ export class Run {
       handler.runnerKind === 'provider_session' && Boolean(resolvedPrompt?.trim())
         ? await this.proposalTracker.refresh()
         : { lines: [], proposalIds: [] };
+    // How an attach request was decided reaches the agent once, on its next provider Turn.
+    const placeNotices =
+      handler.runnerKind === 'provider_session' ? this.serviceScope.takeAgentNotices() : [];
     const browserInputBlocks = [
+      ...placeNotices,
       ...(proposalNotices.lines.length > 0 ? [proposalNotices.lines.join('\n')] : []),
       ...(browserTabNotice ? [formatBrowserTabNotice(browserTabNotice)] : []),
       ...(browserAnnotations.length > 0 ? [formatBrowserAnnotations(browserAnnotations)] : []),
@@ -6241,6 +6426,7 @@ export class Run {
         ...(providerSessionMintReason ? { providerSessionMintReason } : {}),
         ...(serviceScopeRecovery ? { serviceScopeRecovery } : {}),
         ...(browserMcpMount ? { browserMcpMount } : {}),
+        ...(largeToolResults ? { largeToolResults } : {}),
         platformMcpProxyMount: platformMcpProxy.mount,
         platformMcpAdditionalAllowedTools,
         handlerDeps: this.handlerDeps,
@@ -6685,6 +6871,7 @@ export class Run {
     handler: PromptTypeHandler<unknown>,
     turnId: string,
     awaitingUserReview: boolean,
+    inlineResultAllowance: boolean,
   ): void {
     const session = this.session;
     const triggerCtx = this.triggerContext;
@@ -6738,6 +6925,7 @@ export class Run {
         this.submissionToolRegistry.update(session.agentic_session_id, {
           tools,
           activeToolNames,
+          inlineResultAllowance,
           externalAgentNodeId,
           triggerMessageId,
         });
@@ -6756,6 +6944,7 @@ export class Run {
       usageTurnId: turnId,
       tools,
       activeToolNames,
+      inlineResultAllowance,
       externalAgentNodeId,
       triggerMessageId,
     };

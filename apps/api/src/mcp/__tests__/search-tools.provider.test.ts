@@ -1,13 +1,11 @@
 import { ok } from 'node:assert/strict';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
 import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
 import {
   SearchToolsProvider,
   unifiedSearchParameters,
-  taskSearchParameters,
-  planSearchParameters,
-  designDocSearchParameters,
   getHelpNodeOutput,
   helpSearchOutput,
   searchResultOutput,
@@ -16,7 +14,10 @@ import {
 import { UnifiedSearchService } from '../../services/unified-search/unified-search.service';
 import { HelpService } from '../../services/help.service';
 import { SearchCacheService } from '../tools/search-cache.service';
-import { UnifiedSearchResult } from '@hey-hey/contracts/api/models';
+import {
+  UnifiedSearchRequest,
+  UnifiedSearchResult,
+} from '@hey-hey/contracts/api/models';
 import { buildMatchParagraphs } from '../../services/unified-search/match-paragraphs';
 
 type SearchResult = z.infer<typeof searchResultOutput>;
@@ -28,10 +29,7 @@ const mockSearchService = {
 
 const mockCacheService = {
   generateKey: jest.fn().mockReturnValue('mock-cache-key'),
-  buildScopeKey: jest.fn().mockReturnValue('mock-scope'),
-  buildFilterFingerprint: jest.fn().mockReturnValue('mock-filter-fp'),
   get: jest.fn().mockReturnValue(undefined),
-  findSimilar: jest.fn().mockReturnValue(undefined),
   set: jest.fn(),
 } as unknown as jest.Mocked<SearchCacheService>;
 
@@ -121,13 +119,37 @@ function makeSearchResponse(
   };
 }
 
-const mockRegistry = { getRulesForProject: jest.fn() };
+const mockRegistry = {
+  getRulesForProject: jest.fn(),
+  getActiveTypeKeys: jest.fn(),
+};
+
+const BATCH_LIMIT_VARIABLE = 'MCP_UNIFIED_SEARCH_BATCH_RESULT_LIMIT';
+
+function makeProvider(cache: SearchCacheService) {
+  return new SearchToolsProvider(
+    mockSearchService as unknown as UnifiedSearchService,
+    cache,
+    mockHelpService as unknown as HelpService,
+    mockRegistry as unknown as WorkItemTypeRegistryService,
+    new ConfigService(),
+    mockSearchReceipts as any,
+  );
+}
 
 describe('SearchToolsProvider', () => {
   let provider: SearchToolsProvider;
+  const ambientBatchLimit = process.env[BATCH_LIMIT_VARIABLE];
+
+  afterAll(() => {
+    if (ambientBatchLimit !== undefined) {
+      process.env[BATCH_LIMIT_VARIABLE] = ambientBatchLimit;
+    }
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env[BATCH_LIMIT_VARIABLE];
     mockSearchReceipts.resolveScope.mockReturnValue({
       agentSessionId: '00000000-0000-4000-8000-000000000005',
       projectId: PROJECT_ID,
@@ -144,13 +166,8 @@ describe('SearchToolsProvider', () => {
         },
       ],
     });
-    provider = new SearchToolsProvider(
-      mockSearchService as unknown as UnifiedSearchService,
-      mockCacheService as unknown as SearchCacheService,
-      mockHelpService as unknown as HelpService,
-      mockRegistry as unknown as WorkItemTypeRegistryService,
-      mockSearchReceipts as any,
-    );
+    mockRegistry.getActiveTypeKeys.mockReturnValue(['FEATURE', 'STANDARD']);
+    provider = makeProvider(mockCacheService as unknown as SearchCacheService);
   });
 
   describe('global Help handlers', () => {
@@ -328,6 +345,8 @@ describe('SearchToolsProvider', () => {
           sources: ['graph', 'embeddings'],
           graphScore: 0.7,
           semanticScore: 0.9,
+          priority: null,
+          initiativeId: null,
         },
       });
       expect(result.hasMore).toBe(false);
@@ -733,9 +752,6 @@ describe('SearchToolsProvider', () => {
 
     it('includes entityTypes in the cache key params', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([]),
       );
@@ -941,13 +957,7 @@ describe('SearchToolsProvider', () => {
           );
 
         beforeEach(() => {
-          cached = new SearchToolsProvider(
-            mockSearchService as unknown as UnifiedSearchService,
-            new SearchCacheService(),
-            mockHelpService as unknown as HelpService,
-            mockRegistry as unknown as WorkItemTypeRegistryService,
-            mockSearchReceipts as any,
-          );
+          cached = makeProvider(new SearchCacheService());
           (mockSearchService.resolveExcludedEntityIds as jest.Mock).mockReset();
           (mockSearchService.search as jest.Mock)
             .mockReset()
@@ -1067,16 +1077,16 @@ describe('SearchToolsProvider', () => {
           from: '2026-06-01T00:00:00Z',
           to: undefined,
         });
-        expect(searchRequest.embeddings.maxResults).toBe(5);
+        expect(searchRequest.embeddings.maxResults).toBe(6);
       }
     });
 
     describe('response size budget', () => {
-      const bigResults = (count: number, prefix: string) =>
+      const bigResults = (count: number, prefix: string, titleLength = 1000) =>
         Array.from({ length: count }, (_, i) =>
           makeResult({
             entityId: `${prefix}-${i}`,
-            title: 't'.repeat(1000),
+            title: 't'.repeat(titleLength),
             content: 'x'.repeat(1000),
           }),
         );
@@ -1119,10 +1129,12 @@ describe('SearchToolsProvider', () => {
         expect(result).not.toHaveProperty('omittedForSize');
       });
 
-      it('shares the budget across batched queries and keeps each group non-empty', async () => {
+      it('cuts for count first, then for size, and keeps each batched group non-empty', async () => {
+        // Large enough that the 25 results left by the count limit still
+        // exceed the size budget.
         (mockSearchService.search as jest.Mock).mockImplementation(
           async (_organizationId, _projectId, request) =>
-            makeSearchResponse(bigResults(50, request.query)),
+            makeSearchResponse(bigResults(50, request.query, 3000)),
         );
 
         const { result, length } = await run({
@@ -1141,7 +1153,9 @@ describe('SearchToolsProvider', () => {
           expect(group.results.length).toBeGreaterThan(0);
           expect(group.total).toBe(group.results.length);
           expect(group.hasMore).toBe(true);
-          expect(group.omittedForSize).toBe(50 - group.results.length);
+          // 25 results shared by five queries leaves each five before size cuts.
+          expect(group.omittedForCount).toBe(45);
+          expect(group.omittedForSize).toBe(5 - group.results.length);
         }
         expect(unifiedSearchResultOutput.safeParse(result).success).toBe(true);
       });
@@ -1201,13 +1215,14 @@ describe('SearchToolsProvider', () => {
         return result;
       };
 
-      it('returns all eight requested hits for each of four typical batched queries', async () => {
+      it('fits four typical batched queries within the size budget, cutting only for count', async () => {
         const result = await batch(4, 8);
 
         expect(result.groups.map((g: any) => g.results.length)).toEqual([
-          8, 8, 8, 8,
+          7, 6, 6, 6,
         ]);
         for (const group of result.groups) {
+          expect(group.omittedForCount).toBe(8 - group.results.length);
           expect(group).not.toHaveProperty('omittedForSize');
           for (const hit of group.results) {
             expect(hit).not.toHaveProperty('snippet');
@@ -1222,14 +1237,15 @@ describe('SearchToolsProvider', () => {
         expect(unifiedSearchResultOutput.safeParse(result).success).toBe(true);
       });
 
-      it('still cuts from the end and reports omittedForSize when a batch is oversized', async () => {
+      it('cuts a large batch for count alone once the rest fits the size budget', async () => {
         const result = await batch(5, 50);
 
         expect(JSON.stringify(result).length).toBeLessThanOrEqual(48_000);
         for (const group of result.groups) {
-          expect(group.results.length).toBeGreaterThan(0);
+          expect(group.results).toHaveLength(5);
           expect(group.hasMore).toBe(true);
-          expect(group.omittedForSize).toBe(50 - group.results.length);
+          expect(group.omittedForCount).toBe(45);
+          expect(group).not.toHaveProperty('omittedForSize');
         }
       });
 
@@ -1329,6 +1345,200 @@ describe('SearchToolsProvider', () => {
     });
   });
 
+  describe('unifiedSearch batch result limit', () => {
+    const hitsFor = (query: string, count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        makeResult({ entityId: `${query}-${i}` }),
+      );
+    const idsOf = (hits: Array<{ id: string }>) => hits.map((hit) => hit.id);
+    const expectedIds = (query: string, count: number) =>
+      hitsFor(query, count).map((hit) => hit.entityId);
+
+    /** The search service returns `available[query]` ranked hits, else the limit. */
+    function serveHits(available: Record<string, number> = {}) {
+      (mockSearchService.search as jest.Mock).mockImplementation(
+        async (_organizationId, _projectId, request) =>
+          makeSearchResponse(
+            hitsFor(
+              request.query,
+              available[request.query] ?? request.embeddings.maxResults,
+            ),
+          ),
+      );
+    }
+
+    async function search(
+      target: SearchToolsProvider,
+      params: Record<string, unknown>,
+    ) {
+      return (await target.unifiedSearch(
+        { limit: 10, offset: 0, ...params } as any,
+        dummyContext as any,
+        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
+      )) as any;
+    }
+
+    const QUERIES = [
+      'authentication',
+      'billing',
+      'notifications',
+      'search',
+      'goals',
+    ];
+
+    it('returns 25 results in total, cut from the lowest-ranked end of the largest groups', async () => {
+      serveHits();
+
+      const result = await search(provider, { queries: QUERIES });
+
+      expect(result.groups).toHaveLength(5);
+      for (const group of result.groups) {
+        expect(idsOf(group.results)).toEqual(expectedIds(group.query, 5));
+        expect(group.total).toBe(5);
+        expect(group.hasMore).toBe(true);
+        expect(group.omittedForCount).toBe(5);
+        expect(group).not.toHaveProperty('omittedForSize');
+      }
+      expect(unifiedSearchResultOutput.safeParse(result).success).toBe(true);
+    });
+
+    it('leaves small groups whole, keeps empty groups empty and does not count them', async () => {
+      serveHits({ authentication: 2, billing: 0, notifications: 40 });
+
+      const result = await search(provider, {
+        queries: ['authentication', 'billing', 'notifications', 'search'],
+        limit: 40,
+      });
+
+      const [small, empty, ...large] = result.groups;
+      expect(small.results).toHaveLength(2);
+      expect(small).not.toHaveProperty('omittedForCount');
+      expect(empty.results).toHaveLength(0);
+      expect(empty).not.toHaveProperty('omittedForCount');
+      expect(large.map((group: any) => group.results.length)).toEqual([12, 11]);
+      expect(large.map((group: any) => group.omittedForCount)).toEqual([
+        28, 29,
+      ]);
+    });
+
+    it('does not mark a batch already within the limit', async () => {
+      serveHits(Object.fromEntries(QUERIES.map((query) => [query, 5])));
+
+      const result = await search(provider, {
+        queries: QUERIES,
+        limit: 5,
+      });
+
+      for (const group of result.groups) {
+        expect(group.results).toHaveLength(5);
+        expect(group.hasMore).toBe(false);
+        expect(group).not.toHaveProperty('omittedForCount');
+      }
+    });
+
+    it.each([
+      ['a cached page', () => new SearchCacheService()],
+      [
+        'a fresh search',
+        () => mockCacheService as unknown as SearchCacheService,
+      ],
+    ])(
+      'returns the cut results when a shortened query is repeated alone, from %s',
+      async (_source, makeCache) => {
+        serveHits();
+        const target = makeProvider(makeCache());
+        const offset = 10;
+
+        const batched = await search(target, { queries: QUERIES, offset });
+        const searchesForBatch = (mockSearchService.search as jest.Mock).mock
+          .calls.length;
+        const shortened = batched.groups[1];
+        const alone = await search(target, {
+          query: shortened.query,
+          offset,
+        });
+
+        expect(alone.results).toHaveLength(
+          shortened.results.length + shortened.omittedForCount,
+        );
+        expect(idsOf(alone.results)).toEqual(expectedIds(shortened.query, 10));
+        expect(alone).not.toHaveProperty('omittedForCount');
+        const searchedAgain =
+          (mockSearchService.search as jest.Mock).mock.calls.length -
+          searchesForBatch;
+        expect(searchedAgain).toBe(_source === 'a cached page' ? 0 : 1);
+      },
+    );
+
+    it('answers a query only with its own results, never with a similar wording cached just before', async () => {
+      serveHits();
+      const target = makeProvider(new SearchCacheService());
+
+      await search(target, { query: 'authentication flow issues' });
+      const similar = await search(target, {
+        query: 'authentication flow problems',
+      });
+
+      expect(idsOf(similar.results)).toEqual(
+        expectedIds('authentication flow problems', 10),
+      );
+      expect(mockSearchService.search).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives a single query the limit it asked for', async () => {
+      serveHits();
+
+      const result = await search(provider, { query: 'auth', limit: 50 });
+
+      expect(result.results).toHaveLength(50);
+      expect(result).not.toHaveProperty('omittedForCount');
+      expect(result).not.toHaveProperty('omittedForSize');
+    });
+
+    it('applies a configured limit and states it in the tool description', async () => {
+      serveHits();
+      const description = () =>
+        Reflect.getMetadata(
+          'mcp:tool',
+          SearchToolsProvider.prototype.unifiedSearch,
+        ).description as string;
+      expect(description()).toContain('at most 25 results in total');
+
+      process.env[BATCH_LIMIT_VARIABLE] = '20';
+      const configured = makeProvider(new SearchCacheService());
+      const result = await search(configured, { queries: QUERIES });
+
+      expect(result.groups.map((group: any) => group.results.length)).toEqual([
+        4, 4, 4, 4, 4,
+      ]);
+      expect(description()).toContain('at most 20 results in total');
+    });
+
+    it('accepts the smallest limit that keeps one result for each of five queries', async () => {
+      serveHits();
+      process.env[BATCH_LIMIT_VARIABLE] = '5';
+
+      const result = await search(makeProvider(new SearchCacheService()), {
+        queries: QUERIES,
+      });
+
+      expect(result.groups.map((group: any) => group.results.length)).toEqual([
+        1, 1, 1, 1, 1,
+      ]);
+    });
+
+    it.each(['4', '0', '-25', '25.5', 'twenty', ''])(
+      'refuses to start with the limit set to "%s"',
+      (value) => {
+        process.env[BATCH_LIMIT_VARIABLE] = value;
+
+        expect(() => makeProvider(new SearchCacheService())).toThrow(
+          `${BATCH_LIMIT_VARIABLE} must be an integer of at least 5; received "${value}".`,
+        );
+      },
+    );
+  });
+
   describe('unifiedSearch created-date filtering', () => {
     it('forwards createdAfter/createdBefore as common.dateRange to the search service', async () => {
       (mockSearchService.search as jest.Mock).mockResolvedValue(
@@ -1401,9 +1611,6 @@ describe('SearchToolsProvider', () => {
 
     it('includes createdAfter/createdBefore in the cache key params', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([]),
       );
@@ -1432,13 +1639,7 @@ describe('SearchToolsProvider', () => {
     it('does not serve an unfiltered cached result to a date-filtered query', async () => {
       // Use a real cache so the key/fingerprint are genuinely computed.
       const realCache = new SearchCacheService();
-      const realProvider = new SearchToolsProvider(
-        mockSearchService as unknown as UnifiedSearchService,
-        realCache,
-        mockHelpService as unknown as HelpService,
-        mockRegistry as unknown as WorkItemTypeRegistryService,
-        mockSearchReceipts as any,
-      );
+      const realProvider = makeProvider(realCache);
 
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([makeResult()]),
@@ -1539,13 +1740,7 @@ describe('SearchToolsProvider', () => {
     });
 
     it('does not share a cache entry between phrases that differ only by surrounding whitespace', async () => {
-      const realProvider = new SearchToolsProvider(
-        mockSearchService as unknown as UnifiedSearchService,
-        new SearchCacheService(),
-        mockHelpService as unknown as HelpService,
-        mockRegistry as unknown as WorkItemTypeRegistryService,
-        mockSearchReceipts as any,
-      );
+      const realProvider = makeProvider(new SearchCacheService());
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([makeResult()]),
       );
@@ -1572,13 +1767,7 @@ describe('SearchToolsProvider', () => {
     });
 
     it('never shares cache entries between exact and semantic, nor reuses a similar query for exact', async () => {
-      const realProvider = new SearchToolsProvider(
-        mockSearchService as unknown as UnifiedSearchService,
-        new SearchCacheService(),
-        mockHelpService as unknown as HelpService,
-        mockRegistry as unknown as WorkItemTypeRegistryService,
-        mockSearchReceipts as any,
-      );
+      const realProvider = makeProvider(new SearchCacheService());
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([makeResult()]),
       );
@@ -1670,13 +1859,7 @@ describe('SearchToolsProvider', () => {
 
     it('separates update-date cache entries from creation-date entries', async () => {
       const realCache = new SearchCacheService();
-      const realProvider = new SearchToolsProvider(
-        mockSearchService as unknown as UnifiedSearchService,
-        realCache,
-        mockHelpService as unknown as HelpService,
-        mockRegistry as unknown as WorkItemTypeRegistryService,
-        mockSearchReceipts as any,
-      );
+      const realProvider = makeProvider(realCache);
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([makeResult()]),
       );
@@ -1706,1029 +1889,531 @@ describe('SearchToolsProvider', () => {
     });
   });
 
-  describe('taskSearch handler', () => {
-    it('groups statuses by meaning, so a custom finished status matches DONE', async () => {
-      mockRegistry.getRulesForProject.mockReturnValue({
+  describe('unifiedSearch typed search', () => {
+    const request = () => makeRequest({ orgId: ORG_ID, token: 'tok' }) as any;
+
+    const sentRequests = () =>
+      (mockSearchService.search as jest.Mock).mock.calls.map(
+        (call) => call[2] as UnifiedSearchRequest,
+      );
+
+    const typeRules: Record<string, unknown> = {
+      FEATURE: {
         statuses: [
-          {
-            name: 'PLANNED',
-            meaning: { kind: 'CUSTOM' as const, text: 'Planned' },
-          },
-          {
-            name: 'DELIVERED',
-            meaning: { kind: 'COMPLETED' as const },
-          },
-          {
-            name: 'DROPPED',
-            meaning: { kind: 'CANCELLED' as const },
-          },
+          { name: 'PLANNED', meaning: { kind: 'CUSTOM', text: 'Planned' } },
+          { name: 'DELIVERED', meaning: { kind: 'COMPLETED' } },
         ],
-      });
-      const withStatus = (entityId: string, status: string) =>
+      },
+      GOAL: {
+        statuses: [
+          { name: 'ACTIVE', meaning: { kind: 'IN_PROGRESS' } },
+          { name: 'COMPLETED', meaning: { kind: 'COMPLETED' } },
+        ],
+      },
+      STANDARD: {
+        statuses: [
+          { name: 'ACTIVE', meaning: { kind: 'IN_PROGRESS' } },
+          { name: 'COMPLETED', meaning: { kind: 'COMPLETED' } },
+          { name: 'CANCELLED', meaning: { kind: 'CANCELLED' } },
+        ],
+      },
+      decision: {
+        statuses: [{ name: 'Adopted', meaning: { kind: 'COMPLETED' } }],
+      },
+    };
+
+    const textHits = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
         makeResult({
-          entityId,
-          status,
-          embeddings: { metadata: { taskType: 'STANDARD' } as any },
+          entityId: `text-${index}`,
+          score: 1 - index / 100,
+          sources: ['embeddings'],
+        }),
+      );
+
+    beforeEach(() => {
+      mockRegistry.getRulesForProject.mockImplementation(
+        (typeKey: string) => typeRules[typeKey],
+      );
+      (mockSearchService.search as jest.Mock).mockResolvedValue(
+        makeSearchResponse([]),
+      );
+    });
+
+    it('searches only the requested work item types, in a single or batched call, without entityTypes', async () => {
+      await provider.unifiedSearch(
+        {
+          query: 'onboarding',
+          workItemTypes: ['FEATURE', 'GOAL'],
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      );
+      await provider.unifiedSearch(
+        {
+          queries: ['onboarding', 'billing'],
+          workItemTypes: ['FEATURE', 'GOAL'],
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      );
+
+      const sent = sentRequests();
+      expect(sent).toHaveLength(3);
+      for (const searchRequest of sent) {
+        expect(searchRequest.common).toMatchObject({
+          types: ['TASK'],
+          taskTypes: ['FEATURE', 'GOAL'],
         });
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          withStatus('delivered', 'DELIVERED'),
-          withStatus('dropped', 'DROPPED'),
-          withStatus('removed', 'COMPLETED'),
-        ]),
-      );
-
-      const result = (await provider.taskSearch(
-        { query: 'q', status: 'DONE', limit: 10, offset: 0 },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results.map((r) => r.id)).toEqual(['delivered']);
+      }
     });
 
-    it('filters a hit without type metadata by the default type, as the fixed status names did', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          makeResult({ entityId: 'done-1', status: 'COMPLETED' }),
-          makeResult({ entityId: 'active-1', status: 'ACTIVE' }),
-        ]),
+    it('passes a project-defined key through exactly as the project defines it', async () => {
+      await provider.unifiedSearch(
+        { query: 'pricing', workItemTypes: ['decision'], limit: 10, offset: 0 },
+        dummyContext as any,
+        request(),
       );
 
-      const result = (await provider.taskSearch(
-        { query: 'q', status: 'DONE', limit: 10, offset: 0 },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results.map((r) => r.id)).toEqual(['done-1']);
+      expect(sentRequests()[0]!.common?.taskTypes).toEqual(['decision']);
     });
 
-    it('returns search results for tasks', async () => {
+    it('rejects a work item type the project does not define, naming it', async () => {
+      const result = (await provider.unifiedSearch(
+        {
+          query: 'x',
+          workItemTypes: ['FEATURE', 'NOPE'],
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      )) as any;
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('"NOPE"');
+      expect(mockSearchService.search).not.toHaveBeenCalled();
+    });
+
+    it('sends status names exactly as given, for any searched type', async () => {
+      await provider.unifiedSearch(
+        {
+          query: 'q',
+          workItemTypes: ['FEATURE', 'STANDARD', 'decision'],
+          status: ['DELIVERED', 'COMPLETED', 'Adopted', 'COMPLETED'],
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      );
+
+      const sent = sentRequests()[0]!;
+      expect(sent.common?.statuses).toEqual([
+        'DELIVERED',
+        'COMPLETED',
+        'Adopted',
+      ]);
+      expect(sent.common?.taskTypes).toEqual([
+        'FEATURE',
+        'STANDARD',
+        'decision',
+      ]);
+    });
+
+    it('rejects a status no searched type defines, listing the ones they do', async () => {
+      const result = (await provider.unifiedSearch(
+        {
+          query: 'q',
+          workItemTypes: ['FEATURE'],
+          status: ['COMPLETED'],
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      )) as any;
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('"COMPLETED"');
+      expect(result.content[0].text).toContain('FEATURE: PLANNED, DELIVERED');
+      expect(mockSearchService.search).not.toHaveBeenCalled();
+    });
+
+    it('sends design doc status, template and tags into the search request', async () => {
+      await provider.unifiedSearch(
+        {
+          query: 'auth',
+          designDoc: { status: 'IN_REVIEW', template: 'ADR', tags: ['auth'] },
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      );
+
+      const sent = sentRequests()[0]!;
+      expect(sent.common).toMatchObject({
+        types: ['DESIGN_DOC'],
+        statuses: ['ADR_REVIEW', 'IN_REVIEW'],
+      });
+      expect(sent.embeddings?.filters).toEqual({
+        tags: ['auth'],
+        templates: ['ADR'],
+      });
+    });
+
+    it('sends priority and initiative into the text search filters', async () => {
+      await provider.unifiedSearch(
+        {
+          query: 'auth',
+          workItemTypes: ['STANDARD'],
+          priority: 'HIGH',
+          initiativeId: OWNER_ID,
+          limit: 10,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      );
+
+      expect(sentRequests()[0]!.embeddings?.filters).toEqual({
+        priority: 'HIGH',
+        initiativeId: OWNER_ID,
+      });
+    });
+
+    it.each([
+      [{ workItemTypes: ['FEATURE'], designDoc: {} }],
+      [{ status: ['COMPLETED'], designDoc: { status: 'READY' as const } }],
+      [{ workItemTypes: ['FEATURE'], entityTypes: ['DESIGN_DOC' as const] }],
+      [{ designDoc: {}, entityTypes: ['TASK' as const] }],
+    ])(
+      'rejects filters for different entity types in one call: %j',
+      async (filters) => {
+        const result = (await provider.unifiedSearch(
+          { query: 'q', ...filters, limit: 10, offset: 0 },
+          dummyContext as any,
+          request(),
+        )) as any;
+
+        expect(result.isError).toBe(true);
+        expect(mockSearchService.search).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns full pages and reads hasMore from the extra text hit, never filtering afterwards', async () => {
+      (mockSearchService.search as jest.Mock).mockResolvedValueOnce(
+        makeSearchResponse(textHits(4)),
+      );
+      const full = (await provider.unifiedSearch(
+        {
+          query: 'q',
+          workItemTypes: ['STANDARD'],
+          priority: 'HIGH',
+          limit: 3,
+          offset: 0,
+        },
+        dummyContext as any,
+        request(),
+      )) as SearchResult;
+
+      expect(sentRequests()[0]!.embeddings).toMatchObject({
+        maxResults: 4,
+        offset: 0,
+      });
+      expect(full.results.map((hit) => hit.id)).toEqual([
+        'text-0',
+        'text-1',
+        'text-2',
+      ]);
+      expect(full.hasMore).toBe(true);
+
+      (mockSearchService.search as jest.Mock).mockResolvedValueOnce(
+        makeSearchResponse(textHits(3)),
+      );
+      const last = (await provider.unifiedSearch(
+        {
+          query: 'q',
+          workItemTypes: ['STANDARD'],
+          priority: 'HIGH',
+          limit: 3,
+          offset: 3,
+        },
+        dummyContext as any,
+        request(),
+      )) as SearchResult;
+
+      expect(sentRequests()[1]!.embeddings).toMatchObject({
+        maxResults: 4,
+        offset: 3,
+      });
+      expect(last.total).toBe(3);
+      expect(last.hasMore).toBe(false);
+    });
+
+    it('pages text hits and linked-only items so each appears exactly once', async () => {
+      // A backend holding 4 text hits and 4 items reached only by links,
+      // answering each request with the window it asks for.
+      const allText = textHits(4);
+      const allLinked = Array.from({ length: 4 }, (_, index) =>
+        makeResult({
+          entityId: `linked-${index}`,
+          score: 0.5 - index / 100,
+          sources: ['graph'],
+        }),
+      );
+      (mockSearchService.search as jest.Mock).mockImplementation(
+        async (_org, _project, searchRequest: UnifiedSearchRequest) => {
+          const textStart = searchRequest.embeddings?.offset ?? 0;
+          const textEnd =
+            textStart + (searchRequest.embeddings?.maxResults ?? 0);
+          const linkSize = searchRequest.graph?.size ?? 0;
+          const linkStart = (searchRequest.graph?.page ?? 0) * linkSize;
+          return makeSearchResponse([
+            ...allText.slice(textStart, textEnd),
+            ...allLinked.slice(linkStart, linkStart + linkSize),
+          ]);
+        },
+      );
+
+      const seen: string[] = [];
+      let hasMore = true;
+      for (let offset = 0; hasMore; offset += 3) {
+        const page = (await provider.unifiedSearch(
+          { query: 'q', workItemTypes: ['FEATURE'], limit: 3, offset },
+          dummyContext as any,
+          request(),
+        )) as SearchResult;
+        expect(page.results.length).toBeGreaterThan(0);
+        seen.push(...page.results.map((hit) => hit.id));
+        hasMore = page.hasMore;
+      }
+
+      expect(seen.sort()).toEqual(
+        [...allText, ...allLinked].map((hit) => hit.entityId).sort(),
+      );
+    });
+
+    it('rejects a page past the first results a linked search can rebuild', async () => {
+      const result = (await provider.unifiedSearch(
+        { query: 'q', workItemTypes: ['FEATURE'], limit: 10, offset: 90 },
+        dummyContext as any,
+        request(),
+      )) as any;
+
+      expect(result.isError).toBe(true);
+      expect(mockSearchService.search).not.toHaveBeenCalled();
+    });
+
+    it('keys the cache by every new filter', async () => {
+      const cache = new SearchCacheService();
+      const keys = jest.spyOn(cache, 'generateKey');
+      const cachedProvider = makeProvider(cache);
+      const variants = [
+        {},
+        { workItemTypes: ['FEATURE'] },
+        { workItemTypes: ['GOAL'] },
+        { workItemTypes: ['FEATURE'], status: ['DELIVERED'] },
+        { workItemTypes: ['FEATURE'], priority: 'HIGH' as const },
+        { workItemTypes: ['FEATURE'], initiativeId: OWNER_ID },
+        { designDoc: {} },
+        { designDoc: { status: 'READY' as const } },
+        { designDoc: { template: 'ADR' as const } },
+        { designDoc: { tags: ['auth'] } },
+      ];
+
+      for (const variant of variants) {
+        await cachedProvider.unifiedSearch(
+          { query: 'same query', ...variant, limit: 10, offset: 0 },
+          dummyContext as any,
+          request(),
+        );
+      }
+
+      const cacheKeys = keys.mock.results
+        .map((result) => result.value as string)
+        .filter(
+          (key) =>
+            key.includes('"tool":"unified_search"') && key.includes('"query"'),
+        );
+      expect(new Set(cacheKeys).size).toBe(variants.length);
+      expect(mockSearchService.search).toHaveBeenCalledTimes(variants.length);
+    });
+
+    it('carries type-specific metadata and a receipt on typed results', async () => {
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([
           makeResult({
-            entityType: 'TASK',
-            graph: { node: { priority: 'HIGH', initiativeId: null } },
+            entityId: 'task-1',
+            sources: ['embeddings'],
+            embeddings: {
+              metadata: {
+                taskType: 'STANDARD',
+                priority: 'HIGH',
+                initiativeId: OWNER_ID,
+              } as any,
+            },
+          }),
+          makeResult({
+            entityId: 'doc-1',
+            entityType: 'DESIGN_DOC',
+            status: 'READY',
+            sources: ['embeddings'],
+            embeddings: {
+              metadata: { template: 'ADR', tags: ['auth'] } as any,
+            },
           }),
         ]),
       );
 
-      const result = (await provider.taskSearch(
-        {
-          query: 'auth bug',
+      const result = (await provider.unifiedSearch(
+        { query: 'auth', limit: 10, offset: 0 },
+        dummyContext as any,
+        request(),
+      )) as any;
 
+      const [task, doc] = result.results;
+      expect(task).toMatchObject({
+        taskType: 'STANDARD',
+        metadata: {
+          status: 'IN_PROGRESS',
+          priority: 'HIGH',
+          initiativeId: OWNER_ID,
+        },
+      });
+      expect(doc.metadata).toMatchObject({ template: 'ADR', tags: ['auth'] });
+      expect(doc.metadata).not.toHaveProperty('priority');
+      expect(result.searchReceiptId).toBeDefined();
+      expect(unifiedSearchResultOutput.safeParse(result).success).toBe(true);
+    });
+
+    it('returns an item reached only by following links when the link search can apply every filter', async () => {
+      (mockSearchService.search as jest.Mock).mockResolvedValue(
+        makeSearchResponse([
+          ...textHits(1),
+          makeResult({
+            entityId: 'linked-feature',
+            score: 0.99,
+            sources: ['graph'],
+            content: undefined,
+            graph: {
+              node: { properties: { type: 'FEATURE', priority: 'LOW' } },
+            },
+          }),
+        ]),
+      );
+
+      const result = (await provider.unifiedSearch(
+        {
+          query: 'q',
+          workItemTypes: ['FEATURE'],
+          status: ['DELIVERED'],
           limit: 10,
           offset: 0,
         },
         dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
+        request(),
       )) as SearchResult;
 
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.type).toBe('TASK');
-      expect(result.total).toBe(1);
-    });
-
-    it('returns error when no user is authenticated', async () => {
-      const result = await provider.taskSearch(
-        {
-          query: 'test',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest() as any,
-      );
-
-      expect((result as any).isError).toBe(true);
-      expect((result as any).content[0].text).toContain(
-        'Authentication required',
-      );
-      expect(mockSearchService.search).not.toHaveBeenCalled();
-    });
-
-    it('over-fetches with 3x multiplier when filters are active', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.taskSearch(
-        {
-          query: 'bug',
-
-          status: 'IN_PROGRESS',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.maxResults).toBe(30);
-    });
-
-    it('caps over-fetch at 50', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.taskSearch(
-        {
-          query: 'bug',
-
-          status: 'IN_PROGRESS',
-          limit: 50,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      // 50 * 3 = 150, capped at 50
-      expect(searchRequest.embeddings.maxResults).toBe(50);
-    });
-
-    it('does not over-fetch when no filters are active', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.taskSearch(
-        {
-          query: 'bug',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.maxResults).toBe(10);
-    });
-
-    it('filters by status post-fetch', async () => {
-      const activeTask = makeResult({
-        entityId: 'active-1',
-        status: 'ACTIVE',
-        graph: { node: {} },
-        embeddings: { metadata: { taskType: 'STANDARD' } as any },
+      expect(sentRequests()[0]!).toMatchObject({
+        intent: 'hybrid',
+        excludeContentless: false,
       });
-      const completedTask = makeResult({
-        entityId: 'completed-1',
-        status: 'COMPLETED',
-        graph: { node: {} },
-        embeddings: { metadata: { taskType: 'STANDARD' } as any },
+      expect(result.results.map((hit) => hit.id)).toEqual([
+        'text-0',
+        'linked-feature',
+      ]);
+      expect(result.results[1]).toMatchObject({
+        taskType: 'FEATURE',
+        snippet: 'Task under Auth initiative',
       });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([activeTask, completedTask]),
-      );
-
-      const result = (await provider.taskSearch(
-        {
-          query: 'tasks',
-
-          status: 'IN_PROGRESS',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      // Only ACTIVE status maps to IN_PROGRESS
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.id).toBe('active-1');
     });
 
-    it('filters by priority via embeddings metadata', async () => {
-      const highPriTask = makeResult({
-        entityId: 'high-1',
-        embeddings: { metadata: { priority: 'HIGH' } as any },
-      });
-      const lowPriTask = makeResult({
-        entityId: 'low-1',
-        embeddings: { metadata: { priority: 'LOW' } as any },
-      });
-
+    it('never returns a linked-only item when a filter the link search cannot apply is set', async () => {
       (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([highPriTask, lowPriTask]),
+        makeSearchResponse([
+          ...textHits(1),
+          makeResult({ entityId: 'linked', sources: ['graph'] }),
+        ]),
       );
 
-      const result = (await provider.taskSearch(
+      const result = (await provider.unifiedSearch(
         {
-          query: 'tasks',
-
+          query: 'q',
+          workItemTypes: ['FEATURE'],
           priority: 'HIGH',
           limit: 10,
           offset: 0,
         },
         dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
+        request(),
       )) as SearchResult;
 
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.id).toBe('high-1');
+      expect(sentRequests()[0]!.excludeContentless).toBe(true);
+      expect(result.results.map((hit) => hit.id)).toEqual(['text-0']);
     });
 
-    it('filters by initiativeId via embeddings metadata', async () => {
-      const initId = '00000000-0000-4000-8000-000000000099';
-      const matchTask = makeResult({
-        entityId: 'match-1',
-        embeddings: { metadata: { initiativeId: initId } as any },
-      });
-      const otherTask = makeResult({
-        entityId: 'other-1',
-        embeddings: { metadata: { initiativeId: 'different-id' } as any },
-      });
-
+    it('fills only the room text hits leave, so no text hit is pushed off a page', async () => {
       (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([matchTask, otherTask]),
+        makeSearchResponse([
+          ...textHits(3),
+          makeResult({ entityId: 'linked', score: 2, sources: ['graph'] }),
+        ]),
       );
 
-      const result = (await provider.taskSearch(
-        {
-          query: 'tasks',
-
-          initiativeId: initId,
-          limit: 10,
-          offset: 0,
-        },
+      const result = (await provider.unifiedSearch(
+        { query: 'q', workItemTypes: ['FEATURE'], limit: 2, offset: 0 },
         dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
+        request(),
       )) as SearchResult;
 
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.id).toBe('match-1');
-    });
-
-    it('hasMore is true when filtered results exceed limit', async () => {
-      // 5 matching items, limit of 2 => items.length (5) > limit (2)
-      const items = Array.from({ length: 5 }, (_, i) =>
-        makeResult({
-          entityId: `task-${i}`,
-          status: 'ACTIVE',
-          graph: { node: {} },
-          embeddings: { metadata: { taskType: 'STANDARD' } as any },
-        }),
-      );
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse(items),
-      );
-
-      const result = (await provider.taskSearch(
-        {
-          query: 'tasks',
-
-          status: 'IN_PROGRESS',
-          limit: 2,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toHaveLength(2);
+      expect(result.results.map((hit) => hit.id)).toEqual(['text-0', 'text-1']);
       expect(result.hasMore).toBe(true);
     });
 
-    it('hasMore is true when raw results fill the fetch buffer', async () => {
-      // With status filter and limit=10, fetchLimit = 30
-      // Return exactly 30 items (all matching) => rawCount >= fetchLimit
-      const items = Array.from({ length: 30 }, (_, i) =>
-        makeResult({
-          entityId: `task-${i}`,
-          status: 'ACTIVE',
-          graph: { node: {} },
-          embeddings: { metadata: { taskType: 'STANDARD' } as any },
-        }),
-      );
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse(items),
-      );
-
-      const result = (await provider.taskSearch(
+    it('keeps exact mode literal and text-only with work item types', async () => {
+      await provider.unifiedSearch(
         {
-          query: 'tasks',
-
-          status: 'IN_PROGRESS',
+          query: 'SearchToolsProvider',
+          workItemTypes: ['STANDARD'],
+          match: 'exact',
           limit: 10,
           offset: 0,
         },
         dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toHaveLength(10);
-      expect(result.hasMore).toBe(true);
-    });
-
-    it('uses hybrid intent internally', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
+        request(),
       );
 
-      await provider.taskSearch(
-        {
-          query: 'bug',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.intent).toBe('semantic');
-    });
-
-    it('returns MCP error on service failure', async () => {
-      (mockSearchService.search as jest.Mock).mockRejectedValue(
-        new Error('Service unavailable'),
-      );
-
-      const result = await provider.taskSearch(
-        {
-          query: 'q',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect((result as any).isError).toBe(true);
-      expect((result as any).content[0].text).toContain('Service unavailable');
-    });
-
-    it('passes the GOAL subtype filter to unified search', async () => {
-      const goalHit = makeResult({
-        entityId: 'goal-1',
-        embeddings: { metadata: { taskType: 'GOAL' } as any },
+      const sent = sentRequests()[0]!;
+      expect(sent).toMatchObject({
+        intent: 'semantic',
+        excludeContentless: true,
+        common: { types: ['TASK'], taskTypes: ['STANDARD'] },
+        embeddings: { queryMode: 'exact', similarityThreshold: 0 },
       });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([goalHit]),
-      );
-
-      const result = (await provider.taskSearch(
-        {
-          query: 'goals',
-          taskType: 'GOAL',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results.map((r) => r.id)).toEqual(['goal-1']);
-      expect(
-        (mockSearchService.search as jest.Mock).mock.calls[0][2].common
-          .taskTypes,
-      ).toEqual(['GOAL']);
+      expect(sent.graph).toBeUndefined();
     });
 
-    it('pushes project-defined task types down and pages matching results at the API', async () => {
-      const makeModePage = (start: number) =>
-        Array.from({ length: 11 }, (_, index) =>
-          makeResult({
-            entityId: `mode-${start + index}`,
-            embeddings: { metadata: { taskType: 'MODE' } as any },
-          }),
-        );
-
-      (mockSearchService.search as jest.Mock)
-        .mockResolvedValueOnce(makeSearchResponse(makeModePage(0)))
-        .mockResolvedValueOnce(makeSearchResponse(makeModePage(10)));
-
-      const firstPage = (await provider.taskSearch(
-        {
-          query: 'modes',
-          taskType: 'MODE',
-          limit: 10,
-          offset: 0,
-        },
+    it('sends an unfiltered search without any type filter', async () => {
+      await provider.unifiedSearch(
+        { query: 'q', limit: 10, offset: 0 },
         dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(firstPage.results.map((result) => result.id)).toEqual(
-        Array.from({ length: 10 }, (_, index) => `mode-${index}`),
+        request(),
       );
-      expect(firstPage.hasMore).toBe(true);
 
-      const secondPage = (await provider.taskSearch(
-        {
-          query: 'modes',
-          taskType: 'MODE',
-          limit: 10,
-          offset: 10,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(secondPage.results.map((result) => result.id)).toEqual(
-        Array.from({ length: 10 }, (_, index) => `mode-${index + 10}`),
-      );
-      expect(secondPage.hasMore).toBe(true);
-
-      const firstRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      const secondRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[1][2];
-      expect(firstRequest.common.taskTypes).toEqual(['MODE']);
-      expect(firstRequest.embeddings).toMatchObject({
+      const sent = sentRequests()[0]!;
+      expect(sent.excludeContentless).toBe(true);
+      expect(sent.common).toEqual({ types: ['TASK', 'DESIGN_DOC', 'MESSAGE'] });
+      expect(sent.embeddings).toEqual({
+        queryMode: 'default',
         maxResults: 11,
         offset: 0,
       });
-      expect(secondRequest.common.taskTypes).toEqual(['MODE']);
-      expect(secondRequest.embeddings).toMatchObject({
-        maxResults: 11,
-        offset: 10,
-      });
-    });
-
-    it('does not report more results for an empty server-filtered task type page', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      const result = (await provider.taskSearch(
-        {
-          query: 'modes',
-          taskType: 'MODE',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toEqual([]);
-      expect(result.hasMore).toBe(false);
-    });
-  });
-
-  describe('searchFeatures handler', () => {
-    it('passes the FEATURE subtype filter to unified search', async () => {
-      const featureHit = makeResult({
-        entityId: 'feature-1',
-        embeddings: { metadata: { taskType: 'FEATURE' } as any },
-      });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([featureHit]),
-      );
-
-      const result = (await provider.searchFeatures(
-        {
-          query: 'features',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results.map((r) => r.id)).toEqual(['feature-1']);
-      expect(
-        (mockSearchService.search as jest.Mock).mock.calls[0][2].common
-          .taskTypes,
-      ).toEqual(['FEATURE']);
-    });
-
-    it('still narrows features by status even though status is omitted from output', async () => {
-      const activeFeature = makeResult({
-        entityId: 'feature-active',
-        status: 'ACTIVE',
-        graph: { node: {} },
-        embeddings: { metadata: { taskType: 'FEATURE' } as any },
-      });
-      const completedFeature = makeResult({
-        entityId: 'feature-completed',
-        status: 'COMPLETED',
-        graph: { node: {} },
-        embeddings: { metadata: { taskType: 'FEATURE' } as any },
-      });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([activeFeature, completedFeature]),
-      );
-
-      const result = (await provider.searchFeatures(
-        {
-          query: 'features',
-          status: 'IN_PROGRESS',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      // Only ACTIVE maps to IN_PROGRESS, so the filter still narrows on the
-      // raw status even though the rendered metadata drops it.
-      expect(result.results.map((r) => r.id)).toEqual(['feature-active']);
-      expect(result.results[0]!.metadata).not.toHaveProperty('status');
-    });
-  });
-
-  describe('searchGoals handler', () => {
-    it('passes the GOAL subtype filter to unified search', async () => {
-      const goalHit = makeResult({
-        entityId: 'goal-1',
-        embeddings: { metadata: { taskType: 'GOAL' } as any },
-      });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([goalHit]),
-      );
-
-      const result = (await provider.searchGoals(
-        {
-          query: 'goals',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results.map((r) => r.id)).toEqual(['goal-1']);
-      expect(
-        (mockSearchService.search as jest.Mock).mock.calls[0][2].common
-          .taskTypes,
-      ).toEqual(['GOAL']);
-    });
-  });
-
-  describe('planSearch handler', () => {
-    it('searches canonical Task records scoped to the PLAN work-item type', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          makeResult({
-            entityId: 'plan-task',
-            entityType: 'TASK',
-            embeddings: { metadata: { taskType: 'PLAN' } as any },
-          }),
-        ]),
-      );
-      const result = (await provider.planSearch(
-        { query: 'migration plan', limit: 10, offset: 0 },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-      expect(result.results.map((row) => row.id)).toEqual(['plan-task']);
-      expect(
-        (mockSearchService.search as jest.Mock).mock.calls[0][2].common
-          .taskTypes,
-      ).toEqual(['PLAN']);
-    });
-  });
-
-  describe('designDocSearch handler', () => {
-    it('returns search results for design docs', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          makeResult({
-            entityType: 'DESIGN_DOC',
-            status: 'READY',
-            title: 'Auth Architecture ADR',
-            graph: { node: { template: 'ADR', tags: ['auth'] } },
-          }),
-        ]),
-      );
-
-      const result = (await provider.designDocSearch(
-        {
-          query: 'auth architecture',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.type).toBe('DESIGN_DOC');
-      expect(result.results[0]!.metadata).toEqual(
-        expect.objectContaining({
-          template: 'ADR',
-          tags: ['auth'],
-        }),
-      );
-      expect(result.total).toBe(1);
-    });
-
-    it('returns error when no user is authenticated', async () => {
-      const result = await provider.designDocSearch(
-        {
-          query: 'test',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest() as any,
-      );
-
-      expect((result as any).isError).toBe(true);
-      expect((result as any).content[0].text).toContain(
-        'Authentication required',
-      );
-      expect(mockSearchService.search).not.toHaveBeenCalled();
-    });
-
-    it('uses hybrid intent', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.designDocSearch(
-        {
-          query: 'design',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.intent).toBe('hybrid');
-      expect(searchRequest.common.types).toEqual(['DESIGN_DOC']);
-    });
-
-    it.each([
-      { offset: 0, expectedPage: 0 },
-      { offset: 25, expectedPage: 1 },
-      { offset: 37, expectedPage: 1 },
-    ])(
-      'uses zero-based Graph page $expectedPage for offset $offset',
-      async ({ offset, expectedPage }) => {
-        const rankedPages = [
-          [
-            makeResult({
-              entityId: 'design-rank-1',
-              entityType: 'DESIGN_DOC',
-              title: 'First page top document',
-            }),
-          ],
-          [
-            makeResult({
-              entityId: 'design-rank-26',
-              entityType: 'DESIGN_DOC',
-              title: 'Second page top document',
-            }),
-          ],
-        ];
-        (mockSearchService.search as jest.Mock).mockImplementation(
-          async (_organizationId, _projectId, request) =>
-            makeSearchResponse(rankedPages[request.graph.page] ?? []),
-        );
-
-        const result = (await provider.designDocSearch(
-          { query: 'docs', limit: 25, offset },
-          dummyContext as any,
-          makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-        )) as SearchResult;
-
-        const searchRequest = (mockSearchService.search as jest.Mock).mock
-          .calls[0][2];
-        expect(searchRequest.graph.page).toBe(expectedPage);
-        expect(searchRequest.embeddings.offset).toBe(offset);
-        expect(result.results.map((item) => item.id)).toEqual(
-          rankedPages[expectedPage]?.map((item) => item.entityId),
-        );
-      },
-    );
-
-    it('passes template as docTypes filter to embeddings', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.designDocSearch(
-        {
-          query: 'adr',
-
-          template: 'ADR',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.filters.docTypes).toEqual(['ADR']);
-    });
-
-    it('passes tags filter to embeddings', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.designDocSearch(
-        {
-          query: 'security',
-
-          tags: ['security', 'auth'],
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.filters.tags).toEqual([
-        'security',
-        'auth',
-      ]);
-    });
-
-    it('filters by status post-fetch using mapped statuses', async () => {
-      const readyDoc = makeResult({
-        entityId: 'doc-ready',
-        entityType: 'DESIGN_DOC',
-        status: 'READY',
-        graph: { node: { template: 'ADR' } },
-      });
-      const draftingDoc = makeResult({
-        entityId: 'doc-drafting',
-        entityType: 'DESIGN_DOC',
-        status: 'ADR_CONTEXT',
-        graph: { node: { template: 'ADR' } },
-      });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([readyDoc, draftingDoc]),
-      );
-
-      const result = (await provider.designDocSearch(
-        {
-          query: 'docs',
-
-          status: 'READY',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.id).toBe('doc-ready');
-    });
-
-    it('DRAFTING status matches all ADR drafting statuses', async () => {
-      const adrContextDoc = makeResult({
-        entityId: 'doc-1',
-        entityType: 'DESIGN_DOC',
-        status: 'ADR_CONTEXT',
-        graph: { node: {} },
-      });
-      const adrDecisionDoc = makeResult({
-        entityId: 'doc-2',
-        entityType: 'DESIGN_DOC',
-        status: 'ADR_DECISION',
-        graph: { node: {} },
-      });
-      const refiningDoc = makeResult({
-        entityId: 'doc-3',
-        entityType: 'DESIGN_DOC',
-        status: 'REFINING_CONTENT',
-        graph: { node: {} },
-      });
-      const readyDoc = makeResult({
-        entityId: 'doc-4',
-        entityType: 'DESIGN_DOC',
-        status: 'READY',
-        graph: { node: {} },
-      });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          adrContextDoc,
-          adrDecisionDoc,
-          refiningDoc,
-          readyDoc,
-        ]),
-      );
-
-      const result = (await provider.designDocSearch(
-        {
-          query: 'docs',
-
-          status: 'DRAFTING',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toHaveLength(3);
-      const ids = result.results.map((r) => r.id);
-      expect(ids).toContain('doc-1');
-      expect(ids).toContain('doc-2');
-      expect(ids).toContain('doc-3');
-      expect(ids).not.toContain('doc-4');
-    });
-
-    it('over-fetches with 3x multiplier when status filter is active', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.designDocSearch(
-        {
-          query: 'docs',
-
-          status: 'DRAFTING',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.maxResults).toBe(30);
-      expect(searchRequest.graph.size).toBe(30);
-    });
-
-    it('does not over-fetch when only server-side filters are active', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      await provider.designDocSearch(
-        {
-          query: 'docs',
-
-          template: 'ADR',
-          tags: ['auth'],
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.maxResults).toBe(10);
-      expect(searchRequest.graph.size).toBe(10);
-    });
-
-    it('returns empty results without error', async () => {
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([]),
-      );
-
-      const result = (await provider.designDocSearch(
-        {
-          query: 'nonexistent topic',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      expect(result.results).toHaveLength(0);
-      expect(result.total).toBe(0);
-      expect(result.hasMore).toBe(false);
-    });
-
-    it('returns MCP error on service failure', async () => {
-      (mockSearchService.search as jest.Mock).mockRejectedValue(
-        new Error('Service unavailable'),
-      );
-
-      const result = await provider.designDocSearch(
-        {
-          query: 'q',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect((result as any).isError).toBe(true);
-      expect((result as any).content[0].text).toContain(
-        'Design doc search failed',
-      );
-    });
-
-    it('applies combined template + status + tags filters correctly', async () => {
-      const matchDoc = makeResult({
-        entityId: 'doc-match',
-        entityType: 'DESIGN_DOC',
-        status: 'ADR_CONTEXT',
-        graph: { node: { template: 'ADR', tags: ['auth'] } },
-      });
-      const wrongStatusDoc = makeResult({
-        entityId: 'doc-wrong-status',
-        entityType: 'DESIGN_DOC',
-        status: 'READY',
-        graph: { node: { template: 'ADR', tags: ['auth'] } },
-      });
-
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([matchDoc, wrongStatusDoc]),
-      );
-
-      const result = (await provider.designDocSearch(
-        {
-          query: 'auth adr',
-
-          template: 'ADR',
-          status: 'DRAFTING',
-          tags: ['auth'],
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      )) as SearchResult;
-
-      // template and tags are server-side, status is client-side
-      const searchRequest = (mockSearchService.search as jest.Mock).mock
-        .calls[0][2];
-      expect(searchRequest.embeddings.filters.docTypes).toEqual(['ADR']);
-      expect(searchRequest.embeddings.filters.tags).toEqual(['auth']);
-      // Over-fetch should be active due to status filter
-      expect(searchRequest.embeddings.maxResults).toBe(30);
-
-      // Client-side status filter removes the READY doc
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]!.id).toBe('doc-match');
-    });
-
-    it('includes tool-specific filters in cache key', async () => {
-      (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          makeResult({
-            entityType: 'DESIGN_DOC',
-            graph: { node: {} },
-          }),
-        ]),
-      );
-
-      await provider.designDocSearch(
-        {
-          query: 'design',
-
-          template: 'ADR',
-          status: 'READY',
-          tags: ['auth'],
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect(mockCacheService.generateKey).toHaveBeenCalledWith(
-        expect.objectContaining({
-          tool: 'search_design_docs',
-          template: 'ADR',
-          status: 'READY',
-          tags: ['auth'],
-        }),
-      );
     });
   });
 
@@ -2747,101 +2432,6 @@ describe('SearchToolsProvider', () => {
 
     it('unified_search has no intent parameter', () => {
       const result = unifiedSearchParameters.parse({
-        query: 'test',
-      });
-      expect(result).not.toHaveProperty('intent');
-    });
-
-    it('task_search has no intent parameter', () => {
-      const result = taskSearchParameters.parse({
-        query: 'test',
-      });
-      expect(result).not.toHaveProperty('intent');
-    });
-
-    it('plan_search has no intent parameter', () => {
-      const result = planSearchParameters.parse({
-        query: 'test',
-      });
-      expect(result).not.toHaveProperty('intent');
-    });
-
-    it('task_search status enum does not include TODO', () => {
-      const withTodo = taskSearchParameters.safeParse({
-        query: 'test',
-        status: 'TODO',
-      });
-      expect(withTodo.success).toBe(false);
-    });
-
-    it('validates task_search parameters with filters', () => {
-      const valid = taskSearchParameters.safeParse({
-        query: 'auth bug',
-        status: 'IN_PROGRESS',
-        priority: 'HIGH',
-      });
-      expect(valid.success).toBe(true);
-
-      const invalidStatus = taskSearchParameters.safeParse({
-        query: 'test',
-        status: 'INVALID_STATUS',
-      });
-      expect(invalidStatus.success).toBe(false);
-    });
-
-    it('accepts GOAL as a valid task_search taskType filter', () => {
-      const result = taskSearchParameters.safeParse({
-        query: 'objectives',
-        taskType: 'GOAL',
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it('validates plan_search parameters with filters', () => {
-      const valid = planSearchParameters.safeParse({
-        query: 'migration plan',
-        status: 'IN_PROGRESS',
-      });
-      expect(valid.success).toBe(true);
-
-      const invalidStatus = planSearchParameters.safeParse({
-        query: 'test',
-        status: 'NONEXISTENT',
-      });
-      expect(invalidStatus.success).toBe(false);
-    });
-
-    it('validates design_doc_search parameters with filters', () => {
-      const valid = designDocSearchParameters.safeParse({
-        query: 'auth adr',
-        template: 'ADR',
-        status: 'DRAFTING',
-        tags: ['auth'],
-      });
-      expect(valid.success).toBe(true);
-
-      const invalidTemplate = designDocSearchParameters.safeParse({
-        query: 'test',
-        template: 'INVALID',
-      });
-      expect(invalidTemplate.success).toBe(false);
-
-      const invalidStatus = designDocSearchParameters.safeParse({
-        query: 'test',
-        status: 'DONE',
-      });
-      expect(invalidStatus.success).toBe(false);
-
-      // ARCHIVED is not a valid status filter — archiving uses archivedAt, not status
-      const archivedStatus = designDocSearchParameters.safeParse({
-        query: 'test',
-        status: 'ARCHIVED',
-      });
-      expect(archivedStatus.success).toBe(false);
-    });
-
-    it('design_doc_search has no intent parameter', () => {
-      const result = designDocSearchParameters.parse({
         query: 'test',
       });
       expect(result).not.toHaveProperty('intent');
@@ -2974,48 +2564,8 @@ describe('SearchToolsProvider', () => {
       expect(mockSearchService.search).not.toHaveBeenCalled();
     });
 
-    it('returns cached result on similar-query hit', async () => {
-      const similarResult: SearchResult = {
-        results: [
-          {
-            id: 'similar-1',
-            type: 'TASK',
-            title: 'Similar',
-            snippet: 'From similar cache',
-            score: 0.8,
-          },
-        ],
-        total: 1,
-        hasMore: false,
-      };
-      (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        similarResult,
-      );
-
-      const result = await provider.unifiedSearch(
-        {
-          query: 'authentication issues',
-
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect(result).toMatchObject({
-        ...similarResult,
-        searchReceiptId: expect.any(String),
-      });
-      expect(mockSearchService.search).not.toHaveBeenCalled();
-    });
-
     it('stores result in cache on miss', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockResolvedValue(
         makeSearchResponse([makeResult()]),
       );
@@ -3033,18 +2583,12 @@ describe('SearchToolsProvider', () => {
 
       expect(mockCacheService.set).toHaveBeenCalledWith(
         'mock-cache-key',
-        'auth',
-        'mock-scope',
-        'mock-filter-fp',
         expect.objectContaining({ results: expect.any(Array) }),
       );
     });
 
     it('does not cache errors', async () => {
       (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
       (mockSearchService.search as jest.Mock).mockRejectedValue(
         new Error('fail'),
       );
@@ -3062,68 +2606,6 @@ describe('SearchToolsProvider', () => {
 
       expect(mockCacheService.set).not.toHaveBeenCalled();
     });
-
-    it('includes tool-specific filters in cache key for taskSearch', async () => {
-      (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([
-          makeResult({ status: 'ACTIVE', graph: { node: {} } }),
-        ]),
-      );
-
-      await provider.taskSearch(
-        {
-          query: 'bug',
-
-          status: 'IN_PROGRESS',
-          priority: 'HIGH',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect(mockCacheService.generateKey).toHaveBeenCalledWith(
-        expect.objectContaining({
-          tool: 'task_search',
-          status: 'IN_PROGRESS',
-          priority: 'HIGH',
-        }),
-      );
-    });
-
-    it('includes tool-specific filters in cache key for planSearch', async () => {
-      (mockCacheService.get as jest.Mock).mockReturnValueOnce(undefined);
-      (mockCacheService.findSimilar as jest.Mock).mockReturnValueOnce(
-        undefined,
-      );
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([makeResult({ status: 'IN_PROGRESS' })]),
-      );
-
-      await provider.planSearch(
-        {
-          query: 'plan',
-
-          status: 'IN_PROGRESS',
-          limit: 10,
-          offset: 0,
-        },
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok' }) as any,
-      );
-
-      expect(mockCacheService.generateKey).toHaveBeenCalledWith(
-        expect.objectContaining({
-          tool: 'plan_search',
-          status: 'IN_PROGRESS',
-        }),
-      );
-    });
   });
 
   describe('dependency injection', () => {
@@ -3135,6 +2617,7 @@ describe('SearchToolsProvider', () => {
           { provide: SearchCacheService, useValue: mockCacheService },
           { provide: HelpService, useValue: mockHelpService },
           { provide: WorkItemTypeRegistryService, useValue: mockRegistry },
+          { provide: ConfigService, useValue: new ConfigService() },
         ],
       }).compile();
 

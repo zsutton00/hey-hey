@@ -512,7 +512,7 @@ describe('featureSyncAnalyzeHandler', () => {
 
     it('bounds cross-subtree exploration and separately discovers visual artifacts', () => {
       const prompt = featureSyncAnalyzeHandler.buildPrompt(makePayload());
-      expect(prompt).toContain('search_features');
+      expect(prompt).toContain('workItemTypes: ["FEATURE"]');
       expect(prompt).toContain('get_full_entity');
       expect(prompt).toContain('run one bounded unified_search');
       expect(prompt).toContain('proof of staleness is not required');
@@ -1061,11 +1061,11 @@ describe('featureSyncIterateHandler', () => {
     const prompt = featureSyncIterateHandler.buildPrompt(makeIteratePayload());
     expect(prompt).toMatch(/do not re-walk the feature tree/i);
     // The iterate turn stays context-light by design: the tools that would
-    // trigger a full tree-walk (`get_feature_sync_context`, `search_features`)
+    // trigger a full tree-walk (`get_feature_sync_context`, a feature search)
     // must not appear as directives. `get_full_entity` / `get_context` are
     // still allowed as narrow re-verification escape hatches.
     expect(prompt).not.toContain('get_feature_sync_context');
-    expect(prompt).not.toContain('search_features');
+    expect(prompt).not.toContain('workItemTypes');
   });
 
   it('keeps a Contract companion coupled when the user revises the remediation', () => {

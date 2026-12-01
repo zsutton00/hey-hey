@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { ProposalAction, type ProposalResponseDto } from "../../api";
-import { useProposal } from "../../data/hooks/useProposal";
+import { useLatestProposal } from "../../data/hooks/useLatestProposal";
 import type { ProposalItemStatus } from "./types";
 
 /**
- * Approval hides the comparison; only application switches it to final content.
+ * Approval collapses the comparison when the renderer owns its disclosure.
  * Review surfaces that ask to `startExpanded` keep it open until the user collapses it.
  */
 export function useUpdateProposalExpansion(
@@ -13,22 +13,22 @@ export function useUpdateProposalExpansion(
   presentationAction: ProposalAction | undefined,
   needsReconciliation: boolean,
   startExpanded: boolean,
+  parentOwnsHeader: boolean,
 ) {
   const future = presentationAction === ProposalAction.VersionedUpdate;
-  const { proposal: current } = useProposal(
-    proposal.organizationId,
-    proposal.projectId,
-    proposal.id,
-    { enabled: future },
+  const { proposal: current } = useLatestProposal(
+    proposal,
+    future && !parentOwnsHeader,
   );
-  const isApplied =
-    status.state === "applied" ||
-    (future && current?.reviewedFuture?.outcome === "APPLIED");
+  const isApplied = future
+    ? current.reviewedFuture?.outcome === "APPLIED"
+    : status.state === "applied";
   const accepted =
     isApplied ||
     status.reviewAccepted ||
-    (future && (current ?? proposal).status === "APPROVED");
-  const collapsible = !!accepted && !needsReconciliation;
+    (future && current.status === "APPROVED");
+  const collapsible =
+    !!accepted && !needsReconciliation && !(future && parentOwnsHeader);
   const initiallyExpanded = startExpanded || !collapsible;
   const [selection, setSelection] = useState({
     collapsible,

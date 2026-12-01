@@ -2,6 +2,12 @@ import { AgentStartupPromptInputError } from '../commands/agent-startup-prompt-i
 import { ProjectAssistantPreparationError } from '../agents/project-assistant/nearest-parent-feature';
 import { AgentSessionRunnerError } from '../agents/providers/session-runner';
 import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
+import {
+  CommitGitError,
+  CommitReportError,
+  CommitValidationError,
+} from '../agents/commit/commit-git-error';
+import { ReviewReportMissingError } from '../agents/review-subagent/review-report-missing-error';
 
 const explanations = {
   SCHEMA_INVALID:
@@ -28,6 +34,19 @@ const explanations = {
 } as const;
 
 export type FailureReason = keyof typeof explanations;
+
+/** A Turn failure whose authored message is the cause shown to the user. */
+export type AuthoredTurnFailure =
+  | CommitGitError
+  | CommitReportError
+  | CommitValidationError
+  | ReviewReportMissingError;
+
+export const isAuthoredTurnFailure = (error: unknown): error is AuthoredTurnFailure =>
+  error instanceof CommitGitError ||
+  error instanceof CommitReportError ||
+  error instanceof CommitValidationError ||
+  error instanceof ReviewReportMissingError;
 
 /**
  * A safe, user-facing statement of why preparation failed: authored error messages and error

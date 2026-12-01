@@ -16,6 +16,7 @@ import type {
   PromptTypeHandlerDeps,
 } from '../agents/prompt-type-handler';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
+import type { PassThroughSubmissionToolDeclaration } from '../agents/submission-tools/types';
 import type { SubmissionToolRegistry } from '../agents/submission-tools/registry';
 import type { ServerLogger } from '../server/logger';
 import type { LocalAgentEndpoint } from '../server/local-base-url';
@@ -37,6 +38,7 @@ export interface ChildLaunchRequest {
   priorReports?: ReadonlyArray<Readonly<ReportChainEntry>>;
   startupPromptInput?: AgentStartupPromptInputResult;
   onAgentOutput?: AgentOutputHandler;
+  childSubmissionTool?: PassThroughSubmissionToolDeclaration;
   onProviderSessionId?: (id: string) => Promise<void>;
   /** Called only after immutable execution metadata is durable. */
   onExecutionCreated?: (session: AgenticSession) => Promise<void>;
@@ -44,6 +46,8 @@ export interface ChildLaunchRequest {
   reasoningEffort?: LocalReasoningEffort;
   /** Runs the child on this provider instead of the parent session's. */
   provider?: AgenticSession['provider'];
+  /** Restrict this child to configured MCP tools and their discovery mechanisms. */
+  mcpOnly?: boolean;
   fastMode?: boolean;
   /** Present for an admitted /subagent interaction; [] selects graph-only execution. */
   serviceIds?: readonly string[];
@@ -280,8 +284,10 @@ export class ChildAgentLauncher {
       ...(usageExecution ? { usageExecution } : {}),
       session,
       handler: request.handler,
+      ...(request.childSubmissionTool ? { childSubmissionTool: request.childSubmissionTool } : {}),
       config: {
         ...config,
+        ...(request.mcpOnly ? { mcpOnly: true, builtinAllowedTools: ['ToolSearch'] } : {}),
         // Child execution keeps the handler's payload-dependent authority;
         // SubAgent withholds direct live mutations only after this resolution.
         mcpAllowedTools: [

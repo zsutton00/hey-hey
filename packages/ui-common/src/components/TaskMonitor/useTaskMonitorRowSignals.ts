@@ -57,19 +57,17 @@ export function useTaskMonitorRowSignals(
     ids.forEach((id, index) => {
       const { data, error } = results[index];
       if (data?.result === "RETAINED") {
-        const { state, freshness } = data.executionState;
         signals[id] = taskMonitorRowSignal({
           status: "retained",
           delivery,
-          freshness,
-          projection: state.projection,
+          ...data.executionState,
         });
       } else if (data) {
-        signals[id] = taskMonitorRowSignal({ status: "missing" });
+        signals[id] = taskMonitorRowSignal({ status: "missing", delivery });
+      } else if (error) {
+        signals[id] = taskMonitorRowSignal({ status: "error", error });
       } else {
-        signals[id] = taskMonitorRowSignal({
-          status: error ? "error" : "loading",
-        });
+        signals[id] = taskMonitorRowSignal({ status: "loading" });
       }
     });
 

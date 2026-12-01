@@ -4485,7 +4485,15 @@ SystemMessageData:
       description: Severity for AGENT_UNCERTAINTY messages.
     category:
       type: string
-      enum: [lack_of_evidence, conflict, ambiguity, not_implemented, question]
+      enum:
+        [
+          lack_of_evidence,
+          conflict,
+          ambiguity,
+          not_implemented,
+          question,
+          feature_sync,
+        ]
       description: Single category for AGENT_UNCERTAINTY messages.
     statement:
       type: string
@@ -4531,6 +4539,8 @@ SystemMessageData:
         Severity of an automated notice, independent of the notice
         classification. Only meaningful when presentation is "notice"; a
         notice without it renders as info.
+    commitOutcome:
+      $ref: "#/CommitOutcomeMarker"
     compaction:
       $ref: "#/CompactionNoticeMarker"
     reasoning:
@@ -4631,7 +4641,15 @@ AgentUncertaintyToolInput:
       enum: [low, medium, high]
     category:
       type: string
-      enum: [lack_of_evidence, conflict, ambiguity, not_implemented, question]
+      enum:
+        [
+          lack_of_evidence,
+          conflict,
+          ambiguity,
+          not_implemented,
+          question,
+          feature_sync,
+        ]
     statement:
       type: string
       minLength: 1
@@ -4650,7 +4668,15 @@ AgentUncertaintySystemMessageData:
       enum: [low, medium, high]
     category:
       type: string
-      enum: [lack_of_evidence, conflict, ambiguity, not_implemented, question]
+      enum:
+        [
+          lack_of_evidence,
+          conflict,
+          ambiguity,
+          not_implemented,
+          question,
+          feature_sync,
+        ]
     statement:
       type: string
       minLength: 1
@@ -4761,6 +4787,7 @@ UIElement:
       agent_hidden: "#/AgentHiddenElement"
       agent-request-permission: "#/AgentRequestPermissionElement"
       agent-request-service-scope: "#/AgentRequestServiceScopeElement"
+      agent-request-worktree-attach: "#/AgentRequestWorktreeAttachElement"
       agent-request-review-file-scope: "#/AgentRequestReviewFileScopeElement"
       agent_question: "#/AgentQuestionElement"
       adr_context_starter: "#/AdrContextStarterElement"
@@ -4863,6 +4890,7 @@ UIElement:
         - $ref: "#/CodingPromptMergedFinalAssessmentPayload"
         - $ref: "#/AgentRequestPermissionPayload"
         - $ref: "#/AgentRequestServiceScopePayload"
+        - $ref: "#/AgentRequestWorktreeAttachPayload"
         - $ref: "#/AgentRequestReviewFileScopePayload"
         - $ref: "#/AgentQuestionPayload"
         - $ref: "#/FileDiffPayload"
@@ -5048,6 +5076,14 @@ AgentRequestServiceScopeElement:
       required:
       properties:
   x-discriminator-value: agent-request-service-scope
+
+AgentRequestWorktreeAttachElement:
+  allOf:
+    - $ref: "#/UIElement"
+    - type: object
+      required:
+      properties:
+  x-discriminator-value: agent-request-worktree-attach
 
 AgentRequestReviewFileScopeElement:
   allOf:
@@ -6846,6 +6882,104 @@ AgentRequestServiceScopePayload:
       description: Why an approved request could not be applied. Set when the decision was recorded but nothing was granted.
   description: Structured payload for coding-session Service-scope review UI elements
 
+AgentSessionWorktreeAttachRequest:
+  type: object
+  additionalProperties: false
+  required:
+    - id
+    - runId
+    - sessionId
+    - agentId
+    - agentType
+    - timestamp
+    - idempotencyToken
+    - serviceId
+    - currentPlace
+    - branch
+    - worktreePath
+    - reason
+  properties:
+    id:
+      type: string
+      minLength: 1
+      description: Unique worktree-attach request identifier
+    runId:
+      type: string
+      nullable: true
+      description: Active local Run identifier when available
+    sessionId:
+      type: string
+      minLength: 1
+      description: AgentSession identifier owning the request
+    agentId:
+      type: string
+      minLength: 1
+      description: Stable coding-agent handler identifier
+    agentType:
+      $ref: "./common.yaml#/AgentProviderId"
+    timestamp:
+      type: string
+      format: date-time
+      description: Request creation timestamp
+    idempotencyToken:
+      type: string
+      minLength: 1
+      description: Stable token used when responding to this request
+    serviceId:
+      type: string
+      minLength: 1
+      description: Service in the session whose place would change
+    currentPlace:
+      allOf:
+        - $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+      description: Where the Service works now (kind, branch and worktree path where applicable), shown so the reviewer sees the actual source location that changes
+    branch:
+      type: string
+      minLength: 1
+      description: Branch checked out in the existing worktree to attach
+    worktreePath:
+      type: string
+      minLength: 1
+      description: Existing worktree folder to attach. Filled by the CLI when it builds the request; the agent supplies only the Service, branch and reason.
+    reason:
+      type: string
+      minLength: 1
+      description: Agent explanation for attaching this worktree
+    planBranch:
+      type: string
+      nullable: true
+      description: Branch the session's plan targets, shown for context. Attaching never changes it.
+  description: Reviewable request to attach an existing worktree as one Service's place mid-session
+
+AgentRequestWorktreeAttachPayload:
+  type: object
+  additionalProperties: false
+  required:
+    - responseType
+    - worktreeAttachRequest
+  properties:
+    responseType:
+      type: string
+      enum: [agent_request_worktree_attach_v1]
+      description: Discriminator identifying a worktree-attach review payload
+    worktreeAttachRequest:
+      $ref: "#/AgentSessionWorktreeAttachRequest"
+    decision:
+      type: string
+      enum: [approve, deny]
+      nullable: true
+      description: User decision recorded on the review message
+    decidedAt:
+      type: string
+      format: date-time
+      nullable: true
+      description: ISO timestamp of the recorded decision
+    failureReason:
+      type: string
+      nullable: true
+      description: Why an approved request could not be applied. Set when the decision was recorded but the place did not change.
+  description: Structured payload for worktree-attach review UI elements
+
 AgentSessionReviewFileScopeRequestFile:
   type: object
   additionalProperties: false
@@ -8623,6 +8757,68 @@ UserMessageDataCommit:
             `user_message` trigger payload's `runtime` so the commit sub-agent
             for that one Turn runs on exactly this selection. Absent when the
             user made no selection.
+        scope:
+          $ref: "#/CommitTargetScope"
+          description: >-
+            Limits this commit to one Service of the Run and the place the user
+            confirmed for it. Copied onto the signed trigger payload's
+            `commitScope`, so it is part of the exact authorized action. Absent
+            for a commit of every Service in the Run.
+
+CommitTargetScope:
+  type: object
+  additionalProperties: false
+  required: [requestId, serviceId, place, implementReportIds]
+  description: >-
+    One Service of a Run, the branch or worktree its commit must land in, and
+    the change records the user confirmed. The runtime commits only that
+    Service's canonical Run files, and stops before staging when the
+    Service's active workspace or checked-out branch no longer matches
+    `place`, or when its uncommitted change records are no longer exactly
+    `implementReportIds`.
+  properties:
+    requestId:
+      type: string
+      format: uuid
+      description: >-
+        Chosen by the requester for this one commit request. The runtime
+        stamps it on the COMMIT report hash and on any outcome notice, so the
+        requester reads this request's result and no other.
+    serviceId:
+      type: string
+      format: uuid
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+    implementReportIds:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      description: The uncommitted change records (IMPLEMENT reports) the user confirmed.
+      items:
+        type: string
+        format: uuid
+
+CommitOutcomeMarker:
+  type: object
+  additionalProperties: false
+  required: [status, requestId, serviceId]
+  description: >-
+    Marks a notice as the outcome of a scoped commit request that did not
+    commit. `skipped` means nothing was left to commit; `changed` means the
+    Service's uncommitted change records differ from the confirmed ones and
+    nothing was staged; `failed` means the commit stopped with the reason in
+    the notice text.
+  properties:
+    status:
+      type: string
+      enum: [skipped, changed, failed]
+    requestId:
+      type: string
+      format: uuid
+      description: The `CommitTargetScope.requestId` this outcome answers.
+    serviceId:
+      type: string
+      format: uuid
 
 UserMessageDataCodeReview:
   allOf:
@@ -8641,6 +8837,12 @@ UserMessageDataCodeReview:
             `user_message` trigger payload's `runtime` so the review sub-agent
             for that one Turn runs on exactly this selection. Absent when the
             user made no selection.
+        includeWalkthrough:
+          type: boolean
+          description: >-
+            Whether this Review writes and saves the CHANGE_WALKTHROUGH report.
+            Copied by the API onto the signed `user_message` trigger payload's
+            `includeWalkthrough`. Absent means true.
 
 UserMessageDataImplement:
   allOf:

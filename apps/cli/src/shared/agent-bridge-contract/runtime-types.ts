@@ -214,10 +214,14 @@ export interface LocalCommitPromptPayload {
   taskId?: string;
   codingSessionId?: string;
   userMessage?: string;
+  /** Limits the commit to one Service and the place the user confirmed for it. */
+  commitScope?: import('@hey-hey/contracts/api/models').CommitTargetScope;
 }
 
 export interface LocalCodeReviewPromptPayload {
   userMessage?: string;
+  /** Whether Review writes the CHANGE_WALKTHROUGH report. Absent means true. */
+  includeWalkthrough?: boolean;
 }
 
 export type LocalImplementPromptPayload =

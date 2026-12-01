@@ -12,6 +12,15 @@
  */
 
 export const KEYS = {
+  futureRevisionRow: {
+    waiting: "futureRevisionRow.waiting" as const,
+    ready: "futureRevisionRow.ready" as const,
+    applied: "futureRevisionRow.applied" as const,
+    cancelled: "futureRevisionRow.cancelled" as const,
+    blocked: "futureRevisionRow.blocked" as const,
+    checking: "futureRevisionRow.checking" as const,
+    unavailable: "futureRevisionRow.unavailable" as const,
+  },
   triage: {
     waitingCollection: "triage.waitingCollection" as const,
     recoverPromotion: "triage.recoverPromotion" as const,

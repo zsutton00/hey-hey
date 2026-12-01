@@ -21,6 +21,7 @@ export class TurnContinuation {
       ...(ctx.effectiveReasoningEffort ? { reasoningEffort: ctx.effectiveReasoningEffort } : {}),
       ...(ctx.browserMcpMount ? { browserMcpMount: ctx.browserMcpMount } : {}),
       ...(ctx.platformMcpProxyMount ? { platformMcpProxyMount: ctx.platformMcpProxyMount } : {}),
+      ...(ctx.largeToolResults ? { largeToolResults: ctx.largeToolResults } : {}),
       ...(ctx.workspace ? { workspace: ctx.workspace } : {}),
       ...(ctx.workspaceWriteBoundary ? { workspaceWriteBoundary: ctx.workspaceWriteBoundary } : {}),
       ...(ctx.handler.mcpToolUseCase ? { mcpToolUseCase: ctx.handler.mcpToolUseCase } : {}),

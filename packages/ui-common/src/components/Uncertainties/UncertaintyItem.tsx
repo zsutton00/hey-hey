@@ -2,10 +2,9 @@ import { Box, Chip } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 import React from "react";
 import type { AgentUncertaintySystemMessageData } from "../../api";
-import { ConversationCard } from "../Conversation/Card";
+import { ConversationCard, DiscussCircleControl } from "../Conversation/Card";
 import { renderInlineMentions } from "../SmarterTextAreaCard/renderInlineMentions";
 import { NEEDS_YOUR_ANSWER_LABEL } from "./QuestionFrame";
-import { UncertaintyDiscussControl } from "./UncertaintyDiscussControl";
 
 export const UNCERTAINTY_CATEGORY_LABELS: Record<
   AgentUncertaintySystemMessageData["category"],
@@ -16,6 +15,7 @@ export const UNCERTAINTY_CATEGORY_LABELS: Record<
   ambiguity: "Ambiguity",
   not_implemented: "Not implemented",
   question: "Question",
+  feature_sync: "Feature Sync",
 };
 
 // Sizes are px strings: in MUI `sx`, a bare `1` means 100%, which would make
@@ -136,30 +136,40 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
     );
   }
 
+  const isFeatureSync = category === "feature_sync";
+
   return (
     <ConversationCard
       data-testid={testId}
-      tone={{ severity }}
+      tone={isFeatureSync ? { role: "projectSync" } : { severity }}
       icon={<UncertaintyBadge />}
-      kindLabel="Uncertainty"
+      kindLabel={
+        isFeatureSync ? UNCERTAINTY_CATEGORY_LABELS.feature_sync : "Uncertainty"
+      }
       headerDivider={false}
       chips={
         <>
           <Box component="span" sx={visuallyHidden}>
             {`${severity} severity`}
           </Box>
-          <Chip
-            label={UNCERTAINTY_CATEGORY_LABELS[category]}
-            size="small"
-            variant="outlined"
-          />
+          {!isFeatureSync && (
+            <Chip
+              label={UNCERTAINTY_CATEGORY_LABELS[category]}
+              size="small"
+              variant="outlined"
+            />
+          )}
         </>
       }
       lead={
         <>
           {renderInlineMentions(statement)}
           {onDiscuss ? (
-            <UncertaintyDiscussControl onDiscuss={onDiscuss} />
+            <DiscussCircleControl
+              label="Discuss this uncertainty"
+              testId="uncertainty-discuss-control"
+              onDiscuss={onDiscuss}
+            />
           ) : null}
         </>
       }

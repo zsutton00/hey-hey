@@ -152,8 +152,12 @@ describe('buildServicesContextBlock', () => {
     });
 
     expect(result).toMatchSnapshot();
-    expect(result).toContain('Launch service `service-b` at `/worktrees/service-b`');
-    expect(result).toContain('`service-a` at `/worktrees/service-a`');
+    expect(result).toContain(
+      'Launch service `service-b`: worktree `/worktrees/service-b` on branch `feature/worktrees`',
+    );
+    expect(result).toContain(
+      '`service-a`: worktree `/worktrees/service-a` on branch `feature/worktrees`',
+    );
     expect(result).not.toContain('/host/service-a');
     expect(result).not.toContain('/host/service-b');
     expect(result).toContain(
@@ -164,19 +168,22 @@ describe('buildServicesContextBlock', () => {
       "Read-only inspection does not add a Service to the Run's writable roots",
     );
     expect(result).toContain('does not authorize edits, commits, or mutating commands');
-    expect(result).toContain('explicit corresponding worktree path');
     expect(result).toContain('never infer a worktree path');
+    expect(result).toContain('ask to attach that worktree');
   });
 
-  it('retains checkout paths and omits worktree guidance without complete resolved state', () => {
+  it('names the branch of each main folder and omits worktree guidance without a worktree', () => {
     const result = buildServicesContextBlock({
       services,
       launchServiceId: 'service-a',
+      mainFolderBranches: { 'service-a': 'dev', 'service-b': null },
     });
 
     expect(result).toMatchSnapshot();
-    expect(result).toContain('Launch service `service-a` at `/host/service-a`');
-    expect(result).toContain('`service-b` at `/host/service-b`');
+    expect(result).toContain(
+      'Launch service `service-a`: main folder `/host/service-a` on branch `dev`',
+    );
+    expect(result).toContain('`service-b`: main folder `/host/service-b`, detached');
     expect(result).not.toContain('worktree-backed session');
     expect(result).not.toContain('Host checkouts are outside');
     expect(result).toContain('You may inspect code in any project Service');
@@ -203,22 +210,36 @@ describe('buildServicesContextBlock', () => {
     );
   });
 
-  it('fails closed instead of exposing host checkouts for a partial worktree projection', () => {
+  it('names each Service its own place after one of them attaches a worktree', () => {
+    const result = buildServicesContextBlock({
+      services,
+      launchServiceId: 'service-a',
+      mainFolderBranches: { 'service-a': 'dev' },
+      worktreeState: {
+        'service-b': {
+          repoPath: '/host/service-b',
+          worktreePath: '/worktrees/service-b',
+          branch: 'feature/attached',
+        },
+      },
+    });
+
+    expect(result).toMatchSnapshot();
+    expect(result).toContain('main folder `/host/service-a` on branch `dev`');
+    expect(result).toContain('worktree `/worktrees/service-b` on branch `feature/attached`');
+    expect(result).not.toContain('/host/service-b');
+    expect(result).toContain('a worktree attached after approval counts as a listed worktree');
+  });
+
+  it('fails closed instead of exposing a host checkout for a worktree with no path', () => {
     expect(() =>
       buildServicesContextBlock({
         services,
-        launchServiceId: 'service-a',
         worktreeState: {
-          'service-a': {
-            repoPath: '/host/service-a',
-            worktreePath: '/worktrees/service-a',
-            branch: 'feature/worktrees',
-          },
+          'service-a': { repoPath: '/host/service-a', worktreePath: ' ', branch: 'feature/x' },
         },
       }),
-    ).toThrow(
-      'Worktree-backed Services context is incomplete; every in-scope Service requires an explicit worktree path.',
-    );
+    ).toThrow('has no worktree path');
   });
 });
 
@@ -244,20 +265,29 @@ describe('buildPlatformSystemPrompt', () => {
   it('delivers the rubric, including the question category, with the tool', () => {
     const { description } = raiseUncertaintyTool;
 
-    expect(description).toContain('Map review P0/P1 to high, P2 to medium, and P3/P4 to low');
+    expect(description).not.toContain('review ratings');
     expect(description).toContain('question');
   });
 
-  it('tells agents that unfixed project drift is raised as a conflict, not mentioned in prose', () => {
+  it('routes a user-visible stale Mockup for one feature to Feature Sync', () => {
     const { description } = raiseUncertaintyTool;
 
-    expect(description).toContain('raise it as a conflict unless you are correcting the source');
-    expect(description).toContain('usually low or medium');
-    expect(description).toContain('closing offer');
-    expect(description).toContain('is not raising it');
-    expect(description).toContain('what it says now, and what it should say');
-    expect(description).toContain('still raise this conflict');
-    expect(description).toContain('Do not raise routine design-consistent');
+    expect(description).toContain('Use feature_sync only when all three hold');
+    expect(description).toContain('a recorded requirement, Mockup, Diagram, or task');
+    expect(description).toContain('the difference changes what a user gets');
+    expect(description).toContain('updating one feature or its linked Mockups, Diagrams, or tasks');
+    expect(description).toContain('as soon as you notice it, during the turn');
+  });
+
+  it('routes Contract disagreements to conflict and ignores unrecorded details', () => {
+    const { description } = raiseUncertaintyTool;
+
+    expect(description).toContain('Use conflict for disagreements with a Contract or Decision');
+    expect(description).toContain('Raise a Contract breach at high severity');
+    expect(description).toContain('a font size that no source specifies, raises no uncertainty');
+    expect(description).toContain(
+      'Never use a Verify Feature suggestion for a concern already raised',
+    );
   });
 
   it('tells agents which read answers which question without dropping graph research', () => {
@@ -1460,10 +1490,10 @@ describe('buildReviewPrompt', () => {
     expect(result).toContain(
       'neither this list nor approved Service workspace roots authorize edits',
     );
-    expect(result).toContain('Follow relevant dependencies beyond the changed lines');
     expect(result).toContain(
-      'Severity determines prominence and urgency; it never authorizes edits',
+      'Follow dependencies beyond the changed lines only to confirm or rule out a specific criterion, requirement or finding',
     );
+    expect(result).toContain('No rating authorizes an edit');
     expect(result).toContain('They do not permit edits or expand approved Service workspaces');
     expect(result).toContain(
       'Do not repair failures or treat passing checks alone as proof of fulfillment',
@@ -1472,6 +1502,54 @@ describe('buildReviewPrompt', () => {
     expect(result).not.toContain('fix it directly');
     expect(result).not.toContain('If you applied no fixes');
   };
+
+  it('checks the task and its acceptance criteria before governing requirements', () => {
+    const result = buildReviewPrompt({ touchedFiles: [] });
+
+    const criteria = result.indexOf('acceptance criteria and stated outcome first');
+    const requirements = result.indexOf('then the governing Feature requirements and Contracts');
+    expect(criteria).toBeGreaterThan(-1);
+    expect(criteria).toBeLessThan(requirements);
+    expect(result).toContain('Do not look for edge cases beyond the task');
+    expect(result).toContain(
+      'A confirmed break the session caused in existing behavior is still a finding',
+    );
+  });
+
+  it('requires a traced trigger for a defect and records evidence gaps instead of rating them', () => {
+    const result = buildReviewPrompt({ touchedFiles: [] });
+
+    expect(result).toContain(
+      'name the user action or system event that triggers it, and cite the code that does it',
+    );
+    expect(result).toContain(
+      'If you cannot establish the trigger, leave the concern out of both Findings and Questions',
+    );
+    expect(result).toContain('is something to check, not evidence that it happens');
+    expect(result).not.toContain('Verification gaps are findings too');
+    expect(result).toContain('A gap in evidence is not a finding');
+    expect(result).toContain('as No evidence in the Assessment');
+    expect(result).toContain('Missing browser evidence on its own is a verification gap');
+  });
+
+  it('rates findings independently with no combined severity', () => {
+    const result = buildReviewPrompt({ touchedFiles: [] });
+
+    expect(result).toContain('Never give a finding a severity');
+    expect(result).not.toContain('ordered by severity');
+    expect(result).not.toContain('Severity Policy');
+  });
+
+  it('puts the result in the REVIEW report, read from its live schema, and does not restate it in the reply', () => {
+    const plain = buildReviewPrompt({ touchedFiles: [] });
+    const optedOut = buildReviewPrompt({ touchedFiles: ['src/a.ts'], includeWalkthrough: false });
+
+    for (const result of [plain, optedOut]) {
+      expect(result).toContain('REVIEW report with `schemaVersion: 4`');
+      expect(result).toContain('`get_report_schema`');
+      expect(result).toContain('do not restate them');
+    }
+  });
 
   it('declares the agent strictly one-shot with no mid-turn user interaction', () => {
     const result = buildReviewPrompt({ touchedFiles: [] });

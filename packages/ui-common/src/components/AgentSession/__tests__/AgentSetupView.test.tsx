@@ -22,11 +22,23 @@ vi.mock("../PromptEditor", () => ({
   PromptEditor: ({
     onSubmitPrompt,
     submitDisabled,
+    submitDisabledReason,
   }: {
     onSubmitPrompt: () => void;
     submitDisabled: boolean;
+    submitDisabledReason: string | null;
   }) => (
     <div data-testid="prompt-editor">
+      {/* Like the real editor, its shortcut submits whatever the button says. */}
+      <textarea
+        data-testid="prompt-input"
+        onKeyDown={(event) => {
+          if (event.metaKey && event.key === "Enter") {
+            onSubmitPrompt();
+          }
+        }}
+      />
+      <p>{submitDisabledReason}</p>
       <button type="button" disabled={submitDisabled} onClick={onSubmitPrompt}>
         Submit Prompt
       </button>
@@ -119,7 +131,6 @@ const buildProps = (
     "open",
     "quick",
     "debug",
-    "research",
     "split_by_service",
     "split_by_function",
   ],
@@ -138,6 +149,7 @@ const buildProps = (
   },
   lockedWorktreeBranch: null,
   servicePlaces: READY_PLACES,
+  suggestBranchName: null,
   onBranchQueryChange: vi.fn(),
   sessionPlaceChoice: null,
   perServicePlaceChoices: null,
@@ -568,13 +580,11 @@ describe("AgentSetupView", () => {
   it("renders only methods allowed by the resolved work-item type", () => {
     render(
       <AgentSetupView
-        {...buildProps({ compatibleSessionMethods: ["research"] })}
+        {...buildProps({ compatibleSessionMethods: ["debug"] })}
       />,
     );
 
-    expect(
-      screen.getByTestId("coding-method-card-research"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("coding-method-card-debug")).toBeInTheDocument();
     expect(
       screen.queryByTestId("coding-method-card-plan"),
     ).not.toBeInTheDocument();
@@ -612,7 +622,9 @@ describe("AgentSetupView", () => {
       "Plan branch: plan/shared-worktree",
     );
     expect(
-      screen.queryByTestId("coding-work-in-per-service-link"),
+      screen.queryByRole("checkbox", {
+        name: "Use a different branch or worktree per Service",
+      }),
     ).not.toBeInTheDocument();
   });
 
@@ -649,16 +661,30 @@ describe("AgentSetupView", () => {
     ]);
   });
 
-  it("turns on per-Service choices from the link under the field", async () => {
+  it("switches between a shared picker and one picker per Service", async () => {
     const user = userEvent.setup();
     const onTogglePerServicePlaces = vi.fn();
-    render(<AgentSetupView {...buildProps({ onTogglePerServicePlaces })} />);
+    const props = buildProps({
+      selectedServiceIds: ["service-1", "service-2"],
+      additionalServices: [{ id: "service-2", name: "Worker" }],
+      onTogglePerServicePlaces,
+    });
+    const view = render(<AgentSetupView {...props} />);
+    const checkbox = () =>
+      screen.getByRole("checkbox", {
+        name: "Use a different branch or worktree per Service",
+      });
 
-    await user.click(
-      screen.getByText("Use a different branch or worktree per Service"),
-    );
+    expect(checkbox()).not.toBeChecked();
+    expect(screen.getAllByTestId("work-in")).toHaveLength(1);
+    await user.click(checkbox());
 
     expect(onTogglePerServicePlaces).toHaveBeenCalledWith(true);
+    view.rerender(<AgentSetupView {...props} perServicePlaceChoices={{}} />);
+    expect(checkbox()).toBeChecked();
+    expect(screen.getAllByTestId("work-in")).toHaveLength(2);
+    await user.click(checkbox());
+    expect(onTogglePerServicePlaces).toHaveBeenLastCalledWith(false);
   });
 
   it("greys out a Service without a repository path and offers to set one", async () => {
@@ -862,5 +888,127 @@ describe("AgentSetupView", () => {
         name: "CLI update required — machine-legacy",
       }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("AgentSetupView while a new worktree name is open", () => {
+  const twoServices = {
+    selectedServiceIds: ["service-1", "service-2"],
+    additionalServices: [{ id: "service-2", name: "Worker" }],
+  };
+  const submitButton = () =>
+    screen.getByRole("button", { name: "Submit Prompt" });
+  const pressSubmitShortcut = () =>
+    fireEvent.keyDown(screen.getByTestId("prompt-input"), {
+      key: "Enter",
+      metaKey: true,
+    });
+  const newWorktreeButtons = () =>
+    screen.getAllByTestId("work-in-new-worktree-button");
+
+  it("holds the button and the shortcut until the name is cancelled", async () => {
+    const user = userEvent.setup();
+    const onSubmitPrompt = vi.fn();
+    const suggestBranchName = vi.fn(async () => "fix-the-pairing-poll");
+    render(
+      <AgentSetupView
+        {...buildProps({ ...twoServices, onSubmitPrompt, suggestBranchName })}
+      />,
+    );
+
+    await user.click(screen.getByTestId("work-in-new-worktree-button"));
+
+    // One name for every selected Service, so it is checked in all of them.
+    await screen.findByDisplayValue("fix-the-pairing-poll");
+    expect(suggestBranchName).toHaveBeenCalledWith(["service-1", "service-2"]);
+    expect(submitButton()).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Accept or cancel the new branch name before submitting.",
+      ),
+    ).toBeInTheDocument();
+    pressSubmitShortcut();
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(submitButton()).toBeEnabled();
+    pressSubmitShortcut();
+    expect(onSubmitPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays held until every Service's name field is closed", async () => {
+    const user = userEvent.setup();
+    const suggestBranchName = vi.fn(async () => "task-name");
+    const onChangeServicePlace = vi.fn();
+    render(
+      <AgentSetupView
+        {...buildProps({
+          ...twoServices,
+          perServicePlaceChoices: {},
+          suggestBranchName,
+          onChangeServicePlace,
+        })}
+      />,
+    );
+
+    await user.click(newWorktreeButtons()[0] as HTMLElement);
+    await user.click(newWorktreeButtons()[0] as HTMLElement);
+    expect(suggestBranchName.mock.calls).toEqual([
+      [["service-1"]],
+      [["service-2"]],
+    ]);
+
+    await user.click(
+      screen.getAllByTestId("work-in-new-accept")[0] as HTMLElement,
+    );
+    expect(onChangeServicePlace).toHaveBeenCalledWith({
+      serviceId: "service-1",
+      kind: "WORKTREE",
+      branch: "task-name",
+      newBranch: true,
+    });
+    expect(submitButton()).toBeDisabled();
+
+    await user.click(screen.getByTestId("work-in-new-cancel"));
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it("releases the Submit Prompt hold when the checkbox switches picker mode", async () => {
+    const user = userEvent.setup();
+    const onTogglePerServicePlaces = vi.fn();
+    const props = buildProps({ ...twoServices, onTogglePerServicePlaces });
+    const view = render(<AgentSetupView {...props} />);
+
+    await user.click(screen.getByRole("button", { name: "New worktree" }));
+    expect(submitButton()).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Use a different branch or worktree per Service",
+      }),
+    );
+    expect(onTogglePerServicePlaces).toHaveBeenCalledWith(true);
+    view.rerender(<AgentSetupView {...props} perServicePlaceChoices={{}} />);
+
+    expect(screen.queryByTestId("work-in-new")).toBeNull();
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it.each([
+    ["switching to one choice", { perServicePlaceChoices: null }],
+    ["a Plan's branch arriving", { lockedWorktreeBranch: "plan/shared" }],
+    ["removing the Services", { selectedServiceIds: [] }],
+  ])("releases the hold when %s removes the field", async (_how, change) => {
+    const user = userEvent.setup();
+    const props = buildProps({ ...twoServices, perServicePlaceChoices: {} });
+    const view = render(<AgentSetupView {...props} />);
+    await user.click(newWorktreeButtons()[0] as HTMLElement);
+    expect(submitButton()).toBeDisabled();
+
+    view.rerender(<AgentSetupView {...props} {...change} />);
+
+    expect(screen.queryByTestId("work-in-new")).toBeNull();
+    expect(submitButton()).toBeEnabled();
   });
 });

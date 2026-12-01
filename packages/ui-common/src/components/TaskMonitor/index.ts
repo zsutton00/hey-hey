@@ -3,9 +3,14 @@ export type { TaskMonitorProps } from "./TaskMonitor";
 export { TaskMonitorActivityTab } from "./TaskMonitorActivityTab";
 export type { TaskMonitorActivityTabProps } from "./TaskMonitorActivityTab";
 export type { TaskMonitorActivityRouteTarget } from "./TaskMonitorActivityTab";
-export { TaskMonitorWorkspaceView } from "./TaskMonitorWorkspaceView";
-export type { TaskMonitorWorkspaceViewProps } from "./TaskMonitorWorkspaceView";
-export type { TaskMonitorPane } from "./TaskMonitorWorkspaceView";
+export { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
+export type { TaskMonitorWorkspaceProps } from "./TaskMonitorWorkspace";
+export { resolveTaskMonitorWorkspaceState } from "./taskMonitorWorkspaceState";
+export type {
+  TaskMonitorPane,
+  TaskMonitorWorkspaceInput,
+  TaskMonitorWorkspaceState,
+} from "./taskMonitorWorkspaceState";
 export { TaskMonitorStepsPane } from "./TaskMonitorStepsPane";
 export type { TaskMonitorStepsPaneProps } from "./TaskMonitorStepsPane";
 export { TaskMonitorExecutionGraph } from "./TaskMonitorExecutionGraph";

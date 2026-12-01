@@ -4,6 +4,7 @@ import {
   type CapabilityCatalogModel,
   type CapabilityCatalogRow,
 } from '../shared/runtime/components/AgentSession/capabilityCatalog';
+import { antigravityAllowed } from '../agents/providers/antigravity/antigravity-access';
 import { AntigravityModelReader } from './model-catalog/antigravity-models';
 import { ClaudeModelReader } from './model-catalog/claude-models';
 import { CodexModelReader } from './model-catalog/codex-models';
@@ -28,11 +29,12 @@ const failedNotice = (displayName: string, reason: string): string =>
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/** Antigravity is listed only while Hey Hey may start `agy`; listing models starts `agy acp`. */
 const defaultReaders = (): readonly ProviderModelReader[] => [
   new ClaudeModelReader(),
   new CodexModelReader(),
   new OpenCodeModelReader(),
-  new AntigravityModelReader(),
+  ...(antigravityAllowed() ? [new AntigravityModelReader()] : []),
 ];
 
 /** What the rest of the CLI may ask of the catalog: wait for it, or retry providers that are not ready. */

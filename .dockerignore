@@ -1,10 +1,11 @@
 # Build context for every image built from the combined checkout
-# (apps/ui/Dockerfile, apps/api/Dockerfile; context is the repository root).
+# (apps/{ui,api,graph-search}/Dockerfile; context is the repository root).
 #
-# Keep in the context: workspace manifests and the root lockfile, openapi/
-# (generation is verified against it), every package's committed generated
-# code, generated-contracts.json, and the API's runtime inputs: prisma/,
-# config/, db/ (Flyway migrations), content/, scripts/ and docker/.
+# Keep in the context: workspace manifests and the root lockfile, openapi/,
+# every generator input, the generated code and generated-contracts.json (not
+# committed, so generate them before building; images verify them against
+# openapi/), and the API's runtime inputs: prisma/, config/, db/ (Flyway
+# migrations), content/, scripts/ and docker/.
 
 # VCS, worktrees and agent state
 .git

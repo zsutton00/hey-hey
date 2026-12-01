@@ -68,6 +68,7 @@ import {
   PaginatedWorkItemReferenceResponseDto,
   WorkItemGraphAggregateResponseDto,
   UxFlowMembershipResponseDto,
+  FulfilledRequirementsResponseDto,
   WorkItemGraphDerivedReference,
   WorkItemGraphLayoutValue,
   WorkItemGraphParticipationType,
@@ -165,6 +166,7 @@ import {
   uxFlowElementsQuery,
   uxFlowMembershipsFromElements,
 } from './ux-flow-membership';
+import { readFulfilledRequirements } from './fulfilled-requirements';
 import {
   readWorkItemConfig,
   validateWorkItemConfigForType,
@@ -4268,6 +4270,34 @@ export class TaskService {
     );
 
     return { flows: uxFlowMembershipsFromElements(elements, workItemId) };
+  }
+
+  /** Current Feature requirements whose fulfilledBy slot names the work item. */
+  async getFulfilledRequirements(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+  ): Promise<FulfilledRequirementsResponseDto> {
+    const workItem = await this.findOneByOrganization(
+      organizationId,
+      workItemId,
+    );
+    if (!workItem || workItem.projectId !== projectId) {
+      throw new NotFoundException('Work item not found');
+    }
+
+    const result = await readFulfilledRequirements(this.prisma, {
+      organizationId,
+      projectId,
+      workItemId,
+    });
+    for (const unreadable of result.unreadableFeatures) {
+      this.logger.warn(
+        `Fulfilled requirements for work item ${workItemId}: Feature ${unreadable.featureId} is unreadable (${unreadable.reason})`,
+      );
+    }
+
+    return result;
   }
 
   async getGraphAggregate(

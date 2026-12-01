@@ -141,7 +141,6 @@
     "generate:entity-prompt-template-language": "node ../../scripts/generate-contracts.mjs --target=ui-common",
     "generate:api": "node ../../scripts/generate-contracts.mjs --target=ui-common",
     "generate:all": "node ../../scripts/generate-contracts.mjs --target=ui-common",
-    "generate:check": "node ../../scripts/generate-contracts.mjs --check --target=ui-common",
     "verify:deploy": "pnpm generate:all && pnpm build && pnpm test:run",
     "changeset": "changeset",
     "changeset:version": "changeset version",

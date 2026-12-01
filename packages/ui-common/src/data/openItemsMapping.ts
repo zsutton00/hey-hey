@@ -77,6 +77,10 @@ export function openItemsPresentation(
   if (snapshot.kind === "agent_session" && snapshot.entityConversationRoute) {
     Object.assign(routeParams, snapshot.entityConversationRoute);
   }
+  if (snapshot.kind === "agent_session" && snapshot.evalRunRoute) {
+    routeParams.evalId = snapshot.evalRunRoute.evalId;
+    routeParams.evalRunId = snapshot.evalRunRoute.runId;
+  }
   return {
     label: snapshot.label,
     // Omitted means legacy/unknown; null means authoritatively absent. Keep
@@ -171,6 +175,9 @@ function uiPresentation(
               entityType: route.entityType,
             },
           }
+        : {}),
+      ...(route?.evalId && route.evalRunId
+        ? { evalRunRoute: { evalId: route.evalId, runId: route.evalRunId } }
         : {}),
     };
   }

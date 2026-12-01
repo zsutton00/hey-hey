@@ -281,18 +281,6 @@ describe("resolveStartRunPrompt", () => {
     expect(payloadPromptType(resolved.payload)).toBe("debug");
   });
 
-  it("maps research to a research handler payload", () => {
-    const resolved = resolveStartRunPrompt({
-      launch: makeLaunch("research"),
-      userMessage: "",
-    });
-
-    expect(resolved.kind).toBe("handler");
-    if (resolved.kind !== "handler") throw new Error("expected handler arm");
-    expect(resolved.promptType).toBe(LocalPromptType.Research);
-    expect(payloadPromptType(resolved.payload)).toBe("research");
-  });
-
   it("maps Task Only to the stable quick handler payload", () => {
     const resolved = resolveStartRunPrompt({
       launch: makeLaunch("quick"),
@@ -315,7 +303,6 @@ describe("resolveStartRunPrompt", () => {
     const handlerMethods: (SessionMethod | undefined)[] = [
       "open",
       "debug",
-      "research",
       "quick",
       "split_by_service",
       "split_by_function",
@@ -345,7 +332,6 @@ describe("resolveStartRunPrompt", () => {
       "plan",
       "open",
       "debug",
-      "research",
       "quick",
       "split_by_service",
       "split_by_function",

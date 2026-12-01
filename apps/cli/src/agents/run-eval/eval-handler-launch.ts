@@ -14,7 +14,7 @@ export interface EvalFirstTurn {
 }
 
 /**
- * Starts the recorded handler directly on the case's final message, the
+ * Starts the recorded handler directly on the case's first message, the
  * way the normal workflow would have, without the workflow. A handler that
  * needs an input this attempt cannot supply throws here, which fails only this
  * attempt with the reason.
@@ -49,6 +49,12 @@ export const buildEvalFirstTurn = (
 
     case EvalTargetHandlerKey.FreeForm:
       return { payload: { promptType: LocalPromptType.FreeForm, entity, userMessage } };
+
+    case EvalTargetHandlerKey.SystemDesign:
+      if (entity.entityType !== 'TASK') {
+        throw new Error('Design evaluation requires a focal task, bug or Feature.');
+      }
+      return { payload: { promptType: LocalPromptType.SystemDesign, entity, userMessage } };
 
     case EvalTargetHandlerKey.FeatureSyncAnalyze:
       if (entity.entityType !== 'TASK') {

@@ -300,17 +300,28 @@ class OpenItemsWorkspace {
     this.changes.createdGroupIds.clear();
   }
 
-  /**
-   * Open items whose stored lineage contains any of the given roots. Lineage
-   * carries the full route-owned ancestor chain, so one pass finds every
-   * nested descendant.
-   */
+  /** Follow partial stored lineages through all currently open items. */
   openDescendants(roots: OpenItemRow[]): OpenItemRow[] {
     const rootKeys = new Set(roots.map(identityKey));
-    return this.openItems().filter(
+    const discovered = new Set(rootKeys);
+    const items = this.openItems();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of items) {
+        const key = identityKey(item);
+        if (
+          !discovered.has(key) &&
+          item.lineage.some((entry) => discovered.has(identityKey(entry)))
+        ) {
+          discovered.add(key);
+          changed = true;
+        }
+      }
+    }
+    return items.filter(
       (item) =>
-        !rootKeys.has(identityKey(item)) &&
-        item.lineage.some((entry) => rootKeys.has(identityKey(entry))),
+        discovered.has(identityKey(item)) && !rootKeys.has(identityKey(item)),
     );
   }
 
@@ -410,18 +421,53 @@ function place<Row>(
     write(moving, key);
     return;
   }
-  workspace.env.log(
-    `Position key exhausted for a sequence of ${ordered.length}; respacing`,
-  );
+
   const sequence = [...others];
   sequence.splice(anchorIndex + 1, 0, moving);
-  const spacedKeys = evenlySpacedPositionKeys(sequence.length);
-  sequence.forEach((row, index) => write(row, spacedKeys[index] as string));
+  respace(workspace, sequence, write);
 }
 
-function appendKey(keys: string[]): string {
-  return positionKeyAfter(keys.at(-1) ?? null);
+/**
+ * The key for a new row after every row in `ordered`. When the next key would
+ * exceed the contract length, `ordered` is respaced first, so appends never
+ * run out of keys no matter how many have happened before.
+ */
+function appendKey<Row>(
+  workspace: OpenItemsWorkspace,
+  ordered: Row[],
+  read: (row: Row) => string,
+  write: (row: Row, key: string) => void,
+): string {
+  const last = ordered.at(-1);
+  const key = positionKeyAfter(last === undefined ? null : read(last));
+  if (key.length <= MAX_POSITION_KEY_LENGTH) {
+    return key;
+  }
+
+  const spacedKeys = respace(workspace, ordered, write, 1);
+  return spacedKeys[ordered.length] as string;
 }
+
+/**
+ * Rewrites `sequence` with short, evenly spaced keys in its current order,
+ * reserving `extra` further keys after it. Returns every key it minted.
+ */
+function respace<Row>(
+  workspace: OpenItemsWorkspace,
+  sequence: Row[],
+  write: (row: Row, key: string) => void,
+  extra = 0,
+): string[] {
+  workspace.env.log(
+    `Position key exhausted for a sequence of ${sequence.length + extra}; respacing`,
+  );
+  const spacedKeys = evenlySpacedPositionKeys(sequence.length + extra);
+  sequence.forEach((row, index) => write(row, spacedKeys[index] as string));
+  return spacedKeys;
+}
+
+const readPosition = (row: { position: string }) => row.position;
+const readMemberPosition = (row: OpenItemRow) => row.memberPosition ?? '';
 
 // ---------- membership ----------
 
@@ -469,14 +515,17 @@ function assignToGroup(
   workspace.env.log(
     `Assigning ${selected.length} selected and ${descendants.length} descendant item(s) to group ${group.id}`,
   );
-  const memberKeys = workspace
-    .members(group.id)
-    .map((member) => member.memberPosition ?? '');
+  const members = workspace.members(group.id);
   for (const item of affected) {
     if (item.groupId === group.id) continue;
-    const memberPosition = appendKey(memberKeys);
-    memberKeys.push(memberPosition);
+    const memberPosition = appendKey(
+      workspace,
+      members,
+      readMemberPosition,
+      (member, key) => workspace.touchItem(member, { memberPosition: key }),
+    );
     workspace.touchItem(item, { groupId: group.id, memberPosition });
+    members.push(item);
   }
   return affected;
 }
@@ -528,6 +577,30 @@ function trimOpenItems(
   }
 }
 
+/**
+ * An eval run's coordinator session belongs to exactly one run, so its row
+ * keeps opening that run's page when a page that doesn't know the run (the
+ * coordinator's own session page) activates it again.
+ */
+function retainedEvalRunRoute(
+  existing: OpenItemRow,
+  incoming: OpenItemPresentation,
+): Record<string, string> {
+  const stored = existing.presentation.routeParams;
+  const sent = incoming.routeParams;
+  if (
+    existing.entityType !== 'AGENT_SESSION' ||
+    !stored?.evalId ||
+    !stored.evalRunId ||
+    sent?.evalId ||
+    sent?.evalRunId
+  ) {
+    return {};
+  }
+
+  return { evalId: stored.evalId, evalRunId: stored.evalRunId };
+}
+
 export function activateOpenItem(
   state: OpenItemsState,
   env: OpenItemsMutationEnvironment,
@@ -545,14 +618,20 @@ export function activateOpenItem(
       request.lineage.length > 0 &&
       request.lineage.length >= existing.lineage.length;
     const lineage = refreshLineage ? request.lineage : existing.lineage;
+    const retainedRouteParams = {
+      ...retainedEvalRunRoute(existing, request.presentation),
+      ...(refreshLineage || !existing.presentation.routeParams?.lineageKinds
+        ? {}
+        : { lineageKinds: existing.presentation.routeParams.lineageKinds }),
+    };
     const presentation =
-      refreshLineage || !existing.presentation.routeParams?.lineageKinds
+      Object.keys(retainedRouteParams).length === 0
         ? request.presentation
         : {
             ...request.presentation,
             routeParams: {
               ...request.presentation.routeParams,
-              lineageKinds: existing.presentation.routeParams.lineageKinds,
+              ...retainedRouteParams,
             },
           };
 
@@ -568,9 +647,13 @@ export function activateOpenItem(
     return workspace.mutationResult([...workspace.changes.items.values()], []);
   }
 
-  const openItems = workspace.openItems();
   trimOpenItems(workspace, env, MAX_OPEN_ITEMS - 1, 'add');
-  const position = appendKey(openItems.map((item) => item.position));
+  const position = appendKey(
+    workspace,
+    workspace.openItems(),
+    readPosition,
+    (row, key) => workspace.touchItem(row, { position: key }),
+  );
   const fresh = {
     note: null,
     pinned: false,
@@ -851,12 +934,18 @@ export function createOpenItemGroup(
   const group = workspace.insertGroup({
     name,
     collapsed: request.collapsed ?? false,
-    position: appendKey(groups.map((row) => row.position)),
+    position: appendKey(workspace, groups, readPosition, (row, key) =>
+      workspace.touchGroup(row, { position: key }),
+    ),
   });
   env.log(`Created group ${group.id}`);
   const affected =
     selected.length > 0 ? assignToGroup(workspace, group, selected) : [];
-  return workspace.mutationResult(affected, [group]);
+  // Changes also hold rows respaced to make room for the new group or members.
+  return workspace.mutationResult(
+    [...affected, ...workspace.changes.items.values()],
+    [...workspace.changes.groups.values()],
+  );
 }
 
 export function renameOpenItemGroup(
@@ -955,7 +1044,11 @@ export function assignOpenItemsToGroup(
   const selected = openSelection(workspace, request.items);
   if (selected.length === 0) return workspace.unchangedResult([]);
   const affected = assignToGroup(workspace, group, selected);
-  return workspace.mutationResult(affected, [group]);
+  // Changes also hold members respaced to make room for the new ones.
+  return workspace.mutationResult(
+    [...affected, ...workspace.changes.items.values()],
+    [group],
+  );
 }
 
 export function ungroupOpenItems(

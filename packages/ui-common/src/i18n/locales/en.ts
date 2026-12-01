@@ -14,6 +14,93 @@ import { KEYS } from "../keys";
 import { compose, patterns } from "../compose";
 
 export const en = {
+  "workItem.versions": "Versions",
+  "workItem.versionsEmpty": "No revisions are waiting on this item.",
+  [KEYS.futureRevisionRow.waiting]: "Waiting for linked work",
+  [KEYS.futureRevisionRow.ready]: "Ready to apply",
+  [KEYS.futureRevisionRow.applied]: "Applied",
+  [KEYS.futureRevisionRow.cancelled]: "Cancelled",
+  [KEYS.futureRevisionRow.blocked]: "Not ready to apply",
+  [KEYS.futureRevisionRow.checking]: "Checking readiness…",
+  [KEYS.futureRevisionRow.unavailable]: "Application status unavailable",
+  "changeWalkthrough.summary": "Summary",
+  "changeWalkthrough.whatChanged": "What changed",
+  "changeWalkthrough.explanation": "Explanation",
+  "changeWalkthrough.behavioralConsequence": "Behavioral consequence",
+  "changeWalkthrough.supportingChanges": "Supporting changes",
+  "changeWalkthrough.noChanges": "There are no changes to walk through.",
+  "changeWalkthrough.historicalRevision": "Historical revision: {{revision}}",
+  "changeWalkthrough.unresolvedSource": "Unresolved source: {{reason}}",
+  "changeWalkthrough.inTheDesign": "In the design",
+  "changeWalkthrough.showMore": "Show {{count}} more",
+  "changeWalkthrough.openPreview":
+    "Open {{diagram}} with {{highlighted}} highlighted",
+  "changeWalkthrough.openConnectedPreview":
+    "Open {{diagram}} with {{highlighted}} highlighted, connected to {{neighbours}}",
+  "reviewReport.assessment": "Assessment",
+  "reviewReport.column.criterion": "Criterion",
+  "reviewReport.column.requirement": "Requirement",
+  "reviewReport.column.result": "Result",
+  "reviewReport.column.evidence": "Evidence",
+  "reviewReport.taskOutcome": "Task outcome: {{outcome}}",
+  "reviewReport.featureRequirements":
+    "Feature requirements fulfilled by this task",
+  "reviewReport.featureRequirement": "{{feature}}: {{requirement}}",
+  "reviewReport.result.met": "Met",
+  "reviewReport.result.notMet": "Not met",
+  "reviewReport.result.noEvidence": "No evidence",
+  "reviewReport.criteriaMet_one": "{{met}} of {{count}} criterion met",
+  "reviewReport.criteriaMet_other": "{{met}} of {{count}} criteria met",
+  "reviewReport.noCriteria": "No acceptance criteria recorded",
+  "reviewReport.findingCount_one": "{{count}} finding",
+  "reviewReport.findingCount_other": "{{count}} findings",
+  "reviewReport.questionCount_one": "{{count}} question",
+  "reviewReport.questionCount_other": "{{count}} questions",
+  "reviewReport.findings": "Findings",
+  "reviewReport.noFindings": "No findings.",
+  "reviewReport.findingNumber": "Finding {{position}}",
+  "reviewReport.rating.behaviorMismatch": "Behavior Mismatch",
+  "reviewReport.rating.frequency": "Frequency",
+  "reviewReport.rating.productImpact": "Product Impact",
+  "reviewReport.rating.correctness": "Correctness",
+  "reviewReport.rating.reachability": "Reachability",
+  "reviewReport.rating.impact": "Impact",
+  "reviewReport.level.low": "Low",
+  "reviewReport.level.medium": "Medium",
+  "reviewReport.level.high": "High",
+  "reviewReport.evidence": "Evidence",
+  "reviewReport.correction": "Correction",
+  "reviewReport.questions": "Questions",
+  "reviewReport.noQuestions": "No questions.",
+  "reviewReport.questionNumber": "Question {{position}}",
+  "reviewReport.unrated": "Unrated",
+  "reviewReport.consequence": "Consequence",
+  "reviewFinding.start": "Start a Quick session from this finding",
+  "reviewFinding.title": "Start a Quick session",
+  "reviewFinding.finding": "Finding",
+  "reviewFinding.notes": "Your notes (optional)",
+  "reviewFinding.notesHeading": "My notes",
+  "reviewFinding.cancel": "Cancel",
+  "reviewFinding.submit": "Start session",
+  "reviewFinding.checking": "Checking the reviewed session…",
+  "reviewFinding.unavailable":
+    "A session can't be started from this finding. The reviewed session or its work item could not be confirmed.",
+  "reviewFinding.machineUnavailable":
+    "The reviewed session ran on a computer that isn't paired to your account, so a session can't be started on it from here.",
+  "reviewFinding.mainFolder":
+    "{{service}} has no recorded place, so it will work in its main folder.",
+  "reviewFinding.loadingServices": "Loading Services…",
+  "reviewFinding.serviceMissing":
+    "A Service of the reviewed session is no longer in this project, so a session can't be started.",
+  "reviewFinding.servicesFailed": "Services could not be loaded. {{reason}}",
+  "reviewFinding.workspaceChanged":
+    "Where the reviewed session works has changed. Check the details above, then start again.",
+  "reviewFinding.modelKept":
+    "A session was already prepared for this attempt, so its model is kept. To change it, close this window and start again.",
+  "reviewFinding.retryModels": "Try loading models again",
+  "reviewFinding.startFailed": "The session could not be started.",
+  "diagramCloseup.moreConnections_one": "+{{count}} more connection",
+  "diagramCloseup.moreConnections_other": "+{{count}} more connections",
   "projectNavigation.overview": "Overview",
   "projectNavigation.sessions": "Sessions",
   "projectNavigation.work": "Work",
@@ -85,6 +172,79 @@ export const en = {
   "changes.pageRange": "{{from}}\u2013{{to}}",
   "changes.viewSession": "View session",
   "changes.commitHashTooltip": "Git commit hash: {{hash}}",
+  "changes.bulkCommit.button": "Commit changes",
+  "changes.bulkCommit.buttonUnavailable":
+    "No uncommitted changes in the current list",
+  "changes.bulkCommit.title": "Commit changes",
+  "changes.bulkCommit.lead":
+    "Commits the uncommitted changes in the current list, one commit per session and Service, for one machine and one branch or worktree.",
+  "changes.bulkCommit.machineHeading": "Machine and commit agent",
+  "changes.bulkCommit.placeHeading": "Branch / worktree",
+  "changes.bulkCommit.placeLabel": "Choose one branch or one worktree",
+  "changes.bulkCommit.noPlaces":
+    "No listed work on this machine has a single recorded branch or worktree.",
+  "changes.bulkCommit.targetsHeading": "Will be committed",
+  "changes.bulkCommit.sessionCount": "{{count}} sessions",
+  "changes.bulkCommit.noTargets":
+    "Nothing in the current list can be committed with this machine and branch or worktree.",
+  "changes.bulkCommit.entityConversation": "Entity Conversation",
+  "changes.bulkCommit.fileCount": "{{count}} files",
+  "changes.bulkCommit.tooMany":
+    "Only the first 200 sessions and Services are shown. Narrow the filters to see the rest.",
+  "changes.bulkCommit.externalHeading": "External work",
+  "changes.bulkCommit.externalCount":
+    "{{count}} sessions, not part of this request",
+  "changes.bulkCommit.externalNote":
+    "These stay uncommitted. Change the machine or branch / worktree above to commit them in another request.",
+  "changes.bulkCommit.reason.machineUnknown":
+    "The machine that ran this session was not recorded",
+  "changes.bulkCommit.reason.machineUnavailable":
+    "Its machine is not ready: {{machine}}",
+  "changes.bulkCommit.reason.otherMachine": "Another machine: {{machine}}",
+  "changes.bulkCommit.reason.unknownMachineName": "unknown machine",
+  "changes.bulkCommit.reason.noConversation":
+    "This session has no conversation to commit through",
+  "changes.bulkCommit.reason.placeUnknown":
+    "Some of its changes have no recorded branch or worktree",
+  "changes.bulkCommit.reason.placeMixed":
+    "Its changes span more than one branch or worktree",
+  "changes.bulkCommit.reason.otherPlace": "Made in {{place}}",
+  "changes.bulkCommit.reason.activePlaceMismatch":
+    "The session now works in {{place}}",
+  "changes.bulkCommit.reason.activePlaceUnknown":
+    "Where the session works now was not recorded",
+  "changes.bulkCommit.reason.alreadyCommitted":
+    "Already committed since the list was shown",
+  "changes.bulkCommit.reason.changed":
+    "Changes were made since you confirmed, so nothing was staged. Refresh and confirm again.",
+  "changes.bulkCommit.instructionsHeading": "Instructions for the commit agent",
+  "changes.bulkCommit.optional": "Optional",
+  "changes.bulkCommit.instructionsPlaceholder":
+    "For example: keep subject lines under 60 characters and mention the task name.",
+  "changes.bulkCommit.instructionsHelp":
+    "Applied to every commit message. It cannot change which files are committed.",
+  "changes.bulkCommit.cancel": "Cancel",
+  "changes.bulkCommit.confirm": "Commit {{count}} sessions",
+  "changes.bulkCommit.resultsTitle": "Commit results",
+  "changes.bulkCommit.resultsNote":
+    "Each session is committed on its own. One skipped or failed session does not stop the others. External work was not committed and remains uncommitted.",
+  "changes.bulkCommit.status.queued": "Waiting",
+  "changes.bulkCommit.status.running": "Committing",
+  "changes.bulkCommit.status.committed": "Committed",
+  "changes.bulkCommit.status.skipped": "Skipped",
+  "changes.bulkCommit.status.failed": "Failed",
+  "changes.bulkCommit.status.changed": "Changed",
+  "changes.bulkCommit.status.unreadable": "Unknown",
+  "changes.bulkCommit.resultUnreadable":
+    "Couldn't read the result. The commit may still be running.",
+  "changes.bulkCommit.checkAgain": "Check again",
+  "changes.bulkCommit.refresh": "Refresh",
+  "changes.bulkCommit.retry": "Retry",
+  "changes.bulkCommit.close": "Close",
+  "changes.bulkCommit.resultsInFlightNote":
+    "Keep this open until every commit has finished. Closing it would stop the remaining commits from being sent.",
+  "changes.bulkCommit.failedUnknown": "The commit did not finish.",
+  "changes.bulkCommit.loadFailed": "Unable to load what would be committed.",
   "changes.fileCount_one": "{{count}} file",
   "changes.fileCount_other": "{{count}} files",
   "changes.editCount_one": "{{count}} edit",
@@ -477,6 +637,8 @@ export const en = {
   "triage.help.removes": "Removes items you no longer need",
   "triage.help.groups": "Groups related items together",
   "triage.help.tracks": "Tracks ongoing work on a Goal",
+  "triage.help.machinesUnavailable":
+    "Your machines could not be loaded, so triage cannot start. {{cause}}",
   "triage.run": "Run",
   "triage.discard.message":
     "Closing triage will discard these results. You won’t be able to return to them. Changes you’ve already applied will remain.",
@@ -1705,6 +1867,7 @@ export const en = {
   "eval.run.handler.project_assistant": "Project Assistant alone",
   "eval.run.handler.entity_conversation": "Entity conversation",
   "eval.run.handler.feature_sync_analyze": "Feature sync",
+  "eval.run.handler.system_design": "Design",
   "eval.run.handler.agent_search": "Agent search",
   "eval.run.handler.free_form": "Coding (free form)",
   "eval.run.settings.projectAssistant":
@@ -1928,6 +2091,8 @@ export const en = {
     "Project Assistant research (not in the figures above)",
   "eval.results.work.TARGET_HANDLER": "Handler (the tested work)",
   "eval.results.toolCalls.title": "Tool calls the agent made",
+  "eval.results.toolCalls.titleWithCount":
+    "Tool calls the agent made ({{count}})",
   "eval.results.toolCalls.unavailable":
     "Tool calls could not be collected for this attempt. That does not mean the agent made none.",
   "eval.results.toolCalls.truncated": "arguments cut",

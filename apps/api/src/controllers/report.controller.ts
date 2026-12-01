@@ -30,6 +30,8 @@ import {
   ReportAudience,
   ProjectChangePlaces,
   ProjectChangesPage,
+  ProjectChangeCommitOutcome,
+  ProjectChangeCommitTargets,
   CreateReportDto,
   CreateReportEntityDto,
   CreateReportResponseDto,
@@ -133,6 +135,8 @@ export class ReportController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'sortBy', required: false, enum: ReportSortBy })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ReportSortOrder })
+  @ApiQuery({ name: 'afterCreatedAt', required: false, type: String })
+  @ApiQuery({ name: 'afterId', required: false, type: String })
   async findAll(
     @CurrentUser('userId') callerId: string,
     @CurrentOrganization() organizationId: OrganizationId,
@@ -149,7 +153,10 @@ export class ReportController {
     @Query('sortBy') sortBy?: ReportSortBy,
     @Query('sortOrder') sortOrder?: ReportSortOrder,
     @Query('ragEnabled') ragEnabled?: string,
+    @Query('afterCreatedAt') afterCreatedAt?: string,
+    @Query('afterId', new ParseUUIDPipe({ optional: true })) afterId?: string,
   ): Promise<ReportDto[]> {
+    const continueAfter = this.parseContinueAfter(afterCreatedAt, afterId);
     const filters: ListReportsFilters = {
       accessibleProjectIds: await this.projectAccess.accessibleProjectIds(
         callerId,
@@ -181,9 +188,35 @@ export class ReportController {
         : {}),
       ...(sortBy !== undefined ? { sortBy } : {}),
       ...(sortOrder !== undefined ? { sortOrder } : {}),
+      ...(continueAfter ? { continueAfter } : {}),
     };
 
     return this.reportService.findAll(organizationId, filters);
+  }
+
+  /** A continuation boundary needs both values; neither alone identifies a position. */
+  private parseContinueAfter(
+    afterCreatedAt: string | undefined,
+    afterId: string | undefined,
+  ): ListReportsFilters['continueAfter'] {
+    if (afterCreatedAt === undefined && afterId === undefined) {
+      return undefined;
+    }
+
+    if (afterCreatedAt === undefined || afterId === undefined) {
+      throw new BadRequestException(
+        'afterCreatedAt and afterId must be provided together',
+      );
+    }
+
+    const createdAt = new Date(afterCreatedAt);
+    if (Number.isNaN(createdAt.getTime())) {
+      throw new BadRequestException(
+        'afterCreatedAt must be a valid ISO timestamp',
+      );
+    }
+
+    return { createdAt, id: afterId };
   }
 
   @Get(':reportId')
@@ -508,6 +541,59 @@ export class ProjectReportsController {
           ? {}
           : { committed: this.parseBoolean(committed, 'committed') }),
       },
+    );
+  }
+
+  @Get('changes/commit-targets')
+  @ApiOperation({
+    operationId: 'listProjectChangeCommitTargets',
+    summary: 'List the sessions and Services a bulk commit would commit',
+  })
+  async listProjectChangeCommitTargets(
+    @CurrentOrganization() organizationId: OrganizationId,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query('agentSessionId', new ParseUUIDPipe({ optional: true }))
+    agentSessionId?: string,
+    @Query('serviceId', new ParseUUIDPipe({ optional: true }))
+    serviceId?: string,
+    @Query('taskId', new ParseUUIDPipe({ optional: true })) taskId?: string,
+    @Query('featureId', new ParseUUIDPipe({ optional: true }))
+    featureId?: string,
+    @Query('committed') committed?: string,
+    @Query('placeKey') placeKey?: string,
+  ): Promise<ProjectChangeCommitTargets> {
+    return this.reportService.listProjectChangeCommitTargets(
+      organizationId,
+      projectId,
+      {
+        ...(agentSessionId ? { agentSessionId } : {}),
+        ...(serviceId ? { serviceId } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(featureId ? { featureId } : {}),
+        ...(committed === undefined
+          ? {}
+          : { committed: this.parseBoolean(committed, 'committed') }),
+        ...(placeKey ? { placeKey } : {}),
+      },
+    );
+  }
+
+  @Get('changes/commit-outcome')
+  @ApiOperation({
+    operationId: 'getProjectChangeCommitOutcome',
+    summary: 'Read the outcome of one commit request from the Changes page',
+  })
+  async getProjectChangeCommitOutcome(
+    @CurrentOrganization() organizationId: OrganizationId,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query('agentSessionId', ParseUUIDPipe) agentSessionId: string,
+    @Query('serviceId', ParseUUIDPipe) serviceId: string,
+    @Query('requestId', ParseUUIDPipe) requestId: string,
+  ): Promise<ProjectChangeCommitOutcome> {
+    return this.reportService.getProjectChangeCommitOutcome(
+      organizationId,
+      projectId,
+      { agentSessionId, serviceId, requestId },
     );
   }
 

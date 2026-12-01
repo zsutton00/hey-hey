@@ -20,6 +20,8 @@ const mockUseEvalHumanReviews = vi.fn();
 const mockSaveReview = vi.fn();
 const mockUpdateProposal = vi.fn();
 const mockReport = vi.fn();
+const mockActivated = vi.fn();
+const mockAcknowledge = vi.fn();
 let mockSessionError: string | null = null;
 let mockLocationState: unknown = null;
 let mockSelectedAttempt: string | null = null;
@@ -108,7 +110,30 @@ vi.mock("@hey-hey/ui-common/components", async (importActual) => ({
   }) => (open ? <div data-testid={testId}>{children}</div> : null),
 }));
 
+// The run page's canonical registration is real; only the activation sink
+// that Open Items listens on is observed.
+vi.mock("@hey-hey/ui-common/context", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@hey-hey/ui-common/context")>();
+  return {
+    ...actual,
+    CanonicalPageBoundary: (
+      props: React.ComponentProps<typeof actual.CanonicalPageBoundary>,
+    ) => (
+      <actual.EntityActivationProvider
+        sink={{ onEntityActivated: mockActivated }}
+      >
+        <actual.CanonicalPageProvider>
+          <actual.CanonicalPageBoundary {...props} />
+        </actual.CanonicalPageProvider>
+      </actual.EntityActivationProvider>
+    ),
+  };
+});
+
 vi.mock("@hey-hey/ui-common/data", async (importOriginal) => ({
+  useAcknowledgeAgentSessionOutputAttention: () => mockAcknowledge,
+  useAgentSessionOutputAttentions: () => ({}),
   evalRunStatusLabel: (
     await importOriginal<typeof import("@hey-hey/ui-common/data")>()
   ).evalRunStatusLabel,
@@ -360,6 +385,34 @@ describe("EvalRunPage", () => {
     mockSaveReview.mockResolvedValue({ id: "review-1" });
     mockStop.mockResolvedValue(true);
     mockStart.mockResolvedValue({ ok: true });
+    mockAcknowledge.mockResolvedValue(undefined);
+  });
+
+  it("is the coordinator session's page once the run has started", async () => {
+    givenRun(run("RUNNING"), mixedAttempts);
+    render(<EvalRunPage />);
+
+    await waitFor(() => expect(mockAcknowledge).toHaveBeenCalledTimes(1));
+    expect(mockActivated).toHaveBeenCalledTimes(1);
+    expect(mockActivated).toHaveBeenCalledWith({
+      entityType: "agent_session",
+      entityId: "coordinator",
+      lineage: [{ entityType: "task", entityId: "eval-1" }],
+      presentation: {
+        kind: "agent_session",
+        label: "eval.run.sessionTitle",
+        sessionType: "PROJECT_CONVERSATION",
+        evalRunRoute: { evalId: "eval-1", runId: "run-1" },
+      },
+    });
+  });
+
+  it("keeps a run that was never started out of Open Items", () => {
+    givenRun(run("QUEUED"), []);
+    render(<EvalRunPage />);
+
+    expect(screen.getByTestId("eval-run-page")).toBeInTheDocument();
+    expect(mockActivated).not.toHaveBeenCalled();
   });
 
   it("reads the run named in the address", () => {
@@ -770,7 +823,7 @@ describe("EvalRunPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the tool calls an attempt made, and says so when they could not be collected", () => {
+  it("keeps an attempt's tool calls collapsed under their total, and says so when they could not be collected", () => {
     const withCalls = attempt("with-calls", "case-1", setupA, {
       status: "COMPLETED",
       recordedToolCalls: {
@@ -796,11 +849,24 @@ describe("EvalRunPage", () => {
       status: "COMPLETED",
       recordedToolCalls: { state: "UNAVAILABLE", calls: [] },
     });
-    givenRun(run("FINISHED"), [withCalls, unreadable]);
+    const unrecorded = attempt("unrecorded", "case-2", setupA, {
+      status: "COMPLETED",
+    });
+    givenRun(run("FINISHED"), [withCalls, unreadable, unrecorded]);
     render(<EvalRunPage />);
 
     fireEvent.click(screen.getByTestId("eval-case-toggle-with-calls"));
     const detail = screen.getByTestId("eval-attempt-detail-with-calls");
+    const section = within(detail).getByTestId("eval-attempt-tool-calls");
+    const toggle = within(section).getByTestId("eval-tool-calls-toggle");
+    expect(section).not.toHaveAttribute("open");
+    // Two saved calls plus the three left out of the record.
+    expect(toggle).toHaveTextContent('{"count":5}');
+    fireEvent.click(toggle);
+    expect(section).toHaveAttribute("open");
+    fireEvent.click(toggle);
+    expect(section).not.toHaveAttribute("open");
+
     const calls = within(detail).getAllByTestId("eval-tool-call");
     expect(calls).toHaveLength(2);
     expect(calls[0]).toHaveTextContent("1. unified_search");
@@ -818,6 +884,16 @@ describe("EvalRunPage", () => {
     expect(within(unavailable).queryAllByTestId("eval-tool-call")).toHaveLength(
       0,
     );
+    expect(
+      within(unavailable).queryByTestId("eval-tool-calls-toggle"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("eval-case-toggle-unrecorded"));
+    expect(
+      within(
+        screen.getByTestId("eval-attempt-detail-unrecorded"),
+      ).queryByTestId("eval-attempt-tool-calls"),
+    ).not.toBeInTheDocument();
   });
 
   it("saves a person's review beside the automated assessment", async () => {

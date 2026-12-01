@@ -1,7 +1,8 @@
 import React from "react";
 import {
   ReportType,
-  type ChangeWalkthroughReportPayload,
+  type ChangeWalkthroughReportPayloadV1,
+  type ChangeWalkthroughReportPayloadV2,
   type CodingResearchReportPayload,
   type CommitReportPayload,
   type CompetitiveAnalysisReportPayload,
@@ -16,6 +17,10 @@ import {
   type PhaseGroundingReportPayload,
   type PlanReportPayload,
   type ReportDto,
+  type ReviewReportPayload,
+  type ReviewReportPayloadV2,
+  type ReviewReportPayloadV3,
+  type ReviewReportPayloadV4,
   type RiskAlertReportPayload,
   type RollupProposalReportPayload,
   type SessionMonitorDeferralReportPayload,
@@ -25,6 +30,7 @@ import {
   type ValidationWalkthroughReportPayload,
 } from "../../api";
 import {
+  ChangeWalkthroughFlowReport,
   ChangeWalkthroughReport,
   CodingResearchReport,
   CodingResearchUncertaintiesSection,
@@ -38,11 +44,14 @@ import {
   FeatureSyncReport,
   FeatureTreeAnalysisReport,
   GoalProgressReport,
+  HistoricalReviewReport,
+  ReachabilityReviewReport,
   ImplementReport,
   InteractivePlanReport,
   PhaseGroundingReport,
   PlanReport,
   ProjectReport,
+  ReviewReport,
   RiskAlertReport,
   ReportViewerFrame,
   RollupProposalReport,
@@ -57,6 +66,7 @@ import {
   type PlanReportInteractionContext,
   type ReportViewerTitleLink,
 } from "./viewer";
+import { unframedReportStyles } from "./viewer/ReportViewerFrame";
 import { getCodingResearchUncertainties } from "./viewer/codingResearchSubagentParentUncertainties";
 import {
   narrowFeatureSyncDecisionReport,
@@ -180,12 +190,6 @@ export const ReportOpenQuestions: React.FC<{
   );
 };
 
-const unframedReportStyles = {
-  p: 0,
-  border: "none",
-  backgroundColor: "transparent",
-} as const;
-
 /** ReportViewerFrame merges a function or object sx; the unframed styles win. */
 const withUnframedReportSx = (
   sx: ReportViewerProps["sx"],
@@ -230,13 +234,9 @@ const renderReportBody = (
 
   switch (report.reportType) {
     case ReportType.ChangeWalkthrough:
-      return (
-        <ChangeWalkthroughReport
-          payload={payload as ChangeWalkthroughReportPayload}
-          report={report}
-          reportTestId={reportTestId}
-        />
-      );
+      return renderChangeWalkthroughReport(report, reportTestId);
+    case ReportType.Review:
+      return renderReviewReport(report, reportTestId, !evaluationOutput);
     case ReportType.EvidencePipeline:
       return (
         <EvidencePipelineReport
@@ -431,6 +431,101 @@ const renderReportBody = (
         <StandardReportContent report={report} reportTestId={reportTestId} />
       );
   }
+};
+
+/**
+ * The one place a walkthrough's payload is narrowed. The API pairs each
+ * schemaVersion with its payload shape before saving; omitted means 1.
+ */
+const renderChangeWalkthroughReport = (
+  report: ReportDto,
+  reportTestId: string,
+): React.ReactElement => {
+  const schemaVersion = report.schemaVersion ?? 1;
+
+  if (schemaVersion === 1) {
+    return (
+      <ChangeWalkthroughReport
+        payload={report.payload as ChangeWalkthroughReportPayloadV1}
+        report={report}
+        reportTestId={reportTestId}
+      />
+    );
+  }
+
+  if (schemaVersion === 2) {
+    return (
+      <ChangeWalkthroughFlowReport
+        payload={report.payload as ChangeWalkthroughReportPayloadV2}
+        report={report}
+        reportTestId={reportTestId}
+      />
+    );
+  }
+
+  return (
+    <Alert
+      severity="info"
+      data-testid={`${reportTestId}-change-walkthrough-unsupported`}
+      data-schema-version={schemaVersion}
+    >
+      This change walkthrough uses a newer format that this version of the
+      viewer cannot show yet.
+    </Alert>
+  );
+};
+
+/**
+ * V2 differs from V3 and V4 in what its ratings mean, so the envelope version
+ * tells them apart.
+ */
+const isDefectRatedReview = (
+  schemaVersion: number,
+  _payload:
+    ReviewReportPayloadV2 | ReviewReportPayloadV3 | ReviewReportPayloadV4,
+): _payload is ReviewReportPayloadV3 | ReviewReportPayloadV4 =>
+  schemaVersion === 3 || schemaVersion === 4;
+
+/**
+ * The summary-and-verdict shape is told apart by its missing assessment:
+ * reports saved before versioning could carry any schemaVersion.
+ */
+const renderReviewReport = (
+  report: ReportDto,
+  reportTestId: string,
+  offersSessions: boolean,
+): React.ReactElement => {
+  const payload = report.payload as ReviewReportPayload;
+
+  if ("assessment" in payload) {
+    if (isDefectRatedReview(report.schemaVersion, payload)) {
+      return (
+        <ReviewReport
+          offersSessions={offersSessions}
+          payload={payload}
+          report={report}
+          reportTestId={reportTestId}
+        />
+      );
+    }
+
+    return (
+      <ReachabilityReviewReport
+        offersSessions={offersSessions}
+        payload={payload}
+        report={report}
+        reportTestId={reportTestId}
+      />
+    );
+  }
+
+  return (
+    <HistoricalReviewReport
+      payload={payload}
+      report={report}
+      reportTestId={reportTestId}
+    />
+  );
 };
 
 const renderFeatureSyncDecisionReport = (

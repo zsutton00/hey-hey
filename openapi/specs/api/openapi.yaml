@@ -3763,8 +3763,8 @@ paths:
         ordered pre-order DFS so reading top-to-bottom shows the
         hierarchy. Each entry carries `parentFeatureId` and `depth`,
         letting an agent rebuild the tree in O(n). Designed as the
-        bird's-eye counterpart to semantic search_features — cheap to
-        call freely for orientation.
+        bird's-eye counterpart to a semantic unified_search for
+        features — cheap to call freely for orientation.
       operationId: listProjectFeatures
       tags: [EntityContext]
       parameters:
@@ -4175,6 +4175,141 @@ paths:
           description: Authentication required.
         "403":
           description: Project access denied.
+
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-targets:
+    get:
+      operationId: listProjectChangeCommitTargets
+      summary: List the sessions and Services a bulk commit would commit
+      description: >-
+        Session and Service pairs with uncommitted IMPLEMENT records matching
+        the same filters as listProjectChanges, across all pages. Each pair
+        describes all of its uncommitted records. committed=true returns no
+        targets.
+      tags: [Reports]
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: agentSessionId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: serviceId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: taskId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: featureId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: committed
+          in: query
+          schema:
+            type: boolean
+        - name: placeKey
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The commit targets.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitTargets"
+        "400":
+          description: Invalid filters.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Project access denied.
+
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-outcome:
+    get:
+      operationId: getProjectChangeCommitOutcome
+      summary: Read the outcome of one commit request from the Changes page
+      tags: [Reports]
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: agentSessionId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: serviceId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: requestId
+          in: query
+          required: true
+          description: The `CommitTargetScope.requestId` the requester chose for the commit.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The outcome so far.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitOutcome"
+        "400":
+          description: Invalid parameters.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Project access denied.
+        "404":
+          description: The session or request message was not found in the project.
 
   /organizations/{organizationId}/projects/{projectId}/reports/usage-trends:
     parameters:
@@ -7097,6 +7232,52 @@ paths:
                     properties:
                       data:
                         $ref: "#/components/schemas/UxFlowMembershipResponseDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: Work item not found in the requested project.
+
+  /organizations/{organizationId}/projects/{projectId}/work-items/{workItemId}/fulfilled-requirements:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: workItemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List the Feature requirements a work item is cited as fulfilling
+      description: >
+        Returns every current Feature requirement in the project whose
+        fulfilledBy slot names the work item, read from the stored requirement
+        records. Citations in other slots and mentions in statement text do not
+        count. Archived Features and citations to archived items are excluded.
+      operationId: organizationsOrganizationIdProjectsProjectIdWorkItemsWorkItemIdFulfilledRequirementsGet
+      tags: [Tasks]
+      responses:
+        "200":
+          description: Requirements that name the work item as a fulfiller.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/FulfilledRequirementsResponseDto"
         "401":
           description: Unauthorized
         "404":
@@ -21587,6 +21768,57 @@ paths:
         "404":
           description: Agent Session not found in the route project.
 
+  /organizations/{organizationId}/projects/{projectId}/agent-sessions/{agentSessionId}/service-places/attach:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: agentSessionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: attachAgentSessionServicePlace
+      summary: Change a Service's place to an existing worktree
+      description: >-
+        Applies an approved worktree attach: the Service's active place becomes
+        the worktree. The first change keeps the launch place. Repeating the same
+        change is a no-op that succeeds. A Service outside the session is
+        refused and nothing changes. The plan's branch is never written.
+      tags: [AgentSessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttachAgentSessionServicePlaceDto"
+      responses:
+        "200":
+          description: The session with the Service's place changed.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentSessionDto"
+        "400":
+          description: Invalid request, Service not in the session, or machine does not match the session binding.
+        "401":
+          description: Unauthorized.
+        "403":
+          description: Agent Session ownership mismatch.
+        "404":
+          description: Agent Session not found in the route project.
+
   /organizations/{organizationId}/projects/{projectId}/agent-sessions/{agentSessionId}/conversation:
     parameters:
       - name: organizationId
@@ -22788,6 +23020,23 @@ paths:
             $ref: "#/components/schemas/ReportSortOrder"
             default: DESC
           description: Sort order for listed reports. Defaults to DESC.
+        - name: afterCreatedAt
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: >-
+            Continue the listing after this boundary. Listed reports are ordered by createdAt, then
+            report ID, both in sortOrder. Pass the createdAt and id of the last report on the
+            previous page; provide together with afterId.
+        - name: afterId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Report ID completing the afterCreatedAt continuation boundary.
       responses:
         "200":
           description: List of reports.
@@ -22802,6 +23051,8 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/ReportDto"
+        "400":
+          description: Invalid filters, including a continuation boundary missing either value.
         "401":
           description: Unauthorized
     post:
@@ -24922,6 +25173,74 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
 
+  /analytics/attention/summary:
+    get:
+      summary: Summarize the user's recent attention in a project
+      description: |
+        Count the authenticated user's attention records for one project over the last
+        seven days. Every readable record is counted exactly once. All counting is done
+        over the whole window, so the result needs no paging.
+
+        Returns per-item totals for every item viewed in the window, pairs of items the
+        user switched between, and a compact timeline of the last 48 hours. The two
+        lists are capped and say when they were cut short. Records that cannot be read
+        are left out and counted.
+      operationId: getAttentionSummary
+      tags: [Analytics]
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          description: Project whose attention records are summarized
+          schema:
+            type: string
+        - name: entityTypes
+          in: query
+          description: |
+            Summarize only records for these entity types. Records of other types are
+            ignored entirely, including when deciding which views are adjacent.
+            Omit to include every type.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: "../schemas/common.yaml#/EntityType"
+      responses:
+        "200":
+          description: Attention summary computed successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        $ref: "../schemas/analytics.yaml#/AttentionSummaryResponse"
+        "400":
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Unauthorized - JWT token missing or invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: The user cannot access the project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
   /analytics/attention:
     post:
       summary: Track user attention events
@@ -26895,6 +27214,10 @@ components:
       $ref: "../schemas/coding-sessions.yaml#/WorktreeServicePlaceChoice"
     AgentSessionServicePlace:
       $ref: "../schemas/coding-sessions.yaml#/AgentSessionServicePlace"
+    AgentSessionServiceLocation:
+      $ref: "../schemas/coding-sessions.yaml#/AgentSessionServiceLocation"
+    AttachAgentSessionServicePlaceDto:
+      $ref: "../schemas/coding-sessions.yaml#/AttachAgentSessionServicePlaceDto"
     ReportedAgentSessionServicePlace:
       $ref: "../schemas/coding-sessions.yaml#/ReportedAgentSessionServicePlace"
     ReportAgentSessionServicePlacesDto:
@@ -27275,6 +27598,8 @@ components:
       $ref: "../schemas/reports.yaml#/ChangeWalkthroughExcerpt"
     ChangeWalkthroughReportPayload:
       $ref: "../schemas/reports.yaml#/ChangeWalkthroughReportPayload"
+    ReviewReportPayload:
+      $ref: "../schemas/reports.yaml#/ReviewReportPayload"
     BaseReportPayload:
       $ref: "../schemas/reports.yaml#/BaseReportPayload"
     ReportPayload:
@@ -31212,6 +31537,12 @@ components:
       $ref: "../schemas/work-items.yaml#/UxFlowMembership"
     UxFlowMembershipResponseDto:
       $ref: "../schemas/work-items.yaml#/UxFlowMembershipResponseDto"
+    FulfilledFeatureRequirement:
+      $ref: "../schemas/work-items.yaml#/FulfilledFeatureRequirement"
+    UnreadableFeatureRequirements:
+      $ref: "../schemas/work-items.yaml#/UnreadableFeatureRequirements"
+    FulfilledRequirementsResponseDto:
+      $ref: "../schemas/work-items.yaml#/FulfilledRequirementsResponseDto"
     WorkItemGraphDerivedReference:
       $ref: "../schemas/work-items.yaml#/WorkItemGraphDerivedReference"
     WorkItemGraphParticipationType:
@@ -33556,6 +33887,16 @@ components:
     # =============================================
     # Analytics Schemas
     # =============================================
+    AttentionSummaryResponse:
+      $ref: "../schemas/analytics.yaml#/AttentionSummaryResponse"
+    AttentionSummaryEntity:
+      $ref: "../schemas/analytics.yaml#/AttentionSummaryEntity"
+    AttentionItemSummary:
+      $ref: "../schemas/analytics.yaml#/AttentionItemSummary"
+    AttentionSwitchSummary:
+      $ref: "../schemas/analytics.yaml#/AttentionSwitchSummary"
+    AttentionTimelineSpan:
+      $ref: "../schemas/analytics.yaml#/AttentionTimelineSpan"
     EventBatch:
       $ref: "../schemas/analytics.yaml#/EventBatch"
     UserTrackingEvent:

@@ -7,8 +7,11 @@ import { OpenItemsProvider } from "../../contexts/OpenItemsContext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createEntityActivation } from "@hey-hey/ui-common/context";
 import {
+  getAgentSessionCurrentStatePresentation,
+  TASK_MONITOR_ROW_LABELS,
   useTaskMonitorRowSignals,
   type TaskMonitorRowSignal,
+  type TaskMonitorRowStatus,
 } from "@hey-hey/ui-common/components";
 import {
   AgentSessionCurrentState,
@@ -16,6 +19,7 @@ import {
   AgentSessionType,
   ConversationPhase,
   EntityType,
+  EvalRunStatus,
   TargetEntityType,
   type WorkItemTypeDefinitionDto,
 } from "@hey-hey/contracts/api";
@@ -148,6 +152,11 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => {
     getAgentSessionRowSignalPresentation:
       actual.getAgentSessionRowSignalPresentation,
     TASK_MONITOR_ROW_LABELS: actual.TASK_MONITOR_ROW_LABELS,
+    AGENT_SESSION_MESSAGE_READY_LABEL: actual.AGENT_SESSION_MESSAGE_READY_LABEL,
+    getAgentSessionCurrentStatePresentation:
+      actual.getAgentSessionCurrentStatePresentation,
+    getConversationPhasePresentation: actual.getConversationPhasePresentation,
+    getActivitySpinnerSx: actual.getActivitySpinnerSx,
     useTaskMonitorRowSignals: vi.fn(actual.useTaskMonitorRowSignals),
     ConversationPhaseIndicator: ({ phase }: { phase: string | undefined }) =>
       phase ? (
@@ -395,6 +404,8 @@ vi.mock("@hey-hey/ui-common/components/shared", () => ({
 
 vi.mock("@hey-hey/ui-common/services", () => ({
   WebPathService: {
+    evalRun: (p: { projectId: string; evalId: string; runId: string }) =>
+      `/projects/${p.projectId}/evals/${p.evalId}/runs/${p.runId}`,
     agentSession: ({
       projectId,
       agentSessionId,
@@ -1862,17 +1873,6 @@ describe("OpenItemsSection", () => {
   });
 
   it("hydrates deduplicated agent sessions and renders state without persisting it", async () => {
-    vi.mocked(useEvalSessionStatuses).mockReturnValue({
-      "885f5380-2285-5451-af9f-d9a4a474d503": {
-        agentSessionId: "885f5380-2285-5451-af9f-d9a4a474d503",
-        runId: "run-1",
-        evalId: "eval-1",
-        status: "QUEUED",
-        total: 30,
-        ended: 0,
-        errors: 0,
-      },
-    });
     localStorage.setItem(
       "open-items:v1:project-1",
       JSON.stringify({
@@ -1932,16 +1932,12 @@ describe("OpenItemsSection", () => {
       "agent-session-current-state-indicator",
     );
     expect(stateIndicator).toHaveAccessibleName("Thinking");
-    expect(screen.getByTestId("open-item-eval-status")).toHaveTextContent(
-      "eval.page.runs.status.QUEUED",
-    );
-    expect(JSON.stringify(readOpenItemsTestCache("project-1"))).not.toContain(
-      "QUEUED",
-    );
     expect(stateIndicator).toHaveAttribute("data-presentation", "icon");
-    expect(stateIndicator.nextElementSibling).toHaveTextContent(
-      "Resolve launch blockers",
-    );
+    expect(
+      stateIndicator.compareDocumentPosition(
+        screen.getByText("Resolve launch blockers"),
+      ),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
     expect(JSON.stringify(readOpenItemsTestCache("project-1"))).not.toContain(
       "THINKING",
@@ -2627,7 +2623,7 @@ describe("OpenItemsSection", () => {
       return { ...view, update: () => view.rerender(tree()) };
     };
 
-    it("shows the monitor's status beside its title, without its page open, and follows a pushed snapshot", async () => {
+    it("follows a pushed snapshot without the monitor's page open", async () => {
       const view = renderMonitorRow({
         kind: "status",
         status: "running",
@@ -2635,7 +2631,7 @@ describe("OpenItemsSection", () => {
       });
       expect(
         await screen.findByTestId("open-item-monitor-status"),
-      ).toHaveTextContent("Running");
+      ).toHaveAccessibleName("Running");
       await waitFor(() =>
         expect(useTaskMonitorRowSignalsMock).toHaveBeenLastCalledWith(
           "org-1",
@@ -2648,19 +2644,38 @@ describe("OpenItemsSection", () => {
         [monitorId]: { kind: "status", status: "needs_feedback", stale: false },
       });
       view.update();
+
       expect(
-        await screen.findByText("Needs feedback", {
-          selector: "[data-testid=open-item-monitor-status]",
-        }),
-      ).toBeInTheDocument();
+        screen.getByTestId("open-item-monitor-status"),
+      ).toHaveAccessibleName("Needs feedback");
     });
+
+    it.each(Object.entries(TASK_MONITOR_ROW_LABELS))(
+      "shows %s as one icon named %s, never as text",
+      async (status, name) => {
+        renderMonitorRow({
+          kind: "status",
+          status: status as TaskMonitorRowStatus,
+          stale: false,
+        });
+
+        const icon = await screen.findByRole("img", { name });
+        expect(icon).toHaveAttribute("data-status", status);
+        expect(icon).toHaveAttribute("data-stale", "false");
+        expect(screen.queryByText(name)).not.toBeInTheDocument();
+
+        await userEvent.hover(icon);
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(name);
+      },
+    );
 
     it("marks a last-known status as such", async () => {
       renderMonitorRow({ kind: "status", status: "paused", stale: true });
 
-      expect(
-        await screen.findByTestId("open-item-monitor-status"),
-      ).toHaveTextContent("Last known: Paused");
+      const icon = await screen.findByTestId("open-item-monitor-status");
+      expect(icon).toHaveAccessibleName("Last known: Paused");
+      expect(icon).toHaveAttribute("data-stale", "true");
+      expect(icon).toHaveStyle({ opacity: "0.6" });
     });
 
     it("shows no status when the monitor's state is unknown", async () => {
@@ -2673,6 +2688,123 @@ describe("OpenItemsSection", () => {
 
       expect(screen.queryByTestId("open-item-monitor-status")).toBeNull();
     });
+  });
+
+  describe("eval run row status", () => {
+    const sessionId = "885f5380-2285-5451-af9f-d9a4a474d503";
+
+    const mockRun = (status: EvalRunStatus, errors = 0) =>
+      vi.mocked(useEvalSessionStatuses).mockReturnValue({
+        [sessionId]: {
+          agentSessionId: sessionId,
+          runId: "run-1",
+          evalId: "eval-1",
+          status,
+          total: 30,
+          ended: 12,
+          errors,
+        },
+      });
+
+    const renderEvalRow = (currentState?: AgentSessionCurrentState) => {
+      useAgentSessionCurrentStatesMock.mockReturnValue({
+        currentStateById: currentState
+          ? {
+              [sessionId]: {
+                currentState,
+                revision: 1,
+                transitionedAt: "2026-07-24T11:00:00.000Z",
+              },
+            }
+          : {},
+        isFetching: false,
+      });
+      useAgentSessionOutputAttentionsMock.mockReturnValue({
+        [sessionId]: {
+          state: AgentSessionOutputAttentionState.MessageReady,
+          revision: 1,
+        },
+      } as unknown as ReturnType<typeof useAgentSessionOutputAttentions>);
+      localStorage.setItem(
+        "open-items:v1:project-1",
+        JSON.stringify({
+          version: 1,
+          items: [{ entityId: sessionId, entityType: "agent_session" }],
+        }),
+      );
+      const tree = () => (
+        <MemoryRouter>
+          <OpenItemsProvider
+            organizationId="org-1"
+            userId={openItemsTestUserId()}
+            projectId="project-1"
+          >
+            <OpenItemsSection organizationId="org-1" projectId="project-1" />
+          </OpenItemsProvider>
+        </MemoryRouter>
+      );
+      const view = render(tree());
+
+      return { update: () => view.rerender(tree()) };
+    };
+
+    it("shows one icon per run state, following the run as it changes", async () => {
+      mockRun(EvalRunStatus.Queued);
+      const view = renderEvalRow();
+      const icon = () => screen.getByTestId("open-item-eval-status");
+
+      await screen.findByTestId("open-item-eval-status");
+      expect(icon()).toHaveAttribute("data-status", "queued");
+      expect(icon()).toHaveAccessibleName("eval.page.runs.status.QUEUED");
+      expect(icon()).toHaveTextContent("");
+
+      const changes = [
+        [EvalRunStatus.Running, 0, "running"],
+        [EvalRunStatus.Finished, 0, "finished"],
+        [EvalRunStatus.Finished, 2, "finished_with_errors"],
+        [EvalRunStatus.Stopped, 0, "stopped"],
+      ] as const;
+      for (const [status, errors, shown] of changes) {
+        mockRun(status, errors);
+        view.update();
+        expect(icon()).toHaveAttribute("data-status", shown);
+      }
+    });
+
+    it.each([EvalRunStatus.Queued, EvalRunStatus.Running])(
+      "lets the %s run icon stand for session activity, keeping New response",
+      async (status) => {
+        mockRun(status);
+        renderEvalRow(AgentSessionCurrentState.Thinking);
+
+        await screen.findByTestId("open-item-eval-status");
+        expect(
+          screen.queryByTestId("agent-session-current-state-indicator"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.getByTestId("agent-session-output-attention-indicator"),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      [EvalRunStatus.Running, AgentSessionCurrentState.AwaitingApproval],
+      [EvalRunStatus.Finished, AgentSessionCurrentState.Thinking],
+    ])(
+      "shows a %s run beside a session that is %s, each named on hover",
+      async (status, currentState) => {
+        mockRun(status);
+        renderEvalRow(currentState);
+
+        await screen.findByTestId("open-item-eval-status");
+        await userEvent.hover(
+          screen.getByTestId("agent-session-current-state-indicator"),
+        );
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          getAgentSessionCurrentStatePresentation(currentState).ariaLabel,
+        );
+      },
+    );
   });
 
   it("backfills the dedicated Task Monitor icon for an existing definition", async () => {
@@ -4464,6 +4596,78 @@ describe("OpenItemsSection", () => {
     );
     expect(useAgentSessionMock).not.toHaveBeenCalled();
     expect(useServiceMock).not.toHaveBeenCalled();
+  });
+
+  it("opens an eval run's page from its coordinator row, nested and highlighted under its Eval", async () => {
+    const evalId = "e8a970e8-3ee8-5d4f-a62e-d273e23779ab";
+    const coordinatorId = "885f5380-2285-5451-af9f-d9a4a474d503";
+    const runId = "155464cd-7395-55bc-8e6d-8d97a0f13c0c";
+    localStorage.setItem(
+      "open-items:v1:project-1",
+      JSON.stringify({
+        version: 1,
+        items: [
+          {
+            entityId: evalId,
+            entityType: "task",
+            presentation: {
+              kind: "task",
+              label: "Research accuracy",
+              taskType: "EVAL",
+            },
+          },
+          {
+            entityId: coordinatorId,
+            entityType: "agent_session",
+            lineage: [{ entityType: "task", entityId: evalId }],
+            presentation: {
+              kind: "agent_session",
+              label: "Eval run",
+              sessionType: AgentSessionType.ProjectConversation,
+              evalRunRoute: { evalId, runId },
+            },
+          },
+        ],
+      }),
+    );
+    currentCanonicalPageMock.mockReturnValue(
+      createEntityActivation("agent_session", coordinatorId, null),
+    );
+
+    render(
+      <MemoryRouter>
+        <OpenItemsProvider
+          organizationId="org-1"
+          userId={openItemsTestUserId()}
+          projectId="project-1"
+        >
+          <OpenItemsSection organizationId="org-1" projectId="project-1" />
+          <CanonicalOpenItemsReady />
+        </OpenItemsProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("canonical-open-items-ready")).toHaveAttribute(
+        "data-ready",
+        "true",
+      ),
+    );
+
+    expect(
+      await screen.findByRole("link", { name: /Eval run/ }),
+    ).toHaveAttribute(
+      "href",
+      `/projects/project-1/evals/${evalId}/runs/${runId}`,
+    );
+    const runRow = screen.getByTestId(
+      `open-item-agent_session-${coordinatorId}`,
+    );
+    expect(runRow).toHaveAttribute("data-active", "true");
+    expect(runRow).toHaveAttribute("data-depth", "1");
+    expect(screen.getByTestId(`open-item-task-${evalId}`)).toHaveAttribute(
+      "data-depth",
+      "0",
+    );
   });
 
   it.each([AgentSessionType.Coding, AgentSessionType.EntityConversation])(

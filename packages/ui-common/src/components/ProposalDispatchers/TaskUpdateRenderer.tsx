@@ -125,6 +125,8 @@ export const TaskUpdateRenderer: React.FC<{
     proposal.projectId,
     existing.type,
   );
+  const showFinalContent =
+    presentationAction !== ProposalAction.VersionedUpdate;
   const { isApplied, collapsible, expanded, toggleExpanded } =
     useUpdateProposalExpansion(
       inputProposal,
@@ -132,6 +134,7 @@ export const TaskUpdateRenderer: React.FC<{
       presentationAction,
       hideDiff,
       !!overrides?.startExpanded,
+      !!overrides?.hideHeader,
     );
   const resolvedDiffMode = resolveDiffDefaultViewMode(
     existing.type,
@@ -381,7 +384,7 @@ export const TaskUpdateRenderer: React.FC<{
           <Typography variant="caption" color="text.secondary">
             {section.label}
           </Typography>
-          {isApplied ? (
+          {isApplied && showFinalContent ? (
             <EvalCaseInputsSection
               content={section.proposedValue}
               mentionConfig={modeMentionConfig}
@@ -644,7 +647,7 @@ export const TaskUpdateRenderer: React.FC<{
                   <Alert severity="warning">
                     One or more current or proposed services are unavailable.
                   </Alert>
-                ) : isApplied ? (
+                ) : isApplied && showFinalContent ? (
                   <Stack spacing={1.5} sx={{ px: 1 }}>
                     {hasGeneralChanges ? (
                       <MarkdownRenderer allowMentionEscapes>

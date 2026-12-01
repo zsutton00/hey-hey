@@ -205,23 +205,25 @@ const resetState = (): void => {
   codexState.createdRunnerDependencies = [];
 };
 
-it('owns one Antigravity runner per Run and rejects repository-bound prompts and resumes', async () => {
+it('never starts Antigravity while it is turned off, for prompts, resumes or skill reads', async () => {
   resetState();
   const facade = buildFacade();
   const run = buildRun({ provider: 'antigravity' });
   const runner = facade.forRun(run);
-  expect(facade.forRun(run)).toBe(runner);
-  expect(run.setRunner).toHaveBeenCalledExactlyOnceWith(runner);
-  const session = stubSession({
-    provider: 'antigravity',
-    services: [{ id: 'service-1', path: '/repo' }],
-  });
+  const startPrompt = vi.spyOn(runner, 'runPrompt');
+  const startResume = vi.spyOn(runner, 'resumeSession');
+  const session = stubSession({ provider: 'antigravity' });
+
   await expect(facade.runPrompt(run, buildRunArgs({ session }))).rejects.toMatchObject({
-    code: 'ANTIGRAVITY_CONTAINMENT_REQUIRED',
+    code: 'ANTIGRAVITY_TURNED_OFF',
   });
   await expect(facade.resumeSession(run, buildResumeArgs({ session }))).rejects.toMatchObject({
-    code: 'ANTIGRAVITY_CONTAINMENT_REQUIRED',
+    code: 'ANTIGRAVITY_TURNED_OFF',
   });
+  await expect(facade.listSkills(run)).rejects.toMatchObject({ code: 'ANTIGRAVITY_TURNED_OFF' });
+
+  expect(startPrompt).not.toHaveBeenCalled();
+  expect(startResume).not.toHaveBeenCalled();
 });
 
 describe('SessionRunnerFacade — ToolRuleStore ownership', () => {

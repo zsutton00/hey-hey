@@ -39,8 +39,14 @@ import {
   parseProjectReportPreparedEvidence,
   stampProjectReportCoverage,
 } from '../project-report/project-report-submission';
-import type { PassThroughSubmissionToolDeclaration, SubmissionToolExecuteContext } from './types';
+import {
+  SubmissionToolCorrectableError,
+  type PassThroughSubmissionToolDeclaration,
+  type SubmissionToolExecuteContext,
+} from './types';
 import type { Run } from '../../run/run';
+import type { ReportChainEntry } from '../../run/types';
+import { isReviewFollowUpReportType } from '../prompts/report-chain';
 import { parseFeatureSyncDecisionReport } from './feature-sync-decision/schemas';
 import type { ImplementReportDecision } from '../../turn/turn-change-record';
 
@@ -308,11 +314,50 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       if (run.activeTurn?.handler.promptType !== 'code_review') {
         throw new Error('CHANGE_WALKTHROUGH requires an active Review');
       }
+      if (args['schemaVersion'] !== undefined && args['schemaVersion'] !== 2) {
+        throw new SubmissionToolCorrectableError({
+          reason: 'Review saves CHANGE_WALKTHROUGH with schemaVersion 2',
+          findings: [
+            {
+              field: 'schemaVersion',
+              code: 'schemaVersion',
+              reason: `schemaVersion ${String(args['schemaVersion'])} is not the walkthrough version Review writes`,
+              correction: 'Set schemaVersion to 2 with the V2 flow payload, then submit again.',
+            },
+          ],
+        });
+      }
       const payload = parseChangeWalkthroughPayload(
         withHostOwnedWalkthroughFields(args['payload']),
       );
-      args = { ...args, payload: await verifyChangeWalkthrough(payload, run.session, this.now()) };
+      args = {
+        ...args,
+        schemaVersion: 2,
+        payload: await verifyChangeWalkthrough(payload, run.session, this.now()),
+      };
       this.logger.debug('local.review.walkthrough.sources_checked', { runId: run.runId });
+    }
+
+    // Other Turns may still save historical REVIEW shapes; an active Review writes V4 only.
+    if (
+      args['reportType'] === ReportType.Review &&
+      run.activeTurn?.handler.promptType === 'code_review'
+    ) {
+      if (args['schemaVersion'] !== undefined && args['schemaVersion'] !== 4) {
+        throw new SubmissionToolCorrectableError({
+          reason: 'Review saves REVIEW with schemaVersion 4',
+          findings: [
+            {
+              field: 'schemaVersion',
+              code: 'schemaVersion',
+              reason: `schemaVersion ${String(args['schemaVersion'])} is not the version Review writes`,
+              correction:
+                'Set schemaVersion to 4 with the assessment, findings and questions payload, including assessment.featureRequirements (empty when no requirement names the task) and rating each finding by behaviorMismatch, frequency and productImpact, then submit again.',
+            },
+          ],
+        });
+      }
+      args = { ...args, schemaVersion: 4 };
     }
 
     const decision = parseFeatureSyncDecisionReport(args);
@@ -450,11 +495,14 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     const audience: 'EXTERNAL' | 'INTERNAL' =
       args['audience'] === 'WORKFLOW_ONLY' ? 'INTERNAL' : 'EXTERNAL';
 
+    const retainedForFollowUps = isReviewFollowUpReportType(reportType);
     const chainEntry = {
-      createdAt: this.now(),
+      createdAt: result.createdAt ?? this.now(),
       phase,
       reportId: result.reportId,
-      ...(reportType === ReportType.Implement ? { sourceRunId: run.runId } : {}),
+      ...(reportType === ReportType.Implement || retainedForFollowUps
+        ? { sourceRunId: run.runId }
+        : {}),
       reportType: reportType as ReportType,
       summary: String(payload?.['summary'] ?? ''),
       audience,
@@ -463,9 +511,31 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     if (reportType === ReportType.Implement) {
       await run.reportProvenance.recordEntry(chainEntry);
     }
+    if (retainedForFollowUps) {
+      await this.retainReviewReference(run, chainEntry);
+    }
     run.appendReportChainEntry(chainEntry);
     if (reportType === ReportType.Plan) run.observePersistedPlanReady(result.reportId);
     return result;
+  }
+
+  /**
+   * Later coding replies list Review's reports after a restart from this
+   * journal. The report is already saved, so a local write failure must not
+   * turn Review's save into an error; the platform history still has it.
+   */
+  private async retainReviewReference(run: Run, entry: ReportChainEntry): Promise<void> {
+    try {
+      await run.reportProvenance.recordEntry(entry);
+    } catch (error) {
+      this.logger.warn('local.run.create_report.review_reference_not_retained', {
+        runId: run.runId,
+        reportId: entry.reportId,
+        reportType: entry.reportType,
+        createdAt: entry.createdAt,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private async create(

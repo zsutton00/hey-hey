@@ -1,6 +1,7 @@
 import { buildServicesContextBlock, type ServicesContextInput } from './common';
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
+import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
 
 export interface ReviewPromptInput extends ServicesContextInput {
   touchedFiles: readonly string[];
@@ -9,6 +10,10 @@ export interface ReviewPromptInput extends ServicesContextInput {
   recentUserReplies?: ReadonlyArray<RecentUserReply>;
   userMessage?: string;
   integrationContext?: ReviewIntegrationContext;
+  /** Absent when the session has no originating task. */
+  fulfilledRequirements?: ReviewFulfilledRequirements;
+  /** False when this run was asked to skip the change walkthrough. Absent means true. */
+  includeWalkthrough?: boolean;
 }
 
 const buildRecentUserRepliesSection = (
@@ -33,12 +38,119 @@ ${replies}
 This context informs the assessment. It does not permit edits or expand approved Service scope.`;
 };
 
+/** How a cited requirement is judged. */
+const REQUIREMENT_ROW_RULES = [
+  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong, No evidence when you could not verify it.",
+  '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies.',
+  '- The citation says what to check. It is not evidence.',
+  '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
+].join('\n');
+
+const NO_REQUIREMENT_ROWS = 'Save `assessment.featureRequirements` as an empty array.';
+
+/** The cited requirements to check one by one, or why none are listed. */
+const buildFulfilledRequirementsSection = (
+  fulfilled: ReviewFulfilledRequirements | undefined,
+): string => {
+  const heading = '## Feature Requirements This Task Fulfills';
+
+  if (!fulfilled) {
+    return `${heading}\nThis session has no originating task, so no requirement names one. ${NO_REQUIREMENT_ROWS}`;
+  }
+
+  if (fulfilled.status === 'unavailable') {
+    return `${heading}\nThe platform could not list the requirements that name the originating task \`${fulfilled.taskId}\` in fulfilledBy (${fulfilled.cause}). Read the governing Features yourself and save one \`assessment.featureRequirements\` row for each requirement you find that names it there. Say in the reply that the list could not be loaded, so these rows may be incomplete.\n\n${REQUIREMENT_ROW_RULES}`;
+  }
+
+  const sections = [heading];
+
+  if (fulfilled.requirements.length > 0) {
+    const rows = fulfilled.requirements.map(({ featureId, featureName, requirement }) => ({
+      featureId,
+      featureName,
+      requirementId: requirement.id,
+      requirement: requirement.statement,
+      otherFulfillers: requirement.fulfilledBy.filter(
+        (citation) => citation.entityId !== fulfilled.taskId,
+      ),
+      designedBy: requirement.designedBy,
+      contracts: requirement.contracts,
+    }));
+    sections.push(
+      `These current requirements name the originating task \`${fulfilled.taskId}\` in fulfilledBy, including any on Features outside its parent chain. After the task outcome and acceptance criteria, check each one and save exactly one \`assessment.featureRequirements\` row for it, copying featureId, featureName, requirementId and requirement exactly.`,
+      '',
+      REQUIREMENT_ROW_RULES,
+      '',
+      '```json',
+      JSON.stringify(rows, null, 2),
+      '```',
+    );
+  } else if (fulfilled.unreadableFeatures.length === 0) {
+    sections.push(
+      `No current Feature requirement names the originating task in fulfilledBy. ${NO_REQUIREMENT_ROWS}`,
+    );
+  }
+
+  if (fulfilled.unreadableFeatures.length > 0) {
+    sections.push(
+      '',
+      `The requirements of these Features mention the task but could not be read, so whether they name it in fulfilledBy is unknown. Read them if you can, add a row for each requirement that does, and name any you could not read in the reply:`,
+      ...fulfilled.unreadableFeatures.map(
+        ({ featureId, featureName, reason }) =>
+          `- ${JSON.stringify(featureName)} (\`${featureId}\`): ${reason}`,
+      ),
+    );
+  }
+
+  return sections.join('\n');
+};
+
+/** The required CHANGE_WALKTHROUGH instructions, kept whole so they can be included or left out as one block. */
+const buildChangeWalkthroughSection = (): string =>
+  [
+    '## Guided change explanation',
+    '',
+    "Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. They can follow logic but cannot decode an unexplained noun. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.",
+    '',
+    'Keep the report `summary` to one sentence stating what the Run set out to do.',
+    '',
+    '### Steps',
+    '',
+    'Put the main story in `steps`, ordered by the flow, not by file or importance. Only changed parts are steps. When the flow passes through parts that did not change between two steps, summarize them in the later step\'s `bridgeBefore` in a sentence or two, without explaining each one. For example, when a change touches the form that collects an order and the job that ships it, the shipping step\'s `bridgeBefore` might read: "The order is then priced and charged as before, and the charged order is queued for shipping." Leave `bridgeBefore` out when the step follows directly from the previous one.',
+    '',
+    'For each step:',
+    '- `name`: the part as it appears in the code.',
+    '- `role`: what it does in the product. Do not assume the reviewer knows any part, however obvious its name seems; "transition service" alone is vague, while "Moves a message from one delivery state to the next, such as queued to sent or sent to bounced" is clear.',
+    '- `whatChanged`: in plain language, what changed in this part and why. Explain reasons supported by the task, latest applicable user intent, or available implementation evidence; identify unsupported rationale as an assumption.',
+    '- `walkthrough`: ordered literal code excerpts that follow the change through this part, each with its explanation.',
+    "- `behavioralConsequence`: the observable behavior this step's change produces.",
+    '',
+    'Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave `steps` empty.',
+    '',
+    '### Diagram Elements',
+    '',
+    "Where a step's part is, or is part of, a step in a Diagram, point it at that Diagram Element through `diagramElementRefs` (each `{\"diagramElementId\": ...}`). Read the graph directly; no Project Assistant report is needed. Collect the identities the Run can be linked through: the originating task, the Services of the touched files, and the Contracts that govern the changed behavior (from the task's and its Features' links). Call `find_diagram_elements` with them in batches of at most 20 identities (its limit), one batch when there are 20 or fewer, and keep the results of every batch that succeeds; use `get_diagram` to read a returned Diagram when you need to confirm what an element is. Attach an element's id to a step only when the lookup returned that element for the identity the step's part belongs to: the part's Service, a Contract the part implements or consumes, or the originating task for the part that delivers that task's step. Never match on similar names or a plausible-looking diagram, and never add an element the lookup did not return. Leave `diagramElementRefs` empty when nothing was returned; such a step stays in the flow exactly as it would otherwise. Finding no Diagram or element is normal and never blocks the review or the walkthrough. A failed batch is not a finding: it only costs the pointers that batch would have returned, so continue with the rest.",
+    '',
+    '### Supporting changes',
+    '',
+    'Keep tests, database migrations, API specification files, generated code, and bookkeeping such as wiring and configuration out of the steps so they do not interrupt the story. Put them in `supportingChanges`, grouped by `kind` (TESTS, DATABASE, API_CONTRACT, GENERATED, BOOKKEEPING or OTHER), each change with a title, a short explanation of what it does for the main story, and excerpts only when the code helps. Do not substitute a file inventory or verification checklist. When a supporting file carries behavior the story depends on, such as a schema change that alters what is accepted, make it a step instead.',
+    '',
+    '### Excerpts',
+    '',
+    "Copy excerpts from code you inspected. Identify the Service, normalized repository-relative file, inclusive line range, language, and source version. Use the target Run's resolved Service workspaces, including worktrees. Include previous code only when comparison helps and identify its full immutable Git commit revision explicitly. Do not describe historical code as current or an unresolved reference as verified. Source checking is per excerpt: retain independent valid excerpts and findings when another source is unavailable.",
+    '',
+    '### Saving',
+    '',
+    "Save this explanation as a CHANGE_WALKTHROUGH report with `schemaVersion: 2` through the existing report submission path; consult its live definition first. Omit `targetRunId` and each excerpt's `verification`: the host stamps the target Run from this Review and computes source verification per excerpt, so neither is established by an agent assertion. An excerpt the host cannot verify stays in the report marked unresolved. Create the CHANGE_WALKTHROUGH report; it is required. Put the explanation only in the report and do not restate it in your reply. The report holds only the explanation of the changes; findings, questions and recommended corrections or decisions belong in the REVIEW report. Prior Messages, Plan reports, and Implement reports are not prerequisites. This explanation does not permit source or other project artifact edits or change Service authority, canonical file membership, or monitor routing.",
+  ].join('\n');
+
 export const buildReviewPrompt = (input: ReviewPromptInput): string => {
+  const { includeWalkthrough = true } = input;
   const sections: string[] = [];
 
   sections.push('# Review');
   sections.push(
-    'Judge whether the coding session delivers the behavior required by the originating task, governing Feature requirements and Contracts, and latest applicable user intent. Trace the affected behavior through implementation and test evidence, including relevant unchanged components. Report findings and recommended changes. Do not edit code, tests, configuration or project artifacts, apply fixes, or commit.',
+    "Judge whether the coding session delivered its task. Check the originating task's acceptance criteria and stated outcome first, then the governing Feature requirements and Contracts the task touches, in light of the latest applicable user intent. Report findings, questions and recommended changes. Do not edit code, tests, configuration or project artifacts, apply fixes, or commit.",
   );
 
   const servicesContext = buildServicesContextBlock(input);
@@ -53,9 +165,9 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
         '1. Trace the request paths and data flows across the affected Service boundary.',
         '2. Identify shared events or payloads and verify that producers and consumers agree on their shape and meaning.',
         '3. Look for an existing agreement in a Contract, design doc, or feature description and cite it when evaluating the boundary.',
-        '4. If the boundary has no documented agreement, surface `needs documentation` in the final summary without blocking Review or creating documentation.',
+        '4. If the boundary has no documented agreement, raise `needs documentation` as a question in the REVIEW report without blocking Review or creating documentation.',
         '',
-        'This check supplies evidence only. It does not change the non-editing boundary, approved Service workspace roots, or optional REVIEW Report behavior below.',
+        'This check supplies evidence only. It does not change the non-editing boundary, approved Service workspace roots, or the REVIEW report behavior below.',
       ].join('\n'),
     );
   }
@@ -91,7 +203,44 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
 
   sections.push('\n## Scope');
   sections.push(
-    'Assess the behavior delivered or affected by the originating session. Follow relevant dependencies beyond the changed lines where necessary to establish correctness. Distinguish issues introduced by the session from pre-existing issues and separate additional suggestions from changes needed to fulfill the agreed work.',
+    [
+      'Assess the behavior delivered or affected by the originating session. Do not look for edge cases beyond the task, its acceptance criteria, and the governing requirements and Contracts it touches. Follow dependencies beyond the changed lines only to confirm or rule out a specific criterion, requirement or finding, not to look for new ones. A confirmed break the session caused in existing behavior is still a finding.',
+      '',
+      'Distinguish issues introduced by the session from pre-existing issues and separate additional suggestions from changes needed to fulfill the agreed work.',
+    ].join('\n'),
+  );
+
+  sections.push('\n## Assessment');
+  sections.push(
+    [
+      'Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.',
+      '',
+      'Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
+    ].join('\n'),
+  );
+
+  sections.push(`\n${buildFulfilledRequirementsSection(input.fulfilledRequirements)}`);
+
+  sections.push('\n## Findings and Questions');
+  sections.push(
+    [
+      'A finding is a demonstrated defect: evidence from the code, tests, task, governing requirements, Contracts or recorded user decisions shows the behavior departs from what is expected, and a code-backed trigger makes it happen.',
+      '',
+      'Before reporting a defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.',
+      '',
+      'When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.',
+      '',
+      'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Report missing, skipped and failed checks in the reply. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says full verification is off for a monitored Review, name each check this environment cannot perform in the reply as left for the user, with what they can do to verify it.',
+    ].join('\n'),
+  );
+
+  sections.push('\n## Finding Ratings');
+  sections.push(
+    [
+      'The REVIEW report defines the three ratings: Behavior Mismatch, Frequency and Product Impact. Judge each on its own. Product Impact is what one occurrence costs the person using the product, never how serious the code flaw is and never multiplied by Frequency: a list changing while someone pages through it is ordinary product behavior. How sure you are decides whether to file a finding; it is not a rating.',
+      '',
+      'Never give a finding a severity, priority, score or other combined value, never order findings by rating, and do not apply any shared uncertainty severity scale to them. No rating authorizes an edit.',
+    ].join('\n'),
   );
 
   sections.push('\n## Instruction Scope');
@@ -99,20 +248,15 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     'Repository instructions, project conventions, quality standards, and verification requirements govern the assessment. They do not permit edits or expand approved Service workspaces. Use authoritative resolved workspace roots; host checkouts outside resolved worktree roots remain unauthorized. Checks are evidence, not work queues.',
   );
 
-  sections.push('\n## Severity Policy');
-  sections.push(
-    'For each finding, state its severity, the affected behavior, supporting evidence, and recommended correction or decision. Severity determines prominence and urgency; it never authorizes edits.',
-  );
-
   sections.push('\n## Verification');
   sections.push(
-    'Independently evaluate the evidence for each affected governing Feature requirement and Contract. Look for plausible violations the tests would miss, including omitted behavior, unrealistic inputs and mocks that bypass essential interactions.\n\nInspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If demonstrating a suspected issue requires changes, describe the proposed test and mark the issue as unconfirmed. Report what the evidence demonstrates, what remains unverified, and any failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.',
+    'Independently evaluate the evidence for each acceptance criterion and each governing Feature requirement and Contract in scope. Check whether their tests would fail if the behavior broke, looking for omitted behavior, unrealistic inputs and mocks that bypass essential interactions.\n\nInspect existing tests and run relevant checks where needed. Do not modify files to establish a finding. If settling a concern would need a new test, describe that test: when a criterion or the task outcome lacks evidence, record No evidence in the Assessment; otherwise raise the concern as a question if you established its trigger, and leave it out if you did not. Report in the reply what the checks demonstrate, what remains unverified, and any missing, skipped or failed checks. Do not repair failures or treat passing checks alone as proof of fulfillment.',
   );
 
   sections.push('\n## How to work');
   sections.push(
     [
-      'You are strictly one-shot: never interact with the user mid-turn. Do not ask questions, request confirmation, or pause for input.',
+      'You are strictly one-shot: never interact with the user mid-turn. Do not request confirmation or pause for input; put open questions in the REVIEW report.',
       '',
       'Before deciding a review is blocked, ground yourself in the repo using Read, Grep, Glob, and any available MCP search tools — most missing context is recoverable from the code.',
       '',
@@ -130,7 +274,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
         '- Partly right: call `update_hint` with corrected text. Its connections and origin are kept.',
         '- Nothing salvageable: call `delete_hint`.',
         '',
-        'Act only on hints the tools return; never touch a hint you cannot read. Hint review is silent: do not mention it in the reply or in either report.',
+        'Act only on hints the tools return; never touch a hint you cannot read. Hint review is silent: do not mention it in the reply or in any report.',
       ].join('\n'),
     );
   }
@@ -145,26 +289,32 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
             '- Hints are the only exception: correct or delete them as described under Hint Review. They are agent-editable notes, not project artifacts.',
           ]
         : []),
-      '- Saving reports through the existing submission path remains permitted. The required CHANGE_WALKTHROUGH is the explicit exception to the prohibition on editing project artifacts; REVIEW remains optional.',
+      includeWalkthrough
+        ? '- Saving reports through the existing submission path remains permitted. The required REVIEW and CHANGE_WALKTHROUGH reports are the explicit exceptions to the prohibition on editing project artifacts.'
+        : '- Saving reports through the existing submission path remains permitted. The required REVIEW report is the explicit exception to the prohibition on editing project artifacts.',
     ].join('\n'),
   );
 
-  sections.push('\n## Summary Format');
+  sections.push('\n## Review Report');
   sections.push(
     [
-      'Return:',
-      '',
-      '- **Assessment:** whether the affected behavior fulfills the agreed work, with material qualifications.',
-      '- **Findings:** issues ordered by severity, each with evidence and a recommended correction or decision. Distinguish confirmed defects from suspected issues, missing evidence and unresolved intent.',
-      '- **Verification:** checks run or existing results inspected, their outcomes, and remaining gaps.',
-      '',
-      'If no issues were found, state what was assessed and the limits of the evidence.',
-      'Do not include the change explanation in this message; it belongs only in the CHANGE_WALKTHROUGH report.',
+      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 4` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
     ].join('\n'),
   );
 
+  sections.push('\n## Reply');
   sections.push(
-    '## Guided change explanation\n\nExplain the target Run\'s important changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system\'s internal names. They can follow logic but cannot decode an unexplained noun. Organize the explanation into ordered groups of coherent behavioral changes, ranked by their importance to understanding the delivered behavior. Give a small but consequential edit substantive treatment. Group repetitive supporting plumbing, bookkeeping, tests, database, and OpenAPI work compactly where useful; do not substitute a file inventory or verification checklist.\n\nKeep the report `summary` to one sentence stating what the Run set out to do. Define the parts of the system the changes touch in the report\'s `parts` list, one entry per part: `name` as it appears in the code, `role` as what it does in the product, and `relations` as how it relates to the other listed parts. List only parts the changes mention. Do not assume the reviewer knows any part, however obvious its name seems; a name like "transition service" alone is vague. For example: `{"name": "transition-service", "role": "Moves a message from one delivery state to the next, such as queued to sent or sent to bounced.", "relations": "The mail delivery service calls it after every send attempt and uses the result to decide whether to retry."}`. Afterward use the defined names consistently and introduce no noun without defining it.\n\nWhere a part is, or is part of, a step in a Diagram, point it at that Diagram Element through its `diagramElementRefs` (each `{"diagramElementId": ...}`). Read the graph directly; no Project Assistant report is needed. Collect the identities the Run can be linked through: the originating task, the Services of the touched files, and the Contracts that govern the changed behavior (from the task\'s and its Features\' links). Call `find_diagram_elements` with them in batches of at most 20 identities (its limit), one batch when there are 20 or fewer, and keep the results of every batch that succeeds; use `get_diagram` to read a returned Diagram when you need to confirm what an element is. Attach an element\'s id to a part only when the lookup returned that element for the identity the part belongs to: the part\'s Service, a Contract the part implements or consumes, or the originating task for the part that delivers that task\'s step. Never match on similar names or a plausible-looking diagram, and never add an element the lookup did not return. Leave `diagramElementRefs` empty when nothing was returned; finding no Diagram or element is normal and never blocks the review or the walkthrough. A failed batch is not a finding: it only costs the pointers that batch would have returned, so continue with the rest.\n\nFor each change, give a title and only the system context needed to understand it. Follow the relevant data or control flow through ordered literal code excerpts, placing an explanation immediately beneath each excerpt. A change may span files and a file may support more than one change. Finish each change with an explicit observable behavioral consequence. Explain reasons supported by the task, latest applicable user intent, or available implementation evidence; identify unsupported rationale as an assumption.\n\nCopy excerpts from code you inspected. Identify the Service, normalized repository-relative file, inclusive line range, language, and source version. Use the target Run\'s resolved Service workspaces, including worktrees. Include previous code only when comparison helps and identify its full immutable Git commit revision explicitly. Do not describe historical code as current or an unresolved reference as verified. Source checking is per excerpt: retain independent valid excerpts and findings when another source is unavailable.\n\nUse CHANGE_WALKTHROUGH when saving this explanation through the existing report submission path; consult its live definition first. Omit `targetRunId` and each excerpt\'s `verification`: the host stamps the target Run from this Review and computes source verification per excerpt, so neither is established by an agent assertion. An excerpt the host cannot verify stays in the report marked unresolved. Create the CHANGE_WALKTHROUGH report; it is required. Put the explanation only in the report and do not restate it in your reply. The report holds only the explanation of the changes; findings and recommended corrections or decisions stay in the reply. Prior Messages, Plan reports, and Implement reports are not prerequisites. This explanation does not permit source or other project artifact edits or change Service authority, canonical file membership, Review dispositions, or monitor routing.',
+    'The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Missing, skipped and failed checks are reported here.',
   );
+  if (!includeWalkthrough) {
+    sections.push(
+      'No change walkthrough is requested for this run: do not save a CHANGE_WALKTHROUGH report or explain the changes.',
+    );
+  }
+
+  if (includeWalkthrough) {
+    sections.push(buildChangeWalkthroughSection());
+  }
+
   return sections.join('\n');
 };

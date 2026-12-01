@@ -13,7 +13,7 @@
  *    (`featureSyncAnalyzeActions`) re-validate each action payload.
  *
  * No platform HTTP calls happen in `prepare()` — the agent uses the
- * already-mounted platform MCP tools (`get_context`, `search_features`, etc.)
+ * already-mounted platform MCP tools (`get_context`, `unified_search`, etc.)
  * to gather what it needs.
  */
 

@@ -169,6 +169,13 @@ UnifiedEmbeddingsSearchFilters:
       type: array
       items:
         type: string
+    templates:
+      type: array
+      items:
+        $ref: "./design-docs.yaml#/DesignDocTemplate"
+      description: >-
+        Design document templates forwarded to the embeddings service. Only
+        design documents carry a template.
     taskTypes:
       type: array
       items:

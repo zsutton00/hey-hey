@@ -24,6 +24,19 @@ describe('toStoredTriggerFrame', () => {
     expect(stored.event).toMatchObject({ payload: { runtime } });
   });
 
+  it('keeps a Review opt-out from the walkthrough, so a restored input still skips it', () => {
+    const payload = {
+      handlerPromptType: 'code_review',
+      userMessage: '',
+      attachments: [],
+      includeWalkthrough: false,
+    };
+
+    const stored = toStoredTriggerFrame(null, followUp(payload), payload);
+
+    expect(stored.event).toMatchObject({ payload: { includeWalkthrough: false } });
+  });
+
   it('stores a follow-up without a selection without one', () => {
     const payload = { handlerPromptType: 'code_review', userMessage: '', attachments: [] };
 

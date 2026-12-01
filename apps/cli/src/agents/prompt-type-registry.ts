@@ -8,6 +8,7 @@ import { codingPlanHandler } from './coding-plan/coding-plan.handler';
 import { CommitHandler } from './commit/commit.handler';
 import { dailySessionCoachHandler } from './daily-session/daily-session-coach.handler';
 import { debugHandler } from './debug';
+import { systemDesignHandler } from './system-design/system-design.handler';
 import { quickHandler } from './quick/quick.handler';
 import { designDocRefinerHandler } from './design-doc-refiner/design-doc-refiner.handler';
 import {
@@ -130,6 +131,7 @@ const createHandlerBuilders = (
   staticHandler(LocalPromptType.FreeForm, freeFormHandler),
   staticHandler(LocalPromptType.Debug, debugHandler),
   staticHandler(LocalPromptType.Research, researchHandler),
+  staticHandler(LocalPromptType.SystemDesign, systemDesignHandler),
   staticHandler(LocalPromptType.Quick, quickHandler),
   staticHandler(LocalPromptType.DailySession, dailySessionCoachHandler),
   staticHandler(LocalPromptType.RollupProposal, rollupProposalHandler),

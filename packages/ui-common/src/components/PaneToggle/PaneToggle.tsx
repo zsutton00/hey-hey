@@ -13,6 +13,8 @@ import React from "react";
 export interface PaneToggleSegment<T extends string> {
   value: T;
   label: string;
+  /** When set, the segment cannot be turned on, and this says why. */
+  disabledReason?: string | null;
 }
 
 export interface PaneToggleProps<T extends string> {
@@ -38,8 +40,12 @@ export function PaneToggle<T extends string>({
     visibleValues.includes(segment.value),
   );
 
-  const handleToggle = (value: T): void => {
+  const handleToggle = (segment: PaneToggleSegment<T>): void => {
+    const { value } = segment;
     const isOn = visibleValues.includes(value);
+    if (!isOn && segment.disabledReason) {
+      return;
+    }
 
     if (isOn && shown.length === 1) {
       return;
@@ -94,7 +100,12 @@ export function PaneToggle<T extends string>({
           }}
         >
           {segments.map((segment) => (
-            <MenuItem key={segment.value} value={segment.value}>
+            <MenuItem
+              key={segment.value}
+              value={segment.value}
+              disabled={Boolean(segment.disabledReason)}
+              title={segment.disabledReason ?? undefined}
+            >
               {segment.label}
             </MenuItem>
           ))}
@@ -119,15 +130,20 @@ export function PaneToggle<T extends string>({
       {segments.map((segment) => {
         const isOn = visibleValues.includes(segment.value);
         const isLastOn = isOn && shown.length === 1;
+        const unavailable = !isOn && Boolean(segment.disabledReason);
 
         return (
           <ButtonBase
             key={segment.value}
             aria-pressed={isOn}
-            aria-disabled={isLastOn}
+            aria-disabled={isLastOn || unavailable}
+            title={
+              unavailable ? (segment.disabledReason ?? undefined) : undefined
+            }
             data-testid="pane-toggle-segment"
             data-value={segment.value}
-            onClick={() => handleToggle(segment.value)}
+            data-disabled={unavailable || undefined}
+            onClick={() => handleToggle(segment)}
             disableRipple
             sx={{
               display: "inline-flex",
@@ -138,10 +154,14 @@ export function PaneToggle<T extends string>({
               borderRadius: 1.5,
               fontSize: "0.8125rem",
               fontWeight: isOn ? 600 : 400,
-              color: isOn ? "text.primary" : "text.secondary",
+              color: isOn
+                ? "text.primary"
+                : unavailable
+                  ? "text.disabled"
+                  : "text.secondary",
               bgcolor: isOn ? "background.paper" : "transparent",
               boxShadow: isOn ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              cursor: isLastOn ? "not-allowed" : "pointer",
+              cursor: isLastOn || unavailable ? "not-allowed" : "pointer",
               transition: "all 150ms ease",
               "&.Mui-focusVisible": {
                 outline: "2px solid",

@@ -26,6 +26,7 @@ export type AgentSessionRunnerErrorCode =
   | 'MISSING_CREDENTIAL'
   | 'SESSION_NOT_FOUND'
   | 'ANTIGRAVITY_CONTAINMENT_REQUIRED'
+  | 'ANTIGRAVITY_TURNED_OFF'
   | 'REPO_BINDING_MISSING'
   | 'PROVIDER_SESSION_ID_MISSING'
   | 'NO_ACTIVE_SESSION'
@@ -101,6 +102,12 @@ export interface RunPromptArgs {
    * (currently the Claude and Codex SDK runners); other runners ignore it.
    */
   additionalAllowedTools?: readonly string[];
+  /**
+   * This Turn's Hey Hey tools may return results above the provider's default
+   * output limit. Only the Codex runner reads it; Claude declares its allowance
+   * on each tool listing instead.
+   */
+  largeToolResults?: boolean;
   /** Turn-owned local platform MCP mount for this provider call. */
   browserMcpMount?: BrowserMcpMount;
   platformMcpProxyMount?: PlatformMcpProxyMount;
@@ -183,6 +190,8 @@ export interface ResumeArgs {
    * policy for the active handler.
    */
   additionalAllowedTools?: readonly string[];
+  /** See `RunPromptArgs.largeToolResults`. Codex configures it again on every resume. */
+  largeToolResults?: boolean;
   /** See `RunPromptArgs.platformMcpProxyMount`. */
   browserMcpMount?: BrowserMcpMount;
   platformMcpProxyMount?: PlatformMcpProxyMount;

@@ -23,6 +23,8 @@ export interface UseDiscussWalkthroughInput {
   prompt: string;
   /** Loads text into the mounted editor and submission state. */
   fillPrompt: (text: string) => void;
+  /** Name of the mode Start Conversation will start; null for Conversation. */
+  selectedModeLabel: string | null;
 }
 
 export interface DiscussWalkthroughBindings {
@@ -43,12 +45,13 @@ export function useDiscussWalkthrough({
   entity,
   prompt,
   fillPrompt,
+  selectedModeLabel,
 }: UseDiscussWalkthroughInput): DiscussWalkthroughBindings {
   const runtime = useGuidedWalkthroughRuntime();
   // A fresh instance (and fresh suggestion state) for every open.
   const modalInstanceId = useMemo<DiscussModalInstanceId | null>(
     () => (open ? createDiscussModalInstanceId() : null),
-    [open]
+    [open],
   );
   const [suggestion, setSuggestion] =
     useState<DiscussSuggestionState>(NO_SUGGESTION);
@@ -62,11 +65,11 @@ export function useDiscussWalkthrough({
   const startTargetRef = useRef<HTMLButtonElement>(null);
   useGuidableTarget(
     modalTargetAddress("discuss-prompt-editor", entity, modalInstanceId),
-    () => editorTargetRef.current
+    () => editorTargetRef.current,
   );
   useGuidableTarget(
     modalTargetAddress("discuss-start-conversation", entity, modalInstanceId),
-    () => startTargetRef.current
+    () => startTargetRef.current,
   );
 
   const events = runtime?.events ?? null;
@@ -107,7 +110,7 @@ export function useDiscussWalkthrough({
   const promptReady = isPromptReady(suggestion, prompt);
   const suggestionView = useMemo(
     () => viewSuggestion(suggestion, prompt),
-    [suggestion, prompt]
+    [suggestion, prompt],
   );
   useEffect(() => {
     const current = entityRef.current;
@@ -118,6 +121,7 @@ export function useDiscussWalkthrough({
       entity: current,
       modalInstanceId,
       promptReady,
+      selectedModeLabel,
       suggestion: suggestionView,
       guidanceContainer,
       offerSuggestion: handleOffer,
@@ -129,6 +133,7 @@ export function useDiscussWalkthrough({
     entityId,
     modalInstanceId,
     promptReady,
+    selectedModeLabel,
     suggestionView,
     guidanceContainer,
     handleOffer,
@@ -146,7 +151,7 @@ export function useDiscussWalkthrough({
         modalInstanceId,
       });
     },
-    [events, modalInstanceId]
+    [events, modalInstanceId],
   );
 
   return {
@@ -160,7 +165,7 @@ export function useDiscussWalkthrough({
 function modalTargetAddress(
   name: "discuss-prompt-editor" | "discuss-start-conversation",
   entity: GuidableEntity | null,
-  modalInstanceId: DiscussModalInstanceId | null
+  modalInstanceId: DiscussModalInstanceId | null,
 ): GuidableTargetAddress | null {
   return entity === null || modalInstanceId === null
     ? null

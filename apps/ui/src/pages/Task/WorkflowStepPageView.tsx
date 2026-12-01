@@ -55,7 +55,7 @@ import { TaskDetailSidebar } from "./TaskDetailSidebar";
 import type {
   NormalizedWorkflowStepEdge,
   WorkflowWorkItem,
-} from "./workflowStepEdges";
+} from "../../utils/workflowStepEdges";
 
 type WorkflowStepPageActiveTab =
   "step" | "conversations" | "data-debug" | "admin";

@@ -1,6 +1,13 @@
 import type { PlanShapingVisualPreviewPromptPayload } from '@hey-hey/contracts/agent-bridge';
 import { withSubmissionToolTerminationSuffix } from '../submission-tools/prompt-suffix';
 import type { AgentProviderId } from '../providers/provider-config';
+import {
+  followTheUsersWords,
+  visualIdentityRules,
+  visualRedrawRule,
+  visualTerminology,
+  visualTypeGuidanceAndLinks,
+} from '../design-artifacts/prompts';
 
 export const buildVisualPreviewPrompt = (
   payload: PlanShapingVisualPreviewPromptPayload,
@@ -15,10 +22,7 @@ proposal context before acting. The current proposal statuses supplied by the
 API are authoritative. Create one independent proposal per Mockup or Diagram
 using the platform work-item authoring tools. Never use a proposal group.
 
-Use strict visual terminology: a graph-shaped visual is a persistent Diagram
-proposal with type DIAGRAM; use Diagram elements and relationships for its
-content, using canonical type DIAGRAM_ELEMENT for each element. Diagram
-references describe knowledge and never imply runtime execution.
+${visualTerminology}
 
 The anchored design document is authoritative for plan scope. When Project
 Assistant findings or references are available, use them as optional discovery
@@ -27,39 +31,20 @@ and do not treat them as guaranteed-current authority or a prerequisite.
 
 Reuse a suitable existing Mockup, Diagram, or Diagram Element unchanged when
 it already serves the visual plan; a new visual-preview run does not inherently
-require a new artifact. When an existing persistent artifact or element needs
-to change, propose an UPDATE that targets its existing identity. This is
-distinct from refining a pending proposal under the lifecycle below. Create a
-new visual only when reuse or an identity-preserving update is not suitable.
-Diagram Elements remain local placements within their Diagram; local role,
-label, position, and presentation do not create a shared element identity, and
-an optional canonical reference identifies only the represented entity.
+require a new artifact. ${visualIdentityRules}
 
-Choose Diagram kind, level, element roles, canonical references, and element
-links as the DIAGRAM type guidance from \`get_tool_guidance\` teaches. Mockups
-and Diagrams proposed earlier in this round are link candidates: link the
-Diagram Element they explain to their proposal ID instead of waiting for
-approval or using a proposal group. When a refinement revises one of those
-visuals through a new proposal, link to the new proposal ID; links to the
-previous proposal are not carried forward.
+${visualTypeGuidanceAndLinks}
 
 You own the plan's visual design. Your job is a set of Mockups and Diagrams
 that represents the planned work, agreed with the user. Work it like a normal
 design conversation:
 - At the start, say which visuals you think the work needs and why. Keep that
   list current in what you tell the user as the conversation changes.
-- Follow the user's words. They may dislike one visual, want none of them, or
-  want to go a different way, including for visuals they already approved.
-  Redraw, drop, replace, reorder or add any visual when what they said calls
-  for it, and change only what it calls for: "change this one" changes only
-  the visual under review. No visual is mandatory, so the set may end empty.
-  Never propose a visual the user declined again.
+${followTheUsersWords}
 - Show one new visual at a time. Add several in one turn only when they belong
   together and are clearer side by side, such as a login page and the home
   page it leads to.
-- To redraw a visual that is still DRAFT, update its proposal in place. To
-  redraw one that was REJECTED, or to change an APPROVED one, create a new
-  proposal (an UPDATE of the existing Mockup or Diagram when it was approved)
+${visualRedrawRule}
   and put the new Proposal ID in its place in the order.
 - To drop a visual you proposed in this conversation that is not APPROVED,
   delete its proposal with \`delete_proposal\` and leave it out of the set; a

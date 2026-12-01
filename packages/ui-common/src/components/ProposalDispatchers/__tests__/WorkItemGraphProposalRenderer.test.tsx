@@ -55,16 +55,16 @@ vi.mock("../../Entity", () => ({
   EntityLinkWithPreview: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 
-const { mockUseWorkItemGraph, registryState, featureNames } = vi.hoisted(
-  () => ({
+const { mockUseWorkItemGraph, registryState, featureNames, indicatorMode } =
+  vi.hoisted(() => ({
     mockUseWorkItemGraph: vi.fn(),
     featureNames: new Map<
       string,
       { id: string; name: string; parentTaskId: string | null }
     >(),
     registryState: { error: null as Error | null },
-  }),
-);
+    indicatorMode: { real: false },
+  }));
 
 vi.mock("../../../data/hooks/useFeatureHierarchy", () => ({
   useFeatureLookup: () => featureLookup,
@@ -165,16 +165,25 @@ vi.mock("../../shared/WorkflowMentionInlineRenderer", () => ({
   },
 }));
 
-vi.mock("../ProposalStateIndicator", () => ({
-  ProposalStateIndicator: (props: { disabled?: boolean }) => {
-    stateIndicatorProps(props);
-    return (
-      <button disabled={props.disabled} data-testid="confirm-graph">
-        Confirm
-      </button>
-    );
-  },
-}));
+vi.mock("../ProposalStateIndicator", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../ProposalStateIndicator")>();
+  return {
+    ProposalStateIndicator: (
+      props: React.ComponentProps<typeof actual.ProposalStateIndicator>,
+    ) => {
+      stateIndicatorProps(props);
+      if (indicatorMode.real) {
+        return <actual.ProposalStateIndicator {...props} />;
+      }
+      return (
+        <button disabled={props.disabled} data-testid="confirm-graph">
+          Confirm
+        </button>
+      );
+    },
+  };
+});
 
 const root = { refType: "existing" as const, id: "root-id" };
 const first = { refType: "existing" as const, id: "first-id" };
@@ -470,6 +479,7 @@ beforeEach(() => {
   featureNames.clear();
   vi.clearAllMocks();
   registryState.error = null;
+  indicatorMode.real = false;
   mockUseWorkItemGraph.mockReturnValue({
     data: null,
     isLoading: false,
@@ -1259,6 +1269,7 @@ describe("WorkItemGraphProposalRenderer", () => {
           targetEntityType: ProposalEdgeTargetType.Proposal,
           targetTitle: "Diagram design",
           relationshipType: ProposalEdgeType.RelatedTo,
+          isProposedAddition: true,
         },
       ]);
       expect(screen.getByText("Relationships")).toBeInTheDocument();
@@ -1288,6 +1299,7 @@ describe("WorkItemGraphProposalRenderer", () => {
             targetEntityType: TargetEntityType.DesignDoc,
             targetTitle: "Diagram design",
             relationshipType: ProposalEdgeType.RelatedTo,
+            isProposedAddition: true,
           },
         ]);
       });
@@ -2079,6 +2091,41 @@ describe("WorkItemGraphProposalRenderer", () => {
     expect(
       screen.getByTestId("work-item-graph-materialization-progress"),
     ).toHaveAttribute("data-materialization-state", "APPLYING");
+  });
+
+  it("shows one loading indicator before and after application progress arrives", async () => {
+    indicatorMode.real = true;
+    mockValidate.mockResolvedValue({ data: { data: projection(true) } });
+    const props = {
+      status: { state: "applying" as const },
+      onApply: vi.fn(),
+      organizationId: "organization-id",
+      projectId: "project-id",
+    };
+    const { rerender } = render(
+      <WorkItemGraphProposalRenderer {...props} proposal={buildProposal()} />,
+    );
+
+    await screen.findByTestId("projected-graph");
+    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+    expect(screen.queryByLabelText("Applying changes")).not.toBeInTheDocument();
+
+    for (const state of [
+      WorkItemChangeSetMaterializationState.Queued,
+      WorkItemChangeSetMaterializationState.Applying,
+    ]) {
+      rerender(
+        <WorkItemGraphProposalRenderer
+          {...props}
+          proposal={buildProposal({ state, attemptCount: 1, operations: [] })}
+        />,
+      );
+
+      expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+      expect(
+        screen.getByRole("progressbar", { name: "Applying changes" }),
+      ).toBeVisible();
+    }
   });
 
   it("fails closed when project-effective registry authority is unavailable", async () => {

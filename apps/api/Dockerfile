@@ -30,9 +30,14 @@ COPY openapi/package.json openapi/
 
 FROM base AS build
 
-RUN pnpm install --frozen-lockfile --filter hey-hey-api --filter hey-hey-openapi --config.node-linker=hoisted
+RUN pnpm install --frozen-lockfile --filter hey-hey-api --filter hey-hey-openapi --filter @hey-hey/graph-search --config.node-linker=hoisted
 
 COPY . .
+
+# Generated code is not committed: the context must already hold it
+# (pnpm generate:contracts, or CI's restore step). Refuse to compile when it does
+# not match these specifications. No .git in the context, so pin the source root.
+RUN HEY_HEY_OPENAPI_ROOT=/workspace/openapi node scripts/generate-contracts.mjs --verify
 
 # Build the workspace contract package before the API resolves its runtime
 # enum and schema exports from the package distribution.

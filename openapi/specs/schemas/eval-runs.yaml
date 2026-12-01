@@ -94,6 +94,7 @@ EvalTargetHandlerKey:
     - project_assistant
     - feature_sync_analyze
     - free_form
+    - system_design
 
 EvalConsumerHandlerKey:
   type: string
@@ -113,6 +114,7 @@ EvalConsumerHandlerKey:
     - entity_conversation
     - html_css_mockup_revision
     - validation_walkthrough
+    - system_design
 
 EvalConfiguration:
   type: object

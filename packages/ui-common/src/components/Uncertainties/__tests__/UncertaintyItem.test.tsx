@@ -17,6 +17,55 @@ const render = (ui: React.ReactElement) =>
   baseRender(ui, { wrapper: themeWrapper });
 
 describe("UncertaintyItem", () => {
+  it("shows Feature Sync with Discuss as its only control", async () => {
+    const onDiscuss = vi.fn();
+    render(
+      <UncertaintyItem
+        category={AgentUncertaintySystemMessageDataCategoryEnum.FeatureSync}
+        severity="medium"
+        statement="The Mockup shows the export control in the toolbar, but it moved to the menu."
+        testId="uncertainty"
+        onDiscuss={onDiscuss}
+      />,
+    );
+
+    expect(screen.getByText("Feature Sync")).toBeVisible();
+    const discuss = screen.getByRole("button", {
+      name: "Discuss this uncertainty",
+    });
+    expect(screen.getAllByRole("button")).toEqual([discuss]);
+    await userEvent.click(discuss);
+    expect(onDiscuss).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["light", "low"],
+    ["light", "high"],
+    ["dark", "low"],
+    ["dark", "medium"],
+  ] as const)(
+    "colors a Feature Sync card project-sync green in the %s theme (%s)",
+    (mode, severity) => {
+      const theme = createHeyTheme(mode);
+      baseRender(
+        <ThemeProvider theme={theme}>
+          <UncertaintyItem
+            category={AgentUncertaintySystemMessageDataCategoryEnum.FeatureSync}
+            severity={severity}
+            statement="The Mockup no longer matches the delivered screen."
+            testId="uncertainty"
+          />
+        </ThemeProvider>,
+      );
+
+      const card = screen.getByTestId("uncertainty");
+      expect(card).toHaveAttribute("data-tone", "projectSync");
+      expect(card).toHaveStyle({
+        borderColor: theme.palette.conversationCard.roles.projectSync.main,
+      });
+    },
+  );
+
   it("marks question uncertainties as needing an answer", () => {
     render(
       <UncertaintyItem

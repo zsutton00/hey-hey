@@ -22,7 +22,13 @@ import { navigateToEntity } from "../../components/WebUtils/navigateToEntity";
 import type { SearchEntity } from "./types";
 import { MentionEditorContext } from "./EditorContext";
 import { EntityHoverCard } from "./EntityHoverCard";
-import { usePathService, useProjectContext } from "../../contexts";
+import { DIAGRAM_ELEMENT_TASK_TYPE } from "../../constants/taskTypes";
+import { createOpenItemEntity } from "../../types/openItems";
+import {
+  usePathService,
+  usePreviewHost,
+  useProjectContext,
+} from "../../contexts";
 import { buildEntityHref } from "../../utils/buildEntityHref";
 import {
   InteractionComponent,
@@ -48,9 +54,14 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
   const editorContext = useContext(MentionEditorContext);
   const projectContext = useProjectContext();
   const pathService = usePathService();
+  const previewHost = usePreviewHost();
   const [isNavigating, setIsNavigating] = useState(false);
   const [hoverAnchor, setHoverAnchor] = useState<HTMLElement | null>(null);
   const hoverTimeoutRef = useRef<number | null>(null);
+  const isDiagramElementPreview = useRef(false);
+  const recordPreviewType = useCallback((isDiagramElement: boolean) => {
+    isDiagramElementPreview.current = isDiagramElement;
+  }, []);
   const badgeRef = useRef<HTMLElement | null>(null);
 
   // Prefer MentionEditorContext (explicit override), fall back to ProjectContext
@@ -62,36 +73,39 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
   const setTextLinkRef = useCallback((node: HTMLElement | null) => {
     badgeRef.current = node;
   }, []);
-  const closeHoverCard = useCallback(() => {
+  const clearHoverTimer = useCallback(() => {
     if (hoverTimeoutRef.current !== null) {
       window.clearTimeout(hoverTimeoutRef.current);
       hoverTimeoutRef.current = null;
     }
-    setHoverAnchor(null);
   }, []);
+  const closeHoverCard = useCallback(() => {
+    clearHoverTimer();
+    setHoverAnchor(null);
+  }, [clearHoverTimer]);
 
   const isWorkItem = resolvePreviewEntityType(mention.entityType) === "task";
   const mentionType = useMentionWorkItemTypeKey(
     isWorkItem ? ctx?.organizationId : undefined,
     isWorkItem ? ctx?.projectId : undefined,
-    isWorkItem ? mention.entityType : undefined
+    isWorkItem ? mention.entityType : undefined,
   );
   const typeKey = mentionType.typeKey;
   const typeQuery = useWorkItemTypeByKey(
     isWorkItem ? ctx?.organizationId : undefined,
     isWorkItem ? ctx?.projectId : undefined,
-    isWorkItem ? typeKey : undefined
+    isWorkItem ? typeKey : undefined,
   );
   const workItemPresentation =
     isWorkItem && typeKey && typeQuery.isFetched && !typeQuery.error
       ? resolveWorkItemIconPresentation(
           typeKey,
           typeQuery.workItemTypeDefinition,
-          typeQuery.workItemTypeSummary?.effectiveSource
+          typeQuery.workItemTypeSummary?.effectiveSource,
         )
       : undefined;
   const IconComponent = isWorkItem
-    ? workItemPresentation?.Icon ?? getEntityIcon("task")
+    ? (workItemPresentation?.Icon ?? getEntityIcon("task"))
     : getEntityIcon(mention.entityType);
   const entityColors = isWorkItem
     ? workItemPresentation?.colors
@@ -106,7 +120,7 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
   } as const;
   const contextualActions = useMemo<readonly ContextualMenuAction[]>(() => {
     const previewCapability = resolveEntityTypeConfig(
-      mention.entityType
+      mention.entityType,
     )?.previewCapability;
     if (previewCapability?.kind === "supported") {
       return [];
@@ -121,6 +135,30 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
       },
     ];
   }, [mention.entityType]);
+
+  const opensDiagram =
+    mentionType.isResolved && typeKey === DIAGRAM_ELEMENT_TASK_TYPE;
+
+  const handleOpenDiagram = (event: React.MouseEvent) => {
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    closeHoverCard();
+    previewHost.openPreview({
+      ...createOpenItemEntity("task", mention.entityId),
+      presentation: "content",
+      visual: "diagram_element",
+      title: mention.entityName,
+    });
+  };
 
   const handleClick = async (e: React.MouseEvent) => {
     if (!ctx || isNavigating) return;
@@ -173,22 +211,24 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
   };
 
   const handleMouseEnter = () => {
-    hoverTimeoutRef.current = window.setTimeout(() => {
-      setHoverAnchor(badgeRef.current);
-    }, 300);
+    clearHoverTimer();
+    if (!hoverAnchor) {
+      hoverTimeoutRef.current = window.setTimeout(() => {
+        setHoverAnchor(badgeRef.current);
+      }, 300);
+    }
   };
 
   const handleMouseLeave = () => {
+    if (hoverAnchor && isDiagramElementPreview.current) {
+      clearHoverTimer();
+      hoverTimeoutRef.current = window.setTimeout(closeHoverCard, 150);
+      return;
+    }
     closeHoverCard();
   };
 
-  useEffect(() => {
-    return () => {
-      if (hoverTimeoutRef.current) {
-        clearTimeout(hoverTimeoutRef.current);
-      }
-    };
-  }, []);
+  useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
   const hoverCard = ctx && hoverAnchor && (
     <EntityHoverCard
@@ -197,11 +237,8 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
       organizationId={ctx.organizationId}
       projectId={ctx.projectId}
       anchorEl={hoverAnchor}
-      onPopoverMouseEnter={() => {
-        if (hoverTimeoutRef.current) {
-          clearTimeout(hoverTimeoutRef.current);
-        }
-      }}
+      onDiagramElementPreview={recordPreviewType}
+      onPopoverMouseEnter={clearHoverTimer}
       onPopoverMouseLeave={handleMouseLeave}
     />
   );
@@ -230,6 +267,7 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
           <Box
             ref={setTextLinkRef}
             {...linkProps}
+            onClick={opensDiagram ? handleOpenDiagram : undefined}
             {...copyAttributes}
             data-testid="mention-badge"
             onMouseEnter={handleMouseEnter}
@@ -277,14 +315,18 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
       >
         <Box
           ref={setBadgeRef}
-          component="span"
+          component={opensDiagram && mentionHref ? "a" : "span"}
+          href={opensDiagram ? mentionHref : undefined}
           {...copyAttributes}
           data-testid="mention-badge"
-          onClick={handleClick}
+          onClick={
+            opensDiagram && mentionHref ? handleOpenDiagram : handleClick
+          }
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
           sx={{
             display: "inline-flex",
+            textDecoration: "none",
             alignItems: "center",
             gap: 0.5,
             maxWidth: "340px",

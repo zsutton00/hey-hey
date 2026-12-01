@@ -393,7 +393,9 @@ default port is occupied. Only `compose.test.yaml` provisions a temporary server
 It hosts an API-like `project` database with a Flyway sentinel and a separate
 `heyhey_graph_search` database owned by a non-superuser role. The container test
 verifies graph/search startup and restart leave the API-like database unchanged.
-These fixtures do not read the real API's environment or access its server. To build the runtime and verify a fresh container install/restart:
+These fixtures do not read the real API's environment or access its server. To build the runtime and verify a fresh container install/restart, first generate the
+graph contracts (see [Core graph surface](#core-graph-surface)); the image build
+verifies them and stops if they are missing or stale:
 
 ```sh
 docker build -f apps/graph-search/Dockerfile -t heyhey-graph-search:local .
@@ -500,7 +502,8 @@ existing OpenAPI source without changing it:
 pnpm --filter @hey-hey/graph-search generate:graph-contracts
 ```
 
-The package check verifies these generated files. Storage queries are checked by
+The generated files are not committed, so run this before building a fresh
+checkout. The package check verifies them against the specification. Storage queries are checked by
 SQLx and their offline metadata is committed. Tests populate the internal store
 and exercise authenticated HTTP responses; they do not claim event-consumer or
 both-backend compatibility coverage. Run the core tests against a disposable

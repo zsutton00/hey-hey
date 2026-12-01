@@ -1,7 +1,7 @@
 /**
  * Pure report-emission contract evaluator.
  *
- * Run uses this to decide whether the handler's declared `reports[]` contract
+ * Run uses this to decide whether the declared reports contract
  * was satisfied across a *handler span* — the contiguous sequence of turns
  * driven by a single prompt-type handler. The evaluator is invoked when the
  * span ends (handler swap or run cleanup), not per-turn, because conversational
@@ -9,16 +9,16 @@
  * the agent writes its terminal reports.
  *
  * Two branches:
- *   (a) handler.reports has at least one `required: true` entry — every
+ *   (a) the span's Turns declared at least one `required: true` entry — every
  *       required reportType must appear in the span's reports.
- *   (b) handler.reports is empty AND `madeChanges` is true — at least one
+ *   (b) the span declared no reports AND `madeChanges` is true — at least one
  *       entry of any type must appear in the span's reports.
  *
  * Returns the missing variant descriptors (or `null` when satisfied).
  */
 
 import type { ReportType } from '../shared/api/index';
-import type { PromptTypeHandler } from '../agents/prompt-type-handler';
+import type { ReportSpec } from '../agents/prompt-type-handler';
 import type { ReportChainEntry } from './types';
 
 type ReportEnforcementMode = 'required-variants' | 'any-on-changes';
@@ -34,22 +34,22 @@ export interface ReportEnforcementMiss {
 }
 
 export function evaluateDeclaredReports(
-  handler: Pick<PromptTypeHandler<unknown>, 'reports'>,
+  declaredReports: ReadonlyArray<ReportSpec>,
   spanReports: ReadonlyArray<Readonly<ReportChainEntry>>,
   madeChanges: boolean,
 ): ReportEnforcementMiss | null {
-  const required = handler.reports.filter((spec) => spec.required);
+  const required = new Set(
+    declaredReports.filter((spec) => spec.required).map((spec) => spec.reportType),
+  );
 
-  if (required.length > 0) {
+  if (required.size > 0) {
     const emittedTypes = new Set(spanReports.map((entry) => entry.reportType));
-    const missing = required
-      .map((spec) => spec.reportType)
-      .filter((reportType) => !emittedTypes.has(reportType));
+    const missing = [...required].filter((reportType) => !emittedTypes.has(reportType));
     if (missing.length === 0) return null;
     return { mode: 'required-variants', missingReportTypes: missing };
   }
 
-  if (handler.reports.length === 0 && madeChanges && spanReports.length === 0) {
+  if (declaredReports.length === 0 && madeChanges && spanReports.length === 0) {
     return { mode: 'any-on-changes', missingReportTypes: [] };
   }
 

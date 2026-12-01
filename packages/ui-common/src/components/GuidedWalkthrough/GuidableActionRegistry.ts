@@ -29,6 +29,8 @@ export interface WalkthroughActionState {
    * compose-and-start to its start subtarget; never completes the action.
    */
   promptReady: boolean;
+  /** The mode the followed Discuss modal will start; null for Conversation. */
+  discussModeLabel: string | null;
   sectionExpanded: (sectionKey: string) => boolean | null;
   /** The CreateServiceForm instance currently mounted, if any. */
   createServiceForm: CreateServiceFormSession | null;
@@ -133,7 +135,13 @@ const composeAndStart: GuidableActionDefinition<"compose-and-start"> =
     key: "compose-and-start",
     copy: ({ entity }, state) =>
       state.promptReady
-        ? "Start Conversation lets the agent research the project first. Quick Question skips that for fast questions."
+        ? state.discussModeLabel
+          ? `Start ${state.discussModeLabel} begins a conversation in ${
+              state.discussModeLabel
+            } mode about this ${
+              KIND_LABELS[entity.kind]
+            }. Choose Conversation from the menu beside it for a normal discussion.`
+          : "Start Conversation lets the agent research the project first. Quick Question skips that for fast questions."
         : `Say what you want produced and for which ${
             KIND_LABELS[entity.kind]
           }, or use our suggestion.`,

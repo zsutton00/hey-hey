@@ -1,7 +1,15 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { lstat } from 'node:fs/promises';
-import { CommitGitError, CommitReportError, PartialCommitError } from './commit-git-error';
+import {
+  CommitGitError,
+  CommitReportError,
+  CommitValidationError,
+  NothingToCommitError,
+  PartialCommitError,
+} from './commit-git-error';
+import { assertCommitPlace, assertConfirmedRecords } from './commit-scope';
+import { readCheckedOutPlace } from '../../git/worktree';
 import { isEntityConversationRun } from './commit-traceability';
 import { randomUUID } from 'node:crypto';
 import { resolveCommitIntent, type CommitIntent } from './commit-intent';
@@ -119,6 +127,15 @@ const filesToStage = async (scope: ServiceCommitScope): Promise<string[]> => {
   }
   return files;
 };
+
+const readBranchName = (repoPath: string): Promise<string> =>
+  git(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(async (error) => {
+    // An unborn branch has a symbolic HEAD but no commit to resolve.
+    if (!(error instanceof CommitGitError)) {
+      throw error;
+    }
+    return git(repoPath, ['symbolic-ref', '--short', 'HEAD']);
+  });
 
 const runGitOperation = async <Result>(
   logger: ServerLogger,
@@ -349,6 +366,7 @@ async function finishCommitIntent(run: Run, intent: CommitIntent) {
           branch: intent.branch,
           hash: outcome.hash,
           implementReportIds: intent.implementReportIds,
+          ...(intent.requestId ? { requestId: intent.requestId } : {}),
         },
       ],
     });
@@ -381,9 +399,21 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
       : { serviceIds: traceability.serviceIds }),
   });
   const versions = run.captureFileChangeVersions();
-  const scopes = buildScopes(run, liveFiles, logger);
+  const commitScope = payload.commitScope;
+  if (commitScope && !run.session.services.some(({ id }) => id === commitScope.serviceId)) {
+    throw new CommitValidationError(
+      `Service ${commitScope.serviceId} is not part of this session, so it cannot be committed here.`,
+    );
+  }
+  const scopes = buildScopes(run, liveFiles, logger).filter(
+    (scope) => !commitScope || scope.serviceId === commitScope.serviceId,
+  );
   if (scopes.length === 0) {
-    throw new Error('Commit validation failed: no uncommitted canonical Run files remain.');
+    logger.info('local.commit_runtime.nothing_to_commit', {
+      runId: run.runId,
+      scopedServiceId: commitScope?.serviceId ?? null,
+    });
+    throw new NothingToCommitError();
   }
   logger.info('local.commit_runtime.validation_succeeded', {
     runId: run.runId,
@@ -400,6 +430,27 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
         (entry) => entry.commitHashes?.flatMap((hash) => hash.implementReportIds ?? []) ?? [],
       ),
   );
+  const unclaimedImplementReportIds = (serviceId: string): string[] => [
+    ...new Set(
+      chain
+        .filter(
+          (entry) =>
+            entry.reportType === 'IMPLEMENT' &&
+            entry.sourceRunId === run.runId &&
+            entry.serviceId === serviceId &&
+            !claimed.has(entry.reportId),
+        )
+        .map((entry) => entry.reportId),
+    ),
+  ];
+  if (commitScope) {
+    assertConfirmedRecords(
+      commitScope,
+      unclaimedImplementReportIds(commitScope.serviceId),
+      run.runId,
+      logger,
+    );
+  }
   let commitFailure: unknown;
   let currentServiceId = scopes[0]!.serviceId;
   try {
@@ -418,6 +469,26 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
         repositoryRoot: scope.repoPath,
         files: scope.files,
       };
+      if (commitScope) {
+        // Read where the active workspace is checked out right before any git write,
+        // so a workspace move after the preview stops here instead of committing elsewhere.
+        const checkedOut = await runGitOperation(
+          logger,
+          { ...context, operation: 'read_branch' },
+          () => readCheckedOutPlace(scope.repoPath),
+        );
+        try {
+          await assertCommitPlace(commitScope, checkedOut);
+        } catch (error) {
+          logger.warn('local.commit_runtime.place_mismatch', {
+            ...context,
+            expectedPlace: commitScope.place,
+            checkedOutPlace: checkedOut,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
+      }
       const prefix = await runGitOperation(
         logger,
         { ...context, operation: 'read_workspace_prefix' },
@@ -434,15 +505,7 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
           git(scope.repoPath, ['add', '--', ...stagingFiles]),
         );
       }
-      const branch = await git(scope.repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(
-        async (error) => {
-          // An unborn branch has a symbolic HEAD but no commit to resolve.
-          if (!(error instanceof CommitGitError)) {
-            throw error;
-          }
-          return git(scope.repoPath, ['symbolic-ref', '--short', 'HEAD']);
-        },
-      );
+      const branch = await readBranchName(scope.repoPath);
       const intent: CommitIntent = {
         id: randomUUID(),
         service: scope.serviceId,
@@ -455,19 +518,8 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
             versions.get(canonicalFileChangeKey(scope.serviceId, file)) ?? null,
           ]),
         ),
-        implementReportIds: [
-          ...new Set(
-            chain
-              .filter(
-                (entry) =>
-                  entry.reportType === 'IMPLEMENT' &&
-                  entry.sourceRunId === run.runId &&
-                  entry.serviceId === scope.serviceId &&
-                  !claimed.has(entry.reportId),
-              )
-              .map((entry) => entry.reportId),
-          ),
-        ],
+        implementReportIds: unclaimedImplementReportIds(scope.serviceId),
+        ...(commitScope ? { requestId: commitScope.requestId } : {}),
       };
       await run.saveCommitState(intent);
       trailers.push(`Hey-Hey-Commit-Id: ${intent.id}`);

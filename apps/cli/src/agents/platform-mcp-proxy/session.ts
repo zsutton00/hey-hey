@@ -6,6 +6,7 @@ import type { ServerLogger } from '../../server/logger';
 import type { ActivePlatformToolCatalog } from './catalog';
 import type { PlatformMcpForwarder } from './forwarder';
 import type { DecisionModelResultNarrower } from '../context-trimming/context-trimmer';
+import { withInlineResultAllowance } from '../inline-result-allowance';
 import { OwnDraftDeletionGuard, deletionLimitedToOwnDrafts } from './own-draft-deletion-guard';
 import {
   ProposalGroupFinalizationGuard,
@@ -49,6 +50,7 @@ export interface PlatformMcpProxyRuntime {
   catalog: ActivePlatformToolCatalog;
   activeHandlerPromptType: string;
   active: boolean;
+  inlineResultAllowance?: boolean;
   logger?: ServerLogger;
   graphResultNarrower?: DecisionModelResultNarrower;
 }
@@ -334,7 +336,10 @@ export class PlatformMcpProxySession {
     }));
     const tools = normalizedActiveTools
       .map(({ normalized }) => normalized)
-      .filter((entry): entry is JsonObject => entry !== null);
+      .filter((entry): entry is JsonObject => entry !== null)
+      .map((entry) =>
+        this.runtime.inlineResultAllowance ? withInlineResultAllowance(entry) : entry,
+      );
     const invalidActiveTools = normalizedActiveTools
       .filter(({ normalized }) => normalized === null)
       .map(({ name }) => name)

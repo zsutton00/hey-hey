@@ -1,6 +1,9 @@
 import type { Request } from 'express';
 import { EntityContextController } from '../../../controllers/entity-context.controller';
-import { GetContextToolsProvider } from '../../../mcp/tools/get-context-tools.provider';
+import {
+  GetContextToolsProvider,
+  getContextResultOutput,
+} from '../../../mcp/tools/get-context-tools.provider';
 import { createTestProjectApprovalPolicyService } from '../../../utils/testUtils';
 import { EntityContextService } from '../entity-context.service';
 import { MESSAGE_EXCERPT_CHARACTERS } from '../conversation-seed-context';
@@ -169,12 +172,13 @@ const viaMcp = async (
     request,
   );
 
-  if (!('conversationContext' in result) || !result.conversationContext) {
+  const output = getContextResultOutput.parse(result);
+  if (!('conversationContext' in output) || !output.conversationContext) {
     throw new Error(
       `Expected MCP conversation context: ${JSON.stringify(result)}`,
     );
   }
-  return result.conversationContext;
+  return output.conversationContext;
 };
 
 describe.each([

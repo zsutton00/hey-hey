@@ -329,7 +329,8 @@ export class ProjectFeaturesController {
       'ordered pre-order DFS so reading top-to-bottom shows the ' +
       'hierarchy. Each entry carries parentFeatureId and depth, letting ' +
       "a caller rebuild the tree in O(n). Designed as the bird's-eye " +
-      'counterpart to semantic search_features — cheap to call freely ' +
+      'counterpart to a semantic unified_search for features — cheap to ' +
+      'call freely ' +
       'for orientation.',
   })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })

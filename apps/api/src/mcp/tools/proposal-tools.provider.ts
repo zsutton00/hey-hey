@@ -127,7 +127,7 @@ const PLAN_CREATE_ROUTING_MESSAGE =
   'PLAN work items must be created through create_plan. Use create_plan for Plan intake; do not use create_work_item for Plan creation.';
 
 export const CREATE_WORK_ITEM_TOOL_DESCRIPTION =
-  'Before creating a work item, inspect the project graph with unified_search, task_search, search_features, search_goals, search_design_docs, plan_search, or get_context. A successful result includes a searchReceiptId; pass it here to show the graph was checked in this same project and agent session. The receipt expires after a few minutes, but you can reuse it for several related creations until then. This is separate from guidanceToken, which proves you read the work-item writing rules. Missing, expired, or mismatched receipts are rejected with instructions to search again. Propose a CREATE proposal for a work item of any type (STANDARD, FEATURE, GOAL, BUG, CONTRACT, DIAGRAM, DIAGRAM_ELEMENT, TASK_MONITOR, or project-defined custom types). Per-type rules — allowed sections, required fields, parentage, the feature-only tag, and Diagram graph payloads — are enforced from the central work-item type config. See get_tool_guidance({ toolName: "create_work_item", workItemType }) for the authoring conventions of the type you are creating. serviceIds is accepted when the project-effective type has registry role "work-item" and represents the complete known service scope.';
+  'Before creating a work item, inspect the project graph with unified_search or get_context. A successful result includes a searchReceiptId; pass it here to show the graph was checked in this same project and agent session. The receipt expires after a few minutes, but you can reuse it for several related creations until then. This is separate from guidanceToken, which proves you read the work-item writing rules. Missing, expired, or mismatched receipts are rejected with instructions to search again. Propose a CREATE proposal for a work item of any type (STANDARD, FEATURE, GOAL, BUG, CONTRACT, DIAGRAM, DIAGRAM_ELEMENT, TASK_MONITOR, or project-defined custom types). Per-type rules — allowed sections, required fields, parentage, the feature-only tag, and Diagram graph payloads — are enforced from the central work-item type config. See get_tool_guidance({ toolName: "create_work_item", workItemType }) for the authoring conventions of the type you are creating. serviceIds is accepted when the project-effective type has registry role "work-item" and represents the complete known service scope.';
 
 export const EDIT_WORK_ITEM_TOOL_DESCRIPTION =
   'Propose an UPDATE proposal for a work item of any type. The target\'s type is resolved server-side and that type\'s update rules — allowed sections, settable fields — are applied from the central work-item type config. See get_tool_guidance({ toolName: "edit_work_item", workItemType }) for the authoring conventions. ' +
@@ -234,18 +234,13 @@ const diagramElementLinkInputSchema = z.object({
   edgeType: z
     .enum(DIAGRAM_ELEMENT_LINK_EDGE_TYPES)
     .describe(
-      'Link type from this element. RELATED_TO, DERIVES_FROM, CONTRADICTS and EVOLVES are informational links (for example to a Mockup, design decision or Standard). GUARANTEES, IMPLEMENTS and CONSUMES record Contract participation and target a CONTRACT. FULFILLED_BY points at the work item that implements this element. Allowed target types come from the project registry; DEPENDS_ON is not a Contract-participation link, and SUPERSEDES is rejected.',
+      'RELATED_TO, DERIVES_FROM, CONTRADICTS, EVOLVES: informational. GUARANTEES, IMPLEMENTS, CONSUMES: Contract participation. FULFILLED_BY: the implementing work item.',
     ),
-  targetEntityId: z
-    .string()
-    .uuid()
-    .describe(
-      'ID of an existing work item (TASK) or of a same-project CREATE proposal (PROPOSAL).',
-    ),
+  targetEntityId: z.string().uuid().describe('Work item or proposal ID'),
   targetEntityType: z
     .enum(['TASK', 'PROPOSAL'])
     .describe(
-      'TASK links to an existing work item and is created when the Diagram is approved. PROPOSAL links to a CREATE proposal from the same round and is created when that proposal is approved (RELATED_TO, DEPENDS_ON, DERIVES_FROM, CONTRADICTS and EVOLVES only).',
+      'TASK: an existing work item. PROPOSAL: a CREATE proposal from this round.',
     ),
   description: z
     .string()
@@ -259,9 +254,7 @@ const diagramElementInputSchema = z.object({
   tempId: z
     .string()
     .min(1)
-    .describe(
-      'Proposal-local identity for this Diagram Element. Relationship and layout operations reference this value before approval materializes a real ID.',
-    ),
+    .describe('Proposal-local ID that operations reference'),
   name: z.string().min(1).describe('Name/title for the Diagram Element'),
   sections: z
     .preprocess(repairSections, z.array(workItemSectionInputSchema).optional())
@@ -291,9 +284,7 @@ const diagramElementInputSchema = z.object({
     .array(diagramElementLinkInputSchema)
     .max(50)
     .optional()
-    .describe(
-      "This element's links to the rest of the project: existing work items or same-round CREATE proposals. Declare every link from this element here; flow between elements (STANDARD, CONDITIONAL, LOOP) and layout stay in `operations`.",
-    ),
+    .describe("This element's links to work items or proposals"),
 });
 
 type DiagramElementParam = z.infer<typeof diagramElementInputSchema>;
@@ -639,52 +630,36 @@ const proposalEdgeDeclarationObjectSchema = z.object({
     .string()
     .uuid()
     .describe(
-      'ID of the target of the edge. When targetEntityType is TASK or ' +
-        'DESIGN_DOC, this must be the id of an existing entity. When ' +
-        'targetEntityType is PROPOSAL, this must identify an existing ' +
-        'proposal in the same organization and project.',
+      'An existing entity for TASK or DESIGN_DOC; for PROPOSAL, a proposal in the same organization and project.',
     ),
   targetEntityType: z
     .enum(['TASK', 'DESIGN_DOC', 'PROPOSAL'])
     .describe(
-      'Kind of thing the edge points at. Use TASK or DESIGN_DOC to link to ' +
-        'an already-materialized entity (the edge is created immediately on ' +
-        'approval). PROPOSAL targets use endpointMode to choose durable ' +
-        'proposal identity or deferred entity materialization.',
+      'TASK or DESIGN_DOC: an existing entity, linked on approval. PROPOSAL: see endpointMode.',
     ),
   endpointMode: z
     .nativeEnum(ProposalEdgeEndpointMode)
     .optional()
     .describe(
-      'Omitted or ENTITY creates entity relationships on approval. For Diagram proposals, deferred outer edges may target only a same-project CREATE proposal that is not rejected. PROPOSAL requires a PROPOSAL target in the same organization/project and retains both proposal identities, even if the target is undecided or rejected. It does not impose an enactment prerequisite.',
+      'Omitted or ENTITY: link entities on approval. PROPOSAL (PROPOSAL targets only): keep both proposal identities, even if the target is undecided or rejected, with no enactment prerequisite.',
     ),
   sourceRef: workItemChangeSetIdentitySchema
     .optional()
     .describe(
-      'Optional source for a deferred ENTITY-mode link to a PROPOSAL target in a Diagram proposal. Use { refType: "temporary", tempId } for an element created in this change set or { refType: "existing", id } for an element in the projected Diagram. Omit to source the Diagram root. Not valid for TASK/DESIGN_DOC targets or durable endpointMode PROPOSAL links.',
+      'Diagram Element source of a deferred ENTITY-mode link to a PROPOSAL target; omit for the Diagram root.',
     ),
   targetEntityTitle: z
     .string()
     .nullable()
     .optional()
-    .describe(
-      'Optional snapshot of the target entity title. The server fills this ' +
-        'in from the EntityRegistry when omitted (for TASK and DESIGN_DOC ' +
-        'targets); durable PROPOSAL mode snapshots the proposal title at authoring.',
-    ),
+    .describe('Title snapshot; the server fills it when omitted'),
   edgeType: z
     .enum(AGENT_EDGE_TYPES)
     .describe(
-      'Relationship type, drawn from the canonical agent edge vocabulary ' +
-        `(${AGENT_EDGE_TYPES.join(', ')}): RELATED_TO is an informational ` +
-        'link; DEPENDS_ON means this entity cannot proceed until the ' +
-        'target is done; DERIVES_FROM means this entity was created based ' +
-        'on the target; CONTRADICTS means the entities conflict. ' +
-        'SUPERSEDES is accepted here even though raw create_edge rejects ' +
-        'it — on create_work_item/edit_work_item proposals, point it at ' +
-        'the predecessor work item being replaced; on approval, the server ' +
-        'sets that predecessor to SUPERSEDED and writes the successor edge ' +
-        'through the supersede transition, not through a raw edge write.',
+      'RELATED_TO: informational. DEPENDS_ON: this entity cannot proceed until the target is done. ' +
+        'DERIVES_FROM: this entity was created based on the target. CONTRADICTS: they conflict. ' +
+        'SUPERSEDES (accepted here, unlike create_edge): target the predecessor work item being replaced; ' +
+        'approval atomically sets it SUPERSEDED and writes the successor edge.',
     ),
   description: z
     .string()
@@ -743,21 +718,18 @@ const relationshipDecisionsField = z
   .max(MAX_RELATIONSHIP_DECISIONS)
   .optional()
   .describe(
-    'Reviewable decisions about existing relationships affected by this change, ' +
-      'at most 100. Use them with a SUPERSEDES edge or when moving selected ' +
-      'connections to another work item. Each entry names one existing ' +
-      'relationship by `{ refType: "existing", id }` and records `retain` ' +
-      '(needs a nonempty `reason`; no graph change), `remove`, or `replace` ' +
-      '(needs `replacement` with the exact source, target and edgeType). ' +
-      'Switching one consumer to a new provider is a `replace` of that ' +
-      "consumer's relationship only; the former provider and other consumers " +
-      'stay as they are. Whole-entity replacement is a successor-authored ' +
-      'SUPERSEDES edge; it never supersedes consumers or moves their ' +
-      'dependencies on its own. When creating, the new work item is ' +
-      '`{ refType: "temporary", tempId: "root" }`. The server records each ' +
-      "relationship's original description and endpoint names for review. An " +
-      'omitted or empty array means no relationship was declared for change, ' +
-      'not that the neighborhood was reconciled.',
+    'Reviewable decisions (at most 100) on existing relationships this change ' +
+      'affects; use with a SUPERSEDES edge or when moving selected connections ' +
+      'to another work item. Each names one by `{ refType: "existing", id }`: ' +
+      '`retain` (nonempty `reason`; no graph change), `remove`, or `replace` ' +
+      '(`replacement` with exact source, target and edgeType). To switch one ' +
+      "consumer to a new provider, `replace` only that consumer's relationship; " +
+      'the former provider and other consumers stay. SUPERSEDES, authored by ' +
+      'the successor, replaces a whole entity but never supersedes consumers or ' +
+      'moves their dependencies. On create, the new item is ' +
+      '`{ refType: "temporary", tempId: "root" }`. The server records original ' +
+      'descriptions and endpoint names for review. Omitted or empty means no ' +
+      'change was declared, not that the neighborhood was reconciled.',
   );
 
 export const createWorkItemParameters = z.object({
@@ -766,7 +738,7 @@ export const createWorkItemParameters = z.object({
     .uuid()
     .optional()
     .describe(
-      'Pass the searchReceiptId returned by a successful unified_search, task_search, search_features, search_goals, search_design_docs, plan_search, or get_context call. It proves this agent session inspected this project graph, can be reused for several creations, and expires after a few minutes. Optional in the input schema so omission gets an actionable error; accepted creation requires a valid receipt.',
+      'Pass the searchReceiptId returned by a successful unified_search or get_context call. It proves this agent session inspected this project graph, can be reused for several creations, and expires after a few minutes. Optional in the input schema so omission gets an actionable error; accepted creation requires a valid receipt.',
     ),
   ragEnabled: z.boolean().optional(),
   applicationEligible: z.boolean().optional(),
@@ -800,7 +772,7 @@ export const createWorkItemParameters = z.object({
     .max(50)
     .optional()
     .describe(
-      "Declared relationships from the new work item. Explicit endpointMode PROPOSAL retains source and target proposal identities regardless of review outcome. Omitted or ENTITY mode creates entity relationships on approval and defers PROPOSAL targets until approved. For a Diagram, these link the whole Diagram (for example to a same-project CREATE proposal); declare each Diagram Element's own links in `diagramElements[].edges`.",
+      'Typed cross-entity relationships from the new work item belong here. endpointMode PROPOSAL keeps both proposal identities whatever the review outcome. Omitted or ENTITY creates entity relationships on approval, deferring PROPOSAL targets until approved. Diagram Element links go in `diagramElements[].edges`.',
     ),
   tracks: z
     .object({
@@ -835,15 +807,7 @@ export const createWorkItemParameters = z.object({
     .array(featureRequirementInputSchema)
     .optional()
     .describe(
-      'Initial requirement records for a FEATURE work item. Each entry carries ' +
-        'the requirement statement, an optional group label using letters, ' +
-        'digits, spaces, and hyphens, and optional cite slots (designedBy, ' +
-        'fulfilledBy, contracts). ' +
-        'designedBy cites Design Docs, Mockups or Diagrams. ' +
-        'Fulfillment may cite Features, eligible work items, Plans or Diagram Elements. Legacy workflow identities are supported during the Diagram transition. ' +
-        'The server mints durable UUID IDs and stores ' +
-        'the reviewed collection as canonical JSON in the requirements section — do not pass a requirements ' +
-        'section via sections[] alongside this field.',
+      'Initial requirement records for a FEATURE. See get_tool_guidance({ toolName: "create_work_item", workItemType: "FEATURE" }).',
     ),
   operations: z
     .array(workItemChangeSetOperationSchema)
@@ -862,7 +826,7 @@ export const createWorkItemParameters = z.object({
     .array(diagramElementInputSchema)
     .optional()
     .describe(
-      "Canonical initial Diagram Elements for a DIAGRAM compound CREATE. Each tempId becomes the temporary work-item identity used by flow relationship and layout operations; every element is validated and materialized as a DIAGRAM_ELEMENT under the new Diagram. Declare each element's links to existing work items or same-round CREATE proposals in its `edges`.",
+      'Initial Diagram Elements for a DIAGRAM create. See get_tool_guidance({ toolName: "create_work_item", workItemType: "DIAGRAM" }).',
     ),
 });
 
@@ -896,7 +860,7 @@ export const editWorkItemParameters = z.object({
     .max(50)
     .optional()
     .describe(
-      'Declared relationships. Explicit endpointMode PROPOSAL retains proposal identities independently of approval. Omitted or ENTITY mode materializes entity relationships on approval, including atomic SUPERSEDES transitions. Diagram proposals may use deferred links to same-project CREATE proposal targets and may identify a Diagram Element source with sourceRef; omit sourceRef to use the Diagram root. Links to existing entities stay in graph operations.',
+      'Typed cross-entity relationships from this work item belong here. endpointMode PROPOSAL keeps proposal identities independently of approval. Omitted or ENTITY creates entity relationships on approval, including atomic SUPERSEDES transitions. Diagrams: see Diagram edit guidance for deferred links and `sourceRef`; links to existing entities stay in `operations`.',
     ),
   operations: z
     .array(workItemChangeSetOperationSchema)
@@ -950,12 +914,7 @@ export const editWorkItemParameters = z.object({
     .array(featureRequirementOperationSchema)
     .optional()
     .describe(
-      "Patch ops applied to a FEATURE work item's requirements section. " +
-        'Ops are applied in order. Each op is one of: ' +
-        '`add` (append or insert a new requirement), ' +
-        '`update` (modify the statement text, group label, or slot cites — group labels use letters, digits, spaces, and hyphens; changing the text preserves the durable ID), ' +
-        '`delete` (remove a requirement by durable ID). ' +
-        'Do not also pass a requirements section via sections[] when using this field.',
+      'Ordered add, update and delete operations on a FEATURE\'s requirements. See get_tool_guidance({ toolName: "edit_work_item", workItemType: "FEATURE" }).',
     ),
 });
 

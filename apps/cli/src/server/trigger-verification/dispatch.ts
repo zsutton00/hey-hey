@@ -348,7 +348,12 @@ export const toRunPromptRequest = (event: ConversationPromptEvent): LocalRunProm
     }
     if (handlerPromptType === LocalPromptType.CodeReview) {
       return {
-        ...buildCodeReviewRequest(message.userMessage, message.skillSelection, message.runtime),
+        ...buildCodeReviewRequest(
+          message.userMessage,
+          message.skillSelection,
+          message.runtime,
+          message.includeWalkthrough,
+        ),
         attachments: message.attachments,
       };
     }
@@ -404,6 +409,9 @@ export const toRunPromptRequest = (event: ConversationPromptEvent): LocalRunProm
         : {
             promptType: handlerPromptType,
             userMessage: message.userMessage,
+            ...(handlerPromptType === LocalPromptType.Commit && message.commitScope
+              ? { commitScope: message.commitScope }
+              : {}),
           }) as LocalAnyPromptPayload,
       attachments: message.attachments,
       references: { resolved: [], unresolved: [] },
@@ -898,14 +906,6 @@ export class TriggerFrameRouter {
           userId: verified.envelope.userId,
           messageId: body.messageId,
         });
-        if (cancelled.state === 'cancelled' && verified.frame.conversationId) {
-          await this.dependencies.dropSurfacing.poster.postFailureMessage({
-            organizationId: verified.frame.organizationId,
-            projectId,
-            conversationId: verified.frame.conversationId,
-            reason: 'STOPPED',
-          });
-        }
         this.controlTelemetry.cancellation(cancelled, context?.transportAckAvailable ?? null);
         void agentService.inputAdmission.advance(body.agentSessionId);
         return;

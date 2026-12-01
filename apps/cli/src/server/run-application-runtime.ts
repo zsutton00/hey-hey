@@ -31,6 +31,7 @@ import type { AgentOutputEvents } from './agent-output-events';
 import { createProposalStatusReader } from './proposal-status-reader';
 import { RunEventPublisher } from './run-event-publisher';
 import { TaskReportChainReader } from './services/task-report-chain-reader';
+import { SessionReviewReportReader } from './services/session-review-report-reader';
 import { WorkflowDispatchVerdictReader } from './services/workflow-dispatch-verdict';
 import { LocalAgentEndpoint } from './local-base-url';
 import { LocalAgentService } from './local-agent-service';
@@ -476,7 +477,16 @@ export class RunApplicationRuntime {
       runStore: dependencies.runStore,
       logger: dependencies.logger.child({ component: 'report-sync' }),
     });
-    const handlerDeps = { ...baseHandlerDeps, childAgentLauncher: this.childAgentLauncher };
+    const sessionReviewReportReader = new SessionReviewReportReader({
+      authContext: dependencies.authContext,
+      apiBaseUrl: dependencies.apiBaseUrl,
+      logger: dependencies.logger.child({ component: 'report-chain.session-history' }),
+    });
+    const handlerDeps = {
+      ...baseHandlerDeps,
+      childAgentLauncher: this.childAgentLauncher,
+      sessionReviewReportReader,
+    };
     const onCompleteDeps = {
       fetchImpl,
       auth: dependencies.agentRuntime.auth,

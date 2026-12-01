@@ -1070,6 +1070,34 @@ describe("canonical Open Items adapter", () => {
       },
     ]);
     expect(legacyRows[0]?.lineage).toEqual(sessionRows[0]?.lineage);
+    const evalRunRoute = { evalId: otherId, runId: thirdId };
+    await adapter.activate(
+      createEntityActivation(
+        "agent_session",
+        id,
+        [createNavigationLineageEntry("task", otherId)],
+        {
+          kind: "agent_session",
+          label: "Eval run",
+          sessionType: AgentSessionType.ProjectConversation,
+          evalRunRoute,
+        },
+      ),
+    );
+    const runPresentation =
+      activate.mock.calls[2]![0].activateOpenItemRequest.presentation;
+    const runRow = (routeParams: Record<string, string>) =>
+      openItemsRows([
+        {
+          ...item(),
+          entityType: "AGENT_SESSION" as never,
+          presentation: { ...runPresentation, routeParams },
+        },
+      ])[0]?.presentation;
+    expect(runRow(runPresentation.routeParams!)).toMatchObject({
+      evalRunRoute,
+    });
+    expect(runRow({ evalId: otherId })).not.toHaveProperty("evalRunRoute");
     await adapter.activate(
       createEntityActivation("task", id, null, {
         kind: "task",
@@ -1078,7 +1106,7 @@ describe("canonical Open Items adapter", () => {
       }),
     );
     const planWorkItem =
-      activate.mock.calls[2]![0].activateOpenItemRequest.presentation;
+      activate.mock.calls[3]![0].activateOpenItemRequest.presentation;
     expect(
       openItemsRows([{ ...item(), presentation: planWorkItem }])[0]?.entityType,
     ).toBe("task");
@@ -1089,7 +1117,7 @@ describe("canonical Open Items adapter", () => {
       }),
     );
     const planRoute =
-      activate.mock.calls[3]![0].activateOpenItemRequest.presentation;
+      activate.mock.calls[4]![0].activateOpenItemRequest.presentation;
     expect(
       openItemsRows([{ ...item(), presentation: planRoute }])[0]?.entityType,
     ).toBe("plan");

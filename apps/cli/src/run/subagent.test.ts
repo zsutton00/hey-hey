@@ -1,5 +1,5 @@
 import { oneMessageInputs } from '../agents/run-eval/eval-case-inputs.fixture';
-import { evalJudgeHandler, parseEvalJudgeOutput } from '../agents/run-eval/eval-judge.handler';
+import { evalJudgeHandler } from '../agents/run-eval/eval-judge.handler';
 import type { EvalRunCaseInput } from '@hey-hey/contracts/api/models';
 import {
   childPlatformMcpProxies,
@@ -231,7 +231,7 @@ const makeSubAgent = (
 
 describe('SubAgent — unified runtime contract', () => {
   it.each(['claude', 'codex'] as const)(
-    'judges supplied evidence with no %s tools or prior reports',
+    'gives the %s judge only the supplied evidence and denies external tools',
     async (provider) => {
       const caseInput: EvalRunCaseInput = {
         id: 'case',
@@ -244,17 +244,11 @@ describe('SubAgent — unified runtime contract', () => {
         },
         grading: { checks: [], rubric: [] },
       };
-      const answer = JSON.stringify({
-        checkResults: [],
-        recognition: { recognized: true, explanation: 'Evidence supplied' },
-        quality: [],
-      });
+      const answer = 'Assessment submitted.';
       let permission: unknown;
       if (provider === 'claude') {
         startSessionMock.mockImplementationOnce(async (config) => {
           expect(config).toMatchObject({ mcpServers: {}, allowedTools: [] });
-          expect(JSON.stringify(config)).toContain('Recorded situation');
-          expect(JSON.stringify(config)).toContain('Recorded answer');
           const decide = onPermissionRequestMock.mock.calls.at(-1)![0] as (
             name: string,
             input: unknown,
@@ -321,15 +315,17 @@ describe('SubAgent — unified runtime contract', () => {
         expect(permission).toMatchObject({ behavior: 'deny' });
       }
       expect(result.assistantCompleted).toBe(true);
-      expect(
-        parseEvalJudgeOutput(result.outputText!, caseInput, 'now').recognition.recognized,
-      ).toBe(true);
+      expect(result.outputText).toBe(answer);
       expect(result.usage).not.toHaveProperty('inputTokens');
       expect(result.usage).not.toHaveProperty('outputTokens');
       const config = (
         provider === 'claude' ? startSessionMock : codexStartSessionMock
       ).mock.calls.at(-1)![0];
-      expect(JSON.stringify(config)).not.toContain('SECRET-REPORT');
+      const providerConfig = JSON.stringify(config);
+      expect(providerConfig).toContain('Recorded situation');
+      expect(providerConfig).toContain('Recorded answer');
+      expect(providerConfig).toContain('submit_eval_assessment');
+      expect(providerConfig).not.toContain('SECRET-REPORT');
     },
   );
 
@@ -652,6 +648,59 @@ describe('SubAgent — unified runtime contract', () => {
       } finally {
         advice.mockRestore();
       }
+    },
+  );
+
+  it.each([
+    { provider: 'claude', inert: false },
+    { provider: 'claude', inert: true },
+    { provider: 'codex', inert: false },
+    { provider: 'codex', inert: true },
+  ] as const)(
+    'keeps delegated $provider research on platform tools (inert=$inert)',
+    async ({ provider, inert }) => {
+      const endpoint = new LocalAgentEndpoint();
+      endpoint.set('http://127.0.0.1:3849');
+      const launcher = new ChildAgentLauncher({
+        handlerDeps: createPromptTypeHandlerTestDeps(),
+        promptTypeRegistry: new PromptTypeRegistry(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES),
+        repoStore: createTestRepoMappingStore(),
+        oauthClient: makeOauth(),
+        submissionToolRegistry: new SubmissionToolRegistry(),
+        localAgentEndpoint: endpoint,
+        logger: makeLogger(),
+      });
+
+      await launcher.launchRegistered('research', {
+        parentSession: makeSession({ provider, inert }),
+        mcpOnly: true,
+        payload: { userMessage: 'Find graph evidence' },
+        signal: new AbortController().signal,
+        serviceIds: [],
+      });
+
+      if (provider === 'codex') {
+        expect(codexStartSessionMock.mock.calls[0]?.[0]).toMatchObject({
+          disableMcpServers: true,
+          config: {
+            features: { shell_tool: false, unified_exec: false, view_image: false },
+            mcp_servers: { 'heyhey-platform': expect.any(Object) },
+            web_search: 'disabled',
+          },
+        });
+        return;
+      }
+
+      const launch = startSessionMock.mock.calls[0]?.[0] as {
+        allowedTools: string[];
+        builtinTools: string[];
+      };
+      expect(launch.builtinTools).toEqual(['ToolSearch']);
+      expect(launch.allowedTools).toContain('ToolSearch');
+      expect(launch.allowedTools).toContain('mcp__heyhey-platform__get_context');
+      expect(launch.allowedTools.filter((name) => !name.startsWith('mcp__'))).toEqual([
+        'ToolSearch',
+      ]);
     },
   );
 

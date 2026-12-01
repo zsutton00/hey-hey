@@ -382,6 +382,104 @@ test("shares matching artifacts between checkouts and regenerates a corrupt cach
   assert.equal(readInvocationCount(second), 2);
 });
 
+test("output handed to another checkout verifies only against the same inputs", async (t) => {
+  const sandbox = makeSandbox();
+  const producer = createFixture(t, sandbox, "producer");
+  const consumer = createFixture(t, sandbox, "consumer");
+  const generated = await runCoordinator(producer, ["--target=base,fixture"]);
+  assert.equal(generated.code, 0, generated.output);
+
+  const listed = await runCoordinator(producer, ["--list-outputs"]);
+  assert.equal(listed.code, 0, listed.output);
+  const paths = listed.output.trim().split("\n");
+  assert.deepEqual(paths, [
+    "generated-contracts.json",
+    "artifacts/base.txt",
+    "artifacts/contracts.txt",
+    "artifacts/model.json",
+  ]);
+  for (const relative of paths) {
+    fs.cpSync(
+      path.join(producer.root, relative),
+      path.join(consumer.root, relative),
+    );
+  }
+  const producerRecord = path.join(producer.root, "generated-contracts.json");
+  const matchArguments = [`--match-record=${producerRecord}`];
+
+  const accepted = await runCoordinator(consumer, [
+    "--verify",
+    "--target=fixture",
+  ]);
+  assert.equal(accepted.code, 0, accepted.output);
+  const matching = await runCoordinator(consumer, matchArguments);
+  assert.equal(matching.code, 0, matching.output);
+
+  fs.writeFileSync(path.join(consumer.root, "input.txt"), "later-input\n");
+  const stale = await runCoordinator(consumer, [
+    "--verify",
+    "--target=fixture",
+  ]);
+  assert.notEqual(stale.code, 0);
+  assert.match(stale.output, /fixture: generation inputs have changed/);
+
+  const regenerated = await runCoordinator(consumer, ["--target=base,fixture"]);
+  assert.equal(regenerated.code, 0, regenerated.output);
+  const different = await runCoordinator(consumer, matchArguments);
+  assert.notEqual(different.code, 0);
+  assert.match(different.output, /fixture outputDigest differs/);
+  assert.doesNotMatch(different.output, /base outputDigest differs/);
+});
+
+test("specifications are validated only when something has to be generated", async (t) => {
+  const sandbox = makeSandbox();
+  const producer = createFixture(t, sandbox, "producer");
+  const consumer = createFixture(t, sandbox, "consumer");
+  const generated = await runCoordinator(producer, ["--target=fixture"]);
+  assert.equal(generated.code, 0, generated.output);
+  fs.writeFileSync(
+    path.join(consumer.openapiRoot, "scripts/validate.cjs"),
+    "process.exit(1);\n",
+  );
+
+  const reused = await runCoordinator(consumer, ["--target=fixture"]);
+  assert.equal(reused.code, 0, reused.output);
+
+  fs.writeFileSync(path.join(consumer.root, "input.txt"), "later-input\n");
+  const refused = await runCoordinator(consumer, ["--target=fixture"]);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.output, /OpenAPI validation failed/);
+  assert.equal(
+    fs.existsSync(path.join(consumer.root, "invocations.txt")),
+    false,
+  );
+});
+
+test("pruning keeps only the artifacts the current record uses", async (t) => {
+  const fixture = createFixture(t, makeSandbox());
+  const initial = await runCoordinator(fixture, ["--target=fixture"]);
+  assert.equal(initial.code, 0, initial.output);
+  fs.writeFileSync(path.join(fixture.root, "input.txt"), "later-input\n");
+  const changed = await runCoordinator(fixture, ["--target=fixture"]);
+  assert.equal(changed.code, 0, changed.output);
+  const cached = (target) =>
+    fs.readdirSync(
+      path.join(fixture.hostTempRoot, "hey-hey-openapi-artifacts", target),
+    );
+  assert.equal(cached("fixture").length, 2);
+
+  const pruned = await runCoordinator(fixture, ["--prune-artifacts"]);
+  assert.equal(pruned.code, 0, pruned.output);
+  assert.equal(cached("fixture").length, 1);
+  assert.equal(cached("base").length, 1);
+
+  fs.rmSync(path.join(fixture.root, "artifacts"), { recursive: true });
+  fs.rmSync(path.join(fixture.root, "generated-contracts.json"));
+  const restored = await runCoordinator(fixture, ["--target=fixture"]);
+  assert.equal(restored.code, 0, restored.output);
+  assert.equal(readInvocationCount(fixture), 2);
+});
+
 test("serializes identical requests and generates the shared target once", async (t) => {
   const fixture = createFixture(t, makeSandbox());
   const first = startCoordinator(fixture, ["--target=fixture"], {

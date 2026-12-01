@@ -16,19 +16,9 @@ describe('search cache under a read restriction', () => {
     cache: SearchCacheService,
     restriction: ReadRestriction | undefined,
   ) =>
-    ReadPolicyContext.run(readPolicyFor(restriction), () => {
-      const key = cache.generateKey(params);
-      const scope = cache.buildScopeKey('org', 'project');
-
-      return {
-        exact: cache.get(key),
-        similar: cache.findSimilar(
-          'retry failed eval attempt',
-          scope,
-          cache.buildFilterFingerprint(params),
-        ),
-      };
-    });
+    ReadPolicyContext.run(readPolicyFor(restriction), () =>
+      cache.get(cache.generateKey(params)),
+    );
 
   const store = (
     cache: SearchCacheService,
@@ -36,28 +26,16 @@ describe('search cache under a read restriction', () => {
     result: string,
   ) =>
     ReadPolicyContext.run(readPolicyFor(restriction), () =>
-      cache.set(
-        cache.generateKey(params),
-        params.query,
-        cache.buildScopeKey('org', 'project'),
-        cache.buildFilterFingerprint(params),
-        result,
-      ),
+      cache.set(cache.generateKey(params), result),
     );
 
   it('never answers an evaluated attempt from a result an ordinary session cached', () => {
     const cache = new SearchCacheService();
     store(cache, undefined, 'includes the Eval Case with its grading answers');
 
-    expect(lookup(cache, ReadRestriction.EvalTarget)).toEqual({
-      exact: undefined,
-      similar: undefined,
-    });
-    expect(lookup(cache, ReadRestriction.EvalJudge)).toEqual({
-      exact: undefined,
-      similar: undefined,
-    });
-    expect(lookup(cache, undefined).exact).toBe(
+    expect(lookup(cache, ReadRestriction.EvalTarget)).toBeUndefined();
+    expect(lookup(cache, ReadRestriction.EvalJudge)).toBeUndefined();
+    expect(lookup(cache, undefined)).toBe(
       'includes the Eval Case with its grading answers',
     );
   });
@@ -66,13 +44,9 @@ describe('search cache under a read restriction', () => {
     const cache = new SearchCacheService();
     store(cache, ReadRestriction.EvalTarget, 'permitted results only');
 
-    expect(lookup(cache, ReadRestriction.EvalTarget)).toEqual({
-      exact: 'permitted results only',
-      similar: 'permitted results only',
-    });
-    expect(lookup(cache, undefined)).toEqual({
-      exact: undefined,
-      similar: undefined,
-    });
+    expect(lookup(cache, ReadRestriction.EvalTarget)).toBe(
+      'permitted results only',
+    );
+    expect(lookup(cache, undefined)).toBeUndefined();
   });
 });

@@ -1,3 +1,4 @@
+import type { AgenticSession } from '../../session/types';
 import { implementationResponsibility } from '../prompts/knowledge-responsibilities';
 import { buildCompletionReconciliationPromptFor } from '../completion-reconciliation/prompts/common';
 /**
@@ -21,7 +22,11 @@ import type {
   LocalWorktreeStateByService,
   ResolvedServiceBinding,
 } from '../../shared/agent-bridge-contract/contract';
-import { buildServicesContextBlock, codingServiceScopeGuidance } from '../prompts/common';
+import {
+  buildServicesContextBlock,
+  codingServiceScopeGuidance,
+  codingWorktreeAttachGuidance,
+} from '../prompts/common';
 import { decisionNeededPromptBlock } from '../prompts/decision-needed';
 
 export interface ImplementPromptInput {
@@ -33,6 +38,7 @@ export interface ImplementPromptInput {
   launchServiceId?: string | null;
   /** Authoritative resolved worktrees keyed by Service id. */
   worktreeState?: LocalWorktreeStateByService | null;
+  mainFolderBranches?: AgenticSession['mainFolderBranches'] | null;
   /** Parent coding-session id (i.e. `contextMetadata.agentSessionId`). */
   codingSessionId?: string | null;
   /** The Run's agentic session id. */
@@ -56,6 +62,7 @@ export type EnrichedImplementPromptPayload = LocalImplementPromptPayload & {
   _services?: ResolvedServiceBinding[];
   _launchServiceId?: string;
   _worktreeState?: LocalWorktreeStateByService;
+  _mainFolderBranches?: AgenticSession['mainFolderBranches'];
   _codingSessionId?: string;
   _agenticSessionId?: string;
 };
@@ -82,7 +89,7 @@ ${implementationResponsibility}
 
 ## Approved project-context findings
 
-Use the complete supporting planning discussion included with the approved plan to find each project-context finding and its current disposition. Check each relevant finding against its cited governing context and the behavior delivered by this work. Do not edit the project document yourself and do not hold the code work for it, but the finding still needs its disposition before you finish. Every finding the plan carries that is open, accepted or changes_existing_behavior ends the turn with exactly one visible disposition. Either call the existing \`suggest_feature_verification\` path with the specific concern, affected Feature, and impacted entities, or state the evidence in your completion message that it was already reconciled or disproved. Use your judgment: if your check shows the finding no longer applies, you need not raise it, but a finding that still stands, including Contract wording that no one has updated, should be raised. Mentioning a finding in the IMPLEMENT report, in your closing message, or as "for the reviewer" is not raising it. Feature Sync having run in this session clears only what it actually updated. A finding whose only implied update is to the task itself needs no Feature Sync suggestion. Suggestions are once-only and non-blocking; this follow-through never reopens implementation readiness. Drift you notice that is not one of the plan's findings, and that you are not correcting in this turn, is raised with \`raise_uncertainty\` as a conflict; mentioning it in the report or closing message does not count, and a plan finding you raise through \`suggest_feature_verification\` that is also project drift is still raised as a conflict uncertainty: the suggestion is the confident sync action, the uncertainty is the flag for the user to look at.
+Use the complete supporting planning discussion included with the approved plan to find each project-context finding and its current disposition. Check each relevant finding against its cited governing context and the behavior delivered by this work. Every finding the plan carries that is open, accepted or changes_existing_behavior ends the turn with exactly one visible disposition. Honor an existing signal or a same-turn fix proposal, or state the evidence in your completion message that the finding no longer applies. For unresolved drift, follow the \`raise_uncertainty\` rubric as soon as you notice it, including drift outside the plan findings. Feature Sync clears only what it actually updated. A report line or closing offer is not raising it. At completion, \`suggest_feature_verification\` may offer one eligible remaining concern. Skip concerns already raised or suggested in this session. This follow-through never reopens implementation readiness.
 
 ## Read and maintain graph Hints
 
@@ -121,6 +128,7 @@ const appendServicesContext = (prompt: string, input: ImplementPromptInput): str
     services: input.services ?? [],
     launchServiceId: input.launchServiceId ?? null,
     worktreeState: input.worktreeState ?? null,
+    mainFolderBranches: input.mainFolderBranches ?? undefined,
   });
   return block ? `${prompt}\n\n${block}` : prompt;
 };
@@ -130,5 +138,5 @@ export const buildImplementPrompt = (input: ImplementPromptInput = {}): string =
   prompt = appendApprovedPlan(prompt, input.approvedPlan);
   prompt = appendServicesContext(prompt, input);
   prompt = appendSessionContext(prompt, input);
-  return `${prompt}\n\n${codingServiceScopeGuidance}\n\n${buildCompletionReconciliationPromptFor({ startedPromptTypes: input.startedPromptTypes ?? new Set(), focalTask: true })}\n`;
+  return `${prompt}\n\n${codingServiceScopeGuidance}\n\n${codingWorktreeAttachGuidance}\n\n${buildCompletionReconciliationPromptFor({ startedPromptTypes: input.startedPromptTypes ?? new Set(), focalTask: true })}\n`;
 };
