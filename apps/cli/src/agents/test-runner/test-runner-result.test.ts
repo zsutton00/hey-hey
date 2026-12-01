@@ -66,6 +66,22 @@ describe('Test runner reporting', () => {
     expect(verdict).toMatchObject({ nodeId: test.testId, outcome: 'ACCEPTED' });
   });
 
+  it('keeps the original script revision in the report when reused by a later Test version', () => {
+    const script = {
+      path: 'tests/checkout.spec.ts',
+      commit: 'a'.repeat(40),
+      testVersion: '2026-11-23T12:00:00.000Z',
+    };
+    const { report } = buildTestRunReports({
+      ...finished,
+      conclusion: { ...checkoutRun, script },
+    });
+    expect(report.testVersion).toBe(test.testVersion);
+    for (const value of Object.values(script)) {
+      expect(report.summary).toContain(value);
+    }
+  });
+
   it('fails a run that passes every action but omits the final assertion', () => {
     const { report, verdict } = buildTestRunReports({
       ...finished,
@@ -142,7 +158,25 @@ it.each([
             },
             {
               key: 'requirements',
-              materializedMarkdown: JSON.stringify({ citations: test.requirements }),
+              materializedMarkdown: JSON.stringify({
+                citations: [
+                  {
+                    ...test.requirements[0],
+                    snapshot: {
+                      fingerprint: `sha256:${'a'.repeat(64)}`,
+                      takenAt: test.testVersion,
+                    },
+                  },
+                  {
+                    itemId: '81737435-577b-47c4-ad63-60ad6cae9e2c',
+                    part: 'CONTENT',
+                    snapshot: {
+                      fingerprint: `sha256:${'b'.repeat(64)}`,
+                      takenAt: test.testVersion,
+                    },
+                  },
+                ],
+              }),
             },
           ],
         },
@@ -257,6 +291,7 @@ it.each([
       payload: {
         testId: test.testId,
         testVersion: test.testVersion,
+        requirements: test.requirements,
         ...checkoutRun,
         outcome: reportOutcome,
         failureReason:

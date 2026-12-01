@@ -6,7 +6,11 @@ import {
   SessionRole,
   type RunCreatePayloadTestRunner,
 } from '@hey-hey/contracts/agent-bridge';
-import { ReportAudience, ReportType } from '@hey-hey/contracts/api/models';
+import {
+  ReportAudience,
+  ReportType,
+  type TestRequirementCitations,
+} from '@hey-hey/contracts/api/models';
 import type { PromptTypeHandler } from '../prompt-type-handler';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import {
@@ -16,9 +20,36 @@ import {
   type TestRunProgress,
 } from './test-run-progress';
 
-const citations = z.object({
-  citations: z.array(z.strictObject({ featureId: z.uuid(), requirementId: z.uuid() })),
+const snapshot = z.strictObject({
+  fingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  takenAt: z.iso.datetime({ offset: true }),
 });
+const citations = z
+  .strictObject({
+    citations: z.array(
+      z.union([
+        z.strictObject({
+          featureId: z.uuid(),
+          requirementId: z.uuid(),
+          snapshot: snapshot.optional(),
+        }),
+        z.strictObject({
+          itemId: z.uuid(),
+          part: z.enum(['CONTENT', 'DESCRIPTION']),
+          snapshot: snapshot.optional(),
+        }),
+      ]),
+    ),
+  })
+  .transform(
+    ({ citations: items }) =>
+      ({
+        citations: items.map(({ snapshot: storedSnapshot, ...item }) => ({
+          ...item,
+          ...(storedSnapshot ? { snapshot: storedSnapshot } : {}),
+        })),
+      }) satisfies TestRequirementCitations,
+  );
 
 export const testRunProgress = new TestRunProgressStore();
 const preparedTests = new WeakMap<
@@ -141,12 +172,30 @@ export const testRunnerHandler = {
       const getSection = (key: string) =>
         task.sections?.find((section) => section.key === key)?.materializedMarkdown ?? '';
       const requirementSection = getSection('requirements');
-      const requirements = requirementSection.trim()
+      const checkedItems = requirementSection.trim()
         ? citations.parse(JSON.parse(requirementSection)).citations
         : [];
+      const requirements = checkedItems.flatMap((entry) =>
+        'requirementId' in entry
+          ? [{ featureId: entry.featureId, requirementId: entry.requirementId }]
+          : [],
+      );
+      const comparison = await api.getTestRunFreshness({organizationId, projectId, workItemId: taskId});
+      const freshness = comparison.data.data;
+      const wording = [getSection('steps'), getSection('expectedOutcome')];
+      const {createHash} = await import('node:crypto');
+      const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(wording)).digest('hex');
+      if (!freshness || digest !== freshness.wordingFingerprint) {
+        throw new Error('Test wording changed during the pre-run check. Check again before running.');
+      }
+      const ranAnyway = freshness.changedItems.length > 0 || ['OLDER', 'UNKNOWN'].includes(freshness.scriptState);
+      if (ranAnyway && payload.testRun.acceptedFreshnessRevision !== freshness.revision) {
+        throw new Error('This Test is behind. Review the current changes and choose Run anyway before starting.');
+      }
       const progress = await testRunProgress.capture(runId, {
         testId: task.id,
         testVersion: task.updatedAt,
+        freshness, ranAnyway,
         name: task.name,
         steps: getSection('steps'),
         expectedOutcome: getSection('expectedOutcome'),
@@ -169,7 +218,15 @@ export const testRunnerHandler = {
     const { progress, repositories } = readPreparedTest(payload);
     return `# Playwright test runner
 
-Run this one Test and verify its written expected outcome. Find the Test Service among the admitted repositories by inspecting their package scripts, Playwright config, existing tests and setup fixtures. Use the project's installed Playwright runner, configuration, authentication and fixtures. Where useful, use its existing Playwright agent definitions and seed test. Use an existing matching spec or write a temporary spec using the project's conventions and remove it afterward. Execute the selected spec through Playwright and inspect the actual output. Preserve the Test and application code.
+Run this one Test and verify its written expected outcome. Find the Test Service among the admitted repositories by inspecting their package scripts, Playwright config, existing tests and setup fixtures. Use the project's installed Playwright runner, configuration, authentication and fixtures. Look for the script previously committed for the captured testId using the Hey-Hey-Test trailer in the run branch's history. Read its Hey-Hey-Script path and Hey-Hey-Test-Version from that commit. Reuse the matching spec when present.
+
+If no matching spec exists, write a permanent spec under the project's normal test directory from the captured steps and expected outcome. Use Playwright only to execute the spec. Execute the selected spec once and inspect the actual output. After executing a newly written spec, including when its assertion fails, commit only the script on the run branch. Include these Git trailers in the commit message, substituting the captured values and repository-relative path:
+Hey-Hey-Test: ${progress.test.testId}
+Hey-Hey-Test-Version: ${progress.test.testVersion}
+Hey-Hey-Script: <repository-relative path>
+Hey-Hey-Test-Wording: ${progress.test.freshness?.wordingFingerprint}
+
+Verify that the committed tree contains the script at that path. Include script with path, full commit hash and source Test version (testVersion) in the report submission. On reuse, retain the original script commit, source version and Hey-Hey-Test-Wording fingerprint. Supply the fingerprint as wordingFingerprint. If the stored script cannot be located, report the cause instead of substituting a different script. If committing or verifying fails, record the cause in failureReason. Preserve the Test and application code.
 
 Apply the run guidance when supplied. With no guidance, use the project's existing setup as it is. Keep credentials and sensitive URL parameters out of reports and evidence links.
 
