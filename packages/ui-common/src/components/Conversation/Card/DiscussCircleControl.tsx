@@ -1,4 +1,4 @@
-import { ButtonBase, CircularProgress } from "@mui/material";
+import { ButtonBase, CircularProgress, type SvgIconProps } from "@mui/material";
 import React from "react";
 import { StartDiscussionIcon } from "../../../utils/icons/StartDiscussion";
 
@@ -7,6 +7,8 @@ export interface DiscussCircleControlProps {
   label: string;
   testId: string;
   onDiscuss: () => void;
+  /** What the control starts, when it is not a discussion. */
+  Icon?: React.ComponentType<SvgIconProps>;
   disabled?: boolean;
   /** Shows progress in place of the icon and blocks a second start. */
   isStarting?: boolean;
@@ -17,6 +19,7 @@ export const DiscussCircleControl: React.FC<DiscussCircleControlProps> = ({
   label,
   testId,
   onDiscuss,
+  Icon = StartDiscussionIcon,
   disabled = false,
   isStarting = false,
 }) => (
@@ -56,7 +59,7 @@ export const DiscussCircleControl: React.FC<DiscussCircleControlProps> = ({
         size={14}
       />
     ) : (
-      <StartDiscussionIcon sx={{ fontSize: 24 }} />
+      <Icon sx={{ fontSize: 24 }} />
     )}
   </ButtonBase>
 );

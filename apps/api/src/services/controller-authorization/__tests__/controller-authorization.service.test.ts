@@ -13,6 +13,7 @@ import {
   startControllerInputs,
 } from '../../../generated/controller-action-contract';
 import { ConfigService } from '@nestjs/config';
+import { assertLaunchServicePlaceChoices } from '../../service-place-choices.validator';
 import { Logger } from '@nestjs/common';
 import { ControllerAuthorizationCadence as PrismaControllerAuthorizationCadence } from '@prisma/client';
 import * as crypto from 'node:crypto';
@@ -282,7 +283,7 @@ describe('ControllerAuthorizationService', () => {
     });
   });
 
-  describe('rejected resolve requests over HTTP', () => {
+  describe('resolve requests over HTTP', () => {
     let app: INestApplication;
     let warn: jest.SpyInstance;
 
@@ -323,6 +324,79 @@ describe('ControllerAuthorizationService', () => {
           `/api/v1/organizations/${ids.organization}/projects/${ids.project}/controller-authorizations/resolve`,
         )
         .send(body);
+
+    const serviceId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    // The start a Review finding sends: a Quick session in the reviewed
+    // session's recorded place.
+    it.each([
+      [
+        'a worktree',
+        { serviceId, kind: 'WORKTREE', branch: 'feature/x', newBranch: false },
+        { enabled: true, branch: 'feature/x' },
+      ],
+      ['the main folder', { serviceId, kind: 'MAIN_FOLDER' }, undefined],
+    ] as const)(
+      'authorizes a Quick start working in %s on the bound machine',
+      async (_place, choice, worktree) => {
+        db.executionGrant.findFirst.mockResolvedValue({
+          id: 'active-grant',
+          expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+          allowedActions: [...PRISMA_CURRENT_AGENT_OPERATIONS],
+        });
+        const serviceIds = [serviceId];
+        assertLaunchServicePlaceChoices([choice], { serviceIds, worktree });
+        const inputs = startControllerInputs({
+          agentSessionId: ids.agentSession,
+          handlerPromptType: 'quick',
+          model: 'gpt-5',
+          provider: 'codex',
+          config: {
+            type: 'CODING_SESSION',
+            version: 'v2',
+            method: 'quick',
+            model: 'gpt-5',
+            servicePlaceChoices: [choice],
+            ...(worktree ? { worktree: worktree.branch } : {}),
+          },
+          initialMessage: { role: 'USER' },
+          serviceIds,
+          launchServiceId: serviceId,
+          servicePlaceChoices: [choice],
+          ...(worktree ? { worktree } : {}),
+          payload: {
+            promptType: 'quick',
+            entity: { entityType: 'TASK', entityId: ids.taskMonitor },
+            userMessage: 'Address this finding.',
+          },
+          contextMetadata: {
+            capturedAt: '2026-11-30T00:00:00.000Z',
+            organizationId: ids.organization,
+            projectId: ids.project,
+            agentSessionId: ids.agentSession,
+            userComments: [],
+            fileReferences: { resolved: [], unresolved: [] },
+          },
+        } as any);
+
+        const response = await postResolve({
+          machineId: ids.machine,
+          action: { ...action, inputs },
+        });
+
+        expect(response.status).toBeLessThan(300);
+        expect(JSON.stringify(response.body)).toContain('ACTIVE_GRANT');
+        expect(db.agentSession.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              id: ids.agentSession,
+              userId: ids.user,
+              ...agentSessionMachineAdmission(ids.machine, undefined),
+            }),
+          }),
+        );
+      },
+    );
 
     it('logs the failing schema path and action type for an invalid action', async () => {
       const userMessage = 'private user-authored kickoff text';

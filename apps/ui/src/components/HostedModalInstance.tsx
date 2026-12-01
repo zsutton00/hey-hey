@@ -1,4 +1,7 @@
-import { HostedDiscussOwner } from "@hey-hey/ui-common/components/InteractionComponent";
+import {
+  HostedDiscussOwner,
+  ReviewFindingSessionDialog,
+} from "@hey-hey/ui-common/components/InteractionComponent";
 import {
   ProjectContext,
   OrganizationScope,
@@ -39,6 +42,8 @@ export function HostedModalInstance({
           >
             {request.type === "discuss" ? (
               <HostedDiscussOwner request={request} onClose={onClose} />
+            ) : request.type === "reviewFinding" ? (
+              <ReviewFindingSessionDialog request={request} onClose={onClose} />
             ) : request.type === "triage" ? (
               <OpenItemsTriageReview
                 organizationId={organizationId}

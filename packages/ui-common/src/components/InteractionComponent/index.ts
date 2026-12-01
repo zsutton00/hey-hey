@@ -83,3 +83,4 @@ export type {
   PreviewCapability,
 } from "./entityTypeRegistry";
 export { HostedDiscussOwner } from "./HostedDiscussOwner";
+export { ReviewFindingSessionDialog } from "../ReviewFinding/ReviewFindingSessionDialog";

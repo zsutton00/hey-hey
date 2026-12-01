@@ -75,6 +75,30 @@ export const en = {
   "reviewReport.questionNumber": "Question {{position}}",
   "reviewReport.unrated": "Unrated",
   "reviewReport.consequence": "Consequence",
+  "reviewFinding.start": "Start a Quick session from this finding",
+  "reviewFinding.title": "Start a Quick session",
+  "reviewFinding.finding": "Finding",
+  "reviewFinding.notes": "Your notes (optional)",
+  "reviewFinding.notesHeading": "My notes",
+  "reviewFinding.cancel": "Cancel",
+  "reviewFinding.submit": "Start session",
+  "reviewFinding.checking": "Checking the reviewed session…",
+  "reviewFinding.unavailable":
+    "A session can't be started from this finding. The reviewed session or its work item could not be confirmed.",
+  "reviewFinding.machineUnavailable":
+    "The reviewed session ran on a computer that isn't paired to your account, so a session can't be started on it from here.",
+  "reviewFinding.mainFolder":
+    "{{service}} has no recorded place, so it will work in its main folder.",
+  "reviewFinding.loadingServices": "Loading Services…",
+  "reviewFinding.serviceMissing":
+    "A Service of the reviewed session is no longer in this project, so a session can't be started.",
+  "reviewFinding.servicesFailed": "Services could not be loaded. {{reason}}",
+  "reviewFinding.workspaceChanged":
+    "Where the reviewed session works has changed. Check the details above, then start again.",
+  "reviewFinding.modelKept":
+    "A session was already prepared for this attempt, so its model is kept. To change it, close this window and start again.",
+  "reviewFinding.retryModels": "Try loading models again",
+  "reviewFinding.startFailed": "The session could not be started.",
   "diagramCloseup.moreConnections_one": "+{{count}} more connection",
   "diagramCloseup.moreConnections_other": "+{{count}} more connections",
   "projectNavigation.overview": "Overview",

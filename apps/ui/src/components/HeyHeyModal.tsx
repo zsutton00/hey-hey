@@ -27,6 +27,7 @@ export function HeyHeyModal(): React.ReactElement | null {
             </HostedModalBoundary>
           );
         return instance.config.type !== "discuss" &&
+          instance.config.type !== "reviewFinding" &&
           instance.config.type !== "triage" &&
           instance.config.type !== "preview" ? (
           <HeyHeyModalInstance
