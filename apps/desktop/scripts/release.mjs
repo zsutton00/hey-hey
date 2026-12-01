@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { desktopUpdateUrl } from '../src/desktop-update.ts';
 import { WEBAUTHN_ACCESS_GROUP_RESOURCE } from '../src/passkeys.ts';
 import { verifyRuntime } from '../../../scripts/desktop-runtime/manifest.mjs';
+import { installAppIcon } from './app-icon.mjs';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const repo = resolve(desktop, '../..');
@@ -327,6 +328,7 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
   })) {
     setPlist(plist, key, value);
   }
+  await installAppIcon({ contents, staging });
   await rename(join(contents, 'MacOS/Electron'), join(contents, 'MacOS/Hey Hey'));
   const frameworks = join(contents, 'Frameworks');
   for (const helper of await readdir(frameworks)) {
