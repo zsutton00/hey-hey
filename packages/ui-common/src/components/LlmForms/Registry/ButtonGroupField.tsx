@@ -1,28 +1,93 @@
 import React from "react";
-import { Box, Button, Typography, useTheme, Chip } from "@mui/material";
-import { useBrandedAppearance } from "../../BrandedFrame";
+import {
+  Box,
+  Button,
+  Chip,
+  FormControlLabel,
+  Radio,
+  RadioGroup,
+  Typography,
+  useTheme,
+} from "@mui/material";
+import {
+  BRANDED_QUESTION_CARD_SX,
+  BRANDED_TEAL,
+  BrandedQuestionHeader,
+  useBrandedAppearance,
+} from "../../BrandedFrame";
 import type { FieldComponentProps } from "./types";
 
 export type ButtonGroupFieldProps = FieldComponentProps<string>;
 
-/** White-outlined pill; the selected one is filled white so it reads without colour. */
-const brandedChipSx = (isSelected: boolean) =>
-  ({
-    flex: "0 1 auto",
-    minWidth: 0,
-    borderRadius: "999px",
-    px: "0.8rem",
-    py: "0.35rem",
-    fontSize: "0.85rem",
-    fontWeight: 700,
-    borderColor: isSelected ? "#fff" : "rgb(255 255 255 / 45%)",
-    backgroundColor: isSelected ? "#fff" : "transparent",
-    color: isSelected ? "#333" : "#fff",
-    "&:hover": {
-      borderColor: "#fff",
-      backgroundColor: isSelected ? "#fff" : "rgb(255 255 255 / 10%)",
-    },
-  }) as const;
+/** Hosted onboarding: the shared question card with one radio option per row. */
+const BrandedChoiceQuestion: React.FC<
+  Omit<ButtonGroupFieldProps, "context">
+> = ({
+  config,
+  value,
+  onChange,
+  error,
+  disabled = false,
+  isSubmitted = false,
+}) => {
+  const options = config.options || [];
+  const isLocked = disabled || isSubmitted;
+
+  return (
+    <Box
+      data-testid={`button-group-field-${config.field}`}
+      sx={BRANDED_QUESTION_CARD_SX}
+    >
+      <BrandedQuestionHeader
+        title={config.description}
+        required={config.required}
+      />
+      <RadioGroup
+        aria-label={config.description ?? config.field}
+        value={value ?? ""}
+        onChange={(_event, next) => {
+          if (!isLocked) {
+            onChange?.(next);
+          }
+        }}
+        sx={{ px: 2, pb: 1.5, pt: 0.5 }}
+      >
+        {options.map((option) => (
+          <FormControlLabel
+            key={option}
+            value={option}
+            disabled={isLocked}
+            label={option}
+            control={
+              <Radio
+                size="small"
+                sx={{
+                  color: "rgb(255 255 255 / 55%)",
+                  "&.Mui-checked": { color: BRANDED_TEAL },
+                }}
+              />
+            }
+            sx={{
+              color: "#fff",
+              "& .MuiFormControlLabel-label.Mui-disabled": {
+                color: "rgb(255 255 255 / 70%)",
+              },
+            }}
+          />
+        ))}
+      </RadioGroup>
+      {error && (
+        <Typography
+          variant="caption"
+          color="error"
+          sx={{ px: 2, pb: 1, display: "block" }}
+        >
+          {error}
+        </Typography>
+      )}
+    </Box>
+  );
+};
 
 export const ButtonGroupField: React.FC<ButtonGroupFieldProps> = ({
   config,
@@ -34,6 +99,19 @@ export const ButtonGroupField: React.FC<ButtonGroupFieldProps> = ({
 }) => {
   const theme = useTheme();
   const isBranded = useBrandedAppearance();
+
+  if (isBranded) {
+    return (
+      <BrandedChoiceQuestion
+        config={config}
+        value={value}
+        onChange={onChange}
+        error={error}
+        disabled={disabled}
+        isSubmitted={isSubmitted}
+      />
+    );
+  }
 
   const options = config.options || [];
 
@@ -117,7 +195,6 @@ export const ButtonGroupField: React.FC<ButtonGroupFieldProps> = ({
                     duration: theme.transitions.duration.short,
                   },
                 ),
-                ...(isBranded ? brandedChipSx(isSelected) : {}),
               }}
             >
               {option}

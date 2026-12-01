@@ -103,6 +103,67 @@ export const BrandedCard = styled("section")({
   textAlign: "left",
 });
 
+/** Question card nested in a branded card: one look for text and choice questions. */
+export const BRANDED_QUESTION_CARD_SX = {
+  border: `1px solid ${BRANDED_NESTED_RULE_COLOR}`,
+  borderRadius: "10px",
+  bgcolor: BRANDED_NESTED_FILL,
+  backgroundImage: "none",
+  mb: 2,
+} as const;
+
+export interface BrandedQuestionHeaderProps {
+  title: ReactNode;
+  required?: boolean;
+  trailing?: ReactNode;
+}
+
+/** Teal "Q", the question title and its required marker, with no strip or divider. */
+export function BrandedQuestionHeader({
+  title,
+  required = false,
+  trailing,
+}: BrandedQuestionHeaderProps) {
+  return (
+    <Box
+      data-testid="branded-question-header"
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1.5,
+        px: 2,
+        pt: 1.5,
+        pb: 0.5,
+      }}
+    >
+      <Box
+        component="span"
+        aria-hidden
+        sx={{
+          fontSize: "1.5rem",
+          fontWeight: 700,
+          color: BRANDED_TEAL,
+          flexShrink: 0,
+        }}
+      >
+        Q
+      </Box>
+      <Box
+        component="span"
+        sx={{ flex: 1, fontSize: "0.875rem", color: "#fff" }}
+      >
+        {title}
+        {required && (
+          <Box component="span" sx={{ ml: 0.5, color: BRANDED_TEAL }}>
+            *
+          </Box>
+        )}
+      </Box>
+      {trailing}
+    </Box>
+  );
+}
+
 /** Text input look shared by every branded form; pair with `BRANDED_FIELD_LABEL_SX` above it. */
 export const BRANDED_FIELD_SX = {
   mb: 2,

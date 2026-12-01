@@ -9,10 +9,131 @@ import {
   Typography,
   useTheme,
   Button,
+  Checkbox,
+  FormControlLabel,
+  FormGroup,
+  Radio,
+  RadioGroup,
 } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../i18n/keys";
+import {
+  BRANDED_QUESTION_CARD_SX,
+  BRANDED_TEAL,
+  BrandedQuestionHeader,
+  useBrandedAppearance,
+} from "../../BrandedFrame";
 import type { FieldComponentProps } from "./types";
+
+interface SelectOption {
+  value: string;
+  label: string;
+}
+
+const BRANDED_CONTROL_SX = {
+  color: "rgb(255 255 255 / 55%)",
+  "&.Mui-checked": { color: BRANDED_TEAL },
+} as const;
+
+const BRANDED_OPTION_LABEL_SX = {
+  color: "#fff",
+  "& .MuiFormControlLabel-label.Mui-disabled": {
+    color: "rgb(255 255 255 / 70%)",
+  },
+} as const;
+
+/** Hosted onboarding: the shared question card with one option per row (radios, or checkboxes when multiple). */
+const BrandedSelectQuestion: React.FC<
+  Omit<FieldComponentProps, "context"> & {
+    options: SelectOption[];
+    isMultiple: boolean;
+  }
+> = ({
+  config,
+  value,
+  onChange,
+  error,
+  disabled,
+  isSubmitted,
+  options,
+  isMultiple,
+}) => {
+  const isLocked = disabled === true || isSubmitted === true;
+  const selectedValues: string[] = Array.isArray(value) ? value : [];
+  const groupLabel = config.description ?? config.field;
+
+  const toggleMultiple = (optionValue: string): void => {
+    const next = selectedValues.includes(optionValue)
+      ? selectedValues.filter((v) => v !== optionValue)
+      : [...selectedValues, optionValue];
+    onChange?.(next);
+  };
+
+  return (
+    <Box
+      data-testid={`select-field-${config.field}`}
+      sx={BRANDED_QUESTION_CARD_SX}
+    >
+      <BrandedQuestionHeader
+        title={config.description}
+        required={config.required}
+      />
+
+      {isMultiple ? (
+        <FormGroup aria-label={groupLabel} sx={{ px: 2, pb: 1.5, pt: 0.5 }}>
+          {options.map((option) => (
+            <FormControlLabel
+              key={option.value}
+              disabled={isLocked}
+              label={option.label}
+              sx={BRANDED_OPTION_LABEL_SX}
+              control={
+                <Checkbox
+                  size="small"
+                  checked={selectedValues.includes(option.value)}
+                  onChange={() => toggleMultiple(option.value)}
+                  sx={BRANDED_CONTROL_SX}
+                />
+              }
+            />
+          ))}
+        </FormGroup>
+      ) : (
+        <RadioGroup
+          aria-label={groupLabel}
+          value={typeof value === "string" ? value : ""}
+          onChange={(_event, next) => {
+            if (!isLocked) {
+              onChange?.(next);
+            }
+          }}
+          sx={{ px: 2, pb: 1.5, pt: 0.5 }}
+        >
+          {options.map((option) => (
+            <FormControlLabel
+              key={option.value}
+              value={option.value}
+              disabled={isLocked}
+              label={option.label}
+              sx={BRANDED_OPTION_LABEL_SX}
+              control={<Radio size="small" sx={BRANDED_CONTROL_SX} />}
+            />
+          ))}
+        </RadioGroup>
+      )}
+
+      {error && (
+        <Typography
+          variant="caption"
+          color="error"
+          sx={{ px: 2, pb: 1, display: "block" }}
+        >
+          {error}
+        </Typography>
+      )}
+    </Box>
+  );
+};
 
 export const SelectField: React.FC<FieldComponentProps> = ({
   config,
@@ -24,11 +145,27 @@ export const SelectField: React.FC<FieldComponentProps> = ({
 }) => {
   const theme = useTheme();
   const { t } = useTranslation();
+  const isBranded = useBrandedAppearance();
   const isMultiple = config.multiple === true;
   const options =
     config.selectOptions ??
     config.options?.map((value) => ({ value, label: value })) ??
     [];
+  if (isBranded) {
+    return (
+      <BrandedSelectQuestion
+        config={config}
+        value={value}
+        onChange={onChange}
+        error={error}
+        disabled={disabled}
+        isSubmitted={isSubmitted}
+        options={options}
+        isMultiple={isMultiple}
+      />
+    );
+  }
+
   const optionLabel = (selected: string): string =>
     options.find((option) => option.value === selected)?.label ?? selected;
   const selectValue = isMultiple
