@@ -494,7 +494,7 @@ describe('Run keeps ordinary replies with the agent that owns the session', () =
     return { run, discardSession };
   }
 
-  it.each(['proposal_refiner', 'implement', 'project_mode'])(
+  it.each(['proposal_refiner', 'implement', 'project_mode', 'quick'])(
     'resumes the %s session for an ordinary reply instead of rotating to coding_freeform',
     async (ownerId) => {
       const { run, discardSession } = await replyAsCodingFreeform(ownerId);
@@ -506,7 +506,7 @@ describe('Run keeps ordinary replies with the agent that owns the session', () =
     },
   );
 
-  it.each(['free_form', 'quick', 'project_assistant'])(
+  it.each(['free_form', 'project_assistant'])(
     'hands the %s reply to coding_freeform',
     async (ownerId) => {
       const { run } = await replyAsCodingFreeform(ownerId);

@@ -530,7 +530,9 @@ describe("Starting a Quick session from a Review finding", () => {
     });
     const message = (sentStart().payload as { userMessage: string })
       .userMessage;
-    expect(message).toContain(`@[report:review-report|`);
+    // Only the chosen finding is sent, never the rest of the report.
+    expect(message).not.toContain("@[report:");
+    expect(message).not.toContain(pagingReviewPayload.findings[1].title);
     expect(message).toContain(pagingReviewPayload.findings[0].evidence);
     expect(message).toContain(pagingReviewPayload.findings[0].recommendation);
     expect(message).toContain("**Behavior Mismatch**");
