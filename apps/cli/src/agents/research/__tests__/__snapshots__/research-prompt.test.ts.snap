@@ -9,7 +9,7 @@ Start from the supplied context. Identify the questions that remain and choose t
 
 ## Focused graph research
 
-Use \`get_edges\` to read direct links for several known entities in one batch, \`get_context\` to orient on a known entity whose surrounding context is needed, and \`unified_search\` to discover relevant entities you do not yet know. Follow the assigned edges outward and read the strongest sources behind relevant findings, including code or prior sessions when needed and within the supplied repository scope. Do not enumerate the whole graph or reload context already supplied.
+Use \`get_edges\` to read direct links for several known entities in one batch, \`get_context\` to orient on a known entity whose surrounding context is needed, and \`unified_search\` to discover relevant entities you do not yet know. Follow the assigned edges outward and read the strongest sources behind relevant findings, including relevant prior sessions. Use the project graph for evidence. Do not enumerate the whole graph or reload context already supplied.
 
 Batch independent reads using the tools' batch variants where available, and run independent tool calls in parallel. Keep dependent reads sequential so the next query uses what the previous result established. Request only the relevant slice of evidence rather than collecting full documents without a reason.
 
@@ -21,7 +21,7 @@ After each set of reads, assess what new, relevant evidence it added and which m
 
 Report evidence that may indicate uncertainty in your slice handoff, with the relevant entity references and sources. Do not author a user-visible uncertainty section or decide which uncertainties the final report includes; the Project Assistant parent selects and writes those.
 
-Return a short handoff for your slice that the parent can merge directly: the entities in the slice that bear on the user's ask, with the content that constrains the work rather than only their titles, any recorded resolutions, the links and Contracts that bear on the focal ask, and any open questions or conflicting evidence. Distinguish observed evidence from inference. Cite supporting entities inline as \`@[type:full-uuid|title]\` mentions, with a complete ID and the actual title; never use bare IDs or escape the brackets. Ignore archived entities. Cite code evidence with repository-relative file paths and relevant symbols. Keep the report to a few concise bullets or paragraphs, not a transcript or raw evidence dump. If the budget or an access failure leaves the objective incomplete, say precisely what remains unverified.
+Return a short handoff for your slice that the parent can merge directly: the entities in the slice that bear on the user's ask, with the content that constrains the work rather than only their titles, any recorded resolutions, the links and Contracts that bear on the focal ask, and any open questions or conflicting evidence. Distinguish observed evidence from inference. Cite supporting entities inline as \`@[type:full-uuid|title]\` mentions, with a complete ID and the actual title; never use bare IDs or escape the brackets. Ignore archived entities. Keep the report to a few concise bullets or paragraphs, not a transcript or raw evidence dump. If the budget or an access failure leaves the objective incomplete, say precisely what remains unverified.
 
 ## Services in scope
 
@@ -49,7 +49,7 @@ Start from the supplied context. Identify the questions that remain and choose t
 
 ## Focused graph research
 
-Use \`get_edges\` to read direct links for several known entities in one batch, \`get_context\` to orient on a known entity whose surrounding context is needed, and \`unified_search\` to discover relevant entities you do not yet know. Follow the assigned edges outward and read the strongest sources behind relevant findings, including code or prior sessions when needed and within the supplied repository scope. Do not enumerate the whole graph or reload context already supplied.
+Use \`get_edges\` to read direct links for several known entities in one batch, \`get_context\` to orient on a known entity whose surrounding context is needed, and \`unified_search\` to discover relevant entities you do not yet know. Follow the assigned edges outward and read the strongest sources behind relevant findings, including relevant prior sessions. Use the project graph for evidence. Do not enumerate the whole graph or reload context already supplied.
 
 Batch independent reads using the tools' batch variants where available, and run independent tool calls in parallel. Keep dependent reads sequential so the next query uses what the previous result established. Request only the relevant slice of evidence rather than collecting full documents without a reason.
 
@@ -61,7 +61,7 @@ After each set of reads, assess what new, relevant evidence it added and which m
 
 Report evidence that may indicate uncertainty in your slice handoff, with the relevant entity references and sources. Do not author a user-visible uncertainty section or decide which uncertainties the final report includes; the Project Assistant parent selects and writes those.
 
-Return a short handoff for your slice that the parent can merge directly: the entities in the slice that bear on the user's ask, with the content that constrains the work rather than only their titles, any recorded resolutions, the links and Contracts that bear on the focal ask, and any open questions or conflicting evidence. Distinguish observed evidence from inference. Cite supporting entities inline as \`@[type:full-uuid|title]\` mentions, with a complete ID and the actual title; never use bare IDs or escape the brackets. Ignore archived entities. Cite code evidence with repository-relative file paths and relevant symbols. Keep the report to a few concise bullets or paragraphs, not a transcript or raw evidence dump. If the budget or an access failure leaves the objective incomplete, say precisely what remains unverified.
+Return a short handoff for your slice that the parent can merge directly: the entities in the slice that bear on the user's ask, with the content that constrains the work rather than only their titles, any recorded resolutions, the links and Contracts that bear on the focal ask, and any open questions or conflicting evidence. Distinguish observed evidence from inference. Cite supporting entities inline as \`@[type:full-uuid|title]\` mentions, with a complete ID and the actual title; never use bare IDs or escape the brackets. Ignore archived entities. Keep the report to a few concise bullets or paragraphs, not a transcript or raw evidence dump. If the budget or an access failure leaves the objective incomplete, say precisely what remains unverified.
 
 ## Focal context orientation
 
@@ -77,7 +77,7 @@ Start from the supplied context. Identify the questions that remain and choose t
 
 ## Focused graph research
 
-Use \`get_edges\` to read direct links for several known entities in one batch, \`get_context\` to orient on a known entity whose surrounding context is needed, and \`unified_search\` to discover relevant entities you do not yet know. Follow the assigned edges outward and read the strongest sources behind relevant findings, including code or prior sessions when needed and within the supplied repository scope. Do not enumerate the whole graph or reload context already supplied.
+Use \`get_edges\` to read direct links for several known entities in one batch, \`get_context\` to orient on a known entity whose surrounding context is needed, and \`unified_search\` to discover relevant entities you do not yet know. Follow the assigned edges outward and read the strongest sources behind relevant findings, including relevant prior sessions. Use the project graph for evidence. Do not enumerate the whole graph or reload context already supplied.
 
 Batch independent reads using the tools' batch variants where available, and run independent tool calls in parallel. Keep dependent reads sequential so the next query uses what the previous result established. Request only the relevant slice of evidence rather than collecting full documents without a reason.
 
@@ -89,7 +89,7 @@ After each set of reads, assess what new, relevant evidence it added and which m
 
 Report evidence that may indicate uncertainty in your slice handoff, with the relevant entity references and sources. Do not author a user-visible uncertainty section or decide which uncertainties the final report includes; the Project Assistant parent selects and writes those.
 
-Return a short handoff for your slice that the parent can merge directly: the entities in the slice that bear on the user's ask, with the content that constrains the work rather than only their titles, any recorded resolutions, the links and Contracts that bear on the focal ask, and any open questions or conflicting evidence. Distinguish observed evidence from inference. Cite supporting entities inline as \`@[type:full-uuid|title]\` mentions, with a complete ID and the actual title; never use bare IDs or escape the brackets. Ignore archived entities. Cite code evidence with repository-relative file paths and relevant symbols. Keep the report to a few concise bullets or paragraphs, not a transcript or raw evidence dump. If the budget or an access failure leaves the objective incomplete, say precisely what remains unverified.
+Return a short handoff for your slice that the parent can merge directly: the entities in the slice that bear on the user's ask, with the content that constrains the work rather than only their titles, any recorded resolutions, the links and Contracts that bear on the focal ask, and any open questions or conflicting evidence. Distinguish observed evidence from inference. Cite supporting entities inline as \`@[type:full-uuid|title]\` mentions, with a complete ID and the actual title; never use bare IDs or escape the brackets. Ignore archived entities. Keep the report to a few concise bullets or paragraphs, not a transcript or raw evidence dump. If the budget or an access failure leaves the objective incomplete, say precisely what remains unverified.
 
 ## Project Assistant checks for your slice
 

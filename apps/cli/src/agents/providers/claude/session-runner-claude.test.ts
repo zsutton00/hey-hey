@@ -2368,7 +2368,7 @@ describe('session-runner-claude', () => {
     expect(mcpContext).not.toHaveProperty('messageId');
     const startCallArgs = startSessionMock.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(startCallArgs['mcpServers']).toEqual(mockMcpConfig.mcpServers);
-    expect(startCallArgs['allowedTools']).toEqual(mockMcpConfig.allowedTools);
+    expect(startCallArgs['allowedTools']).toEqual([...mockMcpConfig.allowedTools, 'ToolSearch']);
   });
 
   it('isolates project reports from repositories, generic graph tools, and session-start context', async () => {
@@ -2419,12 +2419,13 @@ describe('session-runner-claude', () => {
     await runPromise;
 
     expect(startConfig['cwd']).toContain('heyhey-provider-isolated-');
-    expect(startConfig['builtinTools']).toEqual([]);
+    expect(startConfig['builtinTools']).toEqual(['ToolSearch']);
     expect(startConfig['mcpServers']).toHaveProperty('heyhey-submission-tools');
     expect(startConfig['mcpServers']).toHaveProperty('heyhey-platform');
     expect(startConfig['allowedTools']).toEqual([
       'mcp__heyhey-platform__get_report_schema',
       'mcp__heyhey-submission-tools__create_report',
+      'ToolSearch',
     ]);
     expect(readSessionStartContextMock).not.toHaveBeenCalled();
     expect(startConfig['prompt']).not.toContain('Maturity stage');
@@ -2960,7 +2961,7 @@ describe('session-runner-claude', () => {
       additionalTools: ['create_stage', 'move_step'],
     });
     const startCallArgs = startSessionMock.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(startCallArgs['allowedTools']).toEqual(mockMcpConfig.allowedTools);
+    expect(startCallArgs['allowedTools']).toEqual([...mockMcpConfig.allowedTools, 'ToolSearch']);
   });
 
   it('reads, globs and greps outside the Run roots without a permission prompt', async () => {
@@ -3098,7 +3099,7 @@ describe('session-runner-claude', () => {
       await waitForPermissionHandler();
       expect(startSessionMock.mock.calls[0]?.[0]).toMatchObject({
         mcpServers: config.mcpServers,
-        allowedTools: config.allowedTools,
+        allowedTools: [...config.allowedTools, 'ToolSearch'],
       });
       for (const serverName of config.serverNames) {
         await expect(
@@ -3176,7 +3177,7 @@ describe('session-runner-claude', () => {
     expect(connectForControlMock).toHaveBeenCalledWith(
       expect.objectContaining({
         mcpServers: oldConfig.mcpServers,
-        allowedTools: oldConfig.allowedTools,
+        allowedTools: [...oldConfig.allowedTools, 'ToolSearch'],
       }),
       expect.anything(),
     );
@@ -3193,7 +3194,7 @@ describe('session-runner-claude', () => {
     expect(loadUserMcpConfigMock).toHaveBeenCalledTimes(2);
     expect(startSessionMock.mock.calls[1]?.[0]).toMatchObject({
       mcpServers: newConfig.mcpServers,
-      allowedTools: newConfig.allowedTools,
+      allowedTools: [...newConfig.allowedTools, 'ToolSearch'],
     });
   });
 
@@ -3652,7 +3653,10 @@ describe('session-runner-claude', () => {
       { type: string; url: string }
     >;
     expect(mcpServers['heyhey-platform']?.url).toContain('/mcp/platform/run-1/turn-2/token-2');
-    expect(secondStartArgs['allowedTools']).toEqual(['mcp__heyhey-platform__get_context']);
+    expect(secondStartArgs['allowedTools']).toEqual([
+      'mcp__heyhey-platform__get_context',
+      'ToolSearch',
+    ]);
   });
 
   it('continues normally when the OAuth token has not changed', async () => {

@@ -115,6 +115,7 @@ describe('SubagentFanoutRuntime', () => {
     for (const launch of gated.launches) {
       expect(launch.handlerId).toBe('research');
       expect(launch.request.parentSession).toBe(parentSession);
+      expect(launch.request.mcpOnly).toBe(true);
       expect(launch.request.model).toBe('parent-model');
       // Child output stays in the tool result; it never streams into the parent Turn.
       expect(launch.request.onAgentOutput).toBeUndefined();

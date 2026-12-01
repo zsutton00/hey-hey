@@ -2019,16 +2019,28 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         });
       }
 
-      const inertBuiltins = filterInertBuiltinTools(
-        researchBuiltinTools ?? builtinTools ?? CLAUDE_READ_ONLY_BUILTIN_TOOLS,
-        { workspaceBound: session.workspaceBound === true },
-      );
+      // ToolSearch is infrastructure for discovering allowed deferred MCP tools.
+      // Apply it after the session policy resolves, including for an empty surface.
+      const configuredBuiltins =
+        researchBuiltinTools ??
+        builtinTools ??
+        (readOnlyFilesystem ? CLAUDE_READ_ONLY_BUILTIN_TOOLS : undefined);
+      const sessionBuiltins = session.inert
+        ? filterInertBuiltinTools(configuredBuiltins ?? CLAUDE_READ_ONLY_BUILTIN_TOOLS, {
+            workspaceBound: session.workspaceBound === true,
+          })
+        : configuredBuiltins;
+      const resolvedBuiltins =
+        sessionBuiltins === undefined
+          ? undefined
+          : [...new Set([...sessionBuiltins, 'ToolSearch'])];
       if (session.inert) {
         allowedTools = (allowedTools ?? []).filter(
-          (name) => name.startsWith('mcp__') || inertBuiltins.includes(name),
+          (name) => name.startsWith('mcp__') || resolvedBuiltins?.includes(name),
         );
-        allowedTools = Array.from(new Set([...allowedTools, ...inertBuiltins]));
+        allowedTools = [...(allowedTools ?? []), ...(resolvedBuiltins ?? [])];
       }
+      allowedTools = [...new Set([...(allowedTools ?? []), 'ToolSearch'])];
 
       // Capture the turn's fully-resolved allow-list for the permission handler.
       // Only refreshed on a mint (the `!hasExistingSession` blocks above build
@@ -2151,15 +2163,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               : {}),
             ...(mcpServers ? { mcpServers } : {}),
             ...(allowedTools ? { allowedTools } : {}),
-            ...(session.inert
-              ? { builtinTools: inertBuiltins }
-              : researchBuiltinTools !== undefined
-                ? { builtinTools: Array.from(researchBuiltinTools) }
-                : builtinTools !== undefined
-                  ? { builtinTools: Array.from(builtinTools) }
-                  : readOnlyFilesystem
-                    ? { builtinTools: Array.from(CLAUDE_READ_ONLY_BUILTIN_TOOLS) }
-                    : {}),
+            ...(resolvedBuiltins === undefined ? {} : { builtinTools: resolvedBuiltins }),
             ...((model ?? session.model) ? { model: (model ?? session.model) as string } : {}),
             ...((reasoningEffort ?? session.reasoningEffort)
               ? {
