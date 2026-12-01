@@ -144,37 +144,6 @@ class DialogConversation implements QuitConversation {
       : await dialog.showMessageBox(options);
     return response === 1;
   }
-
-  async retryAfterInspectionFailure(message: string): Promise<boolean> {
-    const options = {
-      type: 'error' as const,
-      buttons: ['Keep Hey Hey running', 'Retry'],
-      defaultId: 0,
-      cancelId: 0,
-      message: 'Hey Hey could not check for active agent runs, so it is still running.',
-      detail: message,
-    };
-    const parent = this.window();
-    const { response } = parent
-      ? await dialog.showMessageBox(parent, options)
-      : await dialog.showMessageBox(options);
-    return response === 1;
-  }
-  async retryAfterShutdownFailure(message: string): Promise<boolean> {
-    const options = {
-      type: 'error' as const,
-      buttons: ['Close', 'Retry shutdown'],
-      defaultId: 0,
-      cancelId: 0,
-      message: 'Hey Hey could not finish shutting down.',
-      detail: message,
-    };
-    const parent = this.window();
-    const { response } = parent
-      ? await dialog.showMessageBox(parent, options)
-      : await dialog.showMessageBox(options);
-    return response === 1;
-  }
 }
 
 /** The thin shell: shows supervisor progress, opens the workspace, and asks before quitting. */
@@ -420,10 +389,12 @@ class DesktopShell {
     this.quitPending = true;
     void this.quitCheckpoint('quit')
       .then((outcome) => {
-        if (outcome === 'stopped') {
-          this.quitComplete = true;
-          app.exit(0);
+        if (outcome === 'cancelled') {
+          return;
         }
+        // A failed shutdown is logged by the checkpoint; the next launch recovers leftovers.
+        this.quitComplete = true;
+        app.exit(0);
       })
       .finally(() => {
         this.quitPending = false;

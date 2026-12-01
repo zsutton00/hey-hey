@@ -209,14 +209,6 @@ class Answers implements QuitConversation {
     this.asked.push(activeCount);
     return this.replies.shift() ?? false;
   }
-
-  async retryAfterShutdownFailure(message: string): Promise<boolean> {
-    throw new Error(message);
-  }
-
-  async retryAfterInspectionFailure(): Promise<boolean> {
-    return false;
-  }
 }
 
 test(
@@ -458,24 +450,14 @@ test(
         return kill.call(this, signal);
       },
     );
-    const shutdownFailures: string[] = [];
     const checkpoint = new QuitCheckpoint(app, {
       confirmInterrupt: async () => {
         throw new Error('No runs are active');
-      },
-      retryAfterInspectionFailure: async (message) => {
-        throw new Error(message);
-      },
-      retryAfterShutdownFailure: async (message) => {
-        shutdownFailures.push(message);
-        return false;
       },
     });
     try {
       assert.equal(await checkpoint.run('update'), 'stop-failed');
       assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
-      assert.equal(shutdownFailures.length, 1);
-      assert.match(shutdownFailures[0] ?? '', /ui/);
       assert.ok(app.holdsLock);
       assert.deepEqual(await app.profile.readChildren(), saved);
       assert.equal(await accepts(port), false);

@@ -7,12 +7,9 @@ export type QuitReason = 'quit' | 'update';
 export interface QuitConversation {
   /** True only for an explicit "Quit and interrupt". Keep running is the default answer. */
   confirmInterrupt(activeCount: number, reason: QuitReason): Promise<boolean>;
-  /** Active work could not be inspected. True to retry; false keeps everything running. */
-  retryAfterInspectionFailure(message: string, reason: QuitReason): Promise<boolean>;
-  retryAfterShutdownFailure(message: string, reason: QuitReason): Promise<boolean>;
 }
 
-export type QuitOutcome = 'stopped' | 'cancelled' | 'kept-running' | 'stop-failed';
+export type QuitOutcome = 'stopped' | 'cancelled' | 'stop-failed';
 
 function activeRuns(owners: DisclosedOwner[]): number {
   return owners.reduce((sum, item) => sum + item.work.runIds.length, 0);
@@ -22,7 +19,8 @@ function activeRuns(owners: DisclosedOwner[]): number {
  * The one moment the app may interrupt agent work. It discloses active runs from every registered
  * owner, including a terminal bridge connected to this workspace, defaults to keeping them
  * running, rechecks for new work before interrupting, and only then shuts services down in order.
- * Updates call the same checkpoint before replacing the bundle.
+ * Updates call the same checkpoint before replacing the bundle. A failed check or shutdown is logged
+ * and never shown to the person or used as a reason to keep the app open.
  */
 export class QuitCheckpoint {
   private readonly supervisor: NativeSupervisor;
@@ -50,11 +48,8 @@ export class QuitCheckpoint {
     }
     for (;;) {
       const disclosed = await this.inspect(reason);
-      if (disclosed === 'kept-running') {
-        return 'kept-running';
-      }
-      if (disclosed === 'retry') {
-        continue;
+      if (!disclosed) {
+        return this.stop(reason);
       }
 
       const activeCount = activeRuns(disclosed);
@@ -67,10 +62,8 @@ export class QuitCheckpoint {
       try {
         stopped = await this.supervisor.owners.stop(disclosed);
       } catch (error) {
-        if (await this.inspectionFailed(error, reason)) {
-          continue;
-        }
-        return 'kept-running';
+        this.logger.error('local.native.quit', { reason, outcome: 'owner_stop_failed', error });
+        return this.stop(reason);
       }
       if (!stopped) {
         // New work appeared after the disclosure: ask again with the current count.
@@ -89,34 +82,23 @@ export class QuitCheckpoint {
 
   private async stop(reason: QuitReason): Promise<QuitOutcome> {
     this.shutdownAuthorized = true;
-    for (;;) {
-      try {
-        await this.supervisor.shutdown();
-        this.logger.info('local.native.quit', { reason, outcome: 'stopped' });
-        return 'stopped';
-      } catch (error) {
-        this.logger.error('local.native.quit', { reason, outcome: 'shutdown_failed', error });
-        const message =
-          error instanceof Error ? error.message : 'Hey Hey could not stop the workspace.';
-        if (!(await this.conversation.retryAfterShutdownFailure(message, reason))) {
-          return 'stop-failed';
-        }
-      }
+    try {
+      await this.supervisor.shutdown();
+      this.logger.info('local.native.quit', { reason, outcome: 'stopped' });
+      return 'stopped';
+    } catch (error) {
+      this.logger.error('local.native.quit', { reason, outcome: 'shutdown_failed', error });
+      return 'stop-failed';
     }
   }
 
-  private async inspect(reason: QuitReason): Promise<DisclosedOwner[] | 'retry' | 'kept-running'> {
+  /** Active runs, or undefined when they could not be checked; the quit then goes ahead. */
+  private async inspect(reason: QuitReason): Promise<DisclosedOwner[] | undefined> {
     try {
       return await this.supervisor.owners.inspect();
     } catch (error) {
-      return (await this.inspectionFailed(error, reason)) ? 'retry' : 'kept-running';
+      this.logger.error('local.native.quit', { reason, outcome: 'inspection_failed', error });
+      return undefined;
     }
-  }
-
-  private async inspectionFailed(error: unknown, reason: QuitReason): Promise<boolean> {
-    this.logger.error('local.native.quit', { reason, outcome: 'inspection_failed', error });
-    const message =
-      error instanceof Error ? error.message : 'Active agent work could not be inspected.';
-    return this.conversation.retryAfterInspectionFailure(message, reason);
   }
 }

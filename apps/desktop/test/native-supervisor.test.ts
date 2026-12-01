@@ -225,7 +225,6 @@ async function startBridge(
 
 class ScriptedConversation implements QuitConversation {
   readonly asked: number[] = [];
-  readonly failures: string[] = [];
   private readonly answers: Array<() => Promise<boolean>>;
 
   constructor(answers: Array<() => Promise<boolean>>) {
@@ -237,15 +236,6 @@ class ScriptedConversation implements QuitConversation {
     const answer = this.answers.shift();
     assert.ok(answer, 'asked more often than expected');
     return answer();
-  }
-
-  async retryAfterShutdownFailure(message: string): Promise<boolean> {
-    throw new Error(message);
-  }
-
-  async retryAfterInspectionFailure(message: string): Promise<boolean> {
-    this.failures.push(message);
-    return false;
   }
 }
 
@@ -288,7 +278,7 @@ test('quit keeps active runs by default and rechecks before interrupting', async
   assert.equal(await exists(join(profile, 'lifecycle.lock')), false);
 });
 
-test('quit never proceeds blind when active work cannot be inspected', async (t) => {
+test('quit still stops everything without asking when active work cannot be checked', async (t) => {
   const runtime = await fakeRuntime();
   const profile = await temporaryDirectory('heyhey-profile-');
   const app = supervisor(runtime, profile);
@@ -304,9 +294,10 @@ test('quit never proceeds blind when active work cannot be inspected', async (t)
   );
 
   const conversation = new ScriptedConversation([]);
-  assert.equal(await new QuitCheckpoint(app, conversation).run('update'), 'kept-running');
-  assert.equal(conversation.failures.length, 1);
-  assert.ok(app.holdsLock);
+  assert.equal(await new QuitCheckpoint(app, conversation).run('quit'), 'stopped');
+  assert.deepEqual(conversation.asked, []);
+  assert.equal(app.state.kind, 'stopped');
+  assert.equal(app.holdsLock, false);
 });
 
 test('recovery leaves live processes alone when their start time, marker or profile does not match', async () => {
