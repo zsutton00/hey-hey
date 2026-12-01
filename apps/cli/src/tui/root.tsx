@@ -51,13 +51,25 @@ const TopScreen = ({ state }: { state: PresentationState }): React.JSX.Element =
 /** Connects to the presentation owner once and routes every key through the keybinding layer. */
 export const PresentationRoot = ({ owner }: { owner: PresentationOwner }): React.JSX.Element => {
   const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
+  return <InteractiveScreen state={state} dispatch={(command) => owner.dispatch(command)} />;
+};
+
+export const InteractiveScreen = ({
+  state,
+  dispatch,
+}: {
+  state: PresentationState;
+  dispatch: PresentationOwner['dispatch'];
+}): React.JSX.Element => {
   ink().useInput((input, key) => {
     const command = resolveKeyCommand(
       { screen: topScreen(state.navigation).kind, reviewPending: ceremonyReviewPending(state) },
       input,
       key,
     );
-    if (command) owner.dispatch(command);
+    if (command) {
+      dispatch(command);
+    }
   });
   return <TopScreen state={state} />;
 };

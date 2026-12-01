@@ -22,13 +22,15 @@ import type { PlatformUnavailableStartupError } from '../server/startup-readines
 import { resolveActiveProfile, resolveEnvironmentHost } from '../session/paths';
 import { MachineOptionsStore } from '../options/machine-options-store';
 import { SharedBrowserSource } from './browser-source';
-import { loadInk, type Ink } from './ink';
+import { fork, spawnSync } from 'node:child_process';
+import { isatty } from 'node:tty';
+import type { RendererEvent } from './renderer';
 import { readJevApiKey } from '../jev/client';
 import { OptionsSource } from './options-source';
 import { PresentationOwner } from './presentation-owner';
 import type { RuntimeTarget } from './presentation-state';
-import { PresentationRoot, RootErrorBoundary } from './root';
-import { installTerminalCapture, type TerminalCapture } from './terminal-capture';
+
+import { installTerminalCapture } from './terminal-capture';
 
 export const shouldUseColor = (env: NodeJS.ProcessEnv = process.env): boolean => {
   if (typeof env['NO_COLOR'] === 'string') return false;
@@ -91,29 +93,85 @@ interface MountedPresentation {
 }
 
 const mount = (
-  inkModule: Ink,
   owner: PresentationOwner,
-  capture: TerminalCapture,
-  onRenderError: (error: Error) => void,
+  onFailure: (error: Error) => void,
 ): MountedPresentation => {
-  const instance = inkModule.render(
-    <RootErrorBoundary onRenderError={onRenderError}>
-      <PresentationRoot owner={owner} />
-    </RootErrorBoundary>,
-    {
-      stdout: capture.rendererStdout,
-      stdin: process.stdin,
-      exitOnCtrlC: false,
-      // Console capture is installed by TerminalCapture so it reaches Debug.
-      patchConsole: false,
-    },
-  );
-  let mounted = true;
+  // A killed child cannot run Ink's raw-mode cleanup. Capture the original
+  // terminal flags before handing stdin to it.
+  const savedTerminal =
+    process.platform !== 'win32' && isatty(0)
+      ? spawnSync('stty', ['-g'], { stdio: [0, 'pipe', 'ignore'], encoding: 'utf8' })
+      : undefined;
+  const terminalFlags = savedTerminal?.status === 0 ? savedTerminal.stdout.trim() : undefined;
+  const child = fork(process.argv[1] ?? __filename, ['--terminal-renderer'], {
+    serialization: 'advanced',
+    stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+  });
+  let inFlight = true;
+  let pending = true;
+  let closed = false;
+  const fail = (error: Error): void => {
+    if (!closed) {
+      closed = true;
+      onFailure(error);
+    }
+  };
+  const publish = (): void => {
+    if (closed) {
+      return;
+    }
+    if (inFlight) {
+      pending = true;
+      return;
+    }
+    pending = false;
+    inFlight = true;
+    child.send(owner.getSnapshot(), (error) => {
+      if (error) {
+        fail(error);
+      }
+    });
+  };
+  child.on('error', fail);
+  child.on('exit', (code, signal) => {
+    if (!closed && terminalFlags) {
+      const restoration = spawnSync('stty', [terminalFlags], { stdio: [0, 'ignore', 'ignore'] });
+      if (restoration.status !== 0) {
+        fail(
+          new Error(
+            `renderer exited (${signal ?? String(code)}), terminal restoration failed (${restoration.error?.message ?? String(restoration.status)})`,
+          ),
+        );
+        return;
+      }
+    }
+    fail(new Error(`renderer exited (${signal ?? String(code)})`));
+  });
+  child.on('message', (event: RendererEvent) => {
+    if (closed) {
+      return;
+    }
+    if (event.kind === 'command') {
+      owner.dispatch(event.command);
+      return;
+    }
+    if (event.kind === 'failure') {
+      fail(new Error(event.message));
+      return;
+    }
+    inFlight = false;
+    if (pending) {
+      publish();
+    }
+  });
+  const unsubscribe = owner.subscribe(publish);
   return {
-    unmount: () => {
-      if (!mounted) return;
-      mounted = false;
-      instance.unmount();
+    unmount() {
+      closed = true;
+      unsubscribe();
+      if (child.connected) {
+        child.disconnect();
+      }
     },
   };
 };
@@ -172,13 +230,15 @@ export const runInteractiveServer = async (options: ServerCommandOptions): Promi
   };
 
   try {
-    const inkModule = await loadInk();
-    mounted = mount(inkModule, owner, capture, (error) => {
+    mounted = mount(owner, (error) => {
       startupLogger.error('terminal.render_failed', { error });
       owner.detachInteractive();
       // Unmount after React finishes the failed commit; Runs and the server keep going.
       setImmediate(() => {
         restoreTerminal();
+        if (process.stdout.isTTY) {
+          process.stdout.write('\x1b[?25h');
+        }
         process.stderr.write(
           `The Hey Hey terminal view stopped after an error (${error.message}). ` +
             'Hey Hey is still running; press Ctrl+C to stop it.\n',
