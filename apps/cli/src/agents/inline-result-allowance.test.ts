@@ -14,7 +14,11 @@ import { createSubmissionToolsRouter } from '../server/routes/submission-tools';
 import { RunLifecycleEvents } from '../server/run-lifecycle-events';
 import { BrowserMcpAccess } from './browser-tools/browser-mcp-access';
 import { BrowserToolsHttpController } from './browser-tools/http-mcp';
-import { declaresInlineResultAllowance } from './inline-result-allowance';
+import {
+  CODEX_LARGE_RESULT_TOKEN_LIMIT,
+  declaresInlineResultAllowance,
+  raisesCodexToolOutputLimit,
+} from './inline-result-allowance';
 import { ActivePlatformToolCatalog } from './platform-mcp-proxy/catalog';
 import { PlatformMcpProxyHttpController } from './platform-mcp-proxy/http-mcp';
 import { TurnPlatformMcpProxy } from './platform-mcp-proxy/turn-proxy';
@@ -272,5 +276,23 @@ describe('Project Assistant inline result allowance on Claude', () => {
     const child = mounted.submissionRegistry.registerChild(mounted.registration);
 
     expect(child.inlineResultAllowance).toBe(false);
+  });
+});
+
+describe('Project Assistant large tool results on Codex', () => {
+  it('raises the limit only for Project Assistant on Codex', () => {
+    expect(raisesCodexToolOutputLimit({ provider: 'codex', handlerId: 'project_assistant' })).toBe(
+      true,
+    );
+    expect(raisesCodexToolOutputLimit({ provider: 'claude', handlerId: 'project_assistant' })).toBe(
+      false,
+    );
+    for (const handlerId of ['coding', 'eval-project-assistant', 'research_subagent']) {
+      expect(raisesCodexToolOutputLimit({ provider: 'codex', handlerId })).toBe(false);
+    }
+  });
+
+  it('matches the size allowed on Claude at four characters per token', () => {
+    expect(CODEX_LARGE_RESULT_TOKEN_LIMIT).toBe(125_000);
   });
 });

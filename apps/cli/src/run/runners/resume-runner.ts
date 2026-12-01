@@ -46,6 +46,7 @@ export class ResumeRunner implements Runner {
       browserMcpMount,
       platformMcpProxyMount,
       platformMcpAdditionalAllowedTools,
+      largeToolResults,
       workspace,
       workspaceWriteBoundary,
     } = this.ctx;
@@ -119,6 +120,7 @@ export class ResumeRunner implements Runner {
         : {}),
       ...(browserMcpMount ? { browserMcpMount } : {}),
       ...(platformMcpProxyMount ? { platformMcpProxyMount } : {}),
+      ...(largeToolResults ? { largeToolResults } : {}),
       ...(additionalBuiltinTools && additionalBuiltinTools.length > 0
         ? { additionalBuiltinTools }
         : {}),
