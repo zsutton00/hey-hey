@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getDesktopBridge,
@@ -7,13 +7,11 @@ import {
 import { Local } from "./Local";
 
 interface DesktopBridgeActionsProps {
-  browserOnly?: boolean;
-  showBrowser?: boolean;
+  automatic?: boolean;
 }
 
 export function DesktopBridgeActions({
-  browserOnly = false,
-  showBrowser = false,
+  automatic = false,
 }: DesktopBridgeActionsProps) {
   const { t } = useTranslation();
   const bridge = getDesktopBridge();
@@ -30,49 +28,56 @@ export function DesktopBridgeActions({
     [bridge],
   );
 
+  const requested = useRef(false);
+  const connect = useCallback(async () => {
+    if (!bridge) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      if (!(await bridge.action("connect"))) setFailed(true);
+    } catch (error) {
+      console.error("Desktop enrollment request failed", {
+        name: error instanceof Error ? error.name : "UnknownError",
+      });
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  }, [bridge]);
+
+  useEffect(() => {
+    if (automatic && bridge && !requested.current) {
+      requested.current = true;
+      void connect();
+    }
+  }, [automatic, bridge, connect]);
+
+  useEffect(() => {
+    if (!automatic || failed || !bridge) return;
+    const timer = window.setTimeout(() => setFailed(true), 30000);
+    return () => window.clearTimeout(timer);
+  }, [automatic, failed, bridge]);
+
   if (!bridge) {
-    return desktop && !browserOnly ? (
+    return desktop ? (
       <Local>
         <p data-testid="desktop-bridge-reopen">{t("desktopBridge.reopen")}</p>
       </Local>
     ) : null;
   }
 
-  const handleAction = async (action: Parameters<typeof bridge.action>[0]) => {
-    setPending(true);
-    setFailed(false);
-    try {
-      setFailed(!(await bridge.action(action)));
-    } catch (error) {
-      console.error("Desktop Agent Bridge action failed", error);
-      setFailed(true);
-    } finally {
-      setPending(false);
-    }
-  };
-
   return (
     <Local>
       <div data-testid="desktop-bridge-actions">
-        {!browserOnly && (
-          <button
-            disabled={pending}
-            onClick={() => void handleAction("connect")}
-          >
-            {t("desktopBridge.connect")}
+        {(!automatic || failed) && (
+          <button disabled={pending} onClick={() => void connect()}>
+            {t(
+              automatic ? "localSetup.progress.retry" : "desktopBridge.connect",
+            )}
           </button>
         )}
-        {(showBrowser || browserOnly) && (
-          <button
-            disabled={pending}
-            onClick={() =>
-              void handleAction(
-                browserOnly ? "open-browser" : "connect-in-browser",
-              )
-            }
-          >
-            {t("desktopBridge.openBrowser")}
-          </button>
+        {automatic && !failed && (
+          <progress aria-label={t("localSetup.pairing.title")} />
         )}
         {failed && <p role="alert">{t("desktopBridge.actionFailed")}</p>}
       </div>

@@ -388,7 +388,7 @@ export const AgentBridgeRecoveryNotice = ({
       state.type === "status_unavailable" ||
       state.type === "bound_machine_missing")
   ) {
-    return <DesktopBridgeActions showBrowser />;
+    return <DesktopBridgeActions />;
   }
 
   const openMachineGuidance = (
