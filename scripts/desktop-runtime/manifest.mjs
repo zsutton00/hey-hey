@@ -83,7 +83,7 @@ async function digest(path) {
   return hash.digest("hex");
 }
 
-async function architecture(path, required) {
+async function architecture(path, required, allowWasm) {
   const file = await open(path, "r");
   const header = Buffer.alloc(8);
   let bytesRead;
@@ -100,6 +100,9 @@ async function architecture(path, required) {
   ) {
     return "arm64";
   }
+  if (allowWasm && bytesRead === 8 && header.readUInt32BE(0) === 0x0061736d) {
+    return null;
+  }
   const magic = header.readUInt32BE(0);
   if (
     required ||
@@ -115,24 +118,25 @@ async function architecture(path, required) {
 async function inventory(root, roots) {
   const paths = [];
   async function visit(relative) {
-    const path = join(root, relative);
-    const stat = await inspect(path, relative);
-
-    if (stat.isDirectory()) {
-      for (const child of await readdir(path)) {
-        await visit(`${relative}/${child}`);
+    const entries = await readdir(join(root, relative), {
+      withFileTypes: true,
+    });
+    for (const entry of entries) {
+      const path = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await visit(path);
+      } else if (entry.isFile()) {
+        paths.push(path);
+      } else {
+        fail("INVALID_ARTIFACT", `${path} must be a regular file or directory`);
       }
-    } else if (stat.isFile()) {
-      paths.push(relative);
-    } else {
-      fail(
-        "INVALID_ARTIFACT",
-        `${relative} must be a regular file or directory`,
-      );
     }
   }
 
   for (const relative of roots) {
+    if (!(await inspect(join(root, relative), relative)).isDirectory()) {
+      fail("INVALID_ARTIFACT", `${relative} must be a directory`);
+    }
     await visit(relative);
   }
   return paths.sort();
@@ -142,7 +146,8 @@ async function describe(root, relative) {
   const path = join(root, relative);
   const executable = /^(postgres|valkey|graph-search)\/bin\//.test(relative);
   const native = executable || /\.(dylib|so|node)$/.test(relative);
-  const arch = await architecture(path, native);
+  const allowWasm = relative.startsWith("workers/") && relative.endsWith(".so");
+  const arch = await architecture(path, native, allowWasm);
   if (executable && !((await inspect(path, relative)).mode & 0o111)) {
     fail("ARTIFACT_NOT_EXECUTABLE", relative);
   }
@@ -192,19 +197,26 @@ async function collect(root, workers, release, expected) {
     }
   }
   const artifacts = {};
-  for (const path of paths) {
-    const artifact = await describe(root, path);
-    if (expected && !expected[path]) {
-      fail("UNDECLARED_ARTIFACT", path);
+  const batchSize = 32;
+  for (let i = 0; i < paths.length; i += batchSize) {
+    const batch = paths.slice(i, i + batchSize);
+    const descriptions = await Promise.all(
+      batch.map((path) => describe(root, path)),
+    );
+    for (const [index, path] of batch.entries()) {
+      const artifact = descriptions[index];
+      if (expected && !expected[path]) {
+        fail("UNDECLARED_ARTIFACT", path);
+      }
+      if (
+        expected &&
+        (expected[path].sha256 !== artifact.sha256 ||
+          expected[path].architecture !== artifact.architecture)
+      ) {
+        fail("ARTIFACT_MISMATCH", `${path} differs from the manifest`);
+      }
+      artifacts[path] = artifact;
     }
-    if (
-      expected &&
-      (expected[path].sha256 !== artifact.sha256 ||
-        expected[path].architecture !== artifact.architecture)
-    ) {
-      fail("ARTIFACT_MISMATCH", `${path} differs from the manifest`);
-    }
-    artifacts[path] = artifact;
   }
   return artifacts;
 }
@@ -270,6 +282,10 @@ async function readManifest(root) {
   return manifest;
 }
 
+/**
+ * @param {string} root
+ * @param {string | null} [release]
+ */
 export async function verifyRuntime(root, release = null) {
   const manifest = await readManifest(root);
   if (manifest.release !== release) {
