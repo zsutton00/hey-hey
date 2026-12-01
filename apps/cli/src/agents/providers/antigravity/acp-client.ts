@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 
+import { version as cliVersion } from '../../../../package.json';
 import {
   AntigravityNotReadyError,
   classifyAntigravityFailure,
@@ -114,7 +115,11 @@ export class AntigravityAcpClient {
   }
 
   initialize() {
-    return this.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    return this.request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: 'hey-hey', title: 'Hey Hey', version: cliVersion },
+    });
   }
 
   createSession(config: AcpSessionConfig) {

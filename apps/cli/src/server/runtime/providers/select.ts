@@ -1,7 +1,3 @@
-import {
-  antigravityAllowed,
-  antigravityTurnedOffError,
-} from '../../../agents/providers/antigravity/antigravity-access';
 import { AntigravityAgentSessionRunner } from '../../../agents/providers/antigravity/session-runner-antigravity';
 /**
  * Run-scoped provider selection and runner ownership.
@@ -233,24 +229,7 @@ export class SessionRunnerFacade {
     return requestClaudeUsageByControl(signal, this.dependencies.logger);
   }
 
-  /** Every path that starts `agy` passes through here first while Antigravity is turned off. */
-  private refuseTurnedOffProvider(run: Run, operation: 'run' | 'resume' | 'skills'): void {
-    if (resolveAgentProviderId(run.provider) !== 'antigravity' || antigravityAllowed()) {
-      return;
-    }
-
-    const error = antigravityTurnedOffError();
-    this.dependencies.logger.warn('select.provider.refused', {
-      runId: run.runId,
-      provider: run.provider,
-      operation,
-      code: error.code,
-    });
-    throw error;
-  }
-
   public async listSkills(run: Run): Promise<AgentSkillCatalog> {
-    this.refuseTurnedOffProvider(run, 'skills');
     const runner = this.forRun(run);
     if (!runner.listSkills) {
       throw new AgentSessionRunnerError(
@@ -318,7 +297,6 @@ export class SessionRunnerFacade {
     run: Run,
     args: RunPromptArgs,
   ): Promise<Awaited<ReturnType<AgentSessionRunner['runPrompt']>>> {
-    this.refuseTurnedOffProvider(run, 'run');
     await this.decidePreciseTracking(run);
     const runner = this.forRun(run);
     const named = args.model ?? args.session.model;
@@ -340,7 +318,6 @@ export class SessionRunnerFacade {
     run: Run,
     args: ResumeArgs,
   ): Promise<Awaited<ReturnType<AgentSessionRunner['resumeSession']>>> {
-    this.refuseTurnedOffProvider(run, 'resume');
     await this.decidePreciseTracking(run);
     const runner = this.forRun(run);
     if (args.skipPermissions !== undefined) {
