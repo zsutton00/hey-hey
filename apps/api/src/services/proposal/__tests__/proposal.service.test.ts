@@ -3810,6 +3810,38 @@ describe('ProposalService.findMany — work-item role population', () => {
     expect(count).toHaveBeenCalledWith({ where: scope });
   });
 
+  it("finds an item's own upcoming versions from futures that target it", async () => {
+    const reviewedProposalId = randomUUID();
+    const count = jest.fn().mockResolvedValue(1);
+    Object.assign(mockPrisma.db.proposal, { count });
+    const findFutures = jest
+      .fn()
+      .mockResolvedValue([{ latestProposalId: reviewedProposalId }]);
+    const db = Object.assign(mockPrisma.db, {
+      proposalFuture: { findMany: findFutures },
+    });
+    await service.findMany(testIds.organization, testIds.project, {
+      futureTargetEntityId: testIds.task,
+      limit: 20,
+      offset: 0,
+    });
+    expect(findFutures).toHaveBeenCalledWith({
+      where: {
+        organizationId: testIds.organization,
+        projectId: testIds.project,
+        targetEntityId: testIds.task,
+      },
+      select: { latestProposalId: true },
+    });
+    const scope = expect.objectContaining({
+      id: { in: [reviewedProposalId] },
+    });
+    expect(db.proposal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: scope }),
+    );
+    expect(count).toHaveBeenCalledWith({ where: scope });
+  });
+
   it('keeps the same scoped population for CREATE and UPDATE evidence', async () => {
     const window = {
       workItemRole: WorkItemTypeRole.ProjectInfo,

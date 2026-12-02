@@ -101,7 +101,11 @@ vi.mock("@hey-hey/ui-common/context", () => ({
   createCanonicalPageDescriptor: mockCreateCanonicalPageDescriptor,
 }));
 
+const mockUseProposals = vi.hoisted(() =>
+  vi.fn((..._args: unknown[]) => ({ pagination: { total: 2 } })),
+);
 vi.mock("@hey-hey/ui-common/data", () => ({
+  useProposals: mockUseProposals,
   useDeleteDesignDoc: () => ({
     mutate: vi.fn(),
   }),
@@ -426,5 +430,18 @@ describe("DocumentPage interaction component", () => {
       screen.queryByTestId("design-doc-related-card"),
     ).not.toBeInTheDocument();
     expect(mockRelatedCard).not.toHaveBeenCalled();
+  });
+
+  it("offers a Versions tab counting the document's own upcoming versions", () => {
+    renderDocumentPage();
+
+    expect(
+      screen.getByRole("button", { name: "Versions (2)" }),
+    ).toBeInTheDocument();
+    expect(mockUseProposals).toHaveBeenCalledWith(
+      "org-1",
+      expect.anything(),
+      expect.objectContaining({ futureTargetEntityId: expect.any(String) }),
+    );
   });
 });

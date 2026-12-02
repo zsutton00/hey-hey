@@ -24091,6 +24091,10 @@ paths:
           in: query
           description: Return the latest approved proposal of each future whose persisted completion dependencies include this work item, independent of group membership.
           schema: { type: string, format: uuid }
+        - name: futureTargetEntityId
+          in: query
+          description: Return the latest reviewed proposal of each future revision that will change this entity. These are the entity's upcoming versions.
+          schema: { type: string, format: uuid }
         - name: targetEntityId
           in: query
           required: false

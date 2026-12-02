@@ -84,6 +84,7 @@ import {
   getWorkItemTypeDisplayName,
   getWorkItemTypePluralDisplayName,
   workItemTypeOffersStatusChoice,
+  workItemTypeListsOwnVersions,
   workItemTypeSurfacesLifecycleScalars,
   type WorkItemSectionSelection,
 } from "../../types/workItemTypes";
@@ -260,11 +261,16 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   const isTypeDefinitionResolved =
     workItemSectionSelection.status === "resolved" &&
     workItemTypeDefinition?.key === task.type;
+  const listsOwnVersions =
+    isTypeDefinitionResolved &&
+    workItemTypeListsOwnVersions(workItemTypeDefinition);
   const { pagination: versionsPagination } = useProposals(
     organizationId,
     projectId,
     {
-      completionDependencyId: taskId,
+      ...(listsOwnVersions
+        ? { futureTargetEntityId: taskId }
+        : { completionDependencyId: taskId }),
       enabled: isTypeDefinitionResolved && activeTab !== "versions",
     },
   );
@@ -371,12 +377,15 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
       built.push({ value: "files", label: "Files" });
     }
 
+    const versionsLabel = listsOwnVersions
+      ? t("workItem.versions", "Versions")
+      : t("workItem.futureRevisions", "Future Revisions");
     built.push({
       value: "versions",
       label:
         versionsCount > 0
-          ? `${t("workItem.versions", "Versions")} (${versionsCount})`
-          : t("workItem.versions", "Versions"),
+          ? `${versionsLabel} (${versionsCount})`
+          : versionsLabel,
     });
 
     built.push(
@@ -406,6 +415,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
     isPlatformAdmin,
     filesTabSupported,
     isTypeDefinitionResolved,
+    listsOwnVersions,
     t,
     task?.designDocCount,
     typeDisplayName,
@@ -854,6 +864,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                     projectId={projectId}
                     taskId={taskId}
                     inVersionsTab
+                    listsOwnVersions={listsOwnVersions}
                   />
                 </motion.div>
               )}

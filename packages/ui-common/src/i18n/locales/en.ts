@@ -15,7 +15,9 @@ import { compose, patterns } from "../compose";
 
 export const en = {
   "workItem.versions": "Versions",
-  "workItem.versionsEmpty": "No revisions are waiting on this item.",
+  "workItem.versionsEmpty": "This item has no upcoming versions.",
+  "workItem.futureRevisions": "Future Revisions",
+  "workItem.futureRevisionsEmpty": "No revisions are waiting on this item.",
   [KEYS.futureRevisionRow.waiting]: "Waiting for linked work",
   [KEYS.futureRevisionRow.ready]: "Ready to apply",
   [KEYS.futureRevisionRow.applied]: "Applied",

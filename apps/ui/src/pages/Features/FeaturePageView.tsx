@@ -1,6 +1,9 @@
 import { FunctionalDialog as Dialog } from "@hey-hey/ui-common/components/Modals";
 import type { PlanWorkItem } from "@hey-hey/ui-common/data";
-import { useWorkItemStatusVocabularies } from "@hey-hey/ui-common/data";
+import {
+  useProposals,
+  useWorkItemStatusVocabularies,
+} from "@hey-hey/ui-common/data";
 import { CreateFeaturePlanButton } from "../../components/Plans/CreateFeaturePlanButton";
 import {
   Box,
@@ -44,6 +47,7 @@ import {
 import {
   CapsuleAction,
   Card,
+  DependentFutures,
   DiscussCapsuleAction,
   DiscussModal,
   EntityFilters,
@@ -127,6 +131,7 @@ export type FeaturePageActiveTab =
   | `children:${string}`
   | "plans"
   | "documents"
+  | "versions"
   | "conversations"
   | "data-debug"
   | "admin";
@@ -295,6 +300,15 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
   const isTypeDefinitionResolved =
     workItemSectionSelection.status === "resolved" &&
     workItemTypeDefinition?.key === task.type;
+  const { pagination: versionsPagination } = useProposals(
+    organizationId,
+    projectId,
+    {
+      futureTargetEntityId: taskId,
+      enabled: isTypeDefinitionResolved && activeTab !== "versions",
+    },
+  );
+  const versionsCount = versionsPagination?.total ?? 0;
   const typeDisplayName = isTypeDefinitionResolved
     ? getWorkItemTypeDisplayName(workItemTypeDefinition)
     : undefined;
@@ -451,6 +465,13 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
         label: t("features.tab.designDocs", "Design Docs"),
       },
       {
+        value: "versions",
+        label:
+          versionsCount > 0
+            ? `${t("workItem.versions", "Versions")} (${versionsCount})`
+            : t("workItem.versions", "Versions"),
+      },
+      {
         value: "conversations",
         label: t("features.tab.conversations", "Conversations"),
       },
@@ -469,6 +490,7 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
     isPlatformAdmin,
     isTypeDefinitionResolved,
     typeDisplayName,
+    versionsCount,
   ]);
 
   const displayedTab = activeChildNavigationGroup?.role ?? activeTab;
@@ -924,6 +946,24 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
                       "features.noDesignDocs",
                       "No design documents linked to this feature",
                     )}
+                  />
+                </motion.div>
+              )}
+
+              {activeTab === "versions" && (
+                <motion.div
+                  key="versions"
+                  variants={tabTransitionVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                >
+                  <DependentFutures
+                    key={taskId}
+                    organizationId={organizationId}
+                    projectId={projectId}
+                    taskId={taskId}
+                    inVersionsTab
                   />
                 </motion.div>
               )}
