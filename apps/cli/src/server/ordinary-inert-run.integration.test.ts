@@ -532,7 +532,7 @@ describe('ordinary Run output boundaries', () => {
         }
         if (inert) {
           expect(config['builtinTools']).toEqual(
-            projectAssistant ? [] : ['Read', 'Glob', 'Grep', 'ToolSearch'],
+            projectAssistant ? ['ToolSearch'] : ['Read', 'Glob', 'Grep', 'ToolSearch'],
           );
         }
         if (inert) {
