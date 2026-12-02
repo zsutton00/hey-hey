@@ -312,7 +312,7 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
 
   const conversationPathForId = useCallback(
     (conversationId: string) =>
-      `/projects/${projectId}/resolve-agent-session/${conversationId}`,
+      WebPathService.conversation({ projectId, conversationId }),
     [projectId],
   );
 

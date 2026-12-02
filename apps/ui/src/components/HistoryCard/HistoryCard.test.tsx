@@ -375,6 +375,22 @@ describe("HistoryCard", () => {
       );
     });
 
+    it("shows update provenance without a link when the proposal has no conversation", () => {
+      const update = buildProposal({
+        action: "UPDATE",
+        title: "Changed task status",
+        conversationId: undefined,
+        messageId: "message-1",
+      });
+
+      renderCard({ proposals: [update] });
+
+      const row = screen.getByTestId("history-card-last-updated");
+      expect(row).toHaveTextContent("Changed task status");
+      expect(row).toHaveTextContent("Updated");
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    });
+
     it("hides Last Updated when the latest UPDATE shares a conversationId with the CREATE proposal", () => {
       const create = buildProposal({
         id: "create-1",

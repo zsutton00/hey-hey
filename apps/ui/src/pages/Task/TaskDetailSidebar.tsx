@@ -3,6 +3,7 @@ import type {
   EntityContextDtoProposalsInner,
 } from "@hey-hey/contracts/api";
 import { Card } from "@hey-hey/ui-common/components";
+import { WebPathService } from "@hey-hey/ui-common/services";
 import { Box, CircularProgress, Stack, Typography } from "@mui/material";
 import React, { Suspense, lazy, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -40,7 +41,7 @@ export const TaskDetailSidebar: React.FC<TaskDetailSidebarProps> = ({
 
   const conversationPathForId = useCallback(
     (conversationId: string) =>
-      `/projects/${projectId}/resolve-agent-session/${conversationId}`,
+      WebPathService.conversation({ projectId, conversationId }),
     [projectId],
   );
 

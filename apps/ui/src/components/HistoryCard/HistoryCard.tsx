@@ -82,8 +82,9 @@ export const HistoryCard: React.FC<HistoryCardProps> = ({
     verb: "Created" | "Updated",
     testId: string,
   ) => {
-    const conversationId = proposal.conversationId ?? "";
-    const path = conversationId ? conversationPathForId(conversationId) : "#";
+    const path = proposal.conversationId
+      ? conversationPathForId(proposal.conversationId)
+      : undefined;
     const timeAgo = formatTimeAgo(proposal.createdAt);
     return renderProposalRow(
       proposal,
