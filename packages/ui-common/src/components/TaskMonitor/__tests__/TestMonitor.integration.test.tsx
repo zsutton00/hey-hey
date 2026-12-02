@@ -24,9 +24,9 @@ import type { FakeWorkItem } from "../../../test/workItemGraphQLAnswers";
 import { MonitorStartEntry } from "../MonitorStartEntry";
 import { TaskMonitorRunSummary } from "../TaskMonitorRunSummary";
 import {
-  TaskMonitorWorkspaceView,
-  type TaskMonitorWorkspaceViewProps,
-} from "../TaskMonitorWorkspaceView";
+  TaskMonitorWorkspace,
+  type TaskMonitorWorkspaceProps,
+} from "../TaskMonitorWorkspace";
 import type { TaskMonitorProjectedNode } from "../useTaskMonitorProjection";
 import { createSession } from "./taskMonitorTestFixtures";
 
@@ -238,29 +238,31 @@ const ok = (data: unknown) =>
 
 const workspace = (
   executionDefinition: TaskMonitorExecutionDefinition,
-  props: Partial<TaskMonitorWorkspaceViewProps>,
+  props: Partial<TaskMonitorWorkspaceProps>,
 ) => (
   <MemoryRouter>
-    <TaskMonitorWorkspaceView
+    <TaskMonitorWorkspace
       organizationId={ORGANIZATION_ID}
       projectId={PROJECT_ID}
       monitorId={MONITOR_ID}
       monitorSessionDate="2026-11-29T00:00:00.000Z"
       monitorName="Checkout — Test monitor"
-      monitorStatus={WorkStatus.Active}
+      savedStatus={WorkStatus.Active}
       definition={executionDefinition}
       nodes={nodesFor(executionDefinition)}
-      isLoading={false}
-      startPresentation={{ status: "active" }}
-      pendingLifecycleAction={null}
-      errorMessage={null}
+      executionState={{ status: "missing", delivery: "LIVE" }}
+      commandInFlight={null}
+      startAccepted={false}
+      isStartCatalogLoading={false}
+      onLinkFollowUps={vi.fn()}
+      onResolveFollowUp={vi.fn()}
+      onSaveTestDecisions={vi.fn()}
       operationalErrorMessage={null}
       commandOutcome={null}
       machines={[machine]}
       selectedMachineId={machine.machineId}
       onSelectMachine={vi.fn()}
-      onStart={vi.fn()}
-      onPause={vi.fn()}
+      onCommand={vi.fn().mockResolvedValue(true)}
       isSavingLaunchConfiguration={false}
       onSaveLaunchConfiguration={vi.fn()}
       onSaveCoordinatorRuntime={vi.fn()}
@@ -380,9 +382,8 @@ describe("Test monitor", () => {
     renderWorkspace(
       definition(() => ({}), 0),
       {
-        monitorStatus: WorkStatus.Backlog,
-        startPresentation: { status: "ready" },
-        onStart,
+        savedStatus: WorkStatus.Backlog,
+        onCommand: onStart.mockResolvedValue(true),
       },
     );
 

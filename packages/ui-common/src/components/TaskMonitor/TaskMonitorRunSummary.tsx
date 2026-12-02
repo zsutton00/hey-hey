@@ -12,7 +12,7 @@ import {
   monitorSuiteSummary,
 } from "./monitorKindDisplay";
 import { useMonitorSuites } from "./useMonitorSuites";
-import type { MonitorPhase } from "./useTaskMonitorPresentation";
+import type { MonitorPhase } from "./monitorKindDisplay";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 /** A run's counts, generated from the verdict meanings its kind declares. */

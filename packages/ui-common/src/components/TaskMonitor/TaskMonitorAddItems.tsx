@@ -1,3 +1,4 @@
+import { useApolloClient } from "@apollo/client/react";
 import { Alert, Button, Stack } from "@mui/material";
 import pluralize from "pluralize";
 import { useState } from "react";
@@ -16,6 +17,7 @@ import {
 import { listEfforts, listModels } from "../AgentSession/capabilityCatalog";
 import { WorkItemReferencePickerDialog } from "../SmarterTextAreaCard/slashCommands/WorkItemReferencePickerDialog";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
+import { expandMonitorItems } from "./monitorItemSource";
 
 const launchSeed = (
   kind: WorkItemTypeMonitorKind,
@@ -87,11 +89,43 @@ export const TaskMonitorAddItems = ({
   );
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const client = useApolloClient();
   const selected = options.find((type) => type.definition.key === selectedType);
   const configuration = launchSeed(kind, definition);
   const existingIds = new Set(
     definition.executionPlan.map((node) => node.taskId),
   );
+
+  /** Appends the chosen item's nodes one at a time, in order, skipping repeats. */
+  const addItem = async (
+    itemId: string,
+    launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ): Promise<void> => {
+    setAdding(true);
+    let taskId = itemId;
+    try {
+      const nodeIds = await expandMonitorItems({
+        client,
+        scope: { organizationId, projectId },
+        kind,
+        itemIds: [itemId],
+      });
+      for (const nodeId of nodeIds.filter((id) => !existingIds.has(id))) {
+        taskId = nodeId;
+        await onAppend(nodeId, launchConfiguration);
+      }
+    } catch (cause) {
+      const message = getErrorMessage(cause, "Unable to add this item.");
+      console.error("Task Monitor item addition failed", {
+        taskId,
+        cause,
+      });
+      setError(message);
+    } finally {
+      setAdding(false);
+    }
+  };
 
   return (
     <Stack
@@ -105,7 +139,7 @@ export const TaskMonitorAddItems = ({
             key={type.key}
             data-testid="task-monitor-add-item-type"
             data-item-type={type.key}
-            disabled={disabled}
+            disabled={disabled || adding}
             onClick={() => setSelectedType(type.key)}
           >
             Add {pluralize(type.name)}
@@ -135,17 +169,7 @@ export const TaskMonitorAddItems = ({
               );
               return;
             }
-            void onAppend(item.id, configuration).catch((cause: unknown) => {
-              const message = getErrorMessage(
-                cause,
-                "Unable to add this item.",
-              );
-              console.error("Task Monitor item addition failed", {
-                taskId: item.id,
-                cause,
-              });
-              setError(message);
-            });
+            void addItem(item.id, configuration);
           }}
         />
       )}

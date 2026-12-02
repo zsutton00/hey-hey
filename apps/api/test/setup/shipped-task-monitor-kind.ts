@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 const FLYWAY_DIR = resolve(__dirname, '../../db/flyway');
+const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
 
 function dollarQuotedJson(file: string, tag: string): unknown {
   const sql = readFileSync(resolve(FLYWAY_DIR, file), 'utf8');
@@ -50,10 +51,19 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
       'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
       'settings',
     ),
+    display: dollarQuotedJson(TEST_KIND_MIGRATION, 'display'),
   };
 }
 
-/** The monitor kinds the shipped migrations publish: the `task` kind alone. */
+/** The `test` monitor kind the shipped migrations publish beside Task. */
+export function shippedTestMonitorKind(): Record<string, unknown> {
+  return dollarQuotedJson(TEST_KIND_MIGRATION, 'kind') as Record<
+    string,
+    unknown
+  >;
+}
+
+/** The monitor kinds the shipped migrations publish, in declared order. */
 export function shippedTaskMonitorKinds(): Array<Record<string, unknown>> {
-  return [shippedTaskMonitorKind()];
+  return [shippedTaskMonitorKind(), shippedTestMonitorKind()];
 }

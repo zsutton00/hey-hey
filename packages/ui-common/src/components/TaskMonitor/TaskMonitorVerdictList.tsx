@@ -24,7 +24,7 @@ import {
   type TaskMonitorTaskSetupContext,
 } from "./TaskMonitorTaskSetup";
 import { useMonitorSuites } from "./useMonitorSuites";
-import type { MonitorPhase } from "./useTaskMonitorPresentation";
+import type { MonitorPhase } from "./monitorKindDisplay";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 const CHIP_COLORS = {

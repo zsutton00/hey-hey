@@ -59,6 +59,17 @@ import {
 } from 'src/services/reports/report.service';
 import { OrganizationId, UserId } from 'src/types';
 
+function parseNonNegativeInteger(value: string, fieldName: string): number {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new BadRequestException(
+      `${fieldName} must be a non-negative integer`,
+    );
+  }
+
+  return parsed;
+}
+
 @ApiTags('Reports')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @Controller('api/v1/organizations/:organizationId/reports')
@@ -133,6 +144,7 @@ export class ReportController {
   @ApiQuery({ name: 'includeExpired', required: false, type: Boolean })
   @ApiQuery({ name: 'ragEnabled', required: false, type: Boolean })
   @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'offset', required: false, type: Number })
   @ApiQuery({ name: 'sortBy', required: false, enum: ReportSortBy })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ReportSortOrder })
   @ApiQuery({ name: 'afterCreatedAt', required: false, type: String })
@@ -155,6 +167,7 @@ export class ReportController {
     @Query('ragEnabled') ragEnabled?: string,
     @Query('afterCreatedAt') afterCreatedAt?: string,
     @Query('afterId', new ParseUUIDPipe({ optional: true })) afterId?: string,
+    @Query('offset') offset?: string,
   ): Promise<ReportDto[]> {
     const continueAfter = this.parseContinueAfter(afterCreatedAt, afterId);
     const filters: ListReportsFilters = {
@@ -185,6 +198,9 @@ export class ReportController {
         : {}),
       ...(limit !== undefined
         ? { limit: this.parseOptionalPositiveInteger(limit, 'limit') }
+        : {}),
+      ...(offset !== undefined
+        ? { offset: parseNonNegativeInteger(offset, 'offset') }
         : {}),
       ...(sortBy !== undefined ? { sortBy } : {}),
       ...(sortOrder !== undefined ? { sortOrder } : {}),
@@ -461,7 +477,7 @@ export class ProjectReportsController {
         ? { limit: this.parsePositiveInteger(limit, 'limit') }
         : {}),
       ...(offset !== undefined
-        ? { offset: this.parseNonNegativeInteger(offset, 'offset') }
+        ? { offset: parseNonNegativeInteger(offset, 'offset') }
         : {}),
       ...(sortBy !== undefined ? { sortBy } : {}),
       ...(sortOrder !== undefined ? { sortOrder } : {}),
@@ -506,9 +522,7 @@ export class ProjectReportsController {
       ...(placeKey ? { placeKey } : {}),
       limit: pageSize,
       offset:
-        offset === undefined
-          ? 0
-          : this.parseNonNegativeInteger(offset, 'offset'),
+        offset === undefined ? 0 : parseNonNegativeInteger(offset, 'offset'),
     });
   }
 
@@ -907,16 +921,6 @@ export class ProjectReportsController {
     const parsed = Number.parseInt(value, 10);
     if (!Number.isInteger(parsed) || parsed < 1) {
       throw new BadRequestException(`${fieldName} must be a positive integer`);
-    }
-    return parsed;
-  }
-
-  private parseNonNegativeInteger(value: string, fieldName: string): number {
-    const parsed = Number.parseInt(value, 10);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      throw new BadRequestException(
-        `${fieldName} must be a non-negative integer`,
-      );
     }
     return parsed;
   }

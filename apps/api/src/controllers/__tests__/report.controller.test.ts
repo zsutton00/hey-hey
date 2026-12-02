@@ -247,11 +247,14 @@ describe('ReportController', () => {
       '1',
       ReportSortBy.CreatedAt,
       ReportSortOrder.Desc,
+      undefined,
+      '200',
     );
 
     expect(mockService.findAll).toHaveBeenCalledWith('org-1', {
       accessibleProjectIds: ['allowed-project'],
       limit: 1,
+      offset: 200,
       sortBy: ReportSortBy.CreatedAt,
       sortOrder: ReportSortOrder.Desc,
     });

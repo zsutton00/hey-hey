@@ -8,7 +8,14 @@ import {
   type WorkItemTypeMonitorKindDisplay,
   type WorkItemTypeMonitorVerdict,
 } from "../../api";
-import type { MonitorPhase } from "./useTaskMonitorPresentation";
+export type MonitorPhase =
+  | "setup"
+  | "running"
+  | "paused"
+  | "attention"
+  | "done"
+  | "halted"
+  | "unknown";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 /** The words shared monitor screens use for a kind's nodes. */

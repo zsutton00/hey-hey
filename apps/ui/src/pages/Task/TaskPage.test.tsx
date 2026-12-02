@@ -140,6 +140,7 @@ vi.mock("@hey-hey/ui-common/components", () => ({
     return null;
   },
   DiscussCapsuleAction: () => null,
+  MonitorStartEntry: () => null,
   EntityGrid: (props: {
     items?: TaskResponseDto[];
     renderItem?: (item: TaskResponseDto) => React.ReactNode;

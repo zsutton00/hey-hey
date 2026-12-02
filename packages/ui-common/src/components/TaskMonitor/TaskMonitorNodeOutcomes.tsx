@@ -5,9 +5,15 @@ import type {
   TaskMonitorExecutionDefinition,
   TaskMonitorStateProjection,
   SubmitTaskMonitorCommandResponseDto,
+  WorkItemTypeMonitorKindDisplay,
 } from "../../api";
 import { useSubmitTaskMonitorCommand } from "../../data/hooks";
 import { TaskMonitorCommandOutcomeAlert } from "./TaskMonitorCommandOutcomeAlert";
+import {
+  monitorShortfallSummary,
+  monitorShowsVerdicts,
+  monitorVerdictLabel,
+} from "./monitorKindDisplay";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 interface Props {
@@ -19,6 +25,8 @@ interface Props {
   nodes: readonly TaskMonitorProjectedNode[];
   actions: NonNullable<TaskMonitorStateProjection["nodeActions"]>;
   doneWithFailures: boolean;
+  /** The kind's display; it words the finished run and the item fallback. */
+  display: WorkItemTypeMonitorKindDisplay | undefined;
 }
 
 export function TaskMonitorNodeOutcomes({
@@ -30,6 +38,7 @@ export function TaskMonitorNodeOutcomes({
   nodes,
   actions,
   doneWithFailures,
+  display,
 }: Props) {
   const submit = useSubmitTaskMonitorCommand();
   const [draft, setDraft] = useState<{ taskId: string; reason: string } | null>(
@@ -47,15 +56,27 @@ export function TaskMonitorNodeOutcomes({
       .map((action) => action.taskId),
   );
   const outcomes = definition.executionPlan.filter((node) => node.outcome);
-  const failedCount = outcomes.filter(
-    (node) => node.outcome?.status === "FAILED",
-  ).length;
+  // A verdict list already shows each reason on its row, so only the outcomes
+  // that offer an action are repeated here.
+  const listed = monitorShowsVerdicts(display)
+    ? outcomes.filter((node) => retryableIds.has(node.taskId))
+    : outcomes;
   const describeNode = (taskId: string) => {
     const node = nodes.find((entry) => entry.taskId === taskId);
     if (node?.task.kind === "loaded") {
       return node.task.task.name;
     }
     return node ? `Item ${node.position + 1}` : "Unavailable item";
+  };
+  const describeOutcome = (
+    outcome: NonNullable<(typeof outcomes)[number]["outcome"]>,
+  ): string => {
+    if (monitorShowsVerdicts(display)) {
+      return `${monitorVerdictLabel(display, outcome.status)}.`;
+    }
+    return outcome.status === "FAILED"
+      ? `${monitorVerdictLabel(display, outcome.status)}. ${outcome.reason}`
+      : `was ${monitorVerdictLabel(display, outcome.status)} by ${describeNode(outcome.failedTaskId)}. ${outcome.reason}`;
   };
 
   const send = async (command: TaskMonitorContinueCommand) => {
@@ -100,19 +121,20 @@ export function TaskMonitorNodeOutcomes({
     >
       {doneWithFailures && (
         <Alert severity="warning">
-          Done with {failedCount} failed and {outcomes.length - failedCount}{" "}
-          blocked
+          {monitorShortfallSummary(
+            display,
+            outcomes.flatMap((node) =>
+              node.outcome ? [node.outcome.status] : [],
+            ),
+          )}
         </Alert>
       )}
-      {outcomes.map(
+      {listed.map(
         ({ taskId, outcome }) =>
           outcome && (
             <Stack key={taskId} direction="row" alignItems="center" spacing={1}>
               <Typography variant="body2">
-                {describeNode(taskId)}{" "}
-                {outcome.status === "FAILED"
-                  ? `failed. ${outcome.reason}`
-                  : `was blocked by ${describeNode(outcome.failedTaskId)}. ${outcome.reason}`}
+                {describeNode(taskId)} {describeOutcome(outcome)}
               </Typography>
               {retryableIds.has(taskId) && (
                 <Button

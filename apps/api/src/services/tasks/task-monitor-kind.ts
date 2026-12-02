@@ -39,8 +39,9 @@ export function monitorKindByKey(
 /**
  * The effective kinds of a TASK_MONITOR definition. A definition that declares
  * no kinds takes the canonical TASK_MONITOR kinds. Each declared kind that
- * omits a policy takes it from the canonical `task` kind. Explicitly declared
- * kinds, restrictions and policies are kept exactly as declared.
+ * omits a policy, setup list or display takes it from the canonical `task`
+ * kind. Explicitly declared kinds, restrictions and policies are kept exactly
+ * as declared.
  */
 export function resolveMonitorKindsCompatibility(
   declared: readonly WorkItemTypeMonitorKind[] | undefined,
@@ -74,6 +75,9 @@ export function resolveMonitorKindsCompatibility(
     }
     resolved.allowAddingAfterStart ??=
       policySource.allowAddingAfterStart ?? false;
+    if (resolved.display === undefined && policySource.display !== undefined) {
+      resolved.display = policySource.display;
+    }
     if (
       resolved.setupSettings === undefined &&
       policySource.setupSettings !== undefined

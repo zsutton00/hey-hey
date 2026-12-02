@@ -93,14 +93,16 @@ export function TaskMonitorTaskSetup({
   node,
   projectId,
   setup,
+  initiallyEditing = false,
   onOpenSession,
 }: {
   node: TaskMonitorProjectedNode;
   projectId: string;
   setup: TaskMonitorTaskSetupContext;
+  initiallyEditing?: boolean;
   onOpenSession: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initiallyEditing);
   const monitorKind = useMonitorKind(
     setup.organizationId,
     projectId,

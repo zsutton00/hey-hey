@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportType, type ReportDto } from "../../../api";
 import { useReport } from "../useReport";
 import { useReports } from "../useReports";
+import { useReportHistory } from "../useReportHistory";
+import { buildTestHistory } from "../../../utils/testResults";
 import { useProjectReports } from "../useProjectReports";
 import {
   reportKeys,
@@ -66,7 +68,7 @@ describe("report reads", () => {
     });
     const first = renderHook(() => ({ a: useAll(), b: useAll() }), { wrapper });
     await waitFor(() =>
-      expect(first.result.current.b.project.isReady).toBe(true)
+      expect(first.result.current.b.project.isReady).toBe(true),
     );
     expect(api.getReport).toHaveBeenCalledTimes(1);
     expect(api.listReports).toHaveBeenCalledTimes(1);
@@ -80,7 +82,7 @@ describe("report reads", () => {
   });
   it("sorts client-side without creating a second dataset", async () => {
     api.listReports.mockResolvedValue(
-      wrap([report("old", "2026-01-01", 3), report("new", "2026-02-01", 1)])
+      wrap([report("old", "2026-01-01", 3), report("new", "2026-02-01", 1)]),
     );
     const { wrapper } = setup();
     const { result } = renderHook(
@@ -88,7 +90,7 @@ describe("report reads", () => {
         a: useReports("org"),
         b: useReports("org", { sortBy: "schemaVersion", sortDirection: "asc" }),
       }),
-      { wrapper }
+      { wrapper },
     );
     await waitFor(() => expect(result.current.a.isReady).toBe(true));
     expect(result.current.a.reports.map((r) => r.id)).toEqual(["new", "old"]);
@@ -101,7 +103,7 @@ describe("report reads", () => {
     api.listReports.mockReturnValueOnce(
       new Promise((r) => {
         resolve = r;
-      })
+      }),
     );
     const { result, rerender } = renderHook(({ org }) => useReports(org), {
       wrapper,
@@ -124,7 +126,7 @@ describe("report reads", () => {
     await waitFor(() => expect(result.current.isReady).toBe(true));
     expect(result.current.reports).toEqual([]);
     api.listReports.mockRejectedValue(
-      Object.assign(new Error("denied"), { status: 403 })
+      Object.assign(new Error("denied"), { status: 403 }),
     );
     await act(async () => {
       await result.current.refetch().catch(() => {});
@@ -138,14 +140,54 @@ describe("report reads", () => {
     await waitFor(() => expect(result.current.data[0]?.id).toBe("recovered"));
     expect(result.current.error).toBeNull();
   });
+  it("pages a Test's history back to its earliest of 201 runs", async () => {
+    const runs = Array.from({ length: 201 }, (_, index): ReportDto => {
+      const ranAt = new Date(Date.UTC(2026, 0, 1, 0, 201 - index));
+      return {
+        ...report(`run-${201 - index}`, ranAt.toISOString()),
+        reportType: ReportType.TestReport,
+        payload: {
+          reportType: ReportType.TestReport,
+          testId: "test",
+          testVersion: "2026-01-01T00:00:00.000Z",
+          target: null,
+          outcome: "PASSED",
+        },
+      };
+    });
+    api.listReports.mockImplementation(
+      async ({ limit, offset }: { limit: number; offset: number }) =>
+        wrap(runs.slice(offset, offset + limit)),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(
+      () => useReportHistory("org", { entityId: "test", limit: 200 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.reports).toHaveLength(200));
+    expect(result.current.hasOlder).toBe(true);
+
+    api.listReports.mockRejectedValueOnce(
+      Object.assign(new Error("denied"), { status: 403 }),
+    );
+    act(() => result.current.loadOlder());
+    await waitFor(() => expect(result.current.olderFailed).toBe(true));
+    expect(result.current.reports).toHaveLength(200);
+
+    act(() => result.current.loadOlder());
+    await waitFor(() => expect(result.current.hasOlder).toBe(false));
+    const history = buildTestHistory(result.current.reports, undefined);
+    expect(history).toHaveLength(201);
+    expect(history.at(-1)?.reportId).toBe("run-1");
+  });
   it("keeps a 404 cached for the freshness window", async () => {
     api.getReport.mockRejectedValue(
-      Object.assign(new Error("missing"), { status: 404 })
+      Object.assign(new Error("missing"), { status: 404 }),
     );
     const { wrapper } = setup();
     const first = renderHook(() => useReport("org", "absent"), { wrapper });
     await waitFor(() =>
-      expect(first.result.current.error?.message).toBe("missing")
+      expect(first.result.current.error?.message).toBe("missing"),
     );
     first.unmount();
     renderHook(() => useReport("org", "absent"), { wrapper });
@@ -166,16 +208,16 @@ describe("report reads", () => {
     expect(
       projectReportsQueryOptions("org", "p", {
         types: [ReportType.Snapshot, ReportType.CodingResearch],
-      }).queryKey
+      }).queryKey,
     ).toEqual(
       projectReportsQueryOptions("org", "p", {
         types: [ReportType.CodingResearch, ReportType.Snapshot],
-      }).queryKey
+      }).queryKey,
     );
     expect(
-      reportsQueryOptions("org", { projectId: "p", limit: 1 }).queryKey
+      reportsQueryOptions("org", { projectId: "p", limit: 1 }).queryKey,
     ).not.toEqual(
-      reportsQueryOptions("org", { projectId: "p", limit: 2 }).queryKey
+      reportsQueryOptions("org", { projectId: "p", limit: 2 }).queryKey,
     );
   });
 
@@ -189,11 +231,11 @@ describe("report reads", () => {
     api.listReports.mockReturnValue(
       new Promise((r) => {
         resolve = r;
-      })
+      }),
     );
     const { result } = renderHook(
       () => useReports("org", { projectId: "p", maxCacheAgeMs: 5000 }),
-      { wrapper }
+      { wrapper },
     );
     expect(result.current.data[0]?.id).toBe("old");
     expect(result.current).toMatchObject({

@@ -1,3 +1,12 @@
+import { TaskMonitorVerdictList } from "./TaskMonitorVerdictList";
+import { TaskMonitorRunSummary } from "./TaskMonitorRunSummary";
+import { TestMonitorFreshnessSettings } from "./TestMonitorFreshnessSettings";
+import {
+  monitorShowsVerdicts,
+  monitorWords,
+  monitorVerdictLabel,
+  type MonitorPhase,
+} from "./monitorKindDisplay";
 import { monitorHasCoordinatorRuntimeSettings } from "@hey-hey/contracts/monitor-kind-policy";
 import { monitorRuntimeFields } from "./taskMonitorSetupFields";
 import { TaskMonitorNodeOutcomes } from "./TaskMonitorNodeOutcomes";
@@ -125,6 +134,9 @@ export interface TaskMonitorWorkspaceProps {
   onCommand: (command: TaskMonitorLifecycleCommand) => Promise<boolean>;
   isStartCatalogLoading: boolean;
   isSavingLaunchConfiguration: boolean;
+  onSaveTestDecisions: React.ComponentProps<
+    typeof TestMonitorFreshnessSettings
+  >["onSave"];
   onSaveLaunchConfiguration: (
     taskId: string,
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
@@ -348,6 +360,7 @@ export const TaskMonitorWorkspace = ({
   onCommand,
   isStartCatalogLoading,
   isSavingLaunchConfiguration,
+  onSaveTestDecisions,
   onSaveLaunchConfiguration,
   onSaveCoordinatorRuntime,
   onSaveReviewRuntime,
@@ -402,6 +415,8 @@ export const TaskMonitorWorkspace = ({
     projectId,
     definition.kind,
   );
+  const display = monitorKind?.display;
+  const words = monitorWords(display);
   const usesCoordinator =
     monitorKind?.supervision?.type !== "DIRECT_ACCEPTANCE";
   const coordinator = useTaskMonitorCoordinatorConversation({
@@ -670,6 +685,19 @@ export const TaskMonitorWorkspace = ({
   // finished monitor runs nothing further.
   const unstartedNodes = nodes.filter((node) => node.session.kind === "none");
   const monitorFinished = results;
+  const displayPhase: MonitorPhase =
+    status.kind === "completed"
+      ? "done"
+      : status.kind === "running"
+        ? status.paused
+          ? "paused"
+          : status.attention
+            ? "attention"
+            : "running"
+        : status.kind === "setup" || status.kind === "halted"
+          ? status.kind
+          : "unknown";
+  const finished = status.kind === "completed";
   const sessionNode =
     nodes.find((node) => node.taskId === state.sessionTaskId) ?? null;
   const sessionButton = state.panes.find((button) => button.pane === "session");
@@ -683,10 +711,50 @@ export const TaskMonitorWorkspace = ({
     executionState.status === "retained" ? executionState : null;
   const snapshot = retainedMonitor?.state.projection;
 
+  const selectNode = (taskId: string) => {
+    setChoices((previous) => ({
+      ...previous,
+      clickedTaskId: taskId,
+    }));
+    if (!setup) {
+      choosePanes({ session: true }, "session");
+    }
+  };
+  const taskSetup = {
+    organizationId,
+    machineId: selectedMachineId,
+    monitorKindKey: definition.kind,
+    editable: !monitorFinished,
+    isSavingLaunchConfiguration,
+    onSaveLaunchConfiguration,
+    services: taskServices,
+  };
+  const applyToUnstarted =
+    monitorKind && showRunRuntime && unstartedNodes[0] && !monitorFinished ? (
+      <TaskMonitorApplyToUnstartedTasks
+        seed={
+          (
+            unstartedNodes.find((node) => node.taskId === activeTaskId) ??
+            unstartedNodes[0]
+          ).launchConfiguration
+        }
+        unstartedConfigurations={unstartedNodes.map(
+          (node) => node.launchConfiguration,
+        )}
+        monitorKind={monitorKind}
+        visibleRuntimeFields={runFields}
+        showMethod={
+          monitorKind?.fixedAgentMode === undefined &&
+          settings.has(setting.RunMethod)
+        }
+        catalogSource={catalogSource}
+        onApply={onApplyToUnstartedTasks}
+      />
+    ) : null;
   const settingsContent = (
     <>
       <Typography variant="h6" sx={{ px: 2, pt: 1 }}>
-        Task Monitor settings
+        {words.monitor} settings
       </Typography>
       <Stack spacing={1.5} sx={{ px: 2, py: 1 }}>
         {monitorKind?.fixedAgentMode && (
@@ -747,6 +815,7 @@ export const TaskMonitorWorkspace = ({
               ))}
             {editableSetup && showWorktree ? (
               <TaskMonitorWorktreeBranchSetting
+                words={words}
                 worktreeBranch={worktreeBranch}
                 onChangeWorktreeBranch={(branch) => {
                   const { worktree: _previous, ...launchPolicy } =
@@ -828,11 +897,25 @@ export const TaskMonitorWorkspace = ({
             testId="task-monitor-guidance-section"
           >
             <TaskMonitorGuidanceSetting
+              placeholder={`Guidance for the ${words.monitor} (optional)`}
+              note={
+                monitorKind?.fixedAgentMode === "test_runner"
+                  ? "Leave empty to use your Playwright setup as it is."
+                  : "Leave empty to use the monitor's default guidance."
+              }
               startMessage={startMessage}
               onChangeStartMessage={onChangeStartMessage}
             />
           </TaskMonitorSettingsSection>
         ) : null}
+        {editableSetup && monitorKind?.fixedAgentMode === "test_runner" && (
+          <TestMonitorFreshnessSettings
+            organizationId={organizationId}
+            projectId={projectId}
+            nodes={nodes}
+            onSave={onSaveTestDecisions}
+          />
+        )}
         {launchPolicyError ? (
           <Alert
             severity="error"
@@ -1097,60 +1180,39 @@ export const TaskMonitorWorkspace = ({
                   }
                 />
               )}
-              <TaskMonitorStepsPane
-                nodes={nodes}
-                results={results}
-                organizationId={organizationId}
-                projectId={projectId}
-                activeTaskId={activeTaskId}
-                waitingTaskId={state.waitingTaskId}
-                selectedTaskId={choices.clickedTaskId}
-                onSelectTask={(taskId) => {
-                  setChoices((previous) => ({
-                    ...previous,
-                    clickedTaskId: taskId,
-                  }));
-                  if (!setup) {
-                    choosePanes({ session: true }, "session");
+              {monitorKind &&
+              monitorShowsVerdicts(display) &&
+              nodes.length > 0 ? (
+                <TaskMonitorVerdictList
+                  organizationId={organizationId}
+                  projectId={projectId}
+                  kind={monitorKind}
+                  display={display}
+                  definition={definition}
+                  nodes={nodes}
+                  phase={displayPhase}
+                  finished={finished}
+                  selectedTaskId={choices.clickedTaskId}
+                  onSelectTask={selectNode}
+                  taskSetup={taskSetup}
+                  header={
+                    setup || displayPhase === "paused" ? applyToUnstarted : null
                   }
-                }}
-                taskSetup={{
-                  organizationId,
-                  machineId: selectedMachineId,
-                  monitorKindKey: definition.kind,
-                  editable: !monitorFinished,
-                  isSavingLaunchConfiguration,
-                  onSaveLaunchConfiguration,
-                  services: taskServices,
-                }}
-                header={
-                  monitorKind &&
-                  showRunRuntime &&
-                  unstartedNodes[0] &&
-                  !monitorFinished ? (
-                    <TaskMonitorApplyToUnstartedTasks
-                      seed={
-                        (
-                          unstartedNodes.find(
-                            (node) => node.taskId === activeTaskId,
-                          ) ?? unstartedNodes[0]
-                        ).launchConfiguration
-                      }
-                      unstartedConfigurations={unstartedNodes.map(
-                        (node) => node.launchConfiguration,
-                      )}
-                      monitorKind={monitorKind}
-                      visibleRuntimeFields={runFields}
-                      showMethod={
-                        monitorKind?.fixedAgentMode === undefined &&
-                        settings.has(setting.RunMethod)
-                      }
-                      catalogSource={catalogSource}
-                      onApply={onApplyToUnstartedTasks}
-                    />
-                  ) : null
-                }
-              />
+                />
+              ) : (
+                <TaskMonitorStepsPane
+                  nodes={nodes}
+                  results={results}
+                  organizationId={organizationId}
+                  projectId={projectId}
+                  activeTaskId={activeTaskId}
+                  waitingTaskId={state.waitingTaskId}
+                  selectedTaskId={choices.clickedTaskId}
+                  onSelectTask={selectNode}
+                  taskSetup={taskSetup}
+                  header={applyToUnstarted}
+                />
+              )}
             </Box>
           </Paper>
 
@@ -1181,6 +1243,21 @@ export const TaskMonitorWorkspace = ({
               <Box sx={{ px: 2, pb: 2 }}>
                 <TaskMonitorReadyToStart
                   readiness={readiness}
+                  words={words}
+                  directRun={
+                    !usesCoordinator && monitorKind?.fixedAgentMode
+                      ? {
+                          modeLabel:
+                            FIXED_MODE_LABELS[monitorKind.fixedAgentMode],
+                          failureLabel: display
+                            ? monitorVerdictLabel(display, "FAILED")
+                            : "failed",
+                          leavesStatus:
+                            monitorKind.start?.type === "NO_STATUS_CHANGE" &&
+                            monitorKind.acceptance?.type === "NO_STATUS_CHANGE",
+                        }
+                      : null
+                  }
                   machineSelected={selectedMachineId !== null}
                   hasTasks={nodes.length > 0}
                   startDisabled={!state.lifecycle?.enabled}
@@ -1188,7 +1265,23 @@ export const TaskMonitorWorkspace = ({
                 />
               </Box>
             ) : null}
-            {coordinatorContent}
+            {monitorKind &&
+            !usesCoordinator &&
+            monitorShowsVerdicts(display) &&
+            !setup ? (
+              <TaskMonitorRunSummary
+                organizationId={organizationId}
+                projectId={projectId}
+                kind={monitorKind}
+                display={display}
+                definition={definition}
+                nodes={nodes}
+                phase={displayPhase}
+                finished={finished}
+              />
+            ) : (
+              coordinatorContent
+            )}
           </Paper>
 
           <Paper

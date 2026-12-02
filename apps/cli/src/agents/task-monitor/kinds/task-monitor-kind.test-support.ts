@@ -5,6 +5,7 @@ import type { WorkItemTypeMonitorKind } from '@hey-hey/contracts/api/models';
 import { parseEffectiveWorkItemTypeDefinition } from '../../prompts/work-item-type-registry';
 
 const API_FLYWAY_DIR = resolve(__dirname, '../../../../../api/db/flyway');
+const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
 
 const dollarQuotedJson = <T = Record<string, unknown>>(file: string, tag: string): T => {
   const sql = readFileSync(resolve(API_FLYWAY_DIR, file), 'utf8');
@@ -26,6 +27,7 @@ export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
       'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
       'settings',
     ),
+    display: dollarQuotedJson(TEST_KIND_MIGRATION, 'display'),
   };
   const kind = parseEffectiveWorkItemTypeDefinition(taskMonitorTypeBody('project', [published]))
     .capabilities?.monitorKinds?.[0];
@@ -33,6 +35,15 @@ export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
   if (kind.setupSettings?.length !== published.setupSettings.length) {
     throw new Error('effective registry parsing lost the published monitor setup declaration');
   }
+  return kind;
+};
+
+/** The Test kind the shipped migrations publish, read as the CLI reads it. */
+export const shippedTestMonitorKind = (): WorkItemTypeMonitorKind => {
+  const published = dollarQuotedJson(TEST_KIND_MIGRATION, 'kind');
+  const kind = parseEffectiveWorkItemTypeDefinition(taskMonitorTypeBody('project', [published]))
+    .capabilities?.monitorKinds?.[0];
+  if (kind === undefined) throw new Error('shipped migrations publish no Test monitor kind');
   return kind;
 };
 

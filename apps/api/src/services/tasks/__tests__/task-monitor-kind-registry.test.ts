@@ -3,7 +3,10 @@ import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
 import { InMemoryMessageBus } from '../../../core/events/in-memory-message-bus.service';
 import type { PrismaService } from '../../../prisma/prisma.service';
 import { buildBuiltInWorkItemTypeRows } from '../../../../test/setup/work-item-type-registry.fixture';
-import { shippedTaskMonitorKind } from '../../../../test/setup/shipped-task-monitor-kind';
+import {
+  shippedTaskMonitorKind,
+  shippedTestMonitorKind,
+} from '../../../../test/setup/shipped-task-monitor-kind';
 import { WorkItemTypeRegistryService } from '../work-item-type-registry.service';
 import { monitorKindPolicyIssues } from '../task-monitor-kind';
 
@@ -17,6 +20,12 @@ const TWO_KIND_OVERRIDE_PROJECT = 'proj-two-kind-override';
 const INVALID_SETUP_PROJECT = 'proj-invalid-setup';
 
 const shipped = shippedTaskMonitorKind();
+
+/** What the registry fills into any declared kind that omits it. */
+const filledFromTask = {
+  allowAddingAfterStart: false,
+  display: shipped['display'],
+};
 
 /** The kind an override saved before policies existed: restrictions only, narrowed. */
 const prePolicyKind = {
@@ -132,6 +141,11 @@ function onlyKind(registry: WorkItemTypeRegistryService, projectId: string) {
   return kinds![0]!;
 }
 
+/** The canonical definition's first kind, the shipped Task kind. */
+function canonicalTaskKind(registry: WorkItemTypeRegistryService) {
+  return effectiveKinds(registry, CANONICAL_PROJECT)![0]!;
+}
+
 function effective(registry: WorkItemTypeRegistryService, projectId: string) {
   const detail = registry.getDefinition(projectId, 'TASK_MONITOR');
   const listed = registry
@@ -161,10 +175,14 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         done: { type: 'ITEM_STATUS', status: 'COMPLETED' },
         supervision: { type: 'COORDINATOR_REVIEW' },
         setupSettings: shipped.setupSettings,
+        ...filledFromTask,
       },
+      shippedTestMonitorKind(),
     ]);
     expect(
-      monitorKindPolicyIssues(onlyKind(registry, CANONICAL_PROJECT)),
+      canonical?.definition.capabilities?.monitorKinds?.flatMap(
+        monitorKindPolicyIssues,
+      ),
     ).toEqual([]);
   });
 
@@ -191,6 +209,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
       supervision: shipped['supervision'],
       acceptance: shipped['acceptance'],
       setupSettings: shipped.setupSettings,
+      ...filledFromTask,
     });
   });
 
@@ -213,7 +232,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
     const registry = await registryWithMonitorOverrides();
     const kind = onlyKind(registry, DIRECT_OVERRIDE_PROJECT);
 
-    expect(kind).toEqual(directKind);
+    expect(kind).toEqual({ ...directKind, ...filledFromTask });
     expect(monitorKindPolicyIssues(kind)).toEqual([]);
   });
 
@@ -227,9 +246,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         expect.stringContaining('DIRECT_ACCEPTANCE requires NORMALIZED_RESULT'),
       ]),
     );
-    expect(
-      monitorKindPolicyIssues(onlyKind(registry, CANONICAL_PROJECT)),
-    ).toEqual([]);
+    expect(monitorKindPolicyIssues(canonicalTaskKind(registry))).toEqual([]);
   });
 
   it('fills omitted policies separately for each declared kind from the canonical Task kind', async () => {
@@ -244,8 +261,9 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         supervision: shipped['supervision'],
         acceptance: shipped['acceptance'],
         setupSettings: shipped.setupSettings,
+        ...filledFromTask,
       },
-      { ...directKind, start: shipped['start'] },
+      { ...directKind, start: shipped['start'], ...filledFromTask },
     ]);
     expect(monitorKindPolicyIssues(kinds![0]!)).toEqual([]);
     expect(monitorKindPolicyIssues(kinds![1]!)).toEqual([
@@ -260,6 +278,6 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
       { key: 'narrowed', setupSettings: shipped.setupSettings },
       { key: 'explicitly-empty', setupSettings: [] },
     ]);
-    expect(onlyKind(registry, CANONICAL_PROJECT).key).toBe('task');
+    expect(canonicalTaskKind(registry).key).toBe('task');
   });
 });
