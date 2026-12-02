@@ -1,3 +1,4 @@
+import { DesktopBridgeStatus, useDesktopBridgePresentation } from "../Local";
 import { useTranslation } from "react-i18next";
 import { useModalState } from "../Modals/useModalState";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
@@ -420,6 +421,7 @@ export const HelpScenarioCard: React.FC<HelpScenarioCardProps> = ({
 }) => {
   const help = useOptionalHelp();
   const { t } = useTranslation();
+  const desktop = useDesktopBridgePresentation();
   const routing = help?.routing ?? null;
   const checkpoints = scenario.checkpoints ?? [];
   const hasCheckpoints = checkpoints.length > 0;
@@ -544,8 +546,32 @@ export const HelpScenarioCard: React.FC<HelpScenarioCardProps> = ({
     </Stack>
   );
 
+  const visibleBody =
+    scenario.id === "install-agent-bridge" && desktop ? (
+      <Stack spacing={1.5} sx={{ flex: 1, minWidth: 0 }}>
+        <Typography
+          data-testid="help-scenario-title"
+          variant={titleVariant}
+          sx={{ fontWeight: 600 }}
+        >
+          {t("desktopBridge.title")}
+        </Typography>
+        <DesktopBridgeStatus
+          connected={
+            <Chip
+              color="success"
+              label={t("onboarding.local.connected")}
+              sx={{ alignSelf: "flex-start" }}
+            />
+          }
+        />
+      </Stack>
+    ) : (
+      body
+    );
+
   if (number === undefined) {
-    return body;
+    return visibleBody;
   }
 
   return (
@@ -562,7 +588,7 @@ export const HelpScenarioCard: React.FC<HelpScenarioCardProps> = ({
       >
         {number}
       </Avatar>
-      {body}
+      {visibleBody}
     </Stack>
   );
 };

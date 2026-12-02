@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    />
+    <title>Hey Hey</title>
+    <link rel="stylesheet" href="startup.css" />
+  </head>
+  <body>
+    <header class="title-bar"><span id="window-title" hidden>Hey Hey</span></header>
+    <main id="splash" class="splash" hidden aria-label="Hey Hey">
+      <img id="coffee" width="480" height="480" alt="" />
+      <h1 class="wordmark splash-title" aria-label="Hey Hey">
+        <span aria-hidden="true">H</span><span aria-hidden="true">E</span
+        ><span aria-hidden="true">Y</span> <span aria-hidden="true">H</span
+        ><span aria-hidden="true">E</span><span aria-hidden="true">Y</span>
+      </h1>
+    </main>
+    <main id="progress" class="startup" hidden>
+      <p class="wordmark">HEY HEY</p>
+      <h1 id="heading">Setting up your workspace</h1>
+      <section class="card" aria-label="Startup progress">
+        <ol id="steps" class="steps" aria-live="polite"></ol>
+        <section id="details" class="details" hidden></section>
+        <footer class="footer">
+          <button id="retry" type="button" hidden>Try again</button>
+          <button id="clean-up" type="button" hidden>Clean up and retry</button>
+          <button
+            id="startup-details"
+            class="details-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="details"
+          >
+            View startup details
+          </button>
+        </footer>
+      </section>
+    </main>
+    <script src="startup.js"></script>
+  </body>
+</html>

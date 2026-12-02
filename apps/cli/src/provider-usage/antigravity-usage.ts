@@ -4,6 +4,7 @@ import {
   runAntigravityPrint,
 } from '../agents/providers/antigravity/antigravity-readiness';
 import { ProviderNotInstalledError } from '../server/model-catalog/provider-process';
+import type { CatalogAvailability } from '../server/runtime-capability-catalog';
 import type { ServerLogger } from '../server/logger';
 import type { LimitWindow, ProviderUsage } from './provider-usage';
 import { unreportedUsage } from './provider-usage';
@@ -75,14 +76,26 @@ export class AntigravityUsagePoller {
   public constructor(
     private readonly store: ProviderUsageStore,
     private readonly logger: ServerLogger,
+    private readonly catalog: Pick<CatalogAvailability, 'providerState' | 'markFailed'>,
     private readonly now: () => number = Date.now,
     private readonly readQuota: typeof runAntigravityPrint = runAntigravityPrint,
   ) {}
 
-  /** Refreshes the stored snapshot at most once a minute; never throws. */
+  /**
+   * Refreshes the stored snapshot at most once a minute; never throws. The quota is read only
+   * after `agy` has answered the model read, which it cannot do without a sign-in.
+   */
   public refresh(): Promise<void> {
     if (this.inflight) {
       return this.inflight;
+    }
+    const catalogStatus = this.catalog.providerState('antigravity')?.status;
+    if (catalogStatus !== 'ready' && catalogStatus !== 'empty') {
+      this.logger.debug('antigravity.usage.skipped', {
+        reason: 'sign_in_not_confirmed',
+        catalogStatus: catalogStatus ?? 'loading',
+      });
+      return Promise.resolve();
     }
     if (this.now() - this.lastAttempt < MIN_POLL_INTERVAL_MS) {
       return Promise.resolve();
@@ -108,6 +121,9 @@ export class AntigravityUsagePoller {
         cause: error instanceof AntigravityNotReadyError ? error.cause_ : 'unknown',
         reason: error instanceof Error ? error.message : String(error),
       });
+      if (error instanceof AntigravityNotReadyError) {
+        this.catalog.markFailed('antigravity', error.message);
+      }
     }
   }
 }

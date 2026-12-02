@@ -1,0 +1,28 @@
+{
+  "name": "@hey-hey/desktop",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.mjs",
+  "exports": {
+    "./migrations": "./migrations.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "type-check": "tsc --noEmit -p .",
+    "start": "node scripts/build.mjs && electron .",
+    "try": "node scripts/try.mjs",
+    "test": "node --test migrations.test.mjs 'test/*.test.ts'",
+    "test:native": "node --test test/native-supervisor.integration.test.ts"
+  },
+  "dependencies": {
+    "@hey-hey/cli": "workspace:*",
+    "kysely": "0.29.9",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.19",
+    "electron": "45.4.1",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.3"
+  }
+}

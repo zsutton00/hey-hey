@@ -28,7 +28,6 @@ import { buildStartingMessage as buildStartingMessageForPromptType } from '../pr
 export const quickHandler: UserLaunchablePromptTypeHandler<LocalQuickPromptPayload> = {
   id: 'quick',
   sessionRole: SessionRole.Implementation,
-  handsOffOrdinaryReplies: true,
   promptType: LocalPromptType.Quick,
   service: 'required',
   launchEntity: 'required',

@@ -63,7 +63,11 @@ vi.mock("@hey-hey/ui-common", () => ({
   }),
 }));
 
+const useProposalsSpy = vi.hoisted(() =>
+  vi.fn((..._args: unknown[]) => ({ pagination: { total: 3 } })),
+);
 vi.mock("@hey-hey/ui-common/data", () => ({
+  useProposals: useProposalsSpy,
   useWorkItemStatusVocabularies: () => ({
     definitions: new Map(),
     statusOptions: [],
@@ -493,6 +497,26 @@ describe("FeaturePageView feature tag selector", () => {
   });
 });
 
+describe("FeaturePageView versions", () => {
+  it("offers a Versions tab counting the feature's own upcoming versions", () => {
+    renderView({
+      task: TASK_BASE,
+      organizationId: "org-1",
+      projectId: "proj-1",
+      taskId: TASK_BASE.id,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Versions (3)" }),
+    ).toBeInTheDocument();
+    expect(useProposalsSpy).toHaveBeenCalledWith(
+      "org-1",
+      "proj-1",
+      expect.objectContaining({ futureTargetEntityId: TASK_BASE.id }),
+    );
+  });
+});
+
 describe("FeaturePageView structured requirements", () => {
   it("passes canonical sections to the shared read view without a projection prop", () => {
     const requirementsSection = {
@@ -850,6 +874,7 @@ describe("FeaturePageView registry-driven children tabs", () => {
       WorkItemTypeRole.Monitor,
       "plans",
       "documents",
+      "versions",
       "conversations",
       "admin",
     ]);

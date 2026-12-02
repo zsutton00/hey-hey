@@ -1,12 +1,11 @@
 import { Box, Paper, Stack, Typography } from "@mui/material";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import { ProposalAction } from "../../api";
 import type {
   ProposalResponseDto,
   CreateDesignDocDto,
   DesignDocDraftSection,
 } from "../../api";
-import { proposalsClient } from "../../clients/serviceClients";
 import { usePathService } from "../../contexts/PathServiceContext";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import type { ProposalItemStatus } from "./types";
@@ -15,7 +14,7 @@ import { ProposalStateIndicator } from "./ProposalStateIndicator";
 import { ProposalEdges } from "./ProposalEdges";
 import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
-import { getEntry, setNewEntityId } from "./proposalSelectedStateCache";
+import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 
@@ -44,48 +43,8 @@ export const DesignDocCreateRenderer: React.FC<{
 }) => {
   const pathService = usePathService();
 
-  const [resolvedEntityId, setResolvedEntityId] = useState(
-    () => getEntry(proposal.id)?.newEntityId ?? proposal.targetEntityId
-  );
-
-  // When applied but entityId is still a placeholder, poll every 5s (up to 5 attempts).
-  const [pollAttempt, setPollAttempt] = useState(0);
-  useEffect(() => {
-    if (status.state !== "applied" || !isPlaceholderEntityId(resolvedEntityId))
-      return;
-    if (pollAttempt >= 5) return;
-
-    const timer = setTimeout(async () => {
-      try {
-        const response = await proposalsClient.getProposal({
-          organizationId: proposal.organizationId,
-          projectId: proposal.projectId,
-          proposalId: proposal.id,
-        });
-        const updated = response.data.data;
-        if (
-          updated?.targetEntityId &&
-          !isPlaceholderEntityId(updated.targetEntityId)
-        ) {
-          setResolvedEntityId(updated.targetEntityId);
-          setNewEntityId(proposal.id, updated.targetEntityId);
-          return;
-        }
-      } catch {
-        // Fall through to schedule next attempt.
-      }
-      setPollAttempt((n) => n + 1);
-    }, 3000);
-
-    return () => clearTimeout(timer);
-  }, [
-    status.state,
-    resolvedEntityId,
-    pollAttempt,
-    proposal.organizationId,
-    proposal.projectId,
-    proposal.id,
-  ]);
+  const { entityId: resolvedEntityId, resolving: resolvingEntityId } =
+    useAppliedProposalTarget(proposal, status.state === "applied");
 
   const canView =
     status.state === "applied" && !isPlaceholderEntityId(resolvedEntityId);
@@ -96,14 +55,14 @@ export const DesignDocCreateRenderer: React.FC<{
         projectId: proposal.projectId,
         designDocId: resolvedEntityId,
       }),
-    [pathService, proposal.projectId, resolvedEntityId]
+    [pathService, proposal.projectId, resolvedEntityId],
   );
 
   const { updates } = proposal;
   const { presentation: typePresentation } = useProposalHeaderTypeResolution(
     proposal.organizationId,
     proposal.projectId,
-    { kind: "entity", entityType: proposal.targetEntityType }
+    { kind: "entity", entityType: proposal.targetEntityType },
   );
 
   const orderedSections = useMemo<DesignDocDraftSection[]>(() => {
@@ -186,11 +145,7 @@ export const DesignDocCreateRenderer: React.FC<{
             onApply={onApply}
             onReject={onReject}
             disabled={disabled}
-            loading={
-              status.state === "applied" &&
-              isPlaceholderEntityId(resolvedEntityId) &&
-              pollAttempt < 5
-            }
+            loading={resolvingEntityId}
             approvalProgress={approvalProgress}
           />
         </Box>

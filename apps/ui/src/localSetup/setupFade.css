@@ -1,0 +1,33 @@
+/*
+ * Mac app only: local setup fades the content of the outgoing screen out, then
+ * the next screen's content in. The screen's frame stays put, so it never dips
+ * to the app background. BrandedPage fades each child in on mount by itself;
+ * these rules replace that fade, so each screen fades once. The length comes
+ * from --setup-fade-ms (setupFadeStyle in setupFade.ts). Reduced motion never
+ * adds these classes, so the screens switch at once.
+ */
+.setup-stage--leaving > .local-setup > * {
+  animation: setup-fade-out var(--setup-fade-ms) ease-in both;
+}
+
+.setup-stage--entering > .local-setup > * {
+  animation: setup-fade-in var(--setup-fade-ms) ease-out both;
+}
+
+@keyframes setup-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes setup-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

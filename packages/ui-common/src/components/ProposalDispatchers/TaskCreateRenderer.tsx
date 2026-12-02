@@ -50,7 +50,7 @@ import {
 } from "./RelationshipDecisionsReview";
 import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
-import { getEntry, setNewEntityId } from "./proposalSelectedStateCache";
+import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 import { useServices } from "../../data/hooks/useServices";
@@ -148,11 +148,8 @@ export const TaskCreateRenderer: React.FC<{
     { kind: "task", taskType: proposal.updates.type },
   );
 
-  // Track the real entityId — starts as the proposal's value, updated by
-  // delayed reload once the backend has finished creating the entity.
-  const [resolvedEntityId, setResolvedEntityId] = useState(
-    () => getEntry(proposal.id)?.newEntityId ?? proposal.targetEntityId,
-  );
+  const { entityId: resolvedEntityId, resolving: resolvingEntityId } =
+    useAppliedProposalTarget(proposal, status.state === "applied");
 
   const proposalParentTaskId = proposal.updates.parentTaskId ?? null;
   const proposedTag = proposal.updates.tag ?? null;
@@ -287,46 +284,6 @@ export const TaskCreateRenderer: React.FC<{
     if (status.state !== "applied" || patchState !== "idle") return;
     runPatch();
   }, [status.state, patchState, runPatch]);
-
-  // When the proposal is applied but the entityId is still a placeholder,
-  // poll every 5s (up to 5 attempts) to pick up the real entity ID.
-  const [pollAttempt, setPollAttempt] = useState(0);
-  useEffect(() => {
-    if (status.state !== "applied" || !isPlaceholderEntityId(resolvedEntityId))
-      return;
-    if (pollAttempt >= 5) return;
-
-    const timer = setTimeout(async () => {
-      try {
-        const response = await proposalsClient.getProposal({
-          organizationId: proposal.organizationId,
-          projectId: proposal.projectId,
-          proposalId: proposal.id,
-        });
-        const updated = response.data.data;
-        if (
-          updated?.targetEntityId &&
-          !isPlaceholderEntityId(updated.targetEntityId)
-        ) {
-          setResolvedEntityId(updated.targetEntityId);
-          setNewEntityId(proposal.id, updated.targetEntityId);
-          return;
-        }
-      } catch {
-        // Fall through to schedule next attempt.
-      }
-      setPollAttempt((n) => n + 1);
-    }, 3000);
-
-    return () => clearTimeout(timer);
-  }, [
-    status.state,
-    resolvedEntityId,
-    pollAttempt,
-    proposal.organizationId,
-    proposal.projectId,
-    proposal.id,
-  ]);
 
   // Keep the spinner on while the proposal PATCH (parent override) or the
   // post-apply tag PATCH is still in flight.
@@ -751,8 +708,7 @@ export const TaskCreateRenderer: React.FC<{
             loading={
               status.state === "applied" &&
               patchState === "done" &&
-              isPlaceholderEntityId(resolvedEntityId) &&
-              pollAttempt < 5
+              resolvingEntityId
             }
             approvalProgress={approvalProgress}
           />

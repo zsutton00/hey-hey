@@ -1,10 +1,22 @@
 {
   "name": "@hey-hey/cli",
-  "version": "4.7.0",
+  "version": "4.8.0",
   "description": "Hey Hey Agent Bridge — a local CLI that runs agent coding sessions and bridges the Hey Hey platform with Claude Code.",
   "main": "dist/index.mjs",
   "bin": {
     "heyhey": "dist/index.mjs"
+  },
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./local-supervisor": "./dist/local-supervisor.mjs",
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "local-supervisor": [
+        "src/local-app/local-supervisor.ts"
+      ]
+    }
   },
   "files": [
     "dist",

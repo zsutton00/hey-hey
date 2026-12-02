@@ -1,5 +1,43 @@
 # Changelog
 
+## v1.7.0
+
+### Hey Hey for Mac
+
+- Added **Hey Hey for Mac**, a signed and notarized app for Apple Silicon Macs running macOS 14 or later. 
+- Intel Macs, Windows and Linux are not supported yet. The `@hey-hey/cli` package and `heyhey local` keep working as before.
+
+### Agent Modes in Discuss
+
+- Added the ability to run your project's Agent Modes as normal conversations from Discuss, not only in coding sessions. Each mode has an **Available in** setting for coding sessions, Discuss or both. You can change it on the mode's edit screen or through a reviewed proposal.
+- Added project modes to the Discuss menu, with each mode's name and summary, search and a shared custom-mode icon. The menu offers only modes that fit the Feature, task or work-item type you start from.
+- Updated mode conversations to follow the mode's instructions and read its supporting files. The mode's own setting decides whether Project Assistant runs. A resumed conversation keeps the version of the mode it started with.
+- Existing modes are unchanged: a mode without the new setting stays available in coding sessions only.
+
+### Antigravity is back
+
+- Added Antigravity back as an agent provider for every sign-in, including personal Google accounts. Version 1.6.0 removed it while Google's terms were unclear about third-party use. Google's current terms permit apps to drive the unmodified Antigravity CLI. Hey Hey runs `agy` as shipped, never handles your Antigravity credentials, and identifies itself to `agy` when it connects.
+- Updated Antigravity quota reads to report quota as unavailable when `agy` is not signed in.
+
+### Improvements and fixes
+
+- Updated onboarding questions to use one consistent card style with radio options.
+- Fixed onboarding so a retry keeps the replies you already gave, and an interrupted local onboarding resumes where it stopped.
+- Updated first-run setup with clearer wording and more consistent layout.
+- Updated OpenCode to be an optional provider in the model selector. If Hey Hey cannot read OpenCode's model list, you can still choose OpenCode with its default model, and the notice appears only when OpenCode is selected.
+- Fixed history links so they open the conversation they belong to.
+- Fixed Feature, task and document pages so they show only that item's own upcoming versions.
+- Updated proposal reconciliation to give its agent a smaller, more focused context.
+- Fixed approved graph proposals so the items they create open correctly without a page refresh.
+- Fixed Quick sessions started from Review findings so they stay focused on those findings.
+- Fixed coding agents not being told when you approved access to another Service's folder during a session.
+- Improved responsiveness when pasting long text that contains item references.
+
+### Getting Hey Hey
+
+- Download Hey Hey for Mac from the Hey Hey landing page.
+- Install or update the CLI with `npm install -g @hey-hey/cli@4.8.0`.
+
 ## v1.6.0
 
 ### Design mode

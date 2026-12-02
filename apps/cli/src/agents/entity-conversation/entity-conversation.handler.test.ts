@@ -620,3 +620,91 @@ describe('buildEntityConversationHandler', () => {
     ).rejects.toThrow(/conversation subject conflicts with the persisted Run entity/);
   });
 });
+
+describe('Discuss conversation started with an Agent Mode', () => {
+  const modeId = '00000000-0000-4000-8000-000000000001';
+  const capturedConfig = (projectAssistantEnabled: boolean) => ({
+    type: 'ENTITY_CONVERSATION' as const,
+    version: 'v1' as const,
+    model: 'claude-opus-4-7',
+    projectModeSelection: { schemaVersion: 'project-mode-selection.v1' as const, modeId },
+    projectModeSnapshot: {
+      schemaVersion: 'project-mode-snapshot.v3' as const,
+      modeId,
+      catalogDescription: 'Review public boundaries.',
+      applicableWorkItemTypeKeys: ['FEATURE'],
+      files: {
+        schemaVersion: 'project-mode-files.v1' as const,
+        files: {
+          'MODE.md': 'Check every public boundary before answering.',
+          'references/checklist.md': 'Boundary checklist.',
+        },
+      },
+      projectAssistant: { enabled: projectAssistantEnabled },
+      sessionRole: 'review' as const,
+      snapshotHash: 'a'.repeat(64),
+    },
+  });
+
+  it('follows the captured MODE.md and points at its readable files on every turn', async () => {
+    const handler = buildEntityConversationHandler(makeDeps());
+    const run = makeRun({ config: capturedConfig(true) as never });
+
+    const prepared = await handler.prepare(run, makePayload(EntityType.Task), makePromptDeps(), {
+      projectModeBundleDirectory: '/tmp/mode-bundle',
+      recentUserReplies: [],
+      triggerParentMessageId: null,
+    } satisfies PromptTypeHandlerContext);
+    const prompt = handler.buildPrompt(prepared.payload);
+    const segments = handler.buildPromptSegments(prepared.payload);
+
+    for (const text of [prompt, segments.stableInstructions]) {
+      expect(text).toContain('Check every public boundary before answering.');
+      expect(text).toContain('Bundle location: /tmp/mode-bundle');
+    }
+    expect(handler.resolveSessionRole(run)).toBe('review');
+  });
+
+  it('refuses to run without the captured files', async () => {
+    const handler = buildEntityConversationHandler(makeDeps());
+
+    await expect(
+      handler.prepare(
+        makeRun({ config: capturedConfig(true) as never }),
+        makePayload(EntityType.Task),
+        makePromptDeps(),
+      ),
+    ).rejects.toThrow('materialized captured bundle');
+  });
+
+  it("lets the mode's Project Assistant setting decide whether it runs", () => {
+    const handler = buildEntityConversationHandler(makeDeps());
+
+    expect(
+      handler.resolveProjectAssistant(
+        makeRun({ config: capturedConfig(false) as never }),
+        NOOP_LOGGER,
+      ),
+    ).toBeUndefined();
+    expect(
+      handler.resolveProjectAssistant(
+        makeRun({ config: capturedConfig(true) as never }),
+        NOOP_LOGGER,
+      ),
+    ).toEqual(handler.projectAssistant);
+  });
+
+  it('keeps an ordinary conversation unchanged', async () => {
+    const handler = buildEntityConversationHandler(makeDeps());
+    const prepared = await handler.prepare(
+      makeRun(),
+      makePayload(EntityType.Task),
+      makePromptDeps(),
+    );
+
+    expect(handler.buildPrompt(prepared.payload)).not.toContain('Captured MODE bundle');
+    expect(handler.resolveProjectAssistant(makeRun(), NOOP_LOGGER)).toEqual(
+      handler.projectAssistant,
+    );
+  });
+});

@@ -80,6 +80,7 @@ import {
   PaginatedAgentSessionResponseDto,
   ProjectAssistantConfig,
   ProjectModeFiles,
+  ProjectModePlace,
   ProjectModeSelection,
   ProjectModeSettings,
   ProjectModeSnapshot,
@@ -134,6 +135,7 @@ import {
   DEFAULT_PROJECT_MODE_PROJECT_ASSISTANT_ENABLED,
   PROJECT_MODE_SETTINGS_SCHEMA_REF,
   PROJECT_MODE_SETTINGS_SECTION_KEY,
+  resolveProjectModeAvailableIn,
   resolveProjectModeSessionRole,
 } from './tasks/project-mode-settings.validator';
 import { validatePlanConfigurationContent } from './tasks/plan-configuration.validator';
@@ -555,6 +557,21 @@ const AGENT_SESSION_STATUSES = [
   'ERRORED',
 ] as const;
 type AgentSessionStatusValue = (typeof AGENT_SESSION_STATUSES)[number];
+
+/** The session configs that can carry a captured Agent Mode. */
+type ProjectModeCapableConfig =
+  | AgentSessionConfigV2
+  | AgentSessionConfigEntityConversationV1;
+
+function isProjectModeCapableConfig(
+  config: AgentSessionConfig | null | undefined,
+): config is ProjectModeCapableConfig {
+  return (
+    config?.type === AgentSessionConfigV2.TypeEnum.CodingSession ||
+    config?.type ===
+      AgentSessionConfigEntityConversationV1.TypeEnum.EntityConversation
+  );
+}
 
 @Injectable()
 export class AgentSessionService {
@@ -2321,7 +2338,7 @@ export class AgentSessionService {
     agentSessionId: string;
     taskMonitorId?: string;
     config: AgentSessionConfig | null | undefined;
-  }): Promise<AgentSessionConfigV2 | undefined> {
+  }): Promise<ProjectModeCapableConfig | undefined> {
     const requestedConfig = this.assertValidConfig(params.config, true, true);
     const session = await this.prisma.db.agentSession.findFirst({
       where: {
@@ -2355,12 +2372,12 @@ export class AgentSessionService {
 
     if (evaluation.status === 'not-task-monitor-owned') {
       const requestedHasProjectMode =
-        requestedConfig?.type === AgentSessionConfigV2.TypeEnum.CodingSession &&
+        isProjectModeCapableConfig(requestedConfig) &&
         (requestedConfig.projectModeSelection !== undefined ||
           requestedConfig.projectModeSnapshot !== undefined);
 
       if (
-        persistedConfig?.type === AgentSessionConfigV2.TypeEnum.CodingSession &&
+        isProjectModeCapableConfig(persistedConfig) &&
         persistedConfig.projectModeSelection !== undefined &&
         persistedConfig.projectModeSnapshot !== undefined
       ) {
@@ -2368,8 +2385,8 @@ export class AgentSessionService {
           requestedConfig !== undefined &&
           requestedConfig !== null &&
           (!requestedHasProjectMode ||
-            requestedConfig.type !==
-              AgentSessionConfigV2.TypeEnum.CodingSession ||
+            !isProjectModeCapableConfig(requestedConfig) ||
+            requestedConfig.type !== persistedConfig.type ||
             !this.projectModeCapturesMatch(requestedConfig, persistedConfig))
         ) {
           throw new BadRequestException(
@@ -2457,8 +2474,8 @@ export class AgentSessionService {
   }
 
   private projectModeCapturesMatch(
-    left: AgentSessionConfigV2,
-    right: AgentSessionConfigV2,
+    left: ProjectModeCapableConfig,
+    right: ProjectModeCapableConfig,
   ): boolean {
     const leftSelection = left.projectModeSelection;
     const rightSelection = right.projectModeSelection;
@@ -3434,6 +3451,14 @@ export class AgentSessionService {
       if (config.disableCodexSystemPrompt !== undefined) {
         serialized.disableCodexSystemPrompt = config.disableCodexSystemPrompt;
       }
+      if (config.projectModeSelection !== undefined) {
+        serialized.projectModeSelection =
+          config.projectModeSelection as unknown as Prisma.InputJsonValue;
+      }
+      if (config.projectModeSnapshot !== undefined) {
+        serialized.projectModeSnapshot =
+          config.projectModeSnapshot as unknown as Prisma.InputJsonValue;
+      }
     }
     if (config.type === AgentSessionConfigV2.TypeEnum.CodingSession) {
       serialized.model = config.model;
@@ -4249,6 +4274,11 @@ export class AgentSessionService {
           'config.disableCodexSystemPrompt must be a boolean when present',
         );
       }
+      this.assertValidProjectModeCapture(
+        config,
+        allowProjectModeSelection,
+        allowProjectModeSnapshot,
+      );
       return config;
     }
     if (config.version !== AgentSessionConfigV2.VersionEnum.V2) {
@@ -4301,64 +4331,81 @@ export class AgentSessionService {
         );
       }
       this.assertValidProjectAssistantConfig(config.projectAssistant);
-      let projectModeSelection: ProjectModeSelection | undefined;
-      let projectModeSnapshot: ProjectModeSnapshot | undefined;
-      if (config.projectModeSnapshot !== undefined) {
-        if (!allowProjectModeSnapshot) {
-          throw new BadRequestException(
-            'config.projectModeSnapshot is platform-owned and cannot be supplied by callers',
-          );
-        }
-        const snapshot = validateProjectModeSnapshot(
-          config.projectModeSnapshot,
-        );
-        if (!snapshot.success) {
-          throw new BadRequestException(
-            `config.projectModeSnapshot is invalid: ${snapshot.message}`,
-          );
-        }
-        projectModeSnapshot = snapshot.value;
-        if (config.projectModeSelection === undefined) {
-          throw new BadRequestException(
-            'config.projectModeSnapshot requires config.projectModeSelection',
-          );
-        }
-      }
-      if (config.projectModeSelection !== undefined) {
-        if (!allowProjectModeSelection) {
-          throw new BadRequestException(
-            'config.projectModeSelection may only be set during Agent Session creation',
-          );
-        }
-        const selection = validateProjectModeSelection(
-          config.projectModeSelection,
-        );
-        if (!selection.success) {
-          throw new BadRequestException(
-            `config.projectModeSelection is invalid: ${selection.message}`,
-          );
-        }
-        projectModeSelection = selection.value;
-        if (config.method !== undefined) {
-          throw new BadRequestException(
-            'config.method and config.projectModeSelection are mutually exclusive',
-          );
-        }
-      }
-      if (allowProjectModeSnapshot && projectModeSelection) {
-        if (!projectModeSnapshot) {
-          throw new BadRequestException(
-            'config.projectModeSelection requires config.projectModeSnapshot at start-run',
-          );
-        }
-        if (projectModeSnapshot.modeId !== projectModeSelection.modeId) {
-          throw new BadRequestException(
-            'config.projectModeSnapshot must match config.projectModeSelection',
-          );
-        }
-      }
+      this.assertValidProjectModeCapture(
+        config,
+        allowProjectModeSelection,
+        allowProjectModeSnapshot,
+      );
     }
     return config;
+  }
+
+  /**
+   * Shared by coding sessions and Discuss conversations: the caller names a
+   * MODE at creation, and only the platform supplies its captured snapshot.
+   */
+  private assertValidProjectModeCapture(
+    config: Pick<
+      AgentSessionConfigV2,
+      'method' | 'projectModeSelection' | 'projectModeSnapshot'
+    >,
+    allowProjectModeSelection: boolean,
+    allowProjectModeSnapshot: boolean,
+  ): void {
+    let projectModeSelection: ProjectModeSelection | undefined;
+    let projectModeSnapshot: ProjectModeSnapshot | undefined;
+    if (config.projectModeSnapshot !== undefined) {
+      if (!allowProjectModeSnapshot) {
+        throw new BadRequestException(
+          'config.projectModeSnapshot is platform-owned and cannot be supplied by callers',
+        );
+      }
+      const snapshot = validateProjectModeSnapshot(config.projectModeSnapshot);
+      if (!snapshot.success) {
+        throw new BadRequestException(
+          `config.projectModeSnapshot is invalid: ${snapshot.message}`,
+        );
+      }
+      projectModeSnapshot = snapshot.value;
+      if (config.projectModeSelection === undefined) {
+        throw new BadRequestException(
+          'config.projectModeSnapshot requires config.projectModeSelection',
+        );
+      }
+    }
+    if (config.projectModeSelection !== undefined) {
+      if (!allowProjectModeSelection) {
+        throw new BadRequestException(
+          'config.projectModeSelection may only be set during Agent Session creation',
+        );
+      }
+      const selection = validateProjectModeSelection(
+        config.projectModeSelection,
+      );
+      if (!selection.success) {
+        throw new BadRequestException(
+          `config.projectModeSelection is invalid: ${selection.message}`,
+        );
+      }
+      projectModeSelection = selection.value;
+      if (config.method !== undefined) {
+        throw new BadRequestException(
+          'config.method and config.projectModeSelection are mutually exclusive',
+        );
+      }
+    }
+    if (allowProjectModeSnapshot && projectModeSelection) {
+      if (!projectModeSnapshot) {
+        throw new BadRequestException(
+          'config.projectModeSelection requires config.projectModeSnapshot at start-run',
+        );
+      }
+      if (projectModeSnapshot.modeId !== projectModeSelection.modeId) {
+        throw new BadRequestException(
+          'config.projectModeSnapshot must match config.projectModeSelection',
+        );
+      }
+    }
   }
 
   private assertValidProjectAssistantConfig(
@@ -4617,6 +4664,17 @@ export class AgentSessionService {
           { method: record.method },
         );
       }
+      const capture = this.parseStoredProjectModeCapture(record);
+      if (capture === 'invalid') {
+        this.logger.warn(
+          'Entity Conversation config has an invalid project MODE capture; ignoring row',
+        );
+        return null;
+      }
+      if (capture) {
+        result.projectModeSelection = capture.selection;
+        result.projectModeSnapshot = capture.snapshot;
+      }
       return result;
     }
 
@@ -4746,30 +4804,45 @@ export class AgentSessionService {
     if (projectAssistant !== undefined) {
       result.projectAssistant = projectAssistant;
     }
-    if (
-      record.projectModeSelection !== undefined ||
-      record.projectModeSnapshot !== undefined
-    ) {
-      const selection = validateProjectModeSelection(
-        record.projectModeSelection,
+    const capture = this.parseStoredProjectModeCapture(record);
+    if (capture === 'invalid') {
+      this.logger.warn(
+        'Agent session V2 config has an invalid project MODE capture; ignoring row',
       );
-      const snapshot = validateProjectModeSnapshot(record.projectModeSnapshot);
-      if (
-        !selection.success ||
-        !snapshot.success ||
-        selection.value.modeId !== snapshot.value.modeId ||
-        this.buildProjectModeSnapshotHash(snapshot.value) !==
-          snapshot.value.snapshotHash
-      ) {
-        this.logger.warn(
-          'Agent session V2 config has an invalid project MODE capture; ignoring row',
-        );
-        return null;
-      }
-      result.projectModeSelection = selection.value;
-      result.projectModeSnapshot = snapshot.value;
+      return null;
+    }
+    if (capture) {
+      result.projectModeSelection = capture.selection;
+      result.projectModeSnapshot = capture.snapshot;
     }
     return result;
+  }
+
+  /** Reads a stored MODE capture; a partial or tampered pair is invalid. */
+  private parseStoredProjectModeCapture(
+    record: Record<string, unknown>,
+  ):
+    | { selection: ProjectModeSelection; snapshot: ProjectModeSnapshot }
+    | 'invalid'
+    | null {
+    if (
+      record.projectModeSelection === undefined &&
+      record.projectModeSnapshot === undefined
+    ) {
+      return null;
+    }
+    const selection = validateProjectModeSelection(record.projectModeSelection);
+    const snapshot = validateProjectModeSnapshot(record.projectModeSnapshot);
+    if (
+      !selection.success ||
+      !snapshot.success ||
+      selection.value.modeId !== snapshot.value.modeId ||
+      this.buildProjectModeSnapshotHash(snapshot.value) !==
+        snapshot.value.snapshotHash
+    ) {
+      return 'invalid';
+    }
+    return { selection: selection.value, snapshot: snapshot.value };
   }
 
   private async captureProjectModeConfig(
@@ -4780,12 +4853,21 @@ export class AgentSessionService {
     config: AgentSessionConfig | null | undefined,
     userToken: string | null,
   ): Promise<AgentSessionConfig | null | undefined> {
+    const isCodingSession =
+      config?.type === AgentSessionConfigV2.TypeEnum.CodingSession;
+    const isConversation =
+      config?.type ===
+      AgentSessionConfigEntityConversationV1.TypeEnum.EntityConversation;
     if (
-      config?.type !== AgentSessionConfigV2.TypeEnum.CodingSession ||
+      !config ||
+      !(isCodingSession || isConversation) ||
       config.projectModeSelection === undefined
     ) {
       return config;
     }
+    const place = isConversation
+      ? ProjectModePlace.Discuss
+      : ProjectModePlace.CodingSession;
 
     if (dto.entityType !== EntityType.TASK || !dto.entityId) {
       throw new BadRequestException(
@@ -4854,6 +4936,17 @@ export class AgentSessionService {
           section.key === PROJECT_MODE_SETTINGS_SECTION_KEY,
       )?.materializedMarkdown,
     );
+    if (!resolveProjectModeAvailableIn(modeSettings).includes(place)) {
+      this.logger.warn('Rejected project MODE start: not available here', {
+        modeId: config.projectModeSelection.modeId,
+        place,
+      });
+      throw new BadRequestException(
+        place === ProjectModePlace.Discuss
+          ? 'The selected project MODE is not available in Discuss'
+          : 'The selected project MODE is not available in coding sessions',
+      );
+    }
     const eligibility = this.projectModeEligibility
       ? await this.projectModeEligibility.assertEligible({
           dbClient,
@@ -4947,6 +5040,7 @@ export class AgentSessionService {
     };
     this.logger.log('Captured project MODE snapshot', {
       modeId: snapshot.modeId,
+      place,
       schemaVersion: snapshot.schemaVersion,
       projectAssistantEnabled,
       sessionRole: snapshot.sessionRole,

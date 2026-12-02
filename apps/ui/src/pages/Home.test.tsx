@@ -357,40 +357,55 @@ describe("Home", () => {
     const user = userEvent.setup();
     renderHome();
 
-    const requestAccessButtons = screen.getAllByRole("button", {
-      name: "Sign up",
-    });
-    expect(requestAccessButtons).toHaveLength(2);
-    await user.click(requestAccessButtons[0]);
+    expect(screen.getByRole("button", { name: "Sign up" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: /^Join/ }));
 
     expect(screen.getByTestId("current-location")).toHaveTextContent(
       "/request-access",
     );
   });
 
-  it("hides View demo from signed-out visitors when the demo is switched off", async () => {
+  it("offers the configured Mac download to every visitor", async () => {
+    vi.stubGlobal("__HEY_HEY_RUNTIME_CONFIG__", {
+      macDownloadUrl: "https://downloads.example.test/Hey-Hey-arm64.dmg",
+    });
+    testState.user = { name: "Ada", userId: "ada" };
+    renderHome();
+
+    expect(
+      screen.getByRole("link", { name: /Download for Mac/ }),
+    ).toHaveAttribute(
+      "href",
+      "https://downloads.example.test/Hey-Hey-arm64.dmg",
+    );
+    expect(
+      screen.getByText("Windows and Linux coming soon"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides Try demo from signed-out visitors when the demo is switched off", async () => {
     renderHome();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     await Promise.resolve();
 
     expect(
-      screen.queryByRole("link", { name: "View demo" }),
+      screen.queryByRole("link", { name: /Try demo/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("offers View demo to signed-out visitors as a real link to the demo route", async () => {
+  it("offers Try demo to signed-out visitors as a real link to the demo route", async () => {
     stubDemoAvailability(true);
     const user = userEvent.setup();
     renderHome();
 
-    const viewDemo = await screen.findByRole("link", { name: "View demo" });
+    const viewDemo = await screen.findByRole("link", { name: /Try demo/ });
     expect(viewDemo).toHaveAttribute("href", "/demo");
     await user.click(viewDemo);
 
     expect(screen.getByTestId("current-location")).toHaveTextContent("/demo");
   });
 
-  it("keeps View demo out of the authenticated state", async () => {
+  it("keeps Try demo out of the authenticated state", async () => {
     stubDemoAvailability(true);
     testState.user = { name: "Ada", userId: "ada" };
     renderHome();
@@ -398,14 +413,14 @@ describe("Home", () => {
     await Promise.resolve();
 
     expect(
-      screen.queryByRole("link", { name: "View demo" }),
+      screen.queryByRole("link", { name: /Try demo/ }),
     ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Go to my projects" }),
     ).toBeInTheDocument();
   });
 
-  it("keeps View demo out of the welcome flow", async () => {
+  it("keeps Try demo out of the welcome flow", async () => {
     stubDemoAvailability(true);
     renderHome("?welcome=1");
 
@@ -413,17 +428,15 @@ describe("Home", () => {
       expect(screen.getByTestId("welcome-form")).toBeInTheDocument();
     });
     expect(
-      screen.queryByRole("link", { name: "View demo" }),
+      screen.queryByRole("link", { name: /Try demo/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("keeps Existing User Sign In on the login route", async () => {
+  it("keeps Sign in on the login route", async () => {
     const user = userEvent.setup();
     renderHome();
 
-    await user.click(
-      screen.getByRole("button", { name: "Existing User Sign In" }),
-    );
+    await user.click(screen.getByRole("link", { name: /^Sign in/ }));
 
     expect(screen.getByTestId("current-location")).toHaveTextContent("/login");
   });

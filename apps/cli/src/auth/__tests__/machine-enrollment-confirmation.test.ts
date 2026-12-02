@@ -927,7 +927,7 @@ describe('first-time heyhey local grant', () => {
     ) => ConfirmMachineEnrollmentResponseDto['firstLocalGrant'];
     terminalApproves?: boolean;
   }) => {
-    const intent = intentFor(options.cadence ?? 'ONE_MONTH');
+    const intent = intentFor(options.cadence ?? 'UNTIL_REVOKED');
     const localApproval = new LocalApprovalSecret();
     const claim: PendingMachineEnrollment = {
       ...pending(),
@@ -1020,7 +1020,7 @@ describe('first-time heyhey local grant', () => {
     ...overrides,
   });
 
-  it('pairs and installs the chosen grant with one approval, then admits later permitted actions', async () => {
+  it('pairs and installs an until-revoked grant with one approval, then admits later permitted actions', async () => {
     const { harness, result, store } = await pair({});
 
     expect(result).toMatchObject({ outcome: 'confirmed' });
@@ -1028,7 +1028,7 @@ describe('first-time heyhey local grant', () => {
     const request = harness.confirm.mock.calls[0]![0];
     const signed = request.confirmation.firstLocalGrant!;
     expect(signed.issuedAtMs).toBe(NOW);
-    const expected = descriptorFor(intentFor('ONE_MONTH'), NOW);
+    const expected = descriptorFor(intentFor('UNTIL_REVOKED'), NOW);
     expect(signed.grantDescriptorHash).toBe(hashDescriptor(expected));
     const machineKey = createPublicKey({
       key: harness.generated.publicKey,
@@ -1046,11 +1046,12 @@ describe('first-time heyhey local grant', () => {
 
     const installed = await store.get(GRANT_ID);
     expect(installed).toMatchObject({
-      cadence: 'ONE_MONTH',
+      cadence: 'UNTIL_REVOKED',
       machineId: MACHINE_ID,
+      userId: 'account-1',
       controllerInstallationId: 'installation-1',
       issuedAtMs: NOW,
-      effectiveExpiresAtMs: NOW + CADENCE_TTL_MS.ONE_MONTH,
+      effectiveExpiresAtMs: null,
     });
 
     // The grant's initial context is a CLI read; a different permitted
@@ -1066,19 +1067,8 @@ describe('first-time heyhey local grant', () => {
     });
   });
 
-  it.each([...Object.keys(CADENCE_TTL_MS), 'UNTIL_REVOKED'] as ControllerDeviceGrantCadence[])(
-    'grants exactly the %s window the person chose',
-    async (cadence) => {
-      const { store } = await pair({ cadence });
-      await expect(store.get(GRANT_ID)).resolves.toMatchObject({
-        cadence,
-        effectiveExpiresAtMs: expiryFor(cadence, NOW),
-      });
-    },
-  );
-
   it('keeps an until-revoked grant usable long after any bounded window, until it is revoked', async () => {
-    const { store } = await pair({ cadence: 'UNTIL_REVOKED' });
+    const { store } = await pair({});
     const muchLater = () => NOW + 10 * 365 * 24 * 60 * 60 * 1000;
 
     await expect(
@@ -1089,10 +1079,14 @@ describe('first-time heyhey local grant', () => {
     await expect(
       admission(grantStore(muchLater), muchLater).admit(reuse('CLI_READ')),
     ).resolves.toEqual({ admitted: false, reason: 'GRANT_NOT_ACTIVE' });
+    await expect(admission(grantStore()).admit(reuse('CLI_READ'))).resolves.toEqual({
+      admitted: false,
+      reason: 'GRANT_NOT_ACTIVE',
+    });
   });
 
-  it('refuses reuse after expiry, after revocation, and from another machine or account', async () => {
-    const { store } = await pair({ cadence: 'FIVE_MINUTES' });
+  it('refuses reuse from another machine or account', async () => {
+    const { store } = await pair({});
 
     await expect(
       admission(store).admit(reuse('CLI_READ', { machineId: 'machine-2' })),
@@ -1106,17 +1100,19 @@ describe('first-time heyhey local grant', () => {
       admitted: false,
       reason: 'GRANT_SCOPE_MISMATCH',
     });
-    const later = () => NOW + CADENCE_TTL_MS.FIVE_MINUTES;
-    await expect(admission(grantStore(later), later).admit(reuse('CLI_READ'))).resolves.toEqual({
-      admitted: false,
-      reason: 'GRANT_NOT_ACTIVE',
-    });
-    await store.revoke(GRANT_ID);
-    await expect(admission(store).admit(reuse('CLI_READ'))).resolves.toEqual({
-      admitted: false,
-      reason: 'GRANT_NOT_ACTIVE',
-    });
   });
+
+  it.each(Object.keys(CADENCE_TTL_MS) as ControllerAuthorizationCadence[])(
+    'refuses a first grant committed to %s and falls back to terminal confirmation without one',
+    async (cadence) => {
+      const { harness, result, store } = await pair({ cadence, terminalApproves: true });
+
+      expect(harness.promptConfirm).toHaveBeenCalled();
+      expect(result).toMatchObject({ outcome: 'confirmed' });
+      expect(harness.confirm.mock.calls[0]![0].confirmation).not.toHaveProperty('firstLocalGrant');
+      await expect(store.list()).resolves.toEqual([]);
+    },
+  );
 
   it.each([
     ['cadence', (intent: FirstLocalGrantIntent) => ({ ...intent, cadence: 'ONE_WEEK' as const })],
@@ -1137,13 +1133,20 @@ describe('first-time heyhey local grant', () => {
       }),
     ],
   ])(
-    'pairs without a grant when the relayed intent changes the %s the passkey approved',
+    'asks for terminal confirmation and grants nothing when the relayed intent changes the %s the passkey approved',
     async (_label, tamperIntent) => {
-      const { harness, result, store } = await pair({ tamperIntent });
+      const declined = await pair({ tamperIntent });
+      expect(declined.harness.promptConfirm).toHaveBeenCalled();
+      expect(declined.result).toMatchObject({ outcome: 'declined' });
+      expect(declined.harness.confirm).not.toHaveBeenCalled();
+      await expect(declined.store.list()).resolves.toEqual([]);
 
-      expect(result).toMatchObject({ outcome: 'confirmed' });
-      expect(harness.confirm.mock.calls[0]![0].confirmation).not.toHaveProperty('firstLocalGrant');
-      await expect(store.list()).resolves.toEqual([]);
+      const confirmed = await pair({ tamperIntent, terminalApproves: true });
+      expect(confirmed.result).toMatchObject({ outcome: 'confirmed' });
+      expect(confirmed.harness.confirm.mock.calls[0]![0].confirmation).not.toHaveProperty(
+        'firstLocalGrant',
+      );
+      await expect(confirmed.store.list()).resolves.toEqual([]);
     },
   );
 
@@ -1162,13 +1165,13 @@ describe('first-time heyhey local grant', () => {
 
   it.each([
     [
-      'a longer window',
+      'a bounded window',
       (request: ConfirmMachineEnrollmentRequestDto, intent: FirstLocalGrantIntent) => ({
         authorizationId: 'authorization-1',
         grantId: GRANT_ID,
         grantDescriptor: descriptorFor(
           { ...intent, cadence: 'ONE_MONTH' },
-          request.confirmation.firstLocalGrant!.issuedAtMs - 1,
+          request.confirmation.firstLocalGrant!.issuedAtMs,
         ),
       }),
     ],
@@ -1186,7 +1189,7 @@ describe('first-time heyhey local grant', () => {
   ])(
     'installs nothing and does not promote when the API returns %s',
     async (_label, respondWith) => {
-      const { harness, result, store } = await pair({ cadence: 'ONE_DAY', respondWith });
+      const { harness, result, store } = await pair({ respondWith });
 
       expect(result).toEqual({ outcome: 'failed' });
       await expect(store.list()).resolves.toEqual([]);

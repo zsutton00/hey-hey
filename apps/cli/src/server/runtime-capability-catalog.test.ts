@@ -201,7 +201,7 @@ describe('RuntimeCapabilityCatalogLifecycle', () => {
         },
         {
           provider: 'opencode',
-          models: [],
+          models: [{ id: 'opencode-default', label: 'Default', efforts: [] }],
           notice: 'OpenCode could not report its models: config/providers returned 500',
         },
       ],

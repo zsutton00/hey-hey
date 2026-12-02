@@ -9,6 +9,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { version as cliVersion } from '../../../../package.json';
 import { OAuthClient } from '../../../auth';
 import { ToolRuleStore } from '../../../session/tool-rules';
 import { createTestRun, createTestRunStore } from '../../../run/run.test-support';
@@ -505,7 +506,7 @@ describe('Antigravity repository-bound sessions', () => {
   });
 
   it('launches agy inside the Run sandbox with the real HOME and answers writes outside the roots with a rejection', async () => {
-    startFakeAgy();
+    const requests = startFakeAgy();
     const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agy-contained-')));
     const service = path.join(base, 'service');
     await fs.mkdir(path.join(service, '.git'), { recursive: true });
@@ -528,6 +529,11 @@ describe('Antigravity repository-bound sessions', () => {
         prompt: 'hello',
         workspaceWriteBoundary: boundary,
       });
+
+      expect(requests.find((request) => request.method === 'initialize')?.params).toMatchObject({
+        clientInfo: { name: 'hey-hey', title: 'Hey Hey', version: cliVersion },
+      });
+      expect(requests.map((request) => request.method)).not.toContain('authenticate');
 
       const [command, args, options] = vi.mocked(spawn).mock.calls[0]!;
       expect(command).toBe(process.execPath);

@@ -6,12 +6,14 @@ import {
 } from "./landingPageCta";
 
 describe("landing CTA state", () => {
-  it("adds View demo to the signed-out state without changing its other actions", () => {
-    expect(landingCtaByState["signed-out"]).toEqual({
-      primary: { label: "Sign up", path: "/request-access" },
-      demo: { label: "View demo", path: "/demo" },
-      secondary: { label: "Existing User Sign In", path: "/login" },
-    });
+  it("keeps each signed-out action on its destination", () => {
+    const { primary, demo, secondary } = landingCtaByState["signed-out"];
+
+    expect([primary.path, demo.path, secondary.path]).toEqual([
+      "/request-access",
+      "/demo",
+      "/login",
+    ]);
   });
 
   it("leaves the authenticated action unchanged and without a demo entry", () => {

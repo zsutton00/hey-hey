@@ -1,10 +1,24 @@
+import {
+  buildPassiveReferenceIndex,
+  findCompletedFeatureReferenceMatches,
+} from "../../../data/featureReferenceIndex";
+import { $isFeatureReferenceMatchNode } from "../FeatureReferenceMatchNode";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
-import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
+import {
+  createEmptyHistoryState,
+  HistoryPlugin,
+} from "@lexical/react/LexicalHistoryPlugin";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useEffect } from "react";
 import {
   $createParagraphNode,
@@ -21,7 +35,13 @@ import {
   UNDO_COMMAND,
   type LexicalEditor,
 } from "lexical";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createReferenceMatchHandler,
+  type ReferenceMatchMessage,
+  type ReferenceMatchResult,
+} from "../../../data/featureReferenceMatchWorker";
+import { logger } from "../../../utils/logger";
 import type { WorkItemReferencesState } from "../../../data/hooks/useWorkItemReferences";
 import { FeatureReferenceDiscoveryPlugin } from "../FeatureReferenceDiscoveryPlugin";
 import {
@@ -64,6 +84,36 @@ let testEditor: LexicalEditor | null = null;
 let detectorUpdateTags: Set<string>[] = [];
 let detectorTagObserverReady = false;
 
+let pendingWorkerReplies: (() => void)[];
+let holdWorkerReply: boolean;
+let workerMessages: ReferenceMatchMessage[];
+let worker: TestReferenceWorker;
+let historyState: ReturnType<typeof createEmptyHistoryState>;
+
+class TestReferenceWorker {
+  onmessage?: (event: MessageEvent<ReferenceMatchResult>) => void;
+  onerror?: (event: ErrorEvent) => void;
+  terminate() {}
+
+  constructor() {
+    worker = this;
+  }
+
+  private handle = createReferenceMatchHandler((data) => {
+    const reply = () => this.onmessage?.(new MessageEvent("message", { data }));
+    if (holdWorkerReply) {
+      pendingWorkerReplies.push(reply);
+    } else {
+      queueMicrotask(reply);
+    }
+  });
+
+  postMessage(message: ReferenceMatchMessage) {
+    workerMessages.push(message);
+    queueMicrotask(() => this.handle(message));
+  }
+}
+
 vi.mock("../../../data/hooks/useWorkItemReferences", () => ({
   useWorkItemReferences: () => referencesState,
 }));
@@ -94,7 +144,7 @@ function EditorControls() {
         $getRoot().clear().append($createParagraphNode().append(textNode));
         textNode.selectEnd();
       },
-      { discrete: true, tag: HISTORY_PUSH_TAG }
+      { discrete: true, tag: HISTORY_PUSH_TAG },
     );
   };
 
@@ -106,7 +156,7 @@ function EditorControls() {
         textNode.setTextContent(`${textNode.getTextContent()}${text}`);
         textNode.selectEnd();
       },
-      { discrete: true, tag: HISTORY_PUSH_TAG }
+      { discrete: true, tag: HISTORY_PUSH_TAG },
     );
   };
 
@@ -117,19 +167,21 @@ function EditorControls() {
         if (!$isRangeSelection(selection)) return;
         selection.insertText(text);
       },
-      { discrete: true, tag: HISTORY_PUSH_TAG }
+      { discrete: true, tag: HISTORY_PUSH_TAG },
     );
   };
 
-  const pasteText = (text: string) => {
-    editor.update(
-      () => {
-        const textNode = $createTextNode("paste target");
-        $getRoot().clear().append($createParagraphNode().append(textNode));
-        textNode.select(0, textNode.getTextContentSize());
-      },
-      { discrete: true, tag: HISTORY_PUSH_TAG }
-    );
+  const pasteText = (text: string, replace = true) => {
+    if (replace) {
+      editor.update(
+        () => {
+          const textNode = $createTextNode("paste target");
+          $getRoot().clear().append($createParagraphNode().append(textNode));
+          textNode.select(0, textNode.getTextContentSize());
+        },
+        { discrete: true, tag: HISTORY_PUSH_TAG },
+      );
+    }
     const event = new ClipboardEvent("paste");
     Object.defineProperty(event, "clipboardData", {
       value: {
@@ -149,7 +201,7 @@ function EditorControls() {
         if (!$isTextNode(textNode)) return;
         textNode.setTextContent("Feature Searchable");
       },
-      { discrete: true }
+      { discrete: true },
     );
   };
 
@@ -161,7 +213,7 @@ function EditorControls() {
           .find((node) => node.getType() === "feature-reference-match");
         matchNode?.setTextContent(`${matchNode.getTextContent()}s`);
       },
-      { discrete: true }
+      { discrete: true },
     );
   };
 
@@ -170,7 +222,7 @@ function EditorControls() {
       () => {
         $getRoot().getFirstDescendant()?.selectEnd();
       },
-      { discrete: true }
+      { discrete: true },
     );
   };
 
@@ -213,6 +265,14 @@ function EditorControls() {
       <button
         data-testid="append-communications"
         onClick={() => appendText("communications")}
+      />
+      <button
+        data-testid="paste-fuzzy"
+        onClick={() => pasteText("then conv viewer, UI Common ")}
+      />
+      <button
+        data-testid="paste-viewer"
+        onClick={() => pasteText("Viewer ", false)}
       />
       <button data-testid="append-space" onClick={() => appendText(" ")} />
       <button
@@ -288,7 +348,11 @@ function DetectorTagObserver() {
   return null;
 }
 
-function PluginTestSurface() {
+function PluginTestSurface({
+  projectId = "project-1",
+}: {
+  projectId?: string;
+}) {
   return (
     <LexicalComposer
       initialConfig={{
@@ -306,9 +370,9 @@ function PluginTestSurface() {
       />
       <FeatureReferenceDiscoveryPlugin
         organizationId="org-1"
-        projectId="project-1"
+        projectId={projectId}
       />
-      <HistoryPlugin />
+      <HistoryPlugin externalHistoryState={historyState} />
       <DetectorTagObserver />
       <EditorControls />
     </LexicalComposer>
@@ -384,30 +448,188 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     vi.stubGlobal("DragEvent", class DragEvent extends Event {});
     vi.stubGlobal("ClipboardEvent", class ClipboardEvent extends Event {});
     servicesState = { services: [], isReady: true };
+    historyState = createEmptyHistoryState();
+    holdWorkerReply = false;
+    pendingWorkerReplies = [];
+    workerMessages = [];
+    vi.stubGlobal("Worker", TestReferenceWorker);
     Object.defineProperty(Range.prototype, "getBoundingClientRect", {
       configurable: true,
       value: () => new DOMRect(),
     });
     recentSelectionMocks.record.mockClear();
   });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["edit", "undo", "send", "references", "project"] as const)(
+    "leaves the draft, selection, and history alone when paste matching finishes after %s",
+    async (change) => {
+      referencesState = readyState;
+      holdWorkerReply = true;
+      const surface = renderPlugin();
+      fireEvent.click(screen.getByTestId("paste-at-threshold"));
+      await waitFor(() => expect(pendingWorkerReplies).toHaveLength(1));
+      expect(screen.getByTestId("editor").textContent).toBe(readEditorText());
+      expect(readEditorText()).toHaveLength(2_000);
+      expect(readSerializedEditorText()).toBe(readEditorText());
+
+      if (change === "edit") {
+        act(() =>
+          testEditor!.update(
+            () => {
+              const node = $getRoot().getAllTextNodes().at(-1)!;
+              node.setTextContent(node.getTextContent().slice(0, -1) + "able");
+            },
+            { discrete: true, tag: HISTORY_PUSH_TAG },
+          ),
+        );
+      } else if (change === "undo") {
+        fireEvent.click(screen.getByTestId("undo"));
+        await waitFor(() => expect(readEditorText()).toBe("paste target"));
+      } else if (change === "send") {
+        act(() =>
+          testEditor!.update(() => $getRoot().clear(), { discrete: true }),
+        );
+      } else if (change === "project") {
+        surface.rerender(<PluginTestSurface projectId="project-2" />);
+      } else {
+        referencesState = { ...readyState, references: [] };
+        surface.rerender(<PluginTestSurface />);
+      }
+
+      await act(async () => {});
+      const draft = readSerializedEditorText();
+      const selection = readSelectionState();
+      const undoDepth = historyState.undoStack.length;
+      await act(async () => pendingWorkerReplies[0]!());
+      expect(readSerializedEditorText()).toBe(draft);
+      expect(readSelectionState()).toEqual(selection);
+      expect(historyState.undoStack).toHaveLength(undoDepth);
+      expect(
+        screen
+          .getByTestId("editor")
+          .querySelector(".feature-reference-match-node"),
+      ).toBeNull();
+    },
+  );
+
+  it("preserves ranked feature and service matches and completes a previously marked phrase", async () => {
+    const features = [
+      ...Array.from({ length: 350 }, (_, i) => ({
+        id: `feature-${i}`,
+        name: `Workspace Billing Policy ${i}`,
+        type: "FEATURE",
+        parentTaskId: i ? "feature-0" : null,
+      })),
+      ...[
+        "Conversation",
+        "Conversation Viewer",
+        "Conversation Viewer",
+        "Authentication",
+      ].map((name, i) => ({
+        id: `named-${i}`,
+        name,
+        type: "FEATURE",
+        parentTaskId: `feature-${i}`,
+      })),
+    ];
+    referencesState = { ...readyState, references: features };
+    servicesState = {
+      isReady: true,
+      services: [
+        { id: "ui-common", name: "UI Common", organizationId: "org-1" },
+      ],
+    };
+    const index = buildPassiveReferenceIndex({
+      featureReferences: features,
+      services: servicesState.services,
+    });
+    const readMatches = () =>
+      testEditor!.getEditorState().read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .filter($isFeatureReferenceMatchNode)
+          .map((node) => ({
+            text: node.getTextContent(),
+            kind: node.getMatchKind(),
+            rank: node.getMatchRank(),
+            keys: node.getCandidateKeys(),
+          })),
+      );
+    const expected = (text: string) =>
+      findCompletedFeatureReferenceMatches(text, index).map((match) => ({
+        text: text.slice(match.start, match.end),
+        kind: match.matchKind,
+        rank: match.matchRank,
+        keys: match.candidates.map((candidate) => ({
+          entityType: candidate.entityType,
+          entityId: candidate.id,
+        })),
+      }));
+    renderPlugin();
+    fireEvent.click(screen.getByTestId("paste-fuzzy"));
+    await waitFor(() =>
+      expect(readMatches()).toEqual(expected("then conv viewer, UI Common ")),
+    );
+    fireEvent.click(screen.getByTestId("set-conversation"));
+    fireEvent.click(screen.getByTestId("append-space"));
+    await waitFor(() =>
+      expect(readMatches()).toEqual(expected("Conversation ")),
+    );
+    fireEvent.click(screen.getByTestId("paste-viewer"));
+    await waitFor(() =>
+      expect(readMatches()).toEqual(expected("Conversation Viewer ")),
+    );
+    expect(workerMessages.map((message) => message.type)).toEqual([
+      "set-index",
+      "match",
+      "match",
+    ]);
+  });
+
+  it("logs a worker failure and discovers references in the pending paste", async () => {
+    referencesState = readyState;
+    holdWorkerReply = true;
+    const warn = vi.spyOn(logger, "warn");
+    renderPlugin();
+    fireEvent.click(screen.getByTestId("paste-at-threshold"));
+    await waitFor(() => expect(pendingWorkerReplies).toHaveLength(1));
+    await act(async () =>
+      worker.onerror?.(
+        new ErrorEvent("error", { message: "Worker module failed to load" }),
+      ),
+    );
+    expect(warn).toHaveBeenCalledWith("editor", expect.any(String), {
+      cause: "Worker module failed to load",
+    });
+    expect(
+      screen
+        .getByTestId("editor")
+        .querySelector(".feature-reference-match-node")?.textContent,
+    ).toBe("Feature Search");
+  });
+
   it("recognizes whitespace and punctuation insertions as completion boundaries", () => {
     expect(
       didInsertFeatureReferenceCompletionBoundary(
         "Feature Search",
-        "Feature Search "
-      )
+        "Feature Search ",
+      ),
     ).toBe(true);
     expect(
       didInsertFeatureReferenceCompletionBoundary(
         "Feature Search",
-        "Feature Search,"
-      )
+        "Feature Search,",
+      ),
     ).toBe(true);
     expect(
       didInsertFeatureReferenceCompletionBoundary(
         "Feature Searc",
-        "Feature Search"
-      )
+        "Feature Search",
+      ),
     ).toBe(false);
   });
 
@@ -421,7 +643,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("append-space"));
@@ -429,8 +651,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
     expect(readEditorText()).toBe("Feature Search ");
     expect(readTextNodeState()).toEqual([
@@ -454,8 +676,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(0)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(0),
     );
     expect(readEditorText()).toBe("Feature Searchable ");
   });
@@ -470,8 +692,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
     expect(readEditorText()).toHaveLength(2_000);
   });
@@ -483,10 +705,11 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.click(screen.getByTestId("paste-over-threshold"));
 
     await waitFor(() => expect(readEditorText()).toHaveLength(2_001));
+    expect(workerMessages).toHaveLength(0);
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("select-title"));
@@ -494,7 +717,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("type-at-selection"));
@@ -505,8 +728,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
   });
 
@@ -542,8 +765,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[service:service-ui-common|UI Common] "
-      )
+        "@[service:service-ui-common|UI Common] ",
+      ),
     );
     expect(recentSelectionMocks.record).toHaveBeenCalledWith({
       id: "service-ui-common",
@@ -586,8 +809,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.click(await screen.findByTestId("feature-reference-candidate"));
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[service:service-workspace|Shared Workspace] "
-      )
+        "@[service:service-workspace|Shared Workspace] ",
+      ),
     );
   });
 
@@ -611,7 +834,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("append-space"));
@@ -624,8 +847,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[feature:feature-search-agent|Search Agent] "
-      )
+        "@[feature:feature-search-agent|Search Agent] ",
+      ),
     );
     expect(recentSelectionMocks.record).toHaveBeenCalledTimes(1);
   });
@@ -652,8 +875,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(0)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(0),
     );
     expect(readSerializedEditorText()).toBe("@Search Ag ");
   });
@@ -677,7 +900,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("append-space"));
@@ -686,8 +909,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
     expect(readSerializedEditorText()).toBe("ui-cli communications ");
   });
@@ -712,14 +935,14 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("append-communications"));
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("append-space"));
@@ -727,8 +950,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
   });
 
@@ -752,7 +975,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.click(screen.getByTestId("append-space"));
     fireEvent.click(await screen.findByTestId("feature-reference-match"));
     const staleOption = await screen.findByTestId(
-      "feature-reference-candidate"
+      "feature-reference-candidate",
     );
 
     fireEvent.click(screen.getByTestId("edit-current-match"));
@@ -760,8 +983,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByTestId("feature-reference-candidate-popup")
-      ).toBeNull()
+        screen.queryByTestId("feature-reference-candidate-popup"),
+      ).toBeNull(),
     );
     expect(readSerializedEditorText()).toBe("Search Ags ");
     expect(recentSelectionMocks.record).not.toHaveBeenCalled();
@@ -779,8 +1002,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
 
     expect(readSelectionState()).toEqual({
@@ -792,7 +1015,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.click(screen.getByTestId("type-at-selection"));
 
     await waitFor(() =>
-      expect(readEditorText()).toBe("Feature Search continued")
+      expect(readEditorText()).toBe("Feature Search continued"),
     );
   });
 
@@ -825,8 +1048,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[feature:feature-search|Feature Search] "
-      )
+        "@[feature:feature-search|Feature Search] ",
+      ),
     );
     fireEvent.click(screen.getByTestId("append-roadmap"));
     fireEvent.click(screen.getByTestId("append-space"));
@@ -835,8 +1058,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
 
     fireEvent.click(screen.getByTestId("feature-reference-match"));
@@ -844,8 +1067,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[feature:feature-search|Feature Search] @[feature:feature-roadmap|Roadmap] "
-      )
+        "@[feature:feature-search|Feature Search] @[feature:feature-roadmap|Roadmap] ",
+      ),
     );
   });
 
@@ -860,7 +1083,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(
       screen
         .getByTestId("editor")
-        .querySelectorAll(".feature-reference-match-node")
+        .querySelectorAll(".feature-reference-match-node"),
     ).toHaveLength(0);
     expect(readEditorText()).toBe("Feature Search");
   });
@@ -875,8 +1098,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
 
     fireEvent.click(screen.getByTestId("undo"));
@@ -896,8 +1119,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(0)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(0),
     );
     composingSpy.mockRestore();
   });
@@ -914,8 +1137,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(0)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(0),
     );
     fireEvent.click(screen.getByTestId("stop-explicit-command"));
   });
@@ -929,8 +1152,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(1)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(1),
     );
 
     referencesState = {
@@ -944,8 +1167,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
       expect(
         screen
           .getByTestId("editor")
-          .querySelectorAll(".feature-reference-match-node")
-      ).toHaveLength(0)
+          .querySelectorAll(".feature-reference-match-node"),
+      ).toHaveLength(0),
     );
     expect(readEditorText()).toBe("Feature Search ");
   });
@@ -992,7 +1215,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.keyDown(match, { key: "Enter" });
 
     expect(
-      await screen.findByTestId("feature-reference-candidate-popup")
+      await screen.findByTestId("feature-reference-candidate-popup"),
     ).toBeVisible();
     const options = screen.getAllByTestId("feature-reference-candidate");
     expect(options).toHaveLength(2);
@@ -1055,7 +1278,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     expect(pressTab(matches[0]!, true)).toBe(true);
 
     expect(
-      screen.queryByTestId("feature-reference-candidate-popup")
+      screen.queryByTestId("feature-reference-candidate-popup"),
     ).not.toBeInTheDocument();
     for (const match of matches) {
       expect(match).not.toHaveAttribute("aria-expanded", "true");
@@ -1089,7 +1312,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     fireEvent.click(screen.getByTestId("start-explicit-command"));
     expect(
-      fireEvent.keyDown(testEditor!.getRootElement()!, { key: "Tab" })
+      fireEvent.keyDown(testEditor!.getRootElement()!, { key: "Tab" }),
     ).toBe(true);
     expect(match).not.toHaveFocus();
 
@@ -1103,7 +1326,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     renderPlugin();
 
     expect(
-      fireEvent.keyDown(testEditor!.getRootElement()!, { key: "Tab" })
+      fireEvent.keyDown(testEditor!.getRootElement()!, { key: "Tab" }),
     ).toBe(true);
   });
 
@@ -1130,11 +1353,11 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "See @[feature:feature-roadmap|Roadmap],"
-      )
+        "See @[feature:feature-roadmap|Roadmap],",
+      ),
     );
     expect(
-      screen.queryByTestId("feature-reference-candidate-popup")
+      screen.queryByTestId("feature-reference-candidate-popup"),
     ).toBeNull();
   });
 
@@ -1193,7 +1416,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.click(screen.getByTestId("set-conversation"));
     fireEvent.click(screen.getByTestId("append-space"));
     expect(
-      await screen.findByTestId("feature-reference-match")
+      await screen.findByTestId("feature-reference-match"),
     ).toHaveTextContent("Conversation");
 
     fireEvent.click(screen.getByTestId("append-viewer"));
@@ -1201,16 +1424,16 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("feature-reference-match")).toHaveTextContent(
-        "Conversation Viewer"
-      )
+        "Conversation Viewer",
+      ),
     );
     fireEvent.keyDown(screen.getByTestId("feature-reference-match"), {
       key: "Enter",
     });
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[feature:feature-conversation-viewer|Conversation Viewer] "
-      )
+        "@[feature:feature-conversation-viewer|Conversation Viewer] ",
+      ),
     );
   });
 
@@ -1238,8 +1461,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "@[feature:feature-conversation-viewer|Conversation Viewer] "
-      )
+        "@[feature:feature-conversation-viewer|Conversation Viewer] ",
+      ),
     );
   });
 
@@ -1300,8 +1523,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "See @[feature:feature-roadmap-beta|Roadmap],"
-      )
+        "See @[feature:feature-roadmap-beta|Roadmap],",
+      ),
     );
     expect(recentSelectionMocks.record).toHaveBeenCalledTimes(1);
     expect(recentSelectionMocks.record).toHaveBeenCalledWith({
@@ -1334,7 +1557,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.keyDown(await screen.findByRole("listbox"), { key: "Escape" });
 
     expect(
-      screen.queryByTestId("feature-reference-candidate-popup")
+      screen.queryByTestId("feature-reference-candidate-popup"),
     ).toBeNull();
     expect(readSerializedEditorText()).toBe("See Roadmap,");
     expect(recentSelectionMocks.record).not.toHaveBeenCalled();
@@ -1343,7 +1566,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     await screen.findByRole("listbox");
     fireEvent.click(document.body);
     expect(
-      screen.queryByTestId("feature-reference-candidate-popup")
+      screen.queryByTestId("feature-reference-candidate-popup"),
     ).toBeNull();
     expect(readSerializedEditorText()).toBe("See Roadmap,");
     expect(recentSelectionMocks.record).not.toHaveBeenCalled();
@@ -1353,8 +1576,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(readSerializedEditorText()).toBe(
-        "See @[feature:feature-roadmap|Roadmap],"
-      )
+        "See @[feature:feature-roadmap|Roadmap],",
+      ),
     );
     expect(recentSelectionMocks.record).toHaveBeenCalledTimes(1);
   });
@@ -1379,7 +1602,7 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
     fireEvent.click(screen.getByTestId("append-comma"));
     fireEvent.click(await screen.findByTestId("feature-reference-match"));
     const staleOption = await screen.findByTestId(
-      "feature-reference-candidate"
+      "feature-reference-candidate",
     );
 
     fireEvent.click(screen.getByTestId("edit-current-match"));
@@ -1387,8 +1610,8 @@ describe("FeatureReferenceDiscoveryPlugin", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByTestId("feature-reference-candidate-popup")
-      ).toBeNull()
+        screen.queryByTestId("feature-reference-candidate-popup"),
+      ).toBeNull(),
     );
     expect(readSerializedEditorText()).toBe("See Roadmaps,");
     expect(recentSelectionMocks.record).not.toHaveBeenCalled();

@@ -82,20 +82,14 @@ export const HostedWelcome: React.FC = () => {
   }
 
   return (
-    <Box
-      data-testid="new-org-landing-page"
-      sx={{
-        minHeight: "calc(100vh - 64px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        px: { xs: 2, sm: 4 },
-        py: 6,
-      }}
-    >
+    <Box data-testid="new-org-landing-page">
       <WelcomeSteps
-        cta={
-          <Stack spacing={2} alignItems="center" sx={{ width: "100%" }}>
+        endingNotice={
+          <Stack
+            spacing={1}
+            alignItems="center"
+            sx={{ width: "100%", pb: 1, overflowY: "auto", maxHeight: "45%" }}
+          >
             {error && (
               <Alert
                 severity="error"
@@ -116,25 +110,7 @@ export const HostedWelcome: React.FC = () => {
                   {entitlement.creationUnavailableReason}
                 </Alert>
               )}
-            {canCreateProjects ? (
-              <Button
-                variant="contained"
-                size="large"
-                onClick={handleStart}
-                disabled={
-                  isCreating ||
-                  entitlementLoading ||
-                  !entitlement?.canCreateProject
-                }
-                data-testid="new-org-landing-advance"
-                sx={{ px: 6, py: 1.75, fontSize: "1.125rem" }}
-              >
-                {t(
-                  "newOrgLanding.advance.start",
-                  "Start setting up your project",
-                )}
-              </Button>
-            ) : (
+            {!canCreateProjects && (
               <Alert
                 severity="info"
                 data-testid="new-org-landing-create-unavailable"
@@ -147,6 +123,27 @@ export const HostedWelcome: React.FC = () => {
               </Alert>
             )}
           </Stack>
+        }
+        cta={
+          canCreateProjects && (
+            <Button
+              variant="contained"
+              size="medium"
+              onClick={handleStart}
+              disabled={
+                isCreating ||
+                entitlementLoading ||
+                !entitlement?.canCreateProject
+              }
+              data-testid="new-org-landing-advance"
+              sx={{ maxWidth: "100%" }}
+            >
+              {t(
+                "newOrgLanding.advance.start",
+                "Start setting up your project",
+              )}
+            </Button>
+          )
         }
       />
     </Box>

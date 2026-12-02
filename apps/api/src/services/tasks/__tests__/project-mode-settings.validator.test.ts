@@ -1,5 +1,6 @@
 import {
   findIneligibleProjectModeTypeKeys,
+  resolveProjectModeAvailableIn,
   resolveProjectModeSessionRole,
   parseProjectModeSettingsOrNull,
   PROJECT_MODE_SETTINGS_SCHEMA_REF,
@@ -34,6 +35,34 @@ describe('project MODE settings schema', () => {
           content,
         );
       }
+    },
+  );
+
+  it('keeps where a mode is available and defaults to coding sessions only', () => {
+    const result = validateProjectModeSettingsContent({
+      schemaVersion: 'project-mode-settings.v1',
+      projectAssistant: { enabled: true },
+      availableIn: ['discuss', 'coding_session'],
+    });
+    if (!result.success) throw new Error(result.message);
+    expect(result.value.availableIn).toEqual(['coding_session', 'discuss']);
+    expect(resolveProjectModeAvailableIn(result.value)).toEqual([
+      'coding_session',
+      'discuss',
+    ]);
+    expect(resolveProjectModeAvailableIn(null)).toEqual(['coding_session']);
+  });
+
+  it.each([[[]], [['discuss', 'discuss']], [['chat']]])(
+    'rejects a mode with no valid place chosen: %j',
+    (availableIn) => {
+      expect(
+        validateProjectModeSettingsContent({
+          schemaVersion: 'project-mode-settings.v1',
+          projectAssistant: { enabled: true },
+          availableIn,
+        }).success,
+      ).toBe(false);
     },
   );
 

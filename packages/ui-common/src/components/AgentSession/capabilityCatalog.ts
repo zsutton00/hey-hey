@@ -269,7 +269,7 @@ export const parseRuntimeCapabilityCatalog = (
       entry["notice"] === undefined
         ? undefined
         : readNonEmptyString(entry["notice"], "provider notice");
-    if ((entry["models"].length === 0) !== (notice !== undefined)) {
+    if (entry["models"].length === 0 && notice === undefined) {
       throw new Error(
         "Catalog provider rows must contain at least one model, or a notice explaining why they contain none.",
       );

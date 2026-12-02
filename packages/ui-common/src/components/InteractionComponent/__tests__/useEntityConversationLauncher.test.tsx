@@ -641,4 +641,44 @@ describe("useEntityConversationLauncher in a Discuss mode", () => {
     });
     expect(createSessionMutate).not.toHaveBeenCalled();
   });
+
+  it("starts an Agent Mode as a normal conversation and sends back the platform's capture", async () => {
+    const selection = {
+      schemaVersion: "project-mode-selection.v1" as const,
+      modeId: "00000000-0000-4000-8000-000000000001",
+    };
+    const capturedConfig = {
+      type: "ENTITY_CONVERSATION",
+      version: "v1",
+      model: "gpt-5.6-sol",
+      projectModeSelection: selection,
+      projectModeSnapshot: {
+        modeId: selection.modeId,
+        snapshotHash: "a".repeat(64),
+      },
+    };
+    createSessionMutate.mockResolvedValue({
+      id: "session-1",
+      config: capturedConfig,
+    });
+    const { result } = renderLauncher();
+    const { sessionMethod: _builtIn, ...conversationInput } = designInput;
+
+    await act(async () => {
+      await result.current.launch({
+        ...conversationInput,
+        projectModeSelection: selection,
+      });
+    });
+
+    const [{ agentSession }] = createSessionMutate.mock.calls[0]!;
+    expect(agentSession.config).toMatchObject({
+      projectModeSelection: selection,
+    });
+    expect(agentSession.config).not.toHaveProperty("method");
+    const [{ request }] = startConversationRunMutate.mock.calls[0]!;
+    expect(request.handlerPromptType).toBe("entity_conversation");
+    expect(request.payload.promptType).toBe("entity_conversation");
+    expect(request.config).toEqual(capturedConfig);
+  });
 });

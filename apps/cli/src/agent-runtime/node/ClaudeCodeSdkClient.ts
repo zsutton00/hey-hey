@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
+import { logClaudeLaunch } from './claude-launch-diagnostics';
 import { stripCredentialEnvironment } from './credential-environment';
 import { toolExecutionHookSettings, type ToolExecutionHookLaunch } from '../tool-execution-hooks';
 
@@ -618,6 +619,7 @@ export class ClaudeCodeSdkClient {
     };
     delete env['CLAUDECODE'];
 
+    logClaudeLaunch('session', command, config.cwd, env);
     const proc = spawn(command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: config.cwd,

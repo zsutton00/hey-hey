@@ -2,6 +2,7 @@ import { asOrganizationId, asProjectId, asProposalId } from '../../test-utils/co
 import { describe, it, expect } from 'vitest';
 import { buildProposalRefinerPrompt } from './proposal-refiner-prompt';
 import type { ProposalRefinerPromptInput } from './types';
+import { MAX_PROMPT_BYTES } from '../../run-store/durable-events';
 
 const makeInput = (
   overrides?: Partial<ProposalRefinerPromptInput>,
@@ -184,4 +185,133 @@ it('snapshots the complete reconciliation prompt, including semantic choices and
     revisions: [],
   };
   expect(buildProposalRefinerPrompt(input)).toMatchSnapshot();
+});
+
+describe('reconcile-mode prompt for a proposal with a long history', () => {
+  const targetId = '20000000-0000-4000-8000-000000000001';
+  const revisionId = (index: number) => `30000000-0000-4000-8000-00000000000${index}`;
+  const paragraph = (marker: string) =>
+    `${marker}: The onboarding flow walks a new member through workspace setup, invites, notification preferences and the first project. `.repeat(
+      40,
+    );
+  const featureContent = (marker: string) => ({
+    name: `Onboarding (${marker})`,
+    sections: {
+      description: { content: paragraph(`${marker} description`) },
+      requirements: { content: paragraph(`${marker} requirements`) },
+      design: { content: paragraph(`${marker} design`) },
+      rollout: { content: paragraph(`${marker} rollout`) },
+    },
+  });
+  const basis = (marker: string, version: string) => ({
+    entityType: 'TASK' as const,
+    entityId: targetId,
+    version,
+    content: featureContent(marker),
+  });
+
+  const revisions = [1, 2, 3, 4, 5, 6].map((index) => ({
+    id: revisionId(index),
+    proposalId: targetId,
+    source: index === 1 ? ('AUTHORING' as const) : ('AGENT_FIX' as const),
+    bases: [basis(`baseline-${index}`, `v${index}`)],
+    proposedResult: featureContent(`result-${index}`),
+    intent: `Intent of revision ${index}`,
+    createdAt: `2026-11-2${index}T10:00:00.000Z`,
+  }));
+  const reviewed = revisions[4]!;
+
+  const state: NonNullable<ProposalRefinerPromptInput['proposal']['reconciliation']> = {
+    status: 'AGENT_FIX_REQUIRED',
+    futureRevision: 7,
+    candidateRevisionId: reviewed.id,
+    writtenAt: reviewed.createdAt,
+    conflictingPaths: ['sections.description', 'sections.rollout'],
+    currentBases: [basis('current-live', 'v-live-9')],
+    // Server order is not promised; the reviewed revision is chosen by id.
+    revisions: [...revisions].reverse(),
+    suggestions: [1, 2, 3, 4, 5].map((index) => ({
+      id: `40000000-0000-4000-8000-00000000000${index}`,
+      organizationId: '50000000-0000-4000-8000-000000000001',
+      projectId: '50000000-0000-4000-8000-000000000002',
+      proposalId: targetId,
+      status: 'SUPERSEDED' as const,
+      candidateRevisionId: revisionId(index),
+      proposedResult: featureContent(`suggestion-${index}`),
+      createdAt: `2026-11-1${index}T10:00:00.000Z`,
+    })),
+    interveningProposals: [1, 2, 3].map((index) => ({
+      proposalId: `60000000-0000-4000-8000-00000000000${index}`,
+      title: `Intervening change ${index}`,
+      approvedById: 'user-2',
+      approvedByName: 'Robin',
+      approvedAt: `2026-11-2${index}T12:00:00.000Z`,
+      changedPaths: ['sections.description'],
+      overlappingPaths: index === 1 ? ['sections.description'] : [],
+      changes: [
+        {
+          path: 'sections.description',
+          before: `intervening-${index}-before`,
+          after: `intervening-${index}-after`,
+        },
+      ],
+    })),
+    overlaps: [
+      {
+        path: 'sections.description',
+        proposedValue: 'overlap-proposed-value',
+        currentValue: 'overlap-current-value',
+        interveningProposalId: '60000000-0000-4000-8000-000000000001',
+      },
+    ],
+    mergedResult: featureContent('merge-result'),
+  };
+
+  const prompt = buildProposalRefinerPrompt(
+    makeInput({
+      proposal: {
+        ...makeInput().proposal,
+        updates: featureContent('proposal-updates'),
+        reconciliation: state,
+      },
+    }),
+  );
+
+  it('fits the durable prompt limit that the full state exceeded', () => {
+    expect(Buffer.byteLength(JSON.stringify(state, null, 2), 'utf8')).toBeGreaterThan(
+      MAX_PROMPT_BYTES,
+    );
+    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(MAX_PROMPT_BYTES);
+  });
+
+  it('keeps everything the agent needs to resolve the whole conflict', () => {
+    expect(prompt).toContain('version v-live-9');
+    expect(prompt).toContain('current-live description');
+    expect(prompt).toContain(`Revision ${reviewed.id}`);
+    expect(prompt).toContain('baseline-5 description');
+    expect(prompt).toContain('result-5 description');
+    expect(prompt).toContain('Intent of revision 5');
+    expect(prompt).toContain('sections.description, sections.rollout');
+    expect(prompt).toContain('merge-result description');
+    for (const index of [1, 2, 3]) {
+      expect(prompt).toContain(`Intervening change ${index}`);
+      expect(prompt).toContain(`intervening-${index}-after`);
+    }
+    expect(prompt).toContain('overlap-proposed-value');
+    expect(prompt).toContain('overlap-current-value');
+  });
+
+  it('leaves out earlier revisions, earlier suggestions and the repeated proposed changes', () => {
+    for (const index of [1, 2, 3, 4, 6]) {
+      expect(prompt).not.toContain(`result-${index} description`);
+      expect(prompt).not.toContain(`baseline-${index} description`);
+    }
+    expect(prompt).not.toContain('suggestion-');
+    expect(prompt).not.toContain('proposal-updates');
+    expect(prompt).not.toContain('### Proposed Changes');
+  });
+
+  it('contains no indented JSON', () => {
+    expect(prompt).not.toMatch(/^\s+"[^"]+": /mu);
+  });
 });

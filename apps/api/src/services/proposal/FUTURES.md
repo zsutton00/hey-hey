@@ -74,7 +74,9 @@ and approval evaluator. Successful application records `appliedAt`,
 `appliedRevision`, and APPLIED under the same future identity. Completion events
 never apply a future.
 
-Proposal listing accepts `completionDependencyId` to find the latest reviewed
+Proposal listing accepts `futureTargetEntityId` to find the latest reviewed
+proposal of each future that changes that entity (its upcoming versions), and
+`completionDependencyId` to find the latest reviewed
 proposal of each future with that persisted work dependency. This uses future
 dependency records, not group ordering or live-target graph edges.
 

@@ -168,9 +168,27 @@ ProjectModeSettings:
         MODE keeps its legacy eligibility derived from the shared MODE type's
         agent-guidance contexts; consumers must not widen access for an absent
         list.
+    availableIn:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/ProjectModePlace"
+      description: |
+        Where this MODE can be started. Values must be unique (enforced by the
+        platform validator). When absent, the MODE is available in coding
+        sessions only. Independent of `sessionRole`.
   description: |
     Closed, versioned value stored in a MODE work item's schema-backed
     `settings` section.
+
+ProjectModePlace:
+  type: string
+  enum:
+    - coding_session
+    - discuss
+  description: |
+    A place an Agent Mode can be started from: coding-session setup, or the
+    Discuss modal as a normal conversation.
 
 WorkItemGraphLayoutValue:
   type: object

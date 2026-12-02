@@ -38,6 +38,8 @@ import type {
   WorkflowGraphPresentationState,
 } from "../../shared/WorkflowMentionInlineRenderer";
 import { WorkItemGraphProposalRenderer } from "../WorkItemGraphProposalRenderer";
+import { __resetForTests as resetProposalCache } from "../proposalSelectedStateCache";
+import { PLACEHOLDER_ENTITY_ID } from "../types";
 
 function render(ui: ReactElement) {
   const queryClient = new QueryClient({
@@ -114,6 +116,7 @@ vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
 const mockValidate = vi.fn();
 const mockGetTask = vi.fn();
 const mockGetWorkItemGraph = vi.fn();
+const mockGetProposal = vi.fn();
 const stateIndicatorProps = vi.fn();
 const graphSurfaceProps = vi.fn();
 const buildCanonicalPositions = vi.fn(
@@ -135,6 +138,7 @@ vi.mock("../../../clients/serviceClients", () => ({
   },
   proposalsClient: {
     validateProposal: (...args: unknown[]) => mockValidate(...args),
+    getProposal: (...args: unknown[]) => mockGetProposal(...args),
   },
 }));
 
@@ -1061,7 +1065,6 @@ describe("WorkItemGraphProposalRenderer", () => {
   it.each([
     WorkItemChangeSetMaterializationState.Queued,
     WorkItemChangeSetMaterializationState.Applying,
-    WorkItemChangeSetMaterializationState.RecoverableFailure,
   ])("waits while applied proposal materialization is %s", (state) => {
     mockUseWorkItemGraph.mockReturnValue({
       data: {
@@ -1135,6 +1138,236 @@ describe("WorkItemGraphProposalRenderer", () => {
     expect(
       screen.queryByTestId("published-work-item-graph-error"),
     ).not.toBeInTheDocument();
+  });
+
+  it("waits for an approved CREATE's real target instead of reporting none", async () => {
+    vi.useFakeTimers();
+    resetProposalCache();
+    try {
+      // The card still holds its pre-approval copy: placeholder target, and
+      // materialization already reported as published.
+      const stale = {
+        ...buildProposal({
+          state: WorkItemChangeSetMaterializationState.Published,
+          attemptCount: 1,
+          operations: [],
+        }),
+        action: ProposalAction.Create,
+        targetEntityId: PLACEHOLDER_ENTITY_ID,
+      };
+      mockGetProposal.mockResolvedValue({
+        data: {
+          data: {
+            ...stale,
+            status: ProposalStatus.Approved,
+            targetEntityId: "created-root-id",
+          },
+        },
+      });
+      mockUseWorkItemGraph.mockImplementation(
+        (_org: string, _project: string, rootId: string) =>
+          rootId === "created-root-id"
+            ? {
+                data: {
+                  root: {
+                    id: "created-root-id",
+                    name: "Created graph",
+                    type: "workflow",
+                  },
+                  children: [],
+                  relationships: [],
+                  layout: null,
+                  derivedReferences: [],
+                },
+                isFetched: true,
+                isFetching: false,
+                error: null,
+                refetch: vi.fn(),
+              }
+            : {
+                data: null,
+                isFetched: false,
+                isFetching: false,
+                error: null,
+                refetch: vi.fn(),
+              },
+      );
+
+      render(
+        <WorkItemGraphProposalRenderer
+          proposal={stale}
+          status={{ state: "applied" }}
+          onApply={vi.fn()}
+          organizationId="organization-id"
+          projectId="project-id"
+        />,
+      );
+      expect(
+        screen.getByTestId("published-work-item-graph-loading"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("published-work-item-graph-error"),
+      ).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+
+      expect(mockGetProposal).toHaveBeenCalledWith({
+        organizationId: "organization-id",
+        projectId: "project-id",
+        proposalId: "proposal-id",
+      });
+      expect(screen.getByTestId("projected-graph")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("published-work-item-graph-error"),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      resetProposalCache();
+    }
+  });
+
+  it("shows refreshed application failures and recovers after a retry", async () => {
+    vi.useFakeTimers();
+    resetProposalCache();
+    try {
+      // The card still holds its pre-approval copy: placeholder target, and
+      // materialization already reported as published.
+      const stale = {
+        ...buildProposal({
+          state: WorkItemChangeSetMaterializationState.Published,
+          attemptCount: 1,
+          operations: [],
+        }),
+        action: ProposalAction.Create,
+        targetEntityId: PLACEHOLDER_ENTITY_ID,
+      };
+      mockGetProposal.mockResolvedValueOnce({
+        data: {
+          data: {
+            ...stale,
+            materialization: {
+              state: WorkItemChangeSetMaterializationState.RecoverableFailure,
+              attemptCount: 1,
+              lastError: "Root publication failed",
+              operations: [],
+            },
+          },
+        },
+      });
+      mockGetProposal.mockResolvedValue({
+        data: {
+          data: {
+            ...stale,
+            status: ProposalStatus.Approved,
+            targetEntityId: "created-root-id",
+          },
+        },
+      });
+      mockUseWorkItemGraph.mockImplementation(
+        (_org: string, _project: string, rootId: string) =>
+          rootId === "created-root-id"
+            ? {
+                data: {
+                  root: {
+                    id: "created-root-id",
+                    name: "Created graph",
+                    type: "workflow",
+                  },
+                  children: [],
+                  relationships: [],
+                  layout: null,
+                  derivedReferences: [],
+                },
+                isFetched: true,
+                isFetching: false,
+                error: null,
+                refetch: vi.fn(),
+              }
+            : {
+                data: null,
+                isFetched: false,
+                isFetching: false,
+                error: null,
+                refetch: vi.fn(),
+              },
+      );
+
+      render(
+        <WorkItemGraphProposalRenderer
+          proposal={stale}
+          status={{ state: "applied" }}
+          onApply={vi.fn()}
+          organizationId="organization-id"
+          projectId="project-id"
+        />,
+      );
+      expect(
+        screen.getByTestId("published-work-item-graph-loading"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("published-work-item-graph-error"),
+      ).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+
+      expect(screen.getByText(/Root publication failed/)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("published-work-item-graph-loading"),
+      ).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+
+      expect(mockGetProposal).toHaveBeenCalledWith({
+        organizationId: "organization-id",
+        projectId: "project-id",
+        proposalId: "proposal-id",
+      });
+      expect(screen.getByTestId("projected-graph")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("published-work-item-graph-error"),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      resetProposalCache();
+    }
+  });
+
+  it("reports no published target once an approved CREATE never resolves", async () => {
+    vi.useFakeTimers();
+    resetProposalCache();
+    try {
+      const stale = {
+        ...buildProposal(),
+        action: ProposalAction.Create,
+        targetEntityId: PLACEHOLDER_ENTITY_ID,
+      };
+      mockGetProposal.mockResolvedValue({ data: { data: stale } });
+
+      render(
+        <WorkItemGraphProposalRenderer
+          proposal={stale}
+          status={{ state: "applied" }}
+          onApply={vi.fn()}
+          organizationId="organization-id"
+          projectId="project-id"
+        />,
+      );
+      expect(
+        screen.getByTestId("published-work-item-graph-loading"),
+      ).toBeInTheDocument();
+
+      for (let read = 0; read < 5; read += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+      }
+
+      expect(mockGetProposal).toHaveBeenCalledTimes(5);
+
+      expect(
+        screen.getByTestId("published-work-item-graph-error"),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      resetProposalCache();
+    }
   });
 
   it("shows an authoritative terminal graph read failure", () => {

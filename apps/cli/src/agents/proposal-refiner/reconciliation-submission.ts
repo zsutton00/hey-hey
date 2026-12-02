@@ -6,19 +6,30 @@ import type {
 import type { ProposalReconciliationState } from '@hey-hey/contracts/api/models';
 import { proposalReconciliationCandidateSchema } from '@hey-hey/contracts/api/custom/proposal-reconciliation.schema';
 import { parseCandidate, parseReconciliationResponse } from './reconciliation-boundary';
+import { formatReconciliationContext } from './reconciliation-context';
 
 // MCP clients reject a tools/list whose tool schema has no root `type: "object"`, which
 // drops every submission tool on the server. The refiner only submits AGENT_FIX; MERGE and
-// suggestion decisions are user actions. Full-contract validation stays in `parseCandidate`.
+// suggestion decisions are user actions. The agent supplies only the method and result: the
+// tool attaches the server-issued bases and revisions it prepared, so the agent never copies
+// current content back. Full-contract validation of the built request stays in `parseCandidate`.
 function agentFixInputSchemaFrom() {
   const schema = proposalReconciliationCandidateSchema.oneOf.find((branch) =>
     branch.properties.method.enum.some((method) => method === 'AGENT_FIX'),
   );
-  if (!schema) {
+  if (!schema || !('proposedResult' in schema.properties)) {
     throw new Error('Reconciliation contract has no AGENT_FIX candidate schema.');
   }
 
-  return schema;
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['method', 'proposedResult'],
+    properties: {
+      method: schema.properties.method,
+      proposedResult: schema.properties.proposedResult,
+    },
+  };
 }
 
 interface ReconciliationScope {
@@ -65,7 +76,13 @@ export class ProposalReconciliationSubmission implements PassThroughSubmissionTo
   async execute(context: SubmissionToolExecuteContext) {
     const scope = this.scopes.get(context.runId);
     if (!scope) throw new Error('Reconciliation context has not been prepared for this run.');
-    const input = parseCandidate(context.args);
+    const candidate = parseCandidate({
+      method: 'AGENT_FIX',
+      proposedResult: context.args['proposedResult'],
+      expectedCurrentBases: scope.state.currentBases,
+      expectedFutureRevision: scope.state.futureRevision,
+      expectedCandidateRevisionId: scope.state.candidateRevisionId,
+    });
     const token = await scope.deps.auth.getAccessToken();
     const response = await scope.deps.fetchImpl(this.endpoint(scope), {
       method: 'POST',
@@ -74,16 +91,7 @@ export class ProposalReconciliationSubmission implements PassThroughSubmissionTo
         'Content-Type': 'application/json',
         'X-Agent-Session-ID': context.runId,
       },
-      body: JSON.stringify(
-        input.method === 'AGENT_FIX'
-          ? {
-              ...input,
-              expectedCurrentBases: scope.state.currentBases,
-              expectedFutureRevision: scope.state.futureRevision,
-              expectedCandidateRevisionId: scope.state.candidateRevisionId,
-            }
-          : input,
-      ),
+      body: JSON.stringify(candidate),
     });
     scope.deps.logger.info('proposal_refiner.reconciliation.submitted', {
       runId: context.runId,
@@ -97,11 +105,7 @@ export class ProposalReconciliationSubmission implements PassThroughSubmissionTo
         content: [
           {
             type: 'text',
-            text: JSON.stringify({
-              message:
-                'Content changed. Review this refreshed context and prepare a new candidate; unresolved semantic choices require the user.',
-              reconciliation: current,
-            }),
+            text: `Content changed. Review this refreshed context and prepare a new candidate; unresolved semantic choices require the user.\n\n${formatReconciliationContext(current)}`,
           },
         ],
       };
@@ -110,6 +114,6 @@ export class ProposalReconciliationSubmission implements PassThroughSubmissionTo
     const state = parseReconciliationResponse(await response.json());
     if (state.replacementProposalId)
       context.run?.activeTurn?.includeExistingProposals([state.replacementProposalId]);
-    return { content: [{ type: 'text', text: JSON.stringify(state) }] };
+    return { content: [{ type: 'text', text: formatReconciliationContext(state) }] };
   }
 }

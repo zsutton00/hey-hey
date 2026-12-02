@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Stack } from "@mui/material";
+import { Alert, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
-import { Navigate, useNavigate } from "react-router-dom";
-import {
-  AgentSessionStatus,
-  AgentSessionType,
-  type AgentSessionDto,
-} from "@hey-hey/ui-common/api";
+import { useNavigate } from "react-router-dom";
+import { type AgentSessionDto } from "@hey-hey/ui-common/api";
 import {
   AgentSessionMetadata,
   CatalogNotices,
   CatalogUnavailableAlert,
+  DesktopBridgeActions,
+  selectedMachineDesktopState,
+  useDesktopBridgeConnection,
   ModelSelectorMachineSelection,
   RuntimeModelSelector,
   readSurfaceSelection,
@@ -22,7 +21,6 @@ import {
   writeSurfaceSelection,
   type SurfaceSelection,
 } from "@hey-hey/ui-common/components";
-import { useAgentSessions } from "@hey-hey/ui-common/data";
 import { WebPathService } from "@hey-hey/ui-common/services";
 
 import {
@@ -52,21 +50,19 @@ const isSameRuntime = (a: SurfaceSelection, b: SurfaceSelection): boolean =>
  */
 export function LocalOnboardingStart({
   target,
+  savedSession: existingSession,
 }: {
   target: LocalOnboardingTarget;
+  savedSession?: AgentSessionDto;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { organizationId, projectId, conversationId } = target;
+  const { organizationId, projectId } = target;
 
-  const sessions = useAgentSessions(organizationId, projectId, {
-    conversationId,
-    type: AgentSessionType.Coding,
-  });
   const [createdSession, setCreatedSession] = useState<AgentSessionDto | null>(
     null,
   );
-  const savedSession = sessions.agentSessions[0] ?? createdSession;
+  const savedSession = existingSession ?? createdSession;
 
   const [selection, setSelection] = useState<SurfaceSelection | null>(() =>
     readSurfaceSelection(LOCAL_ONBOARDING_SURFACE_ID),
@@ -76,15 +72,24 @@ export function LocalOnboardingStart({
     [savedSession, selection],
   );
 
+  const desktopConnection = useDesktopBridgeConnection();
   const machine = useMachineResolution(
     savedSession?.machineId ?? null,
     undefined,
     MACHINE_POLL_MS,
   );
   const machineId = machine.selectedMachine?.machineId ?? null;
+  // Only this Mac's own outage blocks Welcome; another machine answers for itself.
+  const desktopState = selectedMachineDesktopState(
+    desktopConnection,
+    machineId,
+  );
   const catalogSource = useMemo(
-    () => (machineId ? { organizationId, projectId, machineId } : null),
-    [organizationId, projectId, machineId],
+    () =>
+      machineId && desktopState !== "disconnected"
+        ? { organizationId, projectId, machineId }
+        : null,
+    [organizationId, projectId, machineId, desktopState],
   );
   const catalog = useRuntimeModelCatalog(catalogSource);
   const catalogReady = catalog.status === "ready";
@@ -98,7 +103,10 @@ export function LocalOnboardingStart({
   const providerReady =
     !!runtime && !!reconciled && isSameRuntime(runtime, reconciled);
   const readyMachineId =
-    providerReady && access.isDeviceEnabled && !sessions.isLoading
+    providerReady &&
+    access.isDeviceEnabled &&
+    desktopState !== "disconnected" &&
+    desktopState !== "unknown"
       ? machineId
       : null;
 
@@ -149,10 +157,6 @@ export function LocalOnboardingStart({
   const handleStarted = useCallback(() => {
     navigate(WebPathService.onboarding({ projectId, isNew: true }));
   }, [navigate, projectId]);
-
-  if (savedSession && savedSession.status !== AgentSessionStatus.NotStarted) {
-    return <Navigate to={WebPathService.onboarding({ projectId })} replace />;
-  }
 
   const machineSelection = {
     machines: machine.machines,
@@ -205,7 +209,6 @@ export function LocalOnboardingStart({
         </>
       ) : (
         <RuntimeModelSelector
-          disabled={sessions.isLoading}
           provider={pickerSelection?.provider ?? null}
           model={pickerSelection?.model ?? null}
           reasoningEffort={pickerSelection?.reasoningEffort ?? null}
@@ -221,9 +224,12 @@ export function LocalOnboardingStart({
           testIdPrefix="onboarding-model"
         />
       )}
-      {sessions.error && (
-        <Alert severity="error">{sessions.error.message}</Alert>
+      {machineId && desktopState === "unknown" && (
+        <Typography data-testid="onboarding-desktop-bridge-waiting">
+          {t("desktopBridge.connecting")}
+        </Typography>
       )}
+      {desktopState === "disconnected" && <DesktopBridgeActions />}
       {machineId && !access.isDeviceEnabled && (
         <Alert severity="warning">{access.unavailable.message}</Alert>
       )}

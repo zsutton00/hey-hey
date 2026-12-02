@@ -30,6 +30,46 @@ import { WorkflowAboutReader } from '../submission-tools/search-messages-proxy';
 import { SubmitSessionNameTool } from '../submission-tools/submit-session-name-tool';
 import type { SubmissionToolAuth } from '../submission-tools/submission-tool-auth';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
+import type { ProjectAssistantPolicy } from '../prompt-type-handler';
+import {
+  buildCapturedModeBundleSection,
+  hasCapturedProjectModeConfig,
+  validateProjectModeConfig,
+} from '../project-mode';
+import type { ValidatedProjectModeSnapshot } from '../project-mode/project-mode-snapshot';
+
+/** The Agent Mode a Discuss conversation was started with, ready for its prompt. */
+interface CapturedConversationMode {
+  snapshot: ValidatedProjectModeSnapshot;
+  bundleLocation: string;
+}
+
+type PreparedEntityConversationPayload = LocalEntityConversationPromptPayload & {
+  _projectMode?: CapturedConversationMode;
+};
+
+/**
+ * Reads the Agent Mode captured on a Discuss conversation. Returns null for an
+ * ordinary conversation and throws when a capture exists but is unusable, so a
+ * mode conversation never silently continues without its instructions.
+ */
+const readCapturedConversationMode = (
+  session: AgenticSession,
+  logger: ServerLogger,
+): ValidatedProjectModeSnapshot | null => {
+  if (!hasCapturedProjectModeConfig(session.config)) return null;
+  const validated = validateProjectModeConfig(session.config);
+  if (!validated.ok) {
+    logger.error('entity_conversation.project_mode.invalid_captured_config', {
+      runId: session.agentic_session_id,
+      issues: validated.issues,
+    });
+    throw new Error(
+      `entity_conversation captured Agent Mode is invalid: ${validated.issues.join('; ')}`,
+    );
+  }
+  return validated.value.snapshot;
+};
 
 export const GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS: readonly string[] = [
   'attach_to_goal',
@@ -235,6 +275,18 @@ const buildPayloadFromRunEntity = (
   };
 };
 
+const buildConversationModeSection = (
+  payload: LocalEntityConversationPromptPayload,
+): string | null => {
+  const mode = (payload as PreparedEntityConversationPayload)._projectMode;
+  if (!mode) return null;
+  return [
+    'This conversation was started with a project-defined Agent Mode. Follow its instructions for how you work in this conversation, including whether you change code.',
+    '',
+    buildCapturedModeBundleSection(mode),
+  ].join('\n');
+};
+
 export interface EntityConversationHandlerDependencies {
   auth: SubmissionToolAuth;
   apiBaseUrl: string;
@@ -258,6 +310,33 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
   } as const;
   public readonly runnerKind = 'provider_session' as const;
   public readonly providerSessionCountsForContext = true;
+
+  /** A conversation started with an Agent Mode takes the mode's captured role. */
+  public resolveSessionRole(session: AgenticSession): SessionRole {
+    if (!hasCapturedProjectModeConfig(session.config)) return this.sessionRole;
+    const validated = validateProjectModeConfig(session.config);
+    return validated.ok
+      ? (validated.value.snapshot.sessionRole ?? this.sessionRole)
+      : this.sessionRole;
+  }
+
+  /**
+   * The captured mode decides whether Project Assistant runs. It never raises
+   * authority above this handler's own conversation policy.
+   */
+  public resolveProjectAssistant(
+    session: AgenticSession,
+    logger: ServerLogger,
+  ): ProjectAssistantPolicy | undefined {
+    const snapshot = readCapturedConversationMode(session, logger);
+    if (!snapshot) return this.projectAssistant;
+    logger.info('entity_conversation.project_mode.project_assistant.resolved', {
+      runId: session.agentic_session_id,
+      modeId: snapshot.modeId,
+      enabled: snapshot.projectAssistantEnabled,
+    });
+    return snapshot.projectAssistantEnabled ? this.projectAssistant : undefined;
+  }
   public readonly reports = [];
   public readonly mcpToolUseCase = 'general' as const;
   public readonly additionalAllowedTools = ENTITY_CONVERSATION_ALLOWED_TOOLS;
@@ -356,8 +435,33 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
             } satisfies EntityConversationTaskScope,
           }
         : undefined;
+    const capturedMode = readCapturedConversationMode(run, promptDeps.logger);
+    if (capturedMode && !context?.projectModeBundleDirectory) {
+      promptDeps.logger.error('entity_conversation.project_mode.bundle_location_missing', {
+        runId: run.agentic_session_id,
+        modeId: capturedMode.modeId,
+      });
+      throw new Error('entity_conversation Agent Mode requires a materialized captured bundle');
+    }
+    const modePayload: PreparedEntityConversationPayload =
+      capturedMode && context?.projectModeBundleDirectory
+        ? {
+            ...preparedPayload,
+            _projectMode: {
+              snapshot: capturedMode,
+              bundleLocation: context.projectModeBundleDirectory,
+            },
+          }
+        : preparedPayload;
+    if (capturedMode) {
+      promptDeps.logger.info('entity_conversation.project_mode.prepared', {
+        runId: run.agentic_session_id,
+        modeId: capturedMode.modeId,
+        snapshotHash: capturedMode.snapshotHash,
+      });
+    }
     return {
-      payload: preparedPayload,
+      payload: modePayload,
       ...(taskScope ? { sessionContext: taskScope } : {}),
     };
   }
@@ -385,22 +489,28 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
     payload: LocalEntityConversationPromptPayload,
     context?: PromptTypeHandlerContext,
   ): string {
-    return buildEntityConversationPrompt(
+    const prompt = buildEntityConversationPrompt(
       payload,
       context?.loadedEntityContext,
       context?.startedPromptTypes,
     );
+    const modeSection = buildConversationModeSection(payload);
+    return modeSection ? `${prompt}\n\n${modeSection}` : prompt;
   }
 
   public buildPromptSegments(
     payload: LocalEntityConversationPromptPayload,
     context?: PromptTypeHandlerContext,
   ) {
-    return buildEntityConversationPromptSegments(
+    const segments = buildEntityConversationPromptSegments(
       payload,
       context?.loadedEntityContext,
       context?.startedPromptTypes,
     );
+    const modeSection = buildConversationModeSection(payload);
+    return modeSection
+      ? { ...segments, stableInstructions: `${segments.stableInstructions}\n\n${modeSection}` }
+      : segments;
   }
 
   public buildStartingMessage(payload: LocalEntityConversationPromptPayload): string | null {

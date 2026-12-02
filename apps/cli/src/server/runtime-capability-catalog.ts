@@ -1,10 +1,10 @@
 import {
   installCapabilityCatalog,
+  OPENCODE_DEFAULT_MODEL_ID,
   validateCapabilityCatalogRows,
   type CapabilityCatalogModel,
   type CapabilityCatalogRow,
 } from '../shared/runtime/components/AgentSession/capabilityCatalog';
-import { antigravityAllowed } from '../agents/providers/antigravity/antigravity-access';
 import { AntigravityModelReader } from './model-catalog/antigravity-models';
 import { ClaudeModelReader } from './model-catalog/claude-models';
 import { CodexModelReader } from './model-catalog/codex-models';
@@ -29,16 +29,21 @@ const failedNotice = (displayName: string, reason: string): string =>
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Antigravity is listed only while Hey Hey may start `agy`; listing models starts `agy acp`. */
 const defaultReaders = (): readonly ProviderModelReader[] => [
   new ClaudeModelReader(),
   new CodexModelReader(),
   new OpenCodeModelReader(),
-  ...(antigravityAllowed() ? [new AntigravityModelReader()] : []),
+  new AntigravityModelReader(),
 ];
 
-/** What the rest of the CLI may ask of the catalog: wait for it, or retry providers that are not ready. */
-export type CatalogAvailability = Pick<RuntimeCapabilityCatalogLifecycle, 'settled' | 'refresh'>;
+/**
+ * What the rest of the CLI may ask of the catalog: wait for it, retry providers that are not
+ * ready, read where one provider stands, or report that a ready one stopped answering.
+ */
+export type CatalogAvailability = Pick<
+  RuntimeCapabilityCatalogLifecycle,
+  'settled' | 'refresh' | 'providerState' | 'markFailed'
+>;
 
 /**
  * Owns the process-wide runtime capability catalog: it is built from what each
@@ -89,6 +94,19 @@ export class RuntimeCapabilityCatalogLifecycle {
 
   public providerState(provider: string): ProviderLoadState | undefined {
     return this.states.get(provider);
+  }
+
+  /** Withdraws a provider that stopped answering after it loaded; the next refresh reads it again. */
+  public markFailed(provider: string, reason: string): void {
+    const reader = this.readers.find((candidate) => candidate.provider === provider);
+    if (!reader) return;
+
+    this.logger.warn('runtime_capability_catalog.provider.marked_failed', { provider, reason });
+    this.states.set(provider, {
+      status: 'failed',
+      notice: failedNotice(reader.displayName, reason),
+    });
+    installCapabilityCatalog(this.rows());
   }
 
   private async load(readers: readonly ProviderModelReader[]): Promise<void> {
@@ -220,7 +238,13 @@ export class RuntimeCapabilityCatalogLifecycle {
       const state = this.states.get(reader.provider);
       if (state === undefined || state.status === 'not_installed') return [];
       if (state.status === 'ready') return [{ provider: reader.provider, models: state.models }];
-      return [{ provider: reader.provider, models: [], notice: state.notice }];
+      // OpenCode is optional: a failed one stays selectable with its Default model, and its
+      // notice is shown only once the user selects it.
+      const models: CapabilityCatalogModel[] =
+        reader.provider === 'opencode' && state.status === 'failed'
+          ? [{ id: OPENCODE_DEFAULT_MODEL_ID, label: 'Default', efforts: [] }]
+          : [];
+      return [{ provider: reader.provider, models, notice: state.notice }];
     });
   }
 }

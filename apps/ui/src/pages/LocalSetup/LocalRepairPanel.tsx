@@ -6,6 +6,7 @@ interface LocalRepairPanelProps {
   /** Why the last request was refused, in the API's own words. */
   error: string | null;
   onRepair: () => void;
+  desktop?: boolean;
 }
 
 /**
@@ -16,6 +17,7 @@ export function LocalRepairPanel({
   view,
   error,
   onRepair,
+  desktop = false,
 }: LocalRepairPanelProps): React.JSX.Element {
   const { t } = useTranslation();
 
@@ -35,13 +37,21 @@ export function LocalRepairPanel({
       ) : null}
       {view === "requested" ? (
         <p role="status" data-testid="local-repair-confirm-in-terminal">
-          {t("localSetup.repair.confirmInTerminal")}
+          {t(
+            desktop
+              ? "desktopBridge.confirmRepair"
+              : "localSetup.repair.confirmInTerminal",
+          )}
         </p>
       ) : (
         <>
           {view === "declined" ? (
             <p role="status" data-testid="local-repair-declined">
-              {t("localSetup.repair.declined")}
+              {t(
+                desktop
+                  ? "desktopBridge.repairCancelled"
+                  : "localSetup.repair.declined",
+              )}
             </p>
           ) : null}
           <button data-testid="local-repair-action" onClick={onRepair}>

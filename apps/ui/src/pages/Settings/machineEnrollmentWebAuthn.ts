@@ -8,6 +8,7 @@ import {
   MachineEnrollmentWebAuthnRegistrationCredentialDtoAuthenticatorAttachmentEnum as Attachment,
   MachineEnrollmentWebAuthnRegistrationCredentialDtoTypeEnum as CredentialType,
 } from "@hey-hey/contracts/api";
+import { runPasskeyCeremony } from "@hey-hey/ui-common/services";
 
 export class WebAuthnUnsupportedError extends Error {
   constructor() {
@@ -20,6 +21,23 @@ export class WebAuthnCancelledError extends Error {
   constructor() {
     super("Passkey creation was cancelled.");
     this.name = "WebAuthnCancelledError";
+  }
+}
+
+/** No authenticator answered before the request's deadline. */
+export class WebAuthnTimedOutError extends Error {
+  constructor() {
+    super("Passkey creation timed out.");
+    // The diagnostic vocabulary records this as the platform's timeout name.
+    this.name = "TimeoutError";
+  }
+}
+
+/** The Hey Hey desktop app has no Touch ID authenticator to answer the request. */
+export class WebAuthnAuthenticatorUnavailableError extends Error {
+  constructor() {
+    super("This Mac could not open passkey approval.");
+    this.name = "NotSupportedError";
   }
 }
 
@@ -121,9 +139,9 @@ export const createMachineEnrollmentCredential = async (
     throw new WebAuthnUnsupportedError();
   }
 
-  let credential: Credential | null;
-  try {
-    credential = await credentials.create({
+  const result = await runPasskeyCeremony("create", undefined, (signal) =>
+    credentials.create({
+      signal,
       publicKey: {
         challenge: decodeBase64Url(options.challenge),
         rp: options.rp,
@@ -135,16 +153,18 @@ export const createMachineEnrollmentCredential = async (
         authenticatorSelection: options.authenticatorSelection,
         attestation: options.attestation,
       },
-    });
-  } catch (error) {
-    if (
-      error instanceof DOMException &&
-      (error.name === "NotAllowedError" || error.name === "AbortError")
-    ) {
-      throw new WebAuthnCancelledError();
+    }),
+  );
+  if (result.kind === "failed") {
+    if (result.failure === "timed_out") {
+      throw new WebAuthnTimedOutError();
     }
-    throw error;
+    if (result.failure === "unavailable") {
+      throw new WebAuthnAuthenticatorUnavailableError();
+    }
+    throw new WebAuthnCancelledError();
   }
+  const { credential } = result;
 
   if (!isNativeRegistrationCredential(credential)) {
     throw new Error("The browser did not return a valid passkey credential.");

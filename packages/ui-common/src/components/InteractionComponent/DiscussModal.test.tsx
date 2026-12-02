@@ -80,6 +80,27 @@ vi.mock("../../data/hooks/useWorkItem", () => ({
   useWorkItem: () => ({ workItem: focalWorkItemState.workItem }),
 }));
 
+const projectModeState = vi.hoisted(() => ({
+  catalog: [] as {
+    selection: { schemaVersion: "project-mode-selection.v1"; modeId: string };
+    name: string;
+    description: string;
+  }[],
+  eligibleIds: null as Set<string> | null,
+}));
+
+vi.mock("../../data/hooks/useProjectModeCatalog", () => ({
+  useProjectModeCatalog: () => ({
+    catalog: projectModeState.catalog,
+    isReady: true,
+    isSelectionEligible: (selection: { modeId: string }) =>
+      (
+        projectModeState.eligibleIds ??
+        new Set(projectModeState.catalog.map((e) => e.selection.modeId))
+      ).has(selection.modeId),
+  }),
+}));
+
 vi.mock("../../data/hooks/useWorkItemTypes", () => ({
   useWorkItemTypeByKey: () => ({
     workItemTypeSummary: focalWorkItemState.workItemTypeSummary,
@@ -2297,5 +2318,88 @@ describe("DiscussModal mode menu", () => {
       screen.getByRole("button", { name: "Start Design" }),
     ).toHaveTextContent(/^Start Design$/);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("DiscussModal Agent Modes", () => {
+  const reviewMode = {
+    selection: {
+      schemaVersion: "project-mode-selection.v1" as const,
+      modeId: "00000000-0000-4000-8000-000000000001",
+    },
+    name: "Boundary Review",
+    description: "Checks public boundaries.",
+  };
+
+  afterEach(() => {
+    projectModeState.catalog = [];
+    projectModeState.eligibleIds = null;
+  });
+
+  const openMenu = () =>
+    userEvent.click(screen.getByTestId("discuss-mode-button"));
+
+  it("lists available Agent Modes, searchable, and starts the chosen one as a conversation", async () => {
+    projectModeState.catalog = [reviewMode];
+    focalWorkItemState.workItem = { type: "FEATURE" };
+    const { props } = renderModal({ offersModes: true });
+
+    await openMenu();
+    await userEvent.type(screen.getByLabelText("Search modes"), "boundary");
+    const options = screen.getAllByTestId("discuss-mode-option");
+    expect(options.map((option) => option.dataset.mode)).toEqual([
+      reviewMode.selection.modeId,
+    ]);
+    expect(options[0]).toHaveTextContent("Checks public boundaries.");
+    expect(within(options[0]!).getByTestId("TuneIcon")).toBeInTheDocument();
+    await userEvent.click(options[0]!);
+
+    expect(
+      screen.getByRole("button", { name: "Start Boundary Review" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("discuss-modal-ask")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("mock-editor-input"), {
+      target: { value: "Review this" },
+    });
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+    expect(props.onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ projectModeSelection: reviewMode.selection }),
+    );
+    expect(props.onSubmit.mock.calls[0]?.[0]).not.toHaveProperty(
+      "sessionMethod",
+    );
+  });
+
+  it("reports a chosen mode that stopped being available before anything starts", async () => {
+    projectModeState.catalog = [reviewMode];
+    focalWorkItemState.workItem = { type: "STANDARD" };
+    const { props, rerender } = renderModal({ offersModes: true });
+
+    await openMenu();
+    await userEvent.click(
+      screen
+        .getAllByTestId("discuss-mode-option")
+        .find((item) => item.dataset.mode === reviewMode.selection.modeId)!,
+    );
+    projectModeState.catalog = [];
+    projectModeState.eligibleIds = new Set();
+    rerender(
+      <MemoryRouter>
+        <DiscussModal {...props} />
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByTestId("mock-editor-input"), {
+      target: { value: "Review this" },
+    });
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "Boundary Review is no longer available for this item. Choose another mode.",
+      ),
+    ).toBeInTheDocument();
   });
 });

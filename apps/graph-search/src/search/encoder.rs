@@ -149,7 +149,7 @@ fn environment() -> Result<&'static Environment> {
     if let Some(environment) = ENVIRONMENT.get() {
         return Ok(environment);
     }
-    let environment = ort::init().build()?;
+    let environment = ort::init().with_telemetry(false).build()?;
     Ok(ENVIRONMENT.get_or_init(|| environment))
 }
 

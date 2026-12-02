@@ -53,6 +53,7 @@ import { WorkItemGraphChangeSummary } from "./WorkItemGraphChangeSummary";
 import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
 import { getCreatedGraphRootType, isPlaceholderEntityId } from "./types";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
+import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 
 interface WorkItemGraphProposal extends ProposalResponseDto {
   updates: WorkItemChangeSetValidationRequest;
@@ -105,16 +106,18 @@ const PublishedWorkItemGraph: FC<{
   registryLoading,
   registryError,
 }) => {
-  // A failed application leaves the placeholder target; never read it.
-  const hasTarget = !isPlaceholderEntityId(proposal.targetEntityId);
+  // The approved proposal may still carry its CREATE placeholder; never read
+  // the graph until the created root's id is known.
+  const target = useAppliedProposalTarget(proposal, true);
+  const hasTarget = !isPlaceholderEntityId(target.entityId);
   const graphQuery = useWorkItemGraph(
     organizationId,
     projectId,
-    proposal.targetEntityId,
+    target.entityId,
     { enabled: hasTarget, refetchOnMount: true },
   );
   const graphData = publishedWorkItemGraphData(graphQuery.data);
-  const materializationState = proposal.materialization?.state;
+  const materializationState = target.materialization?.state;
   const awaitingPublication =
     materializationState !== undefined &&
     materializationState !== WorkItemChangeSetMaterializationState.Published;
@@ -124,7 +127,7 @@ const PublishedWorkItemGraph: FC<{
 
   useEffect(() => {
     setPollAttempts(0);
-  }, [materializationState, proposal.targetEntityId]);
+  }, [materializationState, target.entityId]);
 
   useEffect(() => {
     if (
@@ -155,7 +158,16 @@ const PublishedWorkItemGraph: FC<{
     graphQuery.refetch,
   ]);
 
-  if (!hasTarget && !awaitingPublication) {
+  if (
+    target.materialization?.state ===
+    WorkItemChangeSetMaterializationState.RecoverableFailure
+  ) {
+    return (
+      <WorkItemGraphMaterializationProgress progress={target.materialization} />
+    );
+  }
+
+  if (!hasTarget && !target.resolving) {
     return (
       <Alert severity="error" data-testid="published-work-item-graph-error">
         The approved graph has no published target.
@@ -169,6 +181,7 @@ const PublishedWorkItemGraph: FC<{
   );
 
   if (
+    !hasTarget ||
     (awaitingPublication && !terminalReadFailure) ||
     awaitingAggregate ||
     !graphQuery.isFetched ||
@@ -967,7 +980,7 @@ export const WorkItemGraphProposalRenderer: FC<
           </Stack>
         </Alert>
       ) : null}
-      {proposal.materialization ? (
+      {!published && proposal.materialization ? (
         <WorkItemGraphMaterializationProgress
           progress={proposal.materialization}
         />

@@ -60,7 +60,7 @@ describe("capabilityCatalog", () => {
       ).toEqual([]);
     });
 
-    it("rejects a provider row with no models and no notice, or a notice beside models", () => {
+    it("rejects a provider row with no models and no notice", () => {
       expect(() =>
         installCapabilityCatalog([
           {
@@ -69,15 +69,18 @@ describe("capabilityCatalog", () => {
           },
         ]),
       ).toThrow("notice explaining why");
+    });
+
+    it("accepts a notice beside models", () => {
       expect(() =>
         installCapabilityCatalog([
           {
-            provider: ConversationStartRunRequestDtoProviderEnum.Claude,
+            provider: ConversationStartRunRequestDtoProviderEnum.Opencode,
             models: [{ id: "m", label: "M", efforts: [] }],
-            notice: "Not allowed beside models.",
+            notice: "OpenCode could not report its models.",
           },
         ]),
-      ).toThrow("notice explaining why");
+      ).not.toThrow();
     });
 
     it("names the provider and model when an effort is not launchable", () => {

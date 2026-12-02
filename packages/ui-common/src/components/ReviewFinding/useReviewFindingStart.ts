@@ -43,8 +43,7 @@ export const useReviewFindingStart = (
   request: ReviewFindingOpeningRequest,
   onStarted: () => void,
 ): UseReviewFindingStartResult => {
-  const { organizationId, projectId, agentSessionId, reportId, reportTitle } =
-    request;
+  const { organizationId, projectId, agentSessionId, reportId } = request;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const graphqlClient = useApolloClient();
@@ -123,8 +122,6 @@ export const useReviewFindingStart = (
     }
 
     const prompt = buildReviewFindingPrompt({
-      reportId,
-      reportTitle,
       finding: request.findingMarkdown,
       notes: shown.notes,
       notesHeading: t("reviewFinding.notesHeading"),

@@ -112,6 +112,7 @@ export const useEntityConversationLauncher = ({
       projectAssistant,
       disableCodexSystemPrompt,
       sessionMethod,
+      projectModeSelection,
       onLaunched,
     }: EntityConversationLaunchInput): Promise<boolean> => {
       setIsLoading(true);
@@ -146,6 +147,15 @@ export const useEntityConversationLauncher = ({
           });
           return false;
         }
+        // The platform checks the Agent Mode is still available and eligible
+        // when it captures it at creation, before anything starts.
+        if (projectModeSelection && (sessionMethod || !isTaskSubject)) {
+          setError({
+            code: "MODE_UNAVAILABLE",
+            message: "This Agent Mode can't start from Discuss for this item.",
+          });
+          return false;
+        }
         const selectedModel = model ?? DEFAULT_MODEL;
         const agentSessionConfig = {
           type: AgentSessionConfigEntityConversationV1TypeEnum.EntityConversation,
@@ -157,6 +167,7 @@ export const useEntityConversationLauncher = ({
             ? {}
             : { disableCodexSystemPrompt }),
           ...(sessionMethod ? { method: sessionMethod } : {}),
+          ...(projectModeSelection ? { projectModeSelection } : {}),
         } satisfies AgentSessionConfigEntityConversationV1;
 
         const entityTitle = context.entityTitle?.trim();
@@ -241,7 +252,11 @@ export const useEntityConversationLauncher = ({
               handlerPromptType,
               payload,
               model: selectedModel,
-              config: agentSessionConfig,
+              // A captured Agent Mode is sent back exactly as the platform
+              // persisted it; start-run rejects anything else.
+              config: projectModeSelection
+                ? (session.config ?? agentSessionConfig)
+                : agentSessionConfig,
               reasoningEffort:
                 (reasoningEffort as ConversationStartRunRequestDtoReasoningEffortEnum | null) ??
                 DEFAULT_REASONING_EFFORT,

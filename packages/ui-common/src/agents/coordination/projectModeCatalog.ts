@@ -6,6 +6,11 @@ import {
 import type { ProjectModeSelection, WorkItemTypeSummaryDto } from "../../api";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { listSessionMethods } from "./sessionMethodRegistry";
+import {
+  readModeProjectAssistantSetting,
+  resolveModeAvailableIn,
+  type ModePlace,
+} from "../../components/shared/modeFilesSection";
 
 export const PROJECT_MODE_TYPE_KEY = "MODE" as const;
 export const PROJECT_MODE_DESCRIPTION_SECTION_KEY = "description" as const;
@@ -20,6 +25,8 @@ export interface ProjectModeCatalogEntry {
 
 export interface ProjectModeCatalogInput {
   projectId: string;
+  /** Where the mode would start; only modes available there are listed. */
+  place: ModePlace;
   effectiveWorkItemTypeKey: string | null;
   modeTypeSummary: WorkItemTypeSummaryDto | undefined;
   modeItems: readonly WorkItemResponseDto[];
@@ -89,6 +96,24 @@ const hasApplicableWorkItemType = (
     ]
   ).includes(effectiveWorkItemTypeKey);
 
+/**
+ * A MODE without the setting is available in coding sessions only. Unreadable
+ * settings list nowhere, matching the API's rejection at start.
+ */
+const isAvailableIn = (
+  mode: WorkItemResponseDto,
+  place: ModePlace,
+): boolean => {
+  const content = (Array.isArray(mode.sections) ? mode.sections : []).find(
+    (section) => section.key === PROJECT_MODE_SETTINGS_SECTION_KEY,
+  )?.materializedMarkdown;
+  const setting = readModeProjectAssistantSetting(content);
+  return (
+    setting.status === "valid" &&
+    resolveModeAvailableIn(setting.availableIn).includes(place)
+  );
+};
+
 const hasApplicableFeature = (
   mode: WorkItemResponseDto,
   focalFeatureIds: ReadonlySet<string> | null | undefined,
@@ -131,6 +156,7 @@ const compareCatalogEntries = (
  */
 export const mapProjectModeCatalog = ({
   projectId,
+  place,
   effectiveWorkItemTypeKey,
   modeTypeSummary,
   modeItems,
@@ -151,6 +177,7 @@ export const mapProjectModeCatalog = ({
       !modeId ||
       modeId !== mode.id ||
       seenIds.has(modeId) ||
+      !isAvailableIn(mode, place) ||
       !hasApplicableWorkItemType(mode, effectiveWorkItemTypeKey) ||
       !hasApplicableFeature(mode, focalFeatureIds) ||
       reservedIdentities.has(modeId)

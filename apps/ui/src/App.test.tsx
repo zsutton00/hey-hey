@@ -237,6 +237,36 @@ describe("AppRouteShell", () => {
     expect(screen.getByTestId("project-chrome")).toBeInTheDocument();
     expect(await screen.findByTestId("actions-capsule")).toBeInTheDocument();
   });
+
+  it.each([
+    { path: "/projects/project-1/onboarding", showsCapsule: false },
+    {
+      path: "/projects/project-1/onboarding?entry=existing",
+      showsCapsule: true,
+    },
+  ])(
+    "shows the action capsule on $path: $showsCapsule",
+    async ({ path, showsCapsule }) => {
+      useOrganizationProjectShellVisibilityMock.mockReturnValue({
+        isProjectCollectionReady: true,
+        shouldShowProjectShell: true,
+      });
+      render(
+        <MemoryRouter initialEntries={[path]}>
+          <AppRouteShell />
+        </MemoryRouter>,
+      );
+
+      await screen.findByTestId("project-chrome");
+      if (showsCapsule) {
+        expect(
+          await screen.findByTestId("actions-capsule"),
+        ).toBeInTheDocument();
+      } else {
+        expect(screen.queryByTestId("actions-capsule")).not.toBeInTheDocument();
+      }
+    },
+  );
 });
 
 describe("guided walkthrough mounting", () => {

@@ -57,6 +57,7 @@ import {
   AvailableSkipNodesResponseDto,
   CloneConversationDto,
   ConversationCliStatusResponseDto,
+  AgentSessionConfigV2,
   ConversationResponseDto,
   ConversationStartResponseDto,
   ConversationTriggerRetryResponseDto,
@@ -1292,9 +1293,12 @@ export class ConversationController implements IConversationControllerSpec {
       // worktree) or through the Plan it was launched from (the Plan's own
       // configuration). That branch is the Plan's lock.
       const launchPlanId = requestDto.contextMetadata.launchPlanId;
-      const monitorLockedBranch = requestDto.contextMetadata.taskMonitorId
-        ? resolvedStartRunConfig?.worktree
-        : undefined;
+      const monitorLockedBranch =
+        requestDto.contextMetadata.taskMonitorId &&
+        resolvedStartRunConfig?.type ===
+          AgentSessionConfigV2.TypeEnum.CodingSession
+          ? resolvedStartRunConfig.worktree
+          : undefined;
       const planLockedBranch =
         monitorLockedBranch ??
         (requestDto.servicePlaceChoices && launchPlanId

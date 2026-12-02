@@ -181,7 +181,7 @@ describe('researchHandler.buildPrompt', () => {
         'get_entity_identities',
         'list_services',
       ],
-      builtinAllowedTools: ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'],
+      builtinAllowedTools: ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'ToolSearch'],
       submissionTools: 'none',
       codexSandboxMode: 'read-only',
     });

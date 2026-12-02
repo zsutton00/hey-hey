@@ -15,6 +15,7 @@ import { invalidateWithFollowUpRead } from "../query/invalidateWithFollowUpRead"
 
 export interface ProposalListFilters {
   completionDependencyId?: string;
+  futureTargetEntityId?: string;
   type?: ProposalType;
   action?: ProposalAction;
   status?: ProposalStatus;

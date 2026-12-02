@@ -299,6 +299,20 @@ AgentSessionConfigEntityConversationV1:
         Its handler owns every turn of the conversation, including replies
         after the session is reopened. Omission means an ordinary Entity
         Conversation.
+    projectModeSelection:
+      $ref: "#/ProjectModeSelection"
+      description: |
+        Agent Mode chosen when the conversation was started from Discuss.
+        Mutually exclusive with `method`. The conversation stays an Entity
+        Conversation; the mode's captured instructions and files are added to
+        every turn, including replies after the session is reopened. Requires
+        `projectModeSnapshot` at start-run.
+    projectModeSnapshot:
+      $ref: "#/ProjectModeSnapshot"
+      description: |
+        Immutable platform-captured configuration for `projectModeSelection`,
+        captured when the conversation is created. It is never reconstructed
+        from live work-item state by a consumer.
     verifyFeature:
       type: object
       additionalProperties: false

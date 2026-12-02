@@ -208,7 +208,7 @@ describe('service access requests and the place they open', () => {
   });
 
   it('opens a worktree the approver chose before the grant is recorded', async () => {
-    const { requestB, approve, grants, applyApprovedServiceScope } = makeHarness();
+    const { requestB, approve, grants, applyApprovedServiceScope, serviceScope } = makeHarness();
     const request = await requestB();
     const choice = {
       serviceId: SERVICE_B,
@@ -225,6 +225,9 @@ describe('service access requests and the place they open', () => {
 
     await expect(approve(request, [choice])).resolves.toMatchObject({ outcome: 'delivered' });
 
+    expect(serviceScope.resumeAfterServiceScopeApproval).toHaveBeenCalledWith(
+      expect.stringContaining(`${SERVICE_B}: ${worktreePath}`),
+    );
     expect(existedAtGrant).toBe(true);
     expect(git(worktreePath, 'branch', '--show-current')).toBe('feature/new');
     expect(git(repoB, 'branch', '--show-current')).toBe('main');

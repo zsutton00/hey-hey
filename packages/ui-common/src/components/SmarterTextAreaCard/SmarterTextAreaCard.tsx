@@ -25,8 +25,8 @@ import type { FileReferenceScope } from "../../data/hooks/useFileReferenceCandid
 import { SmarterTextAreaEditor } from "./SmarterTextAreaEditor";
 import {
   BRANDED_NESTED_FILL,
-  BRANDED_NESTED_HEADER_FILL,
-  BRANDED_NESTED_RULE_COLOR,
+  BRANDED_QUESTION_CARD_SX,
+  BrandedQuestionHeader,
   useBrandedAppearance,
 } from "../BrandedFrame";
 import {
@@ -134,6 +134,7 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
   onBlur,
   placeholder,
   headerSx,
+  required = false,
   saveMode,
   saveStatus,
   saveWithFeedbackIcon,
@@ -227,6 +228,20 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
   const isAnyActionLocked = effectiveLockedAction !== null;
   const isBranded = useBrandedAppearance();
 
+  const statusIcon = (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: getStatusColor(saveStatus),
+        flexShrink: 0,
+      }}
+    >
+      {getStatusIcon(saveStatus)}
+    </Box>
+  );
+
   const editorBody = (
     <SmarterTextAreaEditor
       context={
@@ -294,18 +309,18 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
       sx={{
         overflow: "hidden",
         border: "none",
-        ...(isBranded
-          ? {
-              border: `1px solid ${BRANDED_NESTED_RULE_COLOR}`,
-              borderRadius: "10px",
-              bgcolor: BRANDED_NESTED_FILL,
-              backgroundImage: "none",
-              mb: 2,
-            }
-          : {}),
+        ...(isBranded ? BRANDED_QUESTION_CARD_SX : {}),
       }}
     >
-      {headerText && (
+      {headerText && isBranded && (
+        <BrandedQuestionHeader
+          title={headerText}
+          required={required}
+          trailing={statusIcon}
+        />
+      )}
+
+      {headerText && !isBranded && (
         <Box
           data-testid="smarter-textarea-card-header"
           sx={{
@@ -325,14 +340,6 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
               : {}),
             borderBottom: `1px solid ${theme.palette.divider}`,
             ...(headerSx || {}),
-            ...(isBranded
-              ? {
-                  border: "none",
-                  borderRadius: 0,
-                  bgcolor: BRANDED_NESTED_HEADER_FILL,
-                  borderBottom: `1px solid ${BRANDED_NESTED_RULE_COLOR}`,
-                }
-              : {}),
           }}
         >
           {/* Q Icon */}
@@ -359,18 +366,7 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
             {headerText}
           </Typography>
 
-          {/* Status Icon */}
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: getStatusColor(saveStatus),
-              flexShrink: 0,
-            }}
-          >
-            {getStatusIcon(saveStatus)}
-          </Box>
+          {statusIcon}
         </Box>
       )}
 

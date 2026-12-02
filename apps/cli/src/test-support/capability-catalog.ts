@@ -10,6 +10,8 @@ import type { CatalogAvailability } from '../server/runtime-capability-catalog';
 export const SETTLED_CATALOG_AVAILABILITY: CatalogAvailability = {
   settled: () => Promise.resolve(),
   refresh: () => Promise.resolve(),
+  providerState: () => undefined,
+  markFailed: () => undefined,
 };
 
 /** A catalog like the ones providers report; the CLI itself holds no model list. */

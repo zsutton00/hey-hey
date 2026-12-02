@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 import {
+  ProjectModePlace,
   SessionRole,
   type ProjectModeSettings,
 } from '@hey-hey/contracts/api/models';
@@ -59,6 +60,15 @@ export function validateProjectModeSettingsContent(
     return { success: false, message };
   }
 
+  const places = parsed.value.availableIn;
+  if (places !== undefined && new Set(places).size !== places.length) {
+    const message = '/availableIn: must not contain duplicate places';
+    logger.warn('Rejected project MODE settings: duplicate places', {
+      reason: message,
+    });
+    return { success: false, message };
+  }
+
   const value: ProjectModeSettings = {
     schemaVersion: parsed.value.schemaVersion,
     projectAssistant: { enabled: parsed.value.projectAssistant.enabled },
@@ -71,9 +81,13 @@ export function validateProjectModeSettingsContent(
   if (keys !== undefined) {
     value.eligibleWorkItemTypeKeys = [...keys].sort();
   }
+  if (places !== undefined) {
+    value.availableIn = [...places].sort();
+  }
   logger.debug('Validated project MODE settings', {
     projectAssistantEnabled: value.projectAssistant.enabled,
     eligibleWorkItemTypeKeys: value.eligibleWorkItemTypeKeys,
+    availableIn: value.availableIn,
   });
   return { success: true, value, canonicalContent: JSON.stringify(value) };
 }
@@ -132,4 +146,14 @@ export function resolveProjectModeSessionRole(
   settings: ProjectModeSettings | null | undefined,
 ): SessionRole {
   return settings?.sessionRole ?? SessionRole.Implementation;
+}
+
+/**
+ * Where a MODE can start. A MODE without the setting, including one with no
+ * settings section, is available in coding sessions only.
+ */
+export function resolveProjectModeAvailableIn(
+  settings: Pick<ProjectModeSettings, 'availableIn'> | null | undefined,
+): ProjectModePlace[] {
+  return settings?.availableIn ?? [ProjectModePlace.CodingSession];
 }

@@ -412,11 +412,81 @@ export const renderUserRow = (
 
 export const renderProposalRow = (
   proposal: EntityContextDtoProposalsInner,
-  conversationPath: string,
+  conversationPath: string | undefined,
   testId: string,
   caption: string,
   about: ConversationAbout | null,
 ): React.ReactNode => {
+  const content = (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        minWidth: 0,
+        flex: 1,
+        gap: 0.5,
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          minWidth: 0,
+        }}
+      >
+        <EntityIcon
+          entityType={conversationPath ? "CONVERSATION" : "PROPOSAL"}
+          size={20}
+        />
+        <Typography
+          variant="body2"
+          noWrap
+          sx={{ flex: 1, minWidth: 0 }}
+          data-testid={`${testId}-label`}
+        >
+          {!conversationPath ? (
+            proposal.title
+          ) : about ? (
+            <>
+              Conversation about{" "}
+              <Box
+                component="span"
+                sx={{ fontWeight: 600 }}
+                data-testid={`${testId}-about`}
+              >
+                {about.name}
+              </Box>
+            </>
+          ) : (
+            "Conversation"
+          )}
+        </Typography>
+      </Box>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 0.5,
+          pl: 3.5,
+          minWidth: 0,
+        }}
+      >
+        <Typography variant="caption" color="text.secondary" noWrap>
+          {caption}
+        </Typography>
+      </Box>
+    </Box>
+  );
+
+  if (!conversationPath) {
+    return (
+      <Box key={proposal.id} component="li" sx={rowSx} data-testid={testId}>
+        {content}
+      </Box>
+    );
+  }
+
   return (
     <ListItemButton
       key={proposal.id}
@@ -425,60 +495,7 @@ export const renderProposalRow = (
       sx={rowSx}
       data-testid={testId}
     >
-      <Box
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          minWidth: 0,
-          flex: 1,
-          gap: 0.5,
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            minWidth: 0,
-          }}
-        >
-          <EntityIcon entityType="CONVERSATION" size={20} />
-          <Typography
-            variant="body2"
-            noWrap
-            sx={{ flex: 1, minWidth: 0 }}
-            data-testid={`${testId}-label`}
-          >
-            {about ? (
-              <>
-                Conversation about{" "}
-                <Box
-                  component="span"
-                  sx={{ fontWeight: 600 }}
-                  data-testid={`${testId}-about`}
-                >
-                  {about.name}
-                </Box>
-              </>
-            ) : (
-              "Conversation"
-            )}
-          </Typography>
-        </Box>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 0.5,
-            pl: 3.5,
-            minWidth: 0,
-          }}
-        >
-          <Typography variant="caption" color="text.secondary" noWrap>
-            {caption}
-          </Typography>
-        </Box>
-      </Box>
+      {content}
     </ListItemButton>
   );
 };

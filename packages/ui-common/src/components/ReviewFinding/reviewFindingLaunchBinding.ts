@@ -15,16 +15,16 @@ import type { LaunchPlaces } from "../AgentSession/launchPlaceChoices";
 
 export const REVIEW_FINDING_METHOD = "quick";
 
-/** The first message of the new session: the finding, its report and the notes. */
+/**
+ * The first message of the new session: only the chosen finding and the
+ * person's notes. The rest of the report is left out so the agent fixes this
+ * finding rather than whatever else the review mentioned.
+ */
 export const buildReviewFindingPrompt = ({
-  reportId,
-  reportTitle,
   finding,
   notes,
   notesHeading,
 }: {
-  reportId: string;
-  reportTitle: string;
   finding: string;
   notes: string;
   notesHeading: string;
@@ -32,7 +32,10 @@ export const buildReviewFindingPrompt = ({
   const trimmedNotes = notes.trim();
 
   return [
-    `Address this finding from @[report:${reportId}|${reportTitle}].`,
+    [
+      "A review of this task's work found the problem below. Fix this finding and only this finding.",
+      "Apply the Correction it describes, check that the Evidence no longer holds, and leave other issues, including related ones, alone. If you notice another issue, mention it in your reply instead of fixing it.",
+    ].join(" "),
     finding,
     ...(trimmedNotes ? [`**${notesHeading}**`, trimmedNotes] : []),
   ].join("\n\n");

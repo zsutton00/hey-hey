@@ -1,3 +1,4 @@
+import { createLocalHandoff } from '../local-app/local-browser-handoff';
 import { StartupBrowserDiagnostics } from '../local-app/startup-browser-diagnostics';
 import { StartupDiagnostics } from '../local-app/startup-diagnostics';
 import {
@@ -22,7 +23,6 @@ import { InstallationStore } from '../local-app/installation-store';
 import { ModelDownloader } from '../local-app/model-downloader';
 import { DockerBoundary } from '../local-app/docker-boundary';
 import { openBrowser } from '../local-app/open-browser';
-import { buildInjectedCredential } from '../auth/index';
 import { LocalCliState } from '../local-app/local-cli-state';
 import { MachineControllerAuthority } from '../auth/machine-controller-authority';
 import { Configuration, MachinesApi } from '../shared/api';
@@ -36,58 +36,11 @@ import { PairServerCommand } from './pair-server';
 import { resolvePairingUrl } from './pairing-web-url';
 import { CodingAgentDetector } from '../local-app/coding-agent-detection';
 import type { LocalCodingAgentDetectionDto } from '../shared/api/index';
-import { z } from 'zod';
+import { localWebUrl, storeLocalCliCredentials } from '../local-app/local-access';
 import { createInterface, type Interface } from 'node:readline';
 import type { MachineEnrollmentCeremonyStep } from '../auth/machine-enrollment-ceremony';
 import { isCredentialError } from '../credentials/errors';
 import { describeProtectedStorageProblem } from '../credentials/storage-guidance';
-
-// The API wraps every success in the standard ApiResponse envelope; only `data` is ours to validate.
-const localBootstrapResponseSchema = z.object({
-  data: z.strictObject({
-    handoffToken: z.string().regex(/^[A-Za-z0-9_-]{40,64}$/),
-    expiresInSeconds: z.literal(120),
-    accountHasPasskey: z.boolean(),
-  }),
-});
-
-const localCliCredentialsResponseSchema = z.object({
-  data: z.strictObject({
-    accessToken: z.string().min(1),
-    refreshToken: z.string().min(1),
-    expiresInSeconds: z.number().int().positive(),
-  }),
-});
-
-interface LocalPairingHandoff {
-  userCode: string;
-  /** Present only for a genuine first passkey; any later pairing is confirmed at the terminal. */
-  localApproval?: LocalApprovalSecret;
-  agents: LocalCodingAgentDetectionDto;
-}
-
-/** Secrets ride only in the fragment, which browsers never send to a server. */
-const localWebUrl = (
-  webOrigin: string,
-  handoffToken?: string,
-  pairing?: LocalPairingHandoff,
-): string => {
-  const url = new URL('/local', webOrigin);
-  const fragment = new URLSearchParams();
-  if (pairing) {
-    url.searchParams.set('pairing', 'started');
-    fragment.set('code', pairing.userCode);
-    if (pairing.localApproval) {
-      fragment.set('approval', pairing.localApproval.fragmentValue);
-    }
-    fragment.set('agents', JSON.stringify(pairing.agents));
-  }
-  if (handoffToken) {
-    fragment.set('handoff', handoffToken);
-  }
-  url.hash = fragment.toString();
-  return url.toString();
-};
 
 /** Opens the local page and says what it carried, by length only, so a missing value is visible. */
 async function openLocalPage(target: string, failure: string): Promise<void> {
@@ -107,50 +60,6 @@ async function openLocalPage(target: string, failure: string): Promise<void> {
     logger.error('local.browser.open', { outcome: 'failed', error });
     console.error(failure);
   }
-}
-
-interface LocalHandoff {
-  handoffToken: string;
-  /** The local account already has a live passkey, so this is not a first-time setup. */
-  accountHasPasskey: boolean;
-}
-
-async function createLocalHandoff(installationSecret: string): Promise<LocalHandoff> {
-  const response = await fetch('http://localhost:3000/api/v1/auth/local/bootstrap', {
-    method: 'POST',
-    headers: { 'X-HeyHey-Local-Secret': installationSecret },
-  });
-  if (!response.ok) {
-    throw Object.assign(
-      new Error(`Local account access could not be prepared (HTTP ${response.status}).`),
-      { status: response.status },
-    );
-  }
-  const payload = localBootstrapResponseSchema.parse(JSON.parse(await response.text()));
-  return payload.data;
-}
-
-/** The local application has no login: the installation secret is the CLI's proof of authority. */
-async function storeLocalCliCredentials(
-  installationSecret: string,
-  state: LocalCliState,
-): Promise<void> {
-  const response = await fetch('http://localhost:3000/api/v1/auth/local/cli-credentials', {
-    method: 'POST',
-    headers: { 'X-HeyHey-Local-Secret': installationSecret },
-  });
-  if (!response.ok) {
-    throw Object.assign(
-      new Error(`Local CLI access could not be prepared (HTTP ${response.status}).`),
-      { status: response.status },
-    );
-  }
-  const { data } = localCliCredentialsResponseSchema.parse(JSON.parse(await response.text()));
-  const credential = buildInjectedCredential({
-    accessToken: data.accessToken,
-    refreshToken: data.refreshToken,
-  });
-  await state.credentials.store('heyhey:oauth:local-application', credential);
 }
 
 /**
@@ -219,7 +128,10 @@ class LocalPairingPageReopener implements TerminalReader {
     }
 
     try {
-      const { handoffToken } = await createLocalHandoff(this.installationSecret);
+      const { handoffToken } = await createLocalHandoff(
+        'http://localhost:3000',
+        this.installationSecret,
+      );
       const pairing = {
         userCode: this.userCode,
         ...(this.localApproval ? { localApproval: this.localApproval } : {}),
@@ -294,7 +206,7 @@ export async function continueLocalApplication(
       return false;
     }
     const secrets = await storage.secrets();
-    const { handoffToken } = await createLocalHandoff(secrets.admin);
+    const { handoffToken } = await createLocalHandoff('http://localhost:3000', secrets.admin);
     await storeLocalCliCredentials(secrets.admin, state);
     const keyPairStore = state.keyPairStore;
     const readAccessToken = async (): Promise<string> => {
@@ -330,7 +242,7 @@ export async function continueLocalApplication(
     const pairLocal = async (): Promise<boolean> => {
       const agents = await new CodingAgentDetector().detect();
       const current = await authority.readReadiness();
-      const pairingHandoff = await createLocalHandoff(secrets.admin);
+      const pairingHandoff = await createLocalHandoff('http://localhost:3000', secrets.admin);
       // Only a genuine first passkey may approve itself. Once the account has a
       // passkey, the browser proves with it (or asks for Repair) and the person
       // confirms here, so no pairing-time grant is created.
