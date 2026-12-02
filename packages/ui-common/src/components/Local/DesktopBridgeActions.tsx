@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Box, LinearProgress } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import {
   getDesktopBridge,
   useDesktopBridgePresentation,
 } from "./desktopBridge";
+import { BRANDED_RULE_COLOR, BRANDED_TEAL } from "../BrandedFrame";
 import { Local } from "./Local";
 
 interface DesktopBridgeActionsProps {
@@ -77,7 +79,20 @@ export function DesktopBridgeActions({
           </button>
         )}
         {automatic && !failed && (
-          <progress aria-label={t("localSetup.pairing.title")} />
+          <Box sx={{ width: "100%", my: 2 }}>
+            <LinearProgress
+              aria-label={t("localSetup.pairing.title")}
+              sx={{
+                height: 6,
+                borderRadius: 3,
+                bgcolor: BRANDED_RULE_COLOR,
+                "& .MuiLinearProgress-bar": {
+                  bgcolor: BRANDED_TEAL,
+                  borderRadius: 3,
+                },
+              }}
+            />
+          </Box>
         )}
         {failed && <p role="alert">{t("desktopBridge.actionFailed")}</p>}
       </div>
