@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import {
   $isTextNode,
   COMMAND_PRIORITY_HIGH,
   HISTORY_MERGE_TAG,
+  HISTORIC_TAG,
   KEY_ENTER_COMMAND,
   PASTE_COMMAND,
   SKIP_SELECTION_FOCUS_TAG,
@@ -45,6 +47,12 @@ import {
   type FeatureReferenceTitleMatch,
   type PassiveReferenceCandidateKey,
 } from "../../data/featureReferenceIndex";
+import {
+  type ReferenceMatchMessage,
+  type ReferenceMatchResult,
+  type ReferenceMatchRun,
+} from "../../data/featureReferenceMatchWorker";
+import { logger } from "../../utils/logger";
 import { useWorkItemReferences } from "../../data/hooks/useWorkItemReferences";
 import { useServices } from "../../data/hooks/useServices";
 import {
@@ -69,11 +77,11 @@ type ForcedScanReason = "enter" | "paste" | "skip-paste";
 const EMPTY_SERVICES: never[] = [];
 
 function getPasteScanReason(
-  event: ClipboardEvent | InputEvent | KeyboardEvent | null
+  event: ClipboardEvent | InputEvent | KeyboardEvent | null,
 ): ForcedScanReason {
   const pastedText =
     event instanceof ClipboardEvent
-      ? event.clipboardData?.getData("text/plain") ?? ""
+      ? (event.clipboardData?.getData("text/plain") ?? "")
       : "";
   return pastedText.length > MAX_PASSIVE_DISCOVERY_PASTE_LENGTH
     ? "skip-paste"
@@ -120,7 +128,7 @@ interface TextSelectionSnapshot {
 
 function $getSelectionPointOffset(
   point: PointType,
-  node: TextNode
+  node: TextNode,
 ): number | null {
   return point.type === "text" && point.key === node.getKey()
     ? point.offset
@@ -150,7 +158,7 @@ function $mapSelectionPointToMatchReplacement(
   match: FeatureReferenceTitleMatch,
   prefixNode: TextNode | null,
   matchNode: TextNode,
-  suffixNode: TextNode | null
+  suffixNode: TextNode | null,
 ): MappedTextSelectionPoint {
   const sourceOffset = Math.max(0, Math.min(offset, sourceLength));
 
@@ -180,7 +188,7 @@ function $mapSelectionPointToMatchReplacement(
 
 function $restoreTextSelection(
   snapshot: TextSelectionSnapshot,
-  mapPoint: (offset: number) => MappedTextSelectionPoint
+  mapPoint: (offset: number) => MappedTextSelectionPoint,
 ): void {
   if (snapshot.anchorOffset === null && snapshot.focusOffset === null) {
     return;
@@ -201,7 +209,7 @@ function $restoreTextSelection(
 
 function $replaceMatch(
   sourceNode: TextNode,
-  match: FeatureReferenceTitleMatch
+  match: FeatureReferenceTitleMatch,
 ): TextNode | null {
   const sourceLength = sourceNode.getTextContentSize();
   const selectionSnapshot = $captureTextSelection(sourceNode);
@@ -233,7 +241,7 @@ function $replaceMatch(
     })),
     match.matchKind,
     match.matchRank,
-    matchedNode.getStyle()
+    matchedNode.getStyle(),
   );
   transientNode.setFormat(matchedNode.getFormat());
   transientNode.setDetail(matchedNode.getDetail());
@@ -248,8 +256,8 @@ function $replaceMatch(
       match,
       prefixNode,
       replacementNode,
-      suffixNode
-    )
+      suffixNode,
+    ),
   );
 
   return prefixNode;
@@ -257,7 +265,7 @@ function $replaceMatch(
 
 function $applyMatchesToTextNode(
   node: TextNode,
-  index: FeatureReferenceIndex
+  index: FeatureReferenceIndex,
 ): void {
   if (
     $isFeatureReferenceMatchNode(node) ||
@@ -269,8 +277,15 @@ function $applyMatchesToTextNode(
 
   const matches = findCompletedFeatureReferenceMatches(
     node.getTextContent(),
-    index
+    index,
   );
+  $applyMatchRanges(node, matches);
+}
+
+function $applyMatchRanges(
+  node: TextNode,
+  matches: readonly FeatureReferenceTitleMatch[],
+): void {
   let remainingPrefix: TextNode | null = node;
 
   for (const match of [...matches].reverse()) {
@@ -279,28 +294,88 @@ function $applyMatchesToTextNode(
   }
 }
 
+interface PasteRun extends ReferenceMatchRun {
+  nodeText: string;
+  parentKey: string;
+  previousMatch: { key: string; text: string } | null;
+}
+
+function $snapshotPasteRun(key: string): PasteRun[] {
+  const node = $getNodeByKey(key);
+  if (!$isTextNode(node) || !node.isSimpleText() || !node.isAttached()) {
+    return [];
+  }
+
+  const previous = node.getPreviousSibling();
+  const previousMatch = $isFeatureReferenceMatchNode(previous)
+    ? { key: previous.getKey(), text: previous.getTextContent() }
+    : null;
+  const nodeText = node.getTextContent();
+  return [
+    {
+      runId: key,
+      nodeText,
+      parentKey: node.getParentOrThrow().getKey(),
+      previousMatch,
+      text: (previousMatch?.text ?? "") + nodeText,
+    },
+  ];
+}
+
+function $getCurrentPasteNode(run: PasteRun): TextNode | null {
+  const node = $getNodeByKey(run.runId);
+  if (
+    !$isTextNode(node) ||
+    !node.isSimpleText() ||
+    !node.isAttached() ||
+    node.getParentOrThrow().getKey() !== run.parentKey ||
+    node.getTextContent() !== run.nodeText
+  ) {
+    return null;
+  }
+
+  const previous = node.getPreviousSibling();
+  if ($isFeatureReferenceMatchNode(previous)) {
+    return previous.getKey() === run.previousMatch?.key &&
+      previous.getTextContent() === run.previousMatch.text
+      ? node
+      : null;
+  }
+  return run.previousMatch ? null : node;
+}
+
 function $mergePreviousMatchForRescan(node: TextNode): TextNode {
   const previousSibling = node.getPreviousSibling();
   if (!$isFeatureReferenceMatchNode(previousSibling)) return node;
 
-  const selectionSnapshot = $captureTextSelection(node);
+  const nextSelection = $captureTextSelection(node);
+  const previousSelection = $captureTextSelection(previousSibling);
   const previousTextLength = previousSibling.getTextContentSize();
   const combinedNode = $createTextNode(
-    `${previousSibling.getTextContent()}${node.getTextContent()}`
+    `${previousSibling.getTextContent()}${node.getTextContent()}`,
   );
   copyTextPresentation(previousSibling, combinedNode);
   combinedNode.setStyle(previousSibling.getSourceStyle());
   previousSibling.replace(combinedNode);
   node.remove();
-  $restoreTextSelection(selectionSnapshot, (offset) => ({
-    node: combinedNode,
-    offset: previousTextLength + offset,
-  }));
+  $restoreTextSelection(
+    {
+      anchorOffset:
+        nextSelection.anchorOffset === null
+          ? previousSelection.anchorOffset
+          : previousTextLength + nextSelection.anchorOffset,
+      focusOffset:
+        nextSelection.focusOffset === null
+          ? previousSelection.focusOffset
+          : previousTextLength + nextSelection.focusOffset,
+    },
+    (offset) => ({ node: combinedNode, offset }),
+  );
   return combinedNode;
 }
 
 function $unwrapFeatureReferenceMatch(
-  node: FeatureReferenceMatchNode
+  node: FeatureReferenceMatchNode,
 ): TextNode {
   const previousSibling = node.getPreviousSibling();
   const nextSibling = node.getNextSibling();
@@ -317,7 +392,7 @@ function $unwrapFeatureReferenceMatch(
 }
 
 function $getTextNodesForDirtyElements(
-  dirtyElementKeys: ReadonlySet<string>
+  dirtyElementKeys: ReadonlySet<string>,
 ): TextNode[] {
   const nodes = new Map<string, TextNode>();
 
@@ -335,7 +410,7 @@ function $getTextNodesForDirtyElements(
 
 function updateWithDetectorTag(
   editor: LexicalEditor,
-  update: () => void
+  update: () => void,
 ): void {
   editor.update(update, {
     tag: [
@@ -366,7 +441,7 @@ interface ActiveFeatureReferenceMatch {
 function getMatchElementBesideCaret(
   rootElement: HTMLElement,
   matchElements: readonly HTMLElement[],
-  direction: "before" | "after"
+  direction: "before" | "after",
 ): HTMLElement | undefined {
   const selection = rootElement.ownerDocument.getSelection();
   if (!selection || selection.rangeCount === 0) return undefined;
@@ -375,19 +450,19 @@ function getMatchElementBesideCaret(
 
   if (direction === "after") {
     return matchElements.find(
-      (element) => caretRange.comparePoint(element, 0) >= 0
+      (element) => caretRange.comparePoint(element, 0) >= 0,
     );
   }
   return [...matchElements]
     .reverse()
     .find(
       (element) =>
-        caretRange.comparePoint(element, element.childNodes.length) <= 0
+        caretRange.comparePoint(element, element.childNodes.length) <= 0,
     );
 }
 
 function sortCandidates(
-  candidates: readonly FeatureReferenceCandidate[]
+  candidates: readonly FeatureReferenceCandidate[],
 ): FeatureReferenceCandidate[] {
   return [...candidates].sort((first, second) => {
     const titleOrder = first.name.localeCompare(second.name);
@@ -402,32 +477,32 @@ function sortCandidates(
 
 function getCurrentMatchCandidates(
   activeMatch: ActiveFeatureReferenceMatch | null,
-  index: FeatureReferenceIndex | null
+  index: FeatureReferenceIndex | null,
 ): FeatureReferenceCandidate[] {
   if (!activeMatch || !index) return [];
 
   const currentMatch = findCompletedFeatureReferenceMatches(
     activeMatch.sourceText,
-    index
+    index,
   ).find(
     (match) =>
       match.start === 0 &&
       match.end === activeMatch.sourceText.length &&
       match.normalizedTitle === activeMatch.normalizedTitle &&
       match.matchKind === activeMatch.matchKind &&
-      match.matchRank === activeMatch.matchRank
+      match.matchRank === activeMatch.matchRank,
   );
   if (!currentMatch) return [];
 
   const candidateKeys = new Set(
     activeMatch.candidateKeys.map(
-      (candidate) => `${candidate.entityType}:${candidate.entityId}`
-    )
+      (candidate) => `${candidate.entityType}:${candidate.entityId}`,
+    ),
   );
   return sortCandidates(
     currentMatch.candidates.filter((candidate) =>
-      candidateKeys.has(`${candidate.entityType}:${candidate.id}`)
-    )
+      candidateKeys.has(`${candidate.entityType}:${candidate.id}`),
+    ),
   );
 }
 
@@ -436,6 +511,32 @@ function getDuplicateContext(candidate: FeatureReferenceCandidate): string {
   return candidate.ancestorPath.length > 0
     ? candidate.ancestorPath.join(" › ")
     : "Top-level feature";
+}
+
+interface PasteWorkerConnection {
+  worker: Worker;
+  indexVersion: string | null;
+}
+
+function refreshWorkerIndex(
+  connection: PasteWorkerConnection,
+  indexVersion: string,
+  index: FeatureReferenceIndex,
+): void {
+  if (connection.indexVersion !== indexVersion) {
+    connection.worker.postMessage({
+      type: "set-index",
+      indexVersion,
+      index,
+    } satisfies ReferenceMatchMessage);
+    connection.indexVersion = indexVersion;
+  }
+}
+
+function getWorkerErrorDetail(error: unknown): string {
+  return error instanceof Error
+    ? `${error.name}: ${error.message}`
+    : String(error);
 }
 
 export function FeatureReferenceDiscoveryPlugin({
@@ -483,9 +584,157 @@ export function FeatureReferenceDiscoveryPlugin({
     };
   }
   const referenceIndex = referenceIndexCache.current.index;
+  const workerRef = useRef<PasteWorkerConnection | null>(null);
+  const pasteRevision = useRef(0);
+  const stopWorker = useCallback(() => {
+    workerRef.current?.worker.terminate();
+    workerRef.current = null;
+  }, []);
+  const failWorker = useCallback(
+    (cause: string) => {
+      stopWorker();
+      logger.warn("editor", "Passive reference matching worker failed", {
+        cause,
+      });
+    },
+    [stopWorker],
+  );
+
+  useLayoutEffect(
+    () => stopWorker,
+    [stopWorker, editor, organizationId, projectId],
+  );
+
+  useLayoutEffect(() => {
+    if (workerRef.current) {
+      try {
+        refreshWorkerIndex(
+          workerRef.current,
+          sourceFingerprint,
+          referenceIndex,
+        );
+      } catch (error) {
+        failWorker(getWorkerErrorDetail(error));
+      }
+    }
+
+    return () => {
+      pasteRevision.current += 1;
+    };
+  }, [
+    editor,
+    organizationId,
+    projectId,
+    sourceFingerprint,
+    referenceIndex,
+    failWorker,
+  ]);
+
+  const scanPaste = useCallback(
+    (runs: PasteRun[]) => {
+      if (runs.length === 0) {
+        return;
+      }
+
+      const requestId = pasteRevision.current;
+      const indexVersion = sourceFingerprint;
+      const runsById = new Map(runs.map((run) => [run.runId, run]));
+      const apply = (result: ReferenceMatchResult) => {
+        if (
+          result.requestId !== requestId ||
+          result.indexVersion !== indexVersion ||
+          pasteRevision.current !== requestId
+        ) {
+          return;
+        }
+
+        updateWithDetectorTag(editor, () => {
+          if (
+            pasteRevision.current !== requestId ||
+            editor.isComposing() ||
+            isExplicitCommandInteractionActive(editor)
+          ) {
+            return;
+          }
+
+          for (const { runId, matches } of result.runs) {
+            const run = runsById.get(runId);
+            const node = run && $getCurrentPasteNode(run);
+            if (node) {
+              $applyMatchRanges($mergePreviousMatchForRescan(node), matches);
+            }
+          }
+        });
+      };
+
+      let awaitingReply = true;
+      const fallback = (cause: string) => {
+        failWorker(cause);
+
+        if (awaitingReply && pasteRevision.current === requestId) {
+          apply({
+            requestId,
+            indexVersion,
+            runs: runs.map(({ runId, text }) => ({
+              runId,
+              matches: findCompletedFeatureReferenceMatches(
+                text,
+                referenceIndex,
+              ),
+            })),
+          });
+        }
+      };
+
+      try {
+        const connection = workerRef.current ?? {
+          worker: new Worker(
+            new URL(
+              "../../data/featureReferenceMatch.worker.ts",
+              import.meta.url,
+            ),
+            { type: "module" },
+          ),
+          indexVersion: null,
+        };
+        workerRef.current = connection;
+        const { worker } = connection;
+        worker.onmessage = (event: MessageEvent<ReferenceMatchResult>) => {
+          if (
+            workerRef.current === connection &&
+            event.data.requestId === requestId
+          ) {
+            awaitingReply = false;
+            apply(event.data);
+          }
+        };
+        worker.onerror = (event) => {
+          if (workerRef.current === connection) {
+            fallback(event.message || "Worker error without a message");
+          }
+        };
+        worker.onmessageerror = () => {
+          if (workerRef.current === connection) {
+            fallback("Worker response could not be deserialized");
+          }
+        };
+
+        refreshWorkerIndex(connection, indexVersion, referenceIndex);
+        worker.postMessage({
+          type: "match",
+          requestId,
+          indexVersion,
+          runs: runs.map(({ runId, text }) => ({ runId, text })),
+        } satisfies ReferenceMatchMessage);
+      } catch (error) {
+        fallback(getWorkerErrorDetail(error));
+      }
+    },
+    [editor, referenceIndex, sourceFingerprint, failWorker],
+  );
   const currentCandidates = useMemo(
     () => getCurrentMatchCandidates(activeMatch, referenceIndex),
-    [activeMatch, referenceIndex]
+    [activeMatch, referenceIndex],
   );
 
   const dismissCandidateList = useCallback(() => {
@@ -504,7 +753,7 @@ export function FeatureReferenceDiscoveryPlugin({
         const sourceText = node.getSourceText();
         const currentMatch = findCompletedFeatureReferenceMatches(
           sourceText,
-          referenceIndex
+          referenceIndex,
         ).find(
           (match) =>
             match.start === 0 &&
@@ -517,9 +766,9 @@ export function FeatureReferenceDiscoveryPlugin({
                 .some(
                   (key) =>
                     key.entityType === candidate.entityType &&
-                    key.entityId === candidate.id
-                )
-            )
+                    key.entityId === candidate.id,
+                ),
+            ),
         );
         if (!currentMatch) return;
 
@@ -543,14 +792,14 @@ export function FeatureReferenceDiscoveryPlugin({
       setSelectedIndex(0);
       setActiveMatch(nextActiveMatch);
     },
-    [editor, referenceIndex]
+    [editor, referenceIndex],
   );
 
   const commitCandidate = useCallback(
     (
       candidate: FeatureReferenceCandidate,
       targetMatch = activeMatch,
-      preserveMatchTraversal = false
+      preserveMatchTraversal = false,
     ) => {
       if (!targetMatch || !referenceIndex) return;
 
@@ -559,12 +808,12 @@ export function FeatureReferenceDiscoveryPlugin({
             editor
               .getRootElement()
               ?.querySelectorAll<HTMLElement>(
-                ".feature-reference-match-node"
-              ) ?? []
+                ".feature-reference-match-node",
+              ) ?? [],
           )
         : [];
       const activeElementIndex = matchElements.indexOf(
-        targetMatch.anchorElement
+        targetMatch.anchorElement,
       );
       const nextMatchElement =
         activeElementIndex >= 0 ? matchElements[activeElementIndex + 1] : null;
@@ -588,14 +837,14 @@ export function FeatureReferenceDiscoveryPlugin({
             const currentText = node.getTextContent();
             const currentMatch = findCompletedFeatureReferenceMatches(
               currentText,
-              referenceIndex
+              referenceIndex,
             ).find(
               (match) =>
                 match.start === 0 &&
                 match.end === currentText.length &&
                 match.normalizedTitle === targetMatch.normalizedTitle &&
                 match.matchKind === targetMatch.matchKind &&
-                match.matchRank === targetMatch.matchRank
+                match.matchRank === targetMatch.matchRank,
             );
             if (!currentMatch) return false;
 
@@ -606,14 +855,14 @@ export function FeatureReferenceDiscoveryPlugin({
                 .some(
                   (key) =>
                     key.entityType === candidate.entityType &&
-                    key.entityId === candidate.id
+                    key.entityId === candidate.id,
                 ) &&
               node.getMatchKind() === targetMatch.matchKind &&
               node.getMatchRank() === targetMatch.matchRank &&
               currentMatch.candidates.some(
                 (currentCandidate) =>
                   currentCandidate.entityType === candidate.entityType &&
-                  currentCandidate.id === candidate.id
+                  currentCandidate.id === candidate.id,
               )
             );
           },
@@ -628,7 +877,7 @@ export function FeatureReferenceDiscoveryPlugin({
         });
       }
     },
-    [activeMatch, editor, recordRecentSelection, referenceIndex]
+    [activeMatch, editor, recordRecentSelection, referenceIndex],
   );
 
   const activateMatchFromKeyboard = useCallback(
@@ -641,13 +890,13 @@ export function FeatureReferenceDiscoveryPlugin({
         const sourceText = node.getSourceText();
         const currentMatch = findCompletedFeatureReferenceMatches(
           sourceText,
-          referenceIndex
+          referenceIndex,
         ).find(
           (match) =>
             match.start === 0 &&
             match.end === sourceText.length &&
             match.matchKind === node.getMatchKind() &&
-            match.matchRank === node.getMatchRank()
+            match.matchRank === node.getMatchRank(),
         );
         if (!currentMatch) return;
 
@@ -664,7 +913,7 @@ export function FeatureReferenceDiscoveryPlugin({
 
       const candidates = getCurrentMatchCandidates(
         nextActiveMatch,
-        referenceIndex
+        referenceIndex,
       );
       if (candidates.length === 1 && nextActiveMatch) {
         commitCandidate(candidates[0]!, nextActiveMatch, true);
@@ -672,7 +921,7 @@ export function FeatureReferenceDiscoveryPlugin({
       }
       openCandidateList(anchorElement);
     },
-    [commitCandidate, editor, openCandidateList, referenceIndex]
+    [commitCandidate, editor, openCandidateList, referenceIndex],
   );
 
   const handleListKeyDown = useCallback(
@@ -686,7 +935,7 @@ export function FeatureReferenceDiscoveryPlugin({
         setSelectedIndex(
           (currentIndex) =>
             (currentIndex + direction + currentCandidates.length) %
-            currentCandidates.length
+            currentCandidates.length,
         );
         return;
       }
@@ -711,14 +960,14 @@ export function FeatureReferenceDiscoveryPlugin({
       currentCandidates,
       dismissCandidateList,
       selectedIndex,
-    ]
+    ],
   );
 
   useEffect(() => {
     const getMatchElement = (target: EventTarget | null): HTMLElement | null =>
       target instanceof Element
         ? (target.closest(
-            ".feature-reference-match-node"
+            ".feature-reference-match-node",
           ) as HTMLElement | null)
         : null;
     const handleClick = (event: MouseEvent): void => {
@@ -736,8 +985,8 @@ export function FeatureReferenceDiscoveryPlugin({
 
       const matchElements = Array.from(
         rootElement.querySelectorAll<HTMLElement>(
-          ".feature-reference-match-node"
-        )
+          ".feature-reference-match-node",
+        ),
       );
       const currentMatchElement = getMatchElement(event.target);
       const currentIndex = currentMatchElement
@@ -748,7 +997,7 @@ export function FeatureReferenceDiscoveryPlugin({
         : getMatchElementBesideCaret(
             rootElement,
             matchElements,
-            event.shiftKey ? "before" : "after"
+            event.shiftKey ? "before" : "after",
           );
       if (!nextMatchElement) return;
 
@@ -800,7 +1049,7 @@ export function FeatureReferenceDiscoveryPlugin({
         .map((node) =>
           $isFeatureReferenceMatchNode(node)
             ? $unwrapFeatureReferenceMatch(node)
-            : node
+            : node,
         );
 
       if (
@@ -850,7 +1099,7 @@ export function FeatureReferenceDiscoveryPlugin({
         forcedScanReasonRef.current = getPasteScanReason(event);
         return false;
       },
-      COMMAND_PRIORITY_HIGH
+      COMMAND_PRIORITY_HIGH,
     );
   }, [editor]);
 
@@ -861,7 +1110,7 @@ export function FeatureReferenceDiscoveryPlugin({
         forcedScanReasonRef.current = "enter";
         return false;
       },
-      COMMAND_PRIORITY_HIGH
+      COMMAND_PRIORITY_HIGH,
     );
   }, [editor]);
 
@@ -872,8 +1121,11 @@ export function FeatureReferenceDiscoveryPlugin({
 
         const forcedScanReason = forcedScanReasonRef.current;
         forcedScanReasonRef.current = null;
-        if (forcedScanReason === "skip-paste") return;
-        if (dirtyElements.size === 0 && dirtyLeaves.size === 0) return;
+        const contentUpdate = dirtyElements.size > 0 || dirtyLeaves.size > 0;
+        if (contentUpdate || forcedScanReason || tags.has(HISTORIC_TAG)) {
+          pasteRevision.current += 1;
+        }
+        if (forcedScanReason === "skip-paste" || !contentUpdate) return;
         if (
           !referenceIndex ||
           editor.isComposing() ||
@@ -909,13 +1161,24 @@ export function FeatureReferenceDiscoveryPlugin({
               forcedScanReason ||
               didInsertFeatureReferenceCompletionBoundary(
                 previousText,
-                node.getTextContent()
+                node.getTextContent(),
               )
             ) {
               dirtyTextNodeKeys.push(key);
             }
           }
         });
+
+        if (
+          forcedScanReason === "paste" &&
+          editedTransientNodeKeys.length === 0
+        ) {
+          const runs = editorState.read(() =>
+            dirtyTextNodeKeys.flatMap($snapshotPasteRun),
+          );
+          scanPaste(runs);
+          return;
+        }
 
         updateWithDetectorTag(editor, () => {
           if (editedTransientNodeKeys.length > 0) {
@@ -937,7 +1200,7 @@ export function FeatureReferenceDiscoveryPlugin({
           }
           if (forcedScanReason === "enter") {
             for (const node of $getTextNodesForDirtyElements(
-              new Set(dirtyElements.keys())
+              new Set(dirtyElements.keys()),
             )) {
               nodesToScan.set(node.getKey(), node);
             }
@@ -946,13 +1209,13 @@ export function FeatureReferenceDiscoveryPlugin({
           for (const node of nodesToScan.values()) {
             $applyMatchesToTextNode(
               $mergePreviousMatchForRescan(node),
-              referenceIndex
+              referenceIndex,
             );
           }
         });
-      }
+      },
     );
-  }, [editor, referenceIndex]);
+  }, [editor, referenceIndex, scanPaste]);
 
   if (!activeMatch || currentCandidates.length === 0) return null;
 
