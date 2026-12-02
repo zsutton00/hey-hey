@@ -826,18 +826,18 @@ describe("TaskPage data debug tab", () => {
     expect(screen.getByText("Feature Tree")).toBeInTheDocument();
     expect(screen.getByText("Related Card")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Versions" }),
+      screen.getByRole("button", { name: "Future Revisions" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("dependent-futures")).not.toBeInTheDocument();
   });
 
-  it("shows the total number of linked revisions on the Versions tab", () => {
+  it("shows the total number of linked revisions on the Future Revisions tab", () => {
     mockVersionsCount = 23;
     mockActiveTab = "task";
     renderTaskPage("/projects/project-1/initiatives/initiative-1/tasks/task-1");
 
     expect(
-      screen.getByRole("button", { name: "Versions (23)" }),
+      screen.getByRole("button", { name: "Future Revisions (23)" }),
     ).toBeInTheDocument();
   });
 
