@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { RunEventStore } from '../run-event-store';
-import type { DurableRunEvent } from '../durable-events';
+import { MAX_PROMPT_BYTES, type DurableRunEvent } from '../durable-events';
 import type { RunEventLogRead } from '../types';
 
 let root: string;
@@ -175,6 +175,18 @@ describe('RunEventStore', () => {
     await expect(fs.access(path.join(root, 'run-1.jsonl'))).rejects.toMatchObject({
       code: 'ENOENT',
     });
+  });
+
+  it('rejects an oversized prompt with its byte size and the durable limit', async () => {
+    const store = new RunEventStore((runId) => path.join(root, `${runId}.jsonl`));
+    const prompt = 'x'.repeat(MAX_PROMPT_BYTES + 10);
+    const oversized = event({
+      payload: { ...event().payload, prompt } as DurableRunEvent['payload'],
+    });
+
+    await expect(store.appendEvent('run-1', oversized)).rejects.toThrow(
+      `prompt is ${MAX_PROMPT_BYTES + 10} bytes; durable limit is ${MAX_PROMPT_BYTES} bytes`,
+    );
   });
 
   it('fails closed when an authoritative file contains malformed JSON', async () => {
