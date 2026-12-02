@@ -15,11 +15,14 @@ export function DependentFutures({
   projectId,
   taskId,
   inVersionsTab = false,
+  listsOwnVersions = true,
 }: {
   organizationId: string;
   projectId: string;
   taskId: string;
   inVersionsTab?: boolean;
+  /** In the tab: true lists this item's own future revisions; false lists revisions waiting on this item's work. */
+  listsOwnVersions?: boolean;
 }) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
@@ -28,10 +31,12 @@ export function DependentFutures({
     organizationId,
     projectId,
     {
-      completionDependencyId: taskId,
+      ...(inVersionsTab && listsOwnVersions
+        ? { futureTargetEntityId: taskId }
+        : { completionDependencyId: taskId }),
+      ...(inVersionsTab && { refetchOnMount: true }),
       offset,
       limit: PAGE_SIZE,
-      ...(inVersionsTab && { refetchOnMount: true }),
     },
   );
 
@@ -61,10 +66,15 @@ export function DependentFutures({
         loading={isLoading && (!inVersionsTab || data.length === 0)}
         emptyMessage={
           inVersionsTab
-            ? t(
-                "workItem.versionsEmpty",
-                "No revisions are waiting on this item.",
-              )
+            ? listsOwnVersions
+              ? t(
+                  "workItem.versionsEmpty",
+                  "This item has no upcoming versions.",
+                )
+              : t(
+                  "workItem.futureRevisionsEmpty",
+                  "No revisions are waiting on this item.",
+                )
             : undefined
         }
         getTargetName={

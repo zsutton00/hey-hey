@@ -19,6 +19,7 @@ import { useDataLayerQuery } from "../query/useDataLayerQuery";
 
 export interface UseProposalsOptions extends CollectionHookOptions<ProposalResponseDto> {
   completionDependencyId?: string;
+  futureTargetEntityId?: string;
   type?: ProposalType;
   action?: ProposalAction;
   status?: ProposalStatus;
@@ -42,6 +43,7 @@ export function useProposals(
 ): UseProposalsReturn {
   const {
     completionDependencyId,
+    futureTargetEntityId,
     type,
     action,
     status,
@@ -59,6 +61,7 @@ export function useProposals(
   const { result, state } = useDataLayerQuery(
     proposalsQueryOptions(organizationId ?? "", projectId ?? "", {
       completionDependencyId,
+      futureTargetEntityId,
       type,
       action,
       status,

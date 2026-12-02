@@ -429,12 +429,16 @@ const payloadSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('run_started'),
       mode: z.enum(['prompt', 'resume']),
-      prompt: z
-        .string()
-        .refine(
-          (value) => Buffer.byteLength(value, 'utf8') <= MAX_PROMPT_BYTES,
-          'Prompt exceeds durable limit.',
-        ),
+      prompt: z.string().check((ctx) => {
+        const promptBytes = Buffer.byteLength(ctx.value, 'utf8');
+        if (promptBytes > MAX_PROMPT_BYTES) {
+          ctx.issues.push({
+            code: 'custom',
+            input: ctx.value,
+            message: `Prompt exceeds durable limit: prompt is ${String(promptBytes)} bytes; durable limit is ${String(MAX_PROMPT_BYTES)} bytes.`,
+          });
+        }
+      }),
       adapterId: boundedString(512),
       repositoryPath: boundedString(4096),
       provider: providerSchema,

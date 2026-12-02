@@ -210,6 +210,7 @@ export class ProposalController {
   })
   @ApiQuery({ name: 'targetEntityId', required: false })
   @ApiQuery({ name: 'completionDependencyId', required: false, format: 'uuid' })
+  @ApiQuery({ name: 'futureTargetEntityId', required: false, format: 'uuid' })
   @ApiQuery({ name: 'validationSessionId', required: false })
   @ApiQuery({ name: 'windowStart', required: false, type: String })
   @ApiQuery({ name: 'windowEnd', required: false, type: String })

@@ -59,6 +59,11 @@ export class QueryProposalsDto {
   @IsUUID()
   completionDependencyId?: string;
 
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  futureTargetEntityId?: string;
+
   @ApiPropertyOptional({ enum: ProposalType })
   @IsOptional()
   @IsEnum(ProposalType)

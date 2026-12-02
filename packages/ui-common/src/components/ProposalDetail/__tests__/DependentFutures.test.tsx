@@ -209,6 +209,67 @@ function withQueryClient() {
   };
 }
 
+it("lists the item's own upcoming versions, not revisions waiting on its work", async () => {
+  allowEmptyNameLookup();
+  globalThis.mswServer.use(
+    http.get(proposalsEndpoint, ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      return params.get("futureTargetEntityId") === "work" &&
+        !params.has("completionDependencyId")
+        ? proposalPage([{ ...proposal, title: "Next version of this item" }])
+        : proposalPage([{ ...proposal, title: "Another item's revision" }]);
+    }),
+  );
+  render(versions("work"), { wrapper: withQueryClient() });
+  expect(
+    await screen.findByRole("heading", { name: "Next version of this item" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Another item's revision" }),
+  ).not.toBeInTheDocument();
+});
+
+it("lists revisions of other items waiting on a task's work, named by the affected item", async () => {
+  globalThis.mswServer.use(
+    http.post("*/api/v1/organizations/org/entities/names", () =>
+      HttpResponse.json([
+        {
+          entityId: "feature",
+          entityType: "TASK",
+          entityName: "Affected feature",
+        },
+      ]),
+    ),
+    http.get(proposalsEndpoint, ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      return params.get("completionDependencyId") === "task" &&
+        !params.has("futureTargetEntityId")
+        ? proposalPage([
+            {
+              ...proposal,
+              id: "dependent",
+              targetEntityId: "feature",
+              targetEntityType: "TASK",
+            },
+          ])
+        : proposalPage([]);
+    }),
+  );
+  render(
+    <DependentFutures
+      organizationId="org"
+      projectId="project"
+      taskId="task"
+      inVersionsTab
+      listsOwnVersions={false}
+    />,
+    { wrapper: withQueryClient() },
+  );
+  const row = (await screen.findByText("Affected feature")).closest("a")!;
+  expect(row).toHaveAttribute("href", "/projects/project/proposals/dependent");
+  expect(within(row).getByText("Reviewed direction")).toBeVisible();
+});
+
 it("refreshes linked versions once per activation and keeps cached rows visible", async () => {
   const requests: string[] = [];
   let finishRefresh!: () => void;
@@ -241,7 +302,7 @@ it("refreshes linked versions once per activation and keeps cached rows visible"
     ),
     http.get(proposalsEndpoint, async ({ request }) => {
       const dependency = new URL(request.url).searchParams.get(
-        "completionDependencyId",
+        "futureTargetEntityId",
       );
       requests.push(dependency ?? "");
       if (requests.length === 1) {
@@ -313,7 +374,7 @@ it("explains when no revisions are linked", async () => {
   globalThis.mswServer.use(http.get(proposalsEndpoint, () => proposalPage([])));
   render(versions("work"), { wrapper: withQueryClient() });
   expect(
-    await screen.findByText("No revisions are waiting on this item."),
+    await screen.findByText("This item has no upcoming versions."),
   ).toBeVisible();
 });
 

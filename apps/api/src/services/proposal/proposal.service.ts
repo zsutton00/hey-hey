@@ -1534,23 +1534,31 @@ export class ProposalService {
       },
     });
 
-    const dependentFutures = query.completionDependencyId
-      ? await this.prisma.db.proposalFuture.findMany({
-          where: {
-            organizationId,
-            projectId,
-            dependencies: {
-              some: { targetEntityId: query.completionDependencyId },
+    const matchingFutures =
+      query.completionDependencyId || query.futureTargetEntityId
+        ? await this.prisma.db.proposalFuture.findMany({
+            where: {
+              organizationId,
+              projectId,
+              ...(query.completionDependencyId
+                ? {
+                    dependencies: {
+                      some: { targetEntityId: query.completionDependencyId },
+                    },
+                  }
+                : {}),
+              ...(query.futureTargetEntityId
+                ? { targetEntityId: query.futureTargetEntityId }
+                : {}),
             },
-          },
-          select: { latestProposalId: true },
-        })
-      : undefined;
+            select: { latestProposalId: true },
+          })
+        : undefined;
     const where: Prisma.ProposalWhereInput = {
-      ...(dependentFutures
+      ...(matchingFutures
         ? {
             id: {
-              in: dependentFutures.map((future) => future.latestProposalId),
+              in: matchingFutures.map((future) => future.latestProposalId),
             },
           }
         : {}),

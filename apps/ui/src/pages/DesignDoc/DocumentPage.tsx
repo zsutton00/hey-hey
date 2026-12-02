@@ -4,6 +4,7 @@ import { WebPathService } from "@hey-hey/ui-common";
 import { TERMS } from "@hey-hey/ui-common/i18n";
 import {
   CapsuleAction,
+  DependentFutures,
   DesignDocMetadata,
   DesignDocReadView,
   DiscussCapsuleAction,
@@ -21,6 +22,7 @@ import {
   useDesignDoc,
   useFullEntityContext,
   useProject,
+  useProposals,
   useUpdateDesignDoc,
 } from "@hey-hey/ui-common/data";
 import type { AgentSessionDto } from "@hey-hey/contracts/api";
@@ -107,6 +109,7 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
       "document",
       "tasks",
       "linked",
+      "versions",
       "sessions",
       "conversations",
       "admin",
@@ -157,6 +160,16 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
       entityId: documentId ?? "",
       enabled: !!currentOrgId && !!projectId && !!documentId,
     });
+
+  const { pagination: versionsPagination } = useProposals(
+    currentOrgId,
+    projectId,
+    {
+      futureTargetEntityId: documentId,
+      enabled: !!documentId && activeTab !== "versions",
+    },
+  );
+  const versionsCount = versionsPagination?.total ?? 0;
 
   const linkedTasks: ContextRelatedEntityDto[] = (
     fullContext?.relatedEntities ?? []
@@ -372,6 +385,13 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
     { value: "document", label: "Document" },
     { value: "tasks", label: tasksTabLabel },
     { value: "linked", label: "Linked Documents" },
+    {
+      value: "versions",
+      label:
+        versionsCount > 0
+          ? `${t("workItem.versions", "Versions")} (${versionsCount})`
+          : t("workItem.versions", "Versions"),
+    },
     { value: "sessions", label: "Agent Sessions" },
     { value: "conversations", label: "Conversations" },
     { value: "admin", label: "Admin" },
@@ -605,6 +625,21 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
                     designDocId={documentData.id}
                     enableFilters={true}
                     emptyMessage="No linked documents found."
+                  />
+                }
+              />
+            )}
+
+            {activeTab === "versions" && currentOrgId && projectId && (
+              <DetailPageBody
+                sidebar={null}
+                content={
+                  <DependentFutures
+                    key={documentData.id}
+                    organizationId={currentOrgId}
+                    projectId={projectId}
+                    taskId={documentData.id}
+                    inVersionsTab
                   />
                 }
               />
