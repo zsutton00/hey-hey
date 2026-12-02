@@ -362,6 +362,7 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
       version,
       type: 'module',
       main: 'dist/main.mjs',
+      supportsDesktopProfile: true,
     }),
   );
   await writeFile(join(resources, 'desktop-update-url'), channel.href);

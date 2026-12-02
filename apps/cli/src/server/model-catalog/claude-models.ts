@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { logClaudeLaunch } from '../../agent-runtime/node/claude-launch-diagnostics';
 import { z } from 'zod';
 import type { CapabilityCatalogModel } from '../../shared/runtime/components/AgentSession/capabilityCatalog';
 import { JsonLineProcess } from './provider-process';
@@ -80,11 +81,13 @@ export class ClaudeModelReader implements ProviderModelReader {
     const env = { ...process.env };
     delete env['CLAUDECODE'];
     // Run from a neutral directory so project settings never shape the answer.
+    const cwd = tmpdir();
+    logClaudeLaunch('model_discovery', 'claude', cwd, env);
     const claude = new JsonLineProcess(
       this.displayName,
       'claude',
       ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
-      { cwd: tmpdir(), env },
+      { cwd, env },
     );
     try {
       const answer = claude.expect(

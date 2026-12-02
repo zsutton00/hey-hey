@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -798,7 +798,13 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
   }
 
   private nodeEnvironment(extra: Record<string, string>): Record<string, string> {
-    return { ...this.baseEnvironment(), ELECTRON_RUN_AS_NODE: '1', ...extra };
+    const logLevel = process.env['LOG_LEVEL'];
+    return {
+      ...this.baseEnvironment(),
+      ELECTRON_RUN_AS_NODE: '1',
+      ...(logLevel ? { LOG_LEVEL: logLevel } : {}),
+      ...extra,
+    };
   }
 
   private async startApi(
@@ -914,6 +920,8 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
         cwd: worker.cwd,
         ...(this.options.onBridgeMessage ? { onMessage: this.options.onBridgeMessage } : {}),
         env: this.nodeEnvironment({
+          // Provider CLIs use the Mac account name when looking up their credentials.
+          USER: userInfo().username,
           PATH: bridgePath,
           HEYHEY_LOCAL_PROFILE: this.profile.directory,
           HEYHEY_SERVER_PORT: String(endpoints.ports.bridge),

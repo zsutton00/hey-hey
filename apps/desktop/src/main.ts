@@ -52,7 +52,8 @@ import { workspaceNavigation } from './workspace-navigation.ts';
 
 const logger = new StructuredServerLogger({}, { component: 'desktop-shell' });
 const here = fileURLToPath(new URL('.', import.meta.url));
-const profileDirectory = join(app.getPath('appData'), 'HeyHey');
+const profileDirectory =
+  process.env['HEYHEY_DESKTOP_PROFILE'] || join(app.getPath('appData'), 'HeyHey');
 const initialWindowSize = { width: 1280, height: 860 };
 
 /** Electron's own clipboard; success is confirmed by reading the text back. */
@@ -605,6 +606,8 @@ class DesktopShell {
     const window = new BrowserWindow({
       ...initialWindowSize,
       title: 'Hey Hey',
+      show: false,
+      backgroundColor: '#333',
       webPreferences: {
         preload: join(here, 'workspace-preload.cjs'),
         contextIsolation: true,
@@ -632,10 +635,33 @@ class DesktopShell {
     window.on('closed', () => {
       this.workspaceWindow = undefined;
     });
-    void window.loadURL(url);
+    window.once('ready-to-show', () => {
+      window.show();
+      this.startupWindow?.close();
+    });
     this.workspaceWindow = window;
     this.releaseSplash();
-    this.startupWindow?.close();
+    void window.loadURL(url).catch((error: unknown) => {
+      if (window.isDestroyed()) {
+        return;
+      }
+      // A newer workspace navigation can supersede the initial load.
+      const networkCode =
+        error instanceof Error && 'code' in error && typeof error.code === 'string'
+          ? /^ERR_[A-Z0-9_]{1,64}$/.exec(error.code)?.[0]
+          : undefined;
+      if (networkCode === 'ERR_ABORTED') {
+        return;
+      }
+      logger.error('local.native.workspace_load_failed', {
+        cause: networkCode ?? safeStartupCause(error).code,
+      });
+      window.destroy();
+      dialog.showErrorBox(
+        'Hey Hey could not open the workspace',
+        'Try opening Hey Hey from the Dock again.',
+      );
+    });
   }
 
   private configureWorkspaceNavigation(window: BrowserWindow, origin: string): void {

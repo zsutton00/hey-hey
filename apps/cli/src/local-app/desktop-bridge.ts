@@ -415,7 +415,6 @@ async function run(): Promise<void> {
     );
   }
 
-  process.env['HEYHEY_API_URL'] = webOrigin;
   process.env['HEYHEY_CONTROLLER_ORIGIN'] = webOrigin;
   process.env['HEYHEY_CONTROLLER_RP_ID'] = LOCAL_WEB_RP_ID;
   const installation = new BundleInstallation(directory);
