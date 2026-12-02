@@ -60,21 +60,40 @@ export const CatalogMachineRequiredAlert = ({
   </Alert>
 );
 
-/** The CLI's explanation for each installed provider that reported zero models. */
-export const CatalogNotices = ({ testIdPrefix }: { testIdPrefix: string }) => (
+/**
+ * The CLI's explanation for each installed provider that reported zero models.
+ * OpenCode is optional: when a selection exists (`selectedProvider` is given),
+ * its notice shows only while OpenCode is the selected provider.
+ */
+export const CatalogNotices = ({
+  testIdPrefix,
+  selectedProvider,
+}: {
+  testIdPrefix: string;
+  selectedProvider?: ConversationStartRunRequestDtoProviderEnum;
+}) => (
   <>
-    {listCatalogNotices().map(({ provider, notice }) => (
-      <Alert
-        key={provider}
-        severity="info"
-        icon={
-          provider === "antigravity" ? <AntigravityIcon size={22} /> : undefined
-        }
-        data-testid={`${testIdPrefix}-catalog-notice-${provider}`}
-      >
-        {notice}
-      </Alert>
-    ))}
+    {listCatalogNotices()
+      .filter(
+        ({ provider }) =>
+          provider !== "opencode" ||
+          selectedProvider === undefined ||
+          selectedProvider === "opencode",
+      )
+      .map(({ provider, notice }) => (
+        <Alert
+          key={provider}
+          severity="info"
+          icon={
+            provider === "antigravity" ? (
+              <AntigravityIcon size={22} />
+            ) : undefined
+          }
+          data-testid={`${testIdPrefix}-catalog-notice-${provider}`}
+        >
+          {notice}
+        </Alert>
+      ))}
   </>
 );
 
@@ -245,7 +264,10 @@ export const RuntimeModelSelector = ({
         model={reconciledSelection.model}
         reasoningEffort={reconciledSelection.reasoningEffort}
       />
-      <CatalogNotices testIdPrefix={testIdPrefix} />
+      <CatalogNotices
+        testIdPrefix={testIdPrefix}
+        selectedProvider={reconciledSelection.provider}
+      />
     </Stack>
   );
 };

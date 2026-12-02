@@ -138,6 +138,36 @@ describe("ModelSelector", () => {
     expect(notice).toHaveTextContent("Antigravity runner not available.");
   });
 
+  it("hides OpenCode's notice unless OpenCode is the selected provider", () => {
+    setCapabilityCatalogForTests([
+      {
+        provider: "opencode",
+        models: [],
+        notice: "OpenCode could not report its models: spawn ENOEXEC",
+      },
+    ]);
+
+    const { rerender } = render(
+      <CatalogNotices
+        testIdPrefix="model-selector"
+        selectedProvider="claude"
+      />,
+    );
+    expect(
+      screen.queryByTestId("model-selector-catalog-notice-opencode"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <CatalogNotices
+        testIdPrefix="model-selector"
+        selectedProvider="opencode"
+      />,
+    );
+    expect(
+      screen.getByTestId("model-selector-catalog-notice-opencode"),
+    ).toBeInTheDocument();
+  });
+
   it("renders the controlled provider, model, and effort values", () => {
     render(
       <ModelSelector

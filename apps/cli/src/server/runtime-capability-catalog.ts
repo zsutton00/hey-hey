@@ -1,5 +1,6 @@
 import {
   installCapabilityCatalog,
+  OPENCODE_DEFAULT_MODEL_ID,
   validateCapabilityCatalogRows,
   type CapabilityCatalogModel,
   type CapabilityCatalogRow,
@@ -237,7 +238,13 @@ export class RuntimeCapabilityCatalogLifecycle {
       const state = this.states.get(reader.provider);
       if (state === undefined || state.status === 'not_installed') return [];
       if (state.status === 'ready') return [{ provider: reader.provider, models: state.models }];
-      return [{ provider: reader.provider, models: [], notice: state.notice }];
+      // OpenCode is optional: a failed one stays selectable with its Default model, and its
+      // notice is shown only once the user selects it.
+      const models: CapabilityCatalogModel[] =
+        reader.provider === 'opencode' && state.status === 'failed'
+          ? [{ id: OPENCODE_DEFAULT_MODEL_ID, label: 'Default', efforts: [] }]
+          : [];
+      return [{ provider: reader.provider, models, notice: state.notice }];
     });
   }
 }
