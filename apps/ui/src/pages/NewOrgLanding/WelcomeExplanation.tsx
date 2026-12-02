@@ -135,9 +135,14 @@ export function WelcomeExplanation({
         }}
       >
         <Typography
-          color="text.secondary"
           data-testid="welcome-explanation-caption"
-          sx={{ maxWidth: "32rem", mx: "auto", mb: 1.5, textAlign: "center" }}
+          sx={{
+            color: "var(--branded-line)",
+            maxWidth: "32rem",
+            mx: "auto",
+            mb: 1.5,
+            textAlign: "center",
+          }}
         >
           {section.caption}
         </Typography>

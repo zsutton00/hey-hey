@@ -27,10 +27,9 @@ export function WelcomeIntroduction() {
       </Typography>
       <Typography
         variant="body1"
-        color="text.secondary"
         textAlign="center"
         data-testid="new-org-landing-intro-body"
-        sx={{ maxWidth: 560, lineHeight: 1.6 }}
+        sx={{ color: "var(--branded-line)", maxWidth: 560, lineHeight: 1.6 }}
       >
         {t(
           "newOrgLanding.intro.body",

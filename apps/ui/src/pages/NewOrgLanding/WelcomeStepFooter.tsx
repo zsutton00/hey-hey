@@ -59,7 +59,7 @@ export function WelcomeStepFooter({
             />
           ))}
         </Stack>
-        <Typography variant="caption" color="text.secondary">
+        <Typography variant="caption" sx={{ color: "var(--branded-line)" }}>
           {t("newOrgLanding.stepper.count", { step: index + 1, total: count })}
         </Typography>
       </Stack>
