@@ -38,7 +38,27 @@ function readCommand(command, args) {
   return run(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 }
 
-function copy(source, destination, excluded = []) {
+/**
+ * Files a worker never reads while running: source maps, type declarations, build caches, tests
+ * and test mocks. Nothing collects stack traces from installed apps, so maps would go unused.
+ */
+function isDevelopmentFile(name) {
+  return (
+    /\.(map|d\.[cm]?ts|tsbuildinfo)$/.test(name) ||
+    /\.(test|spec)\.[cm]?js$/.test(name) ||
+    ['__mocks__', '__tests__'].includes(name)
+  );
+}
+
+/**
+ * The API loads Prisma's native query engine. Its WebAssembly engines for every database
+ * serve only Prisma's edge and wasm clients.
+ */
+function isUnusedPrismaEngine(parent, name) {
+  return parent.endsWith('/@prisma/client/runtime') && /^query_(engine|compiler)_bg\./.test(name);
+}
+
+function copy(source, destination, { excluded = [], runtimeOnly = false } = {}) {
   return cp(source, destination, {
     recursive: true,
     dereference: false,
@@ -47,13 +67,13 @@ function copy(source, destination, excluded = []) {
       const name = basename(path);
       const parent = dirname(path);
       const foreignBcrypt = parent.endsWith('/bcrypt/prebuilds') && name !== 'darwin-arm64';
-      const foreignTemporal =
-        parent.endsWith('/@temporalio/core-bridge/releases') && name !== 'aarch64-apple-darwin';
+      const developmentOnly =
+        runtimeOnly && (isDevelopmentFile(name) || isUnusedPrismaEngine(parent, name));
       return (
         !excluded.includes(path) &&
         !['.bin', '.DS_Store'].includes(name) &&
         !foreignBcrypt &&
-        !foreignTemporal
+        !developmentOnly
       );
     },
   });
@@ -69,6 +89,22 @@ function resolveInstalledPackage(requireFrom, production, name) {
       return packagePath;
     }
   }
+}
+
+/**
+ * Installed packages the desktop API never loads, left out with everything only they pull in.
+ * - @temporalio/worker: only the hosted worker entry (src/worker.ts) runs it; leaving it out
+ *   also drops its native core bridge, SWC and webpack. The API keeps Temporal's client.
+ * - prisma, typescript: optional peers of @prisma/client used to generate the client at build
+ *   time. The generated client and its native engine are copied separately.
+ * - swagger-ui-dist: @nestjs/swagger loads it only to serve a docs page, which the API never does.
+ * - @types/*: type declarations only.
+ */
+function isExcludedFromDesktop(name) {
+  return (
+    ['@temporalio/worker', 'prisma', 'typescript', 'swagger-ui-dist'].includes(name) ||
+    name.startsWith('@types/')
+  );
 }
 
 async function copyApiPackageTree(production, target) {
@@ -89,6 +125,10 @@ async function copyApiPackageTree(production, target) {
       ...Object.keys(peerDependencies),
     ]);
     for (const name of names) {
+      if (isExcludedFromDesktop(name)) {
+        continue;
+      }
+
       const installed = resolveInstalledPackage(requireFrom, production, name);
       if (!installed) {
         if (Object.hasOwn(dependencies, name) && !Object.hasOwn(optionalDependencies, name)) {
@@ -115,9 +155,15 @@ async function copyApiPackageTree(production, target) {
       if (name === contractName) {
         const contracts = join(repo, 'packages/contracts');
         await copy(join(contracts, 'package.json'), join(destination, 'package.json'));
-        await copy(join(contracts, 'dist'), join(destination, 'dist'));
+        // The API is CommonJS and only requires the contracts, so their ES module build stays out.
+        await copy(join(contracts, 'dist/cjs'), join(destination, 'dist/cjs'), {
+          runtimeOnly: true,
+        });
       } else {
-        await copy(installedSource, destination, [join(installedSource, 'node_modules')]);
+        await copy(installedSource, destination, {
+          excluded: [join(installedSource, 'node_modules')],
+          runtimeOnly: true,
+        });
       }
     }
   }
@@ -165,12 +211,12 @@ async function copyWorkers(runtime, staging) {
   if (!existsSync(join(generatedPrisma, 'schema.prisma'))) {
     throw new Error(`The Prisma client at ${generatedPrisma} was never generated.`);
   }
-  await copy(generatedPrisma, worker('api', 'node_modules/.prisma/client'));
+  await copy(generatedPrisma, worker('api', 'node_modules/.prisma/client'), { runtimeOnly: true });
   for (const name of ['dist', 'prisma', 'config', 'db/flyway', 'content', 'package.json']) {
-    await copy(join(api, name), worker('api', name));
+    await copy(join(api, name), worker('api', name), { runtimeOnly: true });
   }
 
-  await copy(join(ui, 'dist'), worker('ui', 'dist'));
+  await copy(join(ui, 'dist'), worker('ui', 'dist'), { runtimeOnly: true });
   await copy(join(ui, 'docker/server.mjs'), worker('ui', 'server.mjs'));
 
   const requireCli = createRequire(join(cli, 'package.json'));
@@ -184,9 +230,9 @@ async function copyWorkers(runtime, staging) {
     ],
     ['playwright-core', requireCli.resolve('playwright-core/package.json')],
   ]) {
-    await copy(dirname(packageFile), worker('cli', `node_modules/${name}`));
+    await copy(dirname(packageFile), worker('cli', `node_modules/${name}`), { runtimeOnly: true });
   }
-  await copy(join(cli, 'dist'), worker('cli', 'dist'));
+  await copy(join(cli, 'dist'), worker('cli', 'dist'), { runtimeOnly: true });
 }
 
 async function signNested(path, identity, entitlements) {
@@ -317,6 +363,17 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
   await copyWorkers(runtime, staging);
 
   await rm(join(resources, 'default_app.asar'));
+  // Hey Hey is English-only; Chromium falls back to English for any other system language.
+  for (const localized of [
+    resources,
+    join(contents, 'Frameworks/Electron Framework.framework/Versions/A/Resources'),
+  ]) {
+    for (const name of await readdir(localized)) {
+      if (name.endsWith('.lproj') && name !== 'en.lproj') {
+        await rm(join(localized, name), { recursive: true });
+      }
+    }
+  }
   run('/usr/bin/plutil', ['-remove', 'ElectronAsarIntegrity', plist]);
   for (const [key, value] of Object.entries({
     CFBundleName: 'Hey Hey',
