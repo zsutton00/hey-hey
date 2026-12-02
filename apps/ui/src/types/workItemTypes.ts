@@ -150,3 +150,8 @@ export const workItemTypeOffersStatusChoice = (
 export const canWorkItemTypeOwnAgentSessions = (
   definition: WorkItemTypeDefinitionDto | undefined,
 ): boolean => definition?.role === WorkItemTypeRole.WorkItem;
+
+/** Knowledge items have versions of their own; tasks and bugs are what other items' revisions wait on. */
+export const workItemTypeListsOwnVersions = (
+  definition: WorkItemTypeDefinitionDto | undefined,
+): boolean => definition?.role !== WorkItemTypeRole.WorkItem;
