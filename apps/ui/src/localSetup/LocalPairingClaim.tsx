@@ -74,7 +74,11 @@ export function LocalPairingClaim({
 
   if (organizationState.kind === "loading") {
     return (
-      <Box data-testid="local-pairing-loading" aria-live="polite">
+      <Box
+        data-testid="local-pairing-loading"
+        aria-live="polite"
+        sx={{ display: "flex", justifyContent: "center", py: 4 }}
+      >
         <CircularProgress size={24} />
       </Box>
     );
@@ -160,11 +164,6 @@ export function LocalPairingClaim({
     );
   }
 
-  if (state === "awaiting-local-confirmation") {
-    // Setup moves on to its progress screen as soon as the passkey exists.
-    return <CircularProgress size={24} />;
-  }
-
   const technicalDetails = [
     ...(claim
       ? [
@@ -203,7 +202,10 @@ export function LocalPairingClaim({
       agents={agents}
       technicalDetails={technicalDetails}
       ready={claim !== null && state !== "preparing"}
-      busy={state === "passkey-in-progress"}
+      busy={
+        state === "passkey-in-progress" ||
+        state === "awaiting-local-confirmation"
+      }
       retryMessage={pairing.retryMessage}
       returning={returning}
       grantsAccess={approvalSecret !== null}

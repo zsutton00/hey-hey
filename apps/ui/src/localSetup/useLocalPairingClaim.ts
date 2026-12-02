@@ -141,7 +141,6 @@ export function useLocalPairingClaim({
     response: CompleteMachineEnrollmentClaimResponseDto,
   ): void => {
     setCompletion(response);
-    setClaim(null);
     setState("awaiting-local-confirmation");
   };
 

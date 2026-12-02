@@ -3,6 +3,7 @@ import { holdStartupDiagnosticTransport } from "./localStartupDiagnosticTranspor
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getApiRuntime } from "@hey-hey/ui-common/clients";
+import { useReducedMotion } from "@hey-hey/ui-common/hooks";
 import {
   recordLocalStartupDiagnostic,
   diagnosticFailureFacts,
@@ -32,6 +33,12 @@ import {
   describeNavigationType,
   recordLocalSetupEvent,
 } from "./localSetupEvents";
+import {
+  isFadingView,
+  useDelayedSetupView,
+  type SetupView,
+} from "./useDelayedSetupView";
+import { SETUP_FADE_MS, setupFadeStyle } from "../../localSetup/setupFade";
 import { LocalPairingClaim } from "../../localSetup/LocalPairingClaim";
 import { loadDocument } from "../../localSetup/loadDocument";
 import {
@@ -39,6 +46,7 @@ import {
   renewSetupSession,
   useSetupSession,
 } from "../../localSetup/setupSession";
+import "../../localSetup/setupFade.css";
 import "./LocalSetupPage.css";
 
 let mountCount = 0;
@@ -105,6 +113,58 @@ const destinationAfterConnecting = (status: LocalSetupStatusDto): string => {
   return status.hasProjects ? "/home" : "/welcome";
 };
 
+/** The screen the current setup state calls for. */
+const setupViewFor = ({
+  step,
+  opening,
+  hasSession,
+  status,
+  hasPairingHandoff,
+  passkeyCreated,
+  bridgeConnected,
+}: {
+  step: "loading" | "name" | "error";
+  opening: boolean;
+  hasSession: boolean;
+  status: LocalSetupStatusDto | null;
+  hasPairingHandoff: boolean;
+  passkeyCreated: boolean;
+  bridgeConnected: boolean;
+}): SetupView => {
+  if (step === "error") {
+    return "error";
+  }
+  if (opening || !hasSession || step === "loading" || !status) {
+    return "opening";
+  }
+  if (
+    status.nameComplete &&
+    ((!hasPairingHandoff && status.machineConnected && bridgeConnected) ||
+      passkeyCreated)
+  ) {
+    return "connecting";
+  }
+
+  return status.nameComplete ? "passkey" : "name";
+};
+
+const setupStageClass = ({
+  outgoing,
+  entering,
+}: {
+  outgoing: boolean;
+  entering: boolean;
+}): string | undefined => {
+  if (outgoing) {
+    return "setup-stage--leaving";
+  }
+  if (entering) {
+    return "setup-stage--entering";
+  }
+
+  return undefined;
+};
+
 const describeView = ({
   step,
   status,
@@ -161,6 +221,11 @@ export function LocalSetupPage(): React.JSX.Element {
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [connectAttempt, setConnectAttempt] = useState(0);
   const hasSession = session !== null;
+  // Only the Mac app fades between setup screens; reduced motion cuts as before.
+  const reducedMotion = useReducedMotion();
+  const animate = desktop && !reducedMotion;
+  // Set when the connected setup hands over to the workspace, which fades out first.
+  const [departing, setDeparting] = useState(false);
 
   useEffect(() => {
     recordLocalStartupDiagnostic("auth_state", {
@@ -312,7 +377,13 @@ export function LocalSetupPage(): React.JSX.Element {
             reason: "connected",
           });
           leaving.current = true;
-          loadDocument(destinationAfterConnecting(nextStatus));
+          const destination = destinationAfterConnecting(nextStatus);
+          if (animate) {
+            setDeparting(true);
+            window.setTimeout(() => loadDocument(destination), SETUP_FADE_MS);
+          } else {
+            loadDocument(destination);
+          }
         }
       } catch (failure: unknown) {
         if (active && passkeyCreatedRef.current) {
@@ -351,6 +422,7 @@ export function LocalSetupPage(): React.JSX.Element {
     desktop,
     t,
     bridgeConnected,
+    animate,
   ]);
 
   const saveName = async () => {
@@ -386,140 +458,165 @@ export function LocalSetupPage(): React.JSX.Element {
     recordLocalStartupDiagnostic("setup_view", { view });
   }, [view]);
 
-  if (step === "error") {
-    return (
-      <BrandedPage key="error" className="local-setup">
-        <BrandedWordmark>HEY HEY</BrandedWordmark>
-        <BrandedHeadline>LOCAL SETUP NEEDS ATTENTION</BrandedHeadline>
-        <p role="alert">{error}</p>
-        {desktop ? <DesktopBridgeActions /> : <LocalSetupDiagnostics />}
-      </BrandedPage>
-    );
-  }
+  const { view: shownView, fadingOut } = useDelayedSetupView(
+    setupViewFor({
+      step,
+      opening,
+      hasSession,
+      status,
+      hasPairingHandoff,
+      passkeyCreated,
+      bridgeConnected,
+    }),
+    animate,
+  );
 
-  if (opening || !session || step === "loading" || !status) {
-    return (
-      <BrandedPage key="opening" className="local-setup" aria-live="polite">
-        <BrandedWordmark>HEY HEY</BrandedWordmark>
-        <p>Opening your local workspace…</p>
-      </BrandedPage>
-    );
-  }
+  const renderView = (screen: SetupView): React.JSX.Element => {
+    if (screen === "error") {
+      return (
+        <BrandedPage className="local-setup">
+          <BrandedWordmark>HEY HEY</BrandedWordmark>
+          <BrandedHeadline>LOCAL SETUP NEEDS ATTENTION</BrandedHeadline>
+          <p role="alert">{error}</p>
+          {desktop ? <DesktopBridgeActions /> : <LocalSetupDiagnostics />}
+        </BrandedPage>
+      );
+    }
 
-  if (
-    status.nameComplete &&
-    ((!hasPairingHandoff && status.machineConnected && bridgeConnected) ||
-      passkeyCreated)
-  ) {
+    if (screen === "opening" || !session || !status) {
+      return (
+        <BrandedPage className="local-setup" aria-live="polite">
+          <BrandedWordmark>HEY HEY</BrandedWordmark>
+          <p>Opening your local workspace…</p>
+        </BrandedPage>
+      );
+    }
+
+    if (screen === "connecting") {
+      return (
+        <BrandedPage className="local-setup">
+          <BrandedWordmark>HEY HEY</BrandedWordmark>
+          <BrandedHeadline>{t("localSetup.progress.title")}</BrandedHeadline>
+          <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
+            <LocalPairingProgress
+              failed={connectionFailed}
+              pairingState={status.pairingState}
+              onRetry={handleRetry}
+              desktop={desktop}
+              confirmAtTerminal={
+                confirmAtTerminal &&
+                !status.machineConnected &&
+                status.pairingState !== "ACTIVE"
+              }
+            />
+          </BrandedCard>
+        </BrandedPage>
+      );
+    }
+
+    if (screen === "name") {
+      return (
+        <BrandedPage className="local-setup">
+          <BrandedWordmark>HEY HEY</BrandedWordmark>
+          <BrandedHeadline>WHAT SHOULD WE CALL YOU?</BrandedHeadline>
+          <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
+            <label htmlFor="local-display-name">Name</label>
+            <input
+              id="local-display-name"
+              autoComplete="name"
+              maxLength={100}
+              value={name}
+              onChange={(event) => setName(event.currentTarget.value)}
+            />
+            {error && <p role="alert">{error}</p>}
+            <button
+              disabled={!name.trim() || saving}
+              onClick={() => void saveName()}
+            >
+              {saving ? "Saving…" : "Continue"}
+            </button>
+          </BrandedCard>
+        </BrandedPage>
+      );
+    }
+
     return (
-      <BrandedPage key="connecting" className="local-setup">
+      <BrandedPage className="local-setup">
         <BrandedWordmark>HEY HEY</BrandedWordmark>
-        <BrandedHeadline>{t("localSetup.progress.title")}</BrandedHeadline>
+        {pairingStarted && pairing ? (
+          <header>
+            <BrandedHeadline
+              line={
+                returningPasskey.returning
+                  ? t("localSetup.pairing.returning.purpose")
+                  : returningPasskey.repaired
+                    ? t("localSetup.repair.completed")
+                    : t(
+                        desktop
+                          ? "localSetup.pairing.purposeDesktop"
+                          : "localSetup.pairing.purpose",
+                      )
+              }
+            >
+              {returningPasskey.returning
+                ? t("localSetup.pairing.returning.title")
+                : t("localSetup.pairing.title")}
+            </BrandedHeadline>
+          </header>
+        ) : null}
         <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
-          <LocalPairingProgress
-            failed={connectionFailed}
-            pairingState={status.pairingState}
-            onRetry={handleRetry}
-            desktop={desktop}
-            confirmAtTerminal={
-              confirmAtTerminal &&
-              !status.machineConnected &&
-              status.pairingState !== "ACTIVE"
-            }
-          />
+          {pairingStarted && pairing ? (
+            <LocalPairingClaim
+              code={pairing.code}
+              approvalSecret={pairing.approvalSecret}
+              agents={pairing.agents}
+              user={session.user}
+              returning={returningPasskey.returning}
+              desktop={desktop}
+              onPasskeyCreated={handlePasskeyCreated}
+              onPasskeyUnavailable={returningPasskey.offerRepair}
+              onAccountProofRequired={returningPasskey.requireExistingPasskey}
+              repair={
+                returningPasskey.returning &&
+                returningPasskey.repair !== "none" ? (
+                  <LocalRepairPanel
+                    view={returningPasskey.repair}
+                    desktop={desktop}
+                    error={returningPasskey.repairError}
+                    onRepair={() => void returningPasskey.requestRepair()}
+                  />
+                ) : null
+              }
+            />
+          ) : desktop ? (
+            <DesktopBridgeActions automatic={!status.machineConnected} />
+          ) : pairingStarted ? (
+            <>
+              <p role="alert">
+                This page did not receive its pairing details. Run heyhey local
+                again.
+              </p>
+              <LocalSetupDiagnostics />
+            </>
+          ) : (
+            <p>Waiting for the local CLI to connect to Hey Hey…</p>
+          )}
         </BrandedCard>
       </BrandedPage>
     );
-  }
-
-  if (!status.nameComplete) {
-    return (
-      <BrandedPage key="name" className="local-setup">
-        <BrandedWordmark>HEY HEY</BrandedWordmark>
-        <BrandedHeadline>WHAT SHOULD WE CALL YOU?</BrandedHeadline>
-        <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
-          <label htmlFor="local-display-name">Name</label>
-          <input
-            id="local-display-name"
-            autoComplete="name"
-            maxLength={100}
-            value={name}
-            onChange={(event) => setName(event.currentTarget.value)}
-          />
-          {error && <p role="alert">{error}</p>}
-          <button
-            disabled={!name.trim() || saving}
-            onClick={() => void saveName()}
-          >
-            {saving ? "Saving…" : "Continue"}
-          </button>
-        </BrandedCard>
-      </BrandedPage>
-    );
-  }
+  };
 
   return (
-    <BrandedPage key="passkey" className="local-setup">
-      <BrandedWordmark>HEY HEY</BrandedWordmark>
-      {pairingStarted && pairing ? (
-        <header>
-          <BrandedHeadline
-            line={
-              returningPasskey.returning
-                ? t("localSetup.pairing.returning.purpose")
-                : returningPasskey.repaired
-                  ? t("localSetup.repair.completed")
-                  : t(
-                      desktop
-                        ? "localSetup.pairing.purposeDesktop"
-                        : "localSetup.pairing.purpose",
-                    )
-            }
-          >
-            {returningPasskey.returning
-              ? t("localSetup.pairing.returning.title")
-              : t("localSetup.pairing.title")}
-          </BrandedHeadline>
-        </header>
-      ) : null}
-      <BrandedCard className="local-setup__card" sx={LOCAL_CARD_SX}>
-        {pairingStarted && pairing ? (
-          <LocalPairingClaim
-            code={pairing.code}
-            approvalSecret={pairing.approvalSecret}
-            agents={pairing.agents}
-            user={session.user}
-            returning={returningPasskey.returning}
-            desktop={desktop}
-            onPasskeyCreated={handlePasskeyCreated}
-            onPasskeyUnavailable={returningPasskey.offerRepair}
-            onAccountProofRequired={returningPasskey.requireExistingPasskey}
-            repair={
-              returningPasskey.returning &&
-              returningPasskey.repair !== "none" ? (
-                <LocalRepairPanel
-                  view={returningPasskey.repair}
-                  desktop={desktop}
-                  error={returningPasskey.repairError}
-                  onRepair={() => void returningPasskey.requestRepair()}
-                />
-              ) : null
-            }
-          />
-        ) : desktop ? (
-          <DesktopBridgeActions automatic={!status.machineConnected} />
-        ) : pairingStarted ? (
-          <>
-            <p role="alert">
-              This page did not receive its pairing details. Run heyhey local
-              again.
-            </p>
-            <LocalSetupDiagnostics />
-          </>
-        ) : (
-          <p>Waiting for the local CLI to connect to Hey Hey…</p>
-        )}
-      </BrandedCard>
-    </BrandedPage>
+    <div
+      key={shownView}
+      inert={fadingOut || departing}
+      className={setupStageClass({
+        outgoing: fadingOut || departing,
+        entering: animate && isFadingView(shownView),
+      })}
+      style={setupFadeStyle}
+    >
+      {renderView(shownView)}
+    </div>
   );
 }
