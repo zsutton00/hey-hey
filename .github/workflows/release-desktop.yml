@@ -19,22 +19,13 @@ on:
       qa_evidence:
         description: JSON QA report with candidate digest, previous version, evidence URL and passing checks (promotion only)
         type: string
-  # TEMPORARY: build a signed candidate on every push to this branch until one
-  # succeeds. Remove before merging.
-  push:
-    branches: [self-contained-macos-desktop-app-apple-silicon]
-
-# A newer push cancels an older branch build still running.
-concurrency:
-  group: release-desktop-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: read
 
 jobs:
   contracts:
-    if: github.event_name == 'push' || inputs.operation == 'candidate'
+    if: inputs.operation == 'candidate'
     uses: ./.github/workflows/generate-contracts.yml
 
   candidate:
@@ -42,7 +33,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     env:
-      DESKTOP_VERSION: ${{ inputs.version || format('0.0.{0}', github.run_number) }}
+      DESKTOP_VERSION: ${{ inputs.version }}
       HEYHEY_DESKTOP_UPDATE_URL: ${{ vars.HEYHEY_DESKTOP_UPDATE_URL }}
     steps:
       - uses: actions/checkout@v4
