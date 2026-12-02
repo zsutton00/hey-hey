@@ -27,15 +27,15 @@ body {
 }
 .landing-hero {
   position: relative;
-  background: #333;
   color: #fff;
-  padding: 96px 0;
+  padding: 72px 0 96px;
   min-height: 82vh;
 }
 .landing-source-link {
   position: absolute;
   top: 16px;
   right: 16px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -81,15 +81,9 @@ body {
 }
 .landing-description {
   max-width: 760px;
-  margin: 0 auto 32px !important;
+  margin: 0 auto 36px !important;
   text-align: center;
   color: #ffffffc2;
-}
-.landing-actions {
-  display: flex;
-  justify-content: center;
-  flex-direction: row-reverse;
-  gap: 12px;
 }
 .landing-button {
   display: inline-block;
@@ -106,14 +100,8 @@ body {
 .landing-button:hover {
   background: #f2f2f2;
 }
-.landing-button-outline {
-  background: transparent;
-  color: #fff;
-  border-color: #ffffff80;
-}
-.landing-button-outline:hover {
-  background: #ffffff14;
-  border-color: #fff;
+.landing-project-entry {
+  text-align: center;
 }
 .landing a:focus-visible,
 .landing button:focus-visible,
@@ -274,7 +262,7 @@ body {
 }
 @media (max-width: 899.95px) {
   .landing-hero {
-    padding: 64px 0;
+    padding: 56px 0 64px;
   }
   .landing-hero h2,
   .landing-capabilities h2 {
@@ -309,10 +297,6 @@ body {
   }
   .landing-hero {
     min-height: auto;
-  }
-  .landing-actions {
-    flex-direction: column;
-    align-items: center;
   }
   .landing-videos {
     margin-top: 40px;

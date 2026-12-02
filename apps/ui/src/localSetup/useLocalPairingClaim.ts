@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ControllerDeviceGrantCadence,
   MachineEnrollmentClaimFailureCode,
   MachineEnrollmentMode,
   type AccountProofDto,
@@ -25,7 +24,9 @@ import { normalizeEnrollmentCode } from "../pages/Settings/machineEnrollmentClai
 import {
   createMachineEnrollmentCredential,
   type MachineEnrollmentRegistration,
+  WebAuthnAuthenticatorUnavailableError,
   WebAuthnCancelledError,
+  WebAuthnTimedOutError,
   WebAuthnUnsupportedError,
 } from "../pages/Settings/machineEnrollmentWebAuthn";
 import { adoptSetupSession } from "./setupSession";
@@ -85,8 +86,6 @@ export interface LocalPairingClaim {
   claim: BeginMachineEnrollmentClaimableDto | null;
   inputError: string | null;
   retryMessage: string | null;
-  cadence: ControllerDeviceGrantCadence;
-  changeCadence: (cadence: ControllerDeviceGrantCadence) => void;
   createPasskey: () => Promise<void>;
   cancel: () => Promise<void>;
 }
@@ -117,30 +116,18 @@ export function useLocalPairingClaim({
     useState<CompleteMachineEnrollmentClaimResponseDto | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [retryMessage, setRetryMessage] = useState<string | null>(null);
-  // The duration the same passkey grants when the page's proof approves it.
-  const [cadence, setCadence] = useState<ControllerDeviceGrantCadence>(
-    ControllerDeviceGrantCadence.OneMonth,
-  );
   const beginClaim = useBeginMachineEnrollmentClaim();
   const completeClaim = useCompleteMachineEnrollmentClaim();
   const abandonClaim = useAbandonMachineEnrollmentClaim();
 
-  const firstLocalGrant = (
-    grantCadence: ControllerDeviceGrantCadence,
-  ): { firstLocalGrant?: { cadence: ControllerDeviceGrantCadence } } =>
-    approvalSecret !== null
-      ? { firstLocalGrant: { cadence: grantCadence } }
-      : {};
-
-  const beginRequest = (
-    activeContext: LocalClaimContext,
-    grantCadence: ControllerDeviceGrantCadence,
-  ) => ({
+  // With the page's proof, the same passkey also creates the first grant,
+  // which lasts until revoked: the browser chooses no duration.
+  const beginRequest = (activeContext: LocalClaimContext) => ({
     organizationId: activeContext.organization.id,
     userCode: normalizeEnrollmentCode(code),
     controllerLabel: LOCAL_CONTROLLER_LABEL,
     enrollmentMode: MachineEnrollmentMode.SharedNew,
-    ...firstLocalGrant(grantCadence),
+    ...(approvalSecret !== null ? { firstLocalGrant: {} } : {}),
   });
 
   const clearClaim = (): void => {
@@ -154,7 +141,6 @@ export function useLocalPairingClaim({
     response: CompleteMachineEnrollmentClaimResponseDto,
   ): void => {
     setCompletion(response);
-    setClaim(null);
     setState("awaiting-local-confirmation");
   };
 
@@ -196,9 +182,7 @@ export function useLocalPairingClaim({
     };
   }, [claim, state]);
 
-  const handleBegin = async (
-    grantCadence: ControllerDeviceGrantCadence,
-  ): Promise<void> => {
+  const handleBegin = async (): Promise<void> => {
     if (!context) {
       setState("identity-blocked");
       return;
@@ -211,9 +195,7 @@ export function useLocalPairingClaim({
 
     setInputError(null);
     try {
-      const response = await beginClaim.mutate(
-        beginRequest(context, grantCadence),
-      );
+      const response = await beginClaim.mutate(beginRequest(context));
       if (
         response.userId !== context.user.id ||
         response.organizationId !== context.organization.id
@@ -256,16 +238,8 @@ export function useLocalPairingClaim({
       return;
     }
     beginStarted.current = true;
-    void handleBegin(cadence);
+    void handleBegin();
   });
-
-  /** The passkey challenge commits to the duration, so a change prepares the claim again. */
-  const changeCadence = (nextCadence: ControllerDeviceGrantCadence): void => {
-    setCadence(nextCadence);
-    setRetryMessage(null);
-    setState("preparing");
-    void handleBegin(nextCadence);
-  };
 
   const cancel = async (): Promise<void> => {
     if (
@@ -362,6 +336,14 @@ export function useLocalPairingClaim({
         setRetryMessage(
           "This browser could not open passkey creation. Try again, or cancel to use a different browser.",
         );
+      } else if (error instanceof WebAuthnAuthenticatorUnavailableError) {
+        setRetryMessage(
+          "This Mac could not open passkey approval. Check that Touch ID or a login password is set up in System Settings, then try again.",
+        );
+      } else if (error instanceof WebAuthnTimedOutError) {
+        setRetryMessage(
+          "Passkey approval timed out before it was approved. Try again.",
+        );
       } else if (error instanceof WebAuthnCancelledError) {
         setRetryMessage(
           "Passkey creation was cancelled. Try again when you are ready.",
@@ -430,9 +412,7 @@ export function useLocalPairingClaim({
       }
       try {
         // The claim may have been consumed before the failure; prepare it again.
-        const recovered = await beginClaim.mutate(
-          beginRequest(context, cadence),
-        );
+        const recovered = await beginClaim.mutate(beginRequest(context));
         if (recovered.state === "awaiting-machine-confirmation") {
           awaitConfirmation(recovered);
           return;
@@ -451,8 +431,6 @@ export function useLocalPairingClaim({
     claim,
     inputError,
     retryMessage,
-    cadence,
-    changeCadence,
     createPasskey,
     cancel,
   };

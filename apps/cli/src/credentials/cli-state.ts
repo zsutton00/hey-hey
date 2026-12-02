@@ -20,10 +20,14 @@ export class CliState {
     readonly directory?: string,
     readonly credentialKey?: string,
     apiBaseUrl?: string,
+    credentials?: CredentialStore,
+    authorityDirectory = directory,
   ) {
-    this.credentials = directory
-      ? new CredentialStore(new EncryptedCredentialFileStore(join(directory, 'credentials')))
-      : new CredentialStore();
+    this.credentials =
+      credentials ??
+      (directory
+        ? new CredentialStore(new EncryptedCredentialFileStore(join(directory, 'credentials')))
+        : new CredentialStore());
     this.oauthClient = new OAuthClient({
       credentialStore: this.credentials,
       ...(apiBaseUrl ? { config: { baseUrl: apiBaseUrl } } : {}),
@@ -31,15 +35,15 @@ export class CliState {
     });
     this.controllerRegistryStore = new ControllerRegistryStore({
       keyPairStore,
-      ...(directory ? { directory: join(directory, 'controllers') } : {}),
+      ...(authorityDirectory ? { directory: join(authorityDirectory, 'controllers') } : {}),
     });
     this.executionGrantStore = new ExecutionGrantStore({
       keyPairStore,
-      ...(directory ? { directory: join(directory, 'authorization') } : {}),
+      ...(authorityDirectory ? { directory: join(authorityDirectory, 'authorization') } : {}),
     });
     this.authorizationReplayStore = new AuthorizationReplayStore({
       keyPairStore,
-      ...(directory ? { directory: join(directory, 'authorization') } : {}),
+      ...(authorityDirectory ? { directory: join(authorityDirectory, 'authorization') } : {}),
     });
   }
 }

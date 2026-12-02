@@ -7,10 +7,7 @@ import type {
   MachineEnrollmentPollReadyDto,
 } from '../shared/api/index';
 import { canonicalizeJson, type CanonicalJsonValue } from '../shared/canonical-json';
-import {
-  CONTROLLER_AUTHORIZATION_CADENCE_TTL_MS,
-  hashControllerDeviceGrantDescriptor,
-} from '../server/controller-authorization/controller-assertion-verifier';
+import { hashControllerDeviceGrantDescriptor } from '../server/controller-authorization/controller-assertion-verifier';
 import {
   CURRENT_AGENT_OPERATION_CATEGORY,
   hasExactCurrentAgentOperations,
@@ -73,7 +70,8 @@ const sameMembers = (left: readonly string[], right: readonly string[]): boolean
 /**
  * The grant a locally approved claim may create, or null when it requested
  * none or its intent does not describe exactly this enrollment, machine,
- * account and the current operation bundle under the verified challenge.
+ * account, the until-revoked cadence and the current operation bundle under
+ * the verified challenge.
  */
 export const verifiedFirstLocalGrantIntent = (
   claim: MachineEnrollmentPollReadyDto,
@@ -100,16 +98,16 @@ export const verifiedFirstLocalGrantIntent = (
   return matches ? intent : null;
 };
 
-const isSupportedFirstGrantCadence = (cadence: string): boolean =>
-  cadence === 'UNTIL_REVOKED' || CONTROLLER_AUTHORIZATION_CADENCE_TTL_MS.has(cadence);
+/**
+ * First-time local pairing asks no duration: its grant always lasts until the
+ * person revokes it, so this CLI refuses a first grant with any other cadence.
+ */
+export const FIRST_LOCAL_GRANT_CADENCE = 'UNTIL_REVOKED';
 
-/** Null for UNTIL_REVOKED, which has no expiry. */
-const firstGrantExpiresAtMs = (cadence: string, issuedAtMs: number): number | null => {
-  const ttlMs = CONTROLLER_AUTHORIZATION_CADENCE_TTL_MS.get(cadence);
-  return ttlMs === undefined ? null : issuedAtMs + ttlMs;
-};
+export const isSupportedFirstGrantCadence = (cadence: string): boolean =>
+  cadence === FIRST_LOCAL_GRANT_CADENCE;
 
-/** The ordinary controller-device descriptor, with its window starting at `issuedAtMs`. */
+/** The ordinary controller-device descriptor, starting at `issuedAtMs` and with no expiry. */
 export const firstLocalGrantDescriptor = (
   intent: FirstLocalGrantIntent,
   controllerCredentialId: string,
@@ -130,7 +128,7 @@ export const firstLocalGrantDescriptor = (
     allowedActionTypes: [...intent.allowedActionTypes],
     allowedActionCategories: [...intent.allowedActionCategories],
     issuedAtMs,
-    effectiveExpiresAtMs: firstGrantExpiresAtMs(intent.cadence, issuedAtMs),
+    effectiveExpiresAtMs: null,
   };
 };
 

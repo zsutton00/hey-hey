@@ -229,7 +229,7 @@ describeDatabase(
         organizationId: fixture.enrollment.claimantOrganizationId!,
         projectId: project.id,
         controllerInstallationId: randomUUID(),
-        cadence: 'EIGHT_HOURS',
+        cadence: 'UNTIL_REVOKED',
         issuedAt,
         nonce: newFirstLocalGrantNonce(),
       });
@@ -239,7 +239,7 @@ describeDatabase(
           controllerInstallationId: intent.controllerInstallationId,
           webauthnChallenge: firstLocalGrantChallenge(intent),
           challengeIssuedAt: issuedAt,
-          requestedCadence: 'EIGHT_HOURS',
+          requestedCadence: 'UNTIL_REVOKED',
         },
       });
       const activationAt = new Date();
@@ -295,7 +295,7 @@ describeDatabase(
       expect(ready).toMatchObject({
         state: 'ready',
         firstLocalGrant: {
-          cadence: 'EIGHT_HOURS',
+          cadence: 'UNTIL_REVOKED',
           projectId: firstLocal.project.id,
         },
       });
@@ -310,16 +310,15 @@ describeDatabase(
       });
       expect(grant).toMatchObject({
         scope: 'CONTROLLER_DEVICE_WINDOW',
-        cadence: 'EIGHT_HOURS',
+        cadence: 'UNTIL_REVOKED',
         machineId: fixture.machineId,
         projectId: firstLocal.project.id,
         controllerInstallationId: firstLocal.intent.controllerInstallationId,
         targetKind: 'CLI_READ',
         targetId: fixture.machineId,
         issuedAt: firstLocal.activationAt,
-        expiresAt: new Date(
-          firstLocal.activationAt.getTime() + 8 * 60 * 60 * 1000,
-        ),
+        // First-use access lasts until revoked.
+        expiresAt: null,
         // Distinguishable from assertion-backed authorizations.
         authorization: {
           outcome: 'ADMITTED',

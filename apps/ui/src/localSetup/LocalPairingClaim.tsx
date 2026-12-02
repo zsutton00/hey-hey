@@ -23,6 +23,7 @@ interface LocalPairingClaimProps {
   /** The account the setup session is signed in to. */
   user: UserResponseDto;
   returning: boolean;
+  desktop?: boolean;
   onPasskeyCreated: (enrollmentId: string) => void;
   onPasskeyUnavailable: () => void;
   onAccountProofRequired: () => void;
@@ -44,6 +45,7 @@ export function LocalPairingClaim({
   agents,
   user,
   returning,
+  desktop,
   onPasskeyCreated,
   onPasskeyUnavailable,
   onAccountProofRequired,
@@ -72,7 +74,11 @@ export function LocalPairingClaim({
 
   if (organizationState.kind === "loading") {
     return (
-      <Box data-testid="local-pairing-loading" aria-live="polite">
+      <Box
+        data-testid="local-pairing-loading"
+        aria-live="polite"
+        sx={{ display: "flex", justifyContent: "center", py: 4 }}
+      >
         <CircularProgress size={24} />
       </Box>
     );
@@ -93,8 +99,10 @@ export function LocalPairingClaim({
       >
         We cannot safely start Agent Bridge pairing until your authenticated
         account and selected organization are fully loaded and your membership
-        is verified. For your security, browser passkey creation is blocked. Run
-        heyhey local again to start a new pairing.
+        is verified. For your security, browser passkey creation is blocked.{" "}
+        {desktop
+          ? t("desktopBridge.reopen")
+          : "Run heyhey local again to start a new pairing."}
       </Alert>
     );
   }
@@ -106,7 +114,7 @@ export function LocalPairingClaim({
         data-testid="settings-machine-claim-unsupported"
       >
         This browser cannot create a native passkey. Open this pairing link in a
-        browser with passkey support. Your current CLI enrollment remains valid.
+        browser with passkey support.
       </Alert>
     );
   }
@@ -123,7 +131,10 @@ export function LocalPairingClaim({
   if (state === "expired") {
     return (
       <Alert severity="info" data-testid="settings-machine-claim-expired">
-        This pairing expired. Run heyhey local again to start a new one.
+        This pairing expired.{" "}
+        {desktop
+          ? t("desktopBridge.reopen")
+          : "Run heyhey local again to start a new one."}
       </Alert>
     );
   }
@@ -131,7 +142,10 @@ export function LocalPairingClaim({
   if (state === "cancelled") {
     return (
       <Alert severity="info" data-testid="settings-machine-claim-cancelled">
-        Pairing was cancelled. Run heyhey local again to start over.
+        Pairing was cancelled.{" "}
+        {desktop
+          ? t("desktopBridge.reopen")
+          : "Run heyhey local again to start over."}
       </Alert>
     );
   }
@@ -142,14 +156,12 @@ export function LocalPairingClaim({
         severity="warning"
         data-testid="settings-machine-claim-local-failed"
       >
-        {pairing.inputError} Run heyhey local again to start a new pairing.
+        {pairing.inputError}{" "}
+        {desktop
+          ? t("desktopBridge.reopen")
+          : "Run heyhey local again to start a new pairing."}
       </Alert>
     );
-  }
-
-  if (state === "awaiting-local-confirmation") {
-    // Setup moves on to its progress screen as soon as the passkey exists.
-    return <CircularProgress size={24} />;
   }
 
   const technicalDetails = [
@@ -185,17 +197,19 @@ export function LocalPairingClaim({
 
   return (
     <LocalPairingScreen
+      {...(desktop === undefined ? {} : { desktop })}
       computerName={claim?.machineName ?? LOCAL_MACHINE_NAME}
       agents={agents}
       technicalDetails={technicalDetails}
       ready={claim !== null && state !== "preparing"}
-      busy={state === "passkey-in-progress"}
+      busy={
+        state === "passkey-in-progress" ||
+        state === "awaiting-local-confirmation"
+      }
       retryMessage={pairing.retryMessage}
       returning={returning}
       grantsAccess={approvalSecret !== null}
       repair={repair}
-      cadence={pairing.cadence}
-      onCadenceChange={pairing.changeCadence}
       onCreatePasskey={() => void pairing.createPasskey()}
       onCancel={() => void pairing.cancel()}
     />

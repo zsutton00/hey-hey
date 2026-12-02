@@ -409,7 +409,7 @@ describe('MachineEnrollmentClaimService', () => {
     });
   });
 
-  describe('first-time local duration', () => {
+  describe('first-time local grant', () => {
     const PROJECT_ID = '66666666-6666-4666-8666-666666666666';
     const begin = (
       firstLocalGrant?: BeginMachineEnrollmentClaimRequestDto['firstLocalGrant'],
@@ -428,13 +428,13 @@ describe('MachineEnrollmentClaimService', () => {
       };
     });
 
-    it('commits the passkey challenge to the chosen duration and re-issues it when the duration changes', async () => {
-      const first = await begin({ cadence: 'ONE_MONTH' });
+    it('commits the passkey challenge to an until-revoked first grant, with no browser-chosen duration', async () => {
+      const first = await begin({});
       if (first.state !== 'claimable' || !first.firstLocalGrant) {
         throw new Error('Expected a claim with a first grant intent');
       }
       expect(first.firstLocalGrant).toMatchObject({
-        cadence: 'ONE_MONTH',
+        cadence: 'UNTIL_REVOKED',
         projectId: PROJECT_ID,
         enrollmentId: ENROLLMENT_ID,
         machineId: MACHINE_ID,
@@ -446,36 +446,52 @@ describe('MachineEnrollmentClaimService', () => {
       expect(first.registrationOptions.challenge).toBe(
         firstLocalGrantChallenge(first.firstLocalGrant),
       );
-      expect(row.requestedCadence).toBe('ONE_MONTH');
+      expect(row.requestedCadence).toBe('UNTIL_REVOKED');
 
-      const second = await begin({ cadence: 'EIGHT_HOURS' });
+      // Preparing the claim again re-issues the unconsumed challenge, still until revoked.
+      const second = await begin({});
       if (second.state !== 'claimable' || !second.firstLocalGrant) {
         throw new Error('Expected a re-issued first grant intent');
       }
-      expect(second.firstLocalGrant.cadence).toBe('EIGHT_HOURS');
+      expect(second.firstLocalGrant.cadence).toBe('UNTIL_REVOKED');
       expect(second.registrationOptions.challenge).not.toBe(
         first.registrationOptions.challenge,
       );
-      expect(second.registrationOptions.challenge).toBe(
-        firstLocalGrantChallenge(second.firstLocalGrant),
-      );
-      expect(row.requestedCadence).toBe('EIGHT_HOURS');
+      expect(row.requestedCadence).toBe('UNTIL_REVOKED');
     });
 
-    it('keeps an ordinary random challenge when no duration is requested', async () => {
+    it('keeps an ordinary random challenge when no first grant is requested', async () => {
       const result = await begin();
       expect(result).not.toHaveProperty('firstLocalGrant');
       expect(row.requestedCadence).toBeNull();
     });
 
-    it('rejects a duration outside the closed cadence set as an incompatible client', async () => {
-      const error = await begin({ cadence: 'EVERY_ACTION' } as never).catch(
+    it('rejects a browser-chosen duration as an incompatible client and grants nothing', async () => {
+      const error = await begin({ cadence: 'ONE_MONTH' } as never).catch(
         (failure: unknown) => failure,
       );
       expect(
         (error as MachineEnrollmentClaimFailedException).getResponse(),
       ).toMatchObject({ code: MACHINE_ENROLLMENT_CLIENT_INCOMPATIBLE });
       expect(row.state).toBe(MachineEnrollmentState.PENDING);
+      expect(row.requestedCadence ?? null).toBeNull();
+    });
+
+    it('offers no first grant for a claim begun with a bounded duration before first use stopped offering one', async () => {
+      const first = await begin({});
+      if (first.state !== 'claimable' || !first.firstLocalGrant) {
+        throw new Error('Expected a claim with a first grant intent');
+      }
+      // A claim stored before the upgrade, whose challenge committed to one month.
+      row.requestedCadence = 'ONE_MONTH';
+      row.webauthnChallenge = firstLocalGrantChallenge({
+        ...first.firstLocalGrant,
+        cadence: 'ONE_MONTH',
+      });
+
+      const resumed = await begin();
+      expect(resumed.state).toBe('claimable');
+      expect(resumed).not.toHaveProperty('firstLocalGrant');
     });
   });
 

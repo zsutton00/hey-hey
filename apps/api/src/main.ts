@@ -120,7 +120,13 @@ async function bootstrap() {
   );
 
   const port = process.env.PORT ?? 3000;
-  await app.listen(port);
+  // The desktop app keeps its API private to loopback; unset, Nest listens on every interface.
+  const listenHost = process.env.LISTEN_HOST;
+  if (listenHost) {
+    await app.listen(port, listenHost);
+  } else {
+    await app.listen(port);
+  }
 
   bootstrapLogger.log(`Application is running on: http://localhost:${port}`);
 

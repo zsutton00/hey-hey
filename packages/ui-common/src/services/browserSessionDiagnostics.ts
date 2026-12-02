@@ -23,6 +23,15 @@ export const recordBrowserSessionDiagnostic: DiagnosticListener = (
   event,
   facts,
 ) => {
+  if (
+    typeof window !== "undefined" &&
+    "heyHeyDesktop" in window &&
+    (event === "passkey_registration_started" ||
+      event === "passkey_registration_succeeded" ||
+      event === "passkey_registration_failed")
+  ) {
+    console.info(`[desktop-pairing] ${event} ${facts?.errorName ?? "none"}`);
+  }
   for (const listener of listeners) {
     try {
       listener(event, facts);

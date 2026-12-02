@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it } from "vitest";
 import {
   BrandedButton,
@@ -20,11 +21,43 @@ describe("BrandedFrame", () => {
     );
 
     expect(screen.getByRole("main")).toBe(screen.getByTestId("page"));
+    expect(screen.getByRole("main")).toHaveStyle({
+      background: "#333",
+      color: "#fff",
+    });
     expect(
       screen.getByRole("heading", { level: 1, name: "Welcome back" }),
     ).toBeVisible();
     expect(screen.getByText("Sign in to continue")).toBeVisible();
   });
+
+  it.each(["light", "dark"] as const)(
+    "takes its palette from the app's %s theme when requested",
+    (mode) => {
+      const theme = createTheme({ palette: { mode } });
+      render(
+        <ThemeProvider theme={theme}>
+          <BrandedPage appearance="theme" />
+        </ThemeProvider>,
+      );
+
+      const page = screen.getByRole("main");
+      expect(page).toHaveStyle({
+        background: theme.palette.background.default,
+        color: theme.palette.text.primary,
+      });
+      const palette = getComputedStyle(page);
+      expect(palette.getPropertyValue("--branded-line")).toBe(
+        theme.palette.text.secondary,
+      );
+      expect(palette.getPropertyValue("--branded-card-rule")).toBe(
+        theme.palette.divider,
+      );
+      expect(palette.getPropertyValue("--branded-card-fill")).toBe(
+        theme.palette.action.hover,
+      );
+    },
+  );
 
   it("omits the line when none is given", () => {
     const { container } = render(<BrandedHeadline>Title</BrandedHeadline>);

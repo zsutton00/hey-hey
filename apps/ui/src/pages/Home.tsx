@@ -1,30 +1,24 @@
 import { FadeIn, StaggerChildren } from "@hey-hey/ui-common/animations";
 import { HeyHeyBranding } from "@hey-hey/ui-common/components";
 import { useUserIdentity } from "@hey-hey/ui-common/hooks";
-import { Box, Button, Container, Stack, Typography } from "@mui/material";
-import { lazy, Suspense, type MouseEvent } from "react";
+import { Box, Button, Container, Typography } from "@mui/material";
+import { lazy, Suspense } from "react";
 import { parseAsString, useQueryState } from "nuqs";
 import { useNavigate } from "react-router-dom";
-import { LandingHeroVideos, LandingWhyHeyHey } from "../components/Homepage";
+import {
+  LandingEntryCards,
+  LandingHeroVideos,
+  LandingMacDownload,
+  LandingWhyHeyHey,
+} from "../components/Homepage";
+import { landingMoleculeMarkup } from "../components/Homepage/landingHeroMolecule";
 import { landingPageCopy } from "../components/Homepage/landingPageCopy";
 import {
   getLandingCtaState,
   landingCtaByState,
 } from "../components/Homepage/landingPageCta";
 import { useDemoSandboxAvailable } from "../components/Homepage/useDemoSandboxAvailable";
-
-const outlinedCtaSx = {
-  color: "white",
-  borderColor: "rgba(255,255,255,0.5)",
-  px: 4,
-  py: 1.5,
-  fontWeight: 500,
-  textTransform: "none",
-  "&:hover": {
-    borderColor: "white",
-    bgcolor: "rgba(255,255,255,0.08)",
-  },
-} as const;
+import "../components/Homepage/landingHero.css";
 
 const WelcomeSignInForm = lazy(() => import("./Welcome/WelcomeSignInForm"));
 
@@ -38,25 +32,25 @@ const Home = () => {
     isWelcomeFlow,
     user: user ?? null,
   });
-  const primaryCta =
-    landingCtaState === "authenticated"
-      ? landingCtaByState.authenticated.primary
-      : landingCtaByState["signed-out"].primary;
-
   return (
     <Box component="main" data-testid="landing-page" sx={{ bgcolor: "#fff" }}>
       <Box
         component="section"
         data-testid="landing-hero"
+        className="landing-hero-surface"
         sx={{
           minHeight: { xs: "auto", sm: "82vh" },
           display: "flex",
           alignItems: "center",
-          bgcolor: "#333",
           color: "white",
-          py: { xs: 8, md: 12 },
+          py: { xs: 7, md: 9 },
         }}
       >
+        <div
+          className="landing-molecule"
+          aria-hidden="true"
+          dangerouslySetInnerHTML={{ __html: landingMoleculeMarkup }}
+        />
         <Container maxWidth="md">
           <StaggerChildren stagger={0.2}>
             <FadeIn delay={0.1}>
@@ -123,65 +117,35 @@ const Home = () => {
               </FadeIn>
             ) : (
               <FadeIn delay={0.7}>
-                <Stack
-                  direction={{ xs: "column", sm: "row-reverse" }}
-                  spacing={1.5}
-                  justifyContent="center"
-                  alignItems="center"
-                >
-                  <Button
-                    variant="contained"
-                    size="large"
-                    onClick={() => navigate(primaryCta.path)}
-                    sx={{
-                      bgcolor: "white",
-                      color: "#333",
-                      px: 4,
-                      py: 1.5,
-                      fontWeight: 600,
-                      textTransform: "none",
-                      "&:hover": { bgcolor: "rgba(255,255,255,0.95)" },
-                    }}
-                  >
-                    {primaryCta.label}
-                  </Button>
-                  {landingCtaState === "signed-out" && demoAvailable && (
+                {landingCtaState === "authenticated" ? (
+                  <Box sx={{ display: "flex", justifyContent: "center" }}>
                     <Button
-                      component="a"
-                      href={landingCtaByState["signed-out"].demo.path}
-                      variant="outlined"
-                      size="large"
-                      data-testid="landing-view-demo"
-                      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                        if (
-                          !event.ctrlKey &&
-                          !event.metaKey &&
-                          !event.shiftKey
-                        ) {
-                          event.preventDefault();
-                          navigate(landingCtaByState["signed-out"].demo.path);
-                        }
-                      }}
-                      sx={outlinedCtaSx}
-                    >
-                      {landingCtaByState["signed-out"].demo.label}
-                    </Button>
-                  )}
-                  {landingCtaState === "signed-out" && (
-                    <Button
-                      variant="outlined"
+                      variant="contained"
                       size="large"
                       onClick={() =>
-                        navigate(landingCtaByState["signed-out"].secondary.path)
+                        navigate(landingCtaByState.authenticated.primary.path)
                       }
-                      sx={outlinedCtaSx}
+                      sx={{
+                        bgcolor: "white",
+                        color: "#333",
+                        px: 4,
+                        py: 1.5,
+                        fontWeight: 600,
+                        textTransform: "none",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.95)" },
+                      }}
                     >
-                      {landingCtaByState["signed-out"].secondary.label}
+                      {landingCtaByState.authenticated.primary.label}
                     </Button>
-                  )}
-                </Stack>
+                  </Box>
+                ) : (
+                  <LandingEntryCards demoAvailable={demoAvailable} />
+                )}
               </FadeIn>
             )}
+            <FadeIn delay={0.8}>
+              <LandingMacDownload />
+            </FadeIn>
             {!isWelcomeFlow && (
               <FadeIn delay={0.9}>
                 <LandingHeroVideos />
@@ -220,7 +184,9 @@ const Home = () => {
               onClick={() => navigate(user ? "/home" : "/request-access")}
               sx={{ px: 6, py: 2, borderRadius: 2 }}
             >
-              {user ? "Start Your Journey" : landingPageCopy.beta.action}
+              {user
+                ? landingPageCopy.beta.authenticatedAction
+                : landingPageCopy.beta.action}
             </Button>
           </Box>
         </>

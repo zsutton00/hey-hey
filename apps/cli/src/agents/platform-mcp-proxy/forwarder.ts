@@ -35,6 +35,12 @@ export class PlatformMcpForwarder {
       },
       body: JSON.stringify(request),
     });
+    if (request.method === 'tools/list') {
+      this.deps.logger.info('local.platform_mcp_proxy.catalog_response', {
+        origin: new URL(this.endpointUrl).origin,
+        status: response.status,
+      });
+    }
     const body = await response.text();
     const parsed: JsonValue = body ? JSON.parse(body) : null;
     if (!response.ok) {

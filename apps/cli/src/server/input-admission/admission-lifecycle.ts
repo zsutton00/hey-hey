@@ -190,6 +190,39 @@ export class InputAdmissionLifecycle implements RunFollowUpAdmission {
     });
     const run = await restore.restoreIdentity(record.runId);
     const evidence = await run.recoverInterruptedInput(record.turnId);
+    if (evidence.terminalOutcome === 'ABORTED' && record.kind === 'trigger_frame') {
+      const event = record.payload.event;
+      const onboarding =
+        (event.promptType === 'start_run' &&
+          event.payload.payload?.promptType === LocalPromptType.LocalOnboarding) ||
+        (event.promptType === 'user_message' &&
+          event.payload.handlerPromptType === LocalPromptType.LocalOnboarding);
+      if (onboarding) {
+        // Onboarding reads its next step from the saved conversation. Queue the
+        // wake before settlement so process loss between writes can retry it.
+        const key = stableAdmissionKey(`resume-local-onboarding:${record.turnId}`);
+        await this.owner.admit(
+          {
+            key,
+            fingerprint: record.fingerprint,
+            agentSessionId: record.agentSessionId,
+            runId: record.runId,
+            organizationId: record.organizationId,
+            projectId: record.projectId,
+            machineId: record.machineId,
+            userId: record.userId,
+            messageId: null,
+          },
+          storedInput(record.kind, 'operation', record.payload),
+          () => false,
+        );
+        this.logger.debug('local_onboarding.recovery_queued', {
+          runId: record.runId,
+          interruptedTurnId: record.turnId,
+          operationId: key,
+        });
+      }
+    }
     await this.owner.transition(
       record.agentSessionId,
       record.key,

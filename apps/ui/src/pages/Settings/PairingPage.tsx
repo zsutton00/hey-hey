@@ -1,3 +1,8 @@
+import {
+  DesktopBridgeStatus,
+  useDesktopBridgePresentation,
+} from "@hey-hey/ui-common/components";
+import { useTranslation } from "react-i18next";
 import { Box, Typography } from "@mui/material";
 import {
   DetailPageContainer,
@@ -24,6 +29,8 @@ export const readInternalReturnPath = (value: string | null): string | null => {
 export const PairingPage = ({
   journey = "first-machine",
 }: PairingPageProps) => {
+  const { t } = useTranslation();
+  const desktop = useDesktopBridgePresentation();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const localSetupReturn =
@@ -58,23 +65,34 @@ export const PairingPage = ({
           }
         />
         <Box sx={{ px: 1.5, pb: 3 }}>
-          <ClaimMachine
-            initialCode={localSetupReturn ? null : searchParams.get("code")}
-            journey={journey}
-            authorizationTarget={authorizationTarget}
-            completionActionLabel={
-              localSetupReturn
-                ? "Continue to Hey Hey"
-                : internalReturn
-                  ? "Return to conversation"
-                  : "Go to projects"
-            }
-            onCompletionAction={() =>
-              navigate(
-                localSetupReturn ? "/local" : (internalReturn ?? "/projects"),
-              )
-            }
-          />
+          {desktop &&
+          !authorizationTarget &&
+          journey === "first-machine" &&
+          !searchParams.has("code") ? (
+            <DesktopBridgeStatus
+              connected={
+                <Typography>{t("onboarding.local.connected")}</Typography>
+              }
+            />
+          ) : (
+            <ClaimMachine
+              initialCode={localSetupReturn ? null : searchParams.get("code")}
+              journey={journey}
+              authorizationTarget={authorizationTarget}
+              completionActionLabel={
+                localSetupReturn
+                  ? "Continue to Hey Hey"
+                  : internalReturn
+                    ? "Return to conversation"
+                    : "Go to projects"
+              }
+              onCompletionAction={() =>
+                navigate(
+                  localSetupReturn ? "/local" : (internalReturn ?? "/projects"),
+                )
+              }
+            />
+          )}
         </Box>
       </DetailPageContainer>
     </Box>

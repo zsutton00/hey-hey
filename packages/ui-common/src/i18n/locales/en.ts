@@ -277,14 +277,13 @@ export const en = {
   "localLogin.unsupported":
     "This browser does not support passkeys. Open Hey Hey in a browser that supports passkeys.",
 
-  "localSetup.pairing.eyebrow": "LOCAL SETUP · CONNECT",
-  "localSetup.pairing.signInNote":
-    "This passkey is also your Hey Hey sign-in passkey. Removing it later also disconnects this computer.",
-  "localSetup.pairing.title": "Let Hey Hey work with your coding agents",
+  "localSetup.pairing.title": "Create your passkey",
   "localSetup.pairing.purpose":
-    "You're creating a passkey so Hey Hey can work with the coding agents on this computer. Your browser will ask you to approve it once.",
+    "A passkey adds a bit of extra security to Hey Hey on this computer. Your browser will ask you to approve it once.",
+  "localSetup.pairing.purposeDesktop":
+    "A passkey adds a bit of extra security to Hey Hey on this computer. Your Mac will ask you to approve it once.",
   "localSetup.pairing.privacy":
-    "No data ever leaves this computer. Hey Hey runs here, on your machine.",
+    "Hey Hey runs locally, no data leaves this computer.",
   "localSetup.pairing.computer": "This computer",
   "localSetup.pairing.agents.heading": "Coding agents found on this computer",
   "localSetup.pairing.agents.claude": "Claude Code",
@@ -305,14 +304,8 @@ export const en = {
   "localSetup.pairing.technical.account": "Account",
   "localSetup.pairing.technical.organization": "Organization",
   "localSetup.pairing.technical.passkeyName": "Passkey name",
-  "localSetup.pairing.duration.heading":
-    "Allow this browser to use this computer for",
-  "localSetup.pairing.duration.ONE_DAY": "1 day",
-  "localSetup.pairing.duration.ONE_WEEK": "1 week",
-  "localSetup.pairing.duration.ONE_MONTH": "1 month",
-  "localSetup.pairing.duration.UNTIL_REVOKED": "Until I revoke it",
-  "localSetup.pairing.duration.permission":
-    "This browser may drive this computer until this time ends or you revoke access. The same passkey approval connects this computer and grants access for your first project.",
+  "localSetup.pairing.permission":
+    "This browser can use this computer until you revoke access.",
   "localSetup.pairing.preparing": "Getting ready…",
   "localSetup.pairing.createPasskey": "Create passkey",
   "localSetup.pairing.tryAgain": "Try creating passkey again",
@@ -334,11 +327,31 @@ export const en = {
     "The repair was cancelled in the terminal. Nothing was changed.",
   "localSetup.repair.completed":
     "The repair is done. Create a new passkey for this computer; your projects and work are still here.",
+  "desktopBridge.connect": "Connect this Mac",
+  "desktopBridge.openBrowser": "Continue in your browser",
+  "desktopBridge.actionFailed":
+    "Hey Hey could not connect this Mac. Try again.",
+  "desktopBridge.confirm": "Confirm pairing in the Hey Hey app.",
+  "desktopBridge.confirmRepair": "Confirm repair in the Hey Hey app.",
+  "desktopBridge.connecting": "Waiting for the Agent Bridge on this Mac.",
+  "desktopBridge.statusUnavailable":
+    "Hey Hey can't tell whether this Mac is connected.",
+  "desktopBridge.title": "Agent Bridge on this Mac",
+  "desktopBridge.reopen": "Reopen Hey Hey and try again.",
+  "desktopBridge.connectionFailed":
+    "This Mac did not connect. Try connecting again.",
+  "desktopBridge.repairCancelled": "Repair was cancelled. Your data was kept.",
+  "desktopBridge.agentsNoneFound":
+    "No supported coding agents were found on this Mac.",
+  "desktopBridge.agentsUnavailable":
+    "The list of coding agents is unavailable.",
   "localSetup.progress.confirmInTerminal":
     "Your passkey worked. Now confirm in the terminal where heyhey local is running, and keep it open.",
   "localSetup.progress.title": "Connecting your computer",
   "localSetup.progress.explanation":
-    "Hey Hey is getting set up on this computer. This page continues on its own.",
+    "Hey Hey is getting set up on this computer.",
+  "localSetup.progress.explanationDesktop":
+    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge on this Mac.",
   "localSetup.progress.terminalHint":
     "If your terminal asks you to confirm, confirm it there. Keep it open.",
   "localSetup.progress.failed":
@@ -359,6 +372,10 @@ export const en = {
     "Your setup project is unavailable. Run heyhey local again to resume setup.",
   "onboarding.local.loadFailed": "We couldn't load your onboarding session.",
   "onboarding.local.connected": "Connected",
+  "newOrgLanding.projectHeading": "Setting up {{project}}",
+  "newOrgLanding.stepper.back": "Back",
+  "newOrgLanding.stepper.next": "Next",
+  "newOrgLanding.stepper.count": "Step {{step}} of {{total}}",
   "newOrgLanding.advance.start": "Start setting up your project",
   "common.retry": "Try again",
   "common.retrying": "Trying again…",

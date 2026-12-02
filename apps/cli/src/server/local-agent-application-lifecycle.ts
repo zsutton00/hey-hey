@@ -48,6 +48,12 @@ export class LocalAgentApplicationLifecycle {
     this.dependencies.runRetentionMaintenance.startAfterReadiness();
   }
 
+  public get platformConnection() {
+    const { getConnectionState, onConnectionStateChanged } =
+      this.dependencies.infrastructure.platformWebSocketManager;
+    return { getConnectionState, onConnectionStateChanged };
+  }
+
   public get presentationSources(): LocalPresentationSources {
     const { runRuntime, infrastructure, machineActions, logger } = this.dependencies;
     return {

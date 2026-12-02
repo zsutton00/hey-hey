@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+import { ControllerAuthorizationCadence as PrismaControllerAuthorizationCadence } from '@prisma/client';
 import * as crypto from 'node:crypto';
 import {
   ControllerDeviceGrantCadence,
@@ -10,7 +12,7 @@ import { canonicalizeJcs } from '../../core/websockets/trigger-canonicalization'
 import { AnyTransactionClient } from '../../prisma/prisma.service';
 import { OrganizationId, UserId } from '../../types';
 import { findLocalDefaultProjectId } from '../local-default-project.service';
-import { toControllerDeviceGrantCadence } from '../controller-authorization/controller-authorization-operations';
+import { machineEnrollmentDiagnostic } from './machine-enrollment-diagnostics';
 import {
   buildControllerDeviceGrantDescriptor,
   hashControllerDeviceGrantDescriptor,
@@ -27,6 +29,15 @@ import {
  * registration challenge commits to this intent before the credential exists;
  * the CLI later derives the same descriptor and signs its hash.
  */
+
+/**
+ * First-time local pairing asks no duration: its grant always lasts until the
+ * person revokes it. No other cadence may create a first local grant.
+ */
+export const FIRST_LOCAL_GRANT_CADENCE =
+  ControllerDeviceGrantCadence.UntilRevoked;
+
+const logger = new Logger('FirstLocalGrant');
 
 export const FIRST_LOCAL_GRANT_CHALLENGE_DOMAIN = 'heyhey-first-local-grant-v1';
 const NONCE_BYTES = 32;
@@ -157,9 +168,11 @@ export { hashControllerDeviceGrantDescriptor };
 
 /**
  * Rebuilds the intent a claim's stored challenge committed to. Returns null
- * when no first grant was requested, or when the stored state no longer
- * reproduces the challenge (for example, the default project changed), so no
- * grant can be issued for it.
+ * when no first grant was requested, when the stored cadence is not
+ * UNTIL_REVOKED (a claim begun before first use stopped offering durations),
+ * or when the stored state no longer reproduces the challenge (for example,
+ * the default project changed), so no grant can be issued for it and the
+ * pairing falls back to explicit local confirmation.
  */
 export async function resolveFirstLocalGrantIntent(
   db: Pick<AnyTransactionClient, 'project'>,
@@ -171,20 +184,33 @@ export async function resolveFirstLocalGrantIntent(
     controllerInstallationId: string | null;
     webauthnChallenge: string | null;
     challengeIssuedAt: Date | null;
-    requestedCadence:
-      | Parameters<typeof toControllerDeviceGrantCadence>[0]
-      | null;
+    requestedCadence: PrismaControllerAuthorizationCadence | null;
   },
 ): Promise<FirstLocalGrantIntent | null> {
-  const cadence =
-    enrollment.requestedCadence === null
-      ? null
-      : toControllerDeviceGrantCadence(enrollment.requestedCadence);
+  if (enrollment.requestedCadence === null) {
+    return null;
+  }
+
+  if (
+    enrollment.requestedCadence !==
+    PrismaControllerAuthorizationCadence[FIRST_LOCAL_GRANT_CADENCE]
+  ) {
+    logger.warn(
+      'First local grant refused: stored cadence is not UNTIL_REVOKED',
+      machineEnrollmentDiagnostic('failed_transition', {
+        enrollmentId: enrollment.id,
+        machineId: enrollment.machineId,
+        reasonCode: 'first_local_grant.unsupported_cadence',
+        storedCadence: enrollment.requestedCadence,
+      }),
+    );
+    return null;
+  }
+
   const nonce = enrollment.webauthnChallenge
     ? firstLocalGrantNonce(enrollment.webauthnChallenge)
     : null;
   if (
-    !cadence ||
     !nonce ||
     !enrollment.claimantUserId ||
     !enrollment.claimantOrganizationId ||
@@ -209,7 +235,7 @@ export async function resolveFirstLocalGrantIntent(
     organizationId: enrollment.claimantOrganizationId,
     projectId,
     controllerInstallationId: enrollment.controllerInstallationId,
-    cadence,
+    cadence: FIRST_LOCAL_GRANT_CADENCE,
     issuedAt: enrollment.challengeIssuedAt,
     nonce,
   });

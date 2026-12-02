@@ -196,7 +196,22 @@ export interface PromptInputs {
   docs: OfflineDocsLookup;
   /** Present when the running CLI could be identified, to flag a journal written by another version. */
   runningCliVersion: string;
+  /** What the person runs Hey Hey with, named in the prompt. Unset, it is `heyhey local`. */
+  channel?: TroubleshootingChannel;
 }
+
+/** How the prompt names what failed to start and how to retry it. */
+export interface TroubleshootingChannel {
+  /** Completes "Help me fix … setup". */
+  name: string;
+  /** Completes "Verify the fix by …". */
+  retry: string;
+}
+
+export const CLI_TROUBLESHOOTING_CHANNEL: TroubleshootingChannel = {
+  name: '`heyhey local`',
+  retry: 'running `heyhey local` again',
+};
 
 const MAX_CONTAINER_LINES = 4;
 
@@ -207,6 +222,7 @@ export function buildTroubleshootingPrompt({
   evidence,
   docs,
   runningCliVersion,
+  channel = CLI_TROUBLESHOOTING_CHANNEL,
 }: PromptInputs): string {
   const v = evidence.versions;
   const allCodes = evidence.causes.flatMap((item) => codesOf(item.cause));
@@ -250,7 +266,7 @@ export function buildTroubleshootingPrompt({
       : 'No application readiness observations were recorded.';
 
   return [
-    '# Help me fix `heyhey local` setup',
+    `# Help me fix ${channel.name} setup`,
     '',
     'Hey Hey could not start on this computer and could not fix it automatically. Diagnose it with me from the evidence below.',
     '',
@@ -275,7 +291,7 @@ export function buildTroubleshootingPrompt({
     ]),
     '',
     'If you can read files on my computer, start with the evidence files. If you cannot (for example a remote chat), do not claim you can: use the facts above and ask me for excerpts.',
-    'Separate facts from hypotheses and label each; say so when the cause is unknown. Keep my data and unrelated configuration unchanged, and ask before any disruptive change (say what it interrupts). Verify the fix by running `heyhey local` again.',
+    `Separate facts from hypotheses and label each; say so when the cause is unknown. Keep my data and unrelated configuration unchanged, and ask before any disruptive change (say what it interrupts). Verify the fix by ${channel.retry}.`,
     'Never suggest storing credentials in plaintext, deleting credentials or the keyring, setting a model path, or editing Compose files.',
   ].join('\n');
 }
