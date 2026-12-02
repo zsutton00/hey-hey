@@ -33,8 +33,12 @@ permissions:
   contents: read
 
 jobs:
-  candidate:
+  contracts:
     if: github.event_name == 'push' || inputs.operation == 'candidate'
+    uses: ./.github/workflows/generate-contracts.yml
+
+  candidate:
+    needs: contracts
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -42,6 +46,7 @@ jobs:
       HEYHEY_DESKTOP_UPDATE_URL: ${{ vars.HEYHEY_DESKTOP_UPDATE_URL }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
       - uses: pnpm/action-setup@v4
         with:
           version: 10.18.1
@@ -59,7 +64,7 @@ jobs:
           toolchain="$(awk -F '"' '/^channel =/{print $2}' rust-toolchain.toml)"
           rustup toolchain install "$toolchain" --profile minimal
       - run: pnpm install --frozen-lockfile
-      - name: Generate contracts
+      - name: Verify restored contracts and build the contracts package
         run: node scripts/generate-contracts.mjs --with-lock --build-contracts -- true
       - name: Build verified native runtime
         run: bash scripts/desktop-runtime/build.sh "$RUNNER_TEMP/heyhey-runtime"
