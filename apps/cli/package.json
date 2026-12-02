@@ -6,6 +6,18 @@
   "bin": {
     "heyhey": "dist/index.mjs"
   },
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./local-supervisor": "./dist/local-supervisor.mjs",
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "local-supervisor": [
+        "src/local-app/local-supervisor.ts"
+      ]
+    }
+  },
   "files": [
     "dist",
     "release-manifest.json"

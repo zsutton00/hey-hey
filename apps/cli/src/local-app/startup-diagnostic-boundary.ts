@@ -48,12 +48,45 @@ const safeCode = z.enum([
   'ERR_NETWORK',
   'ERR_BAD_REQUEST',
   'ERR_BAD_RESPONSE',
+  // Desktop app: lifecycle lock, native processes, bundle and model validation, SQL migrations.
+  'ENOEXEC',
+  'EADDRINUSE',
+  'EBADARCH',
+  'STALE_LIFECYCLE_LOCK',
+  'PORT_IN_USE',
+  'CHILD_EXITED',
+  'CHILD_START_FAILED',
+  'CHILD_OWNERSHIP_UNVERIFIED',
+  'CHILD_STOP_UNCONFIRMED',
+  'PROFILE_RELEASE_NEWER',
+  'INITDB_FAILED',
+  'PROVISIONING_FAILED',
+  'MISSING_ARTIFACT',
+  'WRONG_ARCHITECTURE',
+  'ARTIFACT_MISMATCH',
+  'ARTIFACT_NOT_EXECUTABLE',
+  'INVALID_ARTIFACT',
+  'UNDECLARED_ARTIFACT',
+  'INVALID_MANIFEST',
+  'RUNTIME_PIN_MISMATCH',
+  'RUNTIME_RELEASE_MISMATCH',
+  'WORKER_RELEASE_MISMATCH',
+  'MODEL_MISMATCH',
+  'DESKTOP_MIGRATION_FAILED',
+  'UNSUPPORTED_MIGRATION',
+  'DUPLICATE_MIGRATION',
+  'MISSING_BASELINE',
+  'INVALID_MIGRATION_HISTORY',
+  'MIGRATION_CHECKSUM_MISMATCH',
+  'MIGRATION_HISTORY_MISSING',
+  'MIGRATION_OPTIONS_MISSING',
   ...Object.values(MachineEnrollmentClaimFailureCode),
 ]);
 /** The closed vocabulary of cause codes; also used to recognise codes in unstructured output. */
 export const startupErrorCodes: readonly string[] = safeCode.options;
 const errorBoundary = z.object({
   code: safeCode.optional().catch(undefined),
+  osStatus: z.number().int().optional().catch(undefined),
   status: z.number().int().min(100).max(599).optional().catch(undefined),
   statusCode: z.number().int().min(100).max(599).optional().catch(undefined),
   response: z
@@ -73,6 +106,7 @@ const errorBoundary = z.object({
 
 export interface SafeStartupCause {
   code: string;
+  osStatus?: number;
   status?: number;
   exitCode?: number | null;
   signal?: string | null;
@@ -110,6 +144,7 @@ export function safeStartupCause(error: unknown, depth = 0): SafeStartupCause {
   const { code, exitCode, signal, cause } = parsed.data;
   const status = parsed.data.status ?? parsed.data.statusCode ?? parsed.data.response?.status;
   return {
+    ...(parsed.data.osStatus !== undefined ? { osStatus: parsed.data.osStatus } : {}),
     code:
       parsed.data.response?.data?.code ??
       parsed.data.response?.data?.errorCode ??
@@ -132,6 +167,26 @@ export function safeStartupCause(error: unknown, depth = 0): SafeStartupCause {
   };
 }
 
+/** The desktop app's native startup stages, in the order its supervisor runs them. */
+export const nativeStartupStages = [
+  'Locking the workspace data',
+  'Cleaning up after an earlier run',
+  'Validating the app bundle',
+  'Preparing installation identity',
+  'Initializing the database',
+  'Starting PostgreSQL',
+  'Starting Valkey',
+  'Provisioning the application databases',
+  'Migrating the workspace database',
+  'Checking the search model',
+  'Downloading the search model',
+  'Starting the private API',
+  'Starting graph and search',
+  'Starting the Agent Bridge',
+  'Opening the workspace',
+] as const;
+export type NativeStartupStage = (typeof nativeStartupStages)[number];
+
 export const startupStages = [
   'Checking local installation',
   'Checking graph/search model files',
@@ -144,6 +199,7 @@ export const startupStages = [
   'Provisioning separate application databases',
   'Migrating the application database',
   'Starting application services',
+  ...nativeStartupStages,
 ] as const;
 
 const applicationState = z.enum([
@@ -162,6 +218,7 @@ const applicationState = z.enum([
   'troubleshooting',
 ]);
 const service = z.enum(['api', 'ui', 'postgres', 'redis', 'graph-search', 'api,ui']);
+const nativeService = z.enum(['postgres', 'valkey', 'api', 'graph-search', 'bridge', 'ui']);
 const schemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   'local.application.state': z.object({
     state: applicationState,
@@ -290,6 +347,35 @@ const schemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   'local.release_source.manifest_unreadable': z.object({ error: z.unknown() }),
   'local.release.optional_check_unavailable': z.object({ error: z.unknown() }),
   'local.release.update_work_unavailable': z.object({ error: z.unknown() }),
+  'local.lifecycle.stale_lock_reclaimed': z.object({}),
+  'local.native.child_started': z.object({ service: nativeService }),
+  'local.native.child_exited': z.object({
+    service: nativeService,
+    exitCode: z.number().int().nullable(),
+    signal: z
+      .string()
+      .regex(/^SIG[A-Z0-9]{1,10}$/u)
+      .nullable(),
+    expected: z.boolean(),
+  }),
+  'local.native.child_stopped': z.object({
+    service: nativeService,
+    outcome: z.enum(['stopped', 'escalated', 'not_running']),
+  }),
+  'local.native.leftover_stopped': z.object({
+    service: nativeService,
+    outcome: z.enum(['stopped', 'escalated', 'not_running']),
+  }),
+  'local.native.readiness_timeout': z.object({ service: nativeService }),
+  'local.native.ready': z.object({
+    webPort: z.number().int().min(1).max(65535),
+    modelDownloaded: z.boolean(),
+  }),
+  'local.native.quit': z.object({
+    reason: z.enum(['quit', 'update']),
+    outcome: z.enum(['cancelled', 'interrupted', 'stopped', 'inspection_failed', 'rechecked']),
+    activeCount: z.number().int().nonnegative().optional(),
+  }),
 };
 
 export function selectStartupFields(

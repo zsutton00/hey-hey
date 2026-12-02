@@ -1,0 +1,205 @@
+/* Hero styles shared by the in-app home page and the standalone landing page. */
+.landing-hero-surface {
+  --landing-hero-charcoal: #2e2e2d;
+  --landing-hero-teal: #3fa7b5;
+  background: var(--landing-hero-charcoal);
+  isolation: isolate;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Fine-line molecule: offset right, partly cropped, never interactive. */
+.landing-molecule {
+  --u: 1.9px;
+  height: calc(var(--u) * 290);
+  opacity: 0.14;
+  pointer-events: none;
+  position: absolute;
+  right: -14%;
+  top: 20px;
+  transform: rotate(-14deg);
+  width: calc(var(--u) * 440);
+  z-index: -1;
+}
+.landing-molecule span {
+  border: 0 solid #fff;
+  box-sizing: border-box;
+  position: absolute;
+}
+.landing-molecule .landing-molecule__atom {
+  background:
+    repeating-radial-gradient(
+      circle,
+      transparent 0 calc(var(--u) * 5),
+      #fff calc(var(--u) * 5) calc(var(--u) * 5 + 1px)
+    ),
+    var(--landing-hero-charcoal);
+  border-radius: 50%;
+  border-width: 1px;
+}
+.landing-molecule__atom--o {
+  height: calc(var(--u) * 140);
+  left: calc(var(--u) * 150);
+  top: calc(var(--u) * 40);
+  width: calc(var(--u) * 140);
+  z-index: 2;
+}
+.landing-molecule__atom--h {
+  height: calc(var(--u) * 104);
+  top: calc(var(--u) * 174);
+  width: calc(var(--u) * 104);
+  z-index: 4;
+}
+.landing-molecule__atom--l {
+  left: calc(var(--u) * 18);
+}
+.landing-molecule__atom--r {
+  left: calc(var(--u) * 318);
+}
+.landing-molecule__bond {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      #fff 0 1px,
+      transparent 1px calc(var(--u) * 4.6)
+    ),
+    var(--landing-hero-charcoal);
+  border-radius: 999px;
+  height: calc(var(--u) * 24);
+  left: calc(var(--u) * 220);
+  top: calc(var(--u) * 98);
+  transform-origin: 0 50%;
+}
+.landing-molecule__bond--l {
+  transform: rotate(142.25deg) translateX(calc(var(--u) * 42));
+  width: calc(var(--u) * 148);
+  z-index: 3;
+}
+.landing-molecule__bond--r {
+  transform: rotate(37.75deg);
+  width: calc(var(--u) * 190);
+  z-index: 1;
+}
+
+.landing-entry,
+.landing-download,
+.landing-entry *,
+.landing-download * {
+  box-sizing: border-box;
+}
+
+.landing-entry {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+}
+.landing-entry .landing-entry__card {
+  aspect-ratio: 6 / 5;
+  border: 1px solid #ffffff59;
+  border-radius: 12px;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  line-height: 1.45;
+  padding: 1.1rem;
+  text-align: left;
+  text-decoration: none;
+  width: 11.5rem;
+}
+.landing-entry .landing-entry__card:hover {
+  border-color: #fff;
+}
+.landing-entry .landing-entry__card--primary {
+  background: #fff;
+  border-color: #fff;
+  color: #2e2e2d;
+}
+.landing-entry__icon {
+  fill: none;
+  flex-shrink: 0;
+  height: 2.5rem;
+  margin: 0 auto;
+  opacity: 0.8;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  width: 2.5rem;
+}
+.landing-entry__title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  margin-top: auto;
+}
+.landing-entry__go {
+  font-size: 1.1rem;
+}
+
+.landing-download {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 2rem;
+}
+.landing-download .landing-download__button {
+  align-items: center;
+  border: 1px solid var(--landing-hero-teal);
+  border-radius: 999px;
+  color: #fff;
+  display: inline-flex;
+  gap: 0.8rem;
+  line-height: 1.45;
+  padding: 0.7rem 1.6rem 0.7rem 1.2rem;
+  text-align: left;
+  text-decoration: none;
+}
+.landing-download .landing-download__button:hover {
+  background: #ffffff14;
+}
+.landing-download__icon {
+  fill: none;
+  height: 1.5rem;
+  stroke: var(--landing-hero-teal);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  width: 1.5rem;
+}
+.landing-download__label {
+  display: block;
+  font-weight: 700;
+}
+.landing-download__meta {
+  color: #ffffffa6;
+  display: block;
+  font-size: 0.78rem;
+}
+.landing-download .landing-download__soon {
+  color: #ffffff8c;
+  font-size: 0.82rem;
+  margin: 0;
+  text-align: center;
+}
+
+.landing-entry .landing-entry__card:focus-visible,
+.landing-download .landing-download__button:focus-visible {
+  outline: 3px solid var(--landing-hero-teal);
+  outline-offset: 4px;
+}
+
+@media (max-width: 760px) {
+  .landing-molecule {
+    --u: 1px;
+    opacity: 0.12;
+    right: -45%;
+  }
+  .landing-entry {
+    gap: 0.6rem;
+  }
+  .landing-entry .landing-entry__card {
+    padding: 0.8rem 0.6rem;
+    width: calc((100% - 1.2rem) / 3);
+  }
+}

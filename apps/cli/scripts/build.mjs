@@ -87,6 +87,21 @@ const buildOptions = {
   logLevel: 'info',
 };
 
+// The desktop app imports the backend-neutral local supervisor core as
+// @hey-hey/cli/local-supervisor, so both channels run the same code.
+/** @type {import('esbuild').BuildOptions} */
+const supervisorBuildOptions = {
+  ...buildOptions,
+  entryPoints: [path.join(cliRoot, 'src/local-app/local-supervisor.ts')],
+  outfile: path.join(cliRoot, 'dist/local-supervisor.mjs'),
+};
+
+const desktopBridgeBuildOptions = {
+  ...buildOptions,
+  entryPoints: [path.join(cliRoot, 'src/local-app/desktop-bridge.ts')],
+  outfile: path.join(cliRoot, 'dist/desktop-bridge.mjs'),
+};
+
 const watch = process.argv.includes('--watch');
 
 // Source maps are not published. Remove one left by an older build so the
@@ -107,8 +122,14 @@ if (watch) {
   await writeDocs();
   const ctx = await esbuild.context(buildOptions);
   await ctx.watch();
+  const supervisorCtx = await esbuild.context(supervisorBuildOptions);
+  await supervisorCtx.watch();
+  const desktopBridgeCtx = await esbuild.context(desktopBridgeBuildOptions);
+  await desktopBridgeCtx.watch();
   console.log('esbuild: watching src/index.tsx for changes...');
 } else {
   await esbuild.build(buildOptions);
+  await esbuild.build(supervisorBuildOptions);
+  await esbuild.build(desktopBridgeBuildOptions);
   await writeDocs();
 }

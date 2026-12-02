@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
@@ -121,6 +121,10 @@ describe("LocalSetupPage", () => {
     authClient.saveLocalDisplayName.mockResolvedValue(
       statusResponse({ nameComplete: true }),
     );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("opens directly on the display name question", async () => {
@@ -340,6 +344,40 @@ describe("LocalSetupPage", () => {
     authClient.getLocalSetupStatus.mockResolvedValue(
       statusResponse({ nameComplete: true, machineConnected: true }),
     );
+    await waitFor(
+      () => {
+        expect(loadDocument).toHaveBeenCalledWith("/welcome");
+      },
+      { timeout: 5000 },
+    );
+  });
+
+  it("fades the connected setup out before the Mac app hands over to Welcome", async () => {
+    vi.stubEnv("VITE_DEPLOYMENT", "local");
+    sessionStorage.setItem("heyhey:desktop-browser", "1");
+    const user = userEvent.setup();
+    const secret = Buffer.alloc(32, 9).toString("base64url");
+    authClient.getLocalSetupStatus.mockResolvedValue(
+      statusResponse({ nameComplete: true }),
+    );
+    window.history.replaceState(
+      {},
+      "",
+      `/local?pairing=started#code=ABCDEFGHJK&approval=${secret}`,
+    );
+    const { container } = renderLocalPage();
+    await user.click(await screen.findByText("passkey created"));
+
+    authClient.getLocalSetupStatus.mockResolvedValue(
+      statusResponse({ nameComplete: true, machineConnected: true }),
+    );
+    await waitFor(
+      () => {
+        expect(container.querySelector(".setup-stage--leaving")).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(loadDocument).not.toHaveBeenCalled();
     await waitFor(
       () => {
         expect(loadDocument).toHaveBeenCalledWith("/welcome");

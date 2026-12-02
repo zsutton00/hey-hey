@@ -6,7 +6,11 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { DemoSandboxBanner } from "@hey-hey/ui-common/components";
+import {
+  BRANDED_PAGE_BACKGROUND,
+  DemoSandboxBanner,
+} from "@hey-hey/ui-common/components";
+import { getDeployment } from "@hey-hey/ui-common/services";
 import { useUserIdentity } from "@hey-hey/ui-common/hooks";
 import { ProjectContext } from "@hey-hey/ui-common/context";
 import {
@@ -22,13 +26,14 @@ import {
   useTheme,
 } from "@mui/material";
 import MenuIcon from "@mui/icons-material/Menu";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { matchPath, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   LAYOUT_CONSTANTS,
   LAYOUT_CSS,
   MAIN_CONTENT_PADDING_X_SX,
 } from "../../constants/layout";
+import { PRIVATE_BETA_DISCLOSURE_ROUTE } from "../PrivateBetaDisclosureGate";
 import AnimatedPageWrapper from "../AnimatedPageWrapper";
 import { ExplorerSidebar } from "../Explorer/ExplorerSidebar";
 import { ProjectNotificationCenter } from "../Notifications";
@@ -53,7 +58,7 @@ const BRANDED_FRAME_PATHS = [
   "/login",
   "/request-access",
   "/change-password",
-  "/private-beta/disclosure",
+  PRIVATE_BETA_DISCLOSURE_ROUTE,
 ];
 
 const Layout = () => {
@@ -107,6 +112,15 @@ const Layout = () => {
   const isOnLandingPage = location.pathname === "/";
   // Branded frame pages paint their own full-bleed background.
   const isOnBrandedFramePage = BRANDED_FRAME_PATHS.includes(location.pathname);
+  // These routes can briefly show only the shell while Terms is checked or loaded.
+  const localSetupHandoff =
+    getDeployment() === "local" &&
+    ["/welcome", PRIVATE_BETA_DISCLOSURE_ROUTE].some((path) =>
+      matchPath(path, location.pathname),
+    );
+  const shellBackground = localSetupHandoff
+    ? `var(--local-welcome-background, ${BRANDED_PAGE_BACKGROUND})`
+    : "background.default";
   const isOnPublicMarketingPage =
     isOnLandingPage ||
     location.pathname === "/request-access" ||
@@ -214,11 +228,14 @@ const Layout = () => {
         minHeight: "100dvh",
         display: "flex",
         flexDirection: "column",
-        bgcolor: "background.default",
+        "&:has(.local-welcome)": {
+          "--local-welcome-background": theme.palette.background.default,
+        },
+        bgcolor: shellBackground,
         color: "text.primary",
       }}
     >
-      <Box sx={{ display: "flex", flexGrow: 1, bgcolor: "background.default" }}>
+      <Box sx={{ display: "flex", flexGrow: 1, bgcolor: shellBackground }}>
         {/* VSCode-style resizable explorer sidebar — md and up */}
         {shouldRenderExplorer && !isMobile && organizationId && (
           <ResizableDrawer>
@@ -313,7 +330,7 @@ const Layout = () => {
                       isOnPublicMarketingPage || isOnBrandedFramePage
                         ? 0
                         : LAYOUT_CSS.MAIN_MARGIN_TOP,
-                    bgcolor: "background.default",
+                    bgcolor: shellBackground,
                     ...(isOnLandingPage || isOnBrandedFramePage
                       ? { px: 0 }
                       : MAIN_CONTENT_PADDING_X_SX),

@@ -37,6 +37,9 @@ const isUnresolved = (attempt: PreviousAttempt) =>
   attempt.hadFailure || attempt.outcome !== 'success';
 const outcomeReserve = (maxBytes: number) => Math.min(4096, Math.floor(maxBytes / 4));
 
+/** Bounded, safe evidence a backend collects when startup fails: containers, or native processes. */
+export type StartupEvidenceCollector = () => Promise<Array<Record<string, unknown>>>;
+
 interface PreviousAttempt {
   attemptId: string;
   sessionId: string;
@@ -70,6 +73,8 @@ export class StartupDiagnostics implements ServerLogSink {
       writeDirectOutput(() => {
         writeSync(2, `${text}\n`);
       }),
+    /** Unset, failure evidence comes from this attempt's Docker Compose project. */
+    private readonly collectEvidence?: StartupEvidenceCollector,
   ) {
     let previousAttempt: PreviousAttempt | null = null;
     let lastFailedAttempt: PreviousAttempt | null = null;
@@ -254,10 +259,12 @@ export class StartupDiagnostics implements ServerLogSink {
     this.describe();
     const attemptId = this.attemptId;
     this.collecting = this.collecting.then(async () => {
-      const records = [
-        ...(await collectLocalPairingDiagnostics(this.dockerProject)),
-        ...(await collectLocalStartupContainerDiagnostics(this.dockerProject)),
-      ];
+      const records = this.collectEvidence
+        ? await this.collectEvidence()
+        : [
+            ...(await collectLocalPairingDiagnostics(this.dockerProject)),
+            ...(await collectLocalStartupContainerDiagnostics(this.dockerProject)),
+          ];
       for (const record of records) {
         this.record('container.evidence', record, 'info', attemptId);
       }

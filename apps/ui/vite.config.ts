@@ -176,6 +176,12 @@ export default defineConfig(({ mode }) => {
               return "vite-runtime";
             }
 
+            // Shared by the landing page and the app. In an app chunk it would
+            // make every landing visitor download that chunk's dependencies.
+            if (id.endsWith("/pages/Landing/signInMemory.ts")) {
+              return "sign-in-memory";
+            }
+
             if (
               id.includes("/node_modules/react/") ||
               id.includes("/node_modules/react-dom/") ||

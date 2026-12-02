@@ -64,7 +64,10 @@ export class JwtKeysService {
   private readonly systemUserId: UserId;
 
   constructor(private configService: ConfigService) {
-    this.keysPath = path.join(process.cwd(), 'config', 'keys');
+    // The desktop app keeps keys in its writable profile, outside the signed bundle.
+    this.keysPath =
+      this.configService.get<string>('JWT_KEYS_DIRECTORY') ||
+      path.join(process.cwd(), 'config', 'keys');
     this.keyId = this.configService.get<string>('JWT_KEY_ID') || 'default-key';
     this.systemUserId = (this.configService.get<string>('SYSTEM_USER_ID') ||
       'system') as UserId;

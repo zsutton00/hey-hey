@@ -38,6 +38,10 @@ export class LocalAgentServerRuntime {
     return this.dependencies.projectBrowsers;
   }
 
+  public get platformConnection() {
+    return this.dependencies.applicationLifecycle.platformConnection;
+  }
+
   public get presentationSources(): LocalPresentationSources {
     return this.dependencies.applicationLifecycle.presentationSources;
   }

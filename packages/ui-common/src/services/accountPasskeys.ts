@@ -15,6 +15,10 @@ import {
 import type { UnifiedApiClient } from "../clients/serviceClients";
 import { getApiClient } from "../clients/runtime";
 import { acceptBrowserAuthResponse } from "./authService";
+import {
+  runPasskeyCeremony,
+  type PasskeyCeremonyStage,
+} from "./passkeyCeremony";
 
 /**
  * Browser side of account-login passkeys. The browser only runs the native
@@ -33,6 +37,15 @@ export class PasskeyUnsupportedError extends Error {
   constructor() {
     super("This browser does not support passkeys.");
     this.name = "PasskeyUnsupportedError";
+  }
+}
+
+/** Nothing answered the passkey request before its deadline. */
+export class PasskeyCeremonyTimedOutError extends Error {
+  constructor() {
+    super("The passkey request timed out.");
+    // The diagnostic vocabulary records this as the platform's timeout name.
+    this.name = "TimeoutError";
   }
 }
 
@@ -63,36 +76,37 @@ const attachmentOf = (
     ? credential.authenticatorAttachment
     : null;
 
-/** Runs a WebAuthn ceremony, turning a user cancellation into a typed error. */
+/** Runs a WebAuthn ceremony, turning cancellation, timeout and a missing authenticator into typed errors. */
 const runCeremony = async (
-  ceremony: () => Promise<Credential | null>,
+  stage: PasskeyCeremonyStage,
+  timeoutMs: number,
+  ceremony: (signal: AbortSignal) => Promise<Credential | null>,
 ): Promise<PublicKeyCredential> => {
   if (!isPasskeySupported()) {
     throw new PasskeyUnsupportedError();
   }
-  let credential: Credential | null;
-  try {
-    credential = await ceremony();
-  } catch (cause) {
-    if (
-      cause instanceof DOMException &&
-      (cause.name === "NotAllowedError" || cause.name === "AbortError")
-    ) {
-      throw new PasskeyCeremonyCancelledError();
+  const result = await runPasskeyCeremony(stage, timeoutMs, ceremony);
+  if (result.kind === "failed") {
+    if (result.failure === "timed_out") {
+      throw new PasskeyCeremonyTimedOutError();
     }
-    throw cause;
-  }
-  if (!(credential instanceof PublicKeyCredential)) {
+    if (result.failure === "unavailable") {
+      throw new PasskeyUnsupportedError();
+    }
     throw new PasskeyCeremonyCancelledError();
   }
-  return credential;
+  if (!(result.credential instanceof PublicKeyCredential)) {
+    throw new PasskeyCeremonyCancelledError();
+  }
+  return result.credential;
 };
 
 export const createPasskeyCredential = async (
   options: AccountPasskeyRegistrationOptionsDto,
 ): Promise<AccountPasskeyRegistrationCredentialDto> => {
-  const credential = await runCeremony(() =>
+  const credential = await runCeremony("create", options.timeoutMs, (signal) =>
     navigator.credentials.create({
+      signal,
       publicKey: {
         challenge: decodeBase64Url(options.challenge),
         rp: { id: options.rpId, name: options.rpName },
@@ -114,7 +128,6 @@ export const createPasskeyCredential = async (
           requireResidentKey: true,
           userVerification: "required",
         },
-        timeout: options.timeoutMs,
         attestation: "none",
       },
     }),
@@ -136,8 +149,9 @@ export const createPasskeyCredential = async (
 export const getPasskeyAssertion = async (
   options: AccountPasskeyAssertionOptionsDto,
 ): Promise<AccountPasskeyAssertionCredentialDto> => {
-  const credential = await runCeremony(() =>
+  const credential = await runCeremony("get", options.timeoutMs, (signal) =>
     navigator.credentials.get({
+      signal,
       publicKey: {
         challenge: decodeBase64Url(options.challenge),
         rpId: options.rpId,
@@ -146,7 +160,6 @@ export const getPasskeyAssertion = async (
           id: decodeBase64Url(id),
         })),
         userVerification: "required",
-        timeout: options.timeoutMs,
       },
     }),
   );

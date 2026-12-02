@@ -1,0 +1,258 @@
+name: Release Apple Silicon desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Build a signed candidate or promote the candidate after clean-Mac and upgrade QA
+        type: choice
+        options: [candidate, promote]
+        default: candidate
+        required: true
+      version:
+        description: Desktop version (three numeric components)
+        type: string
+        required: true
+      candidate_run_id:
+        description: Successful candidate workflow run ID (promotion only)
+        type: string
+      qa_evidence:
+        description: JSON QA report with candidate digest, previous version, evidence URL and passing checks (promotion only)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    if: inputs.operation == 'candidate'
+    uses: ./.github/workflows/generate-contracts.yml
+
+  candidate:
+    needs: contracts
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DESKTOP_VERSION: ${{ inputs.version }}
+      HEYHEY_DESKTOP_UPDATE_URL: ${{ vars.HEYHEY_DESKTOP_UPDATE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Rust
+        working-directory: apps/graph-search
+        run: |
+          toolchain="$(awk -F '"' '/^channel =/{print $2}' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal
+      - run: pnpm install --frozen-lockfile
+      - name: Verify restored contracts and build the contracts package
+        run: node scripts/generate-contracts.mjs --with-lock --build-contracts -- true
+      - name: Build verified native runtime
+        run: bash scripts/desktop-runtime/build.sh "$RUNNER_TEMP/heyhey-runtime"
+      - name: Sign, notarize and verify release
+        env:
+          # The API build exceeds Node's default heap, as in apps/api/Dockerfile.
+          NODE_OPTIONS: --max-old-space-size=4096
+          APPLE_CERTIFICATE: ${{ secrets.HEYHEY_DESKTOP_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.HEYHEY_DESKTOP_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.HEYHEY_DESKTOP_APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.HEYHEY_DESKTOP_APPLE_APP_PASSWORD }}
+          # The team ID and provisioning profile are committed in release.mjs and apps/desktop/signing.
+          APPLE_TEAM_ID: 7W4BJWSN7R
+        run: |
+          set -euo pipefail
+          : "${APPLE_CERTIFICATE:?Missing Developer ID certificate}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Missing certificate password}"
+          : "${APPLE_ID:?Missing notarization account}"
+          : "${APPLE_PASSWORD:?Missing notarization app-specific password}"
+          export HEYHEY_DESKTOP_SIGNING_KEYCHAIN="$RUNNER_TEMP/heyhey-desktop.keychain-db"
+          export HEYHEY_DESKTOP_NOTARY_PROFILE=heyhey-desktop
+          certificate="$RUNNER_TEMP/heyhey-desktop.p12"
+          trap 'security delete-keychain "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"; rm -f "$certificate"' EXIT
+          keychain_password="$(openssl rand -hex 24)"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$certificate"
+          security create-keychain -p "$keychain_password" "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
+          security set-keychain-settings -lut 7200 "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
+          security import "$certificate" -k "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
+          security list-keychains -d user -s "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
+          xcrun notarytool store-credentials "$HEYHEY_DESKTOP_NOTARY_PROFILE" --keychain "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+          node apps/desktop/scripts/release.mjs release "$DESKTOP_VERSION" "$RUNNER_TEMP/heyhey-runtime" "$RUNNER_TEMP/heyhey-desktop-release"
+      - id: candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-desktop-candidate-${{ env.DESKTOP_VERSION }}-arm64
+          path: ${{ runner.temp }}/heyhey-desktop-release/
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Record signed candidate and QA instructions
+        env:
+          ARTIFACT_DIGEST: ${{ steps.candidate.outputs.artifact-digest }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Signed candidate $DESKTOP_VERSION
+
+          Candidate run: $GITHUB_RUN_ID
+          Candidate SHA-256: $ARTIFACT_DIGEST
+
+          Install this DMG on a clean Apple Silicon Mac without Docker, system Node/npm,
+          Java or Temporal. Use the production embedded Agent Bridge. Record startup
+          progress, single-passkey setup in the real Touch ID prompt, connected Bridge, provider/model selection,
+          project creation, a completed agent turn and return sign-in. Complete local
+          plan generation, Coding Plan with approval, repository import and work-tracker
+          import without Temporal, exercising the actual workflow transitions.
+
+          On a second profile, use an older signed release and populate a real workspace,
+          searchable data, Keychain credentials and a controller grant. Serve the exact
+          candidate ZIP from an isolated HTTPS test feed reachable by the older app.
+          Before allowing installation, cancel once with an active run and verify the
+          old version and run are still active. Then confirm the update, check that SQL
+          and search migrations and readiness precede workspace access, and verify the
+          data, credentials and controller authority after relaunch. Record the prior
+          release version and observations from both journeys. Keep production feeds
+          unchanged throughout QA.
+
+          When the journeys pass, dispatch **promote** with this version and run ID.
+          Pass a report URL reviewers can open and this JSON in **qa_evidence**:
+
+          \`\`\`json
+          {
+            "candidateSha256": "$ARTIFACT_DIGEST",
+            "previousVersion": "<older signed version>",
+            "evidenceUrl": "<HTTPS report URL>",
+            "checks": {
+              "cleanInstallAndAgent": true,
+              "returnSignIn": true,
+              "planGenerationWithoutTemporal": true,
+              "codingPlanWithoutTemporal": true,
+              "repositoryImportWithoutTemporal": true,
+              "workTrackerImportWithoutTemporal": true,
+              "activeRunCancellation": true,
+              "populatedSignedUpgrade": true,
+              "migrationsAndReadinessBeforeReopen": true
+            }
+          }
+          \`\`\`
+          EOF
+
+  review-candidate:
+    if: inputs.operation == 'promote'
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.id }}
+      digest: ${{ steps.candidate.outputs.digest }}
+      evidence-url: ${{ steps.candidate.outputs.evidence-url }}
+    permissions:
+      actions: read
+      contents: read
+    env:
+      DESKTOP_VERSION: ${{ inputs.version }}
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+      QA_EVIDENCE: ${{ inputs.qa_evidence }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require passing QA for this signed candidate
+        id: candidate
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.parse import urlsplit
+
+          version_pattern = r"(0|[1-9][0-9]{0,7})(\.(0|[1-9][0-9]{0,7})){2}"
+          version = os.environ["DESKTOP_VERSION"]
+          run_id = os.environ["CANDIDATE_RUN_ID"]
+          if not re.fullmatch(version_pattern, version) or not re.fullmatch(r"[0-9]+", run_id):
+              raise SystemExit("Provide a desktop version and numeric candidate run ID.")
+
+          try:
+              report = json.loads(os.environ["QA_EVIDENCE"])
+              digest = report["candidateSha256"]
+              previous = report["previousVersion"]
+              url = urlsplit(report["evidenceUrl"])
+              checks = report["checks"]
+              required = (
+                  "cleanInstallAndAgent", "returnSignIn",
+                  "planGenerationWithoutTemporal", "codingPlanWithoutTemporal",
+                  "repositoryImportWithoutTemporal", "workTrackerImportWithoutTemporal",
+                  "activeRunCancellation", "populatedSignedUpgrade",
+                  "migrationsAndReadinessBeforeReopen",
+              )
+              if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                  raise ValueError("Provide the SHA-256 from the candidate run.")
+              if not re.fullmatch(version_pattern, previous):
+                  raise ValueError("Provide a valid prior signed release version.")
+              if tuple(map(int, previous.split("."))) >= tuple(map(int, version.split("."))):
+                  raise ValueError("The signed upgrade must start from an older release.")
+              if url.scheme != "https" or not url.hostname or url.username or url.password:
+                  raise ValueError("Provide an HTTPS QA report URL.")
+              if any(checks.get(check) is not True for check in required):
+                  raise ValueError("Every required clean-install and signed-upgrade check must pass.")
+          except (ValueError, TypeError, KeyError, AttributeError) as error:
+              raise SystemExit(f"Invalid signed desktop QA evidence: {error}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"digest={digest}", file=output)
+              print(f"evidence-url={url.geturl()}", file=output)
+          PY
+
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-desktop.yml" --jq '.id')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID")
+          jq -e --argjson workflow "$workflow" --arg sha "$GITHUB_SHA" '
+            .workflow_id == $workflow and .head_sha == $sha and .event == "workflow_dispatch"
+            and .conclusion == "success"
+          ' <<< "$run" >/dev/null || { echo "Choose a successful candidate from this revision."; exit 1; }
+      - name: Identify the exact reviewed artifact
+        id: artifact
+        env:
+          EXPECTED_SHA256: ${{ steps.candidate.outputs.digest }}
+        run: |
+          prefix="repos/$GITHUB_REPOSITORY/actions"
+          name="heyhey-desktop-candidate-$DESKTOP_VERSION-arm64"
+          artifact=$(gh api --method GET "$prefix/runs/$CANDIDATE_RUN_ID/artifacts" -f name="$name" |
+            jq -er --arg name "$name" --arg digest "sha256:$EXPECTED_SHA256" '
+              [.artifacts[] | select(.name == $name and .digest == $digest and .expired == false)]
+              | if length == 1 then .[0].id else error("Reviewed candidate artifact is missing or its digest differs") end
+            ')
+          echo "id=$artifact" >> "$GITHUB_OUTPUT"
+
+  promote:
+    needs: review-candidate
+    runs-on: ubuntu-latest
+    # The release environment is shared with the CLI release and requires reviewer approval.
+    environment:
+      name: release
+      url: ${{ needs.review-candidate.outputs.evidence-url }}
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Verify and extract the exact reviewed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.review-candidate.outputs.artifact-id }}
+          EXPECTED_SHA256: ${{ needs.review-candidate.outputs.digest }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/candidate.zip"
+          echo "$EXPECTED_SHA256  $RUNNER_TEMP/candidate.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/candidate.zip" -d "$RUNNER_TEMP/desktop-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-desktop-${{ inputs.version }}-arm64
+          path: ${{ runner.temp }}/desktop-release/
+          if-no-files-found: error
+          compression-level: 0

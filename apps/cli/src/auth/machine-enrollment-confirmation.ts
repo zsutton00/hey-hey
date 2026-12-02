@@ -32,6 +32,7 @@ import type { LocalApprovalSecret } from './local-approval';
 import {
   firstLocalGrantDescriptor,
   hashControllerDeviceGrantDescriptor,
+  isSupportedFirstGrantCadence,
   verifiedFirstLocalGrantIntent,
 } from './first-local-grant';
 import { ExecutionGrantStore } from '../server/controller-authorization/execution-grant-store';
@@ -919,12 +920,27 @@ export class MachineEnrollmentConfirmation {
       break;
     }
 
-    const locallyApproved = options.localApproval?.consume(ready) === true;
+    const proofVerified = options.localApproval?.consume(ready) === true;
     // Only a claim this CLI approved locally may carry the first grant; a
     // terminal confirmation pairs without one.
-    const firstLocalGrant = locallyApproved
-      ? signableFirstLocalGrant(ready, this.now())
-      : undefined;
+    const firstLocalGrant = proofVerified ? signableFirstLocalGrant(ready, this.now()) : undefined;
+    // A first grant this CLI refuses (any cadence but until revoked, or an
+    // intent that does not describe this claim) creates no grant, and the
+    // pairing falls back to explicit confirmation.
+    const requestedIntent = ready.firstLocalGrant;
+    const refusedFirstLocalGrant =
+      proofVerified && requestedIntent !== undefined && firstLocalGrant === undefined;
+    if (refusedFirstLocalGrant) {
+      const reasonCode = isSupportedFirstGrantCadence(requestedIntent.cadence)
+        ? 'first_local_grant.intent_mismatch'
+        : 'first_local_grant.unsupported_cadence';
+      this.logger.warn('local.pairing.first_grant_refused', {
+        enrollmentId: enrollment.enrollmentId,
+        reasonCode,
+        cadence: requestedIntent.cadence,
+      });
+    }
+    const locallyApproved = proofVerified && !refusedFirstLocalGrant;
 
     try {
       await this.keyPairStore.storePendingEnrollmentMetadata(
@@ -955,7 +971,9 @@ export class MachineEnrollmentConfirmation {
       this.log(
         locallyApproved
           ? 'Approved by the passkey you created in the page heyhey local opened.'
-          : "The browser claim did not carry this CLI's local approval; confirm here instead.",
+          : refusedFirstLocalGrant
+            ? 'The browser claim asked for access this CLI does not grant on first use; confirm here instead.'
+            : "The browser claim did not carry this CLI's local approval; confirm here instead.",
       );
     }
 

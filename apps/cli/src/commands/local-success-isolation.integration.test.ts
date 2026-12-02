@@ -81,7 +81,7 @@ it('pairs locally, starts server infrastructure and restores authority and saved
       organizationId,
       projectId: 'project-1',
       controllerInstallationId: 'browser-1',
-      cadence: 'ONE_MONTH',
+      cadence: 'UNTIL_REVOKED',
       policyRevision: 1,
       allowedActionTypes: [...CURRENT_AGENT_OPERATIONS],
       allowedActionCategories: [...new Set(Object.values(CURRENT_AGENT_OPERATION_CATEGORY))],
@@ -244,7 +244,7 @@ it('pairs locally, starts server infrastructure and restores authority and saved
                   allowedActionTypes: intent.allowedActionTypes,
                   allowedActionCategories: intent.allowedActionCategories,
                   issuedAtMs,
-                  effectiveExpiresAtMs: issuedAtMs + 30 * 86400_000,
+                  effectiveExpiresAtMs: null,
                 },
               },
             };

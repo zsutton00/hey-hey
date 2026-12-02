@@ -482,6 +482,7 @@ describe('input admission lifecycle delivery', () => {
     (
       attachments: { attachmentId: string; fileName: string }[],
       stagedBrowserTab: { stagedTabId: string } | null = null,
+      onboardingConversationId?: string,
     ) =>
     (identity: InputIdentity) =>
       triggerFrame({
@@ -490,8 +491,10 @@ describe('input admission lifecycle delivery', () => {
         operationFingerprint: identity.fingerprint,
         triggerMessageId: randomUUID(),
         payload: {
-          handlerPromptType: 'coding_freeform',
-          payload: { promptType: 'coding_freeform', userMessage: '  exact launch text\n' },
+          handlerPromptType: onboardingConversationId ? 'local_onboarding' : 'coding_freeform',
+          payload: onboardingConversationId
+            ? { promptType: 'local_onboarding', conversationId: onboardingConversationId }
+            : { promptType: 'coding_freeform', userMessage: '  exact launch text\n' },
           attachments,
           stagedBrowserTab,
           agentSessionId: identity.agentSessionId,
@@ -1046,6 +1049,35 @@ describe('input admission lifecycle delivery', () => {
     await f.make().start();
     expect((await f.records())[0]?.state).toBe('settled');
     expect(f.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues interrupted local onboarding in the same run without waiting for a reply', async () => {
+    const conversationId = randomUUID();
+    const f = await fixture(randomUUID(), startRunFrame([], null, conversationId));
+    const first = f.make();
+    await first.start();
+    await f.callbacks().onStarted();
+    await first.dispose();
+    api.restore.mockResolvedValue({
+      recoverInterruptedInput: async (turnId: string) => ({
+        turnId,
+        terminalOutcome: 'ABORTED',
+        completedAssistantMessageId: null,
+        reports: [],
+        settledAt: new Date().toISOString(),
+      }),
+    });
+
+    const reopened = f.make(new InputAdmissionOwner(paths(), NOOP_LOGGER));
+    await reopened.start();
+    await vi.waitFor(async () => {
+      await reopened.advance(f.identity.agentSessionId);
+      expect(f.send).toHaveBeenCalledTimes(2);
+    });
+    expect(f.send.mock.calls[1]?.slice(0, 2)).toMatchObject([
+      f.identity.runId,
+      { promptType: 'local_onboarding', payload: { conversationId } },
+    ]);
   });
 
   it('increases failed recovery backoff across timer firings', async () => {

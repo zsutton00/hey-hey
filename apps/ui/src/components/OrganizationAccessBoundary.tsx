@@ -1,10 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Typography } from "@mui/material";
 import {
+  BrandedPage,
+  BrandedWordmark,
   HeyHeyBranding,
   OrganizationHomeSelection,
 } from "@hey-hey/ui-common/components";
 import { useAuth } from "@hey-hey/ui-common/context";
+import { getDeployment } from "@hey-hey/ui-common/services";
+
+/** The boot screen on a local deployment: the setup frame's gray, so it matches the screens around it. */
+function OrganizationLoadingFrame({ error }: { error: string | null }) {
+  return (
+    <BrandedPage>
+      <BrandedWordmark>HEY HEY</BrandedWordmark>
+      {error ? (
+        <Alert severity="error">{error}</Alert>
+      ) : (
+        <p>Checking your organization and preparing your workspace.</p>
+      )}
+    </BrandedPage>
+  );
+}
 
 export function OrganizationAccessBoundary({
   children,
@@ -29,6 +46,7 @@ export function OrganizationAccessBoundary({
   const selectionInterrupted = useRef(false);
   const [readyId, setReadyId] = useState(confirmedId);
   const [error, setError] = useState<string | null>(null);
+  const local = getDeployment() === "local";
   if (organizationSelection) selectionInterrupted.current = true;
 
   useEffect(() => {
@@ -86,6 +104,9 @@ export function OrganizationAccessBoundary({
     switchingOrganization ||
     (confirmedId && readyId !== confirmedId)
   ) {
+    if (local) {
+      return <OrganizationLoadingFrame error={error} />;
+    }
     return (
       <Box
         sx={{
@@ -111,7 +132,9 @@ export function OrganizationAccessBoundary({
               display: "inline-flex",
               alignItems: "center",
               "& > span": { color: "text.primary" },
-              animation: error ? "none" : "organizationBrandingPulse 2s ease-in-out infinite",
+              animation: error
+                ? "none"
+                : "organizationBrandingPulse 2s ease-in-out infinite",
               "@keyframes organizationBrandingPulse": {
                 "0%, 100%": { opacity: 1 },
                 "50%": { opacity: 0.45 },

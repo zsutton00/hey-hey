@@ -177,18 +177,13 @@ describe("LocalPairingClaim", () => {
         organizationId: "org-1",
         userCode: "BCDFGHJKLM",
         enrollmentMode: "SHARED_NEW",
-        firstLocalGrant: { cadence: "ONE_MONTH" },
+        // The browser chooses no duration; the first grant lasts until revoked.
+        firstLocalGrant: {},
       }),
     );
-
-    // The passkey challenge commits to the duration, so choosing another prepares the claim again.
-    fireEvent.click(screen.getByTestId("local-pairing-duration-ONE_WEEK"));
-    await waitFor(() =>
-      expect(mocks.beginMutate).toHaveBeenLastCalledWith(
-        expect.objectContaining({ firstLocalGrant: { cadence: "ONE_WEEK" } }),
-      ),
-    );
-    await waitUntilReady();
+    expect(mocks.beginMutate).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByTestId("local-pairing-permission")).toBeVisible();
 
     fireEvent.click(screen.getByTestId("local-pairing-create-passkey"));
 
@@ -237,7 +232,7 @@ describe("LocalPairingClaim", () => {
       await waitUntilReady();
       expect(screen.getByTestId("local-pairing-returning")).toBeVisible();
       expect(
-        screen.queryByTestId("local-pairing-duration"),
+        screen.queryByTestId("local-pairing-permission"),
       ).not.toBeInTheDocument();
       // The terminal confirms this pairing, so it asks for no pairing-time grant.
       expect(mocks.beginMutate.mock.calls[0]![0]).not.toHaveProperty(

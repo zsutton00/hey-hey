@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/heyhey-favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script src="/runtime-config.js"></script>
+    <script>
+      if (
+        window.heyHeyDesktop ||
+        window.__HEY_HEY_RUNTIME_CONFIG__?.deployment === "local"
+      ) {
+        document.documentElement.dataset.surface = "setup-frame";
+      }
+    </script>
     <style>
       html {
         color-scheme: light dark;
@@ -14,6 +23,10 @@
         html {
           background: #121212;
         }
+      }
+
+      html[data-surface="setup-frame"] {
+        background: #333;
       }
     </style>
     <title>heyhey - Home</title>
@@ -68,7 +81,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script src="/runtime-config.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

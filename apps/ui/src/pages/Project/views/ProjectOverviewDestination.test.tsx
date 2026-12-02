@@ -6,31 +6,25 @@ import {
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
+import { I18nextProvider } from "react-i18next";
+import i18n from "@hey-hey/ui-common/i18n";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { ProjectOverviewDestination } from "./ProjectOverviewDestination";
 
 const overview = vi.hoisted(() => vi.fn());
-vi.mock("@hey-hey/ui-common/components", () => ({
+const account = vi.hoisted(() => ({ isLocalAccount: false }));
+vi.mock("@hey-hey/ui-common/context", async (original) => ({
+  ...(await original<typeof import("@hey-hey/ui-common/context")>()),
+  useAuth: () => ({ user: account }),
+}));
+vi.mock("@hey-hey/ui-common/components", async (original) => ({
+  ...(await original<typeof import("@hey-hey/ui-common/components")>()),
   ProjectOverview: (props: { organizationId: string; projectId: string }) => {
     overview(props);
     return <div>Established Overview</div>;
   },
-}));
-
-vi.mock("../../NewOrgLanding/WelcomeSteps", () => ({
-  WelcomeSteps: ({
-    cta,
-    heading,
-  }: {
-    cta: React.ReactNode;
-    heading: React.ReactNode;
-  }) => (
-    <div>
-      {heading}
-      {cta}
-    </div>
-  ),
 }));
 
 const project = (
@@ -104,31 +98,54 @@ describe("ProjectOverviewDestination", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
-  it("shows setup for a project without organic activity and opens intake for that project", async () => {
-    render(
-      <MemoryRouter>
-        <ProjectOverviewDestination
-          organizationId="org"
-          projectId="00000000-0000-4000-8000-000000000001"
-          project={project(ProjectStatus.Onboarding, false)}
-          isLoading={false}
-          error={null}
-          onRetry={vi.fn()}
-        />
-        <Location />
-      </MemoryRouter>,
-    );
-    expect(
-      screen.getByTestId("project-setup-introduction"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Established Overview")).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Start setting up your project" }),
-    );
-    expect(screen.getByTestId("location")).toHaveTextContent(
+  it.each([
+    [
+      false,
       "/projects/00000000-0000-4000-8000-000000000001/onboarding?isNew=t",
-    );
-  });
+    ],
+    [
+      true,
+      "/welcome?projectId=00000000-0000-4000-8000-000000000001&welcomeStep=start",
+    ],
+  ])(
+    "shows four setup steps and opens the account's start destination (local: %s)",
+    async (isLocalAccount, expected) => {
+      account.isLocalAccount = isLocalAccount;
+      render(
+        <I18nextProvider i18n={i18n}>
+          <MemoryRouter>
+            <NuqsTestingAdapter>
+              <ProjectOverviewDestination
+                organizationId="org"
+                projectId="00000000-0000-4000-8000-000000000001"
+                project={project(ProjectStatus.Onboarding, false)}
+                isLoading={false}
+                error={null}
+                onRetry={vi.fn()}
+              />
+              <Location />
+            </NuqsTestingAdapter>
+          </MemoryRouter>
+        </I18nextProvider>,
+      );
+
+      expect(
+        screen.getByTestId("project-setup-introduction"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Setting up Project Alpha" }),
+      ).toBeVisible();
+      for (const step of [2, 3, 4]) {
+        await userEvent.click(screen.getByRole("button", { name: "Next" }));
+        await screen.findByText(`Step ${step} of 4`);
+      }
+
+      await userEvent.click(
+        screen.getByRole("link", { name: "Start setting up your project" }),
+      );
+      expect(screen.getByTestId("location")).toHaveTextContent(expected);
+    },
+  );
 
   it("delegates an active project to the established Overview even without activity", () => {
     render(

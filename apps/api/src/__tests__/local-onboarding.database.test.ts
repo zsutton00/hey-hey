@@ -10,6 +10,7 @@ import { TEMPORAL_CLIENT } from '../prisma/temporal.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectService } from '../services/project.service';
 import { OnboardingReplyService } from '../services/onboarding-reply.service';
+import { MessageController } from '../controllers/message.controller';
 import { LocalOnboardingController } from '../controllers/local-onboarding.controller';
 import { NodeExecutionService } from '../services/workflows/node-execution.service';
 import { OnboardingNodesModule } from '../flows/nodes/onboarding/onboarding-nodes.module';
@@ -82,7 +83,7 @@ describeDatabase('CLI onboarding with PostgreSQL persistence', () => {
     const conversation = await prisma.db.conversation.findUniqueOrThrow({
       where: { id: scope.conversationId },
     });
-    await module.get(OnboardingReplyService).admit({
+    const reply = await module.get(OnboardingReplyService).admit({
       ...scope,
       request: {
         parentMessageId: state.lastSystemMessageId,
@@ -90,6 +91,9 @@ describeDatabase('CLI onboarding with PostgreSQL persistence', () => {
         answers,
       },
     });
+    await module
+      .get(MessageController)
+      .retryMessage(scope.organizationId, reply.id);
   }
 
   async function answerWaitingForm() {

@@ -16,37 +16,42 @@ const secretSchema = z.strictObject({
 });
 export type InstallationSecrets = z.infer<typeof secretSchema>;
 
-const installationSchema = z.strictObject({
-  release: releaseManifestSchema,
-  modelDirectory: z.string().min(1),
-});
-export type Installation = z.infer<typeof installationSchema>;
+export interface InstallationRecord<Release> {
+  release: Release;
+  modelDirectory: string;
+}
+export type Installation = InstallationRecord<ReleaseManifest>;
 const updateConsentSchema = z.strictObject({
   from: releaseManifestSchema,
   target: releaseManifestSchema,
 });
 
-export class InstallationStore {
-  private readonly logger = new StructuredServerLogger({}, { component: 'local-installation' });
-  constructor(readonly directory: string) {}
+/**
+ * One local installation's identity and secrets, whatever runs it. `heyhey local` records its
+ * release manifest; the desktop app records its bundle release.
+ */
+export class InstallationIdentity<Release> {
+  protected readonly logger = new StructuredServerLogger({}, { component: 'local-installation' });
+  private readonly installationSchema: z.ZodType<InstallationRecord<Release>>;
 
-  /** Where `heyhey local` keeps the downloaded embedding model. Not configurable. */
+  constructor(
+    readonly directory: string,
+    releaseSchema: z.ZodType<Release>,
+  ) {
+    this.installationSchema = z.strictObject({
+      release: releaseSchema,
+      modelDirectory: z.string().min(1),
+    });
+  }
+
+  /** Where the downloaded embedding model is kept. Not configurable. */
   get modelDirectory(): string {
     return join(this.directory, 'models', 'snowflake-arctic-embed-s');
   }
 
-  get composePath(): string {
-    return join(this.directory, 'compose.json');
-  }
-
-  /** Developer-only infrastructure document for `heyhey local dev`; same project and volumes. */
-  get devComposePath(): string {
-    return join(this.directory, 'compose.dev.json');
-  }
-
-  async read(): Promise<Installation | undefined> {
+  async read(): Promise<InstallationRecord<Release> | undefined> {
     try {
-      return installationSchema.parse(
+      return this.installationSchema.parse(
         JSON.parse(await readFile(join(this.directory, 'installation.json'), 'utf8')),
       );
     } catch (error) {
@@ -60,7 +65,7 @@ export class InstallationStore {
     }
   }
 
-  async prepare(release: ReleaseManifest): Promise<Installation> {
+  async prepare(release: Release): Promise<InstallationRecord<Release>> {
     const existing = await this.read();
     if (existing) {
       await this.secrets();
@@ -87,6 +92,16 @@ export class InstallationStore {
       );
     }
     return persisted;
+  }
+
+  /** Records the release that now owns this installation's data. */
+  async recordRelease(
+    installation: InstallationRecord<Release>,
+    release: Release,
+  ): Promise<InstallationRecord<Release>> {
+    const next = { ...installation, release };
+    await this.atomicWrite('installation.json', next);
+    return next;
   }
 
   private async createSecrets(): Promise<void> {
@@ -130,6 +145,28 @@ export class InstallationStore {
     }
   }
 
+  protected async atomicWrite(name: string, value: unknown): Promise<void> {
+    const temporary = join(this.directory, `${name}.${process.pid}.tmp`);
+    await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+    await rename(temporary, join(this.directory, name));
+  }
+}
+
+/** `heyhey local`'s installation: its release manifest, Compose documents and update consent. */
+export class InstallationStore extends InstallationIdentity<ReleaseManifest> {
+  constructor(directory: string) {
+    super(directory, releaseManifestSchema);
+  }
+
+  get composePath(): string {
+    return join(this.directory, 'compose.json');
+  }
+
+  /** Developer-only infrastructure document for `heyhey local dev`; same project and volumes. */
+  get devComposePath(): string {
+    return join(this.directory, 'compose.dev.json');
+  }
+
   async recordUpdate(from: ReleaseManifest, target: ReleaseManifest): Promise<void> {
     await this.atomicWrite('update-consent.json', { from, target });
   }
@@ -148,20 +185,20 @@ export class InstallationStore {
   }
 
   async adoptRelease(installation: Installation, release: ReleaseManifest): Promise<Installation> {
-    const next = { ...installation, release };
-    await this.atomicWrite('installation.json', next);
+    const next = await this.recordRelease(installation, release);
     await unlink(join(this.directory, 'update-consent.json'));
     return next;
-  }
-
-  private async atomicWrite(name: string, value: unknown): Promise<void> {
-    const temporary = join(this.directory, `${name}.${process.pid}.tmp`);
-    await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
-    await rename(temporary, join(this.directory, name));
   }
 
   async writeCompose(config: unknown, path: string = this.composePath): Promise<void> {
     await writeFile(path, JSON.stringify(config, null, 2), { mode: 0o600 });
     await chmod(path, 0o600);
+  }
+}
+
+/** The desktop app's installation: it records the bundle release, or null for a staging runtime. */
+export class BundleInstallation extends InstallationIdentity<string | null> {
+  constructor(directory: string) {
+    super(directory, z.string().min(1).nullable());
   }
 }

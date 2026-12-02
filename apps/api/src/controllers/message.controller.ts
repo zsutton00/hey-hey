@@ -877,6 +877,35 @@ export class MessageController {
       );
     }
 
+    if (conversation.workflowName === WorkflowName.Onboarding) {
+      const execution = await this.flowExecutionService.findByConversation(
+        message.conversationId as ConversationId,
+        organizationId,
+      );
+      if (
+        execution?.flowId === WorkflowName.Onboarding &&
+        execution.flowState?.executionOwner === 'CLI'
+      ) {
+        if (message.type !== 'USER' || !message.parentMessageId) {
+          throw new BadRequestException(
+            'Local onboarding retry requires a saved reply',
+          );
+        }
+        // The CLI polls the current form for its persisted answer.
+        return {
+          success: true,
+          message: 'Onboarding reply retained',
+          data: {
+            status: MessageRetryResponse.StatusEnum.RetryInitiated,
+            message: 'The reply is available to local onboarding.',
+          },
+          timestamp: new Date().toISOString(),
+          statusCode: 200,
+          path: `/organizations/${organizationId}/projects/${conversation.projectId}/messages/${messageId}/retry`,
+        };
+      }
+    }
+
     if (!conversation.workflowId) {
       throw new BadRequestException(
         'No workflow associated with this conversation',
@@ -884,13 +913,6 @@ export class MessageController {
     }
 
     try {
-      // Delete the failed message completely
-      await this.messageService.deleteMessage(
-        messageId as MessageId,
-        organizationId,
-        'retry-mechanism',
-      );
-
       let replayedNodeId: string | null = null;
 
       // Send replayNode signal to properly restart the current node from the beginning
@@ -916,6 +938,12 @@ export class MessageController {
         );
       }
 
+      await this.messageService.deleteMessage(
+        messageId as MessageId,
+        organizationId,
+        'retry-mechanism',
+      );
+
       const response: RetryMessage200Response = {
         success: true,
         message: `Message deleted${replayedNodeId ? ` and node replayed` : ''}`,
@@ -930,6 +958,9 @@ export class MessageController {
 
       return response;
     } catch (error) {
+      this.logger.error(
+        `Workflow retry failed for message ${messageId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       if (error instanceof BadRequestException) {
         throw error;
       }

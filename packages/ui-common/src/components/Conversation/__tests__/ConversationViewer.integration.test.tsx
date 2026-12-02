@@ -563,7 +563,9 @@ describe("ConversationViewer width containment", () => {
       minWidth: "0",
       width: "100%",
       maxWidth: "100%",
-      overflowX: "hidden",
+      // Clips wide content without becoming a scroll container, which would
+      // stop the progress sidebar from staying in view.
+      overflowX: "clip",
     });
     expect(screen.getByTestId("wide-conversation-content")).toHaveStyle({
       minWidth: "0",

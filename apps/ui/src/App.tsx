@@ -415,7 +415,12 @@ export const AppRouteShell = () => {
     location.pathname.startsWith("/projects/") ||
     location.pathname.startsWith("/tasks/") ||
     location.pathname.startsWith("/work-items/");
-  const showActionsCapsule = isActionsCapsuleRoute;
+  // New-project onboarding is a standalone branded conversation with no app
+  // chrome; importing existing work keeps the project chrome and the capsule.
+  const isNewProjectOnboarding =
+    /^\/projects\/[^/]+\/onboarding\/?$/.test(location.pathname) &&
+    new URLSearchParams(location.search).get("entry") !== "existing";
+  const showActionsCapsule = isActionsCapsuleRoute && !isNewProjectOnboarding;
   const projectId =
     location.pathname.match(/^\/projects\/([^/]+)/)?.[1] ?? null;
   // Hosted modals outlive the project-scoped open-items state, so their page
