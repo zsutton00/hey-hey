@@ -588,7 +588,8 @@ const ConversationViewerContent: React.FC<{
           <Box
             sx={{
               position: isHorizontal ? undefined : "sticky",
-              top: isHorizontal ? undefined : "0",
+              // Leave a gap above the pinned sidebar instead of touching the top.
+              top: isHorizontal ? undefined : "16px",
               left: isHorizontal ? undefined : "0",
               flex: {
                 xs: "0 0 auto", // Auto height on mobile
