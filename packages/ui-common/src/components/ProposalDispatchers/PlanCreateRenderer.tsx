@@ -1,5 +1,5 @@
 import { Box, Paper, Stack, Typography } from "@mui/material";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { ProposalAction, TargetEntityType } from "../../api";
 import type { ProposalResponseDto, ProposalUpdates } from "../../api";
 import { proposalsClient } from "../../clients/serviceClients";
@@ -16,7 +16,7 @@ import {
   type ProposalItemStatus,
 } from "./types";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
-import { getEntry, setNewEntityId } from "./proposalSelectedStateCache";
+import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 
@@ -52,50 +52,13 @@ export const PlanCreateRenderer: React.FC<{
   const markdown = updates.designDocMarkdown ?? "";
 
   const [parentFeatureId, setParentFeatureId] = useState<string | null>(
-    updates.parentFeatureId ?? null
+    updates.parentFeatureId ?? null,
   );
 
-  const [resolvedEntityId, setResolvedEntityId] = useState(
-    () => getEntry(proposal.id)?.newEntityId ?? proposal.targetEntityId
+  const { entityId: resolvedEntityId } = useAppliedProposalTarget(
+    proposal,
+    status.state === "applied",
   );
-  const [pollAttempt, setPollAttempt] = useState(0);
-
-  useEffect(() => {
-    if (status.state !== "applied" || !isPlaceholderEntityId(resolvedEntityId))
-      return;
-    if (pollAttempt >= 5) return;
-
-    const timer = setTimeout(async () => {
-      try {
-        const response = await proposalsClient.getProposal({
-          organizationId: proposal.organizationId,
-          projectId: proposal.projectId,
-          proposalId: proposal.id,
-        });
-        const updated = response.data.data;
-        if (
-          updated?.targetEntityId &&
-          !isPlaceholderEntityId(updated.targetEntityId)
-        ) {
-          setResolvedEntityId(updated.targetEntityId);
-          setNewEntityId(proposal.id, updated.targetEntityId);
-          return;
-        }
-      } catch {
-        // Fall through to schedule next attempt.
-      }
-      setPollAttempt((n) => n + 1);
-    }, 3000);
-
-    return () => clearTimeout(timer);
-  }, [
-    status.state,
-    resolvedEntityId,
-    pollAttempt,
-    proposal.organizationId,
-    proposal.projectId,
-    proposal.id,
-  ]);
 
   const conversationResolved =
     status.state === "applied" && !isPlaceholderEntityId(resolvedEntityId);
@@ -107,7 +70,7 @@ export const PlanCreateRenderer: React.FC<{
     {
       enabled: conversationResolved,
       enablePolling: false,
-    }
+    },
   );
 
   const planId =
@@ -119,7 +82,7 @@ export const PlanCreateRenderer: React.FC<{
   const { presentation: typePresentation } = useProposalHeaderTypeResolution(
     proposal.organizationId,
     proposal.projectId,
-    { kind: "entity", entityType: proposal.targetEntityType }
+    { kind: "entity", entityType: proposal.targetEntityType },
   );
 
   const pickerDisabled =
@@ -143,7 +106,7 @@ export const PlanCreateRenderer: React.FC<{
         })
         .catch(() => {});
     },
-    [proposal.id, proposal.organizationId, proposal.projectId, updates]
+    [proposal.id, proposal.organizationId, proposal.projectId, updates],
   );
 
   const content = (

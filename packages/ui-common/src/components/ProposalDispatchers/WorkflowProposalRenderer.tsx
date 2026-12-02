@@ -27,9 +27,8 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import { usePathService } from "../../contexts/PathServiceContext";
-import { proposalsClient } from "../../clients/serviceClients";
 import { formatWorkflowCompactDescription } from "../../utils/workflowDescriptionFormatting";
 import { isBuiltInTaskSectionKey } from "../../utils/workItemSections";
 import { getEntityColors } from "../../utils/entityIcons";
@@ -43,7 +42,7 @@ import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { updateProposalTitleLinkSx } from "./updateProposalTitleLinkSx";
 import { ProposalTitle } from "./ProposalTitle";
-import { getEntry, setNewEntityId } from "./proposalSelectedStateCache";
+import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import {
   staticProposalTypePresentation,
   useProposalHeaderTypeResolution,
@@ -438,56 +437,10 @@ const ResolvedWorkflowProposalRenderer: React.FC<
   const workItemTypeDefinition = props.workItemTypeDefinition;
   const typeLabel = workItemTypeDefinition.name;
   const pathService = usePathService();
-  const [cachedEntityId, setCachedEntityId] = useState(
-    () => getEntry(proposal.id)?.newEntityId ?? proposal.targetEntityId,
+  const { entityId: resolvedEntityId } = useAppliedProposalTarget(
+    proposal,
+    status.state === "applied" && props.mode === "create",
   );
-  const resolvedEntityId = isPlaceholderEntityId(proposal.targetEntityId)
-    ? cachedEntityId
-    : proposal.targetEntityId;
-  const [pollAttempt, setPollAttempt] = useState(0);
-  const shouldResolveLegacyPlaceholder =
-    props.mode === "create" &&
-    isPlaceholderEntityId(proposal.targetEntityId) &&
-    isPlaceholderEntityId(resolvedEntityId);
-
-  useEffect(() => {
-    if (status.state !== "applied" || !shouldResolveLegacyPlaceholder) {
-      return;
-    }
-    if (pollAttempt >= 5) return;
-
-    const timer = setTimeout(async () => {
-      try {
-        const response = await proposalsClient.getProposal({
-          organizationId: proposal.organizationId,
-          projectId: proposal.projectId,
-          proposalId: proposal.id,
-        });
-        const updated = response.data.data;
-        if (
-          updated?.targetEntityId &&
-          !isPlaceholderEntityId(updated.targetEntityId)
-        ) {
-          setCachedEntityId(updated.targetEntityId);
-          setNewEntityId(proposal.id, updated.targetEntityId);
-          return;
-        }
-      } catch {
-        // Fall through to schedule the next attempt.
-      }
-      setPollAttempt((attempt) => attempt + 1);
-    }, 3000);
-
-    return () => clearTimeout(timer);
-  }, [
-    pollAttempt,
-    proposal.id,
-    proposal.organizationId,
-    proposal.projectId,
-    resolvedEntityId,
-    shouldResolveLegacyPlaceholder,
-    status.state,
-  ]);
 
   const graphData = useMemo(
     () => buildProposedGraphData(proposal, existing, workItemTypeDefinition),
