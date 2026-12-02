@@ -316,7 +316,8 @@ describe('prompt-type-registry', () => {
   it('offers evals exactly the registered handlers whose Project Assistant policy is fixed', () => {
     const declaringHandlerIds = registry
       .list()
-      .filter((handler) => handler.projectAssistant && !handler.resolveProjectAssistant)
+      // project_mode always runs from a captured Agent Mode, so evals never target it.
+      .filter((handler) => handler.projectAssistant && handler.id !== 'project_mode')
       .map((handler) => handler.id);
 
     expect([...EVAL_CONSUMER_HANDLER_IDS].sort()).toEqual(declaringHandlerIds.sort());
