@@ -1,16 +1,13 @@
 name: Contracts
 
+# Runs only when started by hand.
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # Runs on pushes to main too, which seeds the cache release branches read.
   contracts:
     uses: ./.github/workflows/generate-contracts.yml
 

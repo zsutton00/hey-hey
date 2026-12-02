@@ -6,7 +6,7 @@ name: Generate contracts
 # Earlier output is carried between runs in the Actions cache. The coordinator
 # reuses a target only when its specifications and recipe are unchanged, and
 # regenerates the rest. A release branch can read caches saved on main but not
-# on other release branches, so the Contracts workflow's push to main seeds it.
+# on other release branches. Starting the Contracts workflow on main seeds it.
 on:
   workflow_call:
 
