@@ -86,11 +86,11 @@ it.each(['absent', 'stale', 'unavailable'] as const)(
       ].join('.');
       vi.stubGlobal(
         'fetch',
-        vi.fn(async (url: string) =>
+        vi.fn(async (url: string | URL) =>
           Promise.resolve(
             new Response(
               JSON.stringify({
-                data: url.endsWith('/cli-credentials')
+                data: String(url).endsWith('/cli-credentials')
                   ? { accessToken: token, refreshToken: 'refresh', expiresInSeconds: 86400 }
                   : {
                       handoffToken: 'a'.repeat(43),

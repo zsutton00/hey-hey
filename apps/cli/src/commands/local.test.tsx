@@ -121,14 +121,14 @@ it.each([
       );
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) =>
-        url.endsWith('/auth/local/cli-credentials')
-          ? envelope(url, {
+      vi.fn(async (url: string | URL) =>
+        String(url).endsWith('/auth/local/cli-credentials')
+          ? envelope(String(url), {
               accessToken: fakeJwt,
               refreshToken: 'local-refresh-token',
               expiresInSeconds: 86_400,
             })
-          : envelope(url, {
+          : envelope(String(url), {
               handoffToken: 'a'.repeat(43),
               expiresInSeconds: 120,
               accountHasPasskey: false,
@@ -189,10 +189,10 @@ it.each([
     vi.stubGlobal(
       'fetch',
       vi.fn(
-        async (url: string) =>
+        async (url: string | URL) =>
           new Response(
             JSON.stringify({
-              data: url.endsWith('/auth/local/cli-credentials')
+              data: String(url).endsWith('/auth/local/cli-credentials')
                 ? { accessToken: fakeJwt, refreshToken: 'refresh', expiresInSeconds: 86_400 }
                 : { handoffToken: 'a'.repeat(43), expiresInSeconds: 120, accountHasPasskey },
             }),
