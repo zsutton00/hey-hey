@@ -135,7 +135,7 @@ export function LocalWelcome() {
             <Local>
               <Typography
                 data-testid="onboarding-model-guidance"
-                sx={{ color: "var(--branded-line)" }}
+                sx={{ color: "text.primary" }}
               >
                 {t("onboarding.runtime.ownPlanGuidance")}
               </Typography>

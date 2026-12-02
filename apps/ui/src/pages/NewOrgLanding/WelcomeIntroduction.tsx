@@ -29,7 +29,7 @@ export function WelcomeIntroduction() {
         variant="body1"
         textAlign="center"
         data-testid="new-org-landing-intro-body"
-        sx={{ color: "var(--branded-line)", maxWidth: 560, lineHeight: 1.6 }}
+        sx={{ color: "text.primary", maxWidth: 560, lineHeight: 1.6 }}
       >
         {t(
           "newOrgLanding.intro.body",

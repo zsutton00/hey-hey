@@ -1,3 +1,4 @@
+import { Box } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import type { LocalSetupStatusDto } from "@hey-hey/ui-common/api";
 import {
@@ -41,13 +42,13 @@ export function LocalPairingProgress({
   return (
     <div data-testid="local-pairing-progress" aria-live="polite">
       {!unavailable && !failed && (
-        <p>
+        <Box component="p" sx={{ textAlign: "center" }}>
           {t(
             desktop && !confirmAtTerminal
               ? "localSetup.progress.explanationDesktop"
               : "localSetup.progress.explanation",
           )}
-        </p>
+        </Box>
       )}
       {!unavailable &&
         !failed &&

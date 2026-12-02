@@ -561,7 +561,10 @@ const ConversationViewerContent: React.FC<{
           width: "100%",
           minWidth: 0,
           maxWidth: "100%",
-          overflowX: "hidden",
+          // `clip`, not `hidden`: `hidden` makes this box its own scroll
+          // container, so the sticky progress sidebar would scroll away with
+          // the page instead of staying in view.
+          overflowX: "clip",
           display: "flex",
           flexDirection: {
             xs: "column", // Always vertical on mobile

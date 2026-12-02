@@ -137,7 +137,7 @@ export function WelcomeExplanation({
         <Typography
           data-testid="welcome-explanation-caption"
           sx={{
-            color: "var(--branded-line)",
+            color: "text.primary",
             maxWidth: "32rem",
             mx: "auto",
             mb: 1.5,
