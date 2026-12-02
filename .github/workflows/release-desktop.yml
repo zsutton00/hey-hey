@@ -70,6 +70,8 @@ jobs:
         run: bash scripts/desktop-runtime/build.sh "$RUNNER_TEMP/heyhey-runtime"
       - name: Sign, notarize and verify release
         env:
+          # The API build exceeds Node's default heap, as in apps/api/Dockerfile.
+          NODE_OPTIONS: --max-old-space-size=4096
           APPLE_CERTIFICATE: ${{ secrets.HEYHEY_DESKTOP_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.HEYHEY_DESKTOP_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.HEYHEY_DESKTOP_APPLE_ID }}
