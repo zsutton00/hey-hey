@@ -6,8 +6,13 @@ import type {
 } from '@hey-hey/contracts/api/models';
 import type { LocalPromptProposalInput } from '@hey-hey/contracts/agent-bridge';
 import { jsonOnlyInstructions } from '../prompts/common';
+import { formatReconciliationContext } from './reconciliation-context';
 
-const formatProposal = (proposal: LocalPromptProposalInput): string => {
+/**
+ * In reconcile mode the proposed changes are already in the change under
+ * review, so they are not repeated here.
+ */
+const formatProposal = (proposal: LocalPromptProposalInput, reconciling: boolean): string => {
   const lines: string[] = [];
   lines.push(`ID: ${proposal.id}`);
   lines.push(`Action: ${proposal.action}`);
@@ -17,11 +22,13 @@ const formatProposal = (proposal: LocalPromptProposalInput): string => {
     `Target Entity: ${proposal.targetEntityType} ${proposal.targetEntityId}${titleSuffix}`,
   );
 
-  lines.push('');
-  lines.push('### Proposed Changes');
-  lines.push('```json');
-  lines.push(JSON.stringify(proposal.updates, null, 2));
-  lines.push('```');
+  if (!reconciling) {
+    lines.push('');
+    lines.push('### Proposed Changes');
+    lines.push('```json');
+    lines.push(JSON.stringify(proposal.updates));
+    lines.push('```');
+  }
 
   if (proposal.influences && proposal.influences.length > 0) {
     lines.push('');
@@ -35,7 +42,7 @@ const formatProposal = (proposal: LocalPromptProposalInput): string => {
     lines.push('');
     lines.push('### Approval History');
     lines.push('```json');
-    lines.push(JSON.stringify(proposal.approvals, null, 2));
+    lines.push(JSON.stringify(proposal.approvals));
     lines.push('```');
   }
 
@@ -83,11 +90,16 @@ const formatProposalHistory = (proposals: ProposalResponseDto[]): string => {
   return `**Other proposals on this entity:**\n${lines.join('\n')}`;
 };
 
+export const requiresReconciliation = (
+  reconciliation: ProposalRefinerPromptInput['proposal']['reconciliation'],
+): reconciliation is NonNullable<ProposalRefinerPromptInput['proposal']['reconciliation']> =>
+  reconciliation !== undefined &&
+  reconciliation.status !== 'CURRENT' &&
+  reconciliation.status !== 'NOT_APPLICABLE';
+
 export const buildProposalRefinerPrompt = (input: ProposalRefinerPromptInput): string => {
-  const reconciling =
-    input.proposal.reconciliation !== undefined &&
-    input.proposal.reconciliation.status !== 'CURRENT' &&
-    input.proposal.reconciliation.status !== 'NOT_APPLICABLE';
+  const reconciliation = input.proposal.reconciliation;
+  const reconciling = requiresReconciliation(reconciliation);
   const sections: string[] = [];
 
   sections.push(
@@ -137,19 +149,18 @@ Each call replaces the entire content and influences. There are no partial field
 
 The server-owned content below is authoritative. Preserve the original basis and intent; do not refresh a historical baseline or acknowledge a warning to bypass reconciliation.
 
-Use \`submit_proposal_reconciliation\` instead of \`update_proposal\` for changes to this proposal. Submit method AGENT_FIX, the complete proposed update payload as proposedResult, and the exact server-issued currentBases as expectedCurrentBases. The tool is scoped to this proposal and binds submission to the server content prepared for this conversation.
+Use \`submit_proposal_reconciliation\` instead of \`update_proposal\` for changes to this proposal. Submit method AGENT_FIX and the complete reconciled content as proposedResult, starting from the proposed result of the change under review. The tool is scoped to this proposal and attaches the server-issued current versions itself, so the save is bound to the current content shown below.
 
 Preserve intervening changes. If overlap, deletion, or unclear intent requires a semantic choice, ask the user a specific question and wait for their answer before submitting. Missing original content is unavailable evidence, not permission to invent it.
 
 A successful submission creates a complete candidate for fresh review. Tell the user what changed and point to the returned replacement proposal or group. Never approve, apply, launch another session, or reuse earlier votes. Further drift requires a new reconciliation against current content.
 
-Server reconciliation context:
-\`\`\`json
-${JSON.stringify(input.proposal.reconciliation, null, 2)}
-\`\`\``);
+## Server reconciliation context
+
+${formatReconciliationContext(reconciliation)}`);
   }
 
-  sections.push(`## PROPOSAL\n\n${formatProposal(input.proposal)}`);
+  sections.push(`## PROPOSAL\n\n${formatProposal(input.proposal, reconciling)}`);
 
   const contextParts: string[] = [];
   const related = input.relatedEntities ?? [];
@@ -173,9 +184,7 @@ ${jsonOnlyInstructions}
 
 Return a JSON object with exactly one field:
 
-{
-  "response": "conversational explanation of what was done, or answer to the question"
-}
+{"response": "conversational explanation of what was done, or answer to the question"}
 
 The actual proposal change is performed by the applicable proposal submission tool — the JSON response is your conversational reply to the user.
 
