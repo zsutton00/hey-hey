@@ -158,7 +158,34 @@ const validateSchemas = (schemas) => {
     }
   }
 
+  for (const availableIn of [
+    ["coding_session"],
+    ["discuss"],
+    ["coding_session", "discuss"],
+  ]) {
+    const settings = {
+      schemaVersion: "project-mode-settings.v1",
+      projectAssistant: { enabled: true },
+      availableIn,
+    };
+    if (!validateSettings(settings)) {
+      throw new Error(
+        `Valid ProjectModeSettings rejected: ${JSON.stringify(validateSettings.errors)}`,
+      );
+    }
+  }
+
   const invalidSettings = [
+    {
+      schemaVersion: "project-mode-settings.v1",
+      projectAssistant: { enabled: true },
+      availableIn: [],
+    },
+    {
+      schemaVersion: "project-mode-settings.v1",
+      projectAssistant: { enabled: true },
+      availableIn: ["chat"],
+    },
     {
       schemaVersion: "project-mode-settings.v1",
       projectAssistant: { enabled: true },

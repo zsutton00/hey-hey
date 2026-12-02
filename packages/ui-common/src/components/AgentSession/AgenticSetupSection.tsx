@@ -8,7 +8,6 @@ import { useCallback, useMemo } from "react";
 import { Stack } from "@mui/material";
 import { useAgenticSetupSectionState } from "./useAgenticSetupSectionState";
 import { AgentSetupView } from "../AgentSessions";
-import { EntityType } from "../../api";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import {
@@ -16,8 +15,8 @@ import {
   listSessionMethods,
 } from "../../agents/coordination/sessionMethodRegistry";
 import { useProjectModeCatalog } from "../../data/hooks/useProjectModeCatalog";
-import { useFullEntityContext } from "../../data/hooks/useFullEntityContext";
-import { useFeatureLookup } from "../../data/hooks/useFeatureHierarchy";
+import { useFocalFeatureIds } from "../../data/hooks/useFocalFeatureIds";
+import { ProjectModePlace } from "../../api";
 import { useModalService } from "../../contexts/ModalService";
 import { useGuidedWalkthroughControls } from "../GuidedWalkthrough";
 import { buildAddServiceWalkthrough } from "../Help/buildAddServiceWalkthrough";
@@ -87,53 +86,15 @@ export const AgenticSetupSection = ({
       ? methods.filter((method) => method !== "plan")
       : methods;
   }, [taskData, workItemTypeDefinition]);
-  const featureLookup = useFeatureLookup(organizationId, projectId);
-  const cachedAncestry =
-    taskData && featureLookup.isReady
-      ? featureLookup.resolveAncestry(taskData.parentTaskId ?? null)
-      : null;
-  // The entity-context read is only the fallback for ancestry the cached
-  // hierarchy cannot resolve (non-feature parents or features newer than it).
-  const needsContextFallback =
-    Boolean(taskData?.id) &&
-    !featureLookup.isLoading &&
-    !cachedAncestry?.complete;
-  const taskContext = useFullEntityContext({
+  const focalFeatureIds = useFocalFeatureIds({
     organizationId,
     projectId,
-    entityType: EntityType.Task,
-    entityId: taskData?.id ?? "",
-    enabled: needsContextFallback,
-    includeRelatedEntities: false,
-    includeFeatureHierarchy: true,
-    includeProposals: false,
-    includeAvailableMcpTools: false,
+    workItem: taskData ?? null,
   });
-  const cachedAncestorKey = cachedAncestry?.complete
-    ? cachedAncestry.ancestors.map((ancestor) => ancestor.id).join(",")
-    : null;
-  const focalFeatureIds = useMemo(() => {
-    if (!taskData) return null;
-    const ids = new Set<string>();
-    if (taskData.type === "FEATURE") ids.add(taskData.id);
-    if (cachedAncestorKey !== null) {
-      for (const id of cachedAncestorKey.split(",")) if (id) ids.add(id);
-      return ids;
-    }
-    if (!needsContextFallback || !taskContext.data) return null;
-    for (const entry of taskContext.data.featureHierarchy ?? []) {
-      if (
-        entry.relationshipType === "structural" &&
-        entry.relationship === "ancestor"
-      ) {
-        ids.add(entry.id);
-      }
-    }
-    return ids;
-  }, [cachedAncestorKey, needsContextFallback, taskContext.data, taskData]);
   const projectModeCatalog = useProjectModeCatalog({
     organizationId,
     projectId,
+    place: ProjectModePlace.CodingSession,
     effectiveWorkItemTypeKey: workItemTypeDefinition?.key ?? null,
     focalFeatureIds,
   });

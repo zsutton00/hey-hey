@@ -72,12 +72,16 @@ import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { getInputBorderSx } from "../../contexts/ThemeContext";
 import { EntityActionButton } from "../EntityActionButton";
 import { TERMS } from "../../i18n/terminology";
+import { listDiscussSessionMethods } from "../../agents/coordination/sessionMethodRegistry";
 import {
-  getMethodConfig,
-  listDiscussSessionMethods,
-} from "../../agents/coordination/sessionMethodRegistry";
-import type { SessionMethod } from "../../agents/coordination/types";
-import { DiscussModeMenu } from "./DiscussModeMenu";
+  DiscussModeMenu,
+  discussModeLabel,
+  isProjectModeChoice,
+  type DiscussModeChoice,
+} from "./DiscussModeMenu";
+import { useProjectModeCatalog } from "../../data/hooks/useProjectModeCatalog";
+import { useFocalFeatureIds } from "../../data/hooks/useFocalFeatureIds";
+import { ProjectModePlace } from "../../api";
 
 export type DiscussModalSubmitInput = GraphConversationLaunchInput;
 
@@ -260,22 +264,46 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
         : [],
     [offersModes, workItemTypeKey],
   );
-  const [chosenMethod, setChosenMethod] = useState<SessionMethod | null>(null);
+  const focalFeatureIds = useFocalFeatureIds({
+    organizationId: organizationId ?? "",
+    projectId: projectId ?? "",
+    workItem: offersModes && focalWorkItem ? focalWorkItem : null,
+  });
+  const projectModeCatalog = useProjectModeCatalog({
+    organizationId: organizationId ?? "",
+    projectId: projectId ?? "",
+    place: ProjectModePlace.Discuss,
+    effectiveWorkItemTypeKey:
+      offersModes && open ? (workItemTypeKey ?? null) : null,
+    focalFeatureIds,
+  });
+  const [chosenMode, setChosenMode] = useState<DiscussModeChoice>(null);
   // Owners that keep the modal mounted close it through `open`; each fresh
   // opening starts on Conversation.
   useEffect(() => {
     if (!open) {
-      setChosenMethod(null);
+      setChosenMode(null);
     }
   }, [open]);
-  // Conversation unless the chosen mode applies to this subject.
+  // A built-in mode that does not apply to this subject falls back to
+  // Conversation. A chosen Agent Mode stays chosen even if it stops being
+  // offered, so the start can report that instead of silently changing mode.
   const selectedMethod =
-    chosenMethod !== null && discussMethods.includes(chosenMethod)
-      ? chosenMethod
+    typeof chosenMode === "string" && discussMethods.includes(chosenMode)
+      ? chosenMode
       : null;
-  const selectedModeLabel =
-    selectedMethod === null ? null : getMethodConfig(selectedMethod).label;
+  const selectedProjectMode = isProjectModeChoice(chosenMode)
+    ? chosenMode
+    : null;
+  const selectedMode: DiscussModeChoice = selectedProjectMode ?? selectedMethod;
+  const selectedProjectModeUnavailable =
+    selectedProjectMode !== null &&
+    projectModeCatalog.isReady &&
+    !projectModeCatalog.isSelectionEligible(selectedProjectMode.selection);
+  const selectedModeLabel = discussModeLabel(selectedMode);
   const startNoun = selectedModeLabel ?? TERMS.Conversation;
+  const offersModeMenu =
+    discussMethods.length > 0 || projectModeCatalog.catalog.length > 0;
 
   useEffect(() => {
     if (wasLoading.current && !isLoading) {
@@ -397,6 +425,12 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       projectAssistant?: EntityConversationProjectAssistantConfig,
       initiatingAction?: DiscussLaunchAction,
     ) => {
+      if (selectedProjectModeUnavailable) {
+        setValidationError(
+          `${selectedProjectMode.name} is no longer available for this item. Choose another mode.`,
+        );
+        return;
+      }
       // The hint under the editor already says why nothing starts.
       if (nameOpen) {
         return;
@@ -467,6 +501,9 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
             }),
         ...(projectAssistant === undefined ? {} : { projectAssistant }),
         ...(selectedMethod === null ? {} : { sessionMethod: selectedMethod }),
+        ...(selectedProjectMode === null
+          ? {}
+          : { projectModeSelection: selectedProjectMode.selection }),
         ...(canConfigureCodexSystemPrompt &&
         selection.provider === ConversationStartRunRequestDtoProviderEnum.Codex
           ? { disableCodexSystemPrompt }
@@ -476,7 +513,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
         attachments.clearSubmitted(submittedAttachments);
         stagedBrowser.clearSubmitted(submittedBrowserTab);
         // The next Discuss opens on Conversation; a failed start keeps the mode.
-        setChosenMethod(null);
+        setChosenMode(null);
       }
       // Quick Question disables the Project Assistant bootstrap; only
       // Start Conversation, in any mode, completes the walkthrough.
@@ -506,6 +543,8 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       placesUnavailable,
       nameOpen,
       selectedMethod,
+      selectedProjectMode,
+      selectedProjectModeUnavailable,
     ],
   );
 
@@ -516,7 +555,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     setEditorReset((prev) => ({ key: prev.key + 1, value: "" }));
     setAttachmentScope((prev) => prev + 1);
     setPendingAction(null);
-    setChosenMethod(null);
+    setChosenMode(null);
     onClearSubmitError();
     onClose();
   }, [isLoading, onClearSubmitError, onClose]);
@@ -588,7 +627,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
       disablePortal={disablePortal}
       sx={[
         PHONE_FOOTER_SX,
-        selectedMethod === null ? {} : NAMED_MODE_FOOTER_SX,
+        selectedMode === null ? {} : NAMED_MODE_FOOTER_SX,
         disablePortal
           ? {
               position: "absolute",
@@ -964,7 +1003,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           </Box>
         }
       >
-        {selectedMethod === null ? (
+        {selectedMode === null ? (
           <EntityActionButton
             variant="outlined"
             verb="quick"
@@ -988,7 +1027,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           variant="contained"
           verb="start"
           noun={startNoun}
-          keepNoun={selectedMethod !== null}
+          keepNoun={selectedMode !== null}
           entityType="conversation"
           startIcon={null}
           loading={startPending}
@@ -1006,16 +1045,20 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
           // The mode menu beside it carries the conversation icon, which
           // keeps the phone footer on one line.
           sx={
-            discussMethods.length > 0
+            offersModeMenu
               ? { "& .MuiButton-startIcon": { display: "none" } }
               : undefined
           }
         />
-        {discussMethods.length > 0 ? (
+        {offersModeMenu ? (
           <DiscussModeMenu
             methods={discussMethods}
-            selected={selectedMethod}
-            onSelect={setChosenMethod}
+            projectModes={projectModeCatalog.catalog}
+            selected={selectedMode}
+            onSelect={(choice) => {
+              setChosenMode(choice);
+              setValidationError(null);
+            }}
             disabled={isLoading}
           />
         ) : null}

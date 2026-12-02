@@ -7,7 +7,10 @@ import type {
 } from "../../api";
 import type { ReasoningEffort } from "../AgentSession/runtime/types";
 import type { StartRunWorktree } from "../AgentSession/useLaunchRunOrchestration";
-import type { AgentSessionConfigEntityConversationV1 } from "../../api/api";
+import type {
+  AgentSessionConfigEntityConversationV1,
+  ProjectModeSelection,
+} from "../../api/api";
 import type { SessionMethod } from "../../agents/coordination/types";
 
 export type EntityConversationProjectAssistantConfig = NonNullable<
@@ -38,6 +41,11 @@ export interface GraphConversationLaunchInput {
    * Entity Conversation handler.
    */
   sessionMethod?: SessionMethod;
+  /**
+   * The project's Agent Mode chosen in Discuss. The conversation stays a
+   * normal conversation; the platform captures the mode when it is created.
+   */
+  projectModeSelection?: ProjectModeSelection;
 }
 
 /** The session-wide worktree is set only for a WORKTREE choice. */

@@ -2041,6 +2041,83 @@ describe('AgentSessionService', () => {
         expect(prisma.db.agentSession.create).not.toHaveBeenCalled();
       });
 
+      const discussDto = () => ({
+        ...createDto(),
+        type: AgentSessionType.EntityConversation,
+        config: {
+          type: AgentSessionConfigEntityConversationV1.TypeEnum
+            .EntityConversation,
+          version: AgentSessionConfigEntityConversationV1.VersionEnum.V1,
+          model: 'gpt-5',
+          projectModeSelection: {
+            schemaVersion: 'project-mode-selection.v1' as const,
+            modeId,
+          },
+        },
+      });
+
+      it('captures a mode available in Discuss on a conversation start', async () => {
+        withSettings(
+          JSON.stringify({
+            schemaVersion: 'project-mode-settings.v1',
+            projectAssistant: { enabled: false },
+            availableIn: ['discuss'],
+          }),
+        );
+
+        const result = await service.create(
+          'org-1' as any,
+          'proj-1' as any,
+          'user-1' as any,
+          discussDto(),
+        );
+
+        expect(result.config).toMatchObject({
+          type: 'ENTITY_CONVERSATION',
+          projectModeSelection: { modeId },
+          projectModeSnapshot: { modeId, projectAssistant: { enabled: false } },
+        });
+      });
+
+      it('rejects a mode without the setting in Discuss before creating the session', async () => {
+        withSettings(
+          JSON.stringify({
+            schemaVersion: 'project-mode-settings.v1',
+            projectAssistant: { enabled: true },
+          }),
+        );
+
+        await expect(
+          service.create(
+            'org-1' as any,
+            'proj-1' as any,
+            'user-1' as any,
+            discussDto(),
+          ),
+        ).rejects.toThrow('not available in Discuss');
+        expect(prisma.db.agentSession.create).not.toHaveBeenCalled();
+      });
+
+      it('rejects a Discuss-only mode in coding-session setup', async () => {
+        withSettings(
+          JSON.stringify({
+            schemaVersion: 'project-mode-settings.v1',
+            projectAssistant: { enabled: true },
+            availableIn: ['discuss'],
+          }),
+        );
+
+        await expect(
+          service.create(
+            'org-1' as any,
+            'proj-1' as any,
+            'user-1' as any,
+            createDto(),
+          ),
+        ).rejects.toThrow('not available in coding sessions');
+        expect(prisma.db.agentSession.create).not.toHaveBeenCalled();
+      });
+
       it('defaults a mode without its own list to STANDARD only', async () => {
         withSettings(
           JSON.stringify({

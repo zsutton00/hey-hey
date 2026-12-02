@@ -72,8 +72,16 @@ const formatIssue = (prefix: string, issue: ErrorObject): string => {
 export const hasCapturedProjectModeConfig = (
   config: AgentSessionConfig | null | undefined,
 ): boolean =>
-  config?.type === 'CODING_SESSION' &&
+  (config?.type === 'CODING_SESSION' || config?.type === 'ENTITY_CONVERSATION') &&
   ('projectModeSelection' in config || 'projectModeSnapshot' in config);
+
+/**
+ * Whether the project-mode handler owns the Run. A mode started from Discuss
+ * is captured on an Entity Conversation, which keeps its own handler and adds
+ * the mode's instructions instead.
+ */
+export const isProjectModeCodingRun = (config: AgentSessionConfig | null | undefined): boolean =>
+  config?.type === 'CODING_SESSION' && hasCapturedProjectModeConfig(config);
 
 /** Validate the immutable platform-captured pair used by the project-mode route. */
 export const validateProjectModeConfig = (
@@ -85,12 +93,14 @@ export const validateProjectModeConfig = (
     Array.isArray(config) ||
     !('type' in config) ||
     !('version' in config) ||
-    config.type !== 'CODING_SESSION' ||
-    config.version !== 'v2'
+    !(
+      (config.type === 'CODING_SESSION' && config.version === 'v2') ||
+      (config.type === 'ENTITY_CONVERSATION' && config.version === 'v1')
+    )
   ) {
     return {
       ok: false,
-      issues: ['config must be a CODING_SESSION v2 configuration'],
+      issues: ['config must be a CODING_SESSION v2 or ENTITY_CONVERSATION v1 configuration'],
     };
   }
 

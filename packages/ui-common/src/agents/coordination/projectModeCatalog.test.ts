@@ -49,7 +49,8 @@ const modeTypeSummary = {
 
 const withEligibleTypes = (
   base: WorkItemResponseDto,
-  eligibleWorkItemTypeKeys: string[],
+  eligibleWorkItemTypeKeys: string[] | undefined,
+  availableIn?: string[],
 ): WorkItemResponseDto =>
   ({
     ...base,
@@ -62,7 +63,8 @@ const withEligibleTypes = (
         materializedMarkdown: JSON.stringify({
           schemaVersion: "project-mode-settings.v1",
           projectAssistant: { enabled: true },
-          eligibleWorkItemTypeKeys,
+          ...(eligibleWorkItemTypeKeys ? { eligibleWorkItemTypeKeys } : {}),
+          ...(availableIn ? { availableIn } : {}),
         }),
         materializedProposalId: "proposal-1",
       },
@@ -70,6 +72,43 @@ const withEligibleTypes = (
   }) as WorkItemResponseDto;
 
 describe("mapProjectModeCatalog", () => {
+  it("lists each mode only where it is available", () => {
+    const legacy = mode("mode-legacy", "Legacy", "No setting.");
+    const discussOnly = withEligibleTypes(
+      mode("mode-discuss", "Discuss only", "Talk."),
+      ["STANDARD", "FEATURE"],
+      ["discuss"],
+    );
+    const both = withEligibleTypes(
+      mode("mode-both", "Both", "Either."),
+      undefined,
+      ["coding_session", "discuss"],
+    );
+    const catalogFor = (
+      place: "coding_session" | "discuss",
+      effectiveWorkItemTypeKey: string,
+    ) =>
+      mapProjectModeCatalog({
+        place,
+        projectId: "project-1",
+        effectiveWorkItemTypeKey,
+        modeTypeSummary,
+        modeItems: [legacy, discussOnly, both],
+        reservedIdentities: new Set(),
+      }).map((entry) => entry.selection.modeId);
+
+    expect(catalogFor("coding_session", "STANDARD")).toEqual([
+      "mode-both",
+      "mode-legacy",
+    ]);
+    expect(catalogFor("discuss", "STANDARD")).toEqual([
+      "mode-both",
+      "mode-discuss",
+    ]);
+    // A mode with no type list applies to Standard tasks only, in Discuss too.
+    expect(catalogFor("discuss", "FEATURE")).toEqual(["mode-discuss"]);
+  });
+
   it("filters each mode by its own eligible type list", () => {
     const diagrams = withEligibleTypes(
       mode("mode-diagrams", "Diagrams", "Diagram work."),
@@ -82,6 +121,7 @@ describe("mapProjectModeCatalog", () => {
     const unlisted = mode("mode-unlisted", "Unlisted", "Standard work.");
     const catalogFor = (effectiveWorkItemTypeKey: string) =>
       mapProjectModeCatalog({
+        place: "coding_session",
         projectId: "project-1",
         effectiveWorkItemTypeKey,
         modeTypeSummary,
@@ -114,6 +154,7 @@ describe("mapProjectModeCatalog", () => {
 
     expect(
       mapProjectModeCatalog({
+        place: "coding_session",
         projectId: "project-1",
         effectiveWorkItemTypeKey: "BUG",
         modeTypeSummary,
@@ -126,6 +167,7 @@ describe("mapProjectModeCatalog", () => {
 
   it("drops a stale BUG selection when the mode's list no longer allows it", () => {
     const catalog = mapProjectModeCatalog({
+      place: "coding_session",
       projectId: "project-1",
       effectiveWorkItemTypeKey: "BUG",
       modeTypeSummary,
@@ -147,6 +189,7 @@ describe("mapProjectModeCatalog", () => {
 
   it("keeps active, well-formed applicable modes in deterministic order", () => {
     const catalog = mapProjectModeCatalog({
+      place: "coding_session",
       projectId: "project-1",
       effectiveWorkItemTypeKey: "STANDARD",
       modeTypeSummary,
@@ -178,6 +221,7 @@ describe("mapProjectModeCatalog", () => {
 
   it("rejects archived, malformed, out-of-project, ineligible, and reserved modes", () => {
     const catalog = mapProjectModeCatalog({
+      place: "coding_session",
       projectId: "project-1",
       effectiveWorkItemTypeKey: "STANDARD",
       modeTypeSummary,
@@ -201,6 +245,7 @@ describe("mapProjectModeCatalog", () => {
 
   it("uses only outbound MODE-to-FEATURE DEPENDS_ON edges for Feature scope", () => {
     const catalog = mapProjectModeCatalog({
+      place: "coding_session",
       projectId: "project-1",
       effectiveWorkItemTypeKey: "STANDARD",
       modeTypeSummary,
@@ -266,6 +311,7 @@ describe("mapProjectModeCatalog", () => {
   it("fails closed when the MODE registry definition or focal type is unavailable", () => {
     expect(
       mapProjectModeCatalog({
+        place: "coding_session",
         projectId: "project-1",
         effectiveWorkItemTypeKey: null,
         modeTypeSummary,
@@ -276,6 +322,7 @@ describe("mapProjectModeCatalog", () => {
 
   it("validates stored identities against the current catalog", () => {
     const catalog = mapProjectModeCatalog({
+      place: "coding_session",
       projectId: "project-1",
       effectiveWorkItemTypeKey: "STANDARD",
       modeTypeSummary,

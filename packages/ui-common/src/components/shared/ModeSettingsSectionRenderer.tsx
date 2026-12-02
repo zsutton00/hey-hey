@@ -1,7 +1,9 @@
 import {
   Alert,
   Autocomplete,
+  Checkbox,
   FormControlLabel,
+  FormGroup,
   Paper,
   Stack,
   Switch,
@@ -11,8 +13,12 @@ import {
 import React, { useMemo } from "react";
 import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
 import {
+  isModeUnreachableFromFeatures,
+  MODE_PLACES,
   readModeProjectAssistantSetting,
+  resolveModeAvailableIn,
   serializeModeSettings,
+  type ModePlace,
 } from "./modeFilesSection";
 
 export interface ModeSettingsSectionRendererProps {
@@ -33,6 +39,16 @@ const LEGACY_ELIGIBILITY_LABEL = "Default for all modes";
 
 const eligibleLabel = (keys: readonly string[] | null): string =>
   keys === null ? LEGACY_ELIGIBILITY_LABEL : keys.join(", ");
+
+const PLACE_LABELS: Record<ModePlace, string> = {
+  coding_session: "Coding sessions",
+  discuss: "Discuss",
+};
+
+const availableInLabel = (places: readonly ModePlace[] | null): string =>
+  resolveModeAvailableIn(places)
+    .map((place) => PLACE_LABELS[place])
+    .join(", ");
 
 /**
  * Renders the registry-owned MODE settings section as typed controls rather
@@ -101,6 +117,21 @@ export const ModeSettingsSectionRenderer: React.FC<
       eligibleLabel(setting.eligibleWorkItemTypeKeys)
       ? eligibleLabel(previous.eligibleWorkItemTypeKeys)
       : undefined;
+  const availableInChangedFrom =
+    previous?.status === "valid" &&
+    availableInLabel(previous.availableIn) !==
+      availableInLabel(setting.availableIn)
+      ? availableInLabel(previous.availableIn)
+      : undefined;
+  const places = resolveModeAvailableIn(setting.availableIn);
+  const togglePlace = (place: ModePlace, checked: boolean): void => {
+    const next = checked
+      ? [...places, place]
+      : places.filter((candidate) => candidate !== place);
+    // At least one place is required; the last one cannot be cleared.
+    if (next.length === 0) return;
+    onChange?.(serializeModeSettings({ ...setting, availableIn: next }));
+  };
 
   return (
     <Paper
@@ -118,10 +149,10 @@ export const ModeSettingsSectionRenderer: React.FC<
                   disabled={disabled}
                   onChange={(event) =>
                     onChange(
-                      serializeModeSettings(
-                        event.target.checked,
-                        setting.eligibleWorkItemTypeKeys,
-                      ),
+                      serializeModeSettings({
+                        ...setting,
+                        enabled: event.target.checked,
+                      }),
                     )
                   }
                   slotProps={{
@@ -161,7 +192,12 @@ export const ModeSettingsSectionRenderer: React.FC<
               ).sort()}
               value={setting.eligibleWorkItemTypeKeys ?? []}
               onChange={(_event, keys) =>
-                onChange(serializeModeSettings(setting.enabled, keys))
+                onChange(
+                  serializeModeSettings({
+                    ...setting,
+                    eligibleWorkItemTypeKeys: keys,
+                  }),
+                )
               }
               renderInput={(params) => (
                 <TextField
@@ -190,6 +226,57 @@ export const ModeSettingsSectionRenderer: React.FC<
             Work items this mode can launch on, further limited by the Features
             it depends on. Leave empty to keep the default shared by all modes.
           </Typography>
+        </Stack>
+        <Stack spacing={0.5}>
+          {onChange ? (
+            <FormGroup row data-testid="mode-settings-available-in-select">
+              <Typography variant="body2" sx={{ alignSelf: "center", mr: 2 }}>
+                Available in
+              </Typography>
+              {MODE_PLACES.map((place) => (
+                <FormControlLabel
+                  key={place}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={places.includes(place)}
+                      disabled={
+                        disabled ||
+                        (places.length === 1 && places.includes(place))
+                      }
+                      onChange={(event) =>
+                        togglePlace(place, event.target.checked)
+                      }
+                    />
+                  }
+                  label={PLACE_LABELS[place]}
+                />
+              ))}
+            </FormGroup>
+          ) : (
+            <Typography
+              variant="body2"
+              data-testid="mode-settings-available-in"
+            >
+              Available in:{" "}
+              {availableInChangedFrom ? `${availableInChangedFrom} → ` : ""}
+              <strong>{availableInLabel(setting.availableIn)}</strong>
+            </Typography>
+          )}
+          <Typography variant="caption" color="text.secondary">
+            Where this mode can be started: coding-session setup, the Discuss
+            dialog as a normal conversation, or both.
+          </Typography>
+          {isModeUnreachableFromFeatures(setting) && (
+            <Alert
+              severity="warning"
+              data-testid="mode-settings-feature-unreachable"
+            >
+              This mode applies to Features, but coding sessions can&apos;t be
+              started from a Feature. Make it available in Discuss to start it
+              from a Feature.
+            </Alert>
+          )}
         </Stack>
       </Stack>
     </Paper>

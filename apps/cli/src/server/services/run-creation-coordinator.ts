@@ -13,6 +13,7 @@ import type { RunService } from './run.service';
 import {
   ProjectModeBundleMaterializer,
   ProjectModeBundleValidationError,
+  hasCapturedProjectModeConfig,
   validateProjectModeConfig,
 } from '../../agents/project-mode';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
@@ -83,7 +84,9 @@ export class RunCreationCoordinator {
     const promptType = input.payload?.promptType;
     const handler = promptType ? this.dependencies.promptTypeRegistry.get(promptType) : undefined;
 
-    if (promptType === LocalPromptType.ProjectMode) {
+    // A coding mode run always needs a capture; a Discuss conversation carries
+    // one only when it was started with an Agent Mode.
+    if (promptType === LocalPromptType.ProjectMode || hasCapturedProjectModeConfig(input.config)) {
       const validated = validateProjectModeConfig(input.config);
       if (!validated.ok) {
         this.dependencies.logger.warn('local.service.create_run.project_mode_rejected', {

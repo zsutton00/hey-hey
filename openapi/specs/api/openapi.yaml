@@ -27256,6 +27256,8 @@ components:
       $ref: "../schemas/work-items.yaml#/ProjectModeSettings"
     ProjectModeProjectAssistantSetting:
       $ref: "../schemas/work-items.yaml#/ProjectModeProjectAssistantSetting"
+    ProjectModePlace:
+      $ref: "../schemas/work-items.yaml#/ProjectModePlace"
     ProjectModeSelection:
       $ref: "../schemas/coding-sessions.yaml#/ProjectModeSelection"
     ProjectModeSnapshot:

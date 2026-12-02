@@ -6,11 +6,13 @@ import {
   mapProjectModeCatalog,
 } from "../../agents/coordination/projectModeCatalog";
 import { useWorkItems } from "./useWorkItems";
+import type { ModePlace } from "../../components/shared/modeFilesSection";
 import { useWorkItemTypeByKey } from "./useWorkItemTypes";
 
 export interface UseProjectModeCatalogInput {
   organizationId: string;
   projectId: string;
+  place: ModePlace;
   effectiveWorkItemTypeKey: string | null;
   focalFeatureIds?: ReadonlySet<string> | null;
 }
@@ -30,6 +32,7 @@ export interface UseProjectModeCatalogReturn {
 export const useProjectModeCatalog = ({
   organizationId,
   projectId,
+  place,
   effectiveWorkItemTypeKey,
   focalFeatureIds,
 }: UseProjectModeCatalogInput): UseProjectModeCatalogReturn => {
@@ -66,6 +69,7 @@ export const useProjectModeCatalog = ({
     () =>
       mapProjectModeCatalog({
         projectId,
+        place,
         effectiveWorkItemTypeKey,
         modeTypeSummary: modeTypeQuery.workItemTypeSummary,
         modeItems: modeItemsQuery.workItems,
@@ -76,6 +80,7 @@ export const useProjectModeCatalog = ({
       modeItemsQuery.workItems,
       modeTypeQuery.workItemTypeSummary,
       focalFeatureIds,
+      place,
       projectId,
     ],
   );

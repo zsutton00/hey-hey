@@ -194,6 +194,7 @@ import type { RunnerContext } from './runners/types';
 import { RunWorkspaceWriteBoundary } from '../agents/workspace-write-boundary';
 import {
   hasCapturedProjectModeConfig,
+  isProjectModeCodingRun,
   ProjectModeBundleMaterializer,
   validateProjectModeConfig,
 } from '../agents/project-mode';
@@ -4241,7 +4242,7 @@ export class Run {
    * owner.
    */
   private resolveReplyOwner(): PromptTypeHandler<unknown> | undefined {
-    if (hasCapturedProjectModeConfig(this.session.config)) {
+    if (isProjectModeCodingRun(this.session.config)) {
       return this.promptTypeRegistry.get(LocalPromptType.ProjectMode);
     }
 

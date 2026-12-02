@@ -160,10 +160,95 @@ describe("ModeSettingsSectionRenderer eligible types", () => {
   });
 });
 
+describe("Available in", () => {
+  const stored = JSON.stringify({
+    schemaVersion: "project-mode-settings.v1",
+    projectAssistant: { enabled: true },
+    sessionRole: "review",
+    eligibleWorkItemTypeKeys: ["FEATURE"],
+    availableIn: ["coding_session", "discuss"],
+  });
+
+  it("keeps every other setting when one is changed on the edit screen", () => {
+    const onChange = vi.fn();
+    render(
+      <ModeSettingsSectionRenderer content={stored} onChange={onChange} />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Run Project Assistant"));
+
+    expect(JSON.parse(onChange.mock.calls[0][0])).toEqual({
+      schemaVersion: "project-mode-settings.v1",
+      projectAssistant: { enabled: false },
+      sessionRole: "review",
+      eligibleWorkItemTypeKeys: ["FEATURE"],
+      availableIn: ["coding_session", "discuss"],
+    });
+  });
+
+  it("changes where the mode is available and never clears the last place", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ModeSettingsSectionRenderer content={stored} onChange={onChange} />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Coding sessions"));
+    const discussOnly = onChange.mock.calls[0][0];
+    expect(JSON.parse(discussOnly).availableIn).toEqual(["discuss"]);
+
+    rerender(
+      <ModeSettingsSectionRenderer content={discussOnly} onChange={onChange} />,
+    );
+    expect(screen.getByLabelText("Discuss")).toBeDisabled();
+  });
+
+  it("shows coding sessions only for a mode without the setting, and the change in review", () => {
+    render(
+      <ModeSettingsSectionRenderer
+        content={stored}
+        previousContent={settings(true)}
+      />,
+    );
+
+    expect(screen.getByTestId("mode-settings-available-in")).toHaveTextContent(
+      "Available in: Coding sessions → Coding sessions, Discuss",
+    );
+  });
+
+  it("warns when a Feature-limited mode cannot be started from a Feature", () => {
+    const codingOnly = JSON.stringify({
+      ...JSON.parse(stored),
+      availableIn: ["coding_session"],
+    });
+    const { rerender } = render(
+      <ModeSettingsSectionRenderer content={codingOnly} />,
+    );
+    expect(
+      screen.getByTestId("mode-settings-feature-unreachable"),
+    ).toBeInTheDocument();
+
+    rerender(<ModeSettingsSectionRenderer content={stored} />);
+    expect(
+      screen.queryByTestId("mode-settings-feature-unreachable"),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("MODE settings helpers", () => {
   it("omits an empty eligible list so legacy eligibility is kept", () => {
-    expect(serializeModeSettings(true, [])).toBe(settings(true));
-    expect(serializeModeSettings(true, ["STANDARD", "BUG"])).toBe(
+    const base = {
+      enabled: true,
+      eligibleWorkItemTypeKeys: [],
+      availableIn: null,
+      sessionRole: null,
+    };
+    expect(serializeModeSettings(base)).toBe(settings(true));
+    expect(
+      serializeModeSettings({
+        ...base,
+        eligibleWorkItemTypeKeys: ["STANDARD", "BUG"],
+      }),
+    ).toBe(
       JSON.stringify({
         schemaVersion: "project-mode-settings.v1",
         projectAssistant: { enabled: true },
@@ -190,11 +275,20 @@ describe("MODE settings helpers", () => {
 
   it("round-trips the serialized value", () => {
     expect(
-      readModeProjectAssistantSetting(serializeModeSettings(false)),
+      readModeProjectAssistantSetting(
+        serializeModeSettings({
+          enabled: false,
+          eligibleWorkItemTypeKeys: null,
+          availableIn: ["discuss", "coding_session"],
+          sessionRole: "review",
+        }),
+      ),
     ).toEqual({
       status: "valid",
       enabled: false,
       eligibleWorkItemTypeKeys: null,
+      availableIn: ["coding_session", "discuss"],
+      sessionRole: "review",
     });
   });
 
