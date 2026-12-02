@@ -29,9 +29,10 @@ const fadeIn = keyframes`
 /**
  * Fades content in when it first shows, so moving between screens is not a hard
  * cut. Put it on the content, not on a dark page background, which must not flash.
+ * A screen can set `--branded-fade-ms` on an ancestor to change the length.
  */
 export const BRANDED_FADE_IN_SX = {
-  animation: `${fadeIn} 400ms cubic-bezier(0.4, 0, 0.2, 1) both`,
+  animation: `${fadeIn} var(--branded-fade-ms, 400ms) cubic-bezier(0.4, 0, 0.2, 1) both`,
   "@media (prefers-reduced-motion: reduce)": { animation: "none" },
 } as const;
 
