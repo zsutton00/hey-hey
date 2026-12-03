@@ -6,6 +6,7 @@ export const landingCtaByState = {
   "signed-out": {
     primary: {
       label: "Join",
+      description: "Start your project",
       // Person with a plus: a new account.
       iconPath:
         "M9 11a4 4 0 100-8 4 4 0 000 8zM2.5 20a6.5 6.5 0 0113 0M19 8v6M16 11h6",
@@ -13,12 +14,14 @@ export const landingCtaByState = {
     },
     demo: {
       label: "Try demo",
+      description: "Try a demo project",
       // Play.
       iconPath: "M7 4.5v15L19.5 12z",
       path: "/demo",
     },
     secondary: {
       label: "Sign in",
+      description: "Return to building",
       // Key.
       iconPath:
         "M8 19a4 4 0 100-8 4 4 0 000 8zM10.8 12.2L19.5 3.5M16 7l3 3M13.5 9.5l2 2",

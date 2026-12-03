@@ -87,6 +87,13 @@ describe("standalone landing", () => {
       "href",
       "/login",
     );
+    for (const [name, description] of [
+      [/^Join/, "Start your project"],
+      [/^Try demo/, "Try a demo project"],
+      [/^Sign in/, "Return to building"],
+    ] as const) {
+      expect(page.getByRole("link", { name })).toHaveTextContent(description);
+    }
     expect(page.getByRole("link", { name: "Terms" })).toHaveAttribute(
       "href",
       "/terms",

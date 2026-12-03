@@ -35,6 +35,7 @@ const entryCard = (entry: LandingEntry, modifier = "") => `
   <a class="landing-entry__card${modifier}" href="${entry.path}">
     <svg class="landing-entry__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${entry.iconPath}" /></svg>
     <span class="landing-entry__title">${escapeHtml(entry.label)}</span>
+    <span class="landing-entry__text">${escapeHtml(entry.description)}</span>
     <span class="landing-entry__go" aria-hidden="true">→</span>
   </a>`;
 
