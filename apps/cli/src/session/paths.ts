@@ -2,7 +2,21 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const resolvePlatformDataRoot = (): string => {
+let applicationDataDirectory: string | null = null;
+
+/**
+ * Gives an embedding application (the Mac app's bridge) its own data directory, so nothing it
+ * runs reads or writes the CLI's. The application owns one workspace, so environment and profile
+ * folders do not apply: its local API port changes on every launch.
+ */
+export const setApplicationDataDirectory = (directory: string | null): void => {
+  applicationDataDirectory = directory;
+};
+
+export const resolvePlatformDataRoot = (): string => {
+  if (applicationDataDirectory) {
+    return applicationDataDirectory;
+  }
   if (process.platform === 'win32') {
     return path.join(
       process.env['APPDATA'] ?? path.join(os.homedir(), 'AppData', 'Roaming'),
@@ -57,6 +71,10 @@ const assertDirectorySegment = (kind: string, segment: string): void => {
  * `profiles/<profile>/` beneath that.
  */
 export const resolveProfileDataDir = (): string => {
+  if (applicationDataDirectory) {
+    return applicationDataDirectory;
+  }
+
   let dir = resolvePlatformDataRoot();
   const host = resolveEnvironmentHost();
   if (host) {

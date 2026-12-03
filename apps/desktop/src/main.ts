@@ -52,8 +52,10 @@ import { workspaceNavigation } from './workspace-navigation.ts';
 
 const logger = new StructuredServerLogger({}, { component: 'desktop-shell' });
 const here = fileURLToPath(new URL('.', import.meta.url));
+// macOS volumes ignore case, so `HeyHey` would be the CLI's `heyhey` folder.
+const appFolder = process.platform === 'darwin' ? 'HeyHey Desktop' : 'HeyHey';
 const profileDirectory =
-  process.env['HEYHEY_DESKTOP_PROFILE'] || join(app.getPath('appData'), 'HeyHey');
+  process.env['HEYHEY_DESKTOP_PROFILE'] || join(app.getPath('appData'), appFolder);
 const initialWindowSize = { width: 1280, height: 860 };
 
 /** Electron's own clipboard; success is confirmed by reading the text back. */

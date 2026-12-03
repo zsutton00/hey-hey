@@ -39,7 +39,7 @@ async function main([mode, bundle, existing, ...extra]) {
   const env = {
     ...process.env,
     LOG_LEVEL: process.env.LOG_LEVEL || 'debug',
-    HEYHEY_DESKTOP_PROFILE: join(home, 'Library', 'Application Support', 'HeyHey'),
+    HEYHEY_DESKTOP_PROFILE: join(home, 'Library', 'Application Support', 'HeyHey Desktop'),
   };
 
   const log = await open(join(home, 'desktop.log'), 'a', 0o600);

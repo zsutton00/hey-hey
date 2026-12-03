@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { debuglog } from 'node:util';
 import type { ResolvedRunWorkspace } from './run-scope';
+import { resolvePlatformDataRoot } from '../session/paths';
 
 /**
  * Claude is contained by its own native sandbox (configured here from the Run
@@ -96,19 +97,8 @@ const MAX_UNIX_SOCKET_PATH_BYTES = 103;
 // incrementable JavaScript integer used by sandbox-runtime's socket counter.
 const MAX_MUX_SOCKET_NAME = `srt-mux-2147483647-${Number.MAX_SAFE_INTEGER.toString(36)}.sock`;
 
-const defaultProviderStateRoot = (): string => {
-  if (process.platform === 'win32') {
-    return path.join(
-      process.env['APPDATA'] ?? path.join(os.homedir(), 'AppData', 'Roaming'),
-      'heyhey',
-      'provider-state',
-    );
-  }
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'heyhey', 'provider-state');
-  }
-  return path.join(os.homedir(), '.config', 'heyhey', 'provider-state');
-};
+const defaultProviderStateRoot = (): string =>
+  path.join(resolvePlatformDataRoot(), 'provider-state');
 
 const providerStateDirectoryName = (runScopeId: string): string =>
   createHash('sha256').update(runScopeId).digest('hex');
