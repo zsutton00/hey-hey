@@ -16,9 +16,6 @@ on:
       candidate_run_id:
         description: Successful candidate workflow run ID (promotion only)
         type: string
-      release_tag:
-        description: GitHub Release to publish, such as v1.7.0, with its CHANGELOG.md section (promotion only)
-        type: string
 
 permissions:
   contents: read
@@ -34,7 +31,8 @@ jobs:
     timeout-minutes: 90
     env:
       DESKTOP_VERSION: ${{ inputs.version }}
-      HEYHEY_DESKTOP_UPDATE_URL: ${{ vars.HEYHEY_DESKTOP_UPDATE_URL }}
+      # Built into every app. Only a Mac promotion writes to the mac-latest release.
+      HEYHEY_DESKTOP_UPDATE_URL: https://github.com/${{ github.repository }}/releases/download/mac-latest/releases.json
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/restore-contracts
@@ -105,7 +103,7 @@ jobs:
 
           Download the artifact from this run and try its DMG on an Apple Silicon Mac.
           To publish it, run this workflow again from main with **promote**, version
-          $DESKTOP_VERSION, candidate run ID $GITHUB_RUN_ID and the release tag.
+          $DESKTOP_VERSION and candidate run ID $GITHUB_RUN_ID.
           Approving the release environment is the sign-off.
           EOF
 
@@ -122,7 +120,6 @@ jobs:
     env:
       DESKTOP_VERSION: ${{ inputs.version }}
       CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Require a successful candidate built from main
@@ -135,7 +132,6 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Run promote from main, not $GITHUB_REF."
           [[ "$DESKTOP_VERSION" =~ ^$version$ ]] || fail "Provide a desktop version such as 0.9.1."
           [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || fail "Provide the numeric candidate run ID."
-          [[ "$RELEASE_TAG" =~ ^v$version$ ]] || fail "Provide a release tag such as v1.7.0."
 
           workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-desktop.yml" --jq '.id')
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID")
@@ -165,22 +161,19 @@ jobs:
   promote:
     needs: review-candidate
     runs-on: ubuntu-latest
-    # The release environment is shared with the CLI release and requires reviewer approval.
+    # The release environment is shared with the CLI and product releases.
     environment: release
+    concurrency:
+      group: mac-release
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
     env:
       DESKTOP_VERSION: ${{ inputs.version }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
       REVISION: ${{ needs.review-candidate.outputs.revision }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.review-candidate.outputs.revision }}
-          sparse-checkout: CHANGELOG.md
-          sparse-checkout-cone-mode: false
       - name: Verify and extract the candidate
         env:
           ARTIFACT_ID: ${{ needs.review-candidate.outputs.artifact-id }}
@@ -193,40 +186,59 @@ jobs:
       - name: Require the update address installed apps can follow
         run: |
           set -euo pipefail
-          expected="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/Hey-Hey-$DESKTOP_VERSION-arm64.zip"
+          expected="https://github.com/$GITHUB_REPOSITORY/releases/download/mac-latest/Hey-Hey-$DESKTOP_VERSION-arm64.zip"
           actual=$(jq -r '.releases[0].updateTo.url' "$RUNNER_TEMP/desktop-release/releases.json")
           if [[ "$actual" != "$expected" ]]; then
-            echo "The candidate was built for $actual, not $expected. Fix HEYHEY_DESKTOP_UPDATE_URL and build again." >&2
+            echo "The candidate was built for $actual, not $expected. Build a new candidate." >&2
             exit 1
           fi
-      - name: Publish the GitHub Release
+      # Publishes only Mac releases, never marked latest. The product version and its
+      # tag belong to release-product.yml.
+      - name: Publish the Mac release and update channel
         run: |
           set -euo pipefail
-          notes="$RUNNER_TEMP/notes.md"
-          awk -v heading="## $RELEASE_TAG" '/^## / { found = ($0 == heading); next } found' CHANGELOG.md > "$notes"
-          if ! grep -q '[^[:space:]]' "$notes"; then
-            echo "CHANGELOG.md at $REVISION has no notes under '## $RELEASE_TAG'." >&2
-            exit 1
-          fi
-
-          # The tag must be new, so that it names the commit these files were built from.
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
-            --jq "[.[] | select(.ref == \"refs/tags/$RELEASE_TAG\")] | length")
-          if [[ "$existing" != 0 ]]; then
-            echo "Tag $RELEASE_TAG already exists." >&2
-            exit 1
-          fi
-
-          earlier=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-            --jq '.[] | select(.draft == false and any(.assets[]; .name == "releases.json")) | .tag_name')
-          if [[ -z "$earlier" ]]; then
-            printf '\nThis is the first Mac release, so upgrading from an earlier version is untested.\n' >> "$notes"
-          fi
-
           files="$RUNNER_TEMP/desktop-release"
+          tag="mac-v$DESKTOP_VERSION"
+          disk="$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg"
+          archive="$files/Hey-Hey-$DESKTOP_VERSION-arm64.zip"
           # The website links to this name, which stays the same across releases.
-          cp "$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg" "$files/Hey-Hey-arm64.dmg"
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$REVISION" \
-            --title "$RELEASE_TAG" --notes-file "$notes" --latest \
-            "$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg" "$files/Hey-Hey-arm64.dmg" \
-            "$files/Hey-Hey-$DESKTOP_VERSION-arm64.zip" "$files/releases.json"
+          cp "$disk" "$files/Hey-Hey-arm64.dmg"
+
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+
+          # Never move installed apps' feed back to an older version.
+          if grep -qx mac-latest <<< "$releases"; then
+            gh release download mac-latest --repo "$GITHUB_REPOSITORY" --pattern releases.json \
+              --output "$RUNNER_TEMP/channel.json" || echo "mac-latest has no releases.json yet."
+            if [[ -f "$RUNNER_TEMP/channel.json" ]]; then
+              current=$(jq -r '.currentRelease' "$RUNNER_TEMP/channel.json")
+              newest=$(printf '%s\n' "$current" "$DESKTOP_VERSION" | sort -V | tail -n 1)
+              if [[ "$newest" != "$DESKTOP_VERSION" ]]; then
+                echo "mac-latest already serves $current, which is newer than $DESKTOP_VERSION." >&2
+                exit 1
+              fi
+            fi
+          fi
+
+          if grep -qx "$tag" <<< "$releases"; then
+            # A rerun may finish the channel, but only with the bytes already published.
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern releases.json \
+              --output "$RUNNER_TEMP/published.json"
+            if ! cmp -s "$RUNNER_TEMP/published.json" "$files/releases.json"; then
+              echo "$tag is already published from a different candidate." >&2
+              exit 1
+            fi
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$REVISION" --latest=false \
+              --title "Hey Hey for Mac $DESKTOP_VERSION" --notes "Apple Silicon build of commit $REVISION." \
+              "$disk" "$archive" "$files/releases-$DESKTOP_VERSION.json" "$files/releases.json"
+          fi
+
+          if ! grep -qx mac-latest <<< "$releases"; then
+            gh release create mac-latest --repo "$GITHUB_REPOSITORY" --target "$REVISION" --latest=false \
+              --title "Hey Hey for Mac (current)" --notes "Download and update files for the current Mac app."
+          fi
+          # One at a time, with releases.json last, so the feed never names a missing file.
+          for file in "$archive" "$files/Hey-Hey-arm64.dmg" "$files/releases-$DESKTOP_VERSION.json" "$files/releases.json"; do
+            gh release upload mac-latest "$file" --repo "$GITHUB_REPOSITORY" --clobber
+          done
