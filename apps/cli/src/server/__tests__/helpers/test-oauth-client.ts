@@ -21,6 +21,7 @@ export const createTestOAuthClient = (overrides: TestOAuthClientOverrides = {}):
   });
   vi.spyOn(credentialStore, 'update').mockImplementation(async (key, credential) => {
     credentials.set(key, credential);
+    return 'saved';
   });
   vi.spyOn(credentialStore, 'delete').mockImplementation(async (key) => {
     credentials.delete(key);

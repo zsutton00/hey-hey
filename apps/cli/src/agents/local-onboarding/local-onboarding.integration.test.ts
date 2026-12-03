@@ -158,6 +158,7 @@ describe('onboarding OAuth expiration recovery', () => {
       vi.spyOn(store, 'retrieve').mockImplementation(async () => credential);
       vi.spyOn(store, 'update').mockImplementation(async (_key, updated) => {
         credential = updated;
+        return 'saved';
       });
       const refresh = vi.fn(
         async () =>

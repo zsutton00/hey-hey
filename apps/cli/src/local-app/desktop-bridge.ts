@@ -13,7 +13,11 @@ import {
 } from '../auth/machine-enrollment-ceremony';
 import { MachineControllerAuthority } from '../auth/machine-controller-authority';
 import { LocalApprovalSecret } from '../auth/local-approval';
-import { CredentialStore, type OAuthCredential } from '../credentials/store';
+import {
+  CredentialStore,
+  type CredentialUpdateOutcome,
+  type OAuthCredential,
+} from '../credentials/store';
 import { Configuration, MachinesApi } from '../shared/api';
 import { LocalAgentServerBootstrap } from '../server/local-agent-server';
 import type { LocalAgentServerRuntime } from '../server/local-agent-server-runtime';
@@ -38,8 +42,15 @@ class WorkerCredentials extends CredentialStore {
     this.credential = credential;
   }
 
-  override async update(key: string, credential: OAuthCredential): Promise<void> {
-    await this.store(key, credential);
+  override async update(
+    _key: string,
+    credential: OAuthCredential,
+    renewedRefreshToken: string,
+  ): Promise<CredentialUpdateOutcome> {
+    if (!this.credential) return 'removed';
+    if (this.credential.refreshToken !== renewedRefreshToken) return 'replaced';
+    this.credential = credential;
+    return 'saved';
   }
 
   override async retrieve(): Promise<OAuthCredential | null> {

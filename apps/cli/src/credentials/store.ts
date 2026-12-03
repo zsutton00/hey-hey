@@ -114,7 +114,8 @@ export class CredentialStore {
   }
 
   async store(key: string, credential: OAuthCredential): Promise<void> {
-    await this.storePair(key, credential);
+    validateKey(key);
+    await this.encryptedFileStore.withLock(key, () => this.storePair(key, credential));
   }
 
   async retrieve(key: string): Promise<OAuthCredential | null> {
@@ -129,8 +130,29 @@ export class CredentialStore {
     return fromStored(access, refresh);
   }
 
-  async update(key: string, credential: OAuthCredential): Promise<void> {
-    await this.storePair(key, credential);
+  /**
+   * Saves a renewed login only over the saved login it renews. `removed`: the saved login
+   * is gone and stays gone. `replaced`: another sign-in or renewal saved a different login,
+   * which is kept.
+   */
+  async update(
+    key: string,
+    credential: OAuthCredential,
+    renewedRefreshToken: string,
+  ): Promise<CredentialUpdateOutcome> {
+    validateKey(key);
+    return this.encryptedFileStore.withLock(key, async () => {
+      const saved = await this.retrieve(key);
+      if (!saved) return 'removed';
+      if (saved.refreshToken !== renewedRefreshToken) return 'replaced';
+
+      const refreshValue = serializeRefresh(credential);
+      const written = await this.encryptedFileStore.overwriteExisting(key, {
+        access: await this.encryptedFileStore.serialize(serializeAccess(credential)),
+        refresh: refreshValue ? await this.encryptedFileStore.serialize(refreshValue) : null,
+      });
+      return written ? 'saved' : 'removed';
+    });
   }
 
   async fingerprint(key: string): Promise<string> {
@@ -140,9 +162,11 @@ export class CredentialStore {
 
   async delete(key: string): Promise<void> {
     validateKey(key);
-    await this.encryptedFileStore.delete(key);
+    await this.encryptedFileStore.withLock(key, () => this.encryptedFileStore.delete(key));
   }
 }
+
+export type CredentialUpdateOutcome = 'saved' | 'removed' | 'replaced';
 
 export type { OAuthCredential } from './types';
 export { StorageFailureError } from './errors';

@@ -18,8 +18,12 @@ const mockCredentialStore = (): CredentialStore => {
     return store.get(key) || null;
   });
   vi.spyOn(credentialStore, 'update').mockImplementation(
-    async (key: string, credential: OAuthCredential) => {
+    async (key: string, credential: OAuthCredential, renewedRefreshToken: string) => {
+      const saved = store.get(key);
+      if (!saved) return 'removed';
+      if (saved.refreshToken !== renewedRefreshToken) return 'replaced';
       store.set(key, credential);
+      return 'saved';
     },
   );
   vi.spyOn(credentialStore, 'delete').mockImplementation(async (key: string) => {
@@ -118,6 +122,7 @@ describe('OAuthClient', () => {
           accessToken: 'forced-refresh-access',
           refreshToken: 'forced-refresh-token',
         }),
+        'refresh-token',
       );
     });
 
@@ -190,6 +195,7 @@ describe('OAuthClient', () => {
           accessToken: 'new-access',
           refreshToken: 'new-refresh',
         }),
+        'refresh-token',
       );
     });
 
@@ -250,6 +256,7 @@ describe('OAuthClient', () => {
           accessToken: 'new-access',
           refreshToken: 'refresh-token', // Preserved from original
         }),
+        'refresh-token',
       );
     });
 
@@ -305,6 +312,7 @@ describe('OAuthClient', () => {
           accessToken: 'new-access',
           scope: [], // Defaults to empty array
         }),
+        'refresh-token',
       );
     });
   });
@@ -360,6 +368,7 @@ describe('OAuthClient', () => {
       expect(credentialStore.update).toHaveBeenCalledWith(
         PROFILE_KEY,
         expect.objectContaining({ accessToken: 'profile-refresh-access' }),
+        'refresh-token',
       );
     });
 

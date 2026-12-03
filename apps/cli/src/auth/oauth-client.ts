@@ -463,7 +463,7 @@ export class OAuthClient {
         if (options.announceUnreadable === false) {
           return { success: false, error: message, details: error, signedOutCause: 'unreadable' };
         }
-        return { ...this.signedOut('unreadable', message), details: error };
+        return this.signedOut('unreadable', message);
       }
       if (!credential) {
         return this.signedOut('missing', 'Not authenticated. Please login first.');
@@ -498,10 +498,19 @@ export class OAuthClient {
           return refreshResult;
         }
 
-        await this.credentialStore.update(
+        // The saved login may have been removed or replaced while the refresh was in flight.
+        const saved = await this.credentialStore.update(
           this.credentialKey,
           toOAuthCredential(refreshResult.data),
+          tokens.refreshToken,
         );
+        if (saved === 'removed') {
+          return this.signedOut('missing', 'Not authenticated. Please login first.');
+        }
+        if (saved === 'replaced') {
+          return this.getAccessToken({ ...options, forceRefresh: false });
+        }
+
         this.rememberDeadline(refreshResult.data);
         this.notifyAuthChange(refreshResult.data.accessToken);
         return { success: true, data: refreshResult.data.accessToken };
