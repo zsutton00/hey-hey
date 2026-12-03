@@ -637,7 +637,7 @@ describe("useEntityConversationLauncher in a Discuss mode", () => {
     expect(launched).toBe(false);
     expect(result.current.error).toEqual({
       code: "MODE_UNAVAILABLE",
-      message: "Design can't start from Discuss for this item.",
+      message: "System Design can't start from Discuss for this item.",
     });
     expect(createSessionMutate).not.toHaveBeenCalled();
   });

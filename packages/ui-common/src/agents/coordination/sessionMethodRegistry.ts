@@ -215,10 +215,10 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     group: "design",
     tone: "secondary",
     iconKey: "Architecture",
-    label: "Design",
+    label: "System Design",
     description:
       "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
-    steps: [{ name: "Design" }],
+    steps: [{ name: "System Design" }],
     compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
     offeredInDiscuss: true,
     dispatch: {

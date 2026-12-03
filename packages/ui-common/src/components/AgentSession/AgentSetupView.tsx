@@ -79,7 +79,7 @@ interface SessionMethodGroupUi {
 
 const GROUP_LABEL: Record<RegistrySessionMethodGroup, string> = {
   work: "Work",
-  design: "Design",
+  design: "System Design",
   debug: "Debug",
   split: "Split",
 };
