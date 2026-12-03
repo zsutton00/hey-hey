@@ -47,10 +47,6 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       candidate_revision: ${{ steps.candidate.outputs.revision }}
     steps:
-      - name: Require a release branch
-        env:
-          REF: ${{ github.ref }}
-        run: '[[ "$REF" == refs/heads/release/?* || "$REF" == refs/heads/release-?* ]]'
       # Full history, to compare this commit with the candidate's.
       - uses: actions/checkout@v4
         with:
