@@ -326,31 +326,22 @@ describe("feature-owned triage results", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mocks.refetch).toHaveBeenCalledOnce();
   });
-  it("renders only the open review's correlated reply and reports its presence", () => {
+  it("shows a review's result that follows narration and reports its presence", () => {
     const { props } = setup();
     const onResultPresenceChange = vi.fn();
-    mocks.messages = [reply("old", payload)];
-    const view = render(
+    const view = () => (
       <OpenItemsTriageResults
         {...props}
         requestMessageIds={["fresh"]}
         onResultPresenceChange={onResultPresenceChange}
-      />,
+      />
     );
-    expect(screen.queryByText(payload.summary)).not.toBeInTheDocument();
+    mocks.messages = [];
+    const rendered = render(view());
     expect(screen.queryByTestId("triage-empty")).not.toBeInTheDocument();
     expect(onResultPresenceChange).toHaveBeenLastCalledWith(false);
-    mocks.messages = [
-      reply("old", payload),
-      { ...reply("new", payload), parentMessageId: "fresh" },
-    ];
-    view.rerender(
-      <OpenItemsTriageResults
-        {...props}
-        requestMessageIds={["fresh"]}
-        onResultPresenceChange={onResultPresenceChange}
-      />,
-    );
+    mocks.messages = [{ ...reply("new", payload), parentMessageId: "thought" }];
+    rendered.rerender(view());
     expect(screen.getByText(payload.summary)).toBeInTheDocument();
     expect(onResultPresenceChange).toHaveBeenLastCalledWith(true);
   });
