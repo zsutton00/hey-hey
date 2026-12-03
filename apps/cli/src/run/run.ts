@@ -5078,6 +5078,9 @@ export class Run {
       if (error.code === 'MODEL_CAPACITY') {
         return 'MODEL_CAPACITY';
       }
+      if (error.code === 'CLAUDE_USAGE_LIMIT') {
+        return 'CLAUDE_USAGE_LIMIT';
+      }
     }
     return fallback;
   }

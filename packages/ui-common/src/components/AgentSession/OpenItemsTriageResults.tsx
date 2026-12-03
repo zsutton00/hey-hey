@@ -66,10 +66,7 @@ export function OpenItemsTriageResults({
     projectId,
     conversationId,
   );
-  const result = latestOpenItemsTriageResult(
-    messages.orderedData,
-    requestMessageIds,
-  );
+  const result = latestOpenItemsTriageResult(messages.orderedData);
   const hasResult = !!result;
   useEffect(() => {
     onResultPresenceChange?.(hasResult);

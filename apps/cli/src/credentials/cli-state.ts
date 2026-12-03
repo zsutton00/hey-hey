@@ -4,6 +4,8 @@ import { ControllerRegistryStore } from './controller-registry';
 import { CredentialStore } from './store';
 import { EncryptedCredentialFileStore } from './fallback';
 import { OAuthClient } from '../auth/oauth-client';
+import { signInInstruction } from '../auth/sign-in-instruction';
+import { resolveActiveProfile, resolveEnvironmentHost } from '../session/paths';
 import { ExecutionGrantStore } from '../server/controller-authorization/execution-grant-store';
 import { AuthorizationReplayStore } from '../server/controller-authorization/authorization-replay-store';
 
@@ -44,6 +46,14 @@ export class CliState {
     this.authorizationReplayStore = new AuthorizationReplayStore({
       keyPairStore,
       ...(authorityDirectory ? { directory: join(authorityDirectory, 'authorization') } : {}),
+    });
+  }
+
+  /** What a person does to sign this CLI in again. */
+  signInInstruction(): string {
+    return signInInstruction({
+      profile: resolveActiveProfile(),
+      environment: resolveEnvironmentHost(),
     });
   }
 }

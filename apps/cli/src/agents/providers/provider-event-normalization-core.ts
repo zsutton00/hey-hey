@@ -101,6 +101,7 @@ export interface ProviderFailure {
 }
 
 export interface NormalizedProviderFacts {
+  rateLimitStatus?: 'allowed' | 'allowed_warning' | 'rejected';
   provider: NormalizeProviderEventInput['provider'];
   sessionId: string | null;
   agentId: string | null;
