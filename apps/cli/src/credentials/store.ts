@@ -133,6 +133,11 @@ export class CredentialStore {
     await this.storePair(key, credential);
   }
 
+  async fingerprint(key: string): Promise<string> {
+    validateKey(key);
+    return this.encryptedFileStore.fingerprint(key);
+  }
+
   async delete(key: string): Promise<void> {
     validateKey(key);
     await this.encryptedFileStore.delete(key);

@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { CorruptedDataError, SerializationError, StorageFailureError } from './errors';
@@ -58,6 +59,20 @@ export class EncryptedCredentialFileStore {
         error,
       );
     }
+  }
+
+  /** Presence, size and modification time of a key's two files, without decrypting them. */
+  async fingerprint(key: string): Promise<string> {
+    const describe = async (kind: 'access' | 'refresh'): Promise<string> => {
+      try {
+        const stat = await fs.stat(path.join(this.directory, keyToFilename(key, kind)));
+        return `${String(stat.size)}:${String(stat.mtimeMs)}`;
+      } catch (error) {
+        if (isNodeError(error) && error.code === 'ENOENT') return 'absent';
+        throw new StorageFailureError('Failed to inspect encrypted credential storage.', error);
+      }
+    };
+    return `${await describe('access')}|${await describe('refresh')}`;
   }
 
   async delete(key: string): Promise<void> {

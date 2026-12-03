@@ -16,6 +16,7 @@ import {
   OAuthClient,
   type MachineReadinessSnapshot,
 } from '../auth';
+import { LoginMonitor } from '../auth/login-monitor';
 import { createDefaultMachineControllerManagementClient } from '../auth/machine-controller-management';
 import { createUiCommonAuthAdapter } from '../auth/ui-common-auth-adapter';
 import { ProjectBrowserManager } from '../browser/project-browser-manager';
@@ -81,6 +82,8 @@ export class LocalAgentInfrastructure {
   public readonly agentSessionReader: AgentSessionReader;
   private readonly apiBaseUrl: string;
   public readonly normalizedApiBaseUrl: string;
+
+  private readonly loginMonitor: LoginMonitor;
 
   private initialization: Promise<void> | null = null;
   private _initialAccessToken: string | null = null;
@@ -209,6 +212,12 @@ export class LocalAgentInfrastructure {
       controllerRegistryStore: this.controllerRegistryStore,
       machineControllerAuthority: this.machineControllerAuthority,
     });
+    this.loginMonitor = new LoginMonitor({
+      oauthClient: this.oauthClient,
+      platformWebSocketManager: this.platformWebSocketManager,
+      signInInstruction: state.signInInstruction(),
+      logger: this.logger.child({ component: 'login-monitor' }),
+    });
     this.monitorProjectContext = new MonitorProjectContext({
       runStore: this.runStore,
       platformWebSocketManager: this.platformWebSocketManager,
@@ -287,6 +296,7 @@ export class LocalAgentInfrastructure {
     this._initialAccessToken = tokenResult.data;
     this.apiRuntime.transport.setAuthToken(tokenResult.data);
     this.logger.debug('local.infrastructure.authentication.ready');
+    this.loginMonitor.start();
 
     const machineId = await this.keyPairStore.loadCurrentMachineId();
     if (machineId) {
@@ -340,6 +350,7 @@ export class LocalAgentInfrastructure {
     this.logger.debug('local.infrastructure.dispose.started');
     this.stopEventLoopMonitor?.();
     this.processFailureReporter.dispose();
+    this.loginMonitor.dispose();
     this.platformWebSocketManager.disconnect();
     // Closing on exit also releases the profile lock for the next launch.
     await this.projectBrowsers.closeAll().catch((error: unknown) => {

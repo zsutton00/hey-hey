@@ -1,4 +1,9 @@
 import { hostedPlatformEnvironmentForHost } from '@hey-hey/contracts/platform-environments';
+import {
+  localApplicationSignInInstruction,
+  signedOutNotice,
+  signInInstruction,
+} from '../../../auth/sign-in-instruction';
 import type {
   MachineActionDescriptor,
   MachineActionId,
@@ -9,14 +14,24 @@ import type { SharedBrowserSnapshot } from '../../browser-source';
 import type { LocalSessionSnapshot } from '../../../server/local-session-read-source';
 import { MACHINE_ACTION_IDS, menuItems, sameMenuItem, selectedIndex } from '../../menu-items';
 import type { MenuItem, PresentationState, RuntimeTarget } from '../../presentation-state';
-import { bodyHeight, type ScreenModel } from '../../screen-model';
+import { bodyHeight, contentWidth, type ScreenModel } from '../../screen-model';
 import {
   providerLabel,
   sessionContextPath,
   sessionStateLabel,
   sessionTitle,
 } from '../../session-labels';
-import { DIVIDER, heading, line, plural, row, segment, type Row, type Tone } from '../../text';
+import {
+  DIVIDER,
+  heading,
+  line,
+  plural,
+  row,
+  segment,
+  wrapRows,
+  type Row,
+  type Tone,
+} from '../../text';
 
 const ACTION_LABEL: Record<MachineActionId, string> = {
   pair: 'Pair',
@@ -89,7 +104,19 @@ const statusRows = (state: PresentationState): Row[] => {
       segment(readiness, readinessTone),
       ...targetSegments(state.target),
     ]),
+    ...(machine.account === 'signed-out' ? signedOutRows(state) : []),
   ];
+};
+
+/** Wrapped, never truncated: the command at the end is what the person needs. */
+const signedOutRows = ({ localApplication, target, viewport }: PresentationState): Row[] => {
+  const instruction = localApplication
+    ? localApplicationSignInInstruction(
+        localApplication.stopCommand,
+        localApplication.reconnectCommand,
+      )
+    : signInInstruction(target);
+  return wrapRows(row(signedOutNotice(instruction), 'warning'), contentWidth(viewport.columns));
 };
 
 const environmentLabel = (host: string): string =>
