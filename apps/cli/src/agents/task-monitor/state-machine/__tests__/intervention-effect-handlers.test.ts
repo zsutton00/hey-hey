@@ -298,10 +298,7 @@ describe('Task Monitor permission decision', () => {
   const COORDINATOR_RUN_ID = 'coordinator-run-1';
 
   /** The monitor agent is the boundary: it answers through the real decision store, as the handler does. */
-  const withMonitorAnswer = (
-    answer: TaskMonitorDecisionResult | Error,
-    registry = createTestRunRegistryWiring().runRegistry,
-  ) => {
+  const withMonitorAnswer = (answer: TaskMonitorDecisionResult | Error) => {
     const store = new TaskMonitorDecisionStore(
       NOOP_LOGGER,
       new TaskMonitorManagedTurnRuntime(NOOP_LOGGER),
@@ -323,62 +320,16 @@ describe('Task Monitor permission decision', () => {
     const handler = new TaskMonitorPermissionDecisionEffectHandler(
       { runTaskMonitor } as unknown as TaskMonitorCoordinatorRunner,
       store,
-      registry,
       NOOP_LOGGER,
       () => Date.parse('2026-08-09T12:00:30.000Z'),
     );
     return { handler, runTaskMonitor };
   };
 
-  const serviceScopeEffect: DecideTaskMonitorPermissionEffect = {
-    ...decideEffect,
-    action: 'Give the coding session access to additional project Services',
-    target: 'Services: API. Reason given: The implementation also requires the API Service.',
-    requestKind: 'SERVICE_SCOPE',
-  };
-
-  it('moves a Service scope request to the person, on its own Run, when the monitor escalates it', async () => {
-    const registry = createTestRunRegistryWiring().runRegistry;
-    const handToHuman = vi.fn();
-    vi.spyOn(registry, 'get').mockReturnValue({
-      agentSessionId: serviceScopeEffect.agentSessionId,
-      serviceScopeCoordinator: { handToHuman },
-    } as never);
-    const { handler } = withMonitorAnswer(
-      {
-        status: 'DECISION',
-        decision: { action: 'ESCALATE_PERMISSION', rationale: 'Widens access beyond the Task.' },
-      },
-      registry,
-    );
-
-    await expect(handler.execute(serviceScopeEffect, execution)).resolves.toMatchObject({
-      outcome: { type: 'MONITOR_PERMISSION_ESCALATED' },
-    });
-
-    expect(handToHuman).toHaveBeenCalledWith(
-      serviceScopeEffect.providerActionId,
-      'Widens access beyond the Task.',
-    );
-  });
-
-  it('leaves a provider permission escalation to the machine, not the Service scope owner', async () => {
-    const registry = createTestRunRegistryWiring().runRegistry;
-    const get = vi.spyOn(registry, 'get');
-    const { handler } = withMonitorAnswer(
-      { status: 'DECISION', decision: { action: 'ESCALATE_PERMISSION', rationale: 'Unsure.' } },
-      registry,
-    );
-
-    await handler.execute(decideEffect, execution);
-
-    expect(get).not.toHaveBeenCalled();
-  });
-
   it('asks the monitor with the exact request, even when the provider sent no expiry', async () => {
     const { handler, runTaskMonitor } = withMonitorAnswer({
-      status: 'DECISION',
-      decision: { action: 'APPROVE_PERMISSION', rationale: 'The Task edits this file.' },
+      status: 'INVALID',
+      reason: 'test stops after the coordinator starts',
     });
 
     await handler.execute(decideEffect, execution);
@@ -398,27 +349,6 @@ describe('Task Monitor permission decision', () => {
     );
   });
 
-  it.each([
-    ['APPROVE_PERMISSION', 'APPROVE', 'approve'],
-    ['DENY_PERMISSION', 'DENY', 'deny'],
-  ] as const)('turns %s into a decision', async (action, resolution, providerDecision) => {
-    const { handler } = withMonitorAnswer({
-      status: 'DECISION',
-      decision: { action, rationale: 'Decided from the Task.' },
-    });
-
-    await expect(handler.execute(decideEffect, execution)).resolves.toMatchObject({
-      status: 'succeeded',
-      outcome: {
-        type: 'MONITOR_PERMISSION_DECIDED',
-        resolution,
-        providerDecision,
-        rationale: 'Decided from the Task.',
-        fingerprint: 'fingerprint-1',
-      },
-    });
-  });
-
   it('hands a request the monitor never answers to the human, with the reason and time', async () => {
     const store = new TaskMonitorDecisionStore(
       NOOP_LOGGER,
@@ -436,7 +366,6 @@ describe('Task Monitor permission decision', () => {
     const handler = new TaskMonitorPermissionDecisionEffectHandler(
       { runTaskMonitor } as unknown as TaskMonitorCoordinatorRunner,
       store,
-      createTestRunRegistryWiring().runRegistry,
       NOOP_LOGGER,
       () => Date.parse('2026-08-09T12:00:30.000Z'),
     );
@@ -453,24 +382,8 @@ describe('Task Monitor permission decision', () => {
     });
   });
 
-  it('hands the request to the human with the monitor’s reason when it escalates', async () => {
-    const { handler } = withMonitorAnswer({
-      status: 'DECISION',
-      decision: { action: 'ESCALATE_PERMISSION', rationale: 'Deploys to production.' },
-    });
-
-    await expect(handler.execute(decideEffect, execution)).resolves.toMatchObject({
-      outcome: { type: 'MONITOR_PERMISSION_ESCALATED', reason: 'Deploys to production.' },
-    });
-  });
-
   it.each([
     ['an invalid answer', { status: 'INVALID', reason: 'not json' } as const, 'invalid'],
-    [
-      'an action that does not decide a permission',
-      { status: 'DECISION', decision: { action: 'WAIT', rationale: 'later' } } as const,
-      'WAIT',
-    ],
     ['a failed start', new Error('provider unavailable'), 'provider unavailable'],
   ])('escalates with the cause when the monitor gives %s', async (_name, answer, cause) => {
     const { handler } = withMonitorAnswer(answer);
@@ -575,6 +488,32 @@ describe('Task Monitor permission decision record', () => {
       });
     },
   );
+
+  it('hands an accepted Service scope escalation back to the owning Run', async () => {
+    const registry = createTestRunRegistryWiring().runRegistry;
+    const handToHuman = vi.fn();
+    vi.spyOn(registry, 'get').mockReturnValue({
+      agentSessionId: decideEffect.agentSessionId,
+      serviceScopeCoordinator: { handToHuman },
+    } as never);
+    const handler = new TaskMonitorPermissionRecordEffectHandler(
+      createNoopMessagePoster(),
+      NOOP_LOGGER,
+      registry,
+    );
+    await handler.execute(
+      {
+        ...recordEffect,
+        decision: 'ESCALATED',
+        serviceScopeHandoff: {
+          runId: decideEffect.runId,
+          agentSessionId: decideEffect.agentSessionId,
+        },
+      },
+      execution,
+    );
+    expect(handToHuman).toHaveBeenCalledWith(recordEffect.providerActionId, recordEffect.rationale);
+  });
 
   it('reports a failed post to the machine with its cause instead of dropping it', async () => {
     const poster = createNoopMessagePoster();

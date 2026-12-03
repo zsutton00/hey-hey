@@ -1,11 +1,11 @@
 import type { LocalRunPromptRequest } from '../../shared/agent-bridge-contract/contract';
 import { z } from 'zod';
-import {
-  parseTaskMonitorDecision,
-  type TaskMonitorDecisionParseResult,
-} from '../../agents/task-monitor/task-monitor-response';
 import { LocalReasoningEffort, LocalPromptType } from '../../shared/agent-bridge-contract/contract';
-import type { TaskMonitorPromptPayload, RunContextMetadata } from '@hey-hey/contracts/agent-bridge';
+import type {
+  RunContextMetadata,
+  TaskMonitorCoordinatorValidationFailure,
+  TaskMonitorPromptPayload,
+} from '@hey-hey/contracts/agent-bridge';
 import type { TaskMonitorRuntimeSelection } from '@hey-hey/contracts/api/models';
 import { coordinatorRuntimeCatalogIssue } from '../../agents/task-monitor/coordinator-runtime';
 import type { TaskMonitorStartRuntime } from '../task-monitor-start';
@@ -88,6 +88,21 @@ export interface TaskMonitorCoordinatorRunnerDependencies {
   logger: ServerLogger;
 }
 
+const coordinatorReceiptSchema = z.union([
+  z.object({
+    attemptId: z.string(),
+    failure: z.object({ code: z.string(), message: z.string(), issues: z.array(z.string()) }),
+  }),
+  // Written before decisions moved to the monitor agent's tool: the rejected final output.
+  z.object({ attemptId: z.string(), output: z.string() }),
+]);
+
+const LEGACY_RECEIPT_FAILURE: TaskMonitorCoordinatorValidationFailure = {
+  code: 'INVALID_DECISION',
+  message: 'The coordinator output recorded before restart was not a valid decision.',
+  issues: [],
+};
+
 /** Owns Task Monitor coordinator-run identity and turn dispatch. */
 export class TaskMonitorCoordinatorRunner {
   public constructor(private readonly dependencies: TaskMonitorCoordinatorRunnerDependencies) {}
@@ -96,7 +111,7 @@ export class TaskMonitorCoordinatorRunner {
     monitorId: string,
     projectId: string,
     attemptId: string,
-  ): Promise<Extract<TaskMonitorDecisionParseResult, { ok: false }> | null> {
+  ): Promise<TaskMonitorCoordinatorValidationFailure | null> {
     const runs = await this.dependencies.runStore.findRunsByPromptType(LocalPromptType.TaskMonitor);
     for (const run of runs) {
       const lifecycle = z
@@ -108,12 +123,12 @@ export class TaskMonitorCoordinatorRunner {
         lifecycle.data.monitorId !== monitorId
       )
         continue;
-      const receipt = z
-        .object({ attemptId: z.string(), output: z.string() })
-        .safeParse(run.sessionContext?.['taskMonitorCoordinatorReceipt']);
+      const receipt = coordinatorReceiptSchema.safeParse(
+        run.sessionContext?.['taskMonitorCoordinatorReceipt'],
+      );
       if (!receipt.success || receipt.data.attemptId !== attemptId) continue;
-      const result = parseTaskMonitorDecision(receipt.data.output);
-      if (!result.ok) return result;
+      // Receipts are written only for attempts that ended without an accepted decision.
+      return 'failure' in receipt.data ? receipt.data.failure : LEGACY_RECEIPT_FAILURE;
     }
     return null;
   }

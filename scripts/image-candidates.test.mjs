@@ -28,7 +28,7 @@ test("release pushes always select the complete CLI image bundle", () => {
   }
 });
 
-test("release pushes and manual dual-architecture builds produce both architectures", () => {
+test("manual image builds support both architectures", () => {
   const workflow = fs.readFileSync(
     new URL("../.github/workflows/publish-images.yml", import.meta.url),
     "utf8",
@@ -214,7 +214,11 @@ test("single workflow gates publication on one build and smoke", () => {
     new URL("../.github/workflows/publish-images.yml", import.meta.url),
     "utf8",
   );
-  assert.match(workflow, /branches: \["release\/\*\*", "release-\*\*"\]/);
+  assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(
+    workflow,
+    /^  (?:push|pull_request|pull_request_target):/m,
+  );
   assert.match(workflow, /needs: select\n/);
   assert.match(workflow, /outputs.images != '\[\]'/);
   assert.match(workflow, /cancel-in-progress: true/);

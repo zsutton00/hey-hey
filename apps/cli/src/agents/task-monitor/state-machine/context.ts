@@ -10,6 +10,10 @@ import type {
 import type { ReportType, TaskMonitorRuntimeSelection } from '@hey-hey/contracts/api/models';
 import type { RunWorktreeCollision } from '../../run-scope';
 import type { TaskMonitorCoordinationCause } from '../task-monitor-coordination';
+import type {
+  TaskMonitorCoordinationDecision,
+  TaskMonitorPermissionDecision,
+} from '../task-monitor-permission-decision';
 
 type TaskMonitorSessionMethod = 'plan' | 'open' | 'quick';
 
@@ -205,6 +209,17 @@ export interface TaskMonitorPendingIntervention {
   readonly escalatedAt?: string | null | undefined;
   readonly decision: TaskMonitorInterventionDecision | null;
   readonly applicationFailure: string | null;
+  /** The monitor agent's admitted ruling; absent until it sends one, and in state persisted before agent events. */
+  readonly monitorRuling?: TaskMonitorMonitorRuling | null | undefined;
+}
+
+/** One admitted agent ruling on a pending request, keyed by the coordinator attempt that sent it. */
+export interface TaskMonitorMonitorRuling {
+  readonly coordinatorAttemptId: string;
+  readonly ruling?:
+    | import('../task-monitor-permission-decision').TaskMonitorPermissionDecision
+    | undefined;
+  readonly action: TaskMonitorPermissionDecision['action'];
 }
 
 /** A distinct request that arrived while another was still being decided; it waits its turn. */
@@ -311,4 +326,23 @@ export interface TaskMonitorMachineContext {
   /** The coordinator's posted request awaiting the user's judgment; absent in state persisted before it was recorded. */
   readonly pendingJudgment?: TaskMonitorPendingJudgment | null | undefined;
   readonly coordinatorRecovery?: TaskMonitorCoordinatorRecovery | null | undefined;
+  /**
+   * The coordination the machine is waiting on the monitor agent to decide, and the decision it
+   * admitted for it. Absent while no agent coordination is pending, and in state persisted before
+   * agent events.
+   */
+  readonly acceptedSupervisionAttemptId?: string | undefined;
+  readonly acceptedPermissionAttemptId?: string | undefined;
+  readonly coordinatorDecision?: TaskMonitorCoordinatorDecisionRecord | null | undefined;
+}
+
+/** Which coordination the agent answers, and the one decision admitted for a coordinator attempt. */
+export interface TaskMonitorCoordinatorDecisionRecord {
+  readonly correlationId: string;
+  readonly coordinatorAttemptId: string | null;
+  readonly action: TaskMonitorCoordinationDecision['action'] | null;
+  readonly decision?: TaskMonitorCoordinationDecision | undefined;
+  readonly evaluation?:
+    | import('./effects').ApplyTaskMonitorSupervisionDecisionEffect['evaluation']
+    | undefined;
 }

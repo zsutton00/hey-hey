@@ -12,7 +12,8 @@ import {
 } from '../prompt-type-handler.test-support';
 import { TaskMonitorDecisionStore } from './task-monitor-decision-store';
 import { TaskMonitorManagedTurnRuntime } from '../../server/task-monitor-managed-turn-runtime';
-import { taskMonitorHandler } from './task-monitor.handler';
+import { TaskMonitorHandler } from './task-monitor.handler';
+import { TaskMonitorEventTool } from './monitor-event-tool';
 
 vi.mock('./task-monitor-evidence', () => ({
   loadTaskMonitorCanonicalEvidence: vi.fn(async () => ({
@@ -118,7 +119,12 @@ const settledTurn = {
   reports: [],
 };
 
-describe('taskMonitorHandler', () => {
+const createHandler = (decisionStore = createDecisionStore()) =>
+  new TaskMonitorHandler(new TaskMonitorEventTool(decisionStore), decisionStore);
+
+const taskMonitorHandler = createHandler();
+
+describe('TaskMonitorHandler', () => {
   const conversationPayload = {
     promptType: 'task_monitor' as const,
     mode: 'CONVERSATION' as const,
@@ -158,7 +164,6 @@ describe('taskMonitorHandler', () => {
       mcpToolUseCase: 'task_monitor',
       builtinTools: [],
     });
-    expect(taskMonitorHandler.providerSessionLifetime).toBeUndefined();
     expect(taskMonitorHandler.prepare).toBeTypeOf('function');
   });
 
@@ -207,225 +212,59 @@ describe('taskMonitorHandler', () => {
     ).toThrow('requires freshly loaded canonical evidence');
   });
 
-  it('validates the generated discriminated decision before a completion message exists', () => {
-    expect(
-      taskMonitorHandler.validateCompletion!(
-        makeEvent(
-          JSON.stringify({
-            action: 'ACCEPT_TASK',
-            rationale: 'The canonical evidence supports accepting the selected Task.',
-          }),
-        ),
-      ),
-    ).toEqual({ ok: true });
-
-    expect(taskMonitorHandler.validateCompletion!(makeEvent('WAIT'))).toMatchObject({
-      ok: false,
-      error: { code: 'INVALID_JSON' },
-    });
-  });
-
-  it('publishes invalid output through the pre-completion handler without posting a Message', async () => {
-    const taskMonitorDecisionStore = createDecisionStore();
-    const deps = { ...makeDeps(), taskMonitorDecisionStore };
-    const validation = taskMonitorHandler.validateCompletion!(makeEvent('WAIT'));
-
-    expect(validation.ok).toBe(false);
-    if (validation.ok) throw new Error('Expected Task Monitor completion validation to fail.');
-
-    await taskMonitorHandler.onInvalidCompletion!(
-      makeEvent('WAIT'),
-      {
-        runId: context.runId,
-        organizationId: context.organizationId,
-        projectId: context.projectId,
-        conversationId: context.conversationId,
-        stamp: context.stamp,
-      },
-      deps,
-      validation.error,
-    );
-
-    expect(deps.poster.createOutOfBand).not.toHaveBeenCalled();
-    await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toEqual({
-      status: 'INVALID',
-      reason: expect.stringContaining('not one complete JSON'),
-      failure: {
-        code: 'INVALID_JSON',
-        message: expect.stringContaining('not one complete JSON'),
-        issues: [],
-      },
-    });
-  });
-
-  it('keeps the coordinator completion neutral until the requested operation succeeds', () => {
-    expect(
-      taskMonitorHandler.transformCompletionOutput!(
-        makeEvent(
-          JSON.stringify({
-            action: 'REQUEST_CHANGES',
-            rationale: 'The canonical implementation evidence leaves one check unresolved.',
-            guidance: 'Run the focused check and report the canonical result.',
-          }),
-        ),
-      ),
-    ).toEqual({
-      data: {
-        type: 'AGENT',
-        response: 'Applying the Task Monitor decision through canonical owners.',
-        detectedIntent: 'agent_response',
-        intentConfidence: 1,
-      },
-    });
-  });
-
-  it('releases requested changes to lifecycle effects after completion persistence', async () => {
-    const taskMonitorDecisionStore = createDecisionStore();
-    const deps = { ...makeDeps(), taskMonitorDecisionStore };
-
-    await taskMonitorHandler.onComplete!(
-      makeEvent(
-        JSON.stringify({
-          action: 'REQUEST_CHANGES',
-          rationale: 'The canonical implementation evidence leaves one check unresolved.',
-          guidance: 'Run the focused check and report the canonical result.',
-        }),
-      ),
-      context,
-      deps,
-    );
-
-    expect(deps.poster.createOutOfBand).not.toHaveBeenCalled();
-    expect(deps.logger.info).toHaveBeenCalledWith('task_monitor.coordinator.decision.accepted', {
-      runId: 'run-1',
-      action: 'REQUEST_CHANGES',
-    });
-    await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toEqual({
-      status: 'DECISION',
-      decision: {
-        action: 'REQUEST_CHANGES',
-        rationale: 'The canonical implementation evidence leaves one check unresolved.',
-        guidance: 'Run the focused check and report the canonical result.',
-      },
-    });
-  });
-
-  it('does not publish acceptance before lifecycle application', () => {
-    expect(
-      taskMonitorHandler.transformCompletionOutput!(
-        makeEvent(
-          JSON.stringify({
-            action: 'ACCEPT_TASK',
-            rationale: 'The selected Task is fulfilled by canonical evidence.',
-          }),
-        ),
-      ),
-    ).toEqual({
-      data: {
-        type: 'AGENT',
-        response: 'Applying the Task Monitor decision through canonical owners.',
-        detectedIntent: 'agent_response',
-        intentConfidence: 1,
-      },
-    });
-  });
-
-  it('releases acceptance without posting a second message', async () => {
-    const taskMonitorDecisionStore = createDecisionStore();
-    const deps = { ...makeDeps(), taskMonitorDecisionStore };
-
-    await taskMonitorHandler.onComplete!(
-      makeEvent(
-        JSON.stringify({
-          action: 'ACCEPT_TASK',
-          rationale: 'The selected Task is fulfilled by canonical evidence.',
-        }),
-      ),
-      context,
-      deps,
-    );
-
-    expect(deps.poster.createOutOfBand).not.toHaveBeenCalled();
-    await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toMatchObject({
-      status: 'DECISION',
-      decision: { action: 'ACCEPT_TASK' },
-    });
-  });
-
-  it('releases a repeated persisted completion exactly once', async () => {
-    const taskMonitorDecisionStore = createDecisionStore();
-    const deps = { ...makeDeps(), taskMonitorDecisionStore };
-    const event = makeEvent(
-      JSON.stringify({ action: 'ACCEPT_TASK', rationale: 'Canonical evidence is complete.' }),
-    );
-
-    await taskMonitorHandler.onComplete!(event, context, deps);
-    await taskMonitorHandler.onComplete!(event, context, deps);
-
-    expect(deps.poster.createOutOfBand).not.toHaveBeenCalled();
-    await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toMatchObject({
-      status: 'DECISION',
-    });
-  });
-
-  it('releases reused coordinator turns independently', async () => {
-    const taskMonitorDecisionStore = createDecisionStore();
-    const deps = { ...makeDeps(), taskMonitorDecisionStore };
-
-    taskMonitorDecisionStore.bind('run-1', 'report-1');
-    await taskMonitorHandler.onComplete!(
-      makeEvent(JSON.stringify({ action: 'ACCEPT_TASK', rationale: 'First result.' })),
-      context,
-      deps,
-    );
-    taskMonitorDecisionStore.bind('run-1', 'report-2');
-    await taskMonitorHandler.onComplete!(
-      makeEvent(
-        JSON.stringify({
-          action: 'REQUEST_CHANGES',
-          rationale: 'Second result.',
-          guidance: 'Address the second result.',
-        }),
-      ),
-      context,
-      deps,
-    );
-
-    expect(deps.poster.createOutOfBand).not.toHaveBeenCalled();
-    await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toMatchObject({
-      status: 'DECISION',
-      decision: { action: 'REQUEST_CHANGES' },
-    });
-  });
-
-  it('turns malformed output into a bounded no-effect failure', async () => {
-    const taskMonitorDecisionStore = createDecisionStore();
-    const deps = { ...makeDeps(), taskMonitorDecisionStore };
-
-    await taskMonitorHandler.onComplete!(makeEvent('WAIT'), context, deps);
-
-    expect(deps.poster.update).not.toHaveBeenCalled();
-    expect(deps.logger.warn).toHaveBeenCalledWith(
-      'task_monitor.coordinator.decision.rejected',
-      expect.objectContaining({
-        runId: 'run-1',
-        code: 'INVALID_JSON',
-      }),
-    );
-    await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toEqual({
-      status: 'INVALID',
-      reason: expect.stringContaining('not one complete JSON'),
-      failure: {
-        code: 'INVALID_JSON',
-        message: expect.stringContaining('not one complete JSON'),
-        issues: [],
-      },
-    });
+  it('mounts the one monitor event tool as its only submission tool', () => {
+    expect(taskMonitorHandler.submissionTools.map((tool) => tool.name)).toEqual(['monitor_event']);
   });
 });
 
-it('persists rejected output before resolving the attempt and ignores stale completion receipts', async () => {
+describe('a coordination turn is decided only by an accepted monitor event', () => {
+  const decisionPayload = {
+    monitorId: 'monitor-1',
+    cause: 'CONTINUE',
+    correlationId: 'released-turn',
+    coordinatorAttemptId: 'attempt-1',
+    _coordinatorRunId: 'run-1',
+  };
+  const finalMessage = makeEvent(
+    JSON.stringify({ action: 'ACCEPT_TASK', rationale: 'Printed, not sent.' }),
+  );
+
+  it('asks the agent to send its decision when the turn ends without an accepted event', () => {
+    const decisionStore = createDecisionStore();
+    const handler = createHandler(decisionStore);
+    decisionStore.bind('run-1', 'released-turn', 'attempt-1');
+
+    expect(handler.validateCompletion(finalMessage, decisionPayload)).toMatchObject({
+      ok: false,
+      error: { code: 'NO_MONITOR_EVENT' },
+    });
+    expect(handler.transformCompletionOutput(finalMessage, decisionPayload)).toBeNull();
+  });
+
+  it('completes the turn once the tool handed over an accepted decision', () => {
+    const decisionStore = createDecisionStore();
+    const handler = createHandler(decisionStore);
+    decisionStore.bind('run-1', 'released-turn', 'attempt-1');
+    decisionStore.markAccepted('run-1', 'attempt-1');
+
+    expect(handler.validateCompletion(finalMessage, decisionPayload)).toEqual({ ok: true });
+    expect(handler.transformCompletionOutput(finalMessage, decisionPayload)).toMatchObject({
+      data: { type: 'AGENT' },
+    });
+  });
+
+  it('does not ask a replaced attempt to correct itself', () => {
+    const decisionStore = createDecisionStore();
+    const handler = createHandler(decisionStore);
+    decisionStore.bind('run-1', 'released-turn', 'attempt-2');
+
+    expect(handler.validateCompletion(finalMessage, decisionPayload)).toEqual({ ok: true });
+  });
+});
+
+it('records the rejection cause before resolving the attempt and ignores stale completion receipts', async () => {
   const taskMonitorDecisionStore = createDecisionStore();
+  const handler = createHandler(taskMonitorDecisionStore);
   const deps = { ...makeDeps(), taskMonitorDecisionStore };
   const persist = vi
     .spyOn(deps.runStore, 'updateRunSessionContext')
@@ -441,22 +280,30 @@ it('persists rejected output before resolving the attempt and ignores stale comp
       coordinatorAttemptId: 'attempt-1',
     },
   };
-  await taskMonitorHandler.onInvalidCompletion!(makeEvent('bad JSON'), ctx, deps, {
-    code: 'INVALID_JSON',
-    message: 'Invalid JSON.',
-    issues: ['Expected one object.'],
+  await handler.onInvalidCompletion(makeEvent('I think we should wait.'), ctx, deps, {
+    code: 'NO_MONITOR_EVENT',
+    message: 'No decision was accepted.',
+    issues: ['/event no decision was accepted through monitor_event'],
   });
   expect(persist).toHaveBeenCalledWith('run-1', {
-    taskMonitorCoordinatorReceipt: { attemptId: 'attempt-1', output: 'bad JSON' },
+    taskMonitorCoordinatorReceipt: {
+      attemptId: 'attempt-1',
+      failure: {
+        code: 'NO_MONITOR_EVENT',
+        message: 'No decision was accepted.',
+        issues: ['/event no decision was accepted through monitor_event'],
+      },
+      finalMessage: 'I think we should wait.',
+    },
   });
   expect(persist.mock.invocationCallOrder[0]!).toBeLessThan(publish.mock.invocationCallOrder[0]!);
   await expect(taskMonitorDecisionStore.wait('run-1')).resolves.toMatchObject({
     status: 'INVALID',
-    failure: { code: 'INVALID_JSON', issues: ['Expected one object.'] },
+    failure: { code: 'NO_MONITOR_EVENT' },
   });
   taskMonitorDecisionStore.bind('run-1', 'released-turn', 'attempt-2');
-  await taskMonitorHandler.onInvalidCompletion!(makeEvent('stale JSON'), ctx, deps, {
-    code: 'INVALID_JSON',
+  await handler.onInvalidCompletion(makeEvent('stale'), ctx, deps, {
+    code: 'NO_MONITOR_EVENT',
     message: 'Stale.',
   });
   expect(persist).toHaveBeenCalledTimes(1);

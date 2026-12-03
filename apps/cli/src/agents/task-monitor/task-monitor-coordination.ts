@@ -140,6 +140,13 @@ const hasCompletedReleasedTurn = (snapshot: TaskMonitorCoordinationSnapshot): bo
 const hasCurrentSession = (snapshot: TaskMonitorCoordinationSnapshot): boolean =>
   snapshot.evidence.selectedSession !== null;
 
+export const matchesAppliedDecisionStatus = (
+  status: string,
+  action: LocalTaskMonitorCoordinatorDecision['action'],
+): boolean =>
+  (action === 'HALT' && status === WorkStatus.OnHold) ||
+  (action === 'ACCEPT_TASK' && status === WorkStatus.Completed);
+
 /**
  * Deterministic policy for the closed coordinator vocabulary. The provider can
  * recommend an outcome, but canonical evidence decides whether that outcome is
@@ -148,10 +155,14 @@ const hasCurrentSession = (snapshot: TaskMonitorCoordinationSnapshot): boolean =
 export const validateTaskMonitorDecision = (
   snapshot: TaskMonitorCoordinationSnapshot,
   decision: LocalTaskMonitorCoordinatorDecision,
+  options: { readonly applyingAcceptedDecision?: true } = {},
 ): TaskMonitorDecisionValidationResult => {
   const { evidence } = snapshot;
   const localState = snapshot.localState;
-  if (evidence.monitor.status !== WorkStatus.Active) {
+  const applied =
+    options.applyingAcceptedDecision &&
+    matchesAppliedDecisionStatus(evidence.monitor.status, decision.action);
+  if (evidence.monitor.status !== WorkStatus.Active && !applied) {
     return {
       ok: false,
       reason: `Task Monitor coordination requires an active monitor, not ${evidence.monitor.status}.`,

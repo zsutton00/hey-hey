@@ -1,15 +1,12 @@
 name: Build images
 run-name: Staging candidates — ${{ github.ref_name }}
 
-# Release pushes and manual runs from any branch publish the same verified build.
+# Runs only when started by hand, from any branch.
 # Release branches build both architectures by default. Manual runs can opt in on any branch.
-# Automatic release pushes select all three images for the CLI bundle.
 # When api, ui and graph-search are all built in one run, a candidate
 # release-manifest.json is uploaded for testing
 # `heyhey local`; the Release CLI workflow publishes that same manifest.
 on:
-  push:
-    branches: ["release/**", "release-**"]
   workflow_dispatch:
     inputs:
       target:

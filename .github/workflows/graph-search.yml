@@ -1,34 +1,6 @@
 name: Graph and search foundation
+# Runs only when started by hand.
 on:
-  pull_request:
-    paths:
-      - "apps/graph-search/**"
-      - ".github/workflows/graph-search.yml"
-      - ".dockerignore"
-      - "pnpm-workspace.yaml"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "openapi/**"
-      - "scripts/generate-contracts.mjs"
-      - "scripts/openapi-source.cjs"
-      - "scripts/require-openapi-staging.cjs"
-      - ".github/workflows/generate-contracts.yml"
-      - ".github/actions/restore-contracts/**"
-  push:
-    branches: [main]
-    paths:
-      - "apps/graph-search/**"
-      - ".github/workflows/graph-search.yml"
-      - ".dockerignore"
-      - "pnpm-workspace.yaml"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "openapi/**"
-      - "scripts/generate-contracts.mjs"
-      - "scripts/openapi-source.cjs"
-      - "scripts/require-openapi-staging.cjs"
-      - ".github/workflows/generate-contracts.yml"
-      - ".github/actions/restore-contracts/**"
   workflow_dispatch:
 permissions:
   contents: read

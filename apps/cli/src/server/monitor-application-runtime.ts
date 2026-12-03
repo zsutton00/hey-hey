@@ -166,6 +166,7 @@ export class MonitorApplicationRuntime {
     inputAdapter: TaskMonitorStateMachineInputAdapter,
     stateStore: TaskMonitorStateStore,
   ): void {
+    this.taskMonitorMachineEffectHandler.connectStateStore(stateStore);
     if (this.taskMonitorProviderEventAdmission) return;
     this.taskMonitorProviderEventAdmission = new TaskMonitorProviderEventAdmission(
       this.dependencies.runRegistry,

@@ -67,7 +67,8 @@ import { SessionMonitorHandler } from './session-monitor';
 import { setSplittingHandler } from './set-splitting/set-splitting.handler';
 import type { CreateReportProxy } from './submission-tools/create-report-proxy';
 import { taskRefinerHandler } from './task-refiner/task-refiner.handler';
-import { taskMonitorHandler } from './task-monitor';
+import { TaskMonitorHandler, type TaskMonitorEventTool } from './task-monitor';
+import type { TaskMonitorDecisionStore } from './task-monitor/task-monitor-decision-store';
 import { validationWalkthroughHandler } from './validation/validation.handler';
 import { VerifyFeatureHandler } from './verify-feature';
 import { verificationPlanHandler } from './verification-plan/verification-plan.handler';
@@ -78,6 +79,11 @@ export interface PromptTypeRegistryDependencies {
   createReportProxy: CreateReportProxy;
   entityConversation: EntityConversationHandlerDependencies;
   planSubmissionAdmissionClient: PlanSubmissionAdmissionClient;
+  /** The monitor agent's one tool and the decision handoff it shares with the coordinator handler. */
+  taskMonitor: {
+    readonly eventTool: TaskMonitorEventTool;
+    readonly decisionStore: TaskMonitorDecisionStore;
+  };
   /**
    * Late-bound to the subagent fan-out by the Run runtime; unbound, it rejects correctably.
    * `null` switches the research subagents off for Project Assistant.
@@ -106,6 +112,7 @@ const createHandlerBuilders = (
   runSubagentsTool: RunSubagentsTool | null | undefined,
   parentRequirements: ParentRequirementsFilter | undefined,
   isJevEnabled: (() => Promise<boolean>) | undefined,
+  taskMonitor: PromptTypeRegistryDependencies['taskMonitor'],
 ): readonly BuilderSpec[] => [
   staticHandler(LocalPromptType.LocalOnboarding, localOnboardingHandler),
   staticHandler(LocalPromptType.StartupSession, codingPlanHandler),
@@ -184,7 +191,10 @@ const createHandlerBuilders = (
     promptType: LocalPromptType.SessionMonitor,
     build: () => new SessionMonitorHandler(createReportProxy),
   },
-  staticHandler(LocalPromptType.TaskMonitor, taskMonitorHandler),
+  {
+    promptType: LocalPromptType.TaskMonitor,
+    build: () => new TaskMonitorHandler(taskMonitor.eventTool, taskMonitor.decisionStore),
+  },
   staticHandler(LocalPromptType.WorkTrackerConnect, workTrackerConnectHandler),
   staticHandler(LocalPromptType.WorkTrackerImport, workTrackerImportHandler),
   staticHandler(LocalPromptType.RepositoryGrounding, repositoryAnalysisHandler),
@@ -240,6 +250,7 @@ export class PromptTypeRegistry {
       dependencies.runSubagentsTool,
       dependencies.parentRequirements,
       dependencies.isJevEnabled,
+      dependencies.taskMonitor,
     );
 
     for (const spec of handlerBuilders) {

@@ -62,7 +62,14 @@ const loadSchemas = async () => {
       "Task Monitor launch config must be explicitly exported by the Agent Bridge specification.",
     );
   }
-  return { executionDefinition, coordinatorDecision, launchConfig };
+  const eventToolInput =
+    agentBridge.components.schemas.LocalTaskMonitorEventToolInput;
+  if (!eventToolInput) {
+    throw new Error(
+      "Task Monitor event tool input must be explicitly exported by the Agent Bridge specification.",
+    );
+  }
+  return { executionDefinition, coordinatorDecision, launchConfig, eventToolInput };
 };
 
 const ensureParentDirectory = (filePath) => {
@@ -81,6 +88,8 @@ const writeTypescriptArtifact = (outputPath, schemas) => {
     `export const taskMonitorExecutionDefinitionJsonSchema = ${JSON.stringify(schemas.executionDefinition, null, 2)} as const;`,
     "",
     `export const taskMonitorCoordinatorDecisionJsonSchema = ${JSON.stringify(schemas.coordinatorDecision, null, 2)} as const;`,
+    "",
+    `export const taskMonitorEventToolInputJsonSchema = ${JSON.stringify(schemas.eventToolInput, null, 2)} as const;`,
     "",
   ].join("\n");
   fs.writeFileSync(outputPath, source);

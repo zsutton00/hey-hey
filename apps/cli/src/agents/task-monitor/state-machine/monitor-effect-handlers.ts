@@ -1,3 +1,4 @@
+import type { TaskMonitorApplySupervisionDecisionEffectHandler } from './apply-supervision-decision-effect-handler';
 import type { TaskMonitorStateStore } from './machine';
 import type { TaskMonitorOutcomeJudgmentEffectHandler } from './outcome-judgment-effect-handlers';
 import {
@@ -41,6 +42,7 @@ import type {
   TaskMonitorWorktree,
 } from './context';
 import type {
+  ApplyTaskMonitorSupervisionDecisionEffect,
   CoordinateTaskMonitorWorkEffect,
   LoadTaskMonitorEffect,
   PersistTaskMonitorLaunchEffect,
@@ -79,9 +81,11 @@ import {
   type TaskMonitorCoordinationSnapshot,
 } from '../task-monitor-coordination';
 import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
-import type {
-  TaskMonitorReviewDeliveryEffectHandler,
-  TaskMonitorSettledRunEvaluationEffectHandler,
+import {
+  decisionRejectionFailure,
+  supervisionPolicyRefusal,
+  type TaskMonitorReviewDeliveryEffectHandler,
+  type TaskMonitorSettledRunEvaluationEffectHandler,
 } from './supervision-effect-handlers';
 
 const reasonFrom = (error: unknown): string =>
@@ -333,7 +337,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
             agentSessionId: sessionId,
             attemptId: execution.effectId,
             evaluation: effect,
-            failure: { ...prior.error, issues: [...(prior.error.issues ?? [])] },
+            failure: prior,
           },
         };
       if (effect.cause !== 'RESUME' && effect.cause !== 'JUDGMENT_RESOLVED') {
@@ -592,11 +596,33 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
         },
       };
     }
-    if (result.status !== 'DECISION') {
-      const reason = `Task Monitor ${cause} coordinator settled without a decision (${result.terminalOutcome}).`;
-      return this.failed(effect, reason);
-    }
+    return this.failed(
+      effect,
+      `Task Monitor ${cause} coordinator settled without a decision (${result.terminalOutcome}).`,
+    );
+  }
 
+  public async applyAcceptedCoordination(
+    accepted: ApplyTaskMonitorSupervisionDecisionEffect,
+    effect: CoordinateTaskMonitorWorkEffect,
+    execution: EffectExecutionIdentity,
+  ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
+    const dependencies = this.resumeDependencies;
+    const cause = effect.cause;
+    if (
+      !dependencies ||
+      (cause !== 'RESUME' && cause !== 'JUDGMENT_RESOLVED') ||
+      !effect.correlationId
+    ) {
+      return this.failed(effect, 'Accepted coordination is missing its owner or correlation.');
+    }
+    const coordination = effect.coordination;
+    const activeRunId =
+      coordination?.activeRunId ??
+      (coordination?.activeRunAgentSessionId
+        ? dependencies.runStore.lookupByAgentSessionId(coordination.activeRunAgentSessionId)
+        : null);
+    const settledTurn = effect.settledTurn;
     const auth = await dependencies.authContext.resolve(effect.projectId);
     if (
       auth === null ||
@@ -626,15 +652,35 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       evidence,
       localState: coordination ?? null,
     };
-    const validation = validateTaskMonitorDecision(snapshot, result.decision);
-    if (!validation.ok) {
+    const refuse = (reason: string): EffectSettlement<TaskMonitorMachineEffectOutcome> => {
       this.logger.warn('task_monitor.machine.coordination.decision_rejected', {
         monitorId: effect.taskMonitorId,
         correlationId: effect.correlationId,
-        reason: validation.reason,
-        action: result.decision.action,
+        reason,
+        action: accepted.decision.action,
       });
-      return this.failed(effect, validation.reason);
+      if (!activeRunId || !coordination?.activeRunAgentSessionId) {
+        return this.failed(effect, reason);
+      }
+      // The agent's admitted decision is refused by canonical evidence: it corrects, bounded.
+      return {
+        status: 'succeeded',
+        outcome: {
+          type: 'COORDINATOR_DECISION_INVALID',
+          taskMonitorId: effect.taskMonitorId,
+          runId: activeRunId,
+          agentSessionId: coordination.activeRunAgentSessionId,
+          attemptId: accepted.coordinatorAttemptId,
+          evaluation: effect,
+          failure: decisionRejectionFailure(reason),
+        },
+      };
+    };
+    const validation = validateTaskMonitorDecision(snapshot, accepted.decision, {
+      applyingAcceptedDecision: true,
+    });
+    if (!validation.ok) {
+      return refuse(validation.reason);
     }
     const selectedSession = evidence.selectedSession;
     const agentSessionId = selectedSession?.id ?? coordination?.activeRunAgentSessionId ?? null;
@@ -650,22 +696,32 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       return this.failed(effect, 'Task Monitor Resume decision has no active Run identity.');
     }
     const conversationId = selectedSession?.conversationId ?? coordination?.conversationId ?? null;
-    return dependencies.supervision.applyDecisionForCoordination(
-      {
-        type: 'TASK_MONITOR_COORDINATION_DECISION',
-        taskMonitorId: effect.taskMonitorId,
-        organizationId: effect.organizationId,
-        projectId: effect.projectId,
-        kindKey: effect.kindKey,
-        ...(effect.authorityCommandId ? { authorityCommandId: effect.authorityCommandId } : {}),
-        runId,
-        agentSessionId,
-        promptType: evidence.releasedTurn?.promptType ?? null,
-        terminalOutcome: evidence.releasedTurn?.terminalOutcome ?? null,
-        reviewRequestId: coordination?.reviewRequestId ?? null,
-      },
+    const decisionEffect = {
+      type: 'TASK_MONITOR_COORDINATION_DECISION',
+      taskMonitorId: effect.taskMonitorId,
+      organizationId: effect.organizationId,
+      projectId: effect.projectId,
+      kindKey: effect.kindKey,
+      ...(effect.authorityCommandId ? { authorityCommandId: effect.authorityCommandId } : {}),
+      runId,
+      agentSessionId,
+      promptType: evidence.releasedTurn?.promptType ?? null,
+      terminalOutcome: evidence.releasedTurn?.terminalOutcome ?? null,
+      reviewRequestId: coordination?.reviewRequestId ?? null,
+    } as const;
+    const refusal = supervisionPolicyRefusal(
+      evidence.monitor.reviewMode,
+      decisionEffect,
       validation.value,
-      coordinator.runId,
+    );
+    if (refusal) {
+      return refuse(refusal);
+    }
+    return dependencies.supervision.applyCanonicalCoordinationDecision(
+      decisionEffect,
+      validation.value,
+      accepted.coordinatorRunId ?? effect.taskMonitorId,
+      accepted.coordinatorProviderSessionId,
       execution,
       auth,
       evidence.selectedTask.id,
@@ -1386,12 +1442,88 @@ export class TaskMonitorMachineEffectHandler implements EffectHandler<
     public readonly supervision: TaskMonitorSettledRunEvaluationEffectHandler,
     public readonly reviewDelivery: TaskMonitorReviewDeliveryEffectHandler,
     public readonly launchRecovery: TaskMonitorLaunchRecoveryEffectHandler,
+    public readonly applySupervision: TaskMonitorApplySupervisionDecisionEffectHandler,
     public readonly outcomeJudgment?: TaskMonitorOutcomeJudgmentEffectHandler,
   ) {}
 
   private stateStore: TaskMonitorStateStore | null = null;
   public connectStateStore(store: TaskMonitorStateStore): void {
     this.stateStore = store;
+  }
+
+  private async acceptedCoordinatorSettlement(
+    effect: TaskMonitorMachineEffect,
+    execution: EffectExecutionIdentity,
+  ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome> | null> {
+    if (
+      !this.stateStore ||
+      (effect.type !== 'EVALUATE_TASK_MONITOR_SETTLED_RUN' &&
+        effect.type !== 'COORDINATE_TASK_MONITOR_WORK' &&
+        effect.type !== 'DECIDE_TASK_MONITOR_PERMISSION')
+    ) {
+      return null;
+    }
+    const stored = await this.stateStore.findByInstanceId(effect.taskMonitorId);
+    const context = stored?.snapshot.context;
+    const attemptId =
+      effect.type === 'DECIDE_TASK_MONITOR_PERMISSION'
+        ? context?.acceptedPermissionAttemptId
+        : context?.acceptedSupervisionAttemptId;
+    if (
+      !attemptId ||
+      (attemptId !== execution.effectId &&
+        !(
+          effect.type === 'DECIDE_TASK_MONITOR_PERMISSION' &&
+          attemptId.startsWith(`${execution.effectId}:resumed:`)
+        ))
+    ) {
+      return null;
+    }
+    return {
+      status: 'succeeded',
+      outcome: {
+        type: 'COORDINATOR_TURN_ENDED',
+        taskMonitorId: effect.taskMonitorId,
+        attemptId,
+      },
+    };
+  }
+
+  private async finishCoordinator(
+    effect: TaskMonitorMachineEffect,
+    execution: EffectExecutionIdentity,
+    settlement: Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>>,
+  ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
+    const result = await settlement;
+    if (
+      effect.type === 'COORDINATE_TASK_MONITOR_WORK' &&
+      effect.cause !== 'RESUME' &&
+      effect.cause !== 'JUDGMENT_RESOLVED'
+    ) {
+      return result;
+    }
+    const outcome = result.outcome;
+    if (
+      outcome.type !== 'COORDINATOR_DECISION_INVALID' &&
+      outcome.type !== 'SUPERVISION_FAILED' &&
+      outcome.type !== 'COORDINATION_FAILED' &&
+      outcome.type !== 'MONITOR_PERMISSION_ESCALATED'
+    ) {
+      return result;
+    }
+    const accepted = await this.acceptedCoordinatorSettlement(effect, execution);
+    if (accepted) {
+      return accepted;
+    }
+    return {
+      status: result.status,
+      outcome: {
+        type: 'COORDINATOR_TURN_ENDED',
+        taskMonitorId: outcome.taskMonitorId,
+        attemptId: execution.effectId,
+        fallback: outcome,
+      },
+    };
   }
 
   public async execute(
@@ -1440,10 +1572,16 @@ export class TaskMonitorMachineEffectHandler implements EffectHandler<
       }
     }
     switch (effect.type) {
+      case 'APPLY_TASK_MONITOR_SUPERVISION_DECISION':
+        return this.applySupervision.execute(effect, execution);
       case 'LOAD_TASK_MONITOR':
         return this.load.execute(effect);
       case 'COORDINATE_TASK_MONITOR_WORK':
-        return this.coordination.execute(effect, execution);
+        return this.finishCoordinator(
+          effect,
+          execution,
+          this.coordination.execute(effect, execution),
+        );
       case 'VALIDATE_TASK_MONITOR_LAUNCH':
         return this.validation.execute(effect);
       case 'RECONCILE_TASK_MONITOR_LAUNCH':
@@ -1472,7 +1610,11 @@ export class TaskMonitorMachineEffectHandler implements EffectHandler<
       case 'PROJECT_TASK_MONITOR_INTERVENTION':
         return this.interventionProjection.execute(effect, execution);
       case 'DECIDE_TASK_MONITOR_PERMISSION':
-        return this.permissionDecision.execute(effect, execution);
+        return this.finishCoordinator(
+          effect,
+          execution,
+          this.permissionDecision.execute(effect, execution),
+        );
       case 'WATCH_TASK_MONITOR_PERMISSION_DEADLINE':
         return this.permissionDeadline.execute(effect, execution);
       case 'RECORD_TASK_MONITOR_PERMISSION_DECISION':
@@ -1481,17 +1623,27 @@ export class TaskMonitorMachineEffectHandler implements EffectHandler<
         if (!this.outcomeJudgment) throw new Error('Missing Task Monitor recovery judgment owner.');
         return this.outcomeJudgment.execute(effect, execution);
       case 'EVALUATE_TASK_MONITOR_SETTLED_RUN':
-        return this.supervision.execute(effect, execution);
+        return this.finishCoordinator(
+          effect,
+          execution,
+          this.supervision.execute(effect, execution),
+        );
       case 'DELIVER_TASK_MONITOR_REVIEW':
         return this.reviewDelivery.execute(effect, execution);
     }
   }
 
-  private reconcile(
+  private async reconcile(
     effect: TaskMonitorMachineEffect,
     execution: EffectExecutionIdentity,
   ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
+    const accepted = await this.acceptedCoordinatorSettlement(effect, execution);
+    if (accepted) {
+      return accepted;
+    }
     switch (effect.type) {
+      case 'COORDINATE_TASK_MONITOR_WORK':
+        return this.coordination.recovery.reconcile(effect, execution);
       case 'VALIDATE_TASK_MONITOR_LAUNCH':
         return this.validation.recovery.reconcile(effect);
       case 'PERSIST_TASK_MONITOR_LAUNCH':
@@ -1516,7 +1668,11 @@ export class TaskMonitorMachineEffectHandler implements EffectHandler<
       case 'PROJECT_TASK_MONITOR_INTERVENTION':
         return this.interventionProjection.recovery.reconcile(effect);
       case 'DECIDE_TASK_MONITOR_PERMISSION':
-        return this.permissionDecision.recovery.reconcile(effect, execution);
+        return this.finishCoordinator(
+          effect,
+          execution,
+          this.permissionDecision.recovery.reconcile(effect, execution),
+        );
       case 'APPLY_TASK_MONITOR_DECISION':
         return this.intervention.recovery.reconcile(effect);
       case 'PROJECT_TASK_MONITOR_OUTCOME_JUDGMENT':

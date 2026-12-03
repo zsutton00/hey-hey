@@ -295,6 +295,23 @@ export class MessageController {
         ? (createMessageDto as SubmitExecutableUserMessageRequestDto)
         : null;
     if (!executableRequest) {
+      const key = z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .safeParse((createMessageDto as CreateSystemMessage).idempotencyKey);
+      if (!key.success) {
+        this.logger.warn('MESSAGE_IDEMPOTENCY_KEY_INVALID', {
+          organizationId,
+          projectId,
+          issues: key.error.issues,
+        });
+        throw new BadRequestException({
+          code: 'MESSAGE_IDEMPOTENCY_KEY_INVALID',
+          message: 'idempotencyKey must be a string of 1 to 200 characters.',
+        });
+      }
       const messageWithContext: CreateSystemMessage = {
         ...(createMessageDto as CreateSystemMessage),
         projectId,

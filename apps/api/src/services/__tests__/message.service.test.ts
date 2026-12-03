@@ -1225,6 +1225,79 @@ describe('MessageService', () => {
         );
     };
 
+    it('creates a keyed system message once and returns it on replay without new events', async () => {
+      const tx = makeAttachmentTx({});
+      const createMany = jest
+        .fn()
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 0 });
+      const findUniqueOrThrow = jest.fn(
+        async ({ where }: { where: { id: string } }) => ({
+          ...(await tx.message.create()),
+          id: where.id,
+          type: 'SYSTEM',
+        }),
+      );
+      runInTransaction({ ...tx, message: { createMany, findUniqueOrThrow } });
+      const dto = {
+        ...mockSystemMessageDto,
+        idempotencyKey: 'monitor-decision:effect',
+      };
+
+      const created = await service.addMessage(
+        dto,
+        mockOrganizationId,
+        'adapter',
+      );
+      const replayed = await service.addMessage(
+        dto,
+        mockOrganizationId,
+        'adapter',
+      );
+
+      expect(replayed).toEqual(created);
+      expect(createMany).toHaveBeenCalledTimes(2);
+      expect(findUniqueOrThrow.mock.calls[0]).toEqual(
+        findUniqueOrThrow.mock.calls[1],
+      );
+      expect(tx.conversation.update).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['data', 'conversationId'] as const)(
+      'rejects a keyed replay when %s differs',
+      async (field) => {
+        const tx = makeAttachmentTx({});
+        const prior = { ...(await tx.message.create()), type: 'SYSTEM' };
+        runInTransaction({
+          ...tx,
+          message: {
+            createMany: jest.fn().mockResolvedValue({ count: 0 }),
+            findUniqueOrThrow: jest.fn().mockResolvedValue({
+              ...prior,
+              ...(field === 'data'
+                ? { data: { type: 'AGENT', response: 'A different decision.' } }
+                : { conversationId: 'different-conversation' }),
+            }),
+          },
+        });
+
+        await expect(
+          service.addMessage(
+            {
+              ...mockSystemMessageDto,
+              idempotencyKey: 'monitor-decision:effect',
+            },
+            mockOrganizationId,
+            'adapter',
+          ),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: { code: 'MESSAGE_IDEMPOTENCY_KEY_REUSED' },
+        });
+        expect(tx.conversation.update).not.toHaveBeenCalled();
+      },
+    );
+
     it('keeps omitted and empty attachment sets on the existing zero-attachment path', async () => {
       const tx = makeAttachmentTx({});
       runInTransaction(tx);
