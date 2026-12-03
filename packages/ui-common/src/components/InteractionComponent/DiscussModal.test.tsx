@@ -2133,7 +2133,7 @@ describe("DiscussModal mode menu", () => {
         "conversation",
         "design",
       ]);
-      expect(options[1]).toHaveTextContent("Design");
+      expect(options[1]).toHaveTextContent("System Design");
       expect(options[1]).toHaveTextContent(
         "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
       );
@@ -2168,14 +2168,16 @@ describe("DiscussModal mode menu", () => {
     typePrompt("Sketch the onboarding screens");
     await chooseMode("design");
 
-    const menuButton = screen.getByRole("button", { name: "Mode: Design" });
+    const menuButton = screen.getByRole("button", {
+      name: "Mode: System Design",
+    });
     expect(menuButton).toHaveAttribute("data-mode", "design");
     expect(
       within(menuButton).getByTestId("ArchitectureOutlinedIcon"),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Start Design" }),
-    ).toHaveTextContent(/^Start Design$/);
+      screen.getByRole("button", { name: "Start System Design" }),
+    ).toHaveTextContent(/^Start System Design$/);
     expect(screen.queryByTestId("discuss-modal-ask")).toBeNull();
 
     await userEvent.click(screen.getByTestId("discuss-modal-submit"));
@@ -2228,7 +2230,7 @@ describe("DiscussModal mode menu", () => {
       expect.objectContaining({ sessionMethod: "design" }),
     );
     expect(
-      screen.getByRole("button", { name: "Start Design" }),
+      screen.getByRole("button", { name: "Start System Design" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("mock-editor-input")).toHaveValue(
       "Design the retry flow",
@@ -2248,7 +2250,7 @@ describe("DiscussModal mode menu", () => {
     );
 
     const start = screen.getByRole("button", {
-      name: "Start Design, starting conversation",
+      name: "Start System Design, starting conversation",
     });
     expect(start).toBeDisabled();
     expect(
@@ -2294,7 +2296,7 @@ describe("DiscussModal mode menu", () => {
     await user.keyboard("{ArrowDown}{Enter}");
 
     expect(
-      screen.getByRole("button", { name: "Mode: Design" }),
+      screen.getByRole("button", { name: "Mode: System Design" }),
     ).toBeInTheDocument();
   });
 
@@ -2315,8 +2317,8 @@ describe("DiscussModal mode menu", () => {
     await chooseMode("design");
 
     expect(
-      screen.getByRole("button", { name: "Start Design" }),
-    ).toHaveTextContent(/^Start Design$/);
+      screen.getByRole("button", { name: "Start System Design" }),
+    ).toHaveTextContent(/^Start System Design$/);
     vi.unstubAllGlobals();
   });
 });
