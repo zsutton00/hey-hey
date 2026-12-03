@@ -28,6 +28,7 @@ import { LocalCliState } from './local-cli-state';
 import { LocalKeyPairStore } from './local-key-pair-store';
 import { LocalPasskeyRepair } from './local-passkey-repair';
 import { LOCAL_WEB_RP_ID } from './compose';
+import { setApplicationDataDirectory } from '../session/paths';
 
 /** The supervisor can mint bridge OAuth credentials on startup. Keep them in this worker. */
 class WorkerCredentials extends CredentialStore {
@@ -415,6 +416,8 @@ async function run(): Promise<void> {
     );
   }
 
+  // Before any store is built: their default paths are the CLI's.
+  setApplicationDataDirectory(join(directory, 'cli'));
   process.env['HEYHEY_CONTROLLER_ORIGIN'] = webOrigin;
   process.env['HEYHEY_CONTROLLER_RP_ID'] = LOCAL_WEB_RP_ID;
   const installation = new BundleInstallation(directory);

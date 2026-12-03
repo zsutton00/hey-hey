@@ -114,9 +114,9 @@ export async function assertLoopbackPortFree(
   }
 }
 
-/** Default profile: ~/Library/Application Support/HeyHey. */
+/** Default profile: ~/Library/Application Support/HeyHey Desktop. */
 export function defaultProfileDirectory(home = homedir()): string {
-  return join(home, 'Library', 'Application Support', 'HeyHey');
+  return join(home, 'Library', 'Application Support', 'HeyHey Desktop');
 }
 
 /**

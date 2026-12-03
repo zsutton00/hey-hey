@@ -1,22 +1,9 @@
-import os from 'node:os';
 import path from 'node:path';
 
 import { CorruptedDataError, SerializationError, StorageFailureError } from './errors';
 import { encrypt, isNodeError, readEncryptedFile, secureDelete, secureWrite } from './file-crypto';
 import { toBuffer, zeroBuffer } from './utils';
-
-const baseDir = (): string => {
-  if (process.platform === 'win32') {
-    return path.join(
-      process.env['APPDATA'] ?? path.join(os.homedir(), 'AppData', 'Roaming'),
-      'heyhey',
-    );
-  }
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'heyhey');
-  }
-  return path.join(os.homedir(), '.config', 'heyhey');
-};
+import { resolvePlatformDataRoot } from '../session/paths';
 
 const keyToFilename = (key: string, kind: 'access' | 'refresh'): string => {
   const safe = Buffer.from(key, 'utf8').toString('base64url');
@@ -24,7 +11,7 @@ const keyToFilename = (key: string, kind: 'access' | 'refresh'): string => {
 };
 
 export class EncryptedCredentialFileStore {
-  constructor(private readonly directory: string = baseDir()) {}
+  constructor(private readonly directory: string = resolvePlatformDataRoot()) {}
 
   async store(key: string, kind: 'access' | 'refresh', payload: string): Promise<void> {
     try {

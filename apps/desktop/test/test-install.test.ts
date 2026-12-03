@@ -40,7 +40,7 @@ test(
       const first = JSON.parse(await readFile(receipt, 'utf8'));
       const home = dirname(dirname(dirname(first.profile)));
       assert.equal(dirname(home), root);
-      assert.equal(first.profile, join(home, 'Library/Application Support/HeyHey'));
+      assert.equal(first.profile, join(home, 'Library/Application Support/HeyHey Desktop'));
       assert.equal(first.home, process.env['HOME']);
       assert.equal(first.fixedHome, process.env['CFFIXED_USER_HOME']);
       await launch('resume', bundle, home);
