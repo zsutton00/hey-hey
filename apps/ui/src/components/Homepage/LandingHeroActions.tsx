@@ -42,6 +42,7 @@ export const LandingEntryCards = ({
             <path d={entry.iconPath} />
           </svg>
           <span className="landing-entry__title">{entry.label}</span>
+          <span className="landing-entry__text">{entry.description}</span>
           <span className="landing-entry__go" aria-hidden="true">
             →
           </span>

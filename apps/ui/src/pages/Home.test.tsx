@@ -400,6 +400,13 @@ describe("Home", () => {
 
     const viewDemo = await screen.findByRole("link", { name: /Try demo/ });
     expect(viewDemo).toHaveAttribute("href", "/demo");
+    expect(viewDemo).toHaveTextContent("Try a demo project");
+    expect(screen.getByRole("link", { name: /^Join/ })).toHaveTextContent(
+      "Start your project",
+    );
+    expect(screen.getByRole("link", { name: /^Sign in/ })).toHaveTextContent(
+      "Return to building",
+    );
     await user.click(viewDemo);
 
     expect(screen.getByTestId("current-location")).toHaveTextContent("/demo");
