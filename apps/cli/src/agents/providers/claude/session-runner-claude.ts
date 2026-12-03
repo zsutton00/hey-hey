@@ -171,6 +171,7 @@ class ClaudeTurnFailedError extends Error {
   public constructor(
     public readonly subtype: string | null,
     errorText: string,
+    public readonly usageLimitRejected: boolean,
   ) {
     super(`Claude run failed: ${errorText}`);
     this.name = 'ClaudeTurnFailedError';
@@ -1342,6 +1343,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         }
       >();
 
+      let usageLimitRejected = false;
       const eventsDone = new Promise<void>((resolve, reject) => {
         this.client.onEvent((event: ClaudeCodeSdkEvent) => {
           const eventRecord = toEventRecord(event);
@@ -1430,6 +1432,11 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
             rawEvent: eventRecord,
             config: this.normalizationConfig,
           });
+
+          const rateLimitStatus = normalizedProviderEvent.facts?.rateLimitStatus;
+          if (rateLimitStatus) {
+            usageLimitRejected = rateLimitStatus === 'rejected';
+          }
 
           // The normalizer determines the canonical event type (e.g. 'diff',
           // 'permission_request') but the dispatcher switches on eventType.
@@ -2321,7 +2328,11 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         }
         // Not an AgentSessionRunnerError, so the catch below maps it to
         // RUN_FAILED and records run_completed with the error.
-        throw new ClaudeTurnFailedError(turnResult.subtype, turnResult.errorText);
+        throw new ClaudeTurnFailedError(
+          turnResult.subtype,
+          turnResult.errorText,
+          usageLimitRejected,
+        );
       }
 
       const providerSessionId = this.client.getSessionId();
@@ -2429,8 +2440,14 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       }
 
       const mapped = new AgentSessionRunnerError(
-        'RUN_FAILED',
-        error instanceof Error ? error.message : 'Unknown agent session runner error',
+        error instanceof ClaudeTurnFailedError && error.usageLimitRejected
+          ? 'CLAUDE_USAGE_LIMIT'
+          : 'RUN_FAILED',
+        error instanceof ClaudeTurnFailedError && error.usageLimitRejected
+          ? 'Claude usage limit reached.'
+          : error instanceof Error
+            ? error.message
+            : 'Unknown agent session runner error',
         error,
       );
 

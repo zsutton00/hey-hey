@@ -18,6 +18,14 @@ import {
   createProviderTestRunStore,
 } from '../provider-owner.test-support';
 import * as userMcpConfig from './user-mcp-config';
+import {
+  createTestRun,
+  createTestRunnerPicker,
+  createTestRunStore,
+} from '../../../run/run.test-support';
+import { MessagePoster } from '../../../run/message-poster';
+import { NOOP_LOGGER } from '../../../server/logger';
+import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 
 // ---------------------------------------------------------------------------
 // Turn-outcome tests for the Claude runner.
@@ -357,6 +365,91 @@ describe('Claude turn outcome', () => {
     localAgentEndpoint.set('http://127.0.0.1:9999');
     submissionToolRegistry.clearAll();
   });
+
+  it.each([
+    { status: 'rejected', usageLimit: true },
+    { status: 'allowed_warning', usageLimit: false },
+    { status: null, usageLimit: false },
+  ])(
+    'uses the Claude limit event status $status and accepts the next input',
+    async ({ status, usageLimit }) => {
+      const providerText =
+        "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage?from=cc_cli_limit_message · your session limit resets 12:20pm (America/Los_Angeles). SECRET_TOKEN private prompt stack trace";
+      startSessionMock.mockImplementationOnce(async () => {
+        if (status) {
+          emitClaudeEvent({ type: 'rate_limit_event', rate_limit_info: { status } });
+        }
+        emitClaudeEvent(resultEvent({ subtype: 'error_during_execution', is_error: true }));
+        return {
+          ok: false,
+          subtype: 'error_during_execution',
+          numTurns: 1,
+          sessionId: 'provider-session-1',
+          errors: [providerText],
+          errorText: providerText,
+        };
+      });
+      const writes: unknown[] = [];
+      const poster = new MessagePoster({
+        apiClient: {
+          postMessage: async ({ createMessageDto }) => {
+            writes.push(createMessageDto);
+            return { data: { data: { id: 'message-1' } } };
+          },
+          updateMessage: async () => ({}),
+        },
+        logger: NOOP_LOGGER,
+        dataDir: toolRuleStoreDirectory,
+      });
+      const harness = makeHarness();
+      const store = createTestRunStore();
+      vi.spyOn(store, 'updateRunSessionContext').mockResolvedValue(makeSession());
+      vi.spyOn(store, 'updateRunPromptType').mockResolvedValue(makeSession());
+      vi.spyOn(store, 'updateRunProviderIdentity').mockResolvedValue(makeSession());
+      vi.spyOn(store, 'updateRunProjectAssistantDone').mockResolvedValue(makeSession());
+      let attempts = 0;
+      const run = createTestRun(
+        { session: makeSession(), skipProjectAssistant: true },
+        {
+          poster,
+          runStore: store,
+          runnerPicker: createTestRunnerPicker(() => ({
+            run: async () => {
+              attempts += 1;
+              if (attempts === 1) {
+                await harness.runner.runPrompt({ session: makeSession(), prompt: 'Do the work.' });
+              }
+            },
+          })),
+        },
+      );
+      const input = {
+        promptType: LocalPromptType.CodingFreeform,
+        payload: { promptType: LocalPromptType.CodingFreeform, userMessage: 'do work' },
+        references: { resolved: [], unresolved: [] },
+        triggerContext: null,
+      };
+      await run.handleMessage(input);
+      await run.awaitIdle();
+      expect(writes).toHaveLength(1);
+      const published = JSON.stringify(writes[0]);
+      if (usageLimit) {
+        expect(published).toMatch(/Claude.*usage limit/i);
+        expect(published).toMatch(/usage settings|another provider/i);
+      } else {
+        expect(published).toMatch(/session failed/i);
+      }
+      expect(published).not.toMatch(/monthly|five.hour/i);
+      expect(published).not.toMatch(/12:20|SECRET_TOKEN|private prompt|stack trace/);
+      expect(run.activeTurn).toBeNull();
+      await run.handleMessage(input);
+      await run.awaitIdle();
+      expect(attempts).toBe(2);
+      expect(writes).toHaveLength(1);
+      run.cleanup();
+      await poster.cleanup();
+    },
+  );
 
   it('waits for final usage persistence before completing the provider run', async () => {
     const harness = makeHarness();

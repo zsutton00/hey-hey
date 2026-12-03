@@ -29,6 +29,8 @@ const explanations = {
     'This request was stopped before it finished. Send another message when you want to continue.',
   PUBLICATION_FAILED: 'A response was generated but could not be published. Please try again.',
   MODEL_CAPACITY: 'The provider is temporarily at capacity for the selected model. Please retry.',
+  CLAUDE_USAGE_LIMIT:
+    "Claude's usage limit has been reached. Review your Claude usage settings or choose another provider before retrying.",
   ATTACHMENT_NOT_FOUND:
     'An attachment is no longer available. Attach the file again, then send your message again.',
 } as const;

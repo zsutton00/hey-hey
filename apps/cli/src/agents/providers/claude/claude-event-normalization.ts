@@ -748,6 +748,14 @@ export const normalizeProviderEventPayload = (
     payload,
     activity: { narration: claudeNarration(input) },
   });
+  if (input.eventType === 'rate_limit_event') {
+    const rateLimit = z
+      .object({ status: z.enum(['allowed', 'allowed_warning', 'rejected']) })
+      .safeParse(input.rawEvent['rate_limit_info']);
+    if (rateLimit.success) {
+      facts.rateLimitStatus = rateLimit.data.status;
+    }
+  }
   payload['normalized_facts'] = facts;
 
   return {
