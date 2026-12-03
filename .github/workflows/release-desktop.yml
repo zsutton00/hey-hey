@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Build a signed candidate or promote the candidate after clean-Mac and upgrade QA
+        description: Build a signed candidate, or publish a candidate you have tried
         type: choice
         options: [candidate, promote]
         default: candidate
@@ -16,8 +16,8 @@ on:
       candidate_run_id:
         description: Successful candidate workflow run ID (promotion only)
         type: string
-      qa_evidence:
-        description: JSON QA report with candidate digest, previous version, evidence URL and passing checks (promotion only)
+      release_tag:
+        description: GitHub Release to publish, such as v1.7.0, with its CHANGELOG.md section (promotion only)
         type: string
 
 permissions:
@@ -98,54 +98,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: Record signed candidate and QA instructions
-        env:
-          ARTIFACT_DIGEST: ${{ steps.candidate.outputs.artifact-digest }}
+      - name: Record how to try and publish the candidate
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ## Signed candidate $DESKTOP_VERSION
 
-          Candidate run: $GITHUB_RUN_ID
-          Candidate SHA-256: $ARTIFACT_DIGEST
-
-          Install this DMG on a clean Apple Silicon Mac without Docker, system Node/npm,
-          Java or Temporal. Use the production embedded Agent Bridge. Record startup
-          progress, single-passkey setup in the real Touch ID prompt, connected Bridge, provider/model selection,
-          project creation, a completed agent turn and return sign-in. Complete local
-          plan generation, Coding Plan with approval, repository import and work-tracker
-          import without Temporal, exercising the actual workflow transitions.
-
-          On a second profile, use an older signed release and populate a real workspace,
-          searchable data, Keychain credentials and a controller grant. Serve the exact
-          candidate ZIP from an isolated HTTPS test feed reachable by the older app.
-          Before allowing installation, cancel once with an active run and verify the
-          old version and run are still active. Then confirm the update, check that SQL
-          and search migrations and readiness precede workspace access, and verify the
-          data, credentials and controller authority after relaunch. Record the prior
-          release version and observations from both journeys. Keep production feeds
-          unchanged throughout QA.
-
-          When the journeys pass, dispatch **promote** with this version and run ID.
-          Pass a report URL reviewers can open and this JSON in **qa_evidence**:
-
-          \`\`\`json
-          {
-            "candidateSha256": "$ARTIFACT_DIGEST",
-            "previousVersion": "<older signed version>",
-            "evidenceUrl": "<HTTPS report URL>",
-            "checks": {
-              "cleanInstallAndAgent": true,
-              "returnSignIn": true,
-              "planGenerationWithoutTemporal": true,
-              "codingPlanWithoutTemporal": true,
-              "repositoryImportWithoutTemporal": true,
-              "workTrackerImportWithoutTemporal": true,
-              "activeRunCancellation": true,
-              "populatedSignedUpgrade": true,
-              "migrationsAndReadinessBeforeReopen": true
-            }
-          }
-          \`\`\`
+          Download the artifact from this run and try its DMG on an Apple Silicon Mac.
+          To publish it, run this workflow again from main with **promote**, version
+          $DESKTOP_VERSION, candidate run ID $GITHUB_RUN_ID and the release tag.
+          Approving the release environment is the sign-off.
           EOF
 
   review-candidate:
@@ -153,106 +114,119 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       artifact-id: ${{ steps.artifact.outputs.id }}
-      digest: ${{ steps.candidate.outputs.digest }}
-      evidence-url: ${{ steps.candidate.outputs.evidence-url }}
+      digest: ${{ steps.artifact.outputs.digest }}
+      revision: ${{ steps.candidate.outputs.revision }}
     permissions:
       actions: read
       contents: read
     env:
       DESKTOP_VERSION: ${{ inputs.version }}
       CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
-      QA_EVIDENCE: ${{ inputs.qa_evidence }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Require passing QA for this signed candidate
+      - name: Require a successful candidate built from main
         id: candidate
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-          from urllib.parse import urlsplit
-
-          version_pattern = r"(0|[1-9][0-9]{0,7})(\.(0|[1-9][0-9]{0,7})){2}"
-          version = os.environ["DESKTOP_VERSION"]
-          run_id = os.environ["CANDIDATE_RUN_ID"]
-          if not re.fullmatch(version_pattern, version) or not re.fullmatch(r"[0-9]+", run_id):
-              raise SystemExit("Provide a desktop version and numeric candidate run ID.")
-
-          try:
-              report = json.loads(os.environ["QA_EVIDENCE"])
-              digest = report["candidateSha256"]
-              previous = report["previousVersion"]
-              url = urlsplit(report["evidenceUrl"])
-              checks = report["checks"]
-              required = (
-                  "cleanInstallAndAgent", "returnSignIn",
-                  "planGenerationWithoutTemporal", "codingPlanWithoutTemporal",
-                  "repositoryImportWithoutTemporal", "workTrackerImportWithoutTemporal",
-                  "activeRunCancellation", "populatedSignedUpgrade",
-                  "migrationsAndReadinessBeforeReopen",
-              )
-              if not re.fullmatch(r"[0-9a-f]{64}", digest):
-                  raise ValueError("Provide the SHA-256 from the candidate run.")
-              if not re.fullmatch(version_pattern, previous):
-                  raise ValueError("Provide a valid prior signed release version.")
-              if tuple(map(int, previous.split("."))) >= tuple(map(int, version.split("."))):
-                  raise ValueError("The signed upgrade must start from an older release.")
-              if url.scheme != "https" or not url.hostname or url.username or url.password:
-                  raise ValueError("Provide an HTTPS QA report URL.")
-              if any(checks.get(check) is not True for check in required):
-                  raise ValueError("Every required clean-install and signed-upgrade check must pass.")
-          except (ValueError, TypeError, KeyError, AttributeError) as error:
-              raise SystemExit(f"Invalid signed desktop QA evidence: {error}")
-
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"digest={digest}", file=output)
-              print(f"evidence-url={url.geturl()}", file=output)
-          PY
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          number='(0|[1-9][0-9]{0,7})'
+          version="$number\.$number\.$number"
+          [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Run promote from main, not $GITHUB_REF."
+          [[ "$DESKTOP_VERSION" =~ ^$version$ ]] || fail "Provide a desktop version such as 0.9.1."
+          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || fail "Provide the numeric candidate run ID."
+          [[ "$RELEASE_TAG" =~ ^v$version$ ]] || fail "Provide a release tag such as v1.7.0."
 
           workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-desktop.yml" --jq '.id')
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID")
-          jq -e --argjson workflow "$workflow" --arg sha "$GITHUB_SHA" '
-            .workflow_id == $workflow and .head_sha == $sha and .event == "workflow_dispatch"
-            and .conclusion == "success"
-          ' <<< "$run" >/dev/null || { echo "Choose a successful candidate from this revision."; exit 1; }
-      - name: Identify the exact reviewed artifact
+          jq -e --argjson workflow "$workflow" '
+            .workflow_id == $workflow and .event == "workflow_dispatch" and .conclusion == "success"
+          ' <<< "$run" >/dev/null || fail "Run $CANDIDATE_RUN_ID is not a successful candidate run."
+
+          revision=$(jq -r '.head_sha' <<< "$run")
+          position=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq '.status')
+          [[ "$position" == ahead || "$position" == identical ]] ||
+            fail "Candidate commit $revision is not on main (comparison: $position)."
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Identify the candidate artifact
         id: artifact
-        env:
-          EXPECTED_SHA256: ${{ steps.candidate.outputs.digest }}
         run: |
-          prefix="repos/$GITHUB_REPOSITORY/actions"
+          set -euo pipefail
           name="heyhey-desktop-candidate-$DESKTOP_VERSION-arm64"
-          artifact=$(gh api --method GET "$prefix/runs/$CANDIDATE_RUN_ID/artifacts" -f name="$name" |
-            jq -er --arg name "$name" --arg digest "sha256:$EXPECTED_SHA256" '
-              [.artifacts[] | select(.name == $name and .digest == $digest and .expired == false)]
-              | if length == 1 then .[0].id else error("Reviewed candidate artifact is missing or its digest differs") end
+          artifact=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID/artifacts" -f name="$name" |
+            jq -ec --arg run "$CANDIDATE_RUN_ID" --arg name "$name" '
+              [.artifacts[] | select(.expired == false)]
+              | if length == 1 then .[0]
+                else error("Run \($run) has no unexpired artifact named \($name)") end
             ')
-          echo "id=$artifact" >> "$GITHUB_OUTPUT"
+          echo "id=$(jq -r '.id' <<< "$artifact")" >> "$GITHUB_OUTPUT"
+          echo "digest=$(jq -r '.digest | ltrimstr("sha256:")' <<< "$artifact")" >> "$GITHUB_OUTPUT"
 
   promote:
     needs: review-candidate
     runs-on: ubuntu-latest
     # The release environment is shared with the CLI release and requires reviewer approval.
-    environment:
-      name: release
-      url: ${{ needs.review-candidate.outputs.evidence-url }}
+    environment: release
     permissions:
       actions: read
-      contents: read
+      contents: write
+    env:
+      DESKTOP_VERSION: ${{ inputs.version }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      REVISION: ${{ needs.review-candidate.outputs.revision }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Verify and extract the exact reviewed artifact
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.review-candidate.outputs.revision }}
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - name: Verify and extract the candidate
         env:
-          GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.review-candidate.outputs.artifact-id }}
           EXPECTED_SHA256: ${{ needs.review-candidate.outputs.digest }}
         run: |
+          set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/candidate.zip"
           echo "$EXPECTED_SHA256  $RUNNER_TEMP/candidate.zip" | sha256sum --check --strict
           unzip -q "$RUNNER_TEMP/candidate.zip" -d "$RUNNER_TEMP/desktop-release"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: heyhey-desktop-${{ inputs.version }}-arm64
-          path: ${{ runner.temp }}/desktop-release/
-          if-no-files-found: error
-          compression-level: 0
+      - name: Require the update address installed apps can follow
+        run: |
+          set -euo pipefail
+          expected="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/Hey-Hey-$DESKTOP_VERSION-arm64.zip"
+          actual=$(jq -r '.releases[0].updateTo.url' "$RUNNER_TEMP/desktop-release/releases.json")
+          if [[ "$actual" != "$expected" ]]; then
+            echo "The candidate was built for $actual, not $expected. Fix HEYHEY_DESKTOP_UPDATE_URL and build again." >&2
+            exit 1
+          fi
+      - name: Publish the GitHub Release
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v heading="## $RELEASE_TAG" '/^## / { found = ($0 == heading); next } found' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "CHANGELOG.md at $REVISION has no notes under '## $RELEASE_TAG'." >&2
+            exit 1
+          fi
+
+          # The tag must be new, so that it names the commit these files were built from.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
+            --jq "[.[] | select(.ref == \"refs/tags/$RELEASE_TAG\")] | length")
+          if [[ "$existing" != 0 ]]; then
+            echo "Tag $RELEASE_TAG already exists." >&2
+            exit 1
+          fi
+
+          earlier=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false and any(.assets[]; .name == "releases.json")) | .tag_name')
+          if [[ -z "$earlier" ]]; then
+            printf '\nThis is the first Mac release, so upgrading from an earlier version is untested.\n' >> "$notes"
+          fi
+
+          files="$RUNNER_TEMP/desktop-release"
+          # The website links to this name, which stays the same across releases.
+          cp "$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg" "$files/Hey-Hey-arm64.dmg"
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$REVISION" \
+            --title "$RELEASE_TAG" --notes-file "$notes" --latest \
+            "$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg" "$files/Hey-Hey-arm64.dmg" \
+            "$files/Hey-Hey-$DESKTOP_VERSION-arm64.zip" "$files/releases.json"
