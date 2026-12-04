@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  getLandingCtaState,
-  fetchDemoSandboxAvailable,
-  landingCtaByState,
-} from "./landingPageCta";
+import { fetchDemoSandboxAvailable, landingCtaByState } from "./landingPageCta";
 
 describe("landing CTA state", () => {
   it("keeps each signed-out action on its destination", () => {
@@ -18,20 +14,8 @@ describe("landing CTA state", () => {
 
   it("leaves the authenticated action unchanged and without a demo entry", () => {
     expect(landingCtaByState.authenticated).toEqual({
-      primary: { label: "Go to my projects", path: "/home" },
+      primary: { label: "My Projects", path: "/home" },
     });
-  });
-
-  it("resolves welcome, authenticated and signed-out states", () => {
-    expect(getLandingCtaState({ isWelcomeFlow: true, user: null })).toBe(
-      "welcome",
-    );
-    expect(
-      getLandingCtaState({ isWelcomeFlow: false, user: { userId: "u" } }),
-    ).toBe("authenticated");
-    expect(getLandingCtaState({ isWelcomeFlow: false, user: null })).toBe(
-      "signed-out",
-    );
   });
 });
 

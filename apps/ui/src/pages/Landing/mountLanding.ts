@@ -12,7 +12,7 @@ import { getMacDownloadUrl } from "../../components/Homepage/landingRuntimeConfi
 import "../../components/Homepage/landingHero.css";
 import "./landing.css";
 import { startLandingAnalytics } from "./landingAnalytics";
-import { wasSignedIn } from "./signInMemory";
+import { hasSignedInBefore, wasSignedIn } from "./signInMemory";
 
 // Copy is shared with the in-app home page; no application runtime is imported.
 const escapeHtml = (value: string) =>
@@ -31,10 +31,14 @@ const escapeHtml = (value: string) =>
 type LandingEntry = (typeof landingCtaByState)["signed-out"][
   "primary" | "demo" | "secondary"];
 
-const entryCard = (entry: LandingEntry, modifier = "") => `
-  <a class="landing-entry__card${modifier}" href="${entry.path}">
+const entryCard = (
+  entry: LandingEntry,
+  title = escapeHtml(entry.label),
+  attribute = "",
+) => `
+  <a ${attribute} class="landing-entry__card" href="${entry.path}">
     <svg class="landing-entry__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${entry.iconPath}" /></svg>
-    <span class="landing-entry__title">${escapeHtml(entry.label)}</span>
+    <span class="landing-entry__title">${title}</span>
     <span class="landing-entry__text">${escapeHtml(entry.description)}</span>
     <span class="landing-entry__go" aria-hidden="true">→</span>
   </a>`;
@@ -56,15 +60,24 @@ const macDownload = () => {
     </div>`;
 };
 
-// A signed-in visitor gets their project destination in place of the ways in.
+// Both titles are drawn so that one can fade into the other.
+const returningTitle = () => `
+  <span aria-hidden="false">${escapeHtml(landingCtaByState["signed-out"].secondary.label)}</span>
+  <span aria-hidden="true">${escapeHtml(landingCtaByState.authenticated.primary.label)}</span>`;
+
+// A confirmed session turns the returning card and the signup button into the
+// way to the visitor's projects, without replacing either.
 const showProjectEntry = (root: HTMLElement) => {
-  const { primary } = landingCtaByState.authenticated;
-  root.querySelector(".landing-entry")!.outerHTML = `
-    <div class="landing-project-entry">
-      <a class="landing-button" href="${primary.path}">${escapeHtml(primary.label)}</a>
-    </div>`;
+  const { path } = landingCtaByState.authenticated.primary;
+  const card = root.querySelector<HTMLAnchorElement>("[data-returning]")!;
+  card.href = path;
+  const [signIn, projects] = card.querySelectorAll(
+    ".landing-entry__title > span",
+  );
+  signIn.setAttribute("aria-hidden", "true");
+  projects.setAttribute("aria-hidden", "false");
   const betaAction = root.querySelector<HTMLAnchorElement>(".landing-beta a")!;
-  betaAction.href = primary.path;
+  betaAction.href = path;
   betaAction.textContent = landingPageCopy.beta.authenticatedAction;
 };
 
@@ -84,9 +97,9 @@ export function mountLanding(root: HTMLElement) {
           <h2>${escapeHtml(hero.title)}</h2>
           <p class="landing-description">${escapeHtml(hero.description)}</p>
           <nav class="landing-entry" aria-label="${escapeHtml(hero.entryLabel)}">
-            ${entryCard(cta.primary, " landing-entry__card--primary")}
-            <span data-demo-entry hidden></span>
-            ${entryCard(cta.secondary)}
+            ${entryCard(cta.primary, undefined, "data-join")}
+            <span data-demo-entry class="landing-entry__card landing-entry__card--pending" aria-hidden="true"></span>
+            ${entryCard(cta.secondary, returningTitle(), "data-returning")}
           </nav>
           ${macDownload()}
           <section class="landing-videos" aria-label="Hey Hey product videos">
@@ -123,9 +136,20 @@ export function mountLanding(root: HTMLElement) {
 
   let unmounted = false;
   void fetchDemoSandboxAvailable().then((available) => {
-    if (!available || unmounted) return;
-    const placeholder = root.querySelector("[data-demo-entry]");
-    if (placeholder) placeholder.outerHTML = entryCard(cta.demo);
+    if (unmounted) return;
+    const placeholder = root.querySelector("[data-demo-entry]")!;
+    if (available) placeholder.outerHTML = entryCard(cta.demo);
+    else placeholder.remove();
+  });
+
+  // Two frames, so the cards are painted without a highlight before it fades in.
+  const highlighted = hasSignedInBefore() ? "[data-returning]" : "[data-join]";
+  let highlightFrame = requestAnimationFrame(() => {
+    highlightFrame = requestAnimationFrame(() => {
+      root
+        .querySelector(highlighted)!
+        .classList.add("landing-entry__card--highlighted");
+    });
   });
 
   // Only returning users load the session check, after the page is drawn.
@@ -264,6 +288,7 @@ export function mountLanding(root: HTMLElement) {
 
   return () => {
     unmounted = true;
+    cancelAnimationFrame(highlightFrame);
     stopAnalytics();
     clearTimeout(timer);
     mobile.removeEventListener("change", resetVideo);

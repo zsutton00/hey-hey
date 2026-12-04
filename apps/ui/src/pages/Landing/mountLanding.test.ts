@@ -41,6 +41,7 @@ afterEach(() => {
   cleanup?.();
   vi.restoreAllMocks();
   rememberSignIn(false);
+  window.localStorage.clear();
   document.body.replaceChildren();
   delete (window as unknown as Record<string, unknown>)
     .__HEY_HEY_RUNTIME_CONFIG__;
@@ -141,7 +142,70 @@ describe("standalone landing", () => {
     expect(root).toBeEmptyDOMElement();
   });
 
-  it("gives a signed-in visitor their project destination", async () => {
+  const highlighted = (root: HTMLElement) =>
+    [...root.querySelectorAll(".landing-entry__card--highlighted")].map(
+      (card) => card.getAttribute("href"),
+    );
+  const mount = () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = mountLanding(root);
+    return root;
+  };
+
+  it("draws the cards unhighlighted, then highlights Join for a new visitor", async () => {
+    stubAvailability(true);
+    stubReducedMotion();
+    const root = mount();
+    const join = within(root).getByRole("link", { name: /^Join/ });
+    const signIn = within(root).getByRole("link", { name: /^Sign in/ });
+    expect(highlighted(root)).toEqual([]);
+    // Try demo's place is held between the other two cards.
+    expect(root.querySelector(".landing-entry")!.children).toHaveLength(3);
+
+    await vi.waitFor(() =>
+      expect(highlighted(root)).toEqual(["/request-access"]),
+    );
+    await within(root).findByRole("link", { name: /Try demo/ });
+    expect(join).toBeInTheDocument();
+    expect(signIn).toBeInTheDocument();
+    expect(root.querySelector(".landing-entry")!.children).toHaveLength(3);
+  });
+
+  it("keeps a signed-out visitor on the highlighted Sign in card", async () => {
+    stubAvailability(false);
+    stubReducedMotion();
+    rememberSignIn(true);
+    rememberSignIn(false);
+    const root = mount();
+
+    await vi.waitFor(() => expect(highlighted(root)).toEqual(["/login"]));
+    expect(
+      within(root).getByRole("link", { name: /^Sign in/ }),
+    ).toHaveAttribute("href", "/login");
+  });
+
+  it("keeps Sign in highlighted when the session check fails", async () => {
+    stubAvailability(false);
+    stubReducedMotion();
+    rememberSignIn(true);
+    const root = mount();
+
+    await vi.waitFor(
+      () =>
+        expect(console.warn).toHaveBeenCalledWith(
+          "Landing page is showing the signed-out actions.",
+          expect.anything(),
+        ),
+      { timeout: 15_000 },
+    );
+    expect(highlighted(root)).toEqual(["/login"]);
+    expect(
+      within(root).getByRole("link", { name: /^Sign in/ }),
+    ).toHaveAttribute("href", "/login");
+  }, 20_000);
+
+  it("turns the returning card into My Projects for a confirmed session", async () => {
     stubAvailability(true);
     stubReducedMotion();
     globalThis.mswServer.use(
@@ -164,22 +228,23 @@ describe("standalone landing", () => {
       ),
     );
     rememberSignIn(true);
-    const root = document.createElement("div");
-    document.body.append(root);
-    cleanup = mountLanding(root);
+    const root = mount();
     const page = within(root);
+    const card = page.getByRole("link", { name: /^Sign in/ });
+    card.focus();
 
     // The first load of the authentication code is slow under test.
     expect(
       await page.findByRole(
         "link",
-        { name: "Go to my projects" },
+        { name: /^My Projects Return to building/ },
         { timeout: 15_000 },
       ),
-    ).toHaveAttribute("href", "/home");
-    expect(
-      page.queryByRole("link", { name: /Join|Sign in|Try demo/ }),
-    ).toBeNull();
+    ).toBe(card);
+    expect(card).toHaveAttribute("href", "/home");
+    expect(card).toHaveFocus();
+    await vi.waitFor(() => expect(highlighted(root)).toEqual(["/home"]));
+    expect(page.getByRole("link", { name: /^Join/ })).toBeInTheDocument();
     expect(
       page.getByRole("link", { name: "Start Your Journey" }),
     ).toHaveAttribute("href", "/home");

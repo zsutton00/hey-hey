@@ -1,7 +1,5 @@
 import { readLandingRuntimeConfig } from "./landingRuntimeConfig";
 
-export type LandingCtaState = "welcome" | "signed-out" | "authenticated";
-
 export const landingCtaByState = {
   "signed-out": {
     primary: {
@@ -29,7 +27,7 @@ export const landingCtaByState = {
     },
   },
   authenticated: {
-    primary: { label: "Go to my projects", path: "/home" },
+    primary: { label: "My Projects", path: "/home" },
   },
 } as const;
 
@@ -49,12 +47,4 @@ export async function fetchDemoSandboxAvailable(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-export function getLandingCtaState(input: {
-  isWelcomeFlow: boolean;
-  user: { userId: string } | null;
-}): LandingCtaState {
-  if (input.isWelcomeFlow) return "welcome";
-  return input.user ? "authenticated" : "signed-out";
 }

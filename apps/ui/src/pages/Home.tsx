@@ -2,7 +2,7 @@ import { FadeIn, StaggerChildren } from "@hey-hey/ui-common/animations";
 import { HeyHeyBranding } from "@hey-hey/ui-common/components";
 import { useUserIdentity } from "@hey-hey/ui-common/hooks";
 import { Box, Button, Container, Typography } from "@mui/material";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { parseAsString, useQueryState } from "nuqs";
 import { useNavigate } from "react-router-dom";
 import {
@@ -13,12 +13,9 @@ import {
 } from "../components/Homepage";
 import { landingMoleculeMarkup } from "../components/Homepage/landingHeroMolecule";
 import { landingPageCopy } from "../components/Homepage/landingPageCopy";
-import {
-  getLandingCtaState,
-  landingCtaByState,
-} from "../components/Homepage/landingPageCta";
 import { useDemoSandboxAvailable } from "../components/Homepage/useDemoSandboxAvailable";
 import "../components/Homepage/landingHero.css";
+import { hasSignedInBefore } from "./Landing/signInMemory";
 
 const WelcomeSignInForm = lazy(() => import("./Welcome/WelcomeSignInForm"));
 
@@ -27,11 +24,11 @@ const Home = () => {
   const user = useUserIdentity();
   const [welcome] = useQueryState("welcome", parseAsString.withDefault(""));
   const isWelcomeFlow = welcome.length > 0;
-  const demoAvailable = useDemoSandboxAvailable() === true;
-  const landingCtaState = getLandingCtaState({
-    isWelcomeFlow,
-    user: user ?? null,
-  });
+  const demoAvailable = useDemoSandboxAvailable();
+  // The highlight waits for the cards to appear, so that it is seen arriving.
+  const [cardsShown, setCardsShown] = useState(false);
+  const isReturning = Boolean(user) || hasSignedInBefore();
+  const highlight = isReturning ? "returning" : "join";
   return (
     <Box component="main" data-testid="landing-page" sx={{ bgcolor: "#fff" }}>
       <Box
@@ -116,31 +113,15 @@ const Home = () => {
                 </Suspense>
               </FadeIn>
             ) : (
-              <FadeIn delay={0.7}>
-                {landingCtaState === "authenticated" ? (
-                  <Box sx={{ display: "flex", justifyContent: "center" }}>
-                    <Button
-                      variant="contained"
-                      size="large"
-                      onClick={() =>
-                        navigate(landingCtaByState.authenticated.primary.path)
-                      }
-                      sx={{
-                        bgcolor: "white",
-                        color: "#333",
-                        px: 4,
-                        py: 1.5,
-                        fontWeight: 600,
-                        textTransform: "none",
-                        "&:hover": { bgcolor: "rgba(255,255,255,0.95)" },
-                      }}
-                    >
-                      {landingCtaByState.authenticated.primary.label}
-                    </Button>
-                  </Box>
-                ) : (
-                  <LandingEntryCards demoAvailable={demoAvailable} />
-                )}
+              <FadeIn
+                delay={0.7}
+                onAnimationComplete={() => setCardsShown(true)}
+              >
+                <LandingEntryCards
+                  demoAvailable={demoAvailable}
+                  signedIn={Boolean(user)}
+                  highlight={cardsShown ? highlight : null}
+                />
               </FadeIn>
             )}
             <FadeIn delay={0.8}>
