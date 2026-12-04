@@ -2,6 +2,7 @@ import type { CliState } from '../credentials/cli-state';
 import { join } from 'node:path';
 import { MachineOptionsStore } from '../options/machine-options-store';
 import { AgentApplicationRuntime } from '../agents/agent-application-runtime';
+import { codingPlanWorkflow, ConversationWorkflowRuntime } from '../conversation-workflow';
 import type { TaskMonitorMachineContext } from '../agents/task-monitor/state-machine/context';
 import {
   createTaskMonitorDefinition,
@@ -160,6 +161,14 @@ export class LocalAgentServerBootstrap {
       ),
     });
     infrastructure.logger.debug('local.bootstrap.run_runtime.constructed');
+    const conversationWorkflows = new ConversationWorkflowRuntime({
+      dataDirectory,
+      definitions: [codingPlanWorkflow],
+      runRegistry: runRuntime.runRegistry,
+      runStore: infrastructure.runStore,
+      logger: infrastructure.logger.child({ component: 'conversation-workflow' }),
+    });
+    runRuntime.agentService.bindConversationWorkflows(conversationWorkflows);
     const monitorEventSources = new MonitorEventSourceRuntime(
       runRuntime.runRegistry,
       agentOutputEvents,
@@ -302,6 +311,7 @@ export class LocalAgentServerBootstrap {
       monitorRuntime,
       monitorEventSources,
       runRuntime,
+      conversationWorkflows,
       infrastructure,
       logger: infrastructure.logger,
       runRetentionMaintenance,

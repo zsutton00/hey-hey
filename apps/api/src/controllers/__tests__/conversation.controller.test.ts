@@ -9,6 +9,10 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import {
+  CLI_SEQUENCED_WORKFLOW_NAMES,
+  ConversationWorkflowOwnership,
+} from '../../services/workflows/conversation-workflow-ownership';
 import { ConversationController } from '../conversation.controller';
 import { AgentSessionService } from '../../services/agent-session.service';
 import { EvalRunService } from '../../services/eval-runs/eval-run.service';
@@ -45,6 +49,7 @@ import {
   RunEntityReference,
   SystemMessageData,
   UserMessageData,
+  ConversationWorkflowOwner,
   WorkflowName,
 } from '@hey-hey/contracts/api/models';
 import { FlowExecutionStatus } from '@prisma/client';
@@ -275,6 +280,11 @@ describe('ConversationController', () => {
         {
           provide: AgentOperationSubmissionService,
           useValue: mockAgentOperationSubmission,
+        },
+        ConversationWorkflowOwnership,
+        {
+          provide: CLI_SEQUENCED_WORKFLOW_NAMES,
+          useValue: new Set([WorkflowName.FeatureSync]),
         },
       ],
     })
@@ -1954,6 +1964,79 @@ describe('ConversationController', () => {
           },
         }),
       );
+    });
+
+    describe('a workflow the CLI sequences', () => {
+      const startCliWorkflow = async (
+        payload: ConversationStartRunRequestDto['payload'],
+      ) => {
+        jest
+          .spyOn(conversationService, 'getConversationFromAdapter')
+          // No workflow service run exists for a CLI-sequenced conversation.
+          .mockResolvedValue({ ...mockConversation, workflowId: undefined });
+        jest
+          .spyOn(conversationService, 'getOwnerUserId')
+          .mockResolvedValue(ownerUserId);
+        connectionManager.hasCliConnectionForUser.mockReturnValue(true);
+
+        const { handlerPromptType: _handlerPromptType, ...rest } =
+          buildRequestDto();
+        const response = await startConversationRun(
+          testIds.project,
+          testIds.conversation,
+          testIds.organization,
+          callerUserId,
+          {
+            ...rest,
+            workflowName: WorkflowName.FeatureSync,
+            payload,
+          },
+        );
+        expect(response.dispatched).toBe(true);
+
+        return agentOperationSubmission.submitPrepared.mock.calls[0]![0];
+      };
+
+      it('saves the submitted text as the one user message and signs the start for the CLI', async () => {
+        const kickoffText = 'Plan the billing export.';
+
+        const entity: RunEntityReference = {
+          entityType: RunEntityReference.EntityTypeEnum.Task,
+          entityId: '11111111-1111-4111-8111-111111111111',
+        };
+        const submission = await startCliWorkflow(
+          buildWorkflowPayload(kickoffText, entity),
+        );
+
+        expect(submission.userMessage).toEqual(
+          expect.objectContaining({
+            type: 'USER',
+            userId: ownerUserId,
+            data: { comment: kickoffText },
+          }),
+        );
+        expect(submission.workflowKickoffDelivery).toBeUndefined();
+        const signed = (submission.triggerMessage.data as SystemMessageData)
+          .triggersAgent as AgentTriggerStartRun;
+        expect(signed.workflowOwner).toBe(ConversationWorkflowOwner.Cli);
+        expect(signed.payload).toEqual(
+          expect.objectContaining({
+            workflowName: WorkflowName.FeatureSync,
+            payload: {
+              promptType: 'workflow_kickoff',
+              entity,
+              userMessage: kickoffText,
+            },
+          }),
+        );
+      });
+
+      it('starts without a user message or workflow service kickoff when no text was sent', async () => {
+        const submission = await startCliWorkflow(undefined);
+
+        expect(submission.userMessage).toBeUndefined();
+        expect(submission.workflowKickoffDelivery).toBeUndefined();
+      });
     });
 
     it('commits a CONTROL kickoff when a materialize-only workflow arm has no initial message', async () => {

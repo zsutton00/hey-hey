@@ -304,6 +304,7 @@ export const menuViewModel = (state: PresentationState): ScreenModel => {
 
   const localApplication = state.localApplication;
   const head: Row[] = [
+    ...(state.nodeWarning ? [row(state.nodeWarning, 'warning', true)] : []),
     ...statusRows(state),
     ...(localApplication
       ? [

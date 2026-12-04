@@ -124,6 +124,8 @@ export interface PresentationState {
   readonly nowMs: number;
   readonly webOrigin: string;
   readonly localApplication?: LocalApplicationNavigation;
+  /** Present when this Node release is older than the CLI requires. */
+  readonly nodeWarning?: string;
   readonly target: RuntimeTarget;
   readonly color: boolean;
 }

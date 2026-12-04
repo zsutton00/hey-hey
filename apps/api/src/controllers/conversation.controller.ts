@@ -1,3 +1,4 @@
+import { ConversationWorkflowOwnership } from '../services/workflows/conversation-workflow-ownership';
 import { isLocalApplication } from '../deployment-environment';
 import { assertLaunchServicePlaceChoices } from '../services/service-place-choices.validator';
 import { startControllerInputs } from '../generated/controller-action-contract';
@@ -78,6 +79,7 @@ import {
   SystemMessageData,
   UpdateConversationDto,
   UserMessageData,
+  ConversationWorkflowOwner,
   WorkflowName,
   RunCreatePayload,
   RunCreatePayloadWorkflowKickoff,
@@ -290,6 +292,7 @@ export class ConversationController implements IConversationControllerSpec {
     private readonly projectReportLaunchService: ProjectReportLaunchService,
     private readonly evalRunService: EvalRunService,
     private readonly proposalAgentFixService: ProposalAgentFixService,
+    private readonly workflowOwnership: ConversationWorkflowOwnership,
     @Optional()
     private readonly agentOperationSubmission?: AgentOperationSubmissionService,
     @Optional()
@@ -1257,6 +1260,11 @@ export class ConversationController implements IConversationControllerSpec {
       );
 
       const isWorkflowArm = requestDto.workflowName != null;
+      // The CLI sequences this workflow itself, so the workflow service gets no kickoff.
+      const workflowOwner = isWorkflowArm
+        ? this.workflowOwnership.ownerOf(requestDto.workflowName)
+        : undefined;
+      const isCliWorkflow = workflowOwner === ConversationWorkflowOwner.Cli;
       const startRunBinding =
         await this.agentSessionService.resolveStartRunConversationBinding({
           organizationId,
@@ -1435,14 +1443,16 @@ export class ConversationController implements IConversationControllerSpec {
         requestDto.payload && 'userMessage' in requestDto.payload
           ? requestDto.payload.userMessage
           : undefined;
-      // Workflow arms always need a canonical USER row, even when the launch
-      // carries no user-authored text. The empty CONTROL row is the durable
-      // Temporal kickoff delivered after the CLI acknowledges the materialize-
-      // only start-run; without it, the operation can succeed while the
-      // workflow never advances.
-      const hasUserKickoff =
-        (isWorkflowArm && !isRepositoryImportMaterialization) ||
-        (initialMessage?.role === MessageType.User && !!kickoffText?.length);
+      // Workflow-service arms always need a canonical USER row, even when the
+      // launch carries no user-authored text. The empty CONTROL row is the
+      // durable Temporal kickoff delivered after the CLI acknowledges the
+      // materialize-only start-run; without it, the operation can succeed while
+      // the workflow never advances. A CLI workflow receives its kickoff with
+      // the start itself, so it keeps a USER row only for text the person sent.
+      const hasUserKickoff = isCliWorkflow
+        ? !!kickoffText?.length
+        : (isWorkflowArm && !isRepositoryImportMaterialization) ||
+          (initialMessage?.role === MessageType.User && !!kickoffText?.length);
 
       const buildUserKickoff = (
         kickoffMessageId: MessageId,
@@ -1466,6 +1476,7 @@ export class ConversationController implements IConversationControllerSpec {
             kickoffMessageId,
             ownerUserId,
             isWorkflowArm,
+            isCliWorkflow,
             handlerPromptType: requestDto.handlerPromptType,
             workflowName: requestDto.workflowName,
           },
@@ -1483,13 +1494,17 @@ export class ConversationController implements IConversationControllerSpec {
       };
 
       // Both arms persist the USER kickoff before the SYSTEM start_run trigger.
-      // The workflow arm also records a dedicated delivery obligation in the
+      // The workflow-service arm also records a dedicated delivery obligation in the
       // same transaction; its ordinary MESSAGE.CREATED event is projection-only
       // and does not own Temporal activation.
-      if (!isPersistedOperationReplay && hasUserKickoff && !isWorkflowArm) {
+      if (
+        !isPersistedOperationReplay &&
+        hasUserKickoff &&
+        (!isWorkflowArm || isCliWorkflow)
+      ) {
         this.logger.log(
-          '[ConversationController] Adding user message for non workflow arm',
-          { conversationId },
+          '[ConversationController] Adding user message without workflow service kickoff',
+          { conversationId, isCliWorkflow },
         );
         userKickoffMessage = buildUserKickoff(reservedIds.messageId);
       } else if (
@@ -1543,6 +1558,7 @@ export class ConversationController implements IConversationControllerSpec {
         operationId: requestDto.operationId,
         operationFingerprint: requestDto.operationFingerprint,
         triggerMessageId: pregeneratedMessageId,
+        ...(workflowOwner !== undefined ? { workflowOwner } : {}),
         payload: triggerPayload,
       };
 
@@ -1589,6 +1605,7 @@ export class ConversationController implements IConversationControllerSpec {
         ...(userKickoffMessage ? { userMessage: userKickoffMessage } : {}),
         ...(userKickoffMessage &&
         isWorkflowArm &&
+        !isCliWorkflow &&
         !isRepositoryImportMaterialization
           ? {
               workflowKickoffDelivery: {

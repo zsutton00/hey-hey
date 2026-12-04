@@ -11,7 +11,7 @@ AgentOperationFingerprint:
   type: string
   minLength: 64
   maxLength: 64
-  pattern: '^[a-f0-9]{64}$'
+  pattern: "^[a-f0-9]{64}$"
   description: >-
     Lowercase SHA-256 of the RFC 8785 canonical semantic request. The
     authorization envelope and operation metadata are excluded.
@@ -42,17 +42,17 @@ AgentOperationSnapshot:
   required: [operationId, kind, fingerprint, state]
   properties:
     operationId:
-      $ref: '#/AgentOperationId'
+      $ref: "#/AgentOperationId"
     kind:
-      $ref: '#/AgentOperationKind'
+      $ref: "#/AgentOperationKind"
     fingerprint:
-      $ref: '#/AgentOperationFingerprint'
+      $ref: "#/AgentOperationFingerprint"
     state:
-      $ref: '#/AgentOperationState'
+      $ref: "#/AgentOperationState"
     messageId:
-      $ref: './common.yaml#/MessageId'
+      $ref: "./common.yaml#/MessageId"
     triggerMessageId:
-      $ref: './common.yaml#/MessageId'
+      $ref: "./common.yaml#/MessageId"
     code:
       type: string
     message:
@@ -72,12 +72,12 @@ WorkflowAnswerInput:
       type: string
       enum: [WORKFLOW_ANSWER]
     workflowName:
-      $ref: './conversations.yaml#/WorkflowName'
+      $ref: "./conversations.yaml#/WorkflowName"
     nodeId:
       type: string
       minLength: 1
     parentMessageId:
-      $ref: './common.yaml#/MessageId'
+      $ref: "./common.yaml#/MessageId"
       description: >-
         The interactive SYSTEM message answered by this operation. The API
         validates that it belongs to the bound conversation and persists the
@@ -117,17 +117,17 @@ SubmitWorkflowAnswerRequestDto:
     - input
   properties:
     operationId:
-      $ref: '#/AgentOperationId'
+      $ref: "#/AgentOperationId"
     operationFingerprint:
-      $ref: '#/AgentOperationFingerprint'
+      $ref: "#/AgentOperationFingerprint"
     agentSessionId:
-      $ref: './common.yaml#/AgentSessionId'
+      $ref: "./common.yaml#/AgentSessionId"
     conversationId:
-      $ref: './common.yaml#/ConversationId'
+      $ref: "./common.yaml#/ConversationId"
     authorization:
-      $ref: './controller-authorization.yaml#/AdmissionEnvelopeAuthorization'
+      $ref: "./controller-authorization.yaml#/AdmissionEnvelopeAuthorization"
     input:
-      $ref: '#/WorkflowAnswerInput'
+      $ref: "#/WorkflowAnswerInput"
 
 SubmitWorkflowAnswerResponseDto:
   type: object
@@ -135,9 +135,9 @@ SubmitWorkflowAnswerResponseDto:
   required: [operationId, operationFingerprint, operationState]
   properties:
     operationId:
-      $ref: '#/AgentOperationId'
+      $ref: "#/AgentOperationId"
     operationFingerprint:
-      $ref: '#/AgentOperationFingerprint'
+      $ref: "#/AgentOperationFingerprint"
     operationState:
       type: string
       enum:
@@ -151,7 +151,7 @@ SubmitWorkflowAnswerResponseDto:
 
 AgentOperationResult:
   allOf:
-    - $ref: '#/AgentOperationSnapshot'
+    - $ref: "#/AgentOperationSnapshot"
     - type: object
       required: [state]
       properties:
@@ -174,19 +174,20 @@ AgentInputDisposition:
 AgentOperationDispatchAcceptedAcknowledgement:
   type: object
   additionalProperties: false
-  required: [status, operationId, operationFingerprint, replayed, inputDisposition]
+  required:
+    [status, operationId, operationFingerprint, replayed, inputDisposition]
   properties:
     status:
       type: string
       enum: [ACCEPTED]
     operationId:
-      $ref: '#/AgentOperationId'
+      $ref: "#/AgentOperationId"
     operationFingerprint:
-      $ref: '#/AgentOperationFingerprint'
+      $ref: "#/AgentOperationFingerprint"
     replayed:
       type: boolean
     inputDisposition:
-      $ref: '#/AgentInputDisposition'
+      $ref: "#/AgentInputDisposition"
   description: >-
     The CLI durably claimed this operation and accepted its Run or Turn for
     execution. Provider completion is explicitly outside this acknowledgement.
@@ -211,6 +212,13 @@ AgentOperationDispatchRejectedAcknowledgement:
         - EXECUTION_FAILED
         - SERVICE_FOLDER_NOT_BOUND
         - INTERNAL_ERROR
+        - WORKFLOW_NOT_BOUND
+        - WORKFLOW_STEP_MISMATCH
+      description: >-
+        `WORKFLOW_NOT_BOUND`: no workflow on this CLI is bound to the
+        conversation for the addressed Agent Session. `WORKFLOW_STEP_MISMATCH`:
+        the bound workflow is not at the step the input was accepted for, or
+        that step does not take it.
     unboundServiceIds:
       type: array
       items:
@@ -224,14 +232,13 @@ AgentOperationDispatchRejectedAcknowledgement:
 
 AgentOperationDispatchAcknowledgement:
   oneOf:
-    - $ref: '#/AgentOperationDispatchAcceptedAcknowledgement'
-    - $ref: '#/AgentOperationDispatchRejectedAcknowledgement'
+    - $ref: "#/AgentOperationDispatchAcceptedAcknowledgement"
+    - $ref: "#/AgentOperationDispatchRejectedAcknowledgement"
   discriminator:
     propertyName: status
     mapping:
-      ACCEPTED: '#/AgentOperationDispatchAcceptedAcknowledgement'
-      REJECTED: '#/AgentOperationDispatchRejectedAcknowledgement'
-
+      ACCEPTED: "#/AgentOperationDispatchAcceptedAcknowledgement"
+      REJECTED: "#/AgentOperationDispatchRejectedAcknowledgement"
 
 InputCancellationRequest:
   type: object
@@ -239,9 +246,9 @@ InputCancellationRequest:
   required: [agentSessionId, messageId]
   properties:
     agentSessionId:
-      $ref: './common.yaml#/AgentSessionId'
+      $ref: "./common.yaml#/AgentSessionId"
     messageId:
-      $ref: './common.yaml#/MessageId'
+      $ref: "./common.yaml#/MessageId"
 
 ServiceFolderNotBoundFailure:
   type: object
@@ -266,14 +273,22 @@ ServiceFolderNotBoundFailure:
 InputExecutionProjection:
   type: object
   additionalProperties: false
-  required: [operationId, operationFingerprint, messageId, admissionId, revision, executionStatus]
+  required:
+    [
+      operationId,
+      operationFingerprint,
+      messageId,
+      admissionId,
+      revision,
+      executionStatus,
+    ]
   properties:
     operationId:
-      $ref: '#/AgentOperationId'
+      $ref: "#/AgentOperationId"
     operationFingerprint:
-      $ref: '#/AgentOperationFingerprint'
+      $ref: "#/AgentOperationFingerprint"
     messageId:
-      $ref: './common.yaml#/MessageId'
+      $ref: "./common.yaml#/MessageId"
     admissionId:
       type: string
       format: uuid
@@ -281,13 +296,13 @@ InputExecutionProjection:
       type: integer
       minimum: 1
     executionStatus:
-      $ref: './conversations.yaml#/MessageExecutionStatus'
+      $ref: "./conversations.yaml#/MessageExecutionStatus"
     turnId:
       type: string
       format: uuid
       description: Required for started; the exact execution selected by the durable owner.
     failure:
-      $ref: '#/ServiceFolderNotBoundFailure'
+      $ref: "#/ServiceFolderNotBoundFailure"
 
 InputCancellationResponse:
   type: object
@@ -295,7 +310,7 @@ InputCancellationResponse:
   required: [executionStatus, cancellationRequested]
   properties:
     executionStatus:
-      $ref: './conversations.yaml#/MessageExecutionStatus'
+      $ref: "./conversations.yaml#/MessageExecutionStatus"
     cancellationRequested:
       type: boolean
 
@@ -317,7 +332,7 @@ InputExecutionIdentity:
       format: uuid
     operationFingerprint:
       type: string
-      pattern: '^[a-f0-9]{64}$'
+      pattern: "^[a-f0-9]{64}$"
     messageId:
       type: string
       format: uuid

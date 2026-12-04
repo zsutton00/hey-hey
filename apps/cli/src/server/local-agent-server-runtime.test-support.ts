@@ -22,6 +22,7 @@ import {
   type TaskMonitorMachineState,
   type TaskMonitorStateStore,
 } from '../agents/task-monitor/state-machine/machine';
+import { ConversationWorkflowRuntime } from '../conversation-workflow';
 import type { Run } from '../run/run';
 import {
   EffectRunner,
@@ -199,12 +200,21 @@ export const createTestLocalAgentServerRuntimeOwners = (
     taskMonitorStateMachineInputAdapter,
     fetchImpl,
   });
+  const conversationWorkflows = new ConversationWorkflowRuntime({
+    dataDirectory: dataDir,
+    definitions: [],
+    runRegistry: runRuntime.runRegistry,
+    runStore: infrastructure.runStore,
+    logger: infrastructure.logger,
+  });
+  runRuntime.agentService.bindConversationWorkflows(conversationWorkflows);
   const applicationLifecycle = new LocalAgentApplicationLifecycle({
     platformRuntime,
     stateMachineRuntime,
     monitorRuntime,
     monitorEventSources,
     runRuntime,
+    conversationWorkflows,
     infrastructure,
     logger: infrastructure.logger,
     runRetentionMaintenance: new RunRetentionMaintenance(

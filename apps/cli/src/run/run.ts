@@ -124,6 +124,10 @@ import {
 } from '../agents/submission-tools/types';
 import type { SubmissionToolRegistry } from '../agents/submission-tools/registry';
 import { SubmissionActionPoster } from '../agents/submission-tools/action-poster';
+import {
+  claimWorkflowTurnCompletion,
+  readWorkflowTurnBoundary,
+} from '../conversation-workflow/turn-boundary';
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
 import { ActivePlatformToolCatalog } from '../agents/platform-mcp-proxy/catalog';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
@@ -168,7 +172,10 @@ import type {
   SendMessageOptions,
 } from '../shared/agent-bridge-contract/contract';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
-import type { RunEntityReference } from '@hey-hey/contracts/agent-bridge';
+import type {
+  ImplementRuntimeSelection,
+  RunEntityReference,
+} from '@hey-hey/contracts/agent-bridge';
 import { resolvePromptText } from '../shared/agent-bridge-contract/contract';
 import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
 import type { ServerLogger } from '../server/logger';
@@ -453,6 +460,8 @@ export interface RunCollaborators {
    * this wherever `canAcceptDurableInput` can become true.
    */
   durableInputReady?: () => void;
+  /** A reviewed approval is being reconciled with the workflow store. */
+  approvalPending?: () => boolean;
   /**
    * Registry-owned signal raised when a fact read by the local session source
    * changes: effective state, active work, or the loaded focal entity context.
@@ -955,6 +964,7 @@ export class Run {
   private readonly workflowDispatchVerdictReader: WorkflowDispatchVerdictReader | null;
   private readonly baseSubmissionTools: SubmissionToolDeclaration[];
   private readonly idleRunReaper: RunRegistry | null;
+  private readonly approvalPending: () => boolean;
   private readonly durableInputReady: (() => void) | null;
   private readonly readStateChanged: () => void;
   /** Set when the last focal entity Context load failed; cleared by a successful load. */
@@ -1105,6 +1115,7 @@ export class Run {
     this.workflowDispatchVerdictReader = collaborators.workflowDispatchVerdictReader ?? null;
     this.baseSubmissionTools = collaborators.baseSubmissionTools ?? [];
     this.idleRunReaper = collaborators.idleRunReaper ?? null;
+    this.approvalPending = collaborators.approvalPending ?? (() => false);
     this.durableInputReady = collaborators.durableInputReady ?? null;
     this.trackToolUsage = collaborators.trackToolUsage ?? true;
     this.taskMonitorManagedTurnRuntime = collaborators.taskMonitorManagedTurnRuntime ?? null;
@@ -1714,6 +1725,11 @@ export class Run {
   private async reconcileApprovedPlanServiceScope(
     requiredServiceIds: readonly string[],
     source: 'implement' | 'plan_execution',
+    approval?: {
+      readonly runtime?: ImplementRuntimeSelection;
+      operationId?: string;
+      beforeWrite?: () => void;
+    },
   ): Promise<{
     services: ResolvedServiceBinding[];
     launchServiceId: string;
@@ -1763,7 +1779,7 @@ export class Run {
     const workspace = await resolveRunWorkspace({
       session: reconciledSession,
       repoStore: this.repoStore,
-      worktreeRecorder: this,
+      ...(approval ? {} : { worktreeRecorder: this }),
       logger: this.logger,
     });
     if (!workspace.ok) {
@@ -1783,11 +1799,34 @@ export class Run {
       this.workspaceWriteBoundary !== null &&
       !this.workspaceWriteBoundary.matchesWorkspace(workspace);
 
+    if (approval && (approval.runtime || workspaceBoundaryChanged) && this._processing) {
+      this.logger.warn('local.run.implement.approval_prepare_refused', {
+        runId: this.runId,
+        reason: 'turn_in_progress',
+      });
+      throw new LocalAgentApiError(
+        'INVALID_REQUEST',
+        'The approval cannot change the runtime or workspace while a Turn is running.',
+        409,
+      );
+    }
+
+    approval?.beforeWrite?.();
+    if (approval && workspaceBoundaryChanged) {
+      if (this.session.provider_session_agent_id) {
+        await this.discardProviderSessionForScopeChange();
+      } else {
+        await this.resetWorkspaceWriteBoundaryForScopeChange();
+      }
+    }
     await this.runStore.updateRunServices(this.runId, {
+      ...(approval?.operationId ? { approvalOperationId: approval.operationId } : {}),
       services: resolution.services,
       launchServiceId,
+      ...(approval?.runtime ? { runtime: approval.runtime } : {}),
+      ...(approval && workspace.worktree ? { worktreeState: workspace.worktree } : {}),
     });
-    if (workspace.worktree) {
+    if (!approval && workspace.worktree) {
       try {
         await this.runStore.updateRunWorktreeState(this.runId, workspace.worktree);
       } catch (error) {
@@ -1804,6 +1843,20 @@ export class Run {
       ...(workspace.worktree ? { worktreeState: workspace.worktree } : {}),
     });
 
+    if (approval?.runtime) {
+      if (approval.runtime.reasoningEffort === undefined) {
+        delete this.session.reasoningEffort;
+      }
+      if (approval.runtime.fastMode === undefined) {
+        delete this.session.fastMode;
+      }
+      this.refreshSessionFields(approval.runtime);
+      this.switchProvider(approval.runtime.provider);
+    }
+    if (approval?.operationId) {
+      this.session.approvalOperationId = approval.operationId;
+    }
+
     this.logger.info(`local.run.${source}.scope_reconcile_succeeded`, {
       runId: this.runId,
       serviceIds: resolution.services.map(({ id }) => id),
@@ -1812,6 +1865,19 @@ export class Run {
     });
     await this.servicePlaceReporter.report(workspace);
     return { services: resolution.services, launchServiceId, workspaceBoundaryChanged };
+  }
+
+  /** Commits the reviewed workspace and selected runtime before acknowledging approval. */
+  async prepareApprovedImplementation(handoff: {
+    operationId?: string;
+    beforeWrite?: () => void;
+    readonly requiredServiceIds: readonly string[];
+    readonly runtime?: ImplementRuntimeSelection;
+  }): Promise<void> {
+    if (handoff.operationId && this.session.approvalOperationId === handoff.operationId) {
+      return;
+    }
+    await this.reconcileApprovedPlanServiceScope(handoff.requiredServiceIds, 'implement', handoff);
   }
 
   private async reconcilePreparedPromptServiceScope(
@@ -1853,6 +1919,11 @@ export class Run {
 
   setRunner(runner: AgentSessionRunner): void {
     this.runner = runner;
+  }
+
+  /** Tells the person, in the conversation, why a CLI workflow could not continue. */
+  async postWorkflowNotice(text: string): Promise<void> {
+    await this.postAgentSystemMessage(text, this.session, 'warning');
   }
 
   async notePermissionDecisionRefused(requestId: string, reason: string): Promise<void> {
@@ -3886,6 +3957,9 @@ export class Run {
       return;
     }
     this.recordedCompletionTriggers.add(completion.triggerMessageId);
+    if (claimWorkflowTurnCompletion(this.activeTurnInput, completion, this.logger)) {
+      return;
+    }
     this._pendingCompletion = {
       ...completion,
       effectId: completion.effectId ?? randomUUID(),
@@ -4073,6 +4147,7 @@ export class Run {
       !this._processing &&
       this.activeTurn === null &&
       this.foregroundSubagentWaits.size === 0 &&
+      !this.approvalPending() &&
       !this.hasPendingScopeReview() &&
       this.queueLength === 0
     );
@@ -4222,6 +4297,18 @@ export class Run {
       });
     }
     this.notifyIfDurableInputAcceptable();
+  }
+
+  public resumeAfterApprovalRefusal(): void {
+    if (this._processing || this.activeTurn || this.approvalPending()) {
+      return;
+    }
+    this._processing = true;
+    void this.drainQueue().catch((error: unknown) => {
+      this._processing = false;
+      this.logger.error('local.run.approval_queue_resume_failed', { runId: this.runId, error });
+      this.notifyIfDurableInputAcceptable();
+    });
   }
 
   // ==================================================================
@@ -4382,6 +4469,10 @@ export class Run {
     if (this.session.inert) {
       this.inertInput = scoped;
     }
+    if (this.approvalPending()) {
+      this.enqueue(scoped);
+      return;
+    }
     if (this.hasPendingScopeReview()) {
       this.logger.warn('local.run.message_blocked_pending_scope_review', {
         runId: this.runId,
@@ -4434,7 +4525,7 @@ export class Run {
       this.refreshSessionFields({ projectAssistantDone: true });
     }
 
-    if (this._processing || this.foregroundSubagentWaits.size > 0) {
+    if (this._processing || this.foregroundSubagentWaits.size > 0 || this.approvalPending()) {
       const position = this.enqueue(stamped);
       this.logger.debug('local.run.message_queued', {
         runId: this.runId,
@@ -4558,6 +4649,11 @@ export class Run {
    * the Run to idle without retrying the failed boundary.
    */
   private async startTurn(input: InternalRunPromptRequest): Promise<void> {
+    if (this.approvalPending()) {
+      this.enqueue(input);
+      this._processing = false;
+      return;
+    }
     this.assertOrdinaryExecution(input);
     if (this.session.inert && input === this.inertInput) {
       this.inertInputStarted = true;
@@ -4614,6 +4710,7 @@ export class Run {
           state: 'settled',
           outcome: 'ABORTED',
         });
+        await readWorkflowTurnBoundary(input)?.settle(turnId, 'ABORTED');
         const stoppedAdmission = admission ?? readBootstrapInputAdmission(input);
         if (stoppedAdmission) {
           this.clearQueue();
@@ -4629,11 +4726,10 @@ export class Run {
         this.readStateChanged();
       }
     } catch (error) {
-      await this.persistLatestTurn({
-        turnId,
-        state: 'settled',
-        outcome: preparationAbortController.signal.aborted ? 'ABORTED' : 'FAILED',
-      });
+      const outcome = preparationAbortController.signal.aborted ? 'ABORTED' : 'FAILED';
+      await this.persistLatestTurn({ turnId, state: 'settled', outcome });
+      // Delivered while the Run is still held, so any follow-up request queues behind this one.
+      await readWorkflowTurnBoundary(input)?.settle(turnId, outcome);
       if (error instanceof AgentStartupPromptInputError && !this.entityContextLoadFailed) {
         this.entityContextLoadFailed = true;
         this.readStateChanged();
@@ -4767,6 +4863,7 @@ export class Run {
       if (input.promptType === LocalPromptType.CodeReview) {
         this.observeConversationPhase('reviewing');
       }
+      await readWorkflowTurnBoundary(input)?.start();
     } catch (error) {
       await this.persistLatestTurn({
         turnId,
@@ -4774,6 +4871,7 @@ export class Run {
         outcome: 'FAILED',
       });
       this._reportChainStartByTurn.delete(turnId);
+      await readWorkflowTurnBoundary(input)?.settle(turnId, 'FAILED');
       this.settleTurnPreparation(this.activeTurn !== null);
       this.logger.error('local.run.start_turn.begin_failed', {
         turnId,
@@ -5258,6 +5356,7 @@ export class Run {
   }
 
   async onTurnEnded(turn: Turn): Promise<void> {
+    const workflowTurn = readWorkflowTurnBoundary(this.activeTurnInput);
     if (
       this.operationTimeline?.has(turn.turnId) &&
       !this.operationTimeline.hasMark(turn.turnId, 'firstProviderEvent')
@@ -5491,6 +5590,12 @@ export class Run {
       await this.flushPendingCompletion();
     }
 
+    // After the Run's own settlement and before the queue drains, so the Turn a
+    // workflow schedules next joins this Run's queue.
+    await workflowTurn?.settle(turn.turnId, turn.terminalOutcome, {
+      discardResult: turn.completionPublicationFailed,
+    });
+
     await this.compaction.afterTurnEnd();
 
     await this.drainQueue();
@@ -5503,6 +5608,7 @@ export class Run {
       this._messageQueue.length === 0 &&
       this.foregroundSubagentWaits.size === 0 &&
       !this._processing &&
+      !this.approvalPending() &&
       !this.hasPendingScopeReview() &&
       this._pendingCompletion === null &&
       this._pendingCompletionFlush === null
@@ -5658,7 +5764,7 @@ export class Run {
    * never dropped.
    */
   private async drainQueue(): Promise<void> {
-    if (this.foregroundSubagentWaits.size > 0) {
+    if (this.approvalPending() || this.foregroundSubagentWaits.size > 0) {
       this._processing = false;
       return;
     }
@@ -5688,6 +5794,8 @@ export class Run {
         if (readUserMessageBoundary(peeked) !== undefined) break;
         if (readSessionMessageBoundary(head) !== undefined) break;
         if (readSessionMessageBoundary(peeked) !== undefined) break;
+        if (readWorkflowTurnBoundary(head) !== undefined) break;
+        if (readWorkflowTurnBoundary(peeked) !== undefined) break;
         if ((peeked.promptType ?? null) !== headKey) break;
         batch.push(this.dequeue()!);
       }
@@ -7021,6 +7129,10 @@ export class Run {
       priorTriggerContext: this.triggerContext,
     });
     this.setTriggerContext(null);
+    // Work paused for Service approval must not resume once the person has stopped it.
+    if (this.serviceScope.hasServiceScopeContinuation()) {
+      await this.serviceScope.clearServiceScopeContinuation();
+    }
   }
 
   public async persistCodingPlanElement(

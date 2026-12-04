@@ -90,9 +90,10 @@ export interface RunFollowUpAdmission {
  * holds nothing else. When codegen adds a trigger type this fails typecheck until a new storage
  * version carries it, instead of rejecting the new input at runtime.
  */
+// A `workflow_input` is not a Run input: the conversation workflow store records it.
 type AdmittedDirectPromptType = Exclude<
   AgentTrigger['promptType'],
-  'start_run' | 'user_message' | 'session_monitor'
+  'start_run' | 'user_message' | 'session_monitor' | 'workflow_input'
 >;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
