@@ -7,6 +7,7 @@
     "./migrations": "./migrations.mjs"
   },
   "scripts": {
+    "package:windows": "node scripts/release-windows.mjs",
     "build": "node scripts/build.mjs",
     "type-check": "tsc --noEmit -p .",
     "start": "node scripts/build.mjs && electron .",

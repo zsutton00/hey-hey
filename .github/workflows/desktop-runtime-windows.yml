@@ -1,0 +1,205 @@
+name: Windows x64 desktop runtime
+
+# Manual only, like the Apple Silicon runtime workflow. Run it before a Windows
+# desktop release or after changing scripts/desktop-runtime.
+#
+# The Valkey-compatible server is accepted only when the API's Lua and pub/sub
+# suite passes against it on Windows. The same suite runs against upstream
+# Valkey 7.2.16 on Linux as the reference.
+on:
+  workflow_dispatch:
+    inputs:
+      installer_version:
+        description: Optional three-part version for a signed private installer
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CONFORMANCE_TESTS: >-
+    src/core/redis/__tests__/valkey-compatibility.redis.integration.test.ts
+    src/core/websockets/__tests__/browser-session-eviction.redis.integration.test.ts
+    src/core/websockets/__tests__/websocket-bridge.redis.integration.test.ts
+
+jobs:
+  contracts:
+    uses: ./.github/workflows/generate-contracts.yml
+
+  reference-valkey:
+    needs: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      valkey:
+        image: valkey/valkey:7.2.16
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter api exec prisma generate
+      - name: API Lua and pub/sub against upstream Valkey 7.2.16
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6379
+          REDIS_URL: redis://127.0.0.1:6379
+        run: pnpm exec jest --runInBand --runTestsByPath $CONFORMANCE_TESTS
+
+  windows-runtime:
+    needs: contracts
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      # Workspace lifecycle scripts include POSIX shell syntax.
+      npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: |
+          python -m pip install meson==1.6.1 ninja==1.11.1.3
+          choco install winflexbison3 --version 2.5.25 --no-progress -y
+          $toolchain = (Select-String -Path apps/graph-search/rust-toolchain.toml -Pattern '^channel = "(.+)"').Matches[0].Groups[1].Value
+          rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
+      - name: Build the runtime
+        run: pwsh scripts/desktop-runtime/build-win32.ps1 "$env:RUNNER_TEMP\runtime"
+      - name: Fetch the pinned model
+        shell: bash
+        run: bash apps/graph-search/scripts/fetch-model.sh "$RUNNER_TEMP/model"
+      - name: Smoke-test the relocated runtime
+        env:
+          # Keeps retained smoke evidence where the log upload finds it.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: node scripts/desktop-runtime/smoke.mjs "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\model"
+      - name: Desktop process containment on Windows
+        run: node --test apps/desktop/test/platform.test.ts
+      - name: Start the bundled Valkey server
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'valkey data'
+          New-Item -ItemType Directory $data | Out-Null
+          $server = Start-Process -PassThru -NoNewWindow `
+            -FilePath "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-server.exe" `
+            -ArgumentList '--bind', '127.0.0.1', '--port', '6390', '--save', '""', '--appendonly', 'no', '--dir', "`"$data`"" `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'valkey.log')
+          "VALKEY_PID=$($server.Id)" >> $env:GITHUB_ENV
+          for ($i = 0; $i -lt 50; $i++) {
+            if ((& "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-cli.exe" -p 6390 PING) -eq 'PONG') { exit 0 }
+            Start-Sleep -Milliseconds 200
+          }
+          throw 'The bundled Valkey server did not answer PING'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter api exec prisma generate
+      - name: API Lua and pub/sub against the bundled server
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6390
+          REDIS_URL: redis://127.0.0.1:6390
+        run: pnpm exec jest --runInBand --runTestsByPath $env:CONFORMANCE_TESTS.Split(' ')
+      - name: Accept a bundled Valkey server that has already exited
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
+          $early = Start-Process -PassThru -NoNewWindow `
+            -FilePath "$runtime\valkey\bin\valkey-server.exe" `
+            -ArgumentList '--bind', '127.0.0.1', '--port', '6391', '--save', '""', '--appendonly', 'no'
+          for ($i = 0; $i -lt 50 -and (& "$runtime\valkey\bin\valkey-cli.exe" -p 6391 PING) -ne 'PONG'; $i++) {
+            Start-Sleep -Milliseconds 200
+          }
+          & "$runtime\valkey\bin\valkey-cli.exe" -p 6391 SHUTDOWN NOSAVE
+          if (-not $early.WaitForExit(10000)) { throw 'The early-exit Valkey server did not stop' }
+          & scripts/desktop-runtime/stop-valkey.ps1 -ProcessId $early.Id -Runtime $runtime -Port 6391
+      - name: Stop the bundled Valkey server with its shutdown command
+        if: always() && env.VALKEY_PID != ''
+        run: scripts/desktop-runtime/stop-valkey.ps1 -ProcessId $env:VALKEY_PID -Runtime "$env:RUNNER_TEMP\runtime" -Port 6390
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-runtime-win32-x64
+          path: ${{ runner.temp }}/runtime
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-runtime-logs
+          path: |
+            ${{ runner.temp }}/valkey.log
+            ${{ runner.temp }}/Hey Hey smoke*/*.log
+
+  private-installer:
+    if: inputs.installer_version != '' && github.event.repository.private
+    needs: [contracts, reference-valkey, windows-runtime]
+    environment: windows-signing
+    runs-on: [self-hosted, Windows, X64, heyhey-windows-signing]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DESKTOP_VERSION: ${{ inputs.installer_version }}
+      HEYHEY_WINDOWS_CERT_THUMBPRINT: ${{ vars.HEYHEY_WINDOWS_CERT_THUMBPRINT }}
+      HEYHEY_WINDOWS_TIMESTAMP_URL: ${{ vars.HEYHEY_WINDOWS_TIMESTAMP_URL }}
+      NODE_OPTIONS: --max-old-space-size=4096
+      npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: actions/download-artifact@v4
+        with:
+          name: heyhey-runtime-win32-x64
+          path: ${{ runner.temp }}/runtime
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Locate signer and installer compiler
+        run: |
+          $signTool = (Get-Command signtool.exe -ErrorAction Stop).Source
+          $null = Get-Command makensis.exe -ErrorAction Stop
+          if ($env:HEYHEY_WINDOWS_CERT_THUMBPRINT -notmatch '^[0-9a-fA-F]{40}$' -or
+              !($env:HEYHEY_WINDOWS_TIMESTAMP_URL)) {
+            throw 'Configure the certificate thumbprint and timestamp URL in the windows-signing environment.'
+          }
+          $certificate = Get-Item "Cert:\CurrentUser\My\$env:HEYHEY_WINDOWS_CERT_THUMBPRINT"
+          if (!$certificate.HasPrivateKey) {
+            throw 'The configured signing certificate has no accessible private key.'
+          }
+          "HEYHEY_WINDOWS_SIGNTOOL=$signTool" >> $env:GITHUB_ENV
+      - run: pnpm install --frozen-lockfile
+      - name: Build the signed installer
+        run: |
+          pnpm --dir apps/desktop run package:windows $env:DESKTOP_VERSION "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\heyhey-windows-candidate"
+      - name: Verify the installer and the installed release
+        run: pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\heyhey-windows-candidate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-windows-candidate-${{ inputs.installer_version }}-win32-x64
+          path: ${{ runner.temp }}/heyhey-windows-candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
