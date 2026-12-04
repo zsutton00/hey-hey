@@ -44,7 +44,10 @@ import {
 } from "./TaskMonitorCapsuleButtons";
 import { TaskMonitorApplyToUnstartedTasks } from "./TaskMonitorApplyToUnstartedTasks";
 import { TaskMonitorCommandOutcomeAlert } from "./TaskMonitorCommandOutcomeAlert";
-import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
+import {
+  ActiveSessionHeading,
+  TaskMonitorInspectorView,
+} from "./TaskMonitorInspectorView";
 import {
   TaskMonitorGuidanceSetting,
   TaskMonitorSettingsSection,
@@ -76,6 +79,9 @@ import { useTaskMonitorCoordinatorConversation } from "./useTaskMonitorSessionRe
 
 /** Side-by-side panes need this width; below it one pane shows at a time. */
 const SIDE_BY_SIDE_BREAKPOINT = "lg";
+
+/** Theme spacing between visible side-by-side panes (12px). */
+const PANE_GAP = 1.5;
 
 export interface TaskMonitorWorkspaceProps {
   organizationId: string;
@@ -901,7 +907,6 @@ export const TaskMonitorWorkspace = ({
             flex: 1,
             height: "100%",
             minHeight: 0,
-            columnGap: monitorOpen && sessionOpen ? 1.5 : 0,
           }}
         >
           <Paper
@@ -1032,6 +1037,8 @@ export const TaskMonitorWorkspace = ({
                 lg: "flex",
               },
               visibility: { lg: monitorOpen ? "visible" : "hidden" },
+              // Space belongs to the open pane, so a closed one leaves no gap.
+              ml: { lg: monitorOpen ? PANE_GAP : 0 },
               flexDirection: "column",
               minWidth: 0,
               minHeight: 0,
@@ -1065,6 +1072,7 @@ export const TaskMonitorWorkspace = ({
                 lg: "flex",
               },
               visibility: { lg: sessionOpen ? "visible" : "hidden" },
+              ml: { lg: sessionOpen ? PANE_GAP : 0 },
               flexDirection: "column",
               minWidth: 0,
               minHeight: 0,
@@ -1072,9 +1080,6 @@ export const TaskMonitorWorkspace = ({
               overflow: "hidden",
             }}
           >
-            <Typography variant="h6" sx={{ px: 2, pt: 1 }}>
-              Active Session
-            </Typography>
             {sessionNode ? (
               <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
                 <TaskMonitorInspectorView
@@ -1086,13 +1091,16 @@ export const TaskMonitorWorkspace = ({
                 />
               </Box>
             ) : (
-              <Alert
-                severity="info"
-                data-testid="task-monitor-inspector-empty-selection"
-                sx={{ m: 2 }}
-              >
-                {sessionButton?.disabledReason}
-              </Alert>
+              <>
+                <ActiveSessionHeading />
+                <Alert
+                  severity="info"
+                  data-testid="task-monitor-inspector-empty-selection"
+                  sx={{ m: 2 }}
+                >
+                  {sessionButton?.disabledReason}
+                </Alert>
+              </>
             )}
           </Paper>
         </Box>

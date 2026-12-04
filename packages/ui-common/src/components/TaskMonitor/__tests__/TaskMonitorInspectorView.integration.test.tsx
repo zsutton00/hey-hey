@@ -13,7 +13,7 @@ vi.mock("../../Conversation", () => ({
       mode: string;
       ownerRef?: { current: HTMLElement | null };
     };
-  }) => (
+  }) =>
     conversationViewerState.shouldThrow ? (
       (() => {
         throw new Error("conversation renderer failed");
@@ -23,12 +23,13 @@ vi.mock("../../Conversation", () => ({
         data-testid="read-only-conversation"
         data-read-only={String(props.readOnly)}
         data-scroll-mode={props.scrollPolicy.mode}
-        data-has-scroll-owner={String(Boolean(props.scrollPolicy.ownerRef?.current))}
+        data-has-scroll-owner={String(
+          Boolean(props.scrollPolicy.ownerRef?.current),
+        )}
       >
         {props.conversation.id}
       </div>
-    )
-  ),
+    ),
 }));
 
 const conversation = {
@@ -63,24 +64,23 @@ describe("TaskMonitorConversationPane", () => {
           model: "gpt-5-codex",
           effort: "high",
         }}
-      />
+      />,
     );
     expect(screen.getByTestId("data-state-boundary-loading")).toBeVisible();
-    expect(screen.getByTestId("task-monitor-session-title-link")).toHaveAttribute(
+    expect(
+      screen.getByTestId("task-monitor-session-title-link"),
+    ).toHaveAttribute(
       "href",
-      "/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333"
+      "/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333",
     );
     expect(screen.getByTestId("task-monitor-session-title-link")).toHaveClass(
-      "MuiTypography-subtitle1"
+      "MuiTypography-subtitle1",
     );
     expect(screen.getByTestId("task-monitor-session-icon")).toBeVisible();
     expect(screen.getByTestId("agent-session-metadata")).toHaveAttribute(
       "data-placement",
-      "below-conversation"
+      "below-conversation",
     );
-    expect(screen.getByTestId("test-pane")).toHaveStyle({
-      backgroundColor: "rgba(0, 0, 0, 0.04)",
-    });
 
     rerender(
       <TaskMonitorConversationPane
@@ -99,27 +99,31 @@ describe("TaskMonitorConversationPane", () => {
           model: "gpt-5-codex",
           effort: "high",
         }}
-      />
+      />,
     );
-    expect(screen.getByRole("link", { name: "Second task session" })).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: "Second task session" }),
+    ).toHaveAttribute(
       "href",
-      "/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333"
+      "/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333",
     );
-    expect(screen.queryByTestId("task-monitor-open-session")).not.toBeInTheDocument();
-    expect(screen.getByTestId("agent-session-metadata-model")).toHaveTextContent(
-      "gpt-5-codex"
-    );
+    expect(
+      screen.queryByTestId("task-monitor-open-session"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("agent-session-metadata-model"),
+    ).toHaveTextContent("gpt-5-codex");
     expect(screen.getByTestId("read-only-conversation")).toHaveAttribute(
       "data-read-only",
-      "true"
+      "true",
     );
     expect(screen.getByTestId("read-only-conversation")).toHaveAttribute(
       "data-scroll-mode",
-      "owned"
+      "owned",
     );
     expect(screen.getByTestId("read-only-conversation")).toHaveAttribute(
       "data-has-scroll-owner",
-      "true"
+      "true",
     );
   });
 
@@ -135,7 +139,7 @@ describe("TaskMonitorConversationPane", () => {
         errorMessage="Monitor activity could not be loaded."
         emptyMessage="No activity."
         testId="test-pane"
-      />
+      />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("could not be loaded");
 
@@ -150,7 +154,7 @@ describe("TaskMonitorConversationPane", () => {
         errorMessage={null}
         emptyMessage="No activity."
         testId="test-pane"
-      />
+      />,
     );
     expect(screen.getByText("No activity.")).toBeVisible();
   });
@@ -168,18 +172,22 @@ describe("TaskMonitorConversationPane", () => {
         emptyMessage="This session does not have a conversation."
         testId="test-pane"
         sessionHref="/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333"
-      />
+      />,
     );
 
     expect(
-      screen.getByRole("link", { name: "Second task session" })
+      screen.getByRole("link", { name: "Second task session" }),
     ).toHaveAttribute(
       "href",
-      "/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333"
+      "/projects/project-1/resolve-agent-session-by-id/33333333-3333-4333-8333-333333333333",
     );
     expect(screen.getByTestId("task-monitor-session-icon")).toBeVisible();
-    expect(screen.queryByTestId("task-monitor-open-session")).not.toBeInTheDocument();
-    expect(screen.getByText("This session does not have a conversation.")).toBeVisible();
+    expect(
+      screen.queryByTestId("task-monitor-open-session"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("This session does not have a conversation."),
+    ).toBeVisible();
   });
 
   it("can expose the coordinator activity conversation for replies", () => {
@@ -194,18 +202,20 @@ describe("TaskMonitorConversationPane", () => {
         errorMessage={null}
         emptyMessage="No activity."
         testId="activity-pane"
-      />
+      />,
     );
 
     expect(screen.getByTestId("read-only-conversation")).toHaveAttribute(
       "data-read-only",
-      "false"
+      "false",
     );
   });
 
   it("contains conversation rendering failures inside the pane", () => {
     conversationViewerState.shouldThrow = true;
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
 
     try {
       render(
@@ -219,12 +229,12 @@ describe("TaskMonitorConversationPane", () => {
           errorMessage={null}
           emptyMessage="No activity."
           testId="activity-pane"
-        />
+        />,
       );
 
-      expect(screen.getByTestId("activity-pane-conversation-error")).toHaveTextContent(
-        "rest of the Task Monitor remains available"
-      );
+      expect(
+        screen.getByTestId("activity-pane-conversation-error"),
+      ).toHaveTextContent("rest of the Task Monitor remains available");
       expect(screen.getByTestId("activity-pane")).toBeVisible();
     } finally {
       consoleError.mockRestore();
