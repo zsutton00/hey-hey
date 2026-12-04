@@ -1,4 +1,4 @@
-name: Build images
+name: Build and publish candidate images
 run-name: Staging candidates — ${{ github.ref_name }}
 
 # Runs only when started by hand, from any branch.

@@ -1,4 +1,4 @@
-name: Generate contracts
+name: Generate contracts (reusable)
 
 # The one producer of generated contracts in a workflow run. Call it once, then
 # use ./.github/actions/restore-contracts in every job that needs the output.
