@@ -100,9 +100,6 @@ body {
 .landing-button:hover {
   background: #f2f2f2;
 }
-.landing-project-entry {
-  text-align: center;
-}
 .landing a:focus-visible,
 .landing button:focus-visible,
 .landing-footer a:focus-visible {

@@ -9,6 +9,7 @@ import { I18nextProvider } from "react-i18next";
 import { createTheme, ThemeProvider } from "@mui/material";
 import i18n from "@hey-hey/ui-common/i18n";
 import Home from "./Home";
+import { rememberSignIn } from "./Landing/signInMemory";
 import { PublicMarketingShell } from "../components/Layout/PublicMarketingShell";
 
 const capabilityRecords = [
@@ -89,7 +90,16 @@ vi.mock("@hey-hey/ui-common/context", () => ({
 }));
 
 vi.mock("@hey-hey/ui-common/animations", () => ({
-  FadeIn: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  FadeIn: ({
+    children,
+    onAnimationComplete,
+  }: {
+    children: React.ReactNode;
+    onAnimationComplete?: () => void;
+  }) => {
+    React.useEffect(() => onAnimationComplete?.(), [onAnimationComplete]);
+    return <>{children}</>;
+  },
   StaggerChildren: ({ children }: { children: React.ReactNode }) => (
     <>{children}</>
   ),
@@ -173,6 +183,7 @@ describe("Home", () => {
   beforeEach(() => {
     stubDemoAvailability(false);
     testState.user = null;
+    window.localStorage.clear();
     setMediaPreferences(false);
   });
 
@@ -412,20 +423,41 @@ describe("Home", () => {
     expect(screen.getByTestId("current-location")).toHaveTextContent("/demo");
   });
 
-  it("keeps Try demo out of the authenticated state", async () => {
+  it("keeps every card for a signed-in visitor and highlights My Projects", async () => {
     stubDemoAvailability(true);
     testState.user = { name: "Ada", userId: "ada" };
     renderHome();
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
-    await Promise.resolve();
 
     expect(
-      screen.queryByRole("link", { name: /Try demo/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Go to my projects" }),
+      await screen.findByRole("link", { name: /Try demo/ }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Join/ })).not.toHaveClass(
+      "landing-entry__card--highlighted",
+    );
+    const projects = screen.getByRole("link", {
+      name: /^My Projects Return to building/,
+    });
+    expect(projects).toHaveAttribute("href", "/home");
+    expect(projects).toHaveClass("landing-entry__card--highlighted");
   });
+
+  it.each([
+    [false, /^Join/],
+    [true, /^Sign in/],
+  ])(
+    "highlights by sign-in history when signed out (signed in before: %s)",
+    (signedInBefore, name) => {
+      if (signedInBefore) {
+        rememberSignIn(true);
+        rememberSignIn(false);
+      }
+      renderHome();
+
+      expect(screen.getByRole("link", { name })).toHaveClass(
+        "landing-entry__card--highlighted",
+      );
+    },
+  );
 
   it("keeps Try demo out of the welcome flow", async () => {
     stubDemoAvailability(true);
@@ -453,7 +485,7 @@ describe("Home", () => {
     const user = userEvent.setup();
     renderHome();
 
-    await user.click(screen.getByRole("button", { name: "Go to my projects" }));
+    await user.click(screen.getByRole("link", { name: /^My Projects/ }));
 
     expect(screen.getByTestId("current-location")).toHaveTextContent("/home");
   });
