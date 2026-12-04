@@ -182,6 +182,7 @@ const buildProps = (
   onPromptModelChange: vi.fn(),
   onPromptReasoningEffortChange: vi.fn(),
   onPromptFastModeChange: vi.fn(),
+  designCoverage: null,
   machines: [machine("machine-1", MachineExecutionReadinessState.Ready)],
   machineMode: "one",
   selectedMachineId: "machine-1",
@@ -392,10 +393,8 @@ describe("AgentSetupView", () => {
     );
 
     expect(
-      within(
-        screen.getByTestId("coding-method-card-split_by_function"),
-      ).getByText("Selected"),
-    ).toBeInTheDocument();
+      screen.getByTestId("coding-method-card-split_by_function"),
+    ).toHaveAttribute("aria-pressed", "true");
     expect(
       within(getServiceRow("service-1")).getByRole("checkbox"),
     ).toBeChecked();
@@ -1010,5 +1009,72 @@ describe("AgentSetupView while a new worktree name is open", () => {
 
     expect(screen.queryByTestId("work-in-new")).toBeNull();
     expect(submitButton()).toBeEnabled();
+  });
+});
+
+describe("AgentSetupView System Design coverage", () => {
+  const present = { on: "item" } as const;
+  const onFeature = { on: "feature", featureName: "Launch" } as const;
+  const designProps = {
+    compatibleSessionMethods: ["open", "design"],
+  } satisfies Partial<AgentSetupViewProps>;
+
+  it.each([
+    [null, null],
+    [present, null],
+    [null, present],
+    [present, onFeature],
+  ])("shows chips for diagram %o and mockup %o", (diagram, mockup) => {
+    render(
+      <AgentSetupView
+        {...buildProps({
+          ...designProps,
+          designCoverage: { diagram, mockup },
+        })}
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("coding-design-coverage-emphasis") !== null,
+    ).toBe(!diagram && !mockup);
+    const chip = screen.getByTestId("coding-design-coverage-diagram");
+    expect(chip).toHaveTextContent(diagram ? "✓Diagram" : "?Diagram");
+    expect(chip.getAttribute("title")).toBe(
+      diagram
+        ? "This item already has a diagram."
+        : "No diagram found yet for this item or its feature.",
+    );
+    expect(
+      screen.getByTestId("coding-design-coverage-mockup").getAttribute("title"),
+    ).toBe(
+      mockup === onFeature
+        ? "The Launch feature already has a mockup."
+        : mockup
+          ? "This item already has a mockup."
+          : "No mockup found yet for this item or its feature.",
+    );
+  });
+
+  it("drops the emphasis but keeps the chips when selected", () => {
+    render(
+      <AgentSetupView
+        {...buildProps({
+          ...designProps,
+          sessionMethod: "design",
+          designCoverage: { diagram: null, mockup: null },
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("coding-design-coverage")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-design-coverage-emphasis")).toBeNull();
+  });
+
+  it("shows nothing while coverage is unknown", () => {
+    render(<AgentSetupView {...buildProps(designProps)} />);
+
+    expect(screen.getByTestId("coding-method-card-design")).toBeEnabled();
+    expect(screen.queryByTestId("coding-design-coverage")).toBeNull();
+    expect(screen.queryByTestId("coding-design-coverage-emphasis")).toBeNull();
   });
 });
