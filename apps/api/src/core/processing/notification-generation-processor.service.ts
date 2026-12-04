@@ -1876,6 +1876,8 @@ export class NotificationGenerationProcessor {
     const linked = await this.prisma.db.report.findFirst({
       where: {
         organizationId,
+        // A notification never points its reader at a throwaway visual.
+        reportType: { not: 'INLINE_VISUAL' },
         reportEntities: {
           some: {
             entityId: {

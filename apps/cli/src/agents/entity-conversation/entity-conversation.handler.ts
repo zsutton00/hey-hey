@@ -302,6 +302,7 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
   public readonly launchEntity = 'required';
   public readonly implementationReadiness = 'none';
   public readonly graphResearchGuidance = true;
+  public readonly inlineVisualGuidance = true;
   public readonly epistemicCalibration = true;
   public readonly projectAssistant = {
     allowEdgeUpdates: false,

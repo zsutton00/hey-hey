@@ -33,6 +33,7 @@ export const dailySessionCoachHandler: UserLaunchablePromptTypeHandler<LocalDail
     launchEntity: 'none',
     implementationReadiness: 'none',
     graphResearchGuidance: true,
+    inlineVisualGuidance: true,
     epistemicCalibration: true,
     expectedResponseTypes: [],
     runnerKind: 'provider_session',

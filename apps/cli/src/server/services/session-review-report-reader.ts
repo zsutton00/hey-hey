@@ -81,7 +81,7 @@ export class SessionReviewReportReader {
           phase: SEEDED_PHASE,
           reportId: report.id,
           reportType: report.reportType,
-          summary: report.payload.summary ?? '',
+          summary: 'summary' in report.payload ? (report.payload.summary ?? '') : '',
           audience: report.audience === 'WORKFLOW_ONLY' ? 'INTERNAL' : 'EXTERNAL',
         });
       }

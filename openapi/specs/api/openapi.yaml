@@ -33842,6 +33842,8 @@ components:
       $ref: "../schemas/eval-runs.yaml#/EvalAttemptReportPayload"
     EvalHumanReviewReportPayload:
       $ref: "../schemas/eval-runs.yaml#/EvalHumanReviewReportPayload"
+    InlineVisualReportPayload:
+      $ref: "../schemas/reports.yaml#/InlineVisualReportPayload"
 
     # =============================================
     # Domain Event Schemas (referenced from events.yaml)

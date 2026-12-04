@@ -275,7 +275,11 @@ export const loadTaskMonitorCanonicalEvidence = async (
           listEnvelopeSchema(reportSchema),
           input.accessToken,
         );
-        return (reportList.data ?? []).map(
+        // Inline visuals illustrate a reply; they are not evidence of the work.
+        const evidenceReports = (reportList.data ?? []).filter(
+          (report) => report.reportType !== 'INLINE_VISUAL',
+        );
+        return evidenceReports.map(
           (report): TaskMonitorReportEvidence => ({
             id: report.id,
             reportType: report.reportType,

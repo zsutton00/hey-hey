@@ -80,6 +80,29 @@ const URL_ATTRIBUTES = new Set([
   "xlink:href",
 ]);
 
+const SVG_ANIMATION_ELEMENTS = new Set([
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+]);
+
+/**
+ * SVG animation can write a link target back after the attribute was removed.
+ * The target may be spelled `href` or with a namespace prefix.
+ */
+const animatesLinkTarget = (element: Element): boolean => {
+  if (!SVG_ANIMATION_ELEMENTS.has(element.localName.toLowerCase())) {
+    return false;
+  }
+  const target = Array.from(element.attributes).find(
+    (attribute) => attribute.name.toLowerCase() === "attributename",
+  );
+  const targetName = target?.value.trim().toLowerCase().split(":").pop();
+
+  return targetName === "href";
+};
+
 export const sanitizeHtmlCssSectionHtml = (html: string): string => {
   if (typeof DOMParser === "undefined") {
     return escapeHtml(html);
@@ -90,6 +113,10 @@ export const sanitizeHtmlCssSectionHtml = (html: string): string => {
     element.remove();
   });
   document.querySelectorAll("*").forEach((element) => {
+    if (animatesLinkTarget(element)) {
+      element.remove();
+      return;
+    }
     for (const attribute of Array.from(element.attributes)) {
       const name = attribute.name.toLowerCase();
       if (
@@ -126,10 +153,10 @@ const buildHtmlCssDocumentContent = (
   html: string,
   css: string,
   presentationStyle: HtmlCssHostTheme,
-  runtime?: HtmlCssHostRuntime
+  runtime?: HtmlCssHostRuntime,
 ): string =>
   `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${buildContentSecurityPolicy(
-    runtime?.nonce
+    runtime?.nonce,
   )}"><style data-host-theme="${presentationStyle}">${
     HTML_CSS_HOST_THEMES[presentationStyle]
   }</style><style data-authored-css>${escapeStyleEnd(css)}</style>${
@@ -143,12 +170,12 @@ const buildHtmlCssDocumentContent = (
 export const buildHtmlCssDocument = (
   html: string,
   css: string,
-  presentationStyle: HtmlCssHostTheme
+  presentationStyle: HtmlCssHostTheme,
 ): string => buildHtmlCssDocumentContent(html, css, presentationStyle);
 
 export const buildHtmlCssReviewDocument = (
   html: string,
   css: string,
   presentationStyle: HtmlCssHostTheme,
-  runtime: HtmlCssHostRuntime
+  runtime: HtmlCssHostRuntime,
 ): string => buildHtmlCssDocumentContent(html, css, presentationStyle, runtime);

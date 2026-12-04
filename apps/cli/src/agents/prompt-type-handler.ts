@@ -484,6 +484,12 @@ export interface PromptTypeHandler<TPayload> {
   /** Receives the model-gated epistemic-calibration snippet (free-form conversational assistants). */
   epistemicCalibration?: true;
 
+  /**
+   * Receives guidance on showing visuals inside a reply. Only for interactive
+   * conversation handlers whose Turns can call `create_report`.
+   */
+  inlineVisualGuidance?: true;
+
   /** `userMessage` is an optional guide for this handler, so an empty body is valid. */
   allowsEmptyUserMessage?: true;
 

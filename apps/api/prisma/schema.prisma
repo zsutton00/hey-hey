@@ -2469,6 +2469,7 @@ enum ReportType {
   EVAL_RUN
   EVAL_ATTEMPT
   EVAL_HUMAN_REVIEW
+  INLINE_VISUAL
 }
 
 enum ReportAudience {

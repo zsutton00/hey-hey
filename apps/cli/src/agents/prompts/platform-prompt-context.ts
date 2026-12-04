@@ -7,7 +7,7 @@ import type { AgentProviderId } from '../providers/provider-config';
  */
 export type SessionPromptDeclarations = Pick<
   PromptTypeHandler<unknown>,
-  'graphResearchGuidance' | 'epistemicCalibration'
+  'graphResearchGuidance' | 'epistemicCalibration' | 'inlineVisualGuidance'
 >;
 
 /** The session facts the platform system prompt is composed from. */
@@ -22,4 +22,5 @@ export const sessionPromptDeclarationsOf = (
 ): SessionPromptDeclarations => ({
   ...(handler.graphResearchGuidance ? { graphResearchGuidance: true as const } : {}),
   ...(handler.epistemicCalibration ? { epistemicCalibration: true as const } : {}),
+  ...(handler.inlineVisualGuidance ? { inlineVisualGuidance: true as const } : {}),
 });

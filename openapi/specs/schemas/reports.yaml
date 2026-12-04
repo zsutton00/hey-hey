@@ -161,6 +161,7 @@ ReportType:
     - EVAL_RUN
     - EVAL_ATTEMPT
     - EVAL_HUMAN_REVIEW
+    - INLINE_VISUAL
 
 ReportAudience:
   type: string
@@ -2772,6 +2773,41 @@ CompetitiveAnalysisReportPayload:
             type: string
             minLength: 1
 
+InlineVisualReportPayload:
+  type: object
+  description: >
+    Payload for INLINE_VISUAL reports: a small, informal illustration an agent
+    places inside a reply. It is not a Mockup and is never reused as project
+    knowledge, so it carries no handoff summary. The HTML and CSS render in an
+    isolated document where scripts, links and external resources do not work.
+    Write inline SVG directly in `html`.
+  required:
+    - reportType
+    - fidelity
+    - html
+    - css
+  properties:
+    reportType:
+      type: string
+      enum:
+        - INLINE_VISUAL
+    fidelity:
+      type: string
+      description: >
+        `sketch` conveys a rough idea in the hand-drawn Mockup style.
+        `accurate` shows what the thing is meant to look like, with the
+        authored styling on a neutral base.
+      enum:
+        - sketch
+        - accurate
+    html:
+      type: string
+      minLength: 1
+      description: Body markup, including any inline SVG.
+    css:
+      type: string
+      description: Styles for the markup. May be empty.
+
 ReportPayload:
   oneOf:
     - $ref: "#/EvidencePipelineReportPayload"
@@ -2801,6 +2837,7 @@ ReportPayload:
     - $ref: "./eval-runs.yaml#/EvalRunReportPayload"
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
+    - $ref: "#/InlineVisualReportPayload"
   discriminator:
     propertyName: reportType
     mapping:
@@ -2831,6 +2868,7 @@ ReportPayload:
       EVAL_RUN: "./eval-runs.yaml#/EvalRunReportPayload"
       EVAL_ATTEMPT: "./eval-runs.yaml#/EvalAttemptReportPayload"
       EVAL_HUMAN_REVIEW: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
+      INLINE_VISUAL: "#/InlineVisualReportPayload"
 
 OtherReportPayload:
   oneOf:
@@ -2860,6 +2898,7 @@ OtherReportPayload:
     - $ref: "./eval-runs.yaml#/EvalRunReportPayload"
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
+    - $ref: "#/InlineVisualReportPayload"
 
 CreateReportEntityDto:
   type: object
@@ -3027,6 +3066,7 @@ CreateReportDtoOther:
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
+              INLINE_VISUAL,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -3370,6 +3410,7 @@ ReportDtoOther:
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
+              INLINE_VISUAL,
             ]
         payload:
           $ref: "#/OtherReportPayload"
