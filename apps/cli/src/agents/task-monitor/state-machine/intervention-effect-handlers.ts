@@ -16,10 +16,6 @@ import {
 import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
 import { toTaskMonitorInterventionMessage } from '../task-monitor-intervention-message';
 import {
-  isTaskMonitorPermissionDecision,
-  type TaskMonitorPermissionDecision,
-} from '../task-monitor-permission-decision';
-import {
   MONITOR_PERMISSION_DECISION_DEADLINE_MS,
   monitorDecisionDueAt,
   type ApplyTaskMonitorDecisionEffect,
@@ -397,7 +393,6 @@ export class TaskMonitorPermissionDecisionEffectHandler implements EffectHandler
   public constructor(
     private readonly coordinatorRunner: TaskMonitorCoordinatorRunner,
     private readonly decisionStore: TaskMonitorDecisionStore,
-    private readonly runRegistry: RunRegistry,
     private readonly logger: ServerLogger,
     private readonly now: () => number = Date.now,
   ) {}
@@ -420,32 +415,7 @@ export class TaskMonitorPermissionDecisionEffectHandler implements EffectHandler
     const outcome = effect.monitorPaused
       ? this.pausedEscalation(effect, logContext)
       : await this.decide(effect, attemptId, logContext);
-    if (outcome.type === 'MONITOR_PERMISSION_ESCALATED' && effect.requestKind === 'SERVICE_SCOPE') {
-      this.handServiceScopeToHuman(effect, outcome.reason, logContext);
-    }
-
     return { status: 'succeeded', outcome };
-  }
-
-  /**
-   * The Run owns a Service scope request and already shows it to the person; an escalation moves
-   * the Run's wait from the monitor to them. When the Run is gone, restoring it from its persisted
-   * request waits on the person, so there is nothing further to hand over.
-   */
-  private handServiceScopeToHuman(
-    effect: DecideTaskMonitorPermissionEffect,
-    reason: string,
-    logContext: Record<string, string>,
-  ): void {
-    const run = this.runRegistry.get(effect.runId);
-    if (!run || run.agentSessionId !== effect.agentSessionId) {
-      this.logger.warn('task_monitor.service_scope.handoff_owner_missing', {
-        ...logContext,
-        reason,
-      });
-      return;
-    }
-    run.serviceScopeCoordinator.handToHuman(effect.providerActionId, reason);
   }
 
   /** A paused monitor decides nothing: the request goes to the person without asking it. */
@@ -492,6 +462,10 @@ export class TaskMonitorPermissionDecisionEffectHandler implements EffectHandler
       }
 
       const result = await this.waitWithinDeadline(identity.runId, effect);
+      if (this.decisionStore.hasAccepted(identity.runId, attemptId)) {
+        return { type: 'COORDINATOR_TURN_ENDED', taskMonitorId: effect.taskMonitorId, attemptId };
+      }
+
       if (result === DEADLINE) {
         return this.failed(
           effect,
@@ -506,22 +480,11 @@ export class TaskMonitorPermissionDecisionEffectHandler implements EffectHandler
           logContext,
         );
       }
-      if (result.status === 'TURN_SETTLED') {
-        return this.failed(
-          effect,
-          `the monitor's turn ended without a decision (${result.terminalOutcome})`,
-          logContext,
-        );
-      }
-      if (!isTaskMonitorPermissionDecision(result.decision)) {
-        return this.failed(
-          effect,
-          `the monitor answered with ${result.decision.action}, which does not decide a permission request`,
-          logContext,
-        );
-      }
-
-      return this.outcomeFor(effect, result.decision);
+      return this.failed(
+        effect,
+        `the monitor's turn ended without a decision (${result.terminalOutcome})`,
+        logContext,
+      );
     } catch (error) {
       return this.failed(
         effect,
@@ -547,29 +510,6 @@ export class TaskMonitorPermissionDecisionEffectHandler implements EffectHandler
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  private outcomeFor(
-    effect: DecideTaskMonitorPermissionEffect,
-    decision: TaskMonitorPermissionDecision,
-  ): TaskMonitorMachineEffectOutcome {
-    if (decision.action === 'ESCALATE_PERMISSION') {
-      return this.escalation(effect, decision.rationale);
-    }
-
-    const decidedAt = this.now();
-    const approved = decision.action === 'APPROVE_PERMISSION';
-    return {
-      type: 'MONITOR_PERMISSION_DECIDED',
-      taskMonitorId: effect.taskMonitorId,
-      interventionId: effect.interventionId,
-      providerActionId: effect.providerActionId,
-      fingerprint: effect.fingerprint,
-      resolution: approved ? 'APPROVE' : 'DENY',
-      providerDecision: approved ? 'approve' : 'deny',
-      rationale: decision.rationale,
-      decidedAt: new Date(decidedAt).toISOString(),
-    };
   }
 
   private failed(
@@ -830,6 +770,7 @@ export class TaskMonitorPermissionRecordEffectHandler implements EffectHandler<
   public constructor(
     private readonly poster: MessagePoster,
     private readonly logger: ServerLogger,
+    private readonly runRegistry?: RunRegistry,
   ) {}
 
   public async execute(
@@ -848,6 +789,13 @@ export class TaskMonitorPermissionRecordEffectHandler implements EffectHandler<
       interventionId: effect.interventionId,
       providerActionId: effect.providerActionId,
     };
+
+    if (effect.serviceScopeHandoff) {
+      const run = this.runRegistry?.get(effect.serviceScopeHandoff.runId);
+      if (run?.agentSessionId === effect.serviceScopeHandoff.agentSessionId) {
+        run.serviceScopeCoordinator.handToHuman(effect.providerActionId, effect.rationale);
+      }
+    }
 
     if (effect.conversationId === null) {
       const reason = 'the Task Monitor has no conversation to record the decision in';
@@ -874,7 +822,10 @@ export class TaskMonitorPermissionRecordEffectHandler implements EffectHandler<
         organizationId: effect.organizationId,
         projectId: effect.projectId,
         conversationId: effect.conversationId,
-        dto: toTaskMonitorPermissionDecidedMessage(effect.projectId, record),
+        dto: {
+          ...toTaskMonitorPermissionDecidedMessage(effect.projectId, record),
+          idempotencyKey: `task-monitor-permission-decision:${execution.effectId}`,
+        },
         stamp: null,
       });
       this.logger.info('task_monitor.permission_decision.recorded', logContext);

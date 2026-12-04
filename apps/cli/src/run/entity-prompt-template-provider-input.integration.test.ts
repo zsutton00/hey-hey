@@ -178,7 +178,10 @@ const loadedContextFor = (entry: CanonicalCase): LoadedEntityPromptContext => ({
 });
 
 const resolveProviderInput = async (entry: CanonicalCase) => {
-  const auth = new SubmissionToolAuth(createTestOAuthClient());
+  const auth = new SubmissionToolAuth(
+    createTestOAuthClient(),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
   const loader = new EntityContextLoader({
     auth,
     apiBaseUrl: 'https://api.test.local',

@@ -18,7 +18,10 @@ const tokenWithOrg = (org: string): string =>
 const TOKEN = tokenWithOrg('org-42');
 
 const makeAuth = (token: string): SubmissionToolAuth =>
-  new SubmissionToolAuth(createProviderTestOAuthClient({ success: true, data: token }));
+  new SubmissionToolAuth(
+    createProviderTestOAuthClient({ success: true, data: token }),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
 
 const okSearch = (rows: unknown): SearchMessagesApiClient => ({
   searchConversationMessages: vi.fn().mockResolvedValue({

@@ -21,6 +21,7 @@ import {
   COORDINATOR_RECOVERY_UNDELIVERED_GUIDANCE,
 } from '../agents/task-monitor/task-monitor-coordinator-recovery';
 import { currentJudgmentRequest } from '../agents/task-monitor/state-machine/current-judgment-request';
+import { legalTaskMonitorEvents } from '../agents/task-monitor/state-machine/legal-events';
 
 type Snapshot = MachineSnapshot<string, TaskMonitorMachineState, TaskMonitorMachineContext>;
 type LifecycleActions = TaskMonitorStateProjection['availableActions'];
@@ -33,23 +34,30 @@ const PENDING_JUDGMENT_GUIDANCE =
   "Reply to the coordinator's request in the monitor's coordinator conversation to continue the work, or stop the monitor.";
 
 /**
- * Lifecycle commands the machine admits in its committed regions. STOP is
- * handled by RUNNING itself; PAUSE by ACTIVE and RESUMING control; a
- * retryable launch admits START in its work region whatever the control
- * region; otherwise PAUSED control admits RESUME.
+ * Lifecycle commands the machine admits in its committed state, asked of the machine through the
+ * same legal-event computation the monitor agent's tool uses, so the two cannot drift. Judgment
+ * and permission answers are published as pending judgment, not as lifecycle actions. A retryable
+ * launch continues through START; otherwise RESUME continues a paused or pausing monitor.
  */
-const admittedActions = (running: RunningRegions | null): LifecycleActions => {
-  if (!running) {
-    return [];
-  }
+const admittedActions = (snapshot: Snapshot): LifecycleActions => {
+  const admitted = new Set(
+    legalTaskMonitorEvents(snapshot, null)
+      .filter(({ actor }) => actor === 'user')
+      .map(({ type }) => type),
+  );
+  const running = typeof snapshot.state === 'object' ? snapshot.state.RUNNING : null;
+  const retryableRecovery = running?.work === 'RETRYABLE_LAUNCH' && admitted.has('START');
 
-  const actions: LifecycleActions = [{ kind: 'STOP', command: 'STOP' }];
-  if (running.control === 'ACTIVE' || running.control === 'RESUMING') {
+  const actions: LifecycleActions = [];
+  if (admitted.has('STOP')) {
+    actions.push({ kind: 'STOP', command: 'STOP' });
+  }
+  if (admitted.has('PAUSE')) {
     actions.push({ kind: 'PAUSE', command: 'PAUSE' });
   }
-  if (running.work === 'RETRYABLE_LAUNCH') {
+  if (retryableRecovery) {
     actions.push({ kind: 'RETRYABLE_RECOVERY', command: 'START' });
-  } else if (running.control === 'PAUSED') {
+  } else if (admitted.has('RESUME')) {
     actions.push({ kind: 'PAUSED_CONTINUATION', command: 'RESUME' });
   }
 
@@ -184,10 +192,8 @@ const pendingPermissionJudgment = (
   };
 };
 
-export const taskMonitorStateProjection = ({
-  state,
-  context,
-}: Snapshot): TaskMonitorStateProjection => {
+export const taskMonitorStateProjection = (snapshot: Snapshot): TaskMonitorStateProjection => {
+  const { state, context } = snapshot;
   const running = typeof state === 'object' ? state.RUNNING : null;
   const execution = running
     ? {
@@ -202,7 +208,7 @@ export const taskMonitorStateProjection = ({
         work: null,
         intervention: null,
       };
-  const availableActions = admittedActions(running);
+  const availableActions = admittedActions(snapshot);
   const failure =
     coordinatorRecoveryFailure(context, running) ??
     retryableLaunchFailure(context) ??

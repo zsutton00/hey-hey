@@ -69,81 +69,25 @@ function startTrigger(id: string, sourceUserMessageId: string) {
   } as unknown as MessageResponseDto;
 }
 
-const summaryOf = (
-  messages: readonly MessageResponseDto[],
-  requestMessageIds?: readonly string[],
-) => latestOpenItemsTriageResult(messages, requestMessageIds)?.payload.summary;
+describe("latestOpenItemsTriageResult", () => {
+  const summaryOf = (messages: readonly MessageResponseDto[]) =>
+    latestOpenItemsTriageResult(messages)?.payload.summary;
 
-describe("latestOpenItemsTriageResult review correlation", () => {
-  const history = [request("old-request"), reply("old", "old-request", "Old")];
-
-  it("keeps the canonical route's latest-reply behaviour without a review", () => {
-    expect(summaryOf(history)).toBe("Old");
+  it("finds the result whichever row the server parented it to", () => {
+    expect(
+      summaryOf([request("fresh"), reply("first", "narration", "First")]),
+    ).toBe("First");
   });
 
-  it("ignores older persisted replies in a reused conversation", () => {
+  it("takes the newest result after a follow-up", () => {
     expect(
-      summaryOf([...history, request("fresh")], ["fresh"]),
-    ).toBeUndefined();
-    expect(
-      summaryOf(
-        [...history, request("fresh"), reply("new", "fresh", "New")],
-        ["fresh"],
-      ),
-    ).toBe("New");
-  });
-
-  it("ignores late output answering a discarded review's request", () => {
-    expect(
-      summaryOf(
-        [...history, request("fresh"), reply("late", "old-request", "Late")],
-        ["fresh"],
-      ),
-    ).toBeUndefined();
-  });
-
-  it("correlates a launching send through its start-run trigger's USER row", () => {
-    const messages = [
-      request("kickoff"),
-      startTrigger("trigger", "kickoff"),
-      reply("first", "kickoff", "First"),
-    ];
-    expect(summaryOf(messages, ["trigger"])).toBe("First");
-    expect(
-      summaryOf(
-        [
-          startTrigger("trigger", "kickoff"),
-          reply("direct", "trigger", "Direct"),
-        ],
-        ["trigger"],
-      ),
-    ).toBe("Direct");
-  });
-
-  it("includes follow-up replies within the open review", () => {
-    expect(
-      summaryOf(
-        [
-          request("fresh"),
-          reply("first", "fresh", "First"),
-          request("follow"),
-          reply("second", "follow", "Second"),
-        ],
-        ["fresh", "follow"],
-      ),
+      summaryOf([
+        request("fresh"),
+        reply("first", "fresh", "First"),
+        request("follow"),
+        reply("second", "follow", "Second"),
+      ]),
     ).toBe("Second");
-  });
-
-  it("replaces the correlation set on Run Again", () => {
-    const messages = [
-      request("fresh"),
-      reply("first", "fresh", "First"),
-      request("again"),
-    ];
-    expect(summaryOf(messages, ["again"])).toBeUndefined();
-    expect(
-      summaryOf([...messages, reply("rerun", "again", "Rerun")], ["again"]),
-    ).toBe("Rerun");
   });
 });
 

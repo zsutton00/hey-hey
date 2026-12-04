@@ -13,6 +13,8 @@ import { EntityIcon } from "../Entity";
 import { RenderErrorBoundary } from "../shared/RenderErrorBoundary";
 
 export interface TaskMonitorConversationPaneProps {
+  /** Names the surrounding pane; shares its line with the session link. */
+  heading?: string;
   title: string;
   conversation: ConversationResponseDto | null;
   project: ProjectResponseDto | null;
@@ -30,6 +32,7 @@ export interface TaskMonitorConversationPaneProps {
 }
 
 export const TaskMonitorConversationPane = ({
+  heading,
   title,
   conversation,
   project,
@@ -62,8 +65,7 @@ export const TaskMonitorConversationPane = ({
         boxSizing: "border-box",
         overflow: "hidden",
         p: 2,
-        backgroundColor: sessionHref ? "action.hover" : undefined,
-        borderRadius: sessionHref ? 1 : undefined,
+        pt: heading ? 1 : 2,
       }}
     >
       <Stack
@@ -72,6 +74,16 @@ export const TaskMonitorConversationPane = ({
         spacing={1}
         sx={sessionHref ? { pb: 0.5 } : undefined}
       >
+        {heading ? (
+          <Typography variant="h6" noWrap sx={{ flexShrink: 0 }}>
+            {heading}
+          </Typography>
+        ) : null}
+        {heading && sessionHref ? (
+          <Typography aria-hidden="true" color="text.secondary">
+            -
+          </Typography>
+        ) : null}
         {sessionHref ? (
           <Link
             href={sessionHref}
@@ -105,7 +117,7 @@ export const TaskMonitorConversationPane = ({
               {title}
             </Box>
           </Link>
-        ) : (
+        ) : heading ? null : (
           <Typography variant="h6" sx={{ flex: 1 }}>
             {title}
           </Typography>
@@ -147,9 +159,13 @@ export const TaskMonitorConversationPane = ({
                 timelineAnimationMode="none"
                 scrollPolicy={scrollPolicy}
                 slotProps={{
+                  // The pane is the surface; the viewer draws no frame of its own.
                   paper: {
+                    elevation: 0,
                     sx: {
                       background: "transparent",
+                      border: "none",
+                      borderRadius: 0,
                     },
                   },
                 }}

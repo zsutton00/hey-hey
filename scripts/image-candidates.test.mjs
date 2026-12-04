@@ -28,12 +28,15 @@ test("release pushes always select the complete CLI image bundle", () => {
   }
 });
 
-test("release builds merge both architectures and declare them in the CLI manifest", () => {
+test("manual image builds support both architectures", () => {
   const workflow = fs.readFileSync(
     new URL("../.github/workflows/publish-images.yml", import.meta.url),
     "utf8",
   );
-  assert.match(workflow, /REF: \$\{\{ github.ref \}\}/);
+  assert.match(
+    workflow,
+    /dual_arch:\n[^\n]+\n\s+type: boolean\n\s+default: false/,
+  );
   assert.match(
     workflow,
     /platform: .*startsWith\(github.ref, 'refs\/heads\/release\/'\).*\["linux\/amd64","linux\/arm64"\]/,
@@ -58,7 +61,7 @@ test("release builds merge both architectures and declare them in the CLI manife
       .find((line) => line.trim().startsWith(`${key}:`));
     assert.ok(
       line?.includes(
-        "startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')",
+        "inputs.dual_arch || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')",
       ),
     );
   }
@@ -82,33 +85,17 @@ test("a release reuses candidate images unless something they are built from cha
   );
 });
 
-test("CLI publication accepts both release conventions and rejects other refs", () => {
+test("CLI publication uses the selected revision independent of branch naming", () => {
   const workflow = fs.readFileSync(
     new URL("../.github/workflows/release-cli.yml", import.meta.url),
     "utf8",
   );
-  const guard = workflow.match(/run: '(\[\[ .* \]\])'/)?.[1];
-  assert.ok(guard);
-
-  for (const ref of [
-    "refs/heads/release/2026-11-11",
-    "refs/heads/release-1-3-2",
-  ]) {
-    execFileSync("bash", ["-c", guard], { env: { ...process.env, REF: ref } });
-  }
-
-  for (const ref of [
-    "refs/heads/dev",
-    "refs/heads/main",
-    "refs/tags/release-1-3-2",
-    "refs/heads/release-",
-  ]) {
-    assert.throws(() =>
-      execFileSync("bash", ["-c", guard], {
-        env: { ...process.env, REF: ref },
-      }),
-    );
-  }
+  assert.doesNotMatch(workflow, /refs\/heads\/release/);
+  assert.match(workflow, /ref: \$\{\{ github.sha \}\}/);
+  assert.match(
+    workflow,
+    /require-current-images\.mjs "\$CANDIDATE" "\$GITHUB_SHA"/,
+  );
 });
 
 test("the CLI manifest writer and verifier preserve all image digests and both architectures", () => {
@@ -227,7 +214,11 @@ test("single workflow gates publication on one build and smoke", () => {
     new URL("../.github/workflows/publish-images.yml", import.meta.url),
     "utf8",
   );
-  assert.match(workflow, /branches: \["release\/\*\*", "release-\*\*"\]/);
+  assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(
+    workflow,
+    /^  (?:push|pull_request|pull_request_target):/m,
+  );
   assert.match(workflow, /needs: select\n/);
   assert.match(workflow, /outputs.images != '\[\]'/);
   assert.match(workflow, /cancel-in-progress: true/);

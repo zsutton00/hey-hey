@@ -49,7 +49,8 @@ import {
 } from './input-admission-codec';
 import type { OperationTimelineRegistry } from './operation-timeline';
 import { projectionDiagnostics } from './projection-diagnostics';
-import { startupFailureCause } from '../../run/failure-message';
+import { startupFailureDetails } from '../../run/failure-message';
+import { describeCause } from '../../run/preparation-failure';
 
 const id = z.string().uuid();
 const isTerminalInputDeliveryRejection = (error: unknown): boolean =>
@@ -601,7 +602,7 @@ export class InputAdmissionLifecycle implements RunFollowUpAdmission {
             ...(error instanceof MissingServiceBindingError ||
             error instanceof RunAttachmentNotFoundError
               ? {}
-              : { cause: startupFailureCause(error), reference: `run ${picked.runId}` }),
+              : { ...startupFailureDetails(error), reference: `run ${picked.runId}` }),
             inert: session?.inert === true,
             serviceNames,
           });
@@ -621,6 +622,7 @@ export class InputAdmissionLifecycle implements RunFollowUpAdmission {
           admissionId: picked.admissionId,
           ...(error instanceof LocalAgentApiError ? { code: error.code } : {}),
           error: error instanceof Error ? error.message : String(error),
+          ...describeCause(error),
         },
       );
       // Nothing else re-offers a picked input whose delivery failed transiently.

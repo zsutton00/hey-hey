@@ -1,5 +1,4 @@
 import type { TaskMonitorCoordinatorValidationFailure } from '@hey-hey/contracts/agent-bridge';
-import type { LocalTaskMonitorCoordinatorDecision } from '@hey-hey/contracts/agent-bridge';
 import type { ServerLogger } from '../../server/logger';
 import type {
   SettledTurnMonitorEvent,
@@ -8,10 +7,6 @@ import type {
 import type { ManagedTurnTerminalOutcome } from '../../turn/turn';
 
 export type TaskMonitorDecisionResult =
-  | {
-      status: 'DECISION';
-      decision: LocalTaskMonitorCoordinatorDecision;
-    }
   | {
       status: 'INVALID';
       reason: string;
@@ -29,9 +24,7 @@ interface PendingWaiter {
 
 /**
  * The coordinator Run is only an execution container. This store is the
- * narrow handoff that resolves from either typed assistant output or the
- * canonical terminal lifecycle. Keeping those outcomes explicit prevents a
- * completed coordinator Turn from being mistaken for a valid decision.
+ * process-local owner for Turn settlement and completion validation. The machine owns accepted decisions.
  */
 export class TaskMonitorDecisionStore {
   private readonly results = new Map<string, TaskMonitorDecisionResult>();
@@ -39,7 +32,8 @@ export class TaskMonitorDecisionStore {
   private readonly currentKeys = new Map<string, string>();
   private readonly currentAttemptIds = new Map<string, string>();
   private readonly expectedTurns = new Map<string, string | null>();
-  private readonly publicationReservations = new Set<string>();
+  private readonly acceptedRequests = new Set<string>();
+  private readonly closedRequests = new Set<string>();
   private readonly unsubscribe: () => void;
 
   public constructor(
@@ -61,7 +55,8 @@ export class TaskMonitorDecisionStore {
     else this.currentAttemptIds.delete(runId);
     if (attemptId) this.expectedTurns.set(key, null);
     const priorResult = this.results.delete(key);
-    this.publicationReservations.delete(key);
+    this.closedRequests.delete(key);
+    this.acceptedRequests.delete(runId);
     this.currentKeys.set(runId, key);
     this.logger.debug('task_monitor.decision_store.bound', {
       runId,
@@ -79,27 +74,8 @@ export class TaskMonitorDecisionStore {
     this.logger.debug('task_monitor.decision_store.publish.received', {
       runId,
       resultStatus: result.status,
-      ...(result.status === 'DECISION' ? { action: result.decision.action } : {}),
     });
     this.resolve(runId, result);
-  }
-
-  public reservePublication(runId: string, attemptId?: string): boolean {
-    if (attemptId && this.currentAttemptIds.get(runId) !== attemptId) return false;
-    const key = this.keyFor(runId);
-    if (this.results.has(key) || this.publicationReservations.has(key)) {
-      this.logger.debug('task_monitor.decision_store.publication.duplicate', { runId });
-      return false;
-    }
-    this.publicationReservations.add(key);
-    this.logger.debug('task_monitor.decision_store.publication.reserved', { runId });
-    return true;
-  }
-
-  public releasePublication(runId: string): void {
-    const key = this.keyFor(runId);
-    this.publicationReservations.delete(key);
-    this.logger.debug('task_monitor.decision_store.publication.released', { runId });
   }
 
   public wait(runId: string): Promise<TaskMonitorDecisionResult> {
@@ -130,6 +106,32 @@ export class TaskMonitorDecisionStore {
 
   public isCurrentAttempt(runId: string, attemptId: string): boolean {
     return this.currentAttemptIds.get(runId) === attemptId;
+  }
+
+  public markAccepted(runId: string, attemptId: string): void {
+    if (this.isCurrentAttempt(runId, attemptId)) {
+      this.acceptedRequests.add(runId);
+    }
+  }
+
+  public hasAccepted(runId: string, attemptId: string): boolean {
+    return this.isCurrentAttempt(runId, attemptId) && this.acceptedRequests.has(runId);
+  }
+
+  /**
+   * The machine no longer asks what the current attempt's turn was opened to answer, so the turn
+   * may end without a decision. The waiting effect still settles from the Turn's own lifecycle.
+   */
+  public closeRequest(runId: string, attemptId: string): void {
+    if (!this.isCurrentAttempt(runId, attemptId)) return;
+    const key = this.keyFor(runId);
+    if (this.closedRequests.has(key)) return;
+    this.closedRequests.add(key);
+    this.logger.info('task_monitor.decision_store.request_closed', { runId, attemptId });
+  }
+
+  public isRequestClosed(runId: string, attemptId: string): boolean {
+    return this.isCurrentAttempt(runId, attemptId) && this.closedRequests.has(this.keyFor(runId));
   }
 
   public bindTurn(runId: string, attemptId: string, turnId: string): void {
@@ -170,7 +172,6 @@ export class TaskMonitorDecisionStore {
 
   private resolve(runId: string, result: TaskMonitorDecisionResult): void {
     const key = this.keyFor(runId);
-    this.publicationReservations.delete(key);
     if (this.results.has(key)) {
       this.logger.debug('task_monitor.decision_store.publish.duplicate', {
         runId,

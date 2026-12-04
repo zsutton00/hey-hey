@@ -1,0 +1,384 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MonitorCommandBody1 as MonitorCommandBody } from '@hey-hey/contracts/agent-bridge';
+
+import { MachineRegistry, MachineRuntime, MachineStateStore } from '../../state-machine';
+import { NOOP_LOGGER, type ServerLogger } from '../../server/logger';
+import { TaskMonitorManagedTurnRuntime } from '../../server/task-monitor-managed-turn-runtime';
+import type { Request, Response } from 'express';
+import { createTestMessagePoster, createTestRunRegistry } from '../../run/run.test-support';
+import type { Run } from '../../run/run';
+import { SubmissionToolsHttpController } from '../submission-tools/http-mcp';
+import { SubmissionToolRegistry } from '../submission-tools/registry';
+import { SubmissionToolCorrectableError } from '../submission-tools/types';
+import { TaskMonitorEventTool } from './monitor-event-tool';
+import { TaskMonitorDecisionStore } from './task-monitor-decision-store';
+import { TaskMonitorHandler } from './task-monitor.handler';
+import {
+  createTaskMonitorDefinition,
+  taskMonitorStateStoreCodec,
+  type TaskMonitorMachineRegistry,
+  type TaskMonitorStateStore,
+} from './state-machine/machine';
+
+const MONITOR_ID = '40000000-0000-4000-8000-000000000004';
+const directories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    directories.splice(0).map((directory) => fs.rm(directory, { recursive: true })),
+  );
+});
+
+const startCommand = (): MonitorCommandBody => ({
+  version: 1,
+  kind: 'task_monitor_command',
+  commandId: '10000000-0000-4000-8000-000000000001',
+  createdAt: '2026-11-26T00:00:00.000Z',
+  expiresAt: '2026-11-26T00:15:00.000Z',
+  organizationId: '20000000-0000-4000-8000-000000000002',
+  projectId: '30000000-0000-4000-8000-000000000003',
+  target: { workItemType: 'TASK_MONITOR', workItemId: MONITOR_ID },
+  command: {
+    cause: 'START',
+    launchConfig: {
+      taskId: '60000000-0000-4000-8000-000000000006',
+      method: 'quick',
+      provider: 'codex',
+      model: 'gpt-5.6',
+      reasoningEffort: 'high',
+    },
+  },
+});
+
+/** A started monitor in its real store, loading its plan, with nothing awaiting the agent. */
+const startedMonitor = async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'heyhey-monitor-event-tool-'));
+  directories.push(directory);
+  const store: TaskMonitorStateStore = new MachineStateStore(
+    path.join(directory, 'machines.json'),
+    taskMonitorStateStoreCodec,
+  );
+  const registry: TaskMonitorMachineRegistry = new MachineRegistry(new MachineRuntime(store));
+  registry.register(createTaskMonitorDefinition());
+  const start = startCommand();
+  await registry.admit(
+    { machineType: 'TASK_MONITOR', instanceId: MONITOR_ID },
+    start.commandId,
+    start,
+  );
+
+  const logger = {
+    ...NOOP_LOGGER,
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => logger,
+  } as unknown as ServerLogger;
+  const decisionStore = new TaskMonitorDecisionStore(
+    NOOP_LOGGER,
+    new TaskMonitorManagedTurnRuntime(NOOP_LOGGER),
+  );
+  const tool = new TaskMonitorEventTool(decisionStore, logger);
+  tool.bindMachine(registry, store);
+
+  return { tool, decisionStore, logger, store };
+};
+
+/** Commits a provider permission request the monitor holds for the agent. */
+const holdPermissionRequest = async (store: TaskMonitorStateStore, fingerprint: string) => {
+  const stored = await store.findByInstanceId(MONITOR_ID);
+  if (!stored) throw new Error('Expected a started monitor.');
+  const { snapshot } = stored;
+  const state = {
+    RUNNING: {
+      control: 'ACTIVE',
+      work: 'OBSERVING_RUN',
+      intervention: 'PENDING',
+      input: 'WAITING_FOR_INPUT',
+    },
+  } as const;
+
+  await store.commit({
+    expectedRevision: snapshot.revision,
+    eventType: 'EXACT_ACTION_REQUIRED',
+    priorRevision: snapshot.revision,
+    priorState: snapshot.state,
+    result: {
+      status: 'accepted',
+      ingressId: `permission-request-${fingerprint}`,
+      effects: [],
+      snapshot: {
+        identity: snapshot.identity,
+        revision: snapshot.revision + 1,
+        state,
+        context: {
+          ...snapshot.context,
+          activeRunAgentSessionId: 'agent-session-1',
+          pendingIntervention: {
+            interventionId: 'intervention-1',
+            providerActionId: 'provider-action-1',
+            providerSessionId: 'provider-session-1',
+            runId: 'coding-run-1',
+            agentSessionId: 'agent-session-1',
+            action: 'Bash',
+            target: 'pnpm test',
+            fingerprint,
+            createdAt: '2026-11-26T00:00:00.000Z',
+            expiresAt: null,
+            owner: 'MONITOR',
+            decision: null,
+            applicationFailure: null,
+          },
+        },
+      },
+    },
+  });
+};
+
+const permissionTurn = {
+  monitorId: MONITOR_ID,
+  cause: 'PERMISSION_REQUEST',
+  correlationId: 'intervention-1',
+  coordinatorAttemptId: 'attempt-1',
+  monitoredPermissionRequest: { interventionId: 'intervention-1', fingerprint: 'fingerprint-1' },
+};
+
+/** Calls the tool the way a provider does, through the Run's tool endpoint. */
+const callEndpoint = async (
+  tool: TaskMonitorEventTool,
+  logger: ServerLogger,
+  args: Record<string, unknown>,
+): Promise<unknown> => {
+  const registry = new SubmissionToolRegistry();
+  const { token } = registry.register({
+    runId: 'coordinator-run-1',
+    organizationId: 'organization-1',
+    projectId: 'project-1',
+    conversationId: 'conversation-1',
+    externalAgentNodeId: null,
+    triggerMessageId: null,
+    tools: [tool],
+  });
+  const runRegistry = createTestRunRegistry();
+  vi.spyOn(runRegistry, 'get').mockReturnValue({
+    organizationId: 'organization-1',
+    projectId: 'project-1',
+    conversationId: 'conversation-1',
+    activeTurn: { payload: coordinationTurn, changedFileReporting: { isRepairing: false } },
+  } as unknown as Run);
+  const controller = new SubmissionToolsHttpController(
+    registry,
+    runRegistry,
+    createTestMessagePoster(),
+    logger,
+  );
+  let body: unknown;
+  const response = {
+    status() {
+      return this;
+    },
+    json(payload: unknown) {
+      body = payload;
+      return this;
+    },
+  } as unknown as Response;
+
+  await controller.handle(
+    {
+      params: { token },
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: tool.name, arguments: args },
+      },
+    } as unknown as Request,
+    response,
+  );
+
+  return body;
+};
+
+const coordinationTurn = {
+  monitorId: MONITOR_ID,
+  cause: 'CONTINUE',
+  correlationId: 'settled-turn-1',
+  coordinatorAttemptId: 'attempt-1',
+};
+
+const callTool = (
+  tool: TaskMonitorEventTool,
+  args: Record<string, unknown>,
+  payload: Record<string, unknown> = coordinationTurn,
+) =>
+  tool.execute({
+    runId: 'coordinator-run-1',
+    args,
+    run: { activeTurn: { payload } } as never,
+  });
+
+describe('monitor_event', () => {
+  it('lists what the monitor accepts now, with the user-only controls not sendable', async () => {
+    const { tool, decisionStore } = await startedMonitor();
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+
+    const result = await callTool(tool, { operation: 'LIST' });
+    const listed = JSON.parse(String(result.content[0]?.['text'])) as {
+      state: string[];
+      events: { event: string; actor: string; sendable: boolean }[];
+    };
+
+    expect(listed.state).toContain('RUNNING.work.LOADING_MONITOR');
+    expect(listed.events).toEqual(
+      expect.arrayContaining([
+        { event: 'STOP', actor: 'user', sendable: false },
+        { event: 'PAUSE', actor: 'user', sendable: false },
+      ]),
+    );
+    expect(listed.events.some(({ sendable }) => sendable)).toBe(false);
+  });
+
+  it('rejects an event the machine does not accept now, with the legal set and a logged cause', async () => {
+    const { tool, decisionStore, logger, store } = await startedMonitor();
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+    const before = await store.findByInstanceId(MONITOR_ID);
+
+    const sent = callTool(tool, {
+      operation: 'SEND',
+      event: { action: 'WAIT', rationale: 'Nothing to decide yet.' },
+    });
+
+    await expect(sent).rejects.toBeInstanceOf(SubmissionToolCorrectableError);
+    await expect(sent).rejects.toMatchObject({
+      findings: [
+        expect.objectContaining({
+          code: 'REQUEST_CLOSED',
+          correction: expect.stringContaining('STOP (user)'),
+        }),
+      ],
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'task_monitor.monitor_event.rejected',
+      expect.objectContaining({ code: 'REQUEST_CLOSED', action: 'WAIT' }),
+    );
+    const after = await store.findByInstanceId(MONITOR_ID);
+    expect(after?.snapshot.revision).toBe(before?.snapshot.revision);
+  });
+
+  it('rejects a decision from an attempt that a newer one has replaced', async () => {
+    const { tool, decisionStore, logger } = await startedMonitor();
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-2');
+
+    await expect(
+      callTool(tool, { operation: 'SEND', event: { action: 'WAIT', rationale: 'Stale.' } }),
+    ).rejects.toMatchObject({
+      findings: [expect.objectContaining({ code: 'NO_PENDING_COORDINATION' })],
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'task_monitor.monitor_event.rejected',
+      expect.objectContaining({ code: 'NO_PENDING_COORDINATION' }),
+    );
+  });
+
+  it('rejects a permission ruling during a coordination turn', async () => {
+    const { tool, decisionStore } = await startedMonitor();
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+
+    await expect(
+      callTool(tool, {
+        operation: 'SEND',
+        event: { action: 'APPROVE_PERMISSION', rationale: 'Not a permission turn.' },
+      }),
+    ).rejects.toMatchObject({
+      findings: [expect.objectContaining({ code: 'WRONG_DECISION_KIND' })],
+    });
+  });
+
+  it('reports only the named decision’s problems, logged against the monitor and attempt', async () => {
+    const { tool, decisionStore, logger } = await startedMonitor();
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+
+    const body = await callEndpoint(tool, logger, {
+      operation: 'SEND',
+      event: { action: 'REQUEST_CHANGES', rationale: 'The tests are missing.' },
+    });
+
+    const { findings } = (
+      body as { result: { structuredContent: { findings: { field: string; code: string }[] } } }
+    ).result.structuredContent;
+    expect(findings.map(({ field, code }) => `${field} ${code}`)).toEqual([
+      '/event/guidance required',
+      'event EVENT_INVALID',
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'task_monitor.monitor_event.rejected',
+      expect.objectContaining({
+        taskMonitorId: MONITOR_ID,
+        coordinatorAttemptId: 'attempt-1',
+        code: 'EVENT_INVALID',
+        action: 'REQUEST_CHANGES',
+        issues: ["/event/guidance must have required property 'guidance'"],
+      }),
+    );
+  });
+
+  it('lets a turn end once its permission request changes between listing and sending', async () => {
+    const { tool, decisionStore, store } = await startedMonitor();
+    const handler = new TaskMonitorHandler(tool, decisionStore);
+    const prepared = { ...permissionTurn, _coordinatorRunId: 'coordinator-run-1' };
+    const completion = { type: 'assistant_complete', summary: 'Done.' } as never;
+    const sendableNow = async () => {
+      const result = await callTool(tool, { operation: 'LIST' }, permissionTurn);
+      const listed = JSON.parse(String(result.content[0]?.['text'])) as {
+        events: { event: string; sendable: boolean }[];
+      };
+      return listed.events.filter(({ sendable }) => sendable).map(({ event }) => event);
+    };
+    decisionStore.bind('coordinator-run-1', 'intervention-1', 'attempt-1');
+    await holdPermissionRequest(store, 'fingerprint-1');
+
+    expect(await sendableNow()).toContain('APPROVE_PERMISSION');
+    expect(handler.validateCompletion(completion, prepared)).toMatchObject({ ok: false });
+
+    await holdPermissionRequest(store, 'fingerprint-2');
+
+    await expect(
+      callTool(
+        tool,
+        { operation: 'SEND', event: { action: 'APPROVE_PERMISSION', rationale: 'Run tests.' } },
+        permissionTurn,
+      ),
+    ).rejects.toMatchObject({ findings: [expect.objectContaining({ code: 'REQUEST_CLOSED' })] });
+    expect(await sendableNow()).toEqual([]);
+    expect(handler.validateCompletion(completion, prepared)).toEqual({ ok: true });
+  });
+
+  it('never writes to the machine from a conversation turn', async () => {
+    const { tool, store } = await startedMonitor();
+    const before = await store.findByInstanceId(MONITOR_ID);
+
+    await expect(
+      callTool(
+        tool,
+        { operation: 'SEND', event: { action: 'HALT', rationale: 'x', failureContext: 'y' } },
+        {
+          promptType: 'task_monitor',
+          mode: 'CONVERSATION',
+          taskMonitorId: MONITOR_ID,
+          conversationId: 'conversation-1',
+          sourceMessageId: 'message-1',
+          userMessage: 'How is it going?',
+        },
+      ),
+    ).rejects.toMatchObject({
+      findings: [expect.objectContaining({ code: 'NO_PENDING_COORDINATION' })],
+    });
+    expect((await store.findByInstanceId(MONITOR_ID))?.snapshot.revision).toBe(
+      before?.snapshot.revision,
+    );
+  });
+});

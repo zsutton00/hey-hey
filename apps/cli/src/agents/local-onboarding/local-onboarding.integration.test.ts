@@ -158,6 +158,7 @@ describe('onboarding OAuth expiration recovery', () => {
       vi.spyOn(store, 'retrieve').mockImplementation(async () => credential);
       vi.spyOn(store, 'update').mockImplementation(async (_key, updated) => {
         credential = updated;
+        return 'saved';
       });
       const refresh = vi.fn(
         async () =>
@@ -181,6 +182,7 @@ describe('onboarding OAuth expiration recovery', () => {
           credentialStore: store,
           config: { baseUrl: 'http://onboarding.test' },
         }),
+        'Run `heyhey login` in another terminal to sign in again.',
       );
       let waited = false;
       let applied = 0;

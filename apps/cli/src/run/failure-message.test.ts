@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { ProjectAssistantPreparationError } from '../agents/project-assistant/nearest-parent-feature';
 import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
-import { failureMessage, startupFailureCause } from './failure-message';
+import { failureMessage, startupFailureDetails } from './failure-message';
 
 describe('startup failure message', () => {
   it('states the real cause of a preparation failure', () => {
-    const cause = startupFailureCause(
+    const { cause } = startupFailureDetails(
       new ProjectAssistantPreparationError(
         'Project Assistant could not read parent feature f1: HTTP 403 from /features/f1.',
       ),
@@ -23,13 +23,13 @@ describe('startup failure message', () => {
   });
 
   it('never exposes the raw message of an unclassified error', () => {
-    const cause = startupFailureCause(new TypeError('token sk-secret in url'));
+    const { cause } = startupFailureDetails(new TypeError('token sk-secret in url'));
 
     expect(cause).toBe('Unexpected TypeError while preparing the session.');
   });
 
   it('reports the error code for API failures', () => {
-    const cause = startupFailureCause(new LocalAgentApiError('INTERNAL', 'Boom', 500));
+    const { cause } = startupFailureDetails(new LocalAgentApiError('INTERNAL', 'Boom', 500));
 
     expect(cause).toBe('Boom (INTERNAL)');
   });

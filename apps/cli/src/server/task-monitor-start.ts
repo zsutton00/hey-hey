@@ -310,7 +310,7 @@ export class TaskMonitorStartRuntime {
 
   public async haltMonitor(command: TaskMonitorHaltCommand): Promise<TaskMonitorHaltResult> {
     const monitor = await this.readMonitor(command);
-    if (monitor.status !== WorkStatus.Completed) {
+    if (monitor.status !== WorkStatus.Completed && monitor.status !== WorkStatus.OnHold) {
       await this.persistHalt({ monitor, failureContext: command.failureContext });
     }
     this.dependencies.logger.info('task_monitor.halt.completed', {

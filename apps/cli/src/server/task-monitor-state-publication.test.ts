@@ -165,11 +165,9 @@ const commandEvent = (command: 'START' | 'RESUME' | 'PAUSE' | 'STOP') =>
       }
     : { type: command, taskMonitorId: MONITOR_ID };
 
-/** Whether the committed machine would act on this lifecycle command. */
-const admits = (state: ResolvedState, command: 'START' | 'RESUME' | 'PAUSE' | 'STOP') => {
-  const [next] = transition(definition.machine, state, commandEvent(command));
-  return JSON.stringify(next.value) !== JSON.stringify(state.value);
-};
+/** Whether the committed machine accepts this lifecycle command, by the runtime's own admission rule. */
+const admits = (state: ResolvedState, command: 'START' | 'RESUME' | 'PAUSE' | 'STOP') =>
+  definition.machine.getTransitionData(state, commandEvent(command)).length > 0;
 
 const collision = new RunWorktreeCollisionError({
   serviceId: '90000000-0000-4000-8000-000000000009',
@@ -206,8 +204,10 @@ describe('committed Task Monitor state projection', () => {
         cause: collision.message,
         correctiveGuidance: collision.correctiveAction,
       },
+      // Pausing re-projects the paused status, so the machine still accepts PAUSE while pausing.
       availableActions: [
         { kind: 'STOP', command: 'STOP' },
+        { kind: 'PAUSE', command: 'PAUSE' },
         { kind: 'RETRYABLE_RECOVERY', command: 'START' },
       ],
     });
@@ -281,6 +281,12 @@ describe('committed Task Monitor state projection', () => {
     }
     expect(project(cases[1]!).availableActions).toEqual([
       { kind: 'STOP', command: 'STOP' },
+      { kind: 'PAUSED_CONTINUATION', command: 'RESUME' },
+    ]);
+    // Resume is admitted while a resume is still being projected, so it is advertised there too.
+    expect(project(cases[2]!).availableActions).toEqual([
+      { kind: 'STOP', command: 'STOP' },
+      { kind: 'PAUSE', command: 'PAUSE' },
       { kind: 'PAUSED_CONTINUATION', command: 'RESUME' },
     ]);
     // The intervention region is carried independently of control and work.

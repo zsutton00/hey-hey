@@ -20,6 +20,8 @@ import {
 } from './effects';
 import type { TaskMonitorMachineEvent } from './events';
 import {
+  agentMayAct,
+  applySupervisionDecisionParameters,
   coordinatorInvalidTransitions,
   matchesCoordinationOutcome,
   taskMonitorSupervisionStates,
@@ -120,6 +122,7 @@ export const taskMonitorWorkStates = {
       },
     },
     COORDINATING: {
+      exit: 'clearCoordinatorDecision',
       always: {
         guard: and([
           'canDeliverCoordinationCorrection',
@@ -134,6 +137,13 @@ export const taskMonitorWorkStates = {
         ],
       },
       on: {
+        AGENT_SUPERVISION_DECISION: {
+          guard: and(['acceptsAgentSupervisionDecision', agentMayAct]),
+          actions: [
+            'storeCoordinatorDecision',
+            { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
+          ],
+        },
         COORDINATOR_DECISION_INVALID: coordinatorInvalidTransitions,
         COORDINATOR_CORRECTION_DEFERRED: {
           guard: 'matchesTaskMonitor',
@@ -158,6 +168,7 @@ export const taskMonitorWorkStates = {
           actions: [
             'prepareContinuedCoordination',
             { type: 'coordinateTaskMonitorWork', params: continuedCoordinationParameters },
+            { type: 'awaitCoordinator', params: continuedCoordinationParameters },
           ],
         },
         OUTCOME_JUDGMENT_REQUIRED: {

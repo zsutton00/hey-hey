@@ -169,7 +169,10 @@ const createOwner = (
   response: object,
   templateKey = 'work-item-custom-review',
 ) => {
-  const auth = new SubmissionToolAuth(createTestOAuthClient());
+  const auth = new SubmissionToolAuth(
+    createTestOAuthClient(),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
   const loader = new EntityContextLoader({
     auth,
     apiBaseUrl: 'https://api.test.local',
@@ -369,7 +372,7 @@ describe('AgentStartupPromptInput', () => {
         organizationId: 'organization-1',
         projectId: 'project-1',
       }),
-    ).rejects.toThrow(/catalog selector/);
+    ).rejects.toThrow(/prompt template data this CLI cannot use/);
     expect(legacy.readEffectiveTemplate).not.toHaveBeenCalled();
   });
 
@@ -545,9 +548,7 @@ describe('AgentStartupPromptInput', () => {
           organizationId: 'organization-1',
           projectId: 'project-1',
         }),
-      ).rejects.toThrow(
-        failure === 'malformed' ? /malformed template catalog/ : /catalog selector/,
-      );
+      ).rejects.toThrow(/prompt template data this CLI cannot use/);
       expect(readEffectiveTemplate).not.toHaveBeenCalled();
     },
   );
@@ -567,7 +568,7 @@ describe('AgentStartupPromptInput', () => {
         organizationId: 'organization-1',
         projectId: 'project-1',
       }),
-    ).rejects.toThrow(/catalog selector/);
+    ).rejects.toThrow(/prompt template data this CLI cannot use/);
 
     const mismatched = createOwner(
       loaded,
@@ -586,7 +587,7 @@ describe('AgentStartupPromptInput', () => {
         organizationId: 'organization-1',
         projectId: 'project-1',
       }),
-    ).rejects.toThrow(/selector did not match/);
+    ).rejects.toThrow(/prompt template data this CLI cannot use/);
   });
 });
 
@@ -668,7 +669,10 @@ describe('AgentStartupPromptInput saved reports', () => {
     const getReport = vi.fn((request: { reportId: string }) =>
       Promise.resolve({ data: { data: reports.find((report) => report.id === request.reportId) } }),
     );
-    const auth = new SubmissionToolAuth(createTestOAuthClient());
+    const auth = new SubmissionToolAuth(
+      createTestOAuthClient(),
+      'Run `heyhey login` in another terminal to sign in again.',
+    );
     const owner = new AgentStartupPromptInput({
       auth,
       apiBaseUrl: 'https://api.test.local',

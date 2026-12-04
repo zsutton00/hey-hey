@@ -28,7 +28,10 @@ const searchMessages = vi.spyOn(SearchMessagesProxy.prototype, 'search');
 const readWorkflowAbout = vi.spyOn(WorkflowAboutReader.prototype, 'read');
 
 const makeTool = (): SearchSessionTool => {
-  const auth = new SubmissionToolAuth(createProviderTestOAuthClient());
+  const auth = new SubmissionToolAuth(
+    createProviderTestOAuthClient(),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
   return new SearchSessionTool(
     { auth, apiBaseUrl: 'https://api.test/v1' },
     new WorkflowAboutReader({ auth, apiBaseUrl: 'https://api.test/v1' }),

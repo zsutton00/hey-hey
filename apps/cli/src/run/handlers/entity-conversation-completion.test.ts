@@ -22,7 +22,10 @@ function setup() {
   const poster = makePoster();
   const deps = makeDeps(poster);
   const handler = new EntityConversationHandler({
-    auth: new SubmissionToolAuth(createTestOAuthClient()),
+    auth: new SubmissionToolAuth(
+      createTestOAuthClient(),
+      'Run `heyhey login` in another terminal to sign in again.',
+    ),
     apiBaseUrl: 'https://api.test/v1',
     fetchImpl: vi.fn(),
     logger: deps.logger,

@@ -1,8 +1,14 @@
 import { protectedRequestReason } from './context';
 import { z } from 'zod/v4';
-import { and, assign, setup } from 'xstate';
+import { and, assign, raise, setup } from 'xstate';
 import { currentJudgmentRequest } from './current-judgment-request';
 import { ReportType, TaskMonitorReasoningEffort, WorkStatus } from '@hey-hey/contracts/api/models';
+import {
+  isTaskMonitorCoordinatorDecision,
+  isTaskMonitorPermissionDecision,
+  type TaskMonitorCoordinationDecision,
+  type TaskMonitorPermissionDecision,
+} from '../task-monitor-permission-decision';
 import type { TaskMonitorJudgmentResponse } from '@hey-hey/contracts/agent-bridge';
 
 import {
@@ -53,7 +59,11 @@ import {
   settleConversationMessage,
   storeConversationTurn,
 } from './input';
-import { taskMonitorEventFromVerifiedCommand, taskMonitorEventFromVerifiedInput } from './events';
+import {
+  taskMonitorAgentEventFromInput,
+  taskMonitorEventFromVerifiedCommand,
+  taskMonitorEventFromVerifiedInput,
+} from './events';
 import type {
   TaskMonitorMachineEffectOutcome,
   TaskMonitorMachineEvent,
@@ -72,6 +82,7 @@ import {
 import { taskMonitorWorkStates } from './states';
 import { toOpenApiMessageId } from '../../../shared/api/identifierAdapters';
 import {
+  permissionRulingOutcome,
   canOpenExactActionIntervention,
   canOpenMonitorOwnedIntervention,
   isServiceScopeExactAction,
@@ -96,6 +107,7 @@ import {
   pendingInterventionFromRequest,
   queuedInterventions,
   matchesPendingMonitorDecision,
+  acceptsAgentPermissionDecision,
   hasMonitorHeldProviderRequest,
   matchesPendingMonitorEscalation,
   matchesPendingServiceScopeEscalation,
@@ -113,6 +125,8 @@ import {
   matchesResolvedCoordinationJudgment,
   matchesSettledRunEvaluation,
   matchesCoordinationOutcome,
+  acceptsAgentSupervisionDecision,
+  acceptsAgentSettledRunDecision,
 } from './supervision';
 
 const TASK_MONITOR_MACHINE_TYPE = 'TASK_MONITOR' as const;
@@ -314,6 +328,13 @@ const interventionDecisionSchema = z
   })
   .strict() satisfies z.ZodType<TaskMonitorInterventionDecision>;
 const requestKindSchema = z.enum(['PROVIDER_PERMISSION', 'SERVICE_SCOPE']);
+const supervisionDecisionSchema = z.custom<TaskMonitorCoordinationDecision>(
+  (value) => isTaskMonitorCoordinatorDecision(value) && !isTaskMonitorPermissionDecision(value),
+);
+const permissionDecisionSchema = z.custom<TaskMonitorPermissionDecision>(
+  (value) => isTaskMonitorCoordinatorDecision(value) && isTaskMonitorPermissionDecision(value),
+);
+
 const pendingInterventionSchema = z
   .object({
     interventionId: z.string(),
@@ -333,6 +354,15 @@ const pendingInterventionSchema = z
     escalatedAt: z.string().nullable().optional(),
     decision: interventionDecisionSchema.nullable(),
     applicationFailure: z.string().nullable(),
+    monitorRuling: z
+      .object({
+        coordinatorAttemptId: z.string(),
+        ruling: permissionDecisionSchema.optional(),
+        action: z.enum(['APPROVE_PERMISSION', 'DENY_PERMISSION', 'ESCALATE_PERMISSION']),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict() satisfies z.ZodType<TaskMonitorPendingIntervention>;
 const queuedInterventionSchema = z
@@ -640,6 +670,30 @@ const taskMonitorContextSchema = z
       .lazy(() => coordinatorRecoverySchema)
       .nullable()
       .optional(),
+    acceptedSupervisionAttemptId: z.string().optional(),
+    acceptedPermissionAttemptId: z.string().optional(),
+    coordinatorDecision: z
+      .object({
+        correlationId: z.string(),
+        coordinatorAttemptId: z.string().nullable(),
+        decision: supervisionDecisionSchema.optional(),
+        evaluation: z
+          .lazy(() => z.union([coordinateEffectSchema, settledRunEvaluationEffectSchema]))
+          .optional(),
+        action: z
+          .enum([
+            'REQUEST_REVIEW',
+            'REQUEST_CHANGES',
+            'ACCEPT_TASK',
+            'WAIT',
+            'REQUEST_JUDGMENT',
+            'HALT',
+          ])
+          .nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict() satisfies z.ZodType<TaskMonitorMachineContext>;
 
@@ -911,6 +965,10 @@ const recordMonitorPermissionDecisionEffectSchema = z
     action: z.string(),
     target: z.string(),
     decision: z.enum(['APPROVED', 'DENIED', 'ESCALATED']),
+    serviceScopeHandoff: z
+      .object({ runId: z.string(), agentSessionId: z.string() })
+      .strict()
+      .optional(),
     rationale: z.string(),
   })
   .strict();
@@ -1035,6 +1093,17 @@ const taskMonitorEffectSchema = z.discriminatedUnion('type', [
   watchMonitorPermissionDeadlineEffectSchema,
   recordMonitorPermissionDecisionEffectSchema,
   settledRunEvaluationEffectSchema,
+  z
+    .object({
+      type: z.literal('APPLY_TASK_MONITOR_SUPERVISION_DECISION'),
+      taskMonitorId: z.string(),
+      coordinatorAttemptId: z.string(),
+      coordinatorRunId: z.string().optional(),
+      coordinatorProviderSessionId: z.string().nullable().optional(),
+      decision: supervisionDecisionSchema,
+      evaluation: z.union([coordinateEffectSchema, settledRunEvaluationEffectSchema]),
+    })
+    .strict(),
   deliverReviewEffectSchema,
   applyDecisionEffectSchema,
 ]) satisfies z.ZodType<TaskMonitorMachineEffect>;
@@ -1052,7 +1121,58 @@ const loadedOutcomeSchema = z
     kindKey: z.string().min(1).nullable().default(null),
   })
   .strict();
+const coordinatorDecisionInvalidSchema = z
+  .object({
+    type: z.literal('COORDINATOR_DECISION_INVALID'),
+    taskMonitorId: z.string(),
+    runId: z.string(),
+    agentSessionId: z.string(),
+    attemptId: z.string(),
+    evaluation: z.union([coordinateEffectSchema, settledRunEvaluationEffectSchema]),
+    failure: validationFailureSchema,
+  })
+  .strict();
+const supervisionFailedSchema = z
+  .object({
+    type: z.enum(['LAUNCH_JUDGMENT_REQUIRED', 'SUPERVISION_FAILED', 'SUPERVISION_HALTED']),
+    taskMonitorId: z.string(),
+    runId: z.string(),
+    agentSessionId: z.string(),
+    reason: z.string(),
+  })
+  .strict();
+const coordinationFailedSchema = z
+  .object({
+    type: z.literal('COORDINATION_FAILED'),
+    taskMonitorId: z.string(),
+    reason: z.string(),
+  })
+  .strict();
+const monitorPermissionEscalatedSchema = z
+  .object({
+    type: z.literal('MONITOR_PERMISSION_ESCALATED'),
+    taskMonitorId: z.string(),
+    interventionId: z.string(),
+    providerActionId: z.string(),
+    reason: z.string(),
+    escalatedAt: z.string().datetime().optional(),
+  })
+  .strict();
+const coordinatorTurnFallbackSchema = z.discriminatedUnion('type', [
+  coordinatorDecisionInvalidSchema,
+  supervisionFailedSchema.extend({ type: z.literal('SUPERVISION_FAILED') }),
+  coordinationFailedSchema,
+  monitorPermissionEscalatedSchema,
+]);
 const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      type: z.literal('COORDINATOR_TURN_ENDED'),
+      taskMonitorId: z.string(),
+      attemptId: z.string(),
+      fallback: coordinatorTurnFallbackSchema.optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('COORDINATOR_CORRECTION_DEFERRED'),
@@ -1060,17 +1180,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
       evaluation: z.union([coordinateEffectSchema, settledRunEvaluationEffectSchema]),
     })
     .strict(),
-  z
-    .object({
-      type: z.literal('COORDINATOR_DECISION_INVALID'),
-      taskMonitorId: z.string(),
-      runId: z.string(),
-      agentSessionId: z.string(),
-      attemptId: z.string(),
-      evaluation: z.union([coordinateEffectSchema, settledRunEvaluationEffectSchema]),
-      failure: validationFailureSchema,
-    })
-    .strict(),
+  coordinatorDecisionInvalidSchema,
   z
     .object({
       type: z.literal('OUTCOME_JUDGMENT_PROJECTED'),
@@ -1158,13 +1268,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
       cursor: z.number().int().nonnegative(),
     })
     .strict(),
-  z
-    .object({
-      type: z.literal('COORDINATION_FAILED'),
-      taskMonitorId: z.string(),
-      reason: z.string(),
-    })
-    .strict(),
+  coordinationFailedSchema,
   z
     .object({
       type: z.literal('LAUNCH_VALIDATED'),
@@ -1425,15 +1529,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
       agentSessionId: z.string(),
     })
     .strict(),
-  z
-    .object({
-      type: z.enum(['LAUNCH_JUDGMENT_REQUIRED', 'SUPERVISION_FAILED', 'SUPERVISION_HALTED']),
-      taskMonitorId: z.string(),
-      runId: z.string(),
-      agentSessionId: z.string(),
-      reason: z.string(),
-    })
-    .strict(),
+  supervisionFailedSchema,
   z
     .object({
       type: z.literal('OUTCOME_JUDGMENT_REQUIRED'),
@@ -1483,16 +1579,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
       decidedAt: z.string().datetime(),
     })
     .strict(),
-  z
-    .object({
-      type: z.literal('MONITOR_PERMISSION_ESCALATED'),
-      taskMonitorId: z.string(),
-      interventionId: z.string(),
-      providerActionId: z.string(),
-      reason: z.string(),
-      escalatedAt: z.string().datetime().optional(),
-    })
-    .strict(),
+  monitorPermissionEscalatedSchema,
   z
     .object({
       type: z.literal('PERMISSION_DEADLINE_ARMED'),
@@ -1642,6 +1729,36 @@ const queuedConversationMessageParameters = ({
   return deliverTaskMonitorConversationMessageEffect(context, messageId);
 };
 
+/** The coordination a declared effect asks the monitor agent to decide, if it asks the agent at all. */
+const awaitedCoordinatorDecision = (
+  declared: TaskMonitorMachineEffect,
+): NonNullable<TaskMonitorMachineContext['coordinatorDecision']> | null => {
+  // The same parse the runtime commits the effect with, so the correlation matches the agent's trigger.
+  const effect = taskMonitorEffectSchema.parse(declared);
+  if (effect.type === 'EVALUATE_TASK_MONITOR_SETTLED_RUN') {
+    return {
+      correlationId: effect.judgment?.requestMessageId ?? effect.turnId,
+      coordinatorAttemptId: null,
+      action: null,
+      evaluation: effect,
+    };
+  }
+  if (
+    effect.type === 'COORDINATE_TASK_MONITOR_WORK' &&
+    (effect.cause === 'RESUME' || effect.cause === 'JUDGMENT_RESOLVED') &&
+    effect.correlationId
+  ) {
+    return {
+      correlationId: effect.correlationId,
+      coordinatorAttemptId: null,
+      action: null,
+      evaluation: effect,
+    };
+  }
+
+  return null;
+};
+
 const taskMonitorMachine = setup({
   types: {
     context: {} as TaskMonitorMachineContext,
@@ -1690,6 +1807,7 @@ const taskMonitorMachine = setup({
     matchesQueuedServiceScopeEscalation,
     matchesQueuedHumanDecision,
     matchesPendingMonitorDecision,
+    acceptsAgentPermissionDecision,
     hasMonitorHeldProviderRequest,
     matchesPendingMonitorEscalation,
     matchesPendingServiceScopeEscalation,
@@ -1713,6 +1831,8 @@ const taskMonitorMachine = setup({
     matchesCommittedReviewRequest,
     matchesResolvedJudgment,
     matchesResolvedCoordinationJudgment,
+    acceptsAgentSupervisionDecision,
+    acceptsAgentSettledRunDecision,
     matchesSettledRunEvaluation,
     matchesCoordinationOutcome,
     resumeNeedsCoordination: ({ context, event }) =>
@@ -1744,6 +1864,10 @@ const taskMonitorMachine = setup({
       pendingJudgment: null,
     }),
     clearPendingCorrection: assign({
+      coordinatorDecision: ({ context }) =>
+        context.coordinatorRecovery
+          ? awaitedCoordinatorDecision(context.coordinatorRecovery.evaluation)
+          : context.coordinatorDecision,
       coordinatorRecovery: ({ context }) =>
         context.coordinatorRecovery
           ? { ...context.coordinatorRecovery, pendingCorrection: false }
@@ -1828,6 +1952,56 @@ const taskMonitorMachine = setup({
         event.type === 'RESUME'
           ? (event.commandId ?? context.authorityCommandId ?? null)
           : context.coordinationCorrelationId,
+    }),
+    /**
+     * Records which coordination the monitor agent now answers, from the effect just declared, so
+     * only a decision for that coordination is admitted. A deterministic coordination awaits none.
+     */
+    awaitCoordinator: assign((_, params: TaskMonitorMachineEffect) => ({
+      coordinatorDecision: awaitedCoordinatorDecision(params),
+    })),
+    clearCoordinatorDecision: assign({ coordinatorDecision: null }),
+    applySupervisionDecision: (_, params: TaskMonitorMachineEffect | null) => {
+      void params;
+    },
+    storeCoordinatorDecision: assign({
+      acceptedSupervisionAttemptId: ({ context, event }) =>
+        event.type === 'AGENT_SUPERVISION_DECISION' && context.coordinatorDecision?.evaluation
+          ? event.coordinatorAttemptId
+          : context.acceptedSupervisionAttemptId,
+      coordinatorDecision: ({ context, event }) =>
+        event.type === 'AGENT_SUPERVISION_DECISION' && context.coordinatorDecision
+          ? {
+              ...context.coordinatorDecision,
+              coordinatorAttemptId: event.coordinatorAttemptId,
+              action: event.decision.action,
+              decision: event.decision,
+            }
+          : (context.coordinatorDecision ?? null),
+    }),
+    settleDecisionlessCoordinatorTurn: raise(({ event }) => {
+      if (event.type !== 'COORDINATOR_TURN_ENDED' || !event.fallback) {
+        throw new Error('Expected the outcome of a coordinator turn without an accepted decision.');
+      }
+      return event.fallback;
+    }),
+    applyMonitorRuling: raise(permissionRulingOutcome),
+    storeMonitorRuling: assign({
+      acceptedPermissionAttemptId: ({ context, event }) =>
+        event.type === 'AGENT_PERMISSION_DECISION'
+          ? event.coordinatorAttemptId
+          : context.acceptedPermissionAttemptId,
+      pendingIntervention: ({ context, event }) =>
+        event.type === 'AGENT_PERMISSION_DECISION' && context.pendingIntervention !== null
+          ? {
+              ...context.pendingIntervention,
+              monitorRuling: {
+                coordinatorAttemptId: event.coordinatorAttemptId,
+                action: event.decision.action,
+                ruling: event.decision,
+              },
+            }
+          : context.pendingIntervention,
     }),
     clearCoordinationAdmission: assign({
       coordinationCause: null,
@@ -2324,6 +2498,21 @@ const taskMonitorMachine = setup({
       guard: 'matchesTaskMonitor',
       actions: 'storeFailure',
     },
+    COORDINATOR_TURN_ENDED: [
+      {
+        guard: ({ context, event }) =>
+          event.taskMonitorId === context.taskMonitorId &&
+          (event.attemptId === context.acceptedSupervisionAttemptId ||
+            event.attemptId === context.acceptedPermissionAttemptId ||
+            context.acceptedPermissionAttemptId?.startsWith(`${event.attemptId}:resumed:`) ===
+              true),
+      },
+      {
+        guard: ({ context, event }) =>
+          event.taskMonitorId === context.taskMonitorId && event.fallback !== undefined,
+        actions: 'settleDecisionlessCoordinatorTurn',
+      },
+    ],
     PERMISSION_DECISION_RECORDED: { guard: 'matchesTaskMonitor' },
     PERMISSION_DEADLINE_ARMED: { guard: 'matchesTaskMonitor' },
     // First answer wins: a ruling or due time for a request that is already answered, handed to a
@@ -2505,6 +2694,7 @@ const taskMonitorMachine = setup({
                         type: 'coordinateTaskMonitorWork',
                         params: resumeCoordinationParameters,
                       },
+                      { type: 'awaitCoordinator', params: resumeCoordinationParameters },
                     ],
                   },
                   {
@@ -2835,8 +3025,54 @@ const migrateLegacyJudgmentState = (
     : { ...snapshot, effects: migrateLegacyJudgmentSettlements(effects) };
 };
 
+/** Restore the originating evaluation for an unanswered coordination saved by schema 3. */
+const restoreAwaitedEvaluation = (value: PersistedTaskMonitorValue): PersistedTaskMonitorValue => {
+  if (
+    !isPersistedObject(value) ||
+    !isPersistedObject(value['context']) ||
+    !Array.isArray(value['effects'])
+  ) {
+    return value;
+  }
+  const context = value['context'];
+  const awaited = context['coordinatorDecision'];
+  if (
+    !isPersistedObject(awaited) ||
+    awaited['action'] !== null ||
+    awaited['evaluation'] !== undefined
+  ) {
+    return value;
+  }
+
+  const evaluation = [...value['effects']].reverse().find((candidate) => {
+    if (!isPersistedObject(candidate) || !isPersistedObject(candidate['effect'])) {
+      return false;
+    }
+    const effect = candidate['effect'];
+    if (effect['type'] === 'EVALUATE_TASK_MONITOR_SETTLED_RUN') {
+      const judgment = effect['judgment'];
+      const correlation = isPersistedObject(judgment)
+        ? judgment['requestMessageId']
+        : effect['turnId'];
+      return awaited['correlationId'] === correlation;
+    }
+    return (
+      effect['type'] === 'COORDINATE_TASK_MONITOR_WORK' &&
+      awaited['correlationId'] === effect['correlationId']
+    );
+  });
+
+  if (!isPersistedObject(evaluation) || !isPersistedObject(evaluation['effect'])) {
+    return value;
+  }
+  return {
+    ...value,
+    context: { ...context, coordinatorDecision: { ...awaited, evaluation: evaluation['effect'] } },
+  };
+};
+
 const taskMonitorPayloadCompatibility = {
-  currentSchemaVersion: 3,
+  currentSchemaVersion: 4,
   // Schema 2 snapshots parked as failures may be corrected into pending judgments.
   revisionAdvancingMigrations: new Set([2]),
   migrations: new Map([
@@ -2850,6 +3086,7 @@ const taskMonitorPayloadCompatibility = {
       (payload: PersistedTaskMonitorValue): PersistedTaskMonitorValue =>
         migrateLegacyJudgmentState(payload),
     ],
+    [3, restoreAwaitedEvaluation],
   ]),
 } as const;
 
@@ -2876,6 +3113,23 @@ export const createTaskMonitorDefinition = (): TaskMonitorDefinition =>
           return {
             status: 'rejected',
             reason: 'Verified Task Monitor input does not match its addressed owner.',
+          };
+        }
+        if (input.source === 'AGENT_EVENT') {
+          const event = taskMonitorAgentEventFromInput(input);
+          if (event === null) {
+            return {
+              status: 'rejected',
+              reason: `Decision ${input.decision.action} does not answer a ${
+                input.answer.kind === 'PERMISSION' ? 'permission request' : 'coordination'
+              }.`,
+            };
+          }
+          return {
+            status: 'admitted',
+            identity: input.identity,
+            ingressId: input.ingressId,
+            event,
           };
         }
         return {
@@ -2905,6 +3159,8 @@ export const createTaskMonitorDefinition = (): TaskMonitorDefinition =>
     },
     effectFromAction: (action) => {
       switch (action.type) {
+        case 'applySupervisionDecision':
+          return action.params === null ? null : taskMonitorEffectSchema.parse(action.params);
         case 'projectTaskMonitorOutcomeJudgment':
         case 'loadTaskMonitor':
         case 'coordinateTaskMonitorWork':

@@ -172,7 +172,7 @@ export const createFirstLaunchFixture = async (
   });
 
   const startRun = vi.fn(
-    async () =>
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
       new Response(
         JSON.stringify({
           success: true,

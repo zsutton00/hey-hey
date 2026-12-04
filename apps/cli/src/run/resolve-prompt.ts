@@ -309,7 +309,7 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
       const projectId = run.contextMetadata?.projectId;
       if (!organizationId || !projectId) {
         throw new AgentStartupPromptInputError(
-          'Entity startup prompt input requires organizationId and projectId.',
+          'This session is missing its organization or project.',
           'entity_context_loader',
         );
       }

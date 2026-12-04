@@ -14,6 +14,7 @@ import { ReportEmissionEvents } from './submission-tools/report-emission-events'
 import { SubmissionToolRegistry } from './submission-tools/registry';
 import { SubmissionToolAuth } from './submission-tools/submission-tool-auth';
 import { TaskMonitorDecisionStore } from './task-monitor/task-monitor-decision-store';
+import { TaskMonitorEventTool } from './task-monitor/monitor-event-tool';
 import { SessionMonitorEvaluationStore } from './session-monitor';
 import { EntityContextLoader } from './entity-context/entity-context-loader';
 import { AgentStartupPromptInput } from '../commands/agent-startup-prompt-input';
@@ -25,6 +26,8 @@ import type { DecisionModel } from './context-trimming/context-trimmer';
 export interface AgentApplicationRuntimeDependencies {
   runStore?: RunStore;
   oauthClient: OAuthClient;
+  /** How a person signs this CLI in again, for its profile and environment. */
+  signInInstruction: string;
   apiBaseUrl: string;
   logger: ServerLogger;
   taskMonitorManagedTurnRuntime: TaskMonitorManagedTurnRuntime;
@@ -55,6 +58,8 @@ export class AgentApplicationRuntime {
    */
   public readonly runSubagentsTool: RunSubagentsTool | null;
   public readonly taskMonitorDecisionStore: TaskMonitorDecisionStore;
+  /** The monitor agent's one tool; bound to the Task Monitor machine by the local server. */
+  public readonly taskMonitorEventTool: TaskMonitorEventTool;
   public readonly sessionMonitorEvaluationStore: SessionMonitorEvaluationStore;
   public readonly promptTypeRegistry: PromptTypeRegistry;
   public readonly entityContextLoader: EntityContextLoader;
@@ -69,10 +74,14 @@ export class AgentApplicationRuntime {
     this.isDecisionModelEnabled = dependencies.isJevEnabled;
     const fetchImpl = dependencies.fetchImpl ?? fetch;
     this.runSubagentsTool = readRunSubagentsSwitch() ? new RunSubagentsTool() : null;
-    this.auth = new SubmissionToolAuth(dependencies.oauthClient);
+    this.auth = new SubmissionToolAuth(dependencies.oauthClient, dependencies.signInInstruction);
     this.taskMonitorDecisionStore = new TaskMonitorDecisionStore(
       dependencies.logger.child({ component: 'task-monitor.decision-store' }),
       dependencies.taskMonitorManagedTurnRuntime,
+    );
+    this.taskMonitorEventTool = new TaskMonitorEventTool(
+      this.taskMonitorDecisionStore,
+      dependencies.logger.child({ component: 'task-monitor.event-tool' }),
     );
     this.sessionMonitorEvaluationStore = new SessionMonitorEvaluationStore(
       dependencies.logger.child({ component: 'session-monitor.evaluation-store' }),
@@ -100,6 +109,10 @@ export class AgentApplicationRuntime {
     this.promptTypeRegistry = new PromptTypeRegistry({
       createReportProxy: this.createReportProxy,
       runSubagentsTool: this.runSubagentsTool,
+      taskMonitor: {
+        eventTool: this.taskMonitorEventTool,
+        decisionStore: this.taskMonitorDecisionStore,
+      },
       ...(this.jevClient
         ? {
             parentRequirements: {

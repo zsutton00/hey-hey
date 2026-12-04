@@ -14,10 +14,12 @@ const installSharedStoreSpies = (): void => {
   vi.spyOn(sharedStore, 'retrieve').mockImplementation((key: string) =>
     Promise.resolve(memory.get(key) ?? null),
   );
-  vi.spyOn(sharedStore, 'update').mockImplementation((key: string, credential: OAuthCredential) => {
-    memory.set(key, credential);
-    return Promise.resolve();
-  });
+  vi.spyOn(sharedStore, 'update').mockImplementation(
+    async (key: string, credential: OAuthCredential) => {
+      memory.set(key, credential);
+      return 'saved';
+    },
+  );
   vi.spyOn(sharedStore, 'delete').mockImplementation((key: string) => {
     memory.delete(key);
     return Promise.resolve();

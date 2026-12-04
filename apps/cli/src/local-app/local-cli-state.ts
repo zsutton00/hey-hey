@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { localApplicationSignInInstruction } from '../auth/sign-in-instruction';
 import { CliState } from '../credentials/cli-state';
 import type { CredentialStore } from '../credentials/store';
 import { LocalKeyPairStore } from './local-key-pair-store';
@@ -20,5 +21,9 @@ export class LocalCliState extends CliState {
       credentials,
       authorityDirectory,
     );
+  }
+
+  override signInInstruction(): string {
+    return localApplicationSignInInstruction('heyhey local stop', 'heyhey local');
   }
 }

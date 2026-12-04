@@ -26,7 +26,10 @@ const makeDeps = (
   workflowAboutReader.mockReset().mockResolvedValue(workflowAbout);
   return {
     handler: {
-      auth: new SubmissionToolAuth(createProviderTestOAuthClient()),
+      auth: new SubmissionToolAuth(
+        createProviderTestOAuthClient(),
+        'Run `heyhey login` in another terminal to sign in again.',
+      ),
       apiBaseUrl: 'https://api.test/v1',
       fetchImpl: vi.fn() as typeof fetch,
       logger: NOOP_LOGGER,

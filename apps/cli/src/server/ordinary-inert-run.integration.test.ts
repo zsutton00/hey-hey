@@ -336,7 +336,10 @@ describe('ordinary Run output boundaries', () => {
       );
       const reportProxy = new CreateReportProxy({
         runStore,
-        auth: new SubmissionToolAuth(oauthClient),
+        auth: new SubmissionToolAuth(
+          oauthClient,
+          'Run `heyhey login` in another terminal to sign in again.',
+        ),
         apiBaseUrl: 'https://api.test',
         fetchImpl: reportFetch,
         reportEmissionEvents: new ReportEmissionEvents(),
@@ -363,7 +366,10 @@ describe('ordinary Run output boundaries', () => {
         }),
       });
       const errors = vi.spyOn(NOOP_LOGGER, 'error');
-      const auth = new SubmissionToolAuth(oauthClient);
+      const auth = new SubmissionToolAuth(
+        oauthClient,
+        'Run `heyhey login` in another terminal to sign in again.',
+      );
       vi.spyOn(
         TasksApi.prototype,
         'organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet',

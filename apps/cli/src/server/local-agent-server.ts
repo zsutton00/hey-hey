@@ -111,6 +111,7 @@ export class LocalAgentServerBootstrap {
     const agentRuntime = new AgentApplicationRuntime({
       runStore: infrastructure.runStore,
       oauthClient: infrastructure.oauthClient,
+      signInInstruction: infrastructure.signInInstruction,
       apiBaseUrl: infrastructure.normalizedApiBaseUrl,
       logger: infrastructure.logger.child({ component: 'agents' }),
       isJevEnabled: () =>
@@ -216,6 +217,7 @@ export class LocalAgentServerBootstrap {
       infrastructure.logger.child({ component: 'state-machine.registry' }),
     );
     machineRegistry.register(createTaskMonitorDefinition());
+    agentRuntime.taskMonitorEventTool.bindMachine(machineRegistry, machineStore);
     const effectRunner = new EffectRunner<
       string,
       TaskMonitorMachineState,

@@ -1,0 +1,61 @@
+name: Release product
+run-name: Product release ${{ inputs.release_tag }}
+
+# Finalizes one product version: creates its tag and GitHub Release from main, with
+# that version's CHANGELOG.md section as notes. Platform apps publish separately.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Product version to finalize, such as v1.8.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require main and a version tag
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Run the product release from main, not $GITHUB_REF."
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+            fail "Provide a release tag such as v1.8.0."
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - name: Publish the GitHub Release
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v heading="## $RELEASE_TAG" '/^## / { found = ($0 == heading); next } found' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "CHANGELOG.md at $GITHUB_SHA has no notes under '## $RELEASE_TAG'." >&2
+            exit 1
+          fi
+
+          # The tag must be new, so that it names the commit being released.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
+            --jq "[.[] | select(.ref == \"refs/tags/$RELEASE_TAG\")] | length")
+          if [[ "$existing" != 0 ]]; then
+            echo "Tag $RELEASE_TAG already exists." >&2
+            exit 1
+          fi
+
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$RELEASE_TAG" --notes-file "$notes" --latest

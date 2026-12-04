@@ -247,6 +247,7 @@ export class MessagePoster {
     reason: FailureReason;
     serviceNames?: readonly string[];
     cause?: string | undefined;
+    recovery?: string | undefined;
     reference?: string | undefined;
     /** Present only for a commit Turn that did not commit. */
     commitOutcome?: CommitOutcomeMarker;
@@ -265,6 +266,7 @@ export class MessagePoster {
             type: 'AGENT',
             response: failureMessage(args.reason, args.serviceNames, {
               cause: args.cause,
+              recovery: args.recovery,
               reference: args.reference,
             }),
             detectedIntent: 'agent_response',

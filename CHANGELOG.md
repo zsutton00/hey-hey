@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.7.1
+
+### Task Monitors
+
+- Updated Task Monitor agents to act on the choices available in the current state and recover when a choice has gone stale.
+- Fixed Task Monitors so accepted decisions survive a CLI restart. Pending guidance is delivered once, and a permission decision that can no longer be delivered stays in the record.
+- Updated the Task Monitor workspace with consistent spacing and backgrounds across the Tasks, Task Monitor, and Active Session panes.
+
+### Coding sessions and reviews
+
+- Fixed the running CLI so it detects when its saved login is lost and shows how to sign in again. Session startup errors now explain what to do when a login or local setup problem prevents a session from starting.
+- Updated conversations to identify Claude usage-limit failures and suggest a recovery step.
+- Updated Review's **Not met** rows to lead with what failed or what is missing and name the relevant finding when one exists.
+- Fixed Open Items triage so its results remain visible when the agent narrates its progress.
+
+### Getting Hey Hey
+
+- Updated release packaging so new Mac builds use a dedicated update channel, independent of product releases.
+- Updated the CLI to 4.8.1. After publication, install it with `npm install -g @hey-hey/cli@4.8.1`. For local use, `heyhey local` uses the matching application images. Hosted availability follows a separate deployment.
+
 ## v1.7.0
 
 ### Hey Hey for Mac

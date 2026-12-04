@@ -16,6 +16,7 @@ import {
   OAuthClient,
   type MachineReadinessSnapshot,
 } from '../auth';
+import { LoginMonitor } from '../auth/login-monitor';
 import { createDefaultMachineControllerManagementClient } from '../auth/machine-controller-management';
 import { createUiCommonAuthAdapter } from '../auth/ui-common-auth-adapter';
 import { ProjectBrowserManager } from '../browser/project-browser-manager';
@@ -62,6 +63,8 @@ export class LocalAgentInfrastructure {
   public readonly repoStore: RepoMappingStore;
   public readonly toolRuleStore: ToolRuleStore;
   public readonly oauthClient: OAuthClient;
+  /** How a person signs this CLI in again. */
+  public readonly signInInstruction: string;
   public readonly apiRuntime: ApiRuntime;
   public readonly keyPairStore: KeyPairStore;
   public readonly controllerRegistryStore: ControllerRegistryStore;
@@ -81,6 +84,8 @@ export class LocalAgentInfrastructure {
   public readonly agentSessionReader: AgentSessionReader;
   private readonly apiBaseUrl: string;
   public readonly normalizedApiBaseUrl: string;
+
+  private readonly loginMonitor: LoginMonitor;
 
   private initialization: Promise<void> | null = null;
   private _initialAccessToken: string | null = null;
@@ -157,6 +162,7 @@ export class LocalAgentInfrastructure {
       ? new ToolRuleStore(join(state.directory, 'tool-rules.json'))
       : new ToolRuleStore();
     this.oauthClient = state.oauthClient;
+    this.signInInstruction = state.signInInstruction();
     this.apiRuntime = createBrowserApiRuntime({
       baseUrl: this.normalizedApiBaseUrl,
       authAdapter: createUiCommonAuthAdapter(this.oauthClient),
@@ -208,6 +214,12 @@ export class LocalAgentInfrastructure {
       logger: this.logger.child({ component: 'platform-ws' }),
       controllerRegistryStore: this.controllerRegistryStore,
       machineControllerAuthority: this.machineControllerAuthority,
+    });
+    this.loginMonitor = new LoginMonitor({
+      oauthClient: this.oauthClient,
+      platformWebSocketManager: this.platformWebSocketManager,
+      signInInstruction: this.signInInstruction,
+      logger: this.logger.child({ component: 'login-monitor' }),
     });
     this.monitorProjectContext = new MonitorProjectContext({
       runStore: this.runStore,
@@ -287,6 +299,7 @@ export class LocalAgentInfrastructure {
     this._initialAccessToken = tokenResult.data;
     this.apiRuntime.transport.setAuthToken(tokenResult.data);
     this.logger.debug('local.infrastructure.authentication.ready');
+    this.loginMonitor.start();
 
     const machineId = await this.keyPairStore.loadCurrentMachineId();
     if (machineId) {
@@ -340,6 +353,7 @@ export class LocalAgentInfrastructure {
     this.logger.debug('local.infrastructure.dispose.started');
     this.stopEventLoopMonitor?.();
     this.processFailureReporter.dispose();
+    this.loginMonitor.dispose();
     this.platformWebSocketManager.disconnect();
     // Closing on exit also releases the profile lock for the next launch.
     await this.projectBrowsers.closeAll().catch((error: unknown) => {

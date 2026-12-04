@@ -828,14 +828,22 @@ it('forwards typed correction feedback and binds the distinct committed coordina
   expect(bindTurn).toHaveBeenCalledWith('monitor-run', 'committed-attempt', 'committed-attempt');
 });
 
-it('reconstructs rejected output from the durable coordinator lifecycle rather than optional Run metadata', async () => {
+it('reconstructs a rejected attempt from the durable coordinator lifecycle, including receipts written before agent events', async () => {
   const input = makeHarness();
+  const failure = { code: 'NO_MONITOR_EVENT', message: 'No decision was accepted.', issues: [] };
   vi.spyOn(input.dependencies.runStore, 'findRunsByPromptType').mockResolvedValue([
     {
       contextMetadata: { projectId: AUTH.projectId },
       sessionContext: {
         taskMonitorLifecycle: { monitorId: 'monitor-1' },
-        taskMonitorCoordinatorReceipt: { attemptId: 'attempt-1', output: 'not JSON' },
+        taskMonitorCoordinatorReceipt: { attemptId: 'attempt-1', failure, finalMessage: 'prose' },
+      },
+    },
+    {
+      contextMetadata: { projectId: AUTH.projectId },
+      sessionContext: {
+        taskMonitorLifecycle: { monitorId: 'monitor-1' },
+        taskMonitorCoordinatorReceipt: { attemptId: 'legacy-attempt', output: 'not JSON' },
       },
     },
   ] as never);
@@ -849,7 +857,10 @@ it('reconstructs rejected output from the durable coordinator lifecycle rather t
   });
   await expect(
     runner.reconcileRejectedAttempt('monitor-1', AUTH.projectId, 'attempt-1'),
-  ).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_JSON' } });
+  ).resolves.toEqual(failure);
+  await expect(
+    runner.reconcileRejectedAttempt('monitor-1', AUTH.projectId, 'legacy-attempt'),
+  ).resolves.toMatchObject({ code: 'INVALID_DECISION' });
   await expect(
     runner.reconcileRejectedAttempt('monitor-1', AUTH.projectId, 'other-attempt'),
   ).resolves.toBeNull();

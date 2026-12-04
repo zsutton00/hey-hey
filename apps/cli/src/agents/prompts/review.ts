@@ -41,7 +41,7 @@ This context informs the assessment. It does not permit edits or expand approved
 /** How a cited requirement is judged. */
 const REQUIREMENT_ROW_RULES = [
   "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong, No evidence when you could not verify it.",
-  '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies.',
+  '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies; on a Not met row, put this after what is missing or wrong and its cause.',
   '- The citation says what to check. It is not evidence.',
   '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
 ].join('\n');
@@ -216,6 +216,8 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       'Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.',
       '',
       'Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
+      '',
+      'The evidence on every Not met row (task outcome, acceptance criterion or Feature requirement) must explain the result on its own. Begin with what is missing or wrong. State the concrete condition that causes it, including any limit or value involved, so the reader does not have to open a finding to understand it. When a finding covers the failure, name it by the exact title it has in this report, not by number. A row with no finding explains the gap by itself; do not file a finding just to have one to name. Put anything that passed afterwards, only as far as it helps the reader, and leave out checks that did not affect the result.',
     ].join('\n'),
   );
 

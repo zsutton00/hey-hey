@@ -4,6 +4,8 @@ pnpm monorepo: `apps/api`, `apps/cli`, `apps/ui`, `packages/ui-common`, and the 
 
 This file is pruned periodically. Add a rule only when its absence has demonstrably cost us.
 
+Get explicit user approval before adding or tightening any rule that blocks an operation or adds a prerequisite beyond the agreed requirements, including in new features.
+
 ## Commands
 
 - `pnpm bootstrap` installs; `pnpm generate:contracts` regenerates from OpenAPI; `pnpm check` is the repo-wide gate.

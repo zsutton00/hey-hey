@@ -167,6 +167,73 @@ export const matchesPendingMonitorDecision = ({ context, event }: InterventionAr
   matchesMonitorPermissionOutcome({ context, event }) &&
   event.fingerprint === context.pendingIntervention?.fingerprint;
 
+/**
+ * Whether the monitor still holds this exact request for the agent: undecided, not USER_REQUIRED
+ * and with the action the agent was asked about. A USER_REQUIRED request is the user's.
+ */
+export const holdsRequestForAgent = (
+  context: TaskMonitorMachineContext,
+  asked: { readonly interventionId: string; readonly fingerprint: string },
+): boolean => {
+  const pending = context.pendingIntervention;
+
+  return (
+    pending !== null &&
+    pending.decision === null &&
+    pending.owner === 'MONITOR' &&
+    pending.userRequired !== true &&
+    context.settledRun === null &&
+    asked.interventionId === pending.interventionId &&
+    asked.fingerprint === pending.fingerprint
+  );
+};
+
+/** The monitor agent rules on a request it holds once per coordinator attempt. */
+export const acceptsAgentPermissionDecision = ({
+  context,
+  event,
+}: InterventionArguments): boolean =>
+  event.type === 'AGENT_PERMISSION_DECISION' &&
+  event.taskMonitorId === context.taskMonitorId &&
+  holdsRequestForAgent(context, event) &&
+  context.pendingIntervention?.monitorRuling?.coordinatorAttemptId !== event.coordinatorAttemptId;
+
+export const permissionRulingOutcome = ({
+  context,
+  event,
+}: InterventionArguments): TaskMonitorMachineEvent => {
+  const request = context.pendingIntervention;
+  if (event.type !== 'AGENT_PERMISSION_DECISION' || request === null) {
+    throw new Error('Expected an agent ruling for the pending permission request.');
+  }
+
+  const common = {
+    taskMonitorId: event.taskMonitorId,
+    interventionId: request.interventionId,
+    providerActionId: request.providerActionId,
+  };
+  const decidedAt = event.decidedAt ?? request.createdAt;
+  if (event.decision.action === 'ESCALATE_PERMISSION') {
+    return {
+      ...common,
+      type: 'MONITOR_PERMISSION_ESCALATED',
+      reason: event.decision.rationale,
+      escalatedAt: decidedAt,
+    };
+  }
+
+  const approved = event.decision.action === 'APPROVE_PERMISSION';
+  return {
+    ...common,
+    type: 'MONITOR_PERMISSION_DECIDED',
+    fingerprint: event.fingerprint,
+    resolution: approved ? 'APPROVE' : 'DENY',
+    providerDecision: approved ? 'approve' : 'deny',
+    rationale: event.decision.rationale,
+    decidedAt,
+  };
+};
+
 export const STOP_ESCALATION_REASON =
   'The Task Monitor was stopped, so this request is waiting for a person.';
 
@@ -700,6 +767,10 @@ export const taskMonitorInterventionStates = {
     },
     PENDING: {
       on: {
+        AGENT_PERMISSION_DECISION: {
+          guard: 'acceptsAgentPermissionDecision',
+          actions: ['storeMonitorRuling', 'applyMonitorRuling'],
+        },
         EXACT_ACTION_REQUIRED: queueExactAction,
         INTERVENTION_PROJECTED: {
           guard: 'matchesPendingInterventionProjection',

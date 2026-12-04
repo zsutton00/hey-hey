@@ -11,10 +11,11 @@ import { readRestrictionFor } from '../shared/api/read-restriction';
 import { isAxiosError } from 'axios';
 import {
   isAuthoredTurnFailure,
-  startupFailureCause,
+  startupFailureDetails,
   type AuthoredTurnFailure,
   type FailureReason,
 } from './failure-message';
+import { describeCause } from './preparation-failure';
 import { isInertSubmissionToolAllowed } from './inert-execution-policy';
 import { SessionRoleGuidance } from '../agents/session-role-guidance/session-role-guidance';
 import { createContextTrimmer } from '../agents/context-trimming/create-trimmer';
@@ -4674,6 +4675,8 @@ export class Run {
       this.logger.error('local.run.start_turn.resolve_failed', {
         turnId,
         runId: this.runId,
+        ...describeCause(error),
+        ...(error instanceof AgentStartupPromptInputError ? { boundary: error.boundary } : {}),
         error,
       });
       const transient = isAxiosError(error) && (!error.response || error.response.status >= 500);
@@ -5078,6 +5081,9 @@ export class Run {
       if (error.code === 'MODEL_CAPACITY') {
         return 'MODEL_CAPACITY';
       }
+      if (error.code === 'CLAUDE_USAGE_LIMIT') {
+        return 'CLAUDE_USAGE_LIMIT';
+      }
     }
     return fallback;
   }
@@ -5126,7 +5132,7 @@ export class Run {
       conversationId: this.session.conversationId,
       reason,
       ...(reason === 'STARTUP_FAILED'
-        ? { cause: startupFailureCause(error), reference: `run ${this.runId}` }
+        ? { ...startupFailureDetails(error), reference: `run ${this.runId}` }
         : isAuthoredTurnFailure(error)
           ? { cause: error.message }
           : {}),

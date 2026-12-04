@@ -229,6 +229,7 @@ export interface RecordTaskMonitorPermissionDecisionEffect {
   readonly action: string;
   readonly target: string;
   readonly decision: 'APPROVED' | 'DENIED' | 'ESCALATED';
+  readonly serviceScopeHandoff?: { runId: string; agentSessionId: string } | undefined;
   readonly rationale: string;
 }
 
@@ -274,6 +275,16 @@ export interface EvaluateTaskMonitorSettledRunEffect {
   readonly reviewRequestId: string | null;
   readonly judgment?: TaskMonitorJudgmentResponse | undefined;
   readonly correction?: TaskMonitorCoordinatorCorrection | undefined;
+}
+
+export interface ApplyTaskMonitorSupervisionDecisionEffect {
+  readonly type: 'APPLY_TASK_MONITOR_SUPERVISION_DECISION';
+  readonly taskMonitorId: string;
+  readonly coordinatorAttemptId: string;
+  readonly coordinatorRunId?: string | undefined;
+  readonly coordinatorProviderSessionId?: string | null | undefined;
+  readonly decision: import('../task-monitor-permission-decision').TaskMonitorCoordinationDecision;
+  readonly evaluation: EvaluateTaskMonitorSettledRunEffect | CoordinateTaskMonitorWorkEffect;
 }
 
 export interface DeliverTaskMonitorReviewEffect {
@@ -351,6 +362,7 @@ export type TaskMonitorMachineEffect =
   | WatchTaskMonitorPermissionDeadlineEffect
   | RecordTaskMonitorPermissionDecisionEffect
   | EvaluateTaskMonitorSettledRunEffect
+  | ApplyTaskMonitorSupervisionDecisionEffect
   | DeliverTaskMonitorReviewEffect
   | ApplyTaskMonitorDecisionEffect;
 
@@ -771,7 +783,13 @@ export const applyTaskMonitorDecisionEffect = (
 
 type PermissionRecordRequest = Pick<
   TaskMonitorPendingIntervention,
-  'interventionId' | 'providerActionId' | 'action' | 'target'
+  | 'interventionId'
+  | 'providerActionId'
+  | 'action'
+  | 'target'
+  | 'requestKind'
+  | 'runId'
+  | 'agentSessionId'
 >;
 
 export const recordTaskMonitorPermissionDecisionEffect = (
@@ -803,6 +821,9 @@ export const recordTaskMonitorPermissionDecisionEffect = (
           ? 'APPROVED'
           : 'DENIED',
     rationale: event.type === 'MONITOR_PERMISSION_ESCALATED' ? event.reason : event.rationale,
+    ...(event.type === 'MONITOR_PERMISSION_ESCALATED' && request.requestKind === 'SERVICE_SCOPE'
+      ? { serviceScopeHandoff: { runId: request.runId, agentSessionId: request.agentSessionId } }
+      : {}),
   };
 };
 

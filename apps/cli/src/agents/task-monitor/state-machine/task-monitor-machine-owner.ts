@@ -1,3 +1,4 @@
+import { TaskMonitorApplySupervisionDecisionEffectHandler } from './apply-supervision-decision-effect-handler';
 import { TaskMonitorStatePublication } from '../../../server/task-monitor-state-publication';
 import type { PlatformWebSocketManager } from '../../../server/platform-ws';
 import type { TaskMonitorMachineRuntime, TaskMonitorStateStore } from './machine';
@@ -173,7 +174,6 @@ export class TaskMonitorMachineOwner {
     const permissionDecision = new TaskMonitorPermissionDecisionEffectHandler(
       coordinatorRunner,
       dependencies.decisionStore,
-      dependencies.runRegistry,
       dependencies.logger.child({ component: 'task-monitor.machine.permission-decision' }),
     );
     const permissionDeadline = new TaskMonitorPermissionDeadlineEffectHandler(
@@ -183,6 +183,7 @@ export class TaskMonitorMachineOwner {
     const permissionRecord = new TaskMonitorPermissionRecordEffectHandler(
       dependencies.messagePoster,
       dependencies.logger.child({ component: 'task-monitor.machine.permission-record' }),
+      dependencies.runRegistry,
     );
     const conversationInput = new TaskMonitorConversationInputEffectHandler(
       dependencies.agentService,
@@ -254,6 +255,11 @@ export class TaskMonitorMachineOwner {
       this.settledRunEvaluationEffectHandler,
       this.reviewDeliveryEffectHandler,
       launchRecovery,
+      new TaskMonitorApplySupervisionDecisionEffectHandler(
+        this.settledRunEvaluationEffectHandler,
+        coordination,
+        dependencies.logger.child({ component: 'task-monitor.machine.apply-supervision' }),
+      ),
       new TaskMonitorOutcomeJudgmentEffectHandler(
         dependencies.apiRuntime,
         dependencies.messagePoster,
@@ -262,6 +268,7 @@ export class TaskMonitorMachineOwner {
       ),
     );
     this.effectHandlers = {
+      APPLY_TASK_MONITOR_SUPERVISION_DECISION: this.effectHandler,
       PROJECT_TASK_MONITOR_OUTCOME_JUDGMENT: this.effectHandler,
       DECIDE_TASK_MONITOR_PERMISSION: this.effectHandler,
       WATCH_TASK_MONITOR_PERMISSION_DEADLINE: this.effectHandler,

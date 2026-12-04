@@ -2190,6 +2190,74 @@ components:
           APPROVE_PERMISSION: "#/components/schemas/LocalTaskMonitorApprovePermissionDecision"
           DENY_PERMISSION: "#/components/schemas/LocalTaskMonitorDenyPermissionDecision"
           ESCALATE_PERMISSION: "#/components/schemas/LocalTaskMonitorEscalatePermissionDecision"
+    LocalTaskMonitorEventActor:
+      type: string
+      enum:
+        - agent
+        - user
+        - runtime
+      description: >-
+        Who may send a Task Monitor machine event. The monitor agent may send only agent events; user events are
+        signed user commands; runtime events are effect outcomes and verified provider inputs that no caller sends.
+    LocalTaskMonitorEventToolInput:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+      properties:
+        operation:
+          type: string
+          enum:
+            - LIST
+            - SEND
+          description: LIST returns the events the monitor accepts now. SEND submits one agent event.
+        event:
+          $ref: "#/components/schemas/LocalTaskMonitorCoordinatorDecision"
+      description: Input of the monitor agent's one tool for acting on the Task Monitor state machine.
+    LocalTaskMonitorLegalEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - event
+        - actor
+        - sendable
+      properties:
+        event:
+          type: string
+          minLength: 1
+          description: Decision name for an agent event; machine event type for a user event.
+        actor:
+          $ref: "#/components/schemas/LocalTaskMonitorEventActor"
+        sendable:
+          type: boolean
+          description: True only for agent events the monitor agent may send now.
+    LocalTaskMonitorLegalEvents:
+      type: object
+      additionalProperties: false
+      required:
+        - taskMonitorId
+        - revision
+        - state
+        - events
+      properties:
+        taskMonitorId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+          description: Committed machine revision the list was computed from.
+        state:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Committed state paths, for example RUNNING.work.EVALUATING_RUN.
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocalTaskMonitorLegalEvent"
+      description: The events the Task Monitor machine accepts in its committed state, each with its actor.
     LocalPlanExecutionPromptPayloadPlan:
       type: object
       required:

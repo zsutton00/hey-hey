@@ -37,7 +37,10 @@ export const createPromptTypeHandlerTestRunStore = (): RunStore => {
 };
 
 export const createPromptTypeHandlerTestAuth = (token = 'test-access-token'): SubmissionToolAuth =>
-  new SubmissionToolAuth(createProviderTestOAuthClient({ success: true, data: token }));
+  new SubmissionToolAuth(
+    createProviderTestOAuthClient({ success: true, data: token }),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
 
 const createPromptTypeHandlerTestDecisionStore = (): TaskMonitorDecisionStore => {
   const store = new TaskMonitorDecisionStore(

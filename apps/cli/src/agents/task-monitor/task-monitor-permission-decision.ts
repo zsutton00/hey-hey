@@ -1,7 +1,20 @@
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import { taskMonitorCoordinatorDecisionJsonSchema } from '@hey-hey/contracts/agent-bridge/custom/task-monitor-contract.schema';
 import type {
   LocalTaskMonitorCoordinatorDecision,
   TaskMonitorLifecycleCause,
 } from '@hey-hey/contracts/agent-bridge';
+
+const ajv = new Ajv({ allErrors: true, strict: false, coerceTypes: false, useDefaults: false });
+addFormats(ajv);
+const validateDecision = ajv.compile<LocalTaskMonitorCoordinatorDecision>(
+  taskMonitorCoordinatorDecisionJsonSchema,
+);
+
+export const isTaskMonitorCoordinatorDecision = (
+  value: unknown,
+): value is LocalTaskMonitorCoordinatorDecision => validateDecision(value);
 
 export type TaskMonitorPermissionDecision = Extract<
   LocalTaskMonitorCoordinatorDecision,

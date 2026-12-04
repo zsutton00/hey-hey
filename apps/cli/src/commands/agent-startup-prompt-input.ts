@@ -1,5 +1,4 @@
 import type { ReadRestriction, ReportDto } from '@hey-hey/contracts/api/models';
-import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import { EntityPromptTemplatesApiFactory } from '@hey-hey/contracts/api';
 import {
@@ -43,6 +42,14 @@ import {
 import { EntityReportReader, type EntityReportReadScope } from './entity-report-reader';
 import { parseEntityPromptTemplate } from '../shared/api/generated/entity-prompt-template-language';
 import type { ReportChainEntry } from '../run/types';
+import {
+  describeCause,
+  readFailure,
+  REPORT_RECOVERY,
+  SessionPreparationError,
+  type PreparationFailureOptions,
+  UNUSABLE_DATA_RECOVERY,
+} from '../run/preparation-failure';
 import { toOpenApiProjectId } from '../shared/api/identifierAdapters';
 
 export type EntityPromptTemplatesApiClient = Pick<
@@ -114,39 +121,28 @@ export type AgentStartupPromptInputFailureBoundary =
   | 'effective_template_render'
   | 'report_read';
 
-export class AgentStartupPromptInputError extends Error {
+export class AgentStartupPromptInputError extends SessionPreparationError {
   public constructor(
     message: string,
     public readonly boundary: AgentStartupPromptInputFailureBoundary,
-    options?: ErrorOptions,
+    recovery: string = REPORT_RECOVERY,
+    options?: PreparationFailureOptions,
   ) {
-    super(message, options);
+    super(message, recovery, options);
     this.name = 'AgentStartupPromptInputError';
   }
+
+  /** Keeps an explained failure's sentences, original cause and signed-out cause. */
+  public static from(
+    failure: SessionPreparationError,
+    boundary: AgentStartupPromptInputFailureBoundary,
+  ): AgentStartupPromptInputError {
+    return new AgentStartupPromptInputError(failure.message, boundary, failure.recovery, {
+      cause: failure.cause,
+      signedOutCause: failure.signedOutCause,
+    });
+  }
 }
-
-/** The failure's cause for the log line: error type and message, plus HTTP status and the API's own reason; never template or Context content. */
-const describeCause = (
-  error: unknown,
-): { causeName: string; causeMessage: string; httpStatus?: number; apiMessage?: string } => {
-  if (isAxiosError(error)) {
-    const body: unknown = error.response?.data;
-    const apiMessage = z.object({ message: z.string() }).safeParse(body);
-
-    return {
-      causeName: error.name,
-      causeMessage: error.message,
-      ...(error.response ? { httpStatus: error.response.status } : {}),
-      ...(apiMessage.success ? { apiMessage: apiMessage.data.message } : {}),
-    };
-  }
-
-  if (error instanceof Error) {
-    return { causeName: error.name, causeMessage: error.message };
-  }
-
-  return { causeName: typeof error, causeMessage: String(error) };
-};
 
 /** Schema failures for the log line: where and what code, never the received values. */
 const describeSchemaIssues = (error: z.ZodError): { issues: string[] } => ({
@@ -247,8 +243,9 @@ export const entityPromptTemplateSelectorFor = (
     default:
       if (!('type' in loaded.entity) || typeof loaded.entity.type !== 'string') {
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input requires an authoritative Work Item type.',
+          'The platform returned task data this CLI cannot use.',
           'focal_type_mapping',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
       return {
@@ -370,8 +367,9 @@ export const renderStartupPromptTemplate = (
         : {}),
     });
     throw new AgentStartupPromptInputError(
-      'Agent startup prompt input effective template render failed.',
+      `The prompt template could not be filled in (${error instanceof Error ? error.name : typeof error}).`,
       'effective_template_render',
+      REPORT_RECOVERY,
       { cause: error },
     );
   }
@@ -429,8 +427,8 @@ export class AgentStartupPromptInput {
         ...describeCause(error),
         boundary: 'entity_context_loader',
       });
-      throw new AgentStartupPromptInputError(
-        'Agent startup prompt input could not load authoritative entity Context.',
+      throw AgentStartupPromptInputError.from(
+        readFailure(error, "the item's context", this.auth.signInInstruction),
         'entity_context_loader',
       );
     }
@@ -485,8 +483,8 @@ export class AgentStartupPromptInput {
           ...describeCause(error),
           boundary: 'effective_template_auth',
         });
-        throw new AgentStartupPromptInputError(
-          'Agent startup prompt input could not authenticate its template read.',
+        throw AgentStartupPromptInputError.from(
+          readFailure(error, 'the prompt template', this.auth.signInInstruction),
           'effective_template_auth',
         );
       }
@@ -507,8 +505,8 @@ export class AgentStartupPromptInput {
           ...describeCause(error),
           boundary: 'effective_template_read',
         });
-        throw new AgentStartupPromptInputError(
-          'Agent startup prompt input template catalog read failed.',
+        throw AgentStartupPromptInputError.from(
+          readFailure(error, 'the prompt template', this.auth.signInInstruction),
           'effective_template_read',
         );
       }
@@ -524,8 +522,9 @@ export class AgentStartupPromptInput {
           boundary: 'effective_template_response',
         });
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input received a malformed template catalog.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
       const catalogEntriesWithParsedSelectors = parsedCatalog.data.data.templates.map((entry) => ({
@@ -589,15 +588,17 @@ export class AgentStartupPromptInput {
           boundary: 'effective_template_response',
         });
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input could not resolve exactly one template catalog selector.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
       const [matchingCatalogEntry] = matchingCatalogEntries;
       if (!matchingCatalogEntry) {
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input could not resolve its template catalog entry.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
       const templateKey = matchingCatalogEntry.templateKey;
@@ -621,8 +622,8 @@ export class AgentStartupPromptInput {
           ...describeCause(error),
           boundary: 'effective_template_read',
         });
-        throw new AgentStartupPromptInputError(
-          'Agent startup prompt input effective template read failed.',
+        throw AgentStartupPromptInputError.from(
+          readFailure(error, 'the prompt template', this.auth.signInInstruction),
           'effective_template_read',
         );
       }
@@ -635,8 +636,9 @@ export class AgentStartupPromptInput {
           boundary: 'effective_template_response',
         });
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input received a malformed effective template.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
 
@@ -657,8 +659,9 @@ export class AgentStartupPromptInput {
           boundary: 'effective_template_response',
         });
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input effective template key did not match the request.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
       if (!sameSelector(effectiveTemplate.selector, selector)) {
@@ -669,8 +672,9 @@ export class AgentStartupPromptInput {
           boundary: 'effective_template_response',
         });
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input effective template selector did not match the focal entity.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
       if (
@@ -686,8 +690,9 @@ export class AgentStartupPromptInput {
           boundary: 'effective_template_response',
         });
         throw new AgentStartupPromptInputError(
-          'Agent startup prompt input effective template scope did not match the project.',
+          'The platform returned prompt template data this CLI cannot use.',
           'effective_template_response',
+          UNUSABLE_DATA_RECOVERY,
         );
       }
 
@@ -784,8 +789,8 @@ export class AgentStartupPromptInput {
         ...fields,
         ...describeCause(error),
       });
-      throw new AgentStartupPromptInputError(
-        'Agent startup prompt input could not read saved reports referenced by its template.',
+      throw AgentStartupPromptInputError.from(
+        readFailure(error, 'the saved reports', this.auth.signInInstruction),
         'report_read',
       );
     }

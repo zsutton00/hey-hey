@@ -12,6 +12,7 @@ import {
 } from './effects';
 import { coordinatorValidationRecovery } from '../task-monitor-coordinator-recovery';
 import type { TaskMonitorMachineEvent } from './events';
+import type { TaskMonitorCoordinationDecision } from '../task-monitor-permission-decision';
 
 interface SupervisionArguments {
   readonly context: TaskMonitorMachineContext;
@@ -60,6 +61,97 @@ export const matchesCoordinationOutcome = ({ context, event }: SupervisionArgume
     event.agentSessionId === expectedAgentSessionId &&
     (context.settledRun === null || event.runId === context.settledRun.runId)
   );
+};
+
+/** The monitor agent acts only while control is active; a paused or pausing monitor admits no decision. */
+export const agentMayAct = or([
+  stateIn({ RUNNING: { control: 'ACTIVE' } }),
+  stateIn({ RUNNING: { control: 'RESUMING' } }),
+]);
+
+export const awaitsSupervisionAnswer = (
+  context: TaskMonitorMachineContext,
+  correlationId: string,
+): boolean => context.coordinatorDecision?.correlationId === correlationId;
+
+/**
+ * Admits the monitor agent's decision only for the coordination the machine awaits, once per
+ * coordinator attempt: a repeat or second decision from the same attempt is rejected, while a
+ * corrected attempt may send again.
+ */
+export const acceptsAgentSupervisionDecision = ({
+  context,
+  event,
+}: SupervisionArguments): boolean => {
+  if (event.type !== 'AGENT_SUPERVISION_DECISION') {
+    return false;
+  }
+  if (
+    event.taskMonitorId !== context.taskMonitorId ||
+    !awaitsSupervisionAnswer(context, event.correlationId)
+  ) {
+    return false;
+  }
+  const recorded = context.coordinatorDecision;
+  const alreadyDecided =
+    recorded?.action !== null && recorded?.coordinatorAttemptId === event.coordinatorAttemptId;
+
+  return !alreadyDecided;
+};
+
+/**
+ * The settled Run's committed facts already rule some decisions out: Review needs a completed
+ * implementation Turn, and acceptance under required Review needs a completed requested Review.
+ * Canonical evidence still decides the rest when the decision is applied.
+ */
+const settledRunAdmits = (
+  context: TaskMonitorMachineContext,
+  action: TaskMonitorCoordinationDecision['action'],
+): boolean => {
+  const settledRun = context.settledRun;
+  if (settledRun === null) {
+    return true;
+  }
+  const completed = settledRun.terminalOutcome === 'COMPLETED';
+  const isReview = settledRun.promptType === 'code_review';
+  if (action === 'REQUEST_REVIEW') {
+    return completed && !isReview;
+  }
+  if (action === 'ACCEPT_TASK' && context.terminalPolicy?.mode === 'REQUIRE_REVIEW') {
+    return completed && isReview && settledRun.reviewRequestId !== null;
+  }
+
+  return true;
+};
+
+export const acceptsAgentSettledRunDecision = (arguments_: SupervisionArguments): boolean =>
+  arguments_.event.type === 'AGENT_SUPERVISION_DECISION' &&
+  acceptsAgentSupervisionDecision(arguments_) &&
+  settledRunAdmits(arguments_.context, arguments_.event.decision.action);
+
+export const applySupervisionDecisionParameters = ({ context, event }: SupervisionArguments) => {
+  if (event.type !== 'AGENT_SUPERVISION_DECISION') {
+    throw new Error('Expected AGENT_SUPERVISION_DECISION.');
+  }
+
+  const evaluation = context.coordinatorDecision?.evaluation;
+  if (!evaluation) {
+    // Older snapshots could store an action without the originating evaluation.
+    // They still restore and take the existing interrupted-coordination path.
+    return null;
+  }
+
+  return {
+    type: 'APPLY_TASK_MONITOR_SUPERVISION_DECISION',
+    taskMonitorId: event.taskMonitorId,
+    coordinatorAttemptId: event.coordinatorAttemptId,
+    ...(event.coordinatorRunId ? { coordinatorRunId: event.coordinatorRunId } : {}),
+    ...(event.coordinatorProviderSessionId !== undefined
+      ? { coordinatorProviderSessionId: event.coordinatorProviderSessionId }
+      : {}),
+    decision: event.decision,
+    evaluation,
+  } as const;
 };
 
 export const matchesCommittedReviewRequest = ({ context, event }: SupervisionArguments): boolean =>
@@ -231,16 +323,25 @@ export const taskMonitorSupervisionStates = {
         actions: [
           'storeSettledRun',
           { type: 'evaluateTaskMonitorSettledRun', params: evaluationParameters },
+          { type: 'awaitCoordinator', params: evaluationParameters },
         ],
       },
     },
   },
   EVALUATING_RUN: {
+    exit: 'clearCoordinatorDecision',
     always: {
       ...pendingCoordinatorCorrection,
       guard: and(['canDeliverSettledCorrection', stateIn({ RUNNING: { control: 'ACTIVE' } })]),
     },
     on: {
+      AGENT_SUPERVISION_DECISION: {
+        guard: and(['acceptsAgentSettledRunDecision', agentMayAct]),
+        actions: [
+          'storeCoordinatorDecision',
+          { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
+        ],
+      },
       COORDINATOR_DECISION_INVALID: coordinatorInvalidTransitions,
       COORDINATOR_CORRECTION_DEFERRED: {
         guard: 'matchesTaskMonitor',
@@ -265,6 +366,7 @@ export const taskMonitorSupervisionStates = {
         actions: [
           'prepareContinuedCoordination',
           { type: 'coordinateTaskMonitorWork', params: coordinationParameters },
+          { type: 'awaitCoordinator', params: coordinationParameters },
         ],
       },
       LAUNCH_JUDGMENT_REQUIRED: {
@@ -341,6 +443,7 @@ export const taskMonitorSupervisionStates = {
           'storeSettledRun',
           'clearReviewRequest',
           { type: 'evaluateTaskMonitorSettledRun', params: evaluationParameters },
+          { type: 'awaitCoordinator', params: evaluationParameters },
         ],
       },
     },
@@ -370,6 +473,7 @@ export const taskMonitorSupervisionStates = {
               type: 'coordinateTaskMonitorWork',
               params: resolvedCoordinationJudgmentParameters,
             },
+            { type: 'awaitCoordinator', params: resolvedCoordinationJudgmentParameters },
           ],
         },
         {
@@ -384,6 +488,7 @@ export const taskMonitorSupervisionStates = {
               type: 'evaluateTaskMonitorSettledRun',
               params: resolvedJudgmentParameters,
             },
+            { type: 'awaitCoordinator', params: resolvedJudgmentParameters },
           ],
         },
       ],

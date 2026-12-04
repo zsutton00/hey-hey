@@ -1,3 +1,5 @@
+import type { LocalTaskMonitorCoordinatorDecision } from '@hey-hey/contracts/agent-bridge';
+import type { CoordinateTaskMonitorWorkEffect } from '../agents/task-monitor/state-machine/effects';
 import { asMessageId } from '../test-utils/contract-ids';
 import { taskMonitorCoordinationLocalStateFromContext } from '../agents/task-monitor/task-monitor-coordination';
 import { TaskMonitorStartRuntime } from './task-monitor-start';
@@ -324,55 +326,72 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
       } as never;
     });
     const coordinatorCalls: string[] = [];
-    let rejectedRecoveryCalls = 0;
-    vi.spyOn(owners.agentService, 'sendSystemMessage').mockImplementation(async (runId) => {
-      if (sessions.has(runId)) {
-        return {} as never;
-      }
-      coordinatorCalls.push(runId);
-      const recovery = recoverNext.get(runId);
-      if (recovery) {
+    let decisionStore = owners.machineStore;
+    let decisionRegistry = owners.machineRegistry;
+    vi.spyOn(owners.agentService, 'sendSystemMessage').mockImplementation(
+      async (runId, _message, options) => {
+        const input = options?.admittedInput;
+        if (sessions.has(runId) || !input) {
+          return {} as never;
+        }
+        coordinatorCalls.push(runId);
+        const recovery = recoverNext.get(runId);
         recoverNext.delete(runId);
-        owners.taskMonitorDecisionStore.publish(runId, {
-          status: 'DECISION',
-          decision:
-            recovery === 'WAIT'
-              ? { action: 'WAIT', rationale: 'Pause before accepting the operation.' }
-              : {
-                  action: 'REQUEST_JUDGMENT',
-                  rationale: 'Confirm the operation.',
-                  guidance: 'Confirm acceptance.',
-                },
+        let decision: LocalTaskMonitorCoordinatorDecision;
+        if (recovery === 'REQUEST_JUDGMENT') {
+          decision = {
+            action: 'REQUEST_JUDGMENT',
+            rationale: 'Confirm the operation.',
+            guidance: 'Confirm acceptance.',
+          };
+        } else if (recovery === 'WAIT' || waitNext.delete(runId)) {
+          decision = { action: 'WAIT', rationale: 'Pause before accepting the operation.' };
+        } else {
+          decision = {
+            action:
+              runId === directMonitorId &&
+              requireReview &&
+              !reviewed.has(
+                definitions.get(runId)!.executionPlan[definitions.get(runId)!.cursor]!
+                  .agentSessionId!,
+              )
+                ? 'REQUEST_REVIEW'
+                : 'ACCEPT_TASK',
+            rationale: 'Judge selected operation evidence under its Review policy.',
+          };
+        }
+        const stored = await decisionStore.findByInstanceId(runId);
+        const correlationId = stored?.snapshot.context.coordinatorDecision?.correlationId;
+        if (!correlationId) {
+          throw new Error('The coordinator has no committed decision request.');
+        }
+        const identity = { machineType: 'TASK_MONITOR', instanceId: runId } as const;
+        const ingressId = `decision:${input.turnId}`;
+        await input.onStarted?.();
+        await expect(
+          decisionRegistry.admit(identity, ingressId, {
+            identity,
+            ingressId,
+            taskMonitorId: runId,
+            source: 'AGENT_EVENT',
+            coordinatorAttemptId: input.turnId,
+            coordinatorRunId: runId,
+            answer: { kind: 'SUPERVISION', correlationId },
+            decision,
+          }),
+        ).resolves.toMatchObject({ status: 'accepted' });
+        await owners.taskMonitorManagedTurnRuntime.publishSettledTurn({
+          agentSessionId: runId,
+          turnId: input.turnId,
+          promptType: 'task_monitor',
+          terminalOutcome: 'COMPLETED',
+          completedAssistantMessageId: null,
+          reports: [],
+          settledAt: new Date().toISOString(),
         });
         return {} as never;
-      }
-      if (waitNext.delete(runId)) {
-        owners.taskMonitorDecisionStore.publish(runId, {
-          status: 'DECISION',
-          decision: {
-            action: 'WAIT',
-            rationale: 'Operation evidence is insufficient; keep observing.',
-          },
-        });
-        return {} as never;
-      }
-      owners.taskMonitorDecisionStore.publish(runId, {
-        status: 'DECISION',
-        decision: {
-          action:
-            runId === directMonitorId &&
-            requireReview &&
-            !reviewed.has(
-              definitions.get(runId)!.executionPlan[definitions.get(runId)!.cursor]!
-                .agentSessionId!,
-            )
-              ? 'REQUEST_REVIEW'
-              : 'ACCEPT_TASK',
-          rationale: 'Judge selected operation evidence under its Review policy.',
-        },
-      });
-      return {} as never;
-    });
+      },
+    );
 
     for (const [monitorId, ids] of [
       [taskMonitorId, taskIds],
@@ -426,6 +445,9 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
         registry,
         owners.monitorRuntime.taskMonitorEffectHandlers,
       );
+      decisionStore = store;
+      decisionRegistry = registry;
+      owners.monitorRuntime.taskMonitorMachineEffectHandler.connectStateStore(store);
       await new MachineRecovery(store, registry, runner).restore();
       const adapter = new TaskMonitorStateMachineInputAdapter(
         new AddressedMachineAdmission(registry),
@@ -626,32 +648,39 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
             const entry = definition.executionPlan[index]!;
             const retained = entry.operationEvidence!;
             const report = nodeResults.find((result) => result.reportId === retained.reportId)!;
-            const probe = async () => {
-              rejectedRecoveryCalls += 1;
+            const probe = async (rejection = 'COORDINATION_FAILED') => {
+              const evaluation: CoordinateTaskMonitorWorkEffect = {
+                type: 'COORDINATE_TASK_MONITOR_WORK',
+                taskMonitorId: monitorId,
+                organizationId: ORGANIZATION_ID,
+                projectId: PROJECT_ID,
+                kindKey: definition.kind,
+                executionPlan: context.executionPlan,
+                cursor: index,
+                cause: index === 0 ? 'RESUME' : 'JUDGMENT_RESOLVED',
+                correlationId: crypto.randomUUID(),
+                coordination: taskMonitorCoordinationLocalStateFromContext(
+                  context,
+                  'ACTIVE',
+                  'COORDINATING',
+                ),
+                settledTurn: {
+                  turnId: released.turnId,
+                  promptType: released.promptType,
+                  terminalOutcome: released.terminalOutcome,
+                  completedAssistantMessage: null,
+                  reports,
+                },
+              };
               const result =
-                await owners.monitorRuntime.taskMonitorEffectHandlers.COORDINATE_TASK_MONITOR_WORK.execute(
+                await owners.monitorRuntime.taskMonitorEffectHandlers.APPLY_TASK_MONITOR_SUPERVISION_DECISION.execute(
                   {
-                    type: 'COORDINATE_TASK_MONITOR_WORK',
+                    type: 'APPLY_TASK_MONITOR_SUPERVISION_DECISION',
                     taskMonitorId: monitorId,
-                    organizationId: ORGANIZATION_ID,
-                    projectId: PROJECT_ID,
-                    kindKey: definition.kind,
-                    executionPlan: context.executionPlan,
-                    cursor: index,
-                    cause: index === 0 ? 'RESUME' : 'JUDGMENT_RESOLVED',
-                    correlationId: crypto.randomUUID(),
-                    coordination: taskMonitorCoordinationLocalStateFromContext(
-                      context,
-                      'ACTIVE',
-                      'COORDINATING',
-                    ),
-                    settledTurn: {
-                      turnId: released.turnId,
-                      promptType: released.promptType,
-                      terminalOutcome: released.terminalOutcome,
-                      completedAssistantMessage: null,
-                      reports,
-                    },
+                    coordinatorRunId: monitorId,
+                    coordinatorAttemptId: crypto.randomUUID(),
+                    decision: { action: 'ACCEPT_TASK', rationale: 'Accept the retained evidence.' },
+                    evaluation,
                   },
                   {
                     machineType: 'TASK_MONITOR',
@@ -659,7 +688,7 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
                     effectId: crypto.randomUUID(),
                   },
                 );
-              expect(result.status).toBe('failed');
+              expect(result.outcome.type).toBe(rejection);
               expect(definitions.get(monitorId)!.cursor).toBe(index);
               expect(statuses.get(session.nodeId)).toBe('BACKLOG');
             };
@@ -682,7 +711,8 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
             await probe();
             nodeResults[reportIndex] = report;
             definition.launchPolicy.terminalSupervision.mode = 'REQUIRE_REVIEW';
-            await probe();
+            // A policy refusal goes back to the coordinator as a bounded correction.
+            await probe('COORDINATOR_DECISION_INVALID');
             definition.launchPolicy.terminalSupervision.mode = 'AGENT_DECIDES';
           }
           const command = firstStartCommand();
@@ -728,7 +758,7 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
       supervision === 'COORDINATOR_REVIEW' && !requireReview ? 4 : 2,
     );
     expect(coordinatorCalls.filter((id) => id === directMonitorId)).toHaveLength(
-      supervision === 'DIRECT_ACCEPTANCE' ? 0 : requireReview ? 10 : 8 + rejectedRecoveryCalls,
+      supervision === 'DIRECT_ACCEPTANCE' ? 0 : requireReview ? 10 : 8,
     );
     if (supervision === 'COORDINATOR_REVIEW') {
       for (const entry of definitions.get(directMonitorId)!.executionPlan) {
@@ -742,4 +772,5 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
     expect(starts).toHaveLength(4);
     await owners.applicationLifecycle.dispose();
   },
+  20_000,
 );

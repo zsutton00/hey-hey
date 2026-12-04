@@ -218,6 +218,20 @@ describe('menuViewModel', () => {
     expect(body[0]).toBe(`${STATUS}   Profile e2e   Environment localhost:3000`);
   });
 
+  it('says how to sign in while signed out, with the same profile and environment', () => {
+    const notice = (overrides: Parameters<typeof state>[0]): string =>
+      texts(menuViewModel(state(overrides)).body)
+        .slice(1, 4)
+        .join('');
+    const signedOut = machineStatus({ account: 'signed-out' });
+
+    expect(notice({ machine: signedOut })).toContain('Run `heyhey login` in another terminal');
+    expect(
+      notice({ machine: signedOut, target: { profile: 'e2e', environment: 'staging.heyhey.dev' } }),
+    ).toContain('`heyhey login --staging --profile e2e`');
+    expect(notice({})).not.toContain('signed out');
+  });
+
   it('lays labels left and hints right within a capped width, with no row selected without sessions', () => {
     const model = menuViewModel(state({ viewport: { columns: 200, rows: 40 } }));
     const rows = drawn(model.body, 100);

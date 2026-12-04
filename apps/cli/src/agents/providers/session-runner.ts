@@ -32,6 +32,7 @@ export type AgentSessionRunnerErrorCode =
   | 'NOT_SUPPORTED'
   | 'RUN_BUSY'
   | 'MODEL_CAPACITY'
+  | 'CLAUDE_USAGE_LIMIT'
   | 'RUN_FAILED';
 
 export class AgentSessionRunnerError extends Error {

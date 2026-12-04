@@ -194,7 +194,10 @@ const canonicalFeatureContext = (
 
 const buildLoader = (client: Partial<EntityContextApiClient>) =>
   new EntityContextLoader({
-    auth: new SubmissionToolAuth(createTestOAuthClient({ success: true, data: 'access-token' })),
+    auth: new SubmissionToolAuth(
+      createTestOAuthClient({ success: true, data: 'access-token' }),
+      'Run `heyhey login` in another terminal to sign in again.',
+    ),
     apiBaseUrl: 'https://api.test/v1',
     logger: NOOP_LOGGER,
     createClient: () =>
@@ -240,7 +243,7 @@ describe('EntityContextLoader', () => {
     });
     await expect(
       loader.load({ runEntity, organizationId: ORGANIZATION_ID, projectId: PROJECT_ID }),
-    ).rejects.toThrow(/Messages/);
+    ).rejects.toThrow(/message/);
   });
 
   it.each([false, true])(
@@ -346,7 +349,7 @@ describe('EntityContextLoader', () => {
 
     await expect(
       loader.load({ runEntity, organizationId: ORGANIZATION_ID, projectId: PROJECT_ID }),
-    ).rejects.toThrow(/persisted Run identity/);
+    ).rejects.toThrow(/session data this CLI cannot use/);
   });
 
   it('rejects a missing or mismatched attached conversation', async () => {
@@ -359,7 +362,7 @@ describe('EntityContextLoader', () => {
 
     await expect(
       loader.load({ runEntity, organizationId: ORGANIZATION_ID, projectId: PROJECT_ID }),
-    ).rejects.toThrow(/attached source conversation/);
+    ).rejects.toThrow(/has no conversation/);
 
     const mismatchedConversation = sourceConversation();
     mismatchedConversation.id = asConversationId('other-conversation');
@@ -376,7 +379,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/attached conversation identity/);
+    ).rejects.toThrow(/conversation data this CLI cannot use/);
   });
 
   it('keeps non-Agent Session entity context on the generic typed branch', async () => {
@@ -579,7 +582,10 @@ describe('EntityContextLoader', () => {
     const oauthClient = createTestOAuthClient();
     const authSpy = vi.spyOn(oauthClient, 'getAccessToken');
     const loader = new EntityContextLoader({
-      auth: new SubmissionToolAuth(oauthClient),
+      auth: new SubmissionToolAuth(
+        oauthClient,
+        'Run `heyhey login` in another terminal to sign in again.',
+      ),
       apiBaseUrl: 'https://api.test/v1',
       logger: NOOP_LOGGER,
       createClient: () => ({}) as EntityContextApiClient,
@@ -591,7 +597,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/does not support focal entity type/);
+    ).rejects.toThrow(/cannot start from this type of item/);
     expect(authSpy).not.toHaveBeenCalled();
   });
 
@@ -608,7 +614,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/malformed project data/);
+    ).rejects.toThrow(/project data this CLI cannot use/);
     expect(getEntityContext).not.toHaveBeenCalled();
   });
 
@@ -627,7 +633,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/identity or scope mismatch/);
+    ).rejects.toThrow(/item data this CLI cannot use/);
     expect(getEntityContext).not.toHaveBeenCalled();
   });
 
@@ -644,7 +650,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/canonical Context read failed/);
+    ).rejects.toThrow(/Reading the item's context failed/);
   });
 
   it('rejects entity-read failures before attempting canonical Context', async () => {
@@ -660,7 +666,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/project read failed/);
+    ).rejects.toThrow(/Reading the project failed/);
     expect(getEntityContext).not.toHaveBeenCalled();
   });
 
@@ -680,7 +686,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/canonical Context identity or scope mismatch/);
+    ).rejects.toThrow(/context data this CLI cannot use/);
   });
 
   it('rejects authentication failures before either authoritative read', async () => {
@@ -688,7 +694,10 @@ describe('EntityContextLoader', () => {
     const authSpy = vi.spyOn(oauthClient, 'getAccessToken');
     const findOneProject = vi.fn();
     const loader = new EntityContextLoader({
-      auth: new SubmissionToolAuth(oauthClient),
+      auth: new SubmissionToolAuth(
+        oauthClient,
+        'Run `heyhey login` in another terminal to sign in again.',
+      ),
       apiBaseUrl: 'https://api.test/v1',
       logger: NOOP_LOGGER,
       createClient: () => ({ findOneProject }) as unknown as EntityContextApiClient,
@@ -700,7 +709,7 @@ describe('EntityContextLoader', () => {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
       }),
-    ).rejects.toThrow(/could not authenticate/);
+    ).rejects.toThrow(/login could not be refreshed/);
     expect(authSpy).toHaveBeenCalled();
     expect(findOneProject).not.toHaveBeenCalled();
   });

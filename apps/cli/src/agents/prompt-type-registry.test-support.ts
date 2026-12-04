@@ -5,15 +5,23 @@ import type { PromptTypeRegistryDependencies } from './prompt-type-registry';
 import { NOOP_LOGGER } from '../server/logger';
 import { createTestOAuthClient as createProviderTestOAuthClient } from '../auth/oauth-client.test-support';
 import { PlanSubmissionAdmissionClient } from './plan-shaping/plan-submission-admission.client';
+import { TaskMonitorDecisionStore } from './task-monitor/task-monitor-decision-store';
+import { TaskMonitorEventTool } from './task-monitor/monitor-event-tool';
+import { TaskMonitorManagedTurnRuntime } from '../server/task-monitor-managed-turn-runtime';
 
 const unusedAuth = new SubmissionToolAuth(
   createProviderTestOAuthClient({
     success: false,
     error: 'Prompt-type registry test auth was called unexpectedly.',
   }),
+  'Run `heyhey login` in another terminal to sign in again.',
 );
 
 const apiBaseUrl = 'https://api.example.test/api/v1';
+const taskMonitorDecisionStore = new TaskMonitorDecisionStore(
+  NOOP_LOGGER,
+  new TaskMonitorManagedTurnRuntime(NOOP_LOGGER),
+);
 const unusedFetch = (() =>
   Promise.reject(
     new Error('Prompt-type registry test fetch was called unexpectedly.'),
@@ -40,4 +48,8 @@ export const PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES = {
           Promise.reject(new Error('Test admission client was called unexpectedly.')),
       }) as never,
   }),
+  taskMonitor: {
+    eventTool: new TaskMonitorEventTool(taskMonitorDecisionStore),
+    decisionStore: taskMonitorDecisionStore,
+  },
 } satisfies PromptTypeRegistryDependencies;

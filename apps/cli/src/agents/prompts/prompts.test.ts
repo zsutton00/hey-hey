@@ -1532,6 +1532,29 @@ describe('buildReviewPrompt', () => {
     expect(result).toContain('Missing browser evidence on its own is a verification gap');
   });
 
+  it('asks every Not met row to explain its gap, cause and finding before anything that passed', () => {
+    const result = buildReviewPrompt({
+      touchedFiles: [],
+      fulfilledRequirements: {
+        status: 'unavailable',
+        taskId: 'task-1',
+        cause: 'REQUEST_FAILED',
+      },
+    });
+
+    expect(result).toContain(
+      'every Not met row (task outcome, acceptance criterion or Feature requirement)',
+    );
+    expect(result).toContain('Begin with what is missing or wrong');
+    expect(result).toContain('including any limit or value involved');
+    expect(result).toContain('name it by the exact title it has in this report');
+    expect(result).toContain('do not file a finding just to have one to name');
+    expect(result).toContain('Put anything that passed afterwards');
+    expect(result).toContain(
+      'on a Not met row, put this after what is missing or wrong and its cause',
+    );
+  });
+
   it('rates findings independently with no combined severity', () => {
     const result = buildReviewPrompt({ touchedFiles: [] });
 

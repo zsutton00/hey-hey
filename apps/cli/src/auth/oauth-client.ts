@@ -8,6 +8,7 @@ import type {
   OAuthResult,
   OAuthTokenResponse,
   OAuthTokens,
+  SignedOutCause,
 } from './types';
 
 const resolveDefaultBaseUrl = (): string => process.env['HEYHEY_API_URL'] ?? 'https://heyhey.dev';
@@ -44,7 +45,8 @@ export const getActiveCredentialKey = (): string =>
 const REFRESH_SKEW_MS = 30_000;
 const SESSION_TIMEOUT_MS = 30 * 24 * 60 * 60 * 1000;
 
-type AuthChangeListener = (token: string | null) => void;
+/** `cause` accompanies every `null` token. Notifications repeat, so listeners must be idempotent. */
+type AuthChangeListener = (token: string | null, cause?: SignedOutCause) => void;
 
 const isSessionExpired = (issuedAt?: string): boolean => {
   if (!issuedAt) {
@@ -146,6 +148,7 @@ export class OAuthClient {
   private readonly config: OAuthConfig;
   private readonly credentialKey: string;
   private readonly credentialStore: CredentialStore;
+  private nextDeadlineMs: number | null = null;
 
   constructor(options: OAuthClientOptions = {}) {
     const mergedConfig = { ...getDefaultConfig(), ...options.config };
@@ -161,10 +164,10 @@ export class OAuthClient {
     this.credentialStore = options.credentialStore ?? new CredentialStore();
   }
 
-  private notifyAuthChange(token: string | null): void {
+  private notifyAuthChange(token: string | null, cause?: SignedOutCause): void {
     this.authChangeListeners.forEach((listener) => {
       try {
-        listener(token);
+        listener(token, cause);
       } catch {
         // Best-effort notifications only.
       }
@@ -256,6 +259,7 @@ export class OAuthClient {
         return {
           success: false,
           error: error?.error_description ?? error?.error ?? 'Token refresh failed',
+          ...(error ? { code: error.error } : {}),
         };
       }
 
@@ -394,7 +398,7 @@ export class OAuthClient {
         }
 
         await this.credentialStore.delete(this.credentialKey);
-        this.notifyAuthChange(null);
+        this.notifyAuthChange(null, 'logged-out');
       }
       return { success: true, data: undefined };
     } catch (error) {
@@ -406,30 +410,78 @@ export class OAuthClient {
     }
   }
 
-  async getAccessToken(options: { forceRefresh?: boolean } = {}): Promise<OAuthResult<string>> {
+  private signedOut(cause: SignedOutCause, error: string): OAuthResult<string> {
+    this.nextDeadlineMs = null;
+    this.notifyAuthChange(null, cause);
+    return { success: false, error, signedOutCause: cause };
+  }
+
+  /** When the credential last read next needs attention: token refresh or the 30-day limit. */
+  private rememberDeadline(tokens: OAuthTokens): void {
+    const refreshAt = new Date(tokens.expiresAt).getTime() - REFRESH_SKEW_MS;
+    const sessionEndsAt = tokens.issuedAt
+      ? new Date(tokens.issuedAt).getTime() + SESSION_TIMEOUT_MS + 1
+      : Number.NaN;
+    const deadlines = [refreshAt, sessionEndsAt].filter((value) => Number.isFinite(value));
+    this.nextDeadlineMs = deadlines.length > 0 ? Math.min(...deadlines) : null;
+  }
+
+  getLoginDeadline(): number | null {
+    return this.nextDeadlineMs;
+  }
+
+  /** Changes whenever the saved login's files do; reading it decrypts nothing. */
+  getSavedLoginFingerprint(): Promise<string> {
+    return this.credentialStore.fingerprint(this.credentialKey);
+  }
+
+  /** A concurrent refresh or a new login replaces the refresh token this one was rejected for. */
+  private async isStillSaved(refreshToken: string): Promise<boolean> {
+    try {
+      const credential = await this.credentialStore.retrieve(this.credentialKey);
+      return credential?.refreshToken === refreshToken;
+    } catch {
+      // The next read classifies an unreadable login and reports its cause.
+      return false;
+    }
+  }
+
+  async getAccessToken(
+    options: {
+      forceRefresh?: boolean;
+      /** False leaves listeners untold about an unreadable login, so a caller can confirm it. */
+      announceUnreadable?: boolean;
+    } = {},
+  ): Promise<OAuthResult<string>> {
     try {
       const forceRefresh = options.forceRefresh === true;
-      const credential = await this.credentialStore.retrieve(this.credentialKey);
+      let credential: OAuthCredential | null;
+      try {
+        credential = await this.credentialStore.retrieve(this.credentialKey);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown credential read error';
+        if (options.announceUnreadable === false) {
+          return { success: false, error: message, details: error, signedOutCause: 'unreadable' };
+        }
+        return this.signedOut('unreadable', message);
+      }
       if (!credential) {
-        return { success: false, error: 'Not authenticated. Please login first.' };
+        return this.signedOut('missing', 'Not authenticated. Please login first.');
       }
 
       const tokens = fromOAuthCredential(credential);
       if (isSessionExpired(tokens.issuedAt)) {
         await this.credentialStore.delete(this.credentialKey);
-        this.notifyAuthChange(null);
-        return {
-          success: false,
-          error: 'Session expired after 30 days. Please login again.',
-        };
+        return this.signedOut('expired', 'Session expired after 30 days. Please login again.');
       }
+      this.rememberDeadline(tokens);
 
       if (forceRefresh || isExpiringSoon(tokens.expiresAt)) {
         if (!tokens.refreshToken) {
-          return {
-            success: false,
-            error: 'Token expired and no refresh token available. Please login again.',
-          };
+          return this.signedOut(
+            'no-refresh-token',
+            'Token expired and no refresh token available. Please login again.',
+          );
         }
 
         const refreshResult = await this.refreshAccessToken(
@@ -437,13 +489,29 @@ export class OAuthClient {
           tokens.refreshToken,
         );
         if (!refreshResult.success) {
+          if (
+            refreshResult.code === 'invalid_grant' &&
+            (await this.isStillSaved(tokens.refreshToken))
+          ) {
+            return this.signedOut('refresh-rejected', refreshResult.error);
+          }
           return refreshResult;
         }
 
-        await this.credentialStore.update(
+        // The saved login may have been removed or replaced while the refresh was in flight.
+        const saved = await this.credentialStore.update(
           this.credentialKey,
           toOAuthCredential(refreshResult.data),
+          tokens.refreshToken,
         );
+        if (saved === 'removed') {
+          return this.signedOut('missing', 'Not authenticated. Please login first.');
+        }
+        if (saved === 'replaced') {
+          return this.getAccessToken({ ...options, forceRefresh: false });
+        }
+
+        this.rememberDeadline(refreshResult.data);
         this.notifyAuthChange(refreshResult.data.accessToken);
         return { success: true, data: refreshResult.data.accessToken };
       }
@@ -474,7 +542,7 @@ export class OAuthClient {
     } catch {
       // Ignore to ensure unauthorized flow is resilient.
     } finally {
-      this.notifyAuthChange(null);
+      this.notifyAuthChange(null, 'session-cleared');
     }
   }
 

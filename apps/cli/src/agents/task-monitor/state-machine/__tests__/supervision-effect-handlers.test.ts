@@ -1,3 +1,5 @@
+import { TaskMonitorApplySupervisionDecisionEffectHandler } from '../apply-supervision-decision-effect-handler';
+import { TaskMonitorCoordinationEffectHandler } from '../monitor-effect-handlers';
 import crypto from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -45,7 +47,7 @@ import {
   WorkStatus,
   type TaskMonitorRuntimeSelection,
 } from '@hey-hey/contracts/api/models';
-import type { LocalTaskMonitorCoordinatorDecision } from '@hey-hey/contracts/agent-bridge';
+import type { TaskMonitorCoordinationDecision } from '../../task-monitor-permission-decision';
 import { dispatchResponseType } from '../../../response-dispatch';
 import { homePageBlockedFinding } from '../../../implementation-readiness/__tests__/readiness-finding.fixture';
 import { MessageService } from '../../../../server/services/message.service';
@@ -128,8 +130,9 @@ describe('Task Monitor settled-Run evaluation', () => {
   it('reconciles a durably recorded rejected attempt into the same invalid outcome without relaunching', async () => {
     const input = dependencies(createTestPlatformAuthContext(null));
     vi.spyOn(input.coordinatorRunner, 'reconcileRejectedAttempt').mockResolvedValue({
-      ok: false,
-      error: { code: 'INVALID_JSON', message: 'Malformed output.' },
+      code: 'NO_MONITOR_EVENT',
+      message: 'No decision was accepted.',
+      issues: [],
     });
     const handler = new TaskMonitorSettledRunEvaluationEffectHandler(input);
     await expect(handler.recovery.reconcile(effect, execution)).resolves.toMatchObject({
@@ -138,7 +141,7 @@ describe('Task Monitor settled-Run evaluation', () => {
         type: 'COORDINATOR_DECISION_INVALID',
         attemptId: execution.effectId,
         evaluation: effect,
-        failure: { code: 'INVALID_JSON', message: 'Malformed output.', issues: [] },
+        failure: { code: 'NO_MONITOR_EVENT', message: 'No decision was accepted.', issues: [] },
       },
     });
     expect(input.fetchImpl).not.toHaveBeenCalled();
@@ -153,7 +156,7 @@ describe('Task Monitor settled-Run evaluation', () => {
 
   const decisionHarness = async (
     mode: TaskMonitorReviewMode,
-    decision: LocalTaskMonitorCoordinatorDecision,
+    decision: TaskMonitorCoordinationDecision,
     overrides: Partial<
       Pick<
         TaskMonitorSettledRunEvaluationEffectHandlerDependencies,
@@ -243,7 +246,9 @@ describe('Task Monitor settled-Run evaluation', () => {
     const haltMonitor = vi.fn().mockResolvedValue(undefined);
     const createOutOfBand = vi.fn().mockResolvedValue('posted-request-message');
     const runTaskMonitor = vi.fn().mockResolvedValue({ runId: 'coordinator-run-1' });
-    const wait = vi.fn().mockResolvedValue({ status: 'DECISION', decision });
+    const wait = vi
+      .fn()
+      .mockResolvedValue({ status: 'TURN_SETTLED', terminalOutcome: 'COMPLETED' });
     const configured: TaskMonitorSettledRunEvaluationEffectHandlerDependencies = {
       ...input,
       fetchImpl: fetchImpl as never,
@@ -302,8 +307,30 @@ describe('Task Monitor settled-Run evaluation', () => {
       coordinatorRunner: { runTaskMonitor } as never,
       ...handlerOverrides,
     };
+    const handler = new TaskMonitorSettledRunEvaluationEffectHandler(configured);
+    const application = new TaskMonitorApplySupervisionDecisionEffectHandler(
+      handler,
+      new TaskMonitorCoordinationEffectHandler(configured.taskMonitorStartRuntime, NOOP_LOGGER),
+      NOOP_LOGGER,
+    );
+    const apply = (
+      evaluation: EvaluateTaskMonitorSettledRunEffect,
+      execution: EffectExecutionIdentity,
+    ) =>
+      application.execute(
+        {
+          type: 'APPLY_TASK_MONITOR_SUPERVISION_DECISION',
+          taskMonitorId: evaluation.taskMonitorId,
+          coordinatorRunId: 'coordinator-run-1',
+          coordinatorAttemptId: 'coordinator-attempt-1',
+          evaluation,
+          decision,
+        },
+        execution,
+      );
     return {
-      handler: new TaskMonitorSettledRunEvaluationEffectHandler(configured),
+      handler,
+      apply,
       fetchImpl,
       completeMonitor,
       haltMonitor,
@@ -359,8 +386,11 @@ describe('Task Monitor settled-Run evaluation', () => {
     );
 
     await expect(handler.execute(effect, execution)).resolves.toMatchObject({
-      status: 'succeeded',
-      outcome: { type: 'SUPERVISION_CONTINUES_OBSERVING' },
+      status: 'failed',
+      outcome: {
+        type: 'SUPERVISION_FAILED',
+        reason: expect.stringContaining('settled without a decision'),
+      },
     });
     expect(resolveAuth.mock.calls).toEqual([[effect.projectId], [effect.projectId]]);
     expect(sessionFetch).toHaveBeenCalledExactlyOnceWith(
@@ -372,16 +402,19 @@ describe('Task Monitor settled-Run evaluation', () => {
   });
 
   it('rejects required-Review acceptance before canonical owner mutations', async () => {
-    const { handler, fetchImpl, completeMonitor, createOutOfBand } = await decisionHarness(
+    const { apply, fetchImpl, completeMonitor, createOutOfBand } = await decisionHarness(
       TaskMonitorReviewMode.RequireReview,
       { action: 'ACCEPT_TASK', rationale: 'The Task is complete.' },
     );
 
-    await expect(handler.execute(effect, execution)).resolves.toMatchObject({
-      status: 'failed',
+    await expect(apply(effect, execution)).resolves.toMatchObject({
+      status: 'succeeded',
       outcome: {
-        type: 'SUPERVISION_FAILED',
-        reason: 'Task acceptance requires a successful Review bound to the current selected work.',
+        type: 'COORDINATOR_DECISION_INVALID',
+        failure: {
+          message:
+            'Task acceptance requires a successful Review bound to the current selected work.',
+        },
       },
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -405,12 +438,12 @@ describe('Task Monitor settled-Run evaluation', () => {
       label: 'allows required-Review acceptance after successful bound Review',
     },
   ] as const)('$label', async ({ mode, acceptedEffect }) => {
-    const { handler, fetchImpl, completeMonitor } = await decisionHarness(mode, {
+    const { apply, fetchImpl, completeMonitor } = await decisionHarness(mode, {
       action: 'ACCEPT_TASK',
       rationale: 'The Task is complete.',
     });
 
-    await expect(handler.execute(acceptedEffect, execution)).resolves.toMatchObject({
+    await expect(apply(acceptedEffect, execution)).resolves.toMatchObject({
       status: 'succeeded',
       outcome: { type: 'SUPERVISION_COMPLETED' },
     });
@@ -421,7 +454,7 @@ describe('Task Monitor settled-Run evaluation', () => {
   it.each(['REJECTED', 'UNCHANGED'] as const)(
     'does not advance an incomplete Task when Work Items completion is %s',
     async (completion) => {
-      const { handler, fetchImpl, completeMonitor } = await decisionHarness(
+      const { apply, fetchImpl, completeMonitor } = await decisionHarness(
         TaskMonitorReviewMode.AgentDecides,
         {
           action: 'ACCEPT_TASK',
@@ -439,7 +472,7 @@ describe('Task Monitor settled-Run evaluation', () => {
         }
         return Response.json({ data: { type: 'STANDARD', status: WorkStatus.Verifying } });
       });
-      await expect(handler.execute(effect, execution)).resolves.toMatchObject({
+      await expect(apply(effect, execution)).resolves.toMatchObject({
         status: 'failed',
         outcome: { type: 'SUPERVISION_FAILED' },
       });
@@ -609,13 +642,13 @@ describe('Task Monitor settled-Run evaluation', () => {
         model: 'claude-review',
         reasoningEffort: 'high',
       };
-      const { handler } = await decisionHarness(
+      const { apply } = await decisionHarness(
         mode,
         { action: 'REQUEST_REVIEW', rationale: 'Review is warranted.' },
         { reviewRuntime },
       );
 
-      const settlement = await handler.execute(effect, execution);
+      const settlement = await apply(effect, execution);
 
       expect(settlement).toMatchObject({
         status: 'succeeded',
@@ -630,13 +663,13 @@ describe('Task Monitor settled-Run evaluation', () => {
   );
 
   it('does not treat an unsuccessful bound Review as acceptance authority', async () => {
-    const { handler, fetchImpl } = await decisionHarness(TaskMonitorReviewMode.RequireReview, {
+    const { apply, fetchImpl } = await decisionHarness(TaskMonitorReviewMode.RequireReview, {
       action: 'ACCEPT_TASK',
       rationale: 'The Task is complete.',
     });
 
     await expect(
-      handler.execute(
+      apply(
         {
           ...effect,
           promptType: LocalPromptType.CodeReview,
@@ -645,18 +678,18 @@ describe('Task Monitor settled-Run evaluation', () => {
         },
         execution,
       ),
-    ).resolves.toMatchObject({ status: 'failed' });
+    ).resolves.toMatchObject({ outcome: { type: 'COORDINATOR_DECISION_INVALID' } });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('records the posted request message so only an answer to it can resume the work', async () => {
-    const { handler, createOutOfBand } = await decisionHarness(TaskMonitorReviewMode.AgentDecides, {
+    const { apply, createOutOfBand } = await decisionHarness(TaskMonitorReviewMode.AgentDecides, {
       action: 'REQUEST_JUDGMENT',
       rationale: 'A product decision is required.',
       guidance: 'Decide whether the compatibility trade-off is acceptable.',
     });
 
-    await expect(handler.execute(effect, execution)).resolves.toMatchObject({
+    await expect(apply(effect, execution)).resolves.toMatchObject({
       status: 'succeeded',
       outcome: {
         type: 'OUTCOME_JUDGMENT_REQUIRED',
@@ -698,12 +731,12 @@ describe('Task Monitor settled-Run evaluation', () => {
       'SUPERVISION_HALTED',
     ],
   ] as const)('keeps %s available before required Review', async (decision, expectedOutcome) => {
-    const { handler } = await decisionHarness(
+    const { apply } = await decisionHarness(
       TaskMonitorReviewMode.RequireReview,
-      decision as LocalTaskMonitorCoordinatorDecision,
+      decision as TaskMonitorCoordinationDecision,
     );
 
-    await expect(handler.execute(effect, execution)).resolves.toMatchObject({
+    await expect(apply(effect, execution)).resolves.toMatchObject({
       status: 'succeeded',
       outcome: { type: expectedOutcome },
     });
@@ -776,8 +809,11 @@ describe('Task Monitor settled-Run evaluation', () => {
     await expect(
       handler.execute({ ...effect, completedAssistantMessageId: readinessCardId }, execution),
     ).resolves.toMatchObject({
-      status: 'succeeded',
-      outcome: { type: 'SUPERVISION_CONTINUES_OBSERVING' },
+      status: 'failed',
+      outcome: {
+        type: 'SUPERVISION_FAILED',
+        reason: expect.stringContaining('settled without a decision'),
+      },
     });
     const settledTurn = runTaskMonitor.mock.calls[0]![0].settledTurn;
     expect(settledTurn.completedAssistantMessage.messageId).toBe(readinessCardId);

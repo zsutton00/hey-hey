@@ -178,4 +178,24 @@ describe('Task Monitor coordination policy', () => {
     expect(parseTaskMonitorCoordinationLocalState(state)).toEqual(state);
     expect(parseTaskMonitorCoordinationLocalState({ ...state, cursor: 1 })).toBeNull();
   });
+  it('validates a saved halt against the held status it already applied', () => {
+    const held = snapshot({ monitor: { ...evidence().monitor, status: 'ON_HOLD' } });
+    const halt = {
+      action: 'HALT',
+      rationale: 'The dependency is down.',
+      failureContext: 'Unavailable.',
+    } as const;
+    expect(validateTaskMonitorDecision(held, halt)).toMatchObject({ ok: false });
+    expect(validateTaskMonitorDecision(held, halt, { applyingAcceptedDecision: true })).toEqual({
+      ok: true,
+      value: halt,
+    });
+    expect(
+      validateTaskMonitorDecision(
+        held,
+        { action: 'WAIT', rationale: 'Check later.' },
+        { applyingAcceptedDecision: true },
+      ),
+    ).toMatchObject({ ok: false });
+  });
 });
