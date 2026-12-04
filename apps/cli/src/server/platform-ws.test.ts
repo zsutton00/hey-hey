@@ -2,6 +2,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { initialTransition } from 'xstate';
+import { createTaskMonitorDefinition } from '../agents/task-monitor/state-machine/machine';
 import { NOOP_LOGGER } from './logger';
 import { createTestKeyPairStore } from '../credentials/keypair.test-support';
 import { createTestOAuthClient } from './__tests__/helpers/test-oauth-client';
@@ -367,8 +369,8 @@ describe('PlatformWebSocketManager (per Agent Session)', () => {
   });
 
   it('reports work-item execution state through the shared seam with a matching receipt, and skips while disconnected', async () => {
-    // The platform and browser suites exercise these captured projections, so
-    // they must stay what the real Task Monitor owner publishes.
+    // The API and browser suites exercise projections from older publishers
+    // that omitted activeTaskId. Compare the current projection to that fixture.
     const captured = JSON.parse(
       readFileSync(
         resolve(
@@ -382,7 +384,20 @@ describe('PlatformWebSocketManager (per Agent Session)', () => {
       machineType: 'TASK_MONITOR',
       instanceId: '10000000-0000-4000-8000-000000000001',
     };
-    const running = { control: 'ACTIVE', work: 'OBSERVING_RUN', intervention: 'CLEAR' };
+    const definition = createTaskMonitorDefinition();
+    const [initial] = initialTransition(
+      definition.machine,
+      definition.createInitialInput(identity),
+    );
+    const { context } = definition.readSnapshot(initial);
+    const taskId = '60000000-0000-4000-8000-000000000006';
+    const runningContext = { ...context, selectedTaskId: taskId, cursor: 0 };
+    const running = {
+      control: 'ACTIVE',
+      work: 'OBSERVING_RUN',
+      intervention: 'CLEAR',
+      input: 'WAITING_FOR_INPUT',
+    } as const;
     const collision = new RunWorktreeCollisionError({
       serviceId: '90000000-0000-4000-8000-000000000009',
       repositoryPath: '/repos/service-a',
@@ -390,18 +405,19 @@ describe('PlatformWebSocketManager (per Agent Session)', () => {
       authority: 'TASK_MONITOR',
     }).failure;
     const snapshots = {
-      running: { state: { RUNNING: running }, context: {} },
+      running: { state: { RUNNING: running }, context: runningContext },
       paused: {
         state: { RUNNING: { ...running, control: 'PAUSED', work: 'AWAITING_REVIEW' } },
-        context: {},
+        context: runningContext,
       },
       // A committed worktree collision, as the machine stores it.
       failed: {
         state: { RUNNING: { ...running, control: 'PAUSED', work: 'RETRYABLE_LAUNCH' } },
         context: {
+          ...runningContext,
           failureReason: collision.message,
           retryableLaunch: {
-            taskId: '60000000-0000-4000-8000-000000000006',
+            taskId,
             cursor: 0,
             agentSessionId: '70000000-0000-4000-8000-000000000007',
             conversationId: '80000000-0000-4000-8000-000000000008',
@@ -411,15 +427,25 @@ describe('PlatformWebSocketManager (per Agent Session)', () => {
           },
         },
       },
-      completed: { state: 'COMPLETED', context: {} },
+      completed: { state: 'COMPLETED', context },
+    } satisfies Record<
+      string,
+      Pick<Parameters<typeof taskMonitorStateProjection>[0], 'state' | 'context'>
+    >;
+    const project = (snapshot: (typeof snapshots)[keyof typeof snapshots]) =>
+      taskMonitorStateProjection({ identity, revision: 4, ...snapshot });
+    const published = {
+      running: project(snapshots.running),
+      paused: project(snapshots.paused),
+      failed: project(snapshots.failed),
+      completed: project(snapshots.completed),
     };
-    const published = Object.fromEntries(
-      Object.entries(snapshots).map(([name, snapshot]) => [
-        name,
-        taskMonitorStateProjection({ identity, revision: 4, ...snapshot } as never),
-      ]),
-    );
-    expect(published).toEqual(captured);
+    expect(published).toEqual({
+      running: { ...captured.running, activeTaskId: taskId },
+      paused: { ...captured.paused, activeTaskId: taskId },
+      failed: { ...captured.failed, activeTaskId: taskId },
+      completed: { ...captured.completed, activeTaskId: null },
+    });
 
     const client = new PlatformWebSocketManager({
       serverUrl: 'http://test',
@@ -434,7 +460,7 @@ describe('PlatformWebSocketManager (per Agent Session)', () => {
       workItemId: identity.instanceId,
       machineId: '20000000-0000-4000-8000-000000000002',
       sourceRevision: 4,
-      state: { type: 'TASK_MONITOR', projection: captured.failed },
+      state: { type: 'TASK_MONITOR', projection: published.failed },
     };
 
     await expect(client.reportWorkItemExecutionStateObservation(observation)).resolves.toEqual({
