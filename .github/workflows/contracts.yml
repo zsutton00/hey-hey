@@ -1,8 +1,15 @@
-name: Contracts
+name: Verify
+run-name: Verify ${{ inputs.checks }} — ${{ github.ref_name }}
 
-# Runs only when started by hand.
 on:
   workflow_dispatch:
+    inputs:
+      checks:
+        description: Checks to run without publishing
+        type: choice
+        options: [contracts, desktop-runtime, graph-search, all]
+        default: contracts
+        required: true
 
 permissions:
   contents: read
@@ -12,6 +19,8 @@ jobs:
     uses: ./.github/workflows/generate-contracts.yml
 
   generated-contracts:
+    name: Contracts
+    if: inputs.checks == 'contracts' || inputs.checks == 'all'
     needs: contracts
     runs-on: ubuntu-latest
     steps:
@@ -35,3 +44,90 @@ jobs:
         run: pnpm generate:verify
       - name: Check actual controller payload producers
         run: pnpm check:controller-producers
+
+  desktop-runtime:
+    name: Apple Silicon desktop runtime
+    if: inputs.checks == 'desktop-runtime' || inputs.checks == 'all'
+    needs: contracts
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Rust
+        working-directory: apps/graph-search
+        run: |
+          toolchain="$(awk -F '"' '/^channel/ {print $2}' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal
+      - name: Build and verify relocated runtime
+        run: |
+          workspace="$(mktemp -d /tmp/heyhey-runtime.XXXXXXXX)"
+          bash scripts/desktop-runtime/build.sh "$workspace/runtime"
+          bash apps/graph-search/scripts/fetch-model.sh "$workspace/model"
+          node scripts/desktop-runtime/smoke.mjs "$workspace/runtime" "$workspace/model"
+
+  graph-search:
+    name: Graph and search
+    if: inputs.checks == 'graph-search' || inputs.checks == 'all'
+    needs: contracts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/graph-search
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      database:
+        image: pgvector/pgvector:0.8.7-pg17-trixie
+        env:
+          POSTGRES_DB: heyhey_graph_search
+          POSTGRES_USER: graph_search
+          POSTGRES_PASSWORD: local_graph_search
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd "pg_isready -U graph_search -d heyhey_graph_search"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - run: rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Encode with the real model
+        env:
+          GRAPH_SEARCH_TEST_MODEL_DIR: models/snowflake-arctic-embed-s
+        run: |
+          bash scripts/fetch-model.sh "$GRAPH_SEARCH_TEST_MODEL_DIR"
+          cargo test --locked --test encoder -- --ignored
+      - name: Check SQL against PostgreSQL and exercise database startup
+        env:
+          DATABASE_URL: postgres://graph_search:local_graph_search@127.0.0.1:55437/heyhey_graph_search_sqlx
+          GRAPH_SEARCH_TEST_DATABASE_URL: postgres://graph_search:local_graph_search@127.0.0.1:55437/heyhey_graph_search
+          GRAPH_SEARCH_TEST_REDIS_URL: redis://127.0.0.1:6379
+          SQLX_OFFLINE: "false"
+        run: |
+          # The checked macros need the schema at compile time. Migrate a scratch
+          # database so the test database stays empty for the app's own startup migrations.
+          export PGPASSWORD=local_graph_search
+          psql -h 127.0.0.1 -p 55437 -U graph_search -d heyhey_graph_search -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE heyhey_graph_search_sqlx"
+          for migration in migrations/*.sql; do
+            psql -h 127.0.0.1 -p 55437 -U graph_search -d heyhey_graph_search_sqlx -v ON_ERROR_STOP=1 -q -f "$migration"
+          done
+          cargo clean -p hey-hey-graph-search
+          cargo check --locked --all-targets
+          cargo test --locked --test database --test search --test events -- --ignored --test-threads=1
+      - name: Build and smoke-test runtime image
+        run: |
+          docker build -f Dockerfile -t heyhey-graph-search:local ../..
+          bash scripts/test-container.sh

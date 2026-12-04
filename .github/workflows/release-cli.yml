@@ -2,7 +2,7 @@ name: Release CLI
 run-name: CLI release — ${{ github.ref_name }}
 
 # Publishes one CLI version with the exact images already built and verified by a
-# "Build images" run selected for the release. Nothing is rebuilt here: the candidate
+# "Build and publish candidate images" run selected for the release. Nothing is rebuilt here: the candidate
 # run's release-manifest.json is the one that ships. Tags the images with the CLI
 # version and stages npm for human approval. Run again with operation=verify
 # after approving on npm to check the public artifact against that staging run.
@@ -16,7 +16,7 @@ on:
         default: stage
         required: true
       candidate_run_id:
-        description: Run ID of the successful "Build images" run (target All) whose pinned images should ship
+        description: Run ID of the successful "Build and publish candidate images" run (target All) whose pinned images should ship
         type: string
         required: false
       staging_run_id:
@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Enter a numeric candidate_run_id for stage" >&2; exit 1; }
           run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
-          [ "$(jq -r .path <<<"$run")" = ".github/workflows/publish-images.yml" ] || { echo "Run $RUN_ID is not a Build images run" >&2; exit 1; }
+          [ "$(jq -r .path <<<"$run")" = ".github/workflows/publish-images.yml" ] || { echo "Run $RUN_ID is not a Build and publish candidate images run" >&2; exit 1; }
           [ "$(jq -r .conclusion <<<"$run")" = "success" ] || { echo "Run $RUN_ID did not succeed" >&2; exit 1; }
           echo "revision=$(jq -r .head_sha <<<"$run")" >> "$GITHUB_OUTPUT"
       # A later commit, such as a version bump, ships the candidate's images
@@ -125,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           record="$RUNNER_TEMP/candidate/generated-contracts.json"
-          [ -f "$record" ] || { echo "Build images run $RUN_ID recorded no generated contracts; build the images again" >&2; exit 1; }
+          [ -f "$record" ] || { echo "Build and publish candidate images run $RUN_ID recorded no generated contracts; build the images again" >&2; exit 1; }
           pnpm generate:verify
           node scripts/generate-contracts.mjs --match-record="$record"
       - uses: docker/setup-buildx-action@v3
