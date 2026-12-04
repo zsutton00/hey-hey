@@ -31,6 +31,13 @@ import type { SubmissionToolAuth } from '../submission-tools/submission-tool-aut
 import type { EntityContextApiClient } from '../submission-tools/search-messages-proxy';
 import { projectAgentSessionTranscript } from './conversation-transcript';
 import type { CurrentEntityDto, LoadedEntityPromptContext } from './types';
+import {
+  describeCause,
+  readFailure,
+  SessionPreparationError,
+  UNSUPPORTED_ITEM_RECOVERY,
+  unusableData,
+} from '../../run/preparation-failure';
 
 const agentSessionIdentitySchema = z.object({
   id: z.string().min(1),
@@ -167,6 +174,14 @@ const canonicalEntityTypeFor = (
   return CanonicalEntityType.Task;
 };
 
+/** Plain names for the reads `parseAuthoritativeResponse` validates. */
+const SUBJECTS = {
+  project: 'project',
+  design_doc: 'design doc',
+  work_item: 'task',
+  canonical_context: 'context',
+} as const;
+
 export class EntityContextLoader {
   private readonly auth: SubmissionToolAuth;
   private readonly logger: ServerLogger;
@@ -222,8 +237,9 @@ export class EntityContextLoader {
           entityType: input.runEntity.entityType,
           entityId: input.runEntity.entityId,
         });
-        throw new Error(
-          `Entity context does not support focal entity type "${input.runEntity.entityType}".`,
+        throw new SessionPreparationError(
+          'Sessions cannot start from this type of item.',
+          UNSUPPORTED_ITEM_RECOVERY,
         );
       }
 
@@ -240,7 +256,7 @@ export class EntityContextLoader {
         hasProjectId: Boolean(input.projectId.trim()),
         entityId: input.runEntity.entityId,
       });
-      throw new Error('Agent Session context requires organizationId and projectId.');
+      throw new SessionPreparationError('This session is missing its organization or project.');
     }
 
     let accessToken: string;
@@ -249,9 +265,9 @@ export class EntityContextLoader {
     } catch (error) {
       this.logger.error('entity_context.load.auth_failed', {
         entityId: input.runEntity.entityId,
-        error,
+        ...describeCause(error),
       });
-      throw new Error('Agent Session context could not authenticate its platform read.');
+      throw error;
     }
 
     const client = this.createClient(accessToken, input.readRestriction);
@@ -267,9 +283,9 @@ export class EntityContextLoader {
         entityId: input.runEntity.entityId,
         organizationId: input.organizationId,
         projectId: input.projectId,
-        error,
+        ...describeCause(error),
       });
-      throw new Error('Agent Session context could not read the source Agent Session.');
+      throw this.readFailed(error, 'the session');
     }
 
     const agentSession = sessionResponse.data?.data;
@@ -278,7 +294,7 @@ export class EntityContextLoader {
         entityId: input.runEntity.entityId,
         hasData: Boolean(agentSession),
       });
-      throw new Error('Agent Session context received a malformed Agent Session.');
+      throw unusableData('session');
     }
 
     this.assertAgentSessionIdentity(agentSession, input);
@@ -293,7 +309,10 @@ export class EntityContextLoader {
       this.logger.error('entity_context.load.conversation_missing', {
         entityId: agentSession.id,
       });
-      throw new Error('Agent Session context requires an attached source conversation.');
+      throw new SessionPreparationError(
+        'This session has no conversation.',
+        UNSUPPORTED_ITEM_RECOVERY,
+      );
     }
 
     let conversationResponse: Awaited<ReturnType<EntityContextApiClient['getConversation']>>;
@@ -307,9 +326,9 @@ export class EntityContextLoader {
       this.logger.error('entity_context.load.conversation_read_failed', {
         entityId: agentSession.id,
         conversationId,
-        error,
+        ...describeCause(error),
       });
-      throw new Error('Agent Session context could not read the source conversation.');
+      throw this.readFailed(error, "the session's conversation");
     }
 
     const conversation = conversationResponse.data?.data;
@@ -319,7 +338,7 @@ export class EntityContextLoader {
         conversationId,
         hasData: Boolean(conversation),
       });
-      throw new Error('Agent Session context received a malformed source conversation.');
+      throw unusableData('conversation');
     }
 
     this.assertAttachedConversationIdentity(conversation, input, conversationId);
@@ -349,6 +368,10 @@ export class EntityContextLoader {
     };
   }
 
+  private readFailed(error: unknown, subject: string): SessionPreparationError {
+    return readFailure(error, subject, this.auth.signInInstruction);
+  }
+
   private async readTranscriptMessages(
     client: EntityContextApiClient,
     input: EntityContextLoaderInput,
@@ -365,8 +388,11 @@ export class EntityContextLoader {
         includeReports: false,
       });
     } catch (error) {
-      this.logger.error('entity_context.load.messages_read_failed', { conversationId, error });
-      throw new Error('Agent Session context could not read the source Messages.');
+      this.logger.error('entity_context.load.messages_read_failed', {
+        conversationId,
+        ...describeCause(error),
+      });
+      throw this.readFailed(error, "the session's messages");
     }
     const data = messageResponse.data.data;
     const messages = Array.isArray(data) ? data : data?.messages;
@@ -376,7 +402,7 @@ export class EntityContextLoader {
       messages.some((message) => message.conversationId !== conversationId)
     ) {
       this.logger.error('entity_context.load.messages_malformed', { conversationId });
-      throw new Error('Agent Session context received malformed or mismatched source Messages.');
+      throw unusableData('message');
     }
     return messages;
   }
@@ -388,7 +414,7 @@ export class EntityContextLoader {
       this.logger.error('entity_context.load.focal_entity_id_missing', {
         entityType: input.runEntity.entityType,
       });
-      throw new Error('Entity context requires a non-empty persisted focal entity id.');
+      throw new SessionPreparationError('This session is missing the item it started from.');
     }
 
     if (!input.organizationId.trim() || !input.projectId.trim()) {
@@ -397,7 +423,7 @@ export class EntityContextLoader {
         hasProjectId: Boolean(input.projectId.trim()),
         entityId: input.runEntity.entityId,
       });
-      throw new Error('Entity context requires organizationId and projectId.');
+      throw new SessionPreparationError('This session is missing its organization or project.');
     }
 
     let accessToken: string;
@@ -407,9 +433,9 @@ export class EntityContextLoader {
       this.logger.error('entity_context.load.auth_failed', {
         entityType: input.runEntity.entityType,
         entityId: input.runEntity.entityId,
-        error,
+        ...describeCause(error),
       });
-      throw new Error('Entity context could not authenticate its platform read.');
+      throw error;
     }
 
     const client = this.createClient(accessToken, input.readRestriction);
@@ -459,9 +485,9 @@ export class EntityContextLoader {
         this.logger.error('entity_context.load.project_read_failed', {
           entityId: input.runEntity.entityId,
           organizationId: input.organizationId,
-          error,
+          ...describeCause(error),
         });
-        throw new Error('Entity context project read failed.');
+        throw this.readFailed(error, 'the project');
       }
       const entity = this.parseAuthoritativeResponse(response, projectEntitySchema, 'project');
       this.logger.debug('entity_context.load.project_read_succeeded', {
@@ -489,9 +515,9 @@ export class EntityContextLoader {
           entityId: input.runEntity.entityId,
           organizationId: input.organizationId,
           projectId: input.projectId,
-          error,
+          ...describeCause(error),
         });
-        throw new Error('Entity context Design Doc read failed.');
+        throw this.readFailed(error, 'the design doc');
       }
       const entity = this.parseAuthoritativeResponse(response, designDocEntitySchema, 'design_doc');
       this.logger.debug('entity_context.load.design_doc_read_succeeded', {
@@ -524,9 +550,9 @@ export class EntityContextLoader {
           entityId: input.runEntity.entityId,
           organizationId: input.organizationId,
           projectId: input.projectId,
-          error,
+          ...describeCause(error),
         });
-        throw new Error('Entity context Work Item read failed.');
+        throw this.readFailed(error, 'the task');
       }
       const entity = this.parseAuthoritativeResponse(response, workItemEntitySchema, 'work_item');
       this.logger.debug('entity_context.load.work_item_read_succeeded', {
@@ -540,8 +566,9 @@ export class EntityContextLoader {
       entityType: input.runEntity.entityType,
       entityId: input.runEntity.entityId,
     });
-    throw new Error(
-      `Entity context does not support focal entity type "${input.runEntity.entityType}".`,
+    throw new SessionPreparationError(
+      'Sessions cannot start from this type of item.',
+      UNSUPPORTED_ITEM_RECOVERY,
     );
   }
 
@@ -576,9 +603,9 @@ export class EntityContextLoader {
         entityId: input.runEntity.entityId,
         organizationId: input.organizationId,
         projectId: input.projectId,
-        error,
+        ...describeCause(error),
       });
-      throw new Error('Entity context canonical Context read failed.');
+      throw this.readFailed(error, "the item's context");
     }
 
     const context = this.parseAuthoritativeResponse(
@@ -596,7 +623,7 @@ export class EntityContextLoader {
   private parseAuthoritativeResponse<T>(
     response: { data?: { success?: boolean; data?: T } } | null | undefined,
     schema: z.ZodType<T>,
-    operation: string,
+    operation: keyof typeof SUBJECTS,
   ): T {
     const envelope = authoritativeResponseEnvelopeSchema.safeParse(response?.data);
     if (!envelope.success) {
@@ -604,13 +631,13 @@ export class EntityContextLoader {
         operation,
         issues: envelope.error.issues,
       });
-      throw new Error(`Entity context received a malformed ${operation} response.`);
+      throw unusableData(SUBJECTS[operation]);
     }
     if (!envelope.data.success) {
       this.logger.error('entity_context.load.authoritative_response_failed', {
         operation,
       });
-      throw new Error(`Entity context ${operation} read returned an unsuccessful response.`);
+      throw new SessionPreparationError(`Reading the ${SUBJECTS[operation]} failed.`);
     }
 
     const parsed = schema.safeParse(response?.data?.data);
@@ -619,7 +646,7 @@ export class EntityContextLoader {
         operation,
         issues: parsed.error.issues,
       });
-      throw new Error(`Entity context received malformed ${operation} data.`);
+      throw unusableData(SUBJECTS[operation]);
     }
     return parsed.data;
   }
@@ -677,7 +704,7 @@ export class EntityContextLoader {
           entityType: receivedEntityType,
         },
       });
-      throw new Error('Entity context current entity identity or scope mismatch.');
+      throw unusableData('item');
     }
   }
 
@@ -707,7 +734,7 @@ export class EntityContextLoader {
           entityId: context.entityId,
         },
       });
-      throw new Error('Entity context canonical Context identity or scope mismatch.');
+      throw unusableData('context');
     }
   }
 
@@ -732,7 +759,7 @@ export class EntityContextLoader {
           projectId: agentSession.projectId,
         },
       });
-      throw new Error('Agent Session context conflicts with the persisted Run identity.');
+      throw unusableData('session');
     }
   }
 
@@ -766,7 +793,7 @@ export class EntityContextLoader {
           workflowAboutType: conversation.workflowAboutType ?? null,
         },
       });
-      throw new Error('Agent Session context conflicts with the attached conversation identity.');
+      throw unusableData('conversation');
     }
   }
 }

@@ -279,7 +279,10 @@ describe('createCreateReportTool', () => {
       const listener = vi.fn();
       events.subscribe(listener);
       const proxy = new CreateReportProxy({
-        auth: new SubmissionToolAuth(createTestOAuthClient()),
+        auth: new SubmissionToolAuth(
+          createTestOAuthClient(),
+          'Run `heyhey login` in another terminal to sign in again.',
+        ),
         apiBaseUrl: 'https://api.test/v1',
         fetchImpl,
         reportEmissionEvents: events,

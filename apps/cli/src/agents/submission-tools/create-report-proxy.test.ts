@@ -58,7 +58,10 @@ const makeFetch = (response: Response): typeof fetch =>
   vi.fn().mockResolvedValue(response) as unknown as typeof fetch;
 
 const makeSubmissionToolAuth = (token: string): SubmissionToolAuth =>
-  new SubmissionToolAuth(createProviderTestOAuthClient({ success: true, data: token }));
+  new SubmissionToolAuth(
+    createProviderTestOAuthClient({ success: true, data: token }),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
 
 const makeReportEmissionEvents = (listener?: ReportEmissionListener): ReportEmissionEvents => {
   const events = new ReportEmissionEvents();

@@ -12,6 +12,7 @@ describe('AgentApplicationRuntime', () => {
     const createRuntime = () =>
       new AgentApplicationRuntime({
         oauthClient: createProviderTestOAuthClient(),
+        signInInstruction: 'Run `heyhey login` in another terminal to sign in again.',
         apiBaseUrl: 'https://api.test/api/v1',
         logger: NOOP_LOGGER,
         taskMonitorManagedTurnRuntime: new TaskMonitorManagedTurnRuntime(NOOP_LOGGER),
@@ -37,6 +38,7 @@ describe('AgentApplicationRuntime', () => {
     const createRuntime = () =>
       new AgentApplicationRuntime({
         oauthClient: createProviderTestOAuthClient(),
+        signInInstruction: 'Run `heyhey login` in another terminal to sign in again.',
         apiBaseUrl: 'https://api.test/api/v1',
         logger: NOOP_LOGGER,
         taskMonitorManagedTurnRuntime: new TaskMonitorManagedTurnRuntime(NOOP_LOGGER),
@@ -58,6 +60,7 @@ describe('AgentApplicationRuntime', () => {
     const taskMonitorManagedTurnRuntime = new TaskMonitorManagedTurnRuntime(NOOP_LOGGER);
     const runtime = new AgentApplicationRuntime({
       oauthClient: createProviderTestOAuthClient(),
+      signInInstruction: 'Run `heyhey login` in another terminal to sign in again.',
       apiBaseUrl: 'https://api.test/api/v1',
       logger: NOOP_LOGGER,
       fetchImpl: vi.fn() as typeof fetch,
@@ -91,6 +94,7 @@ describe('AgentApplicationRuntime', () => {
     const taskMonitorManagedTurnRuntime = new TaskMonitorManagedTurnRuntime(NOOP_LOGGER);
     const runtime = new AgentApplicationRuntime({
       oauthClient: createProviderTestOAuthClient(),
+      signInInstruction: 'Run `heyhey login` in another terminal to sign in again.',
       apiBaseUrl: 'https://api.test/api/v1',
       logger: NOOP_LOGGER,
       fetchImpl: vi.fn() as typeof fetch,
@@ -120,6 +124,7 @@ describe('AgentApplicationRuntime', () => {
     const createRuntime = () =>
       new AgentApplicationRuntime({
         oauthClient: createProviderTestOAuthClient(),
+        signInInstruction: 'Run `heyhey login` in another terminal to sign in again.',
         apiBaseUrl: 'https://api.test/api/v1',
         logger: NOOP_LOGGER,
         fetchImpl: vi.fn() as typeof fetch,

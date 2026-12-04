@@ -6,7 +6,10 @@ import { createTestOAuthClient as createProviderTestOAuthClient } from '../../au
 
 export const makeCreateReportProxy = (): CreateReportProxy => {
   const proxy = new CreateReportProxy({
-    auth: new SubmissionToolAuth(createProviderTestOAuthClient()),
+    auth: new SubmissionToolAuth(
+      createProviderTestOAuthClient(),
+      'Run `heyhey login` in another terminal to sign in again.',
+    ),
     apiBaseUrl: 'https://api.test/v1',
     fetchImpl: (() =>
       Promise.reject(

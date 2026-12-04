@@ -79,6 +79,7 @@ export const createTestLocalAgentServerRuntimeOwners = (
   const agentRuntime = new AgentApplicationRuntime({
     runStore: infrastructure.runStore,
     oauthClient: infrastructure.oauthClient,
+    signInInstruction: infrastructure.signInInstruction,
     apiBaseUrl: infrastructure.normalizedApiBaseUrl,
     logger: infrastructure.logger.child({ component: 'agents' }),
     isJevEnabled: () => Promise.resolve(true),

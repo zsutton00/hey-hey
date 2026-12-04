@@ -63,6 +63,8 @@ export class LocalAgentInfrastructure {
   public readonly repoStore: RepoMappingStore;
   public readonly toolRuleStore: ToolRuleStore;
   public readonly oauthClient: OAuthClient;
+  /** How a person signs this CLI in again. */
+  public readonly signInInstruction: string;
   public readonly apiRuntime: ApiRuntime;
   public readonly keyPairStore: KeyPairStore;
   public readonly controllerRegistryStore: ControllerRegistryStore;
@@ -160,6 +162,7 @@ export class LocalAgentInfrastructure {
       ? new ToolRuleStore(join(state.directory, 'tool-rules.json'))
       : new ToolRuleStore();
     this.oauthClient = state.oauthClient;
+    this.signInInstruction = state.signInInstruction();
     this.apiRuntime = createBrowserApiRuntime({
       baseUrl: this.normalizedApiBaseUrl,
       authAdapter: createUiCommonAuthAdapter(this.oauthClient),
@@ -215,7 +218,7 @@ export class LocalAgentInfrastructure {
     this.loginMonitor = new LoginMonitor({
       oauthClient: this.oauthClient,
       platformWebSocketManager: this.platformWebSocketManager,
-      signInInstruction: state.signInInstruction(),
+      signInInstruction: this.signInInstruction,
       logger: this.logger.child({ component: 'login-monitor' }),
     });
     this.monitorProjectContext = new MonitorProjectContext({

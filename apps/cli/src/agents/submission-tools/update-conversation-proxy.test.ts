@@ -15,7 +15,10 @@ const jsonResponse = (body: unknown, status = 200): Response =>
   });
 
 const makeAuth = (token: string): SubmissionToolAuth =>
-  new SubmissionToolAuth(createProviderTestOAuthClient({ success: true, data: token }));
+  new SubmissionToolAuth(
+    createProviderTestOAuthClient({ success: true, data: token }),
+    'Run `heyhey login` in another terminal to sign in again.',
+  );
 
 describe('UpdateConversationProxy', () => {
   afterEach(() => {

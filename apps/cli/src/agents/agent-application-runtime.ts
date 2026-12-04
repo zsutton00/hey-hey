@@ -26,6 +26,8 @@ import type { DecisionModel } from './context-trimming/context-trimmer';
 export interface AgentApplicationRuntimeDependencies {
   runStore?: RunStore;
   oauthClient: OAuthClient;
+  /** How a person signs this CLI in again, for its profile and environment. */
+  signInInstruction: string;
   apiBaseUrl: string;
   logger: ServerLogger;
   taskMonitorManagedTurnRuntime: TaskMonitorManagedTurnRuntime;
@@ -72,7 +74,7 @@ export class AgentApplicationRuntime {
     this.isDecisionModelEnabled = dependencies.isJevEnabled;
     const fetchImpl = dependencies.fetchImpl ?? fetch;
     this.runSubagentsTool = readRunSubagentsSwitch() ? new RunSubagentsTool() : null;
-    this.auth = new SubmissionToolAuth(dependencies.oauthClient);
+    this.auth = new SubmissionToolAuth(dependencies.oauthClient, dependencies.signInInstruction);
     this.taskMonitorDecisionStore = new TaskMonitorDecisionStore(
       dependencies.logger.child({ component: 'task-monitor.decision-store' }),
       dependencies.taskMonitorManagedTurnRuntime,

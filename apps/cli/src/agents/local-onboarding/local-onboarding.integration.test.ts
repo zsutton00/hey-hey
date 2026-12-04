@@ -182,6 +182,7 @@ describe('onboarding OAuth expiration recovery', () => {
           credentialStore: store,
           config: { baseUrl: 'http://onboarding.test' },
         }),
+        'Run `heyhey login` in another terminal to sign in again.',
       );
       let waited = false;
       let applied = 0;

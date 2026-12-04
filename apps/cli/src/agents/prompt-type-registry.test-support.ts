@@ -14,6 +14,7 @@ const unusedAuth = new SubmissionToolAuth(
     success: false,
     error: 'Prompt-type registry test auth was called unexpectedly.',
   }),
+  'Run `heyhey login` in another terminal to sign in again.',
 );
 
 const apiBaseUrl = 'https://api.example.test/api/v1';

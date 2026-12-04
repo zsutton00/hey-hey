@@ -1,4 +1,4 @@
-import { AgentStartupPromptInputError } from '../commands/agent-startup-prompt-input';
+import { SessionPreparationError } from './preparation-failure';
 import { ProjectAssistantPreparationError } from '../agents/project-assistant/nearest-parent-feature';
 import { AgentSessionRunnerError } from '../agents/providers/session-runner';
 import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
@@ -50,30 +50,36 @@ export const isAuthoredTurnFailure = (error: unknown): error is AuthoredTurnFail
   error instanceof CommitValidationError ||
   error instanceof ReviewReportMissingError;
 
+export interface StartupFailureDetails {
+  cause?: string | undefined;
+  /** The next step; absent when the cause alone has to guide the person. */
+  recovery?: string | undefined;
+}
+
 /**
  * A safe, user-facing statement of why preparation failed: authored error messages and error
  * codes only, never a raw message from a dependency, which can carry content or credentials.
  */
-export function startupFailureCause(error: unknown): string | undefined {
-  if (error instanceof ProjectAssistantPreparationError) {
-    return error.message;
+export function startupFailureDetails(error: unknown): StartupFailureDetails {
+  if (error instanceof SessionPreparationError) {
+    return { cause: error.message, recovery: error.recovery };
   }
-  if (error instanceof AgentStartupPromptInputError) {
-    return `${error.message} (${error.boundary})`;
+  if (error instanceof ProjectAssistantPreparationError) {
+    return { cause: error.message };
   }
   if (error instanceof LocalAgentApiError || error instanceof AgentSessionRunnerError) {
-    return `${error.message} (${error.code})`;
+    return { cause: `${error.message} (${error.code})` };
   }
   if (error instanceof Error) {
-    return `Unexpected ${error.name} while preparing the session.`;
+    return { cause: `Unexpected ${error.name} while preparing the session.` };
   }
-  return undefined;
+  return {};
 }
 
 export function failureMessage(
   reason: FailureReason,
   serviceNames: readonly string[] = [],
-  details: { cause?: string | undefined; reference?: string | undefined } = {},
+  details: StartupFailureDetails & { reference?: string | undefined } = {},
 ): string {
   if (reason === 'EXECUTION_FAILED' && details.cause) {
     return details.cause;
@@ -83,7 +89,7 @@ export function failureMessage(
       'The session could not start because its preparation failed.',
       `**Cause:** ${details.cause.replace(/\.$/, '')}.`,
       ...(details.reference ? [`**Reference:** \`${details.reference}\``] : []),
-      'Fix that, then send your message again.',
+      details.recovery ?? 'Fix that, then send your message again.',
     ];
 
     return lines.join('\n\n');
