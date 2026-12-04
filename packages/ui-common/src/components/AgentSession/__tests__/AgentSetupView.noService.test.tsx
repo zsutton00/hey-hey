@@ -91,6 +91,7 @@ const buildProps = (
   onPromptModelChange: vi.fn(),
   onPromptReasoningEffortChange: vi.fn(),
   onPromptFastModeChange: vi.fn(),
+  designCoverage: null,
   machines: [readyMachine],
   machineMode: "one",
   selectedMachineId: "machine-1",

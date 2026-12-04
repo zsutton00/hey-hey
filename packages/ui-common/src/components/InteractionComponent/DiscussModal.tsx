@@ -264,7 +264,7 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
         : [],
     [offersModes, workItemTypeKey],
   );
-  const focalFeatureIds = useFocalFeatureIds({
+  const { featureIds: focalFeatureIds } = useFocalFeatureIds({
     organizationId: organizationId ?? "",
     projectId: projectId ?? "",
     workItem: offersModes && focalWorkItem ? focalWorkItem : null,

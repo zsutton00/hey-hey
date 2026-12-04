@@ -9,14 +9,18 @@
 
 Plan, design, build, and review in one workspace. It integrates with your existing coding subscriptions and provides first-class integration with a sophisticated knowledge graph and memory system.
 
-Use it hosted at <a href="https://heyhey.dev">heyhey.dev</a>, or run it locally. The local version uses PostgreSQL and is served to your browser of choice by the `heyhey` CLI.
+Use it hosted at <a href="https://heyhey.dev">heyhey.dev</a>, or run it locally: as a Mac app, or in your browser of choice through the `heyhey` CLI.
+
+**[Download for Mac](https://github.com/zsutton00/hey-hey/releases/download/mac-latest/Hey-Hey-arm64.dmg)** (Apple Silicon, macOS 14 or newer)
+
+Or install the CLI:
 
 ```sh
 npm install -g @hey-hey/cli
 heyhey local
 ```
 
-**Requirements:** Docker, Node 22.13 or newer, and a Claude, Codex or OpenCode subscription of your own. See [Installation](#installation) for setup on macOS, Windows and Linux.
+**CLI requirements:** Docker, Node 20 or newer, and a Claude, Codex or OpenCode subscription of your own. See [Installation](#installation) for setup on macOS, Windows and Linux.
 
 ## Features
 
@@ -102,6 +106,12 @@ Diagrams, design docs, plans, decisions, contracts, and mockups are first-class 
 ## Installation
 
 The local version runs on your own computer. Your projects are stored there, and your coding agents use your own Claude, Codex or OpenCode subscription.
+
+### Mac app
+
+[Download Hey Hey for Mac](https://github.com/zsutton00/hey-hey/releases/download/mac-latest/Hey-Hey-arm64.dmg), open the `.dmg` and drag Hey Hey to Applications. It needs an Apple Silicon Mac with macOS 14 or newer, and doesn't need Docker or Node.js. You still need your own coding agent.
+
+The rest of this section covers the CLI install.
 
 ### What you need
 

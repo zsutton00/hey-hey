@@ -201,3 +201,7 @@ export * from "./hooks/useProjectChangePlaces";
 export * from "./hooks/useProjectChangeCommitTargets";
 export * from "./hooks/useProjectChangeCommitOutcome";
 export * from "./hooks/useRecordedEdit";
+export {
+  useVisualArtifacts,
+  type VisualArtifactsRead,
+} from "./hooks/useVisualArtifacts";

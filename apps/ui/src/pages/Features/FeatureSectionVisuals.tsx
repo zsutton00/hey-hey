@@ -1,8 +1,7 @@
 import { VisualArtifactCard } from "@hey-hey/ui-common/components";
+import { useVisualArtifacts } from "@hey-hey/ui-common/data";
 import { Box } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
-
-import { useFeatureSectionVisualArtifacts } from "./useFeatureSectionVisualArtifacts";
 
 interface FeatureSectionVisualsProps {
   organizationId: string;
@@ -54,7 +53,10 @@ export const FeatureSectionVisuals = ({
 
   return (
     <>
-      <Box ref={anchorRef} data-testid={`feature-section-visuals-anchor-${featureId}`} />
+      <Box
+        ref={anchorRef}
+        data-testid={`feature-section-visuals-anchor-${featureId}`}
+      />
       {/* The query hooks mount only once loading starts: every mounted query
           hook does per-render cache work, even while disabled. */}
       {isLoaded && !!organizationId && !!projectId && !!featureId && (
@@ -73,7 +75,7 @@ const SectionVisualCards = ({
   projectId,
   featureId,
 }: Omit<FeatureSectionVisualsProps, "suspended">) => {
-  const artifacts = useFeatureSectionVisualArtifacts(
+  const { artifacts } = useVisualArtifacts(
     organizationId,
     projectId,
     featureId,
