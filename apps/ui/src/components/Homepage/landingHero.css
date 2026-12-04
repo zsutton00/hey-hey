@@ -107,15 +107,41 @@
   padding: 1.1rem;
   text-align: center;
   text-decoration: none;
+  transition:
+    background-color 250ms ease,
+    border-color 250ms ease,
+    color 250ms ease;
   width: 11.5rem;
 }
 .landing-entry .landing-entry__card:hover {
   border-color: #fff;
 }
-.landing-entry .landing-entry__card--primary {
+.landing-entry .landing-entry__card--highlighted {
   background: #fff;
   border-color: #fff;
   color: #2e2e2d;
+  /* Waits a beat, fills in, and overshoots with a shadow that then eases away. */
+  animation: landing-entry-arrive 1200ms ease-in-out 300ms backwards;
+}
+@keyframes landing-entry-arrive {
+  0% {
+    background: transparent;
+    border-color: #ffffff59;
+    box-shadow: 0 0 0 0 transparent;
+    color: #fff;
+  }
+  35% {
+    background: #fff;
+    border-color: #fff;
+    box-shadow:
+      0 8px 24px #00000059,
+      0 0 5px 5px #3fa7b580;
+    color: #2e2e2d;
+  }
+}
+/* Holds Try demo's place until its availability is known. */
+.landing-entry .landing-entry__card--pending {
+  visibility: hidden;
 }
 .landing-entry__icon {
   fill: none;
@@ -130,9 +156,19 @@
   width: 2.5rem;
 }
 .landing-entry__title {
-  font-size: 1.15rem;
+  display: grid;
+  /* Keeps the longest title on one line in the narrowest cards. */
+  font-size: min(1.15rem, 15cqi);
   font-weight: 700;
   margin-top: auto;
+  white-space: nowrap;
+}
+.landing-entry__title > span {
+  grid-area: 1 / 1;
+  transition: opacity 250ms ease;
+}
+.landing-entry__title > span[aria-hidden="true"] {
+  opacity: 0;
 }
 .landing-entry__text {
   font-size: min(0.82rem, 10.2cqi);
@@ -212,5 +248,15 @@
   .landing-entry .landing-entry__card {
     padding: 0.8rem 0.25rem;
     width: calc((100% - 1.2rem) / 3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-entry .landing-entry__card,
+  .landing-entry__title > span {
+    transition: none;
+  }
+  .landing-entry .landing-entry__card--highlighted {
+    animation: none;
   }
 }
