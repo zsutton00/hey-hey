@@ -119,8 +119,9 @@ function Assert-Dependencies([string]$Root) {
 }
 
 try {
-  $postgresArchive = Fetch 'postgres.tar.bz2' '078a03516dcdbdb705fecaf415ea3d13a956c589e46f09fed68a06fb00598c90' `
-    'https://ftp.postgresql.org/pub/source/v17.10/postgresql-17.10.tar.bz2'
+  # gzip, not bzip2: the tar built into Windows can hang on a .bz2 archive.
+  $postgresArchive = Fetch 'postgres.tar.gz' 'e4b43025f32ea3d271be64365d284c8462cffd41d80db0c3df6fc62417a2d9dc' `
+    'https://ftp.postgresql.org/pub/source/v17.10/postgresql-17.10.tar.gz'
   $vectorArchive = Fetch 'vector.tar.gz' 'cac0b10c360f05b2d521200105ba3697e773d4cd3731f5a915a7e37ebe0bea85' `
     'https://codeload.github.com/pgvector/pgvector/tar.gz/refs/tags/v0.8.7'
   $valkeyArchive = Fetch 'valkey.tar.gz' '7e406094842e34a386edf0253db779af598d1c5205fceda87c758856d202b121' `
@@ -132,7 +133,8 @@ try {
 
   Write-Host 'Extracting sources'
   foreach ($archive in $postgresArchive, $vectorArchive, $valkeyArchive) {
-    tar -xf $archive -C $work
+    Write-Host "  $(Split-Path -Leaf $archive)"
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $archive -C $work
   }
   foreach ($directory in 'postgres\bin', 'postgres\lib', 'valkey\bin', 'graph-search\bin', 'licenses') {
     New-Item -ItemType Directory -Force (Join-Path $stage $directory) | Out-Null
