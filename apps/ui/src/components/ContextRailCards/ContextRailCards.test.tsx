@@ -9,6 +9,8 @@ import { ContextRailCards } from "./ContextRailCards";
 const mockUseVisualChildren = vi.fn();
 
 vi.mock("@hey-hey/ui-common/data", () => ({
+  useRelatedWorkItemRecords: (_org: string, _project: string, rows: unknown) =>
+    rows,
   useVisualChildren: (...args: unknown[]) => mockUseVisualChildren(...args),
 }));
 

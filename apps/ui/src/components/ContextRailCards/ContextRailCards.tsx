@@ -6,7 +6,10 @@ import {
   VisualArtifactCard,
   selectVisualArtifacts,
 } from "@hey-hey/ui-common/components";
-import { useVisualChildren } from "@hey-hey/ui-common/data";
+import {
+  useRelatedWorkItemRecords,
+  useVisualChildren,
+} from "@hey-hey/ui-common/data";
 import React, { useMemo } from "react";
 
 import { HistoryCard } from "../HistoryCard";
@@ -39,7 +42,7 @@ export interface ContextRailCardsProps {
  */
 export const ContextRailCards: React.FC<ContextRailCardsProps> = ({
   proposals,
-  relatedEntities,
+  relatedEntities: contextEntities,
   organizationId,
   projectId,
   conversationPathForId,
@@ -47,6 +50,11 @@ export const ContextRailCards: React.FC<ContextRailCardsProps> = ({
   dataTestIdPrefix,
   relatedLoading = false,
 }) => {
+  const relatedEntities = useRelatedWorkItemRecords(
+    organizationId,
+    projectId,
+    contextEntities,
+  );
   const structuralChildren = useVisualChildren(
     organizationId,
     projectId,

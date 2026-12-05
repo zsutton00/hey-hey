@@ -155,6 +155,7 @@ export const TaskPage: React.FC<TaskPageProps> = ({
     entityId: taskId,
     enabled: !!organizationId && !!projectId && !!taskId,
     includeProposals: true,
+    includeAvailableMcpTools: false,
   });
 
   const relatedEntities: ContextRelatedEntityDto[] =
@@ -221,6 +222,26 @@ export const TaskPage: React.FC<TaskPageProps> = ({
   const activeChildTypeDefinition = activeChildTypeKey
     ? activeWorkItemTypeDefinitions.get(activeChildTypeKey)
     : undefined;
+  // Only an open child tab can create a child, so only then are its type's
+  // sections loaded.
+  const newChildType = useWorkItemTypeByKey(
+    organizationId,
+    projectId,
+    activeChildTypeKey,
+  );
+  const newChildSectionSelection = useMemo(
+    () =>
+      selectResolvedWorkItemSections({
+        typeKey: activeChildTypeKey,
+        definition: newChildType.workItemTypeDefinition,
+        isFetched: newChildType.isFetched,
+      }),
+    [
+      activeChildTypeKey,
+      newChildType.workItemTypeDefinition,
+      newChildType.isFetched,
+    ],
+  );
   const isActiveChildType = (typeKey: string | undefined): typeKey is string =>
     typeKey !== undefined && allowedChildTypes?.includes(typeKey) === true;
   const childQueryEnabled =
@@ -560,17 +581,8 @@ export const TaskPage: React.FC<TaskPageProps> = ({
 
   const handleSubmitNewTask = useCallback(
     async (formData: NewTaskFormData) => {
-      const sectionSelection =
-        activeChildTypeKey && activeChildTypeDefinition
-          ? ({
-              status: "resolved",
-              typeKey: activeChildTypeKey,
-              sections: activeChildTypeDefinition.sections,
-            } as const)
-          : ({ status: "unavailable", reason: "unresolved" } as const);
-
       if (
-        sectionSelection.status !== "resolved" ||
+        newChildSectionSelection.status !== "resolved" ||
         !activeChildTypeDefinition
       ) {
         return;
@@ -592,7 +604,7 @@ export const TaskPage: React.FC<TaskPageProps> = ({
           ...taskFields,
           sections: taskContentToSectionInputs(sectionContent, {
             includeEmpty: false,
-            selection: sectionSelection,
+            selection: newChildSectionSelection,
           }),
           initiativeId,
           parentTaskId: taskId,
@@ -864,6 +876,7 @@ export const TaskPage: React.FC<TaskPageProps> = ({
         workItemTypeDefinitions={workItemTypeDefinitions}
         activeWorkItemTypeDefinitions={activeWorkItemTypeDefinitions}
         activeChildTypeDefinition={activeChildTypeDefinition}
+        newChildSectionSelection={newChildSectionSelection}
         activeType={activeType}
         allowedChildTypes={allowedChildTypes ?? []}
         project={project}

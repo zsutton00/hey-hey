@@ -41,6 +41,8 @@ const MEMBERSHIP_READS: ReadonlySet<string> = new Set([
   "GetWorkItemPage",
   "GetVisualChildren",
   "GetFeatureChildCounts",
+  "GetRelatedWorkItems",
+  "GetRelatedFeatures",
 ]);
 
 const ALL_WORK_ITEM_READS: ReadonlySet<string> = new Set([

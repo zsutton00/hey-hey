@@ -55,3 +55,46 @@ query GetFeatureChildCounts($ids: [ID!]!) {
     }
   }
 }
+
+# Current records for work items another read has already named as related.
+query GetRelatedWorkItems($ids: [ID!]!) {
+  workItems(ids: $ids, limit: 500) {
+    id
+    name
+    type
+    status
+  }
+}
+
+# The Features joined to a Feature by an authored link: `edges` carries each
+# link's type, direction and reasoning, `linkedItems` the Features themselves,
+# taken from the Feature's top-ranked neighbors of any type.
+query GetRelatedFeatures($id: ID!, $linkTypes: [EdgeType!]!) {
+  workItem(id: $id) {
+    id
+    edges(types: $linkTypes) {
+      id
+      type
+      reasoning
+      source {
+        entityId
+      }
+      target {
+        entityId
+      }
+    }
+    linkedItems(
+      linkTypes: $linkTypes
+      types: ["FEATURE"]
+      rankedNeighbors: true
+    ) {
+      items {
+        id
+        name
+        type
+        tag
+        parentTaskId
+      }
+    }
+  }
+}

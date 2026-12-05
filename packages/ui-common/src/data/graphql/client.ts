@@ -200,6 +200,7 @@ const WORK_ITEM_ID_BATCH_SIZE = 200;
 const ID_BATCHED_READS: ReadonlySet<string | undefined> = new Set([
   "GetActivityWorkItems",
   "GetFeatureChildCounts",
+  "GetRelatedWorkItems",
 ]);
 
 const batchWorkItemIdReads = new ApolloLink((operation, forward) => {

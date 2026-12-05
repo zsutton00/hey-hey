@@ -5,6 +5,7 @@ import {
   answerWorkItemOperation,
   edgeNodeOf,
   nodeOf,
+  noRelatedFeatures,
   referenceOf,
   WORK_ITEM_OPERATIONS,
   type FakeWorkItem,
@@ -91,6 +92,8 @@ async function answerFromRead(
 
   const { getTask, getTasks, listWorkItemReferences, getWorkItemGraph } = reads;
   switch (operationName) {
+    case "GetRelatedFeatures":
+      return noRelatedFeatures(variables.id);
     case "GetFeatureChildCounts":
     case "GetWorkItems": {
       const items = payload(

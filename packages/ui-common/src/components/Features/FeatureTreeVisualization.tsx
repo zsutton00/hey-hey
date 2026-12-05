@@ -21,12 +21,7 @@ import {
   useDroppable,
   useDndContext as useCoreDndContext,
 } from "@dnd-kit/core";
-import {
-  EntityType,
-  FeatureHierarchyEntryDtoRelationshipTypeEnum,
-  TargetEntityType,
-  type FeatureHierarchyEntryDto,
-} from "../../api";
+import { TargetEntityType, type FeatureHierarchyEntryDto } from "../../api";
 import type { FeatureTreeFeature } from "../../data/hooks/useFeatureTree";
 import {
   useFeatureTree,
@@ -34,7 +29,7 @@ import {
 } from "../../data/hooks/useFeatureTree";
 import type { UseFeatureTreeReturn } from "../../data/hooks/useFeatureTree";
 import type { FeatureTreeNode as TreeNodeType } from "../../data/hooks/useFeatureTree";
-import { useFullEntityContext } from "../../data/hooks/useFullEntityContext";
+import { useRelatedFeatures } from "../../data/hooks/useRelatedFeatures";
 import { useFeatureTreePageData } from "../../data/hooks/useFeatureHierarchy";
 import { usePathService } from "../../contexts";
 import { InteractionComponent } from "../InteractionComponent";
@@ -715,21 +710,11 @@ const FeatureTreeVisualizationView: React.FC<FeatureTreeVisualizationProps> = ({
   });
 
   const {
-    data: seedContext,
-    isLoading: isContextLoading,
-    isFetched: isContextFetched,
-    error: contextError,
-  } = useFullEntityContext({
-    organizationId,
-    projectId,
-    entityType: EntityType.Task,
-    entityId: activeFeatureId ?? "",
-    enabled: !!activeFeatureId,
-    includeFeatureHierarchy: true,
-    includeRelatedEntities: false,
-    includeProposals: false,
-    includeAvailableMcpTools: false,
-  });
+    entries: relatedEntries,
+    isLoading: isRelatedLoading,
+    isFetched: isRelatedFetched,
+    error: relatedError,
+  } = useRelatedFeatures(organizationId, projectId, activeFeatureId);
 
   const localNeighborhood: LocalFeatureNeighborhoodContext | undefined =
     dataSource === "local-neighborhood" && activeFeatureId
@@ -753,15 +738,6 @@ const FeatureTreeVisualizationView: React.FC<FeatureTreeVisualizationProps> = ({
     treeData,
     dataSource === "local-neighborhood" ? localNeighborhood : undefined,
   );
-
-  const relatedEntries = useMemo<FeatureHierarchyEntryDto[]>(() => {
-    const hierarchy = seedContext?.featureHierarchy ?? [];
-    return hierarchy.filter(
-      (e) =>
-        e.relationshipType !==
-        FeatureHierarchyEntryDtoRelationshipTypeEnum.Structural,
-    );
-  }, [seedContext]);
 
   useEffect(() => {
     setRelatedExpanded(false);
@@ -886,9 +862,9 @@ const FeatureTreeVisualizationView: React.FC<FeatureTreeVisualizationProps> = ({
     contextRead:
       activeFeatureId && dataSource !== "local-neighborhood"
         ? {
-            isLoading: isContextLoading,
-            isFetched: isContextFetched,
-            error: contextError,
+            isLoading: isRelatedLoading,
+            isFetched: isRelatedFetched,
+            error: relatedError,
           }
         : null,
     hasFeatures: roots.length > 0,

@@ -102,6 +102,16 @@ function selected(items: FakeWorkItem[], variables: Record<string, unknown>) {
 }
 
 /** Answers one GraphQL operation the way the endpoint does for these items. */
+/** No links, for suites that do not answer the linked-Feature read. */
+export const noRelatedFeatures = (id: unknown) => ({
+  workItem: {
+    __typename: "WorkItem",
+    id,
+    edges: [],
+    linkedItems: { __typename: "LinkedWorkItems", items: [] },
+  },
+});
+
 export function answerWorkItemOperation(
   items: FakeWorkItem[],
   operationName: string,
@@ -113,6 +123,7 @@ export function answerWorkItemOperation(
     case "GetTasksPage":
     case "GetActivityWorkItems":
     case "GetFeatureChildCounts":
+    case "GetRelatedWorkItems":
     case "GetWorkItems":
       return ok({
         workItems: selected(items, variables).map((item) =>
@@ -127,6 +138,8 @@ export function answerWorkItemOperation(
           ),
         ),
       });
+    case "GetRelatedFeatures":
+      return ok(noRelatedFeatures(variables.id));
     case "GetProposalGraphTarget":
     case "GetModeAvailability":
     case "GetTaskPickerAncestor":
@@ -226,6 +239,8 @@ export function answerWorkItemOperation(
 export const WORK_ITEM_OPERATIONS: ReadonlySet<string> = new Set([
   "GetWorkItems",
   "GetFeatureChildCounts",
+  "GetRelatedWorkItems",
+  "GetRelatedFeatures",
   "GetTasksPage",
   "GetActivityWorkItems",
   "GetProposalGraphTarget",

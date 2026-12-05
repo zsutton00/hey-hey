@@ -203,4 +203,5 @@ export {
   type VisualArtifactsRead,
 } from "./hooks/useVisualArtifacts";
 export { useWorkItemPage, useVisualChildren } from "./hooks/useWorkItemPage";
+export { useRelatedWorkItemRecords } from "./hooks/useRelatedWorkItemRecords";
 export type { WorkItemPageParent } from "./collections/workItemPage";
