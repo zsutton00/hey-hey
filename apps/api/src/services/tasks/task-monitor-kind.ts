@@ -4,6 +4,7 @@ import type {
   TaskMonitorExecutionDefinition,
   WorkItemTypeMonitorKind,
 } from '@hey-hey/contracts/api/models';
+import { assertTaskMonitorFollowUpsPreserved } from './task-monitor-follow-ups';
 import { validateTaskMonitorExecutionDefinitionContent } from './task-monitor-execution-definition.validator';
 import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
 
@@ -208,7 +209,8 @@ interface TaskNodeTypeReader {
  * Structural problems are the section validator's to report, so a definition
  * that does not parse is left to it. When the stored definition is given, an
  * edit that leaves the kind and every node and launch setting unchanged is not
- * re-checked against the kind's restrictions.
+ * re-checked against the kind's restrictions. Saved follow-ups are protected
+ * on every write.
  */
 export async function assertTaskMonitorMatchesKind(params: {
   db: TaskNodeTypeReader;
@@ -219,17 +221,7 @@ export async function assertTaskMonitorMatchesKind(params: {
   executionDefinitionContent: unknown;
   storedExecutionDefinitionContent?: unknown;
 }): Promise<void> {
-  if (
-    params.executionDefinitionContent === null ||
-    params.executionDefinitionContent === undefined
-  ) {
-    return;
-  }
-
-  const parsed = validateTaskMonitorExecutionDefinitionContent(
-    params.executionDefinitionContent,
-  );
-  if (!parsed.success) {
+  if (params.executionDefinitionContent === undefined) {
     return;
   }
 
@@ -244,7 +236,32 @@ export async function assertTaskMonitorMatchesKind(params: {
     projectId: params.projectId,
     ...(params.monitorId === undefined ? {} : { monitorId: params.monitorId }),
   };
+  const storedFollowUps = stored?.success ? (stored.value.followUps ?? []) : [];
+
+  // Clearing the definition would remove every saved follow-up with it.
+  if (params.executionDefinitionContent === null) {
+    assertTaskMonitorFollowUpsPreserved({
+      ...context,
+      stored: storedFollowUps,
+      next: [],
+    });
+    return;
+  }
+
+  const parsed = validateTaskMonitorExecutionDefinitionContent(
+    params.executionDefinitionContent,
+  );
+  if (!parsed.success) {
+    return;
+  }
+
   const requestedKey = parsed.value.kind;
+
+  assertTaskMonitorFollowUpsPreserved({
+    ...context,
+    stored: storedFollowUps,
+    next: parsed.value.followUps ?? [],
+  });
 
   if (stored?.success && stored.value.kind !== requestedKey) {
     rejectMonitor(

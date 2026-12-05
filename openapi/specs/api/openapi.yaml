@@ -31508,6 +31508,18 @@ components:
       $ref: "../schemas/work-items.yaml#/ImageSectionContent"
     TaskMonitorExecutionDefinition:
       $ref: "../schemas/work-items.yaml#/TaskMonitorExecutionDefinition"
+    TaskMonitorFollowUp:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUp"
+    TaskMonitorFollowUpKind:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpKind"
+    TaskMonitorFollowUpState:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpState"
+    TaskMonitorFollowUpEvidence:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpEvidence"
+    TaskMonitorFollowUpRejectionCode:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpRejectionCode"
+    WorkItemSectionRevisionConflictCode:
+      $ref: "../schemas/work-items.yaml#/WorkItemSectionRevisionConflictCode"
     TaskMonitorExecutionNodeLaunchConfiguration:
       $ref: "../schemas/work-items.yaml#/TaskMonitorExecutionNodeLaunchConfiguration"
     TaskMonitorRuntimeSelection:
