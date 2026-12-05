@@ -49,7 +49,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter api exec prisma generate
+      - run: pnpm --filter hey-hey-api exec prisma generate
+      - run: pnpm --filter @hey-hey/contracts build:unlocked
       - name: API Lua and pub/sub against upstream Valkey 7.2.16
         working-directory: apps/api
         env:
@@ -115,7 +116,8 @@ jobs:
           }
           throw 'The bundled Valkey server did not answer PING'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter api exec prisma generate
+      - run: pnpm --filter hey-hey-api exec prisma generate
+      - run: pnpm --filter @hey-hey/contracts build:unlocked
       - name: API Lua and pub/sub against the bundled server
         working-directory: apps/api
         env:
