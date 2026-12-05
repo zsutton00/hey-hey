@@ -45,7 +45,7 @@ New-Item -ItemType Directory $work | Out-Null
 $stage = Join-Path $work 'stage'
 $jobs = if ($env:HEYHEY_RUNTIME_JOBS) { $env:HEYHEY_RUNTIME_JOBS } else { $env:NUMBER_OF_PROCESSORS }
 $msysRoot = if ($env:HEYHEY_MSYS2_ROOT) { $env:HEYHEY_MSYS2_ROOT } else { 'C:\msys64' }
-$msysRuntimeVersion = '3.6.9-2'
+$msysRuntimeVersion = '3.6.12-1'
 
 function Fetch([string]$Name, [string]$Sha256, [string]$Url) {
   $cached = Join-Path $cache $Name
@@ -128,7 +128,7 @@ try {
     'https://codeload.github.com/valkey-io/valkey/tar.gz/refs/tags/7.2.16'
   $ortWheel = Fetch 'ort-win_amd64.whl' '317608967b03807ed4661113b08293fac02a1db6496a6863a07d9f19232936ad' `
     'https://files.pythonhosted.org/packages/37/de/6cab7e39917cc87728d2f00abe97c81fe86b29f9e1f758627864c28f0c21/onnxruntime-1.31.0-cp311-cp311-win_amd64.whl'
-  $msysRuntime = Fetch "msys2-runtime-$msysRuntimeVersion.pkg.tar.zst" '20f39ad6d0fd2aae93ca84c2e9efbe567d3d7f5d465dc0810b700d7cbac0c3a4' `
+  $msysRuntime = Fetch "msys2-runtime-$msysRuntimeVersion.pkg.tar.zst" 'c0dbaa624e29be6d08cf5c65609dca6c749431109e4572bf446a3ca9b4c4fd7c' `
     "https://repo.msys2.org/msys/x86_64/msys2-runtime-$msysRuntimeVersion-x86_64.pkg.tar.zst"
 
   Write-Host 'Extracting sources'
@@ -146,11 +146,15 @@ try {
   Write-Host 'Building Valkey with MSYS2'
   $msysPackage = ($msysRuntime -replace '\\', '/')
   $valkeySource = (Join-Path $work 'valkey-7.2.16') -replace '\\', '/'
-  Invoke-Msys "pacman -U --noconfirm `"`$(cygpath -u '$msysPackage')`""
-  # Processes left running on the replaced runtime (pacman's gpg-agent, for one)
-  # share memory with new ones and make fork fail. Stop them all.
-  Get-Process | Where-Object { $_.Path -like "$msysRoot\*" } | Stop-Process -Force
-  Invoke-Msys 'pacman -S --needed --noconfirm gcc make pkgconf && gcc --version | head -1 && make --version | head -1'
+  # Tools first: installing them can upgrade the runtime, which would undo the pin.
+  Invoke-Msys 'pacman -S --needed --noconfirm gcc make pkgconf'
+  # Processes left running on a replaced runtime (pacman's gpg-agent, for one)
+  # share memory with new ones and make fork fail. Stop them around each swap.
+  $stopMsys = { Get-Process | Where-Object { $_.Path -like "$msysRoot\*" } | Stop-Process -Force }
+  & $stopMsys
+  Invoke-Msys "pacman -U --needed --noconfirm `"`$(cygpath -u '$msysPackage')`""
+  & $stopMsys
+  Invoke-Msys 'gcc --version | head -1 && make --version | head -1'
   $runtimeDll = Join-Path $msysRoot 'usr\bin\msys-2.0.dll'
   $runtimeCheck = Join-Path $work 'msys2-runtime'
   New-Item -ItemType Directory $runtimeCheck | Out-Null

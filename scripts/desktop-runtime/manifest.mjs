@@ -52,7 +52,7 @@ const platforms = {
     architecture: "x64",
     // Valkey has no native Windows port. The same Valkey source runs on the
     // MSYS2 POSIX layer, whose DLL ships beside the Valkey executables.
-    versions: { ...sharedVersions, msys2Runtime: "3.6.9-2" },
+    versions: { ...sharedVersions, msys2Runtime: "3.6.12-1" },
     native: /\.(dll|exe|node)$/,
     requiredNative: [
       "postgres/bin/initdb.exe",
