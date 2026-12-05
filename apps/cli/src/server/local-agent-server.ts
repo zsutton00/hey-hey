@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { MachineOptionsStore } from '../options/machine-options-store';
 import { AgentApplicationRuntime } from '../agents/agent-application-runtime';
 import { codingPlanWorkflow, ConversationWorkflowRuntime } from '../conversation-workflow';
+import { loadTaskMonitorReviewReport } from '../agents/task-monitor/task-monitor-evidence';
 import type { TaskMonitorMachineContext } from '../agents/task-monitor/state-machine/context';
 import {
   createTaskMonitorDefinition,
@@ -236,6 +237,15 @@ export class LocalAgentServerBootstrap {
         logger: infrastructure.logger.child({ component: 'task-monitor.follow-ups' }),
       }),
       messagePoster: runRuntime.messagePoster,
+      readReview: async (input) =>
+        loadTaskMonitorReviewReport(
+          {
+            apiBaseUrl: infrastructure.normalizedApiBaseUrl,
+            fetchImpl: fetch,
+            logger: infrastructure.logger.child({ component: 'task-monitor.follow-ups' }),
+          },
+          { ...input, accessToken: await infrastructure.platformAuthContext.getAccessToken() },
+        ),
     });
     const effectRunner = new EffectRunner<
       string,

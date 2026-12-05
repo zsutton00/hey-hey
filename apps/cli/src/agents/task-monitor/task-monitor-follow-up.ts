@@ -27,7 +27,10 @@ import type { MessagePoster } from '../../run/message-poster';
 import type { ServerLogger } from '../../server/logger';
 import type { TaskMonitorStartRuntime } from '../../server/task-monitor-start';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
-import type { TaskMonitorCanonicalEvidence } from './task-monitor-evidence';
+import type {
+  TaskMonitorCanonicalEvidence,
+  TaskMonitorReportEvidence,
+} from './task-monitor-evidence';
 
 /** The follow-up half of the tool's generated `event` union; the other half is the decisions. */
 export const taskMonitorFollowUpEventJsonSchema =
@@ -47,6 +50,12 @@ export const isTaskMonitorFollowUpEvent = (
 export interface TaskMonitorFollowUpOwners {
   readonly monitors: Pick<TaskMonitorStartRuntime, 'recordFollowUp' | 'readMonitor'>;
   readonly messagePoster: Pick<MessagePoster, 'createOutOfBand'>;
+  /** Reads a released Review Report by ID, throwing when its payload cannot be used. */
+  readonly readReview: (input: {
+    organizationId: string;
+    projectId: string;
+    reportId: string;
+  }) => Promise<TaskMonitorReportEvidence>;
 }
 
 export interface TaskMonitorFollowUpRecordingInput {
@@ -73,23 +82,24 @@ export const followUpKeyOf = ({
   return id.startsWith(prefix) ? id.slice(prefix.length) : undefined;
 };
 
-/** The checks a released Review Turn left for the user. */
-export const checksLeftByReview = (
-  evidence: TaskMonitorCanonicalEvidence,
-): readonly ReviewReportCheckLeftForUser[] => {
+/** The Review Reports a released Review Turn produced, by canonical ID. */
+export const releasedReviewIds = (evidence: TaskMonitorCanonicalEvidence): readonly string[] => {
   const turn = evidence.releasedTurn;
   if (turn?.promptType !== LocalPromptType.CodeReview) {
     return [];
   }
 
-  const turnReportIds = new Set(turn.reports.map((report) => report.reportId));
-
-  return evidence.reports
-    .filter((report) => turnReportIds.has(report.id) && report.reportType === ReportType.Review)
-    .flatMap(({ payload }) =>
-      'checksLeftForUser' in payload ? (payload.checksLeftForUser ?? []) : [],
-    );
+  return turn.reports
+    .filter((report) => report.reportType === ReportType.Review)
+    .map((report) => report.reportId);
 };
+
+export const checksLeftByReviews = (
+  reviews: readonly TaskMonitorReportEvidence[],
+): readonly ReviewReportCheckLeftForUser[] =>
+  reviews.flatMap(({ payload }) =>
+    'checksLeftForUser' in payload ? (payload.checksLeftForUser ?? []) : [],
+  );
 
 /**
  * Why an acceptance cannot rely on its follow-ups: it names one the monitor has not saved, or its

@@ -76,6 +76,23 @@ const reportSchema = z
   })
   .passthrough();
 
+/** What acceptance relies on in a Review payload; an unreadable list must not pass as empty. */
+const reviewChecksSchema = z
+  .object({
+    checksLeftForUser: z
+      .array(
+        z
+          .object({
+            key: z.string().min(1),
+            check: z.string().min(1),
+            settledBy: z.string().min(1),
+          })
+          .passthrough(),
+      )
+      .optional(),
+  })
+  .passthrough();
+
 const listEnvelopeSchema = <T extends z.ZodTypeAny>(schema: T) =>
   z.object({ data: z.array(schema).optional() }).passthrough();
 
@@ -193,6 +210,74 @@ const toReportPayload = (
   throw new Error('Canonical Report payload discriminator did not match reportType.');
 };
 
+const toReportEvidence = (report: z.infer<typeof reportSchema>): TaskMonitorReportEvidence => ({
+  id: report.id,
+  reportType: report.reportType,
+  createdAt: report.createdAt,
+  sourceExecutionId: report.sourceExecutionId ?? null,
+  payload: toReportPayload(report.payload, report.reportType),
+});
+
+export interface LoadTaskMonitorReportInput {
+  organizationId: string;
+  projectId: string;
+  reportId: string;
+  accessToken: string;
+}
+
+/** Reads one released Review Report by its canonical ID; throws unless its payload is usable. */
+export const loadTaskMonitorReviewReport = async (
+  deps: Pick<PromptTypeHandlerDeps, 'apiBaseUrl' | 'fetchImpl' | 'logger'>,
+  input: LoadTaskMonitorReportInput,
+): Promise<TaskMonitorReportEvidence> => {
+  const { data: report } = await readValidated(
+    deps,
+    `${deps.apiBaseUrl}/organizations/${encode(input.organizationId)}/reports/${encode(input.reportId)}`,
+    'Released Review Report read',
+    itemEnvelopeSchema(reportSchema),
+    input.accessToken,
+  );
+  if (report.id !== input.reportId || report.reportType !== ReportType.Review) {
+    throw new Error('Released Review Report read returned a different Report.');
+  }
+  const checks = reviewChecksSchema.safeParse(report.payload);
+  if (!checks.success) {
+    const issues = checks.error.issues.map(({ code, path }) => `${path.join('.')} ${code}`);
+    throw new Error(`Released Review Report payload is unreadable: ${issues.join('; ')}`);
+  }
+
+  return toReportEvidence(report);
+};
+
+/**
+ * The released Turn's Reviews, read by ID because the session's Report list is paged. One that
+ * cannot be read is left out here; acceptance reads it again and refuses if it still cannot.
+ */
+const loadReleasedReviews = async (
+  deps: Pick<PromptTypeHandlerDeps, 'apiBaseUrl' | 'fetchImpl' | 'logger'>,
+  input: LoadTaskMonitorEvidenceInput,
+): Promise<TaskMonitorReportEvidence[]> => {
+  const released = (input.settledTurn?.reports ?? []).filter(
+    (report) => report.reportType === ReportType.Review,
+  );
+  const loaded = await Promise.all(
+    released.map(async ({ reportId }) => {
+      try {
+        return await loadTaskMonitorReviewReport(deps, { ...input, reportId });
+      } catch (error) {
+        deps.logger.error('task_monitor.coordinator.evidence.review_unreadable', {
+          monitorId: input.monitorId,
+          reportId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
+    }),
+  );
+
+  return loaded.filter((report) => report !== null);
+};
+
 export const loadTaskMonitorCanonicalEvidence = async (
   deps: Pick<PromptTypeHandlerDeps, 'apiBaseUrl' | 'fetchImpl' | 'logger'>,
   input: LoadTaskMonitorEvidenceInput,
@@ -271,7 +356,7 @@ export const loadTaskMonitorCanonicalEvidence = async (
 
   const planGuidance = await coordinatorInputs.resolveGuidance(input, currentNode.taskId);
 
-  const reports = session
+  const listedReports = session
     ? await (async (): Promise<TaskMonitorReportEvidence[]> => {
         const params = new URLSearchParams({
           projectId: input.projectId,
@@ -291,17 +376,15 @@ export const loadTaskMonitorCanonicalEvidence = async (
         const evidenceReports = (reportList.data ?? []).filter(
           (report) => report.reportType !== 'INLINE_VISUAL',
         );
-        return evidenceReports.map(
-          (report): TaskMonitorReportEvidence => ({
-            id: report.id,
-            reportType: report.reportType,
-            createdAt: report.createdAt,
-            sourceExecutionId: report.sourceExecutionId ?? null,
-            payload: toReportPayload(report.payload, report.reportType),
-          }),
-        );
+        return evidenceReports.map(toReportEvidence);
       })()
     : [];
+  const releasedReviews = await loadReleasedReviews(deps, input);
+  const releasedReviewIds = new Set(releasedReviews.map(({ id }) => id));
+  const reports = [
+    ...listedReports.filter(({ id }) => !releasedReviewIds.has(id)),
+    ...releasedReviews,
+  ];
 
   const { selectedTask, remainingWork } = coordinatorInputs.project(
     nodeReads,

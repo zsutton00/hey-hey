@@ -34,13 +34,15 @@ import {
   type SubmissionToolPassThroughResult,
 } from '../submission-tools/types';
 import type { TaskMonitorDecisionStore } from './task-monitor-decision-store';
+import type { TaskMonitorCanonicalEvidence } from './task-monitor-evidence';
 import {
   RECORD_FOLLOW_UP,
-  checksLeftByReview,
+  checksLeftByReviews,
   isTaskMonitorFollowUpEvent,
   republishFollowUpActivity,
   unsavedFollowUpRefusal,
   recordTaskMonitorFollowUp,
+  releasedReviewIds,
   taskMonitorFollowUpEventJsonSchema,
   type TaskMonitorFollowUpOwners,
 } from './task-monitor-follow-up';
@@ -78,6 +80,7 @@ type RejectionCode =
   | 'FOLLOW_UP_NOT_SAVED'
   | 'FOLLOW_UP_MISSING'
   | 'FOLLOW_UP_NOT_VERIFIED'
+  | 'REVIEW_UNREADABLE'
   | 'identity_mismatch'
   | 'ingress_identity_mismatch'
   | 'input_rejected'
@@ -248,6 +251,33 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     return this.send(ctx, machine, turn, turnPayload as TaskMonitorPromptInput, event, listed);
   };
 
+  /** What the released Reviews left for the user; one that cannot be read rejects the decision. */
+  private async readReleasedChecks(
+    ctx: SubmissionToolExecuteContext,
+    turn: TaskMonitorCoordinatorTurn,
+    evidence: TaskMonitorCanonicalEvidence,
+    action: string,
+    legal: LocalTaskMonitorLegalEvents,
+  ): Promise<ReturnType<typeof checksLeftByReviews>> {
+    const reviews = [];
+    for (const reportId of releasedReviewIds(evidence)) {
+      try {
+        if (!this.followUps || !ctx.run) {
+          throw new Error('This CLI cannot read Reports.');
+        }
+        const { organizationId, projectId } = ctx.run;
+        reviews.push(await this.followUps.readReview({ organizationId, projectId, reportId }));
+      } catch (error) {
+        const cause = error instanceof Error ? error.message : String(error);
+        this.reject(ctx, turn, action, 'REVIEW_UNREADABLE', legal, {
+          machineReason: `Review Report ${reportId} for Task ${evidence.selectedTask.id} could not be read (${cause})`,
+        });
+      }
+    }
+
+    return checksLeftByReviews(reviews);
+  }
+
   /** Rejects an acceptance that relies on a follow-up not yet saved; the decision stays open. */
   private async requireSavedFollowUps(
     ctx: SubmissionToolExecuteContext,
@@ -260,7 +290,9 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       return;
     }
     const evidence = (payload as TaskMonitorDecisionPromptInput)._canonicalEvidence;
-    const checks = evidence ? checksLeftByReview(evidence) : [];
+    const checks = evidence
+      ? await this.readReleasedChecks(ctx, turn, evidence, decision.action, legal)
+      : [];
     if (checks.length === 0 && (decision.followUpIds ?? []).length === 0) {
       return;
     }
@@ -566,6 +598,8 @@ const rejectionReason = (
       return machineReason ?? 'ACCEPT_TASK relies on a follow-up that is not saved.';
     case 'FOLLOW_UP_NOT_VERIFIED':
       return `The saved follow-ups could not be checked: ${machineReason ?? 'unknown cause'}`;
+    case 'REVIEW_UNREADABLE':
+      return `${machineReason ?? 'The released Review could not be read'}, so what it left for the user is unknown. Send ACCEPT_TASK again; if it still cannot be read, choose another decision.`;
     case 'REQUEST_CLOSED':
       return 'The request this turn was opened for is no longer open.';
     case 'NO_PENDING_COORDINATION':

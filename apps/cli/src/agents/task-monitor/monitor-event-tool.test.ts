@@ -15,6 +15,8 @@ import { SubmissionToolRegistry } from '../submission-tools/registry';
 import { SubmissionToolCorrectableError } from '../submission-tools/types';
 import { createPromptTypeHandlerTestDeps } from '../prompt-type-handler.test-support';
 import { TaskMonitorEventTool } from './monitor-event-tool';
+import { loadTaskMonitorReviewReport } from './task-monitor-evidence';
+import { mixedMonitorKinds, taskMonitorTypeBody } from './kinds/task-monitor-kind.test-support';
 import { TaskMonitorDecisionStore } from './task-monitor-decision-store';
 import { TaskMonitorHandler } from './task-monitor.handler';
 import {
@@ -440,6 +442,7 @@ describe('monitor_event', () => {
         readMonitor: vi.fn(),
       },
       messagePoster: { createOutOfBand },
+      readReview: vi.fn(),
     });
     const turn = {
       ...coordinationTurn,
@@ -490,13 +493,131 @@ describe('monitor_event', () => {
     expect(String(listed.content[0]?.['text'])).not.toContain('MARK_NODE_FAILED');
   });
 
-  it('rejects an acceptance until the check its Review left for the user is saved', async () => {
-    const { tool, decisionStore, store } = await startedMonitor();
-    await awaitAgentDecision(store);
-    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
-    const sourceTaskId = '60000000-0000-4000-8000-000000000006';
+  const ORGANIZATION_ID = '20000000-0000-4000-8000-000000000002';
+  const PROJECT_ID = '30000000-0000-4000-8000-000000000003';
+  const TASK_ID = '60000000-0000-4000-8000-000000000006';
+  const SESSION_ID = '70000000-0000-4000-8000-000000000007';
+  const REVIEW_ID = '80000000-0000-4000-8000-000000000008';
+  const reportDto = (id: string, reportType: string, payload: Record<string, unknown>) => ({
+    id,
+    reportType,
+    createdAt: '2026-12-05T00:00:00.000Z',
+    sourceExecutionId: SESSION_ID,
+    payload: { reportType, summary: 'Evidence', ...payload },
+  });
+  const reviewWithCheck = reportDto(REVIEW_ID, 'REVIEW', {
+    checksLeftForUser: [{ key: 'migration', check: 'Migration test', settledBy: 'Run it.' }],
+  });
+
+  /**
+   * A coordinator turn prepared from a session whose Report list is full before its released
+   * Review, with the Review readable only by ID.
+   */
+  const preparedReviewTurn = async (readById: () => globalThis.Response) => {
+    const monitor = await startedMonitor();
+    await awaitAgentDecision(monitor.store);
+    const workItem = (id: string, type: string, sections: unknown[]) => ({
+      data: {
+        id,
+        name: 'Item',
+        type,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        status: 'ACTIVE',
+        source: 'user',
+        sections,
+      },
+    });
     const followUps: Array<{ id: string }> = [];
-    tool.bindFollowUps({
+    const definition = {
+      kind: 'task',
+      cursor: 0,
+      launchPolicy: { terminalSupervision: { mode: 'REQUIRE_REVIEW' } },
+      executionPlan: [
+        {
+          taskId: TASK_ID,
+          dependsOnTaskIds: [],
+          launchConfiguration: {
+            method: 'quick',
+            provider: 'codex',
+            model: 'gpt-5',
+            reasoningEffort: 'high',
+          },
+          agentSessionId: SESSION_ID,
+        },
+      ],
+    };
+    // The oldest 100 Reports of the session, none of them the released Review.
+    const earlierReports = Array.from({ length: 100 }, (_, index) =>
+      reportDto(
+        `90000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        'SESSION_SUMMARY',
+        {},
+      ),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input as string));
+      const json = (body: unknown) => globalThis.Response.json(body);
+      if (pathname.endsWith(`/work-items/${MONITOR_ID}`)) {
+        return json(
+          workItem(MONITOR_ID, 'TASK_MONITOR', [
+            { key: 'executionDefinition', materializedMarkdown: JSON.stringify(definition) },
+          ]),
+        );
+      }
+      if (pathname.endsWith('/work-item-types/TASK_MONITOR')) {
+        return json(taskMonitorTypeBody(PROJECT_ID, mixedMonitorKinds()));
+      }
+      if (pathname.endsWith('/work-item-types/STANDARD')) {
+        return json({
+          data: {
+            definition: { statuses: [{ name: 'COMPLETED', meaning: { kind: 'COMPLETED' } }] },
+          },
+        });
+      }
+      if (pathname.endsWith(`/work-items/${TASK_ID}`)) {
+        return json(
+          workItem(TASK_ID, 'STANDARD', [{ key: 'description', materializedMarkdown: 'Do it.' }]),
+        );
+      }
+      if (pathname.endsWith('/context')) {
+        return json({
+          data: {
+            entityId: TASK_ID,
+            entityType: 'TASK',
+            displayName: 'Item',
+            createdAt: '2026-12-05T00:00:00.000Z',
+            relatedEntities: [],
+            featureHierarchy: [],
+          },
+        });
+      }
+      if (pathname.endsWith(`/agent-sessions/${SESSION_ID}`)) {
+        return json({
+          data: {
+            id: SESSION_ID,
+            organizationId: ORGANIZATION_ID,
+            projectId: PROJECT_ID,
+            status: 'IN_PROGRESS',
+            conversationId: 'a0000000-0000-4000-8000-00000000000a',
+            serviceIds: ['service-1'],
+            launchServiceId: 'service-1',
+          },
+        });
+      }
+      if (pathname.endsWith('/reports')) {
+        return json({ data: earlierReports });
+      }
+      if (pathname.endsWith(`/reports/${REVIEW_ID}`)) {
+        return readById();
+      }
+      return new globalThis.Response('not found', { status: 404 });
+    });
+    const deps = createPromptTypeHandlerTestDeps({
+      apiBaseUrl: 'https://api.test/v1',
+      fetchImpl,
+    });
+    monitor.tool.bindFollowUps({
       monitors: {
         recordFollowUp: vi.fn(async (_monitor, followUp) => {
           followUps.push(followUp);
@@ -505,41 +626,53 @@ describe('monitor_event', () => {
         readMonitor: vi.fn(async () => ({ definition: { followUps } }) as never),
       },
       messagePoster: { createOutOfBand: vi.fn().mockResolvedValue('message-1') },
+      readReview: (input) => loadTaskMonitorReviewReport(deps, { ...input, accessToken: 'token' }),
     });
-    const turn = {
-      ...coordinationTurn,
-      _canonicalEvidence: {
-        monitor: { id: MONITOR_ID },
-        selectedTask: { id: sourceTaskId },
-        selectedSession: null,
-        releasedTurn: { promptType: 'code_review', reports: [{ reportId: 'review-1' }] },
-        reports: [
-          {
-            id: 'review-1',
-            reportType: 'REVIEW',
-            payload: {
-              checksLeftForUser: [
-                { key: 'migration', check: 'Migration test', settledBy: 'Run it.' },
-              ],
-            },
-          },
-        ],
-      },
+    const run = {
+      agentic_session_id: 'coordinator-run-1',
+      conversationId: 'conversation-1',
+      contextMetadata: { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID },
     };
+    const prepared = await new TaskMonitorHandler(monitor.tool, monitor.decisionStore).prepare(
+      run as never,
+      {
+        ...coordinationTurn,
+        settledTurn: {
+          turnId: 'settled-turn-1',
+          promptType: 'code_review',
+          terminalOutcome: 'COMPLETED',
+          completedAssistantMessage: null,
+          reports: [{ reportId: REVIEW_ID, reportType: 'REVIEW' }],
+        },
+      } as never,
+      deps,
+    );
+    monitor.decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
     const send = (event: Record<string, unknown>) =>
-      tool.execute({
+      monitor.tool.execute({
         runId: 'coordinator-run-1',
         args: { operation: 'SEND', event },
         run: {
-          activeTurn: { payload: turn },
-          organizationId: 'organization-1',
-          projectId: '30000000-0000-4000-8000-000000000003',
+          activeTurn: { payload: prepared.payload },
+          organizationId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
           conversationId: 'conversation-1',
         } as never,
       });
-    const accept = { action: 'ACCEPT_TASK', rationale: 'The work and runnable checks pass.' };
 
-    await expect(send(accept)).rejects.toThrow('"migration"');
+    return { send, payload: prepared.payload };
+  };
+  const accept = { action: 'ACCEPT_TASK', rationale: 'The work and runnable checks pass.' };
+
+  it('holds acceptance for a check left by a Review beyond the first page of Reports', async () => {
+    const { send, payload } = await preparedReviewTurn(() =>
+      globalThis.Response.json({ data: reviewWithCheck }),
+    );
+
+    expect(JSON.stringify(payload)).toContain('"checksLeftForUser":[{"key":"migration"');
+    await expect(send(accept)).rejects.toMatchObject({
+      findings: [{ code: 'FOLLOW_UP_MISSING' }],
+    });
     await send({
       action: 'RECORD_FOLLOW_UP',
       kind: 'CHECK_TO_RUN',
@@ -549,12 +682,29 @@ describe('monitor_event', () => {
       settledBy: 'Run it against a database.',
       evidence: 'The Review left it for the user.',
     });
-    const accepted = await send({
-      ...accept,
-      followUpIds: [`${sourceTaskId}:CHECK_TO_RUN:migration`],
-    });
+    const accepted = await send(accept);
 
     expect(String(accepted.content[0]?.['text'])).toContain('ACCEPT_TASK was accepted');
+  });
+
+  it.each([
+    ['the read fails', () => new globalThis.Response('unavailable', { status: 503 })],
+    [
+      'the payload is unreadable',
+      () =>
+        globalThis.Response.json({
+          data: reportDto(REVIEW_ID, 'REVIEW', { checksLeftForUser: 'migration' }),
+        }),
+    ],
+  ])('rejects acceptance, leaving the decision open, when %s', async (_case, readById) => {
+    const { send } = await preparedReviewTurn(readById);
+
+    // Twice: a rejection records no decision, so the next send is judged the same way.
+    for (const attempt of [accept, accept]) {
+      await expect(send(attempt)).rejects.toMatchObject({
+        findings: [{ code: 'REVIEW_UNREADABLE' }],
+      });
+    }
   });
 
   it('posts the activity entry a restart lost between saving a follow-up and posting it', async () => {
@@ -577,6 +727,7 @@ describe('monitor_event', () => {
         readMonitor: vi.fn(),
       },
       messagePoster: { createOutOfBand: lostPost },
+      readReview: vi.fn(),
     });
     const organizationId = '20000000-0000-4000-8000-000000000002';
     const projectId = '30000000-0000-4000-8000-000000000003';
@@ -618,6 +769,7 @@ describe('monitor_event', () => {
     restarted.tool.bindFollowUps({
       monitors: { recordFollowUp: vi.fn(), readMonitor: vi.fn() },
       messagePoster: { createOutOfBand },
+      readReview: vi.fn(),
     });
     const definition = {
       kind: 'task',
