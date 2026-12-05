@@ -33,6 +33,7 @@ import {
   WEBAUTHN_ACCESS_GROUP_RESOURCE,
   type PasskeyAccount,
 } from './passkeys.ts';
+import { desktopPlatform } from './platform.ts';
 import { DesktopProfile } from './profile.ts';
 import { SplashGate, SPLASH_TIMEOUT_MS } from './splash-gate.ts';
 import {
@@ -52,10 +53,9 @@ import { workspaceNavigation } from './workspace-navigation.ts';
 
 const logger = new StructuredServerLogger({}, { component: 'desktop-shell' });
 const here = fileURLToPath(new URL('.', import.meta.url));
-// macOS volumes ignore case, so `HeyHey` would be the CLI's `heyhey` folder.
-const appFolder = process.platform === 'darwin' ? 'HeyHey Desktop' : 'HeyHey';
+const platform = desktopPlatform();
 const profileDirectory =
-  process.env['HEYHEY_DESKTOP_PROFILE'] || join(app.getPath('appData'), appFolder);
+  process.env['HEYHEY_DESKTOP_PROFILE'] || platform.defaultProfileDirectory();
 const initialWindowSize = { width: 1280, height: 860 };
 
 /** Electron's own clipboard; success is confirmed by reading the text back. */
@@ -287,6 +287,11 @@ class DesktopShell {
    * why and the page reports approval as unavailable instead of waiting.
    */
   private async configurePasskeys(): Promise<void> {
+    if (platform.passkeys === 'windows-hello') {
+      // Chromium answers WebAuthn through Windows Hello itself, including choosing the account.
+      logger.info('local.desktop.passkey', { stage: 'configure', outcome: 'windows_hello' });
+      return;
+    }
     let accessGroup: string | null = null;
     if (app.isPackaged) {
       try {
@@ -401,18 +406,16 @@ class DesktopShell {
       return;
     }
     this.quitPending = true;
-    void this.quitCheckpoint('quit')
-      .then((outcome) => {
-        if (outcome === 'cancelled') {
-          return;
-        }
-        // A failed shutdown is logged by the checkpoint; the next launch recovers leftovers.
-        this.quitComplete = true;
-        app.exit(0);
-      })
-      .finally(() => {
-        this.quitPending = false;
-      });
+    // Exits once shutdown is confirmed, or after its deadline: an unconfirmed stop is logged by
+    // the checkpoint and the next launch recovers leftovers.
+    const exit = () => {
+      this.quitComplete = true;
+      app.exit(0);
+    };
+    const quitting = this.checkpoint ? this.checkpoint.quit(exit) : Promise.resolve(exit());
+    void quitting.finally(() => {
+      this.quitPending = false;
+    });
   }
 
   private updateFailed(error: unknown, workspaceStopped: boolean): void {
@@ -435,6 +438,18 @@ class DesktopShell {
   }
 
   private installApplicationMenu(): void {
+    if (platform.updater === 'unavailable') {
+      // No update feed exists for this platform yet, so there is nothing to check for.
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          { role: 'fileMenu' },
+          { role: 'editMenu' },
+          { role: 'viewMenu' },
+          { role: 'windowMenu' },
+        ]),
+      );
+      return;
+    }
     autoUpdater.on('error', (error) => {
       if (this.installRequested) {
         this.updateFailed(error, true);
@@ -495,7 +510,7 @@ class DesktopShell {
           logger.error('local.native.workspace_reopen_failed', { error });
           dialog.showErrorBox(
             'Hey Hey could not reopen the workspace',
-            'Try opening Hey Hey from the Dock again.',
+            `Try opening Hey Hey from ${platform.reopenFrom} again.`,
           );
         });
       return;
@@ -532,7 +547,8 @@ class DesktopShell {
       title: 'Hey Hey',
       resizable: false,
       backgroundColor: '#333',
-      titleBarStyle: 'hidden',
+      ...(platform.hiddenTitleBar ? { titleBarStyle: 'hidden' as const } : {}),
+      autoHideMenuBar: true,
       webPreferences: {
         preload: join(here, 'preload.cjs'),
         contextIsolation: true,
@@ -661,7 +677,7 @@ class DesktopShell {
       window.destroy();
       dialog.showErrorBox(
         'Hey Hey could not open the workspace',
-        'Try opening Hey Hey from the Dock again.',
+        `Try opening Hey Hey from ${platform.reopenFrom} again.`,
       );
     });
   }
@@ -874,7 +890,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => desktop.focusExisting());
   app.on('before-quit', (event) => desktop.handleBeforeQuit(event));
   // Closing the last window leaves the app, the workspace and every run untouched; the app stays
-  // in the Dock. What closing should eventually do is still an open product decision.
+  // in the Dock on Mac and is reopened from the Start menu on Windows. What closing should
+  // eventually do is still an open product decision.
   app.on('window-all-closed', () => undefined);
   app.on('activate', () => desktop.reopen());
   void app.whenReady().then(() => desktop.launch());

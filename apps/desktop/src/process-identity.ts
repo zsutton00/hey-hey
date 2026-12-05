@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { desktopPlatform, NATIVE_CHILD_MARKER, type DesktopPlatform } from './platform.ts';
 import type { ChildRecord } from './profile.ts';
 
-const markerName = 'HEYHEY_NATIVE_CHILD';
+const platform = desktopPlatform();
 
 export class ChildOwnershipError extends Error {
   readonly code = 'CHILD_OWNERSHIP_UNVERIFIED';
@@ -40,52 +40,11 @@ export function markerBelongsToProfile(marker: string | undefined, profile: stri
 }
 
 export function childEnvironment(marker: string): Record<string, string> {
-  return { [markerName]: marker };
+  return { [NATIVE_CHILD_MARKER]: marker };
 }
 
-/** ps is read synchronously so the ownership check and the signal have no event-loop gap. */
-function processStart(pid: number, marker: string | undefined): string | undefined {
-  let identity: string;
-  try {
-    identity = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'state=', '-o', 'lstart='], {
-      encoding: 'utf8',
-      env: { LC_ALL: 'C' },
-      timeout: 2_000,
-    }).trim();
-  } catch (error) {
-    if (processAbsent(pid)) {
-      return undefined;
-    }
-    throw error;
-  }
-
-  if (identity.startsWith('Z')) {
-    return undefined;
-  }
-
-  if (!marker) {
-    throw new Error('The saved record has no launch marker.');
-  }
-
-  let command: string;
-  try {
-    command = execFileSync('/bin/ps', ['eww', '-p', String(pid), '-o', 'command='], {
-      encoding: 'utf8',
-      timeout: 2_000,
-      maxBuffer: 1024 * 1024,
-    }).trimEnd();
-  } catch (error) {
-    // execFileSync's error can include the captured environment.
-    const code = error instanceof Error && 'code' in error ? error.code : 'PS_FAILED';
-    throw new Error(`Could not read the process launch marker (${String(code)}).`);
-  }
-  // Read only the marker from the output. The remaining environment can contain secrets.
-  const token = ` ${markerName}=${marker}`;
-  const offset = command.lastIndexOf(token);
-  if (offset < 0 || !/^(?:\s|$)/.test(command.slice(offset + token.length))) {
-    throw new Error('The live process does not have the recorded launch marker.');
-  }
-  return identity.replace(/^\S+\s+/, '');
+export function processAlive(pid: number): boolean {
+  return !processAbsent(pid);
 }
 
 function processAbsent(pid: number): boolean {
@@ -100,33 +59,133 @@ function processAbsent(pid: number): boolean {
   }
 }
 
-export function inspectChild(record: ChildRecord): string | undefined {
-  try {
-    const startedAt = processStart(record.pid, record.marker);
-    if (
-      startedAt !== undefined &&
-      record.startedAt !== undefined &&
-      record.startedAt !== startedAt
-    ) {
-      throw new Error('The live process started at a different time.');
-    }
-    return startedAt;
-  } catch (error) {
-    if (processAbsent(record.pid)) {
-      return undefined;
-    }
-    throw new ChildOwnershipError(record.service, { cause: error });
+/** How a process's identity is read: the platform's lookup, replaced only in tests. */
+export type IdentityReader = Pick<DesktopPlatform, 'processStart' | 'identity'>;
+
+/** The read start time, after checking it against the record's. */
+function matchingStart(record: ChildRecord, startedAt: string | undefined): string | undefined {
+  if (startedAt !== undefined && record.startedAt !== undefined && record.startedAt !== startedAt) {
+    throw new Error('The live process started at a different time.');
   }
+  return startedAt;
 }
 
-export function verifyChild(record: ChildRecord): boolean {
-  const startedAt = inspectChild(record);
+/** A failed read is fine once the process has ended; a live one stays unconfirmed. */
+function unconfirmed(record: ChildRecord, error: unknown): undefined {
+  if (processAbsent(record.pid)) {
+    return undefined;
+  }
+  throw new ChildOwnershipError(record.service, { cause: error });
+}
+
+/** True for the recorded, still-running process; false once it has ended. */
+function confirmed(record: ChildRecord, startedAt: string | undefined): boolean {
   if (startedAt === undefined) {
     return false;
   }
   if (record.startedAt === undefined) {
     throw new ChildOwnershipError(record.service);
   }
+  return true;
+}
+
+/**
+ * The recorded child's start time, or undefined once it has ended. A live process whose identity
+ * cannot be read or does not match throws ChildOwnershipError: unconfirmed is never the same process.
+ */
+export async function inspectChild(
+  record: ChildRecord,
+  reader: IdentityReader = platform,
+): Promise<string | undefined> {
+  try {
+    return matchingStart(record, await reader.processStart(record.pid, record.marker));
+  } catch (error) {
+    return unconfirmed(record, error);
+  }
+}
+
+export async function verifyChild(
+  record: ChildRecord,
+  reader: IdentityReader = platform,
+): Promise<boolean> {
+  return confirmed(record, await inspectChild(record, reader));
+}
+
+/**
+ * Signals a running child through its own handle (`signal`), only while the recorded process is
+ * confirmed to be that child, and resolves whether it ran (false once the child has ended). On the
+ * Mac the check and the signal happen in one synchronous call: no other work can run between
+ * them. Windows reads identity asynchronously with a time limit, and signals only after the
+ * identity is confirmed; the handle cannot reach another process.
+ */
+export function signalVerifiedChild(
+  record: ChildRecord,
+  signal: () => void,
+  reader: IdentityReader = platform,
+): Promise<boolean> {
+  const identity = reader.identity;
+  if (identity.kind === 'handle') {
+    return verifyChild(record, reader).then((alive) => {
+      if (alive) {
+        signal();
+      }
+      return alive;
+    });
+  }
+
+  try {
+    return Promise.resolve(signalNow(record, signal, identity.readNow));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+/**
+ * Ends a process known only by its recorded PID (a leftover from an earlier run, or the PostgreSQL
+ * server `pg_ctl` started detached), only while it is confirmed to be the recorded process.
+ * Resolves false once it has ended. Any mismatch, error or timeout throws and kills nothing.
+ *
+ * Windows checks and terminates the same process object in one helper call. On the Mac, which has
+ * no handle-based alternative, the `ps` read, the comparison and kill(2) run in one synchronous
+ * call; the only remaining window is the microseconds between the read and the signal within it.
+ */
+export async function killVerifiedProcess(
+  record: ChildRecord,
+  signal: NodeJS.Signals,
+  reader: IdentityReader = platform,
+): Promise<boolean> {
+  const identity = reader.identity;
+  if (identity.kind === 'synchronous') {
+    return signalNow(record, () => process.kill(record.pid, signal), identity.readNow);
+  }
+
+  if (record.startedAt === undefined) {
+    throw new ChildOwnershipError(record.service);
+  }
+  try {
+    return await identity.terminateIfSame(record.pid, record.startedAt);
+  } catch (error) {
+    return unconfirmed(record, error) ?? false;
+  }
+}
+
+/** Reads identity, compares it and signals without yielding to other work. */
+function signalNow(
+  record: ChildRecord,
+  signal: () => void,
+  readNow: (pid: number, marker: string | undefined) => string | undefined,
+): boolean {
+  let startedAt: string | undefined;
+  try {
+    startedAt = matchingStart(record, readNow(record.pid, record.marker));
+  } catch (error) {
+    startedAt = unconfirmed(record, error);
+  }
+  if (!confirmed(record, startedAt)) {
+    return false;
+  }
+
+  signal();
   return true;
 }
 
