@@ -11,10 +11,13 @@ export class RequestBatchLoader<K, V> {
     reject: (error: unknown) => void;
   }> = [];
 
-  /** `loadMany` returns values keyed by request key; missing keys load as undefined. */
+  /**
+   * `loadMany` returns values keyed by request key; missing keys load as
+   * undefined. Without `maxBatchSize`, a tick's keys all go in one call.
+   */
   constructor(
     private readonly loadMany: (keys: K[]) => Promise<Map<K, V>>,
-    private readonly maxBatchSize: number,
+    private readonly maxBatchSize = Number.POSITIVE_INFINITY,
   ) {}
 
   load(key: K): Promise<V | undefined> {
