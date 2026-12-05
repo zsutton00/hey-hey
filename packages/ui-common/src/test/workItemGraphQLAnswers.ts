@@ -112,6 +112,7 @@ export function answerWorkItemOperation(
   switch (operationName) {
     case "GetTasksPage":
     case "GetActivityWorkItems":
+    case "GetFeatureChildCounts":
     case "GetWorkItems":
       return ok({
         workItems: selected(items, variables).map((item) =>
@@ -224,6 +225,7 @@ export function answerWorkItemOperation(
 /** The operations the work-item reads make. */
 export const WORK_ITEM_OPERATIONS: ReadonlySet<string> = new Set([
   "GetWorkItems",
+  "GetFeatureChildCounts",
   "GetTasksPage",
   "GetActivityWorkItems",
   "GetProposalGraphTarget",

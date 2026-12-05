@@ -10,6 +10,8 @@ import { authTokenFromRequest } from '../../auth/decorators/current-user.decorat
 import {
   ALL_DECLARED_SECTIONS,
   TaskService,
+  type LinkedWorkItems,
+  type WorkItemReferenceColumns,
 } from '../../services/tasks/task.service';
 import type { OrganizationId, ProjectId, TaskId } from '../../types';
 import type { GraphQLRequestContext } from '../graphql-request-context';
@@ -109,6 +111,21 @@ export class WorkItemLoaders {
     string,
     RequestBatchLoader<TaskId, TaskResponseDto>
   >();
+  /** Items read by a relationship field, which skips child counts. */
+  private readonly withoutChildCounts = new WeakSet<TaskResponseDto>();
+  private readonly childrenLoaders = new Map<
+    string,
+    RequestBatchLoader<TaskId, TaskResponseDto[]>
+  >();
+  private readonly linkedLoaders = new Map<
+    string,
+    RequestBatchLoader<TaskId, LinkedWorkItems>
+  >();
+  private nearestFeatureLoader?: RequestBatchLoader<TaskId, TaskResponseDto>;
+  private referenceColumnsLoader?: RequestBatchLoader<
+    TaskId,
+    WorkItemReferenceColumns
+  >;
   private readonly graphs = new Map<
     string,
     RequestBatchLoader<TaskId, WorkItemGraphAggregateResponseDto | Error>
@@ -136,6 +153,129 @@ export class WorkItemLoaders {
       keys.forEach((key) => parts.add(key));
       this.loaded.set(item, parts);
     }
+  }
+
+  /** Direct children, limited to `types` when given. */
+  async children(
+    parentId: TaskId,
+    types: string[] | undefined,
+  ): Promise<TaskResponseDto[]> {
+    const key = JSON.stringify(types ? [...types].sort() : null);
+    let loader = this.childrenLoaders.get(key);
+    if (!loader) {
+      const { organizationId, projectId } = this.scope;
+      loader = new RequestBatchLoader(async (parentIds: TaskId[]) => {
+        const children = await this.taskService.findChildrenByParentIds(
+          organizationId,
+          projectId,
+          parentIds,
+          types,
+        );
+        this.rememberWithoutChildCounts([...children.values()].flat());
+
+        return children;
+      });
+      this.childrenLoaders.set(key, loader);
+    }
+
+    return (await loader.load(parentId)) ?? [];
+  }
+
+  /** Items linked to `itemId` by any of `edgeTypes`, in either direction. */
+  async linked(
+    itemId: TaskId,
+    edgeTypes: RelationshipType[],
+    types: string[] | undefined,
+  ): Promise<LinkedWorkItems> {
+    const key = JSON.stringify([
+      [...edgeTypes].sort(),
+      types ? [...types].sort() : null,
+    ]);
+    let loader = this.linkedLoaders.get(key);
+    if (!loader) {
+      const { organizationId, projectId, userToken } = this.scope;
+      loader = new RequestBatchLoader(async (itemIds: TaskId[]) => {
+        const linked = await this.taskService.findLinkedByItemIds(
+          organizationId,
+          projectId,
+          itemIds,
+          edgeTypes,
+          userToken,
+          types,
+        );
+        this.rememberWithoutChildCounts(
+          [...linked.values()].flatMap((result) => result.items),
+        );
+
+        return linked;
+      });
+      this.linkedLoaders.set(key, loader);
+    }
+
+    return (await loader.load(itemId)) ?? { items: [], truncated: false };
+  }
+
+  /** The parent item, or null when it is archived or not readable. */
+  async parent(parentId: TaskId): Promise<TaskResponseDto | null> {
+    return (await this.workItem(parentId)) ?? null;
+  }
+
+  /** Display columns of one reference, read once for all that ask. */
+  referenceColumns(id: TaskId): Promise<WorkItemReferenceColumns | undefined> {
+    if (!this.referenceColumnsLoader) {
+      const { organizationId, projectId } = this.scope;
+      this.referenceColumnsLoader = new RequestBatchLoader(
+        (ids: TaskId[]) =>
+          this.taskService.findReferenceColumns(organizationId, projectId, ids),
+        MAX_IDS_PER_READ,
+      );
+    }
+
+    return this.referenceColumnsLoader.load(id);
+  }
+
+  /** The first Feature at or above `parentId`, or null when there is none. */
+  async nearestFeature(parentId: TaskId): Promise<TaskResponseDto | null> {
+    if (!this.nearestFeatureLoader) {
+      const { organizationId, projectId } = this.scope;
+      this.nearestFeatureLoader = new RequestBatchLoader(
+        async (startIds: TaskId[]) => {
+          const features = await this.taskService.findNearestFeatures(
+            organizationId,
+            projectId,
+            startIds,
+          );
+          const found = [...new Set(features.values())];
+          found.forEach((feature) => this.withoutChildCounts.add(feature));
+          // The base loader never serves archived items, so none is primed.
+          this.remember(
+            found.filter((feature) => !feature.archivedAt),
+            {},
+          );
+
+          return features;
+        },
+        MAX_IDS_PER_READ,
+      );
+    }
+
+    return (await this.nearestFeatureLoader.load(parentId)) ?? null;
+  }
+
+  /** The item with real child counts, reading them if its own read skipped them. */
+  async withChildCounts(
+    item: TaskResponseDto,
+  ): Promise<TaskResponseDto | undefined> {
+    if (!this.withoutChildCounts.has(item)) {
+      return item;
+    }
+
+    return this.loaderFor('childCounts', {}).load(item.id as TaskId);
+  }
+
+  private rememberWithoutChildCounts(items: TaskResponseDto[]): void {
+    items.forEach((item) => this.withoutChildCounts.add(item));
+    this.remember(items, {});
   }
 
   /** The item as read with one optional part, reusing the parent read when it has it. */

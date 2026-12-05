@@ -2,11 +2,7 @@ import {
   WorkStatus,
   type WorkItemTypeDefinitionDto,
 } from "@hey-hey/contracts/api";
-import {
-  useFeatureHierarchy,
-  useFeatureDocumentContent,
-  useWorkItems,
-} from "@hey-hey/ui-common/data";
+import { useFeatureHierarchy, useWorkItems } from "@hey-hey/ui-common/data";
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
@@ -15,7 +11,6 @@ import { ExplorerWorkItemQuery } from "./ExplorerWorkItemQuery";
 vi.mock("@hey-hey/ui-common/data", () => ({
   useWorkItems: vi.fn(),
   useFeatureHierarchy: vi.fn(),
-  useFeatureDocumentContent: vi.fn(),
 }));
 
 const useWorkItemsMock = vi.mocked(useWorkItems);
@@ -41,10 +36,6 @@ describe("ExplorerWorkItemQuery", () => {
       isFetching: false,
       error: null,
       resolveRoot: () => null,
-    });
-    vi.mocked(useFeatureDocumentContent).mockReturnValue({
-      entries: new Map(),
-      retry: vi.fn(),
     });
     useWorkItemsMock.mockReturnValue({
       error: null,
@@ -76,13 +67,6 @@ describe("ExplorerWorkItemQuery", () => {
       "organization-1",
       "project-1",
     );
-    expect(useFeatureDocumentContent).toHaveBeenCalledWith(
-      "organization-1",
-      "project-1",
-      [],
-      undefined,
-      "metadata",
-    );
   });
 
   it("loads active, execution-ready, and draft plans", () => {
@@ -111,6 +95,6 @@ describe("ExplorerWorkItemQuery", () => {
       }),
     );
     expect(options).not.toHaveProperty("status");
-    expect(options).not.toHaveProperty("includeTrackedEntities");
+    expect(options).toHaveProperty("includeTrackedEntities", false);
   });
 });

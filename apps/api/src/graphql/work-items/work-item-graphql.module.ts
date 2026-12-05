@@ -5,13 +5,17 @@ import {
   TrackedEntityResolver,
   WorkItemGraphReferenceResolver,
 } from './entity-ref.resolver';
-import { WorkItemResolver } from './work-item.resolver';
+import {
+  WorkItemReferenceResolver,
+  WorkItemResolver,
+} from './work-item.resolver';
 
 /** Work-item reads on the Web UI GraphQL endpoint. */
 @Module({
   imports: [CoreDomainModule],
   providers: [
     WorkItemResolver,
+    WorkItemReferenceResolver,
     EntityRefResolver,
     TrackedEntityResolver,
     WorkItemGraphReferenceResolver,

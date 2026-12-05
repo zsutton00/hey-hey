@@ -260,7 +260,7 @@ const TreeNode: React.FC<{
         selected={selectedId === task.id}
         onClick={() => {
           if (metadata) onSelect(metadata);
-          else if ("status" in task) onSelect(task);
+          else if ("organizationId" in task) onSelect(task);
         }}
         dense
       >

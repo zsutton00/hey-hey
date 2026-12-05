@@ -198,6 +198,16 @@ query GetWorkItemHierarchy(
   }
 }
 
+# A Goal's tracked work alone, for callers that already hold the item.
+query GetGoalTrackedEntities($id: ID!) {
+  workItem(id: $id) {
+    id
+    trackedEntities {
+      ...WorkItemTrackedEntityFields
+    }
+  }
+}
+
 fragment WorkItemGraphMember on WorkItem {
   ...WorkItemFields
   sections {
@@ -240,9 +250,16 @@ fragment WorkItemReferenceFields on WorkItemReference {
   parentTaskId
 }
 
+# The project skeleton: every item of a type with the few fields the sidebar,
+# breadcrumbs and trees need.
 query GetAllWorkItemReferences($type: String!) {
   references: allWorkItemReferences(type: $type) {
     ...WorkItemReferenceFields
+    status
+    priority
+    tag
+    createdAt
+    updatedAt
   }
 }
 

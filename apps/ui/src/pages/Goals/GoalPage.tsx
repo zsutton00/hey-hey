@@ -577,6 +577,7 @@ export const GoalPage: React.FC<GoalPageProps> = ({
       enabled: !!organizationId && !!projectId && !!taskId,
       refetchOnMount: true,
       preferStale: true,
+      includeTrackedEntities: true,
     },
   );
 

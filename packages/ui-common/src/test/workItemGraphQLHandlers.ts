@@ -91,6 +91,7 @@ async function answerFromRead(
 
   const { getTask, getTasks, listWorkItemReferences, getWorkItemGraph } = reads;
   switch (operationName) {
+    case "GetFeatureChildCounts":
     case "GetWorkItems": {
       const items = payload(
         await call(getTasks, {

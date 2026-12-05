@@ -163,7 +163,6 @@ export function buildTaskPageFixture(
     parent: null,
     children: [],
     project: syntheticProject(organizationId, projectId),
-    taskWithServiceRelations: null,
     taskServiceIds: [],
     workItemTypeDefinition: taskTypeDefinition,
     workItemSectionSelection: {

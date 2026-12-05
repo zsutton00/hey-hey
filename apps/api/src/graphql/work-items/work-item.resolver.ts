@@ -42,10 +42,12 @@ import {
   type WorkItemProjection,
 } from './work-item-loaders';
 import {
+  LinkedWorkItemsNode,
   RelatedEntityFilterInput,
   ServiceRelationNode,
   TrackedEntityNode,
   TrackedWorkSummaryNode,
+  WorkItemChildCountsNode,
   WorkItemEdgeNode,
   WorkItemGraphNode,
   WorkItemGraphReferenceNode,
@@ -451,6 +453,85 @@ export class WorkItemResolver {
     return read?.edges?.map(toEdgeNode);
   }
 
+  /** Direct children, newest first; limited to `types` when given. */
+  @ResolveField('children', () => [WorkItemNode], { nullable: true })
+  children(
+    @Parent() workItem: TaskResponseDto,
+    @Context() context: GraphQLRequestContext,
+    @Args('types', { type: () => [String], nullable: true }) types?: string[],
+  ): Promise<TaskResponseDto[]> {
+    return workItemLoaders(context, this.taskService).children(
+      workItem.id as TaskId,
+      types,
+    );
+  }
+
+  /**
+   * Work items joined to this one by a link of `linkTypes`, in either
+   * direction; limited to work-item `types` when given. Null, with an error,
+   * when the links cannot be read.
+   */
+  @ResolveField('linkedItems', () => LinkedWorkItemsNode, { nullable: true })
+  async linkedItems(
+    @Parent() workItem: TaskResponseDto,
+    @Context() context: GraphQLRequestContext,
+    @Args('linkTypes', { type: () => [AgentEdgeType] })
+    linkTypes: AgentEdgeType[],
+    @Args('types', { type: () => [String], nullable: true }) types?: string[],
+  ): Promise<{ items: TaskResponseDto[]; truncated: boolean }> {
+    // Rejects an empty list, as the list read's relatedTo filter does.
+    const edgeTypes = normalizeEdgeTypeFilter(linkTypes) ?? [];
+
+    return workItemLoaders(context, this.taskService).linked(
+      workItem.id as TaskId,
+      edgeTypes,
+      types,
+    );
+  }
+
+  /** The structural parent; null for a top-level item or an archived parent. */
+  @ResolveField('parent', () => WorkItemNode, { nullable: true })
+  async parent(
+    @Parent() workItem: TaskResponseDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<TaskResponseDto | null> {
+    if (!workItem.parentTaskId) {
+      return null;
+    }
+
+    return workItemLoaders(context, this.taskService).parent(
+      workItem.parentTaskId as TaskId,
+    );
+  }
+
+  /** The closest Feature above this item; null when there is none. */
+  @ResolveField('nearestFeature', () => WorkItemNode, { nullable: true })
+  async nearestFeature(
+    @Parent() workItem: TaskResponseDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<TaskResponseDto | null> {
+    if (!workItem.parentTaskId) {
+      return null;
+    }
+
+    return workItemLoaders(context, this.taskService).nearestFeature(
+      workItem.parentTaskId as TaskId,
+    );
+  }
+
+  @ResolveField(() => WorkItemChildCountsNode, { nullable: true })
+  async childCounts(
+    @Parent() workItem: TaskResponseDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<TaskResponseDto['childCounts']> {
+    const read = await workItemLoaders(
+      context,
+      this.taskService,
+    ).withChildCounts(workItem);
+
+    return read?.childCounts;
+  }
+
   @ResolveField(() => Int, { nullable: true })
   async designDocCount(
     @Parent() workItem: TaskResponseDto,
@@ -558,5 +639,64 @@ export class WorkItemResolver {
       derivedReferences: aggregate.derivedReferences.map(toGraphReferenceNode),
       participation: aggregate.participation,
     };
+  }
+}
+
+/**
+ * Display columns of a reference, read only when a query selects them: the
+ * reference read itself stays the lightweight projection.
+ */
+@UseRestErrorCodes()
+@Resolver(() => WorkItemReferenceNode)
+export class WorkItemReferenceResolver {
+  constructor(private readonly taskService: TaskService) {}
+
+  @ResolveField('status', () => String, { nullable: true })
+  async status(
+    @Parent() reference: WorkItemReferenceDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<string | undefined> {
+    return (await this.columns(reference, context))?.status;
+  }
+
+  @ResolveField('priority', () => String, { nullable: true })
+  async priority(
+    @Parent() reference: WorkItemReferenceDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<string | null | undefined> {
+    return (await this.columns(reference, context))?.priority;
+  }
+
+  @ResolveField('tag', () => String, { nullable: true })
+  async tag(
+    @Parent() reference: WorkItemReferenceDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<string | null | undefined> {
+    return (await this.columns(reference, context))?.tag;
+  }
+
+  @ResolveField('createdAt', () => String, { nullable: true })
+  async createdAt(
+    @Parent() reference: WorkItemReferenceDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<string | undefined> {
+    return (await this.columns(reference, context))?.createdAt;
+  }
+
+  @ResolveField('updatedAt', () => String, { nullable: true })
+  async updatedAt(
+    @Parent() reference: WorkItemReferenceDto,
+    @Context() context: GraphQLRequestContext,
+  ): Promise<string | undefined> {
+    return (await this.columns(reference, context))?.updatedAt;
+  }
+
+  private columns(
+    reference: WorkItemReferenceDto,
+    context: GraphQLRequestContext,
+  ) {
+    return workItemLoaders(context, this.taskService).referenceColumns(
+      reference.id as TaskId,
+    );
   }
 }

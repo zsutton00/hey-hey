@@ -3,15 +3,12 @@ import type {
   EntityContextDtoProposalsInner,
 } from "@hey-hey/contracts/api";
 import {
-  MOCKUP_TYPE_KEY,
-  type StructuralChild,
   VisualArtifactCard,
   selectVisualArtifacts,
 } from "@hey-hey/ui-common/components";
-import { useWorkItems } from "@hey-hey/ui-common/data";
+import { useVisualChildren } from "@hey-hey/ui-common/data";
 import React, { useMemo } from "react";
 
-import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
 import { HistoryCard } from "../HistoryCard";
 import { RelatedCard } from "../RelatedCard";
 
@@ -35,39 +32,6 @@ export interface ContextRailCardsProps {
   relatedLoading?: boolean;
 }
 
-const useStructuralVisualChildren = (
-  organizationId: string,
-  projectId: string,
-  parentWorkItemId: string | undefined,
-): StructuralChild[] => {
-  const options = (taskType: string) => ({
-    parentTaskId: parentWorkItemId,
-    taskType,
-    enabled: !!parentWorkItemId,
-  });
-  const mockups = useWorkItems(
-    organizationId,
-    "task",
-    projectId,
-    undefined,
-    options(MOCKUP_TYPE_KEY),
-  );
-  const diagrams = useWorkItems(
-    organizationId,
-    "task",
-    projectId,
-    undefined,
-    options(WORK_ITEM_TYPE_KEYS.Diagram),
-  );
-  return useMemo(
-    () =>
-      [...mockups.workItems, ...diagrams.workItems]
-        .filter((item) => item.parentTaskId === parentWorkItemId)
-        .map((item) => ({ id: item.id, type: item.type, name: item.name })),
-    [mockups.workItems, diagrams.workItems, parentWorkItemId],
-  );
-};
-
 /**
  * The context rail's card set below Feature Tree: History, one visual card per
  * related Mockup or Diagram, then Related. Every rail host renders this so the
@@ -83,7 +47,7 @@ export const ContextRailCards: React.FC<ContextRailCardsProps> = ({
   dataTestIdPrefix,
   relatedLoading = false,
 }) => {
-  const structuralChildren = useStructuralVisualChildren(
+  const structuralChildren = useVisualChildren(
     organizationId,
     projectId,
     parentWorkItemId,

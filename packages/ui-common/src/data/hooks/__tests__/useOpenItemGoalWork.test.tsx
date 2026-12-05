@@ -92,6 +92,7 @@ describe("expanded Open Item Goal work", () => {
     const { result, rerender } = setup("ACTIVE_AND_BACKLOG");
     expect(useWorkItem).toHaveBeenCalledWith("org", "task", "goal", {
       projectId: "project",
+      includeTrackedEntities: true,
     });
     expect(ids(result.current.work)).toEqual([
       "active",

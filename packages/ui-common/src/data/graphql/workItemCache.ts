@@ -36,6 +36,11 @@ const MEMBERSHIP_READS: ReadonlySet<string> = new Set([
   "GetWorkItemHierarchy",
   "GetAllWorkItemReferences",
   "GetWorkItemReferencePage",
+  "GetDesignCoverage",
+  // A page's item carries its parent, children and child counts.
+  "GetWorkItemPage",
+  "GetVisualChildren",
+  "GetFeatureChildCounts",
 ]);
 
 const ALL_WORK_ITEM_READS: ReadonlySet<string> = new Set([
@@ -50,6 +55,18 @@ const MEMBERSHIP_FIELDS = [
   "workItemHierarchy",
   "allWorkItemReferences",
   "workItemReferences",
+] as const;
+
+/**
+ * Fields of a cached work item that depend on other work items, so a change to
+ * any one of them can make the answer stale.
+ */
+const RELATIONSHIP_FIELDS = [
+  "graph",
+  "children",
+  "linkedItems",
+  "nearestFeature",
+  "parent",
 ] as const;
 
 const refetch = (query: ObservableQuery) => query.refetch().catch(() => null);
@@ -67,8 +84,9 @@ const projectsOf = (client: ApolloClient, scope?: GraphQLProjectScope) =>
  * view that mounts asks the server instead of the cache.
  *
  * A graph is the answer to "which items sit under this root", which no single
- * work-item record holds, so graphs are dropped with the membership reads
- * rather than found by the items they already contain.
+ * work-item record holds, so graphs and the other relationship fields are
+ * dropped with the membership reads rather than found by the items they already
+ * contain.
  */
 function dropStaleAnswers(
   projects: readonly ApolloClient[],
@@ -89,7 +107,9 @@ function dropStaleAnswers(
     const stored = cache.extract();
     for (const key of isObject(stored) ? Object.keys(stored) : []) {
       if (key.startsWith("WorkItem:")) {
-        cache.evict({ id: key, fieldName: "graph", broadcast: false });
+        for (const fieldName of RELATIONSHIP_FIELDS) {
+          cache.evict({ id: key, fieldName, broadcast: false });
+        }
       }
     }
   }

@@ -24,7 +24,6 @@ import type { GraphQLReadSpec } from "../graphql/useGraphQLRead";
 export type { WorkItemReferenceDto } from "../../api";
 
 export const WORK_ITEM_REFERENCE_PICKER_PAGE_LIMIT = 20 as const;
-export const WORK_ITEM_REFERENCE_CACHE_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface WorkItemReferenceScope {
   organizationId: string;
@@ -48,6 +47,18 @@ const DEFAULT_WORK_ITEM_REFERENCE_SORT = {
     OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortOrderEnum.Asc,
 } as const;
 
+/**
+ * A reference as the project skeleton carries it: with the columns the sidebar
+ * and trees show. Page reads of references leave them out.
+ */
+export type WorkItemSkeletonEntry = WorkItemReferenceDto &
+  Partial<
+    Pick<
+      TaskResponseDto,
+      "status" | "priority" | "tag" | "createdAt" | "updatedAt"
+    >
+  >;
+
 /** Every reference of one type, in name order. */
 export const workItemReferencesRead = ({
   organizationId,
@@ -56,7 +67,7 @@ export const workItemReferencesRead = ({
 }: WorkItemReferenceScope): GraphQLReadSpec<
   GetAllWorkItemReferencesQuery,
   GetAllWorkItemReferencesQueryVariables,
-  WorkItemReferenceDto[]
+  WorkItemSkeletonEntry[]
 > => ({
   document: GetAllWorkItemReferencesDocument,
   variables: { type: workItemType },

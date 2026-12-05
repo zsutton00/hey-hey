@@ -10,6 +10,7 @@ type UseWorkItemOptions = CollectionHookOptions<WorkItemResponseDto> & {
   projectId?: string;
   includeServiceRelations?: boolean;
   includeEdges?: boolean;
+  includeTrackedEntities?: boolean;
   edgeTypes?: AgentEdgeType[];
 };
 
@@ -33,8 +34,13 @@ export function useWorkItem(
   workItemId: string,
   options: UseWorkItemOptions = {},
 ): UseWorkItemReturn {
-  const { projectId, includeServiceRelations, includeEdges, edgeTypes } =
-    options;
+  const {
+    projectId,
+    includeServiceRelations,
+    includeEdges,
+    includeTrackedEntities,
+    edgeTypes,
+  } = options;
   const edgeTypesKey = edgeTypes?.join(",") ?? "";
 
   const spec = useMemo(
@@ -45,6 +51,7 @@ export function useWorkItem(
         {
           includeServiceRelations,
           includeEdges,
+          includeTrackedEntities,
           edgeTypes: edgeTypesKey
             ? (edgeTypesKey.split(",") as AgentEdgeType[])
             : undefined,
@@ -56,6 +63,7 @@ export function useWorkItem(
       workItemId,
       includeServiceRelations,
       includeEdges,
+      includeTrackedEntities,
       edgeTypesKey,
     ],
   );

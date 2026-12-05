@@ -32,8 +32,7 @@ import {
   useFullEntityContext,
   useInitiative,
   useProject,
-  useTaskHierarchy,
-  useWorkItem,
+  useWorkItemPage,
   useWorkItems,
   useAllowedChildWorkItemTypes,
   useWorkItemTypeByKey,
@@ -135,16 +134,14 @@ export const TaskPage: React.FC<TaskPageProps> = ({
     enabled: !!organizationId && !!initiativeId,
   });
 
+  // The router's read of this item; the router decides when it is re-read.
   const {
-    hierarchy,
+    task,
+    parent,
     isLoading: isTaskLoading,
     error: taskError,
-  } = useTaskHierarchy(organizationId, projectId, taskId, {
-    enabled: !!organizationId && !!taskId,
-    refetchOnMount: true,
-    includeDesignDocCounts: true,
-    includeAgentSessionCounts: true,
-  });
+    refetch: refetchTask,
+  } = useWorkItemPage(organizationId, projectId, taskId);
 
   const { data: project } = useProject(organizationId, projectId, {
     enabled: !!organizationId && !!projectId,
@@ -167,7 +164,6 @@ export const TaskPage: React.FC<TaskPageProps> = ({
   const parentPlan: PlanContextEntryDto | undefined =
     fullEntityContext?.planContext?.parentPlan;
 
-  const { task, parent } = hierarchy ?? {};
   const { ancestors: featureAncestors } = useFeatureAncestors({
     organizationId,
     projectId,
@@ -287,18 +283,6 @@ export const TaskPage: React.FC<TaskPageProps> = ({
     logger.info("ui", `[child tabs] TaskPage state\n${childNavigationLog}`);
   }, [childNavigationLog]);
 
-  const { workItem: workItemTask, refetch: refetchWorkItemTask } = useWorkItem(
-    organizationId,
-    "task",
-    taskId,
-    {
-      includeServiceRelations: true,
-      projectId,
-      enabled: !!organizationId && !!taskId,
-      refetchOnMount: true,
-    },
-  );
-
   const { workItems: childTasksWithEdges } = useWorkItems(
     organizationId,
     "task",
@@ -308,22 +292,19 @@ export const TaskPage: React.FC<TaskPageProps> = ({
       parentTaskId: taskId,
       taskType: activeChildTypeKey,
       includeEdges: true,
+      includeTrackedEntities: false,
       includeSectionKeys: ["description"],
       enabled: childQueryEnabled,
     },
   );
-  const taskWithServiceRelations =
-    (workItemTask as TaskResponseDto | null) ?? null;
   const taskServiceIds = useMemo(
     () =>
       Array.from(
         new Set(
-          (taskWithServiceRelations?.serviceRelations ?? []).map(
-            (relation) => relation.serviceId,
-          ),
+          (task?.serviceRelations ?? []).map((relation) => relation.serviceId),
         ),
       ),
-    [taskWithServiceRelations?.serviceRelations],
+    [task?.serviceRelations],
   );
 
   const conversationPathForId = useCallback(
@@ -734,14 +715,14 @@ export const TaskPage: React.FC<TaskPageProps> = ({
             }),
           ),
         ]);
-        await refetchWorkItemTask();
+        await refetchTask();
       } catch (error) {
         console.error("Failed to update task services:", error);
       } finally {
         setIsUpdatingTaskServices(false);
       }
     },
-    [organizationId, refetchWorkItemTask, task?.id, taskServiceIds],
+    [organizationId, refetchTask, task?.id, taskServiceIds],
   );
 
   const handleTitleChange = useCallback(
@@ -779,7 +760,7 @@ export const TaskPage: React.FC<TaskPageProps> = ({
     );
   }
 
-  if (taskError || (initiativeId && initiativeError)) {
+  if ((taskError && !task) || (initiativeId && initiativeError)) {
     const message =
       taskError?.message || initiativeError?.message || "Failed to load task";
     return (
@@ -844,11 +825,8 @@ export const TaskPage: React.FC<TaskPageProps> = ({
     );
   }
 
-  const activeTask = taskWithServiceRelations ?? task;
-  const codingSessionCount =
-    task?.codingSessionCount ?? activeTask?.codingSessionCount ?? undefined;
-  const agentSessionCount =
-    task?.agentSessionCount ?? activeTask?.agentSessionCount ?? undefined;
+  const codingSessionCount = task.codingSessionCount ?? undefined;
+  const agentSessionCount = task.agentSessionCount ?? undefined;
   const isRefining = isTaskRefining(task);
   const pageComposition: CanonicalPageComposition = preview
     ? { kind: "observational" }
@@ -865,8 +843,8 @@ export const TaskPage: React.FC<TaskPageProps> = ({
           }),
           {
             kind: "task",
-            label: activeTask.name,
-            taskType: activeTask.type,
+            label: task.name,
+            taskType: task.type,
           },
         ),
       };
@@ -889,7 +867,6 @@ export const TaskPage: React.FC<TaskPageProps> = ({
         activeType={activeType}
         allowedChildTypes={allowedChildTypes ?? []}
         project={project}
-        taskWithServiceRelations={taskWithServiceRelations}
         taskServiceIds={taskServiceIds}
         isPlatformAdmin={isPlatformAdmin}
         isTaskLoading={isTaskLoading}

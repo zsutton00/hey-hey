@@ -7,18 +7,13 @@ import {
   type TaskResponseDto,
   type WorkItemTypeDefinitionDto,
 } from "@hey-hey/contracts/api";
-import {
-  useFeatureHierarchy,
-  useFeatureDocumentContent,
-  useWorkItems,
-} from "@hey-hey/ui-common/data";
+import { useFeatureHierarchy, useWorkItems } from "@hey-hey/ui-common/data";
 import { ExplorerWorkItemQuery } from "./ExplorerWorkItemQuery";
 import { FeatureChildren } from "./FeatureChildren";
 import type { ExplorerTreeNodeProps } from "./types";
 
 vi.mock("@hey-hey/ui-common/data", () => ({
   useFeatureHierarchy: vi.fn(),
-  useFeatureDocumentContent: vi.fn(),
   useWorkItems: vi.fn(),
 }));
 vi.mock("./ExplorerTreeNode", () => ({
@@ -72,37 +67,17 @@ beforeEach(() => {
   });
 });
 
-it("shows a root only when metadata resolves to ACTIVE and uses feature children for expansion", () => {
+it("shows only ACTIVE roots from the skeleton and expands by feature children", () => {
   const onStateChange = vi.fn();
-  vi.mocked(useFeatureDocumentContent).mockReturnValue({
-    entries: new Map(),
-    retry: vi.fn(),
-  });
-  const query = (
+  render(
     <ExplorerWorkItemQuery
       organizationId="org"
       projectId="project"
       definition={{ key: "FEATURE" } as WorkItemTypeDefinitionDto}
       enabled
       onStateChange={onStateChange}
-    />
+    />,
   );
-  const { rerender } = render(query);
-  expect(onStateChange).toHaveBeenLastCalledWith("FEATURE", {
-    workItems: [],
-    isLoading: true,
-    error: null,
-  });
-  vi.mocked(useFeatureDocumentContent).mockReturnValue({
-    entries: new Map(
-      [root, inactive].map((data) => [
-        data.id,
-        { status: "ready" as const, data },
-      ]),
-    ),
-    retry: vi.fn(),
-  });
-  rerender(React.cloneElement(query));
   expect(onStateChange).toHaveBeenLastCalledWith("FEATURE", {
     workItems: [
       expect.objectContaining({
@@ -115,21 +90,10 @@ it("shows a root only when metadata resolves to ACTIVE and uses feature children
     error: null,
   });
   expect(useWorkItems).not.toHaveBeenCalled();
-  expect(useFeatureDocumentContent).toHaveBeenCalledWith(
-    "org",
-    "project",
-    [root.id, inactive.id],
-    undefined,
-    "metadata",
-  );
 });
 
-it("renders cached children before status hydration and never treats non-feature children as expandable", () => {
-  vi.mocked(useFeatureDocumentContent).mockReturnValue({
-    entries: new Map(),
-    retry: vi.fn(),
-  });
-  const children = (
+it("renders children with their skeleton status and never treats non-feature children as expandable", () => {
+  render(
     <FeatureChildren
       parentFeatureId={root.id}
       organizationId="org"
@@ -138,29 +102,16 @@ it("renders cached children before status hydration and never treats non-feature
       onToggleNode={vi.fn()}
       onSelectNode={vi.fn()}
       parentDepth={0}
-    />
+    />,
   );
-  const { rerender } = render(children);
   expect(screen.getByText(child.name)).toBeVisible();
   expect(screen.getByTestId("feature-node")).toHaveAttribute(
     "data-has-children",
     "false",
   );
-  vi.mocked(useFeatureDocumentContent).mockReturnValue({
-    entries: new Map([[child.id, { status: "ready", data: child }]]),
-    retry: vi.fn(),
-  });
-  rerender(React.cloneElement(children));
   expect(screen.getByTestId("feature-node")).toHaveAttribute(
     "data-status",
     WorkStatus.Backlog,
   );
   expect(useWorkItems).not.toHaveBeenCalled();
-  expect(useFeatureDocumentContent).toHaveBeenCalledWith(
-    "org",
-    "project",
-    [child.id],
-    undefined,
-    "metadata",
-  );
 });

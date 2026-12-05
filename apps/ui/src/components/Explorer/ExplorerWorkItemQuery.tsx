@@ -67,6 +67,7 @@ const OtherWorkItemQuery: React.FC<ExplorerWorkItemQueryProps> = ({
       ...getTypeSpecificFilters(definition.key),
       enabled,
       taskType: definition.key,
+      includeTrackedEntities: false,
       websocketsEnabled: false,
     },
   );

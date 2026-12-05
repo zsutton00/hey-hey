@@ -33,11 +33,9 @@ const {
   mockCreateTask,
   mockInteractionComponent,
   mockNewTaskModal,
-  mockUseTaskHierarchy,
-  mockUseWorkItem,
+  mockUseWorkItemPage,
 } = vi.hoisted(() => ({
-  mockUseTaskHierarchy: vi.fn(),
-  mockUseWorkItem: vi.fn(),
+  mockUseWorkItemPage: vi.fn(),
   mockChildTabsLogInfo: vi.fn(),
   mockChildTabsLogWarn: vi.fn(),
   mockUpdateTask: vi.fn(),
@@ -315,22 +313,13 @@ vi.mock("@hey-hey/ui-common/data", () => ({
   useProject: () => ({
     data: { id: "project-1", name: "Project" },
   }),
-  useTaskHierarchy: (...args: unknown[]) => {
-    mockUseTaskHierarchy(...args);
+  useWorkItemPage: (...args: unknown[]) => {
+    mockUseWorkItemPage(...args);
     return {
-      hierarchy: {
-        task: mockHierarchyTask,
-        parent: mockHierarchyParent,
-        children: [],
-      },
+      task: mockHierarchyTask,
+      parent: mockHierarchyParent,
       isLoading: false,
       error: null,
-    };
-  },
-  useWorkItem: (...args: unknown[]) => {
-    mockUseWorkItem(...args);
-    return {
-      workItem: mockWorkItemTask,
       refetch: vi.fn(),
     };
   },
@@ -799,21 +788,12 @@ describe("TaskPage data debug tab", () => {
     expect(screen.queryByTestId("task-detail-sidebar")).not.toBeInTheDocument();
   });
 
-  it("re-reads its own task and hierarchy each time the page opens", () => {
+  it("reads its item through the router's page read without forcing another", () => {
     renderTaskPage("/projects/project-1/initiatives/initiative-1/tasks/task-1");
 
-    expect(mockUseTaskHierarchy).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      "task-1",
-      expect.objectContaining({ refetchOnMount: true }),
-    );
-    expect(mockUseWorkItem).toHaveBeenCalledWith(
-      expect.anything(),
-      "task",
-      "task-1",
-      expect.objectContaining({ refetchOnMount: true }),
-    );
+    for (const call of mockUseWorkItemPage.mock.calls) {
+      expect(call).toEqual([expect.anything(), expect.anything(), "task-1"]);
+    }
   });
 
   it("keeps ordinary work-item context expanded initially", () => {

@@ -7,11 +7,11 @@ import {
   useDroppable,
   useDndContext as useCoreDndContext,
 } from "@dnd-kit/core";
-import type { WorkItemResponseDto } from "../../data/collections/workItems";
+import type { FeatureTreeFeature } from "../../data/hooks/useFeatureTree";
 import { FeatureTagDot } from "./FeatureTagDot";
 
 export interface FeatureTreeNodeProps {
-  feature: WorkItemResponseDto;
+  feature: FeatureTreeFeature;
   isHighlighted?: boolean;
   isActive?: boolean;
   hasChildren: boolean;
@@ -56,11 +56,10 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
 }) => {
   const { active } = useCoreDndContext();
   const activeData = active?.data.current as
-    | Partial<ReparentDragData>
-    | undefined;
+    Partial<ReparentDragData> | undefined;
   const isFeatureReparentDrag = activeData?.type === "feature-reparent";
   const activeFeatureId = isFeatureReparentDrag
-    ? activeData?.featureId ?? null
+    ? (activeData?.featureId ?? null)
     : null;
 
   const isSelf = activeFeatureId === feature.id;
@@ -88,7 +87,7 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
     ({ sourceId }: { sourceId: string }) => {
       onReparentDrop(sourceId, feature.id);
     },
-    [onReparentDrop, feature.id]
+    [onReparentDrop, feature.id],
   );
 
   const dropData: ReparentDropData = {
@@ -108,7 +107,7 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
       setDragRef(el);
       setDropRef(el);
     },
-    [setDragRef, setDropRef]
+    [setDragRef, setDropRef],
   );
 
   const isValidHover = isOver && !isInvalidTarget;
@@ -119,7 +118,7 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
       if (hasError) onClearError?.();
       onClick(feature.id, e);
     },
-    [hasError, onClearError, onClick, feature.id]
+    [hasError, onClearError, onClick, feature.id],
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -145,23 +144,23 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
         borderColor: hasError
           ? "error.main"
           : isValidHover
-          ? "primary.main"
-          : isActive
-          ? "heyhey.dark"
-          : isHighlighted
-          ? "primary.main"
-          : "divider",
+            ? "primary.main"
+            : isActive
+              ? "heyhey.dark"
+              : isHighlighted
+                ? "primary.main"
+                : "divider",
         borderRadius: 1,
         cursor: isInvalidTarget ? "not-allowed" : "pointer",
         boxShadow: hasError
           ? 3
           : isValidHover
-          ? 4
-          : isActive
-          ? 4
-          : isHighlighted
-          ? 3
-          : 1,
+            ? 4
+            : isActive
+              ? 4
+              : isHighlighted
+                ? 3
+                : 1,
         transition: "all 0.15s ease",
         display: "flex",
         alignItems: "center",
@@ -175,10 +174,10 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
           borderColor: hasError
             ? "error.main"
             : isInvalidTarget
-            ? "divider"
-            : isActive
-            ? "heyhey.light"
-            : "primary.light",
+              ? "divider"
+              : isActive
+                ? "heyhey.light"
+                : "primary.light",
         },
       }}
     >

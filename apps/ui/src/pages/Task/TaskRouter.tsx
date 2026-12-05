@@ -9,7 +9,7 @@ import {
   createCanonicalPageDescriptor,
 } from "@hey-hey/ui-common/context";
 import {
-  useWorkItem,
+  useWorkItemPage,
   useWorkItemWithoutProject,
 } from "@hey-hey/ui-common/data";
 import { useUserIdentity } from "@hey-hey/ui-common/hooks";
@@ -40,16 +40,17 @@ export const TaskRouter: React.FC = () => {
 
   // A link with a project reads through the shared records; a bare work-item
   // id has no project yet, so it is looked up once to find it and redirect.
-  const scoped = useWorkItem(organizationId, "task", taskId, {
-    projectId,
-    enabled: !!organizationId && !!taskId && !!projectId,
+  const scoped = useWorkItemPage(organizationId, projectId ?? "", taskId, {
+    revalidate: true,
   });
   const bare = useWorkItemWithoutProject(organizationId, taskId, {
     enabled: !projectId,
   });
-  const { workItem, isLoading, error } = projectId ? scoped : bare;
+  const { isLoading, error } = projectId ? scoped : bare;
 
-  const task = workItem as TaskResponseDto | null;
+  const task = projectId
+    ? scoped.task
+    : (bare.workItem as TaskResponseDto | null);
   useEffect(() => {
     if (!projectId && task?.projectId && taskId) {
       navigate(`/projects/${task.projectId}/tasks/${taskId}`, {
@@ -58,7 +59,8 @@ export const TaskRouter: React.FC = () => {
     }
   }, [projectId, task, taskId, navigate]);
 
-  if (error) {
+  // A failed revalidation keeps the page that is already shown.
+  if (error && !task) {
     return (
       <Box
         sx={{

@@ -3,17 +3,23 @@ import { FEATURE_TASK_TYPE } from "../../constants/taskTypes";
 import { selectLocalFeatureNeighborhood } from "../../components/Features/localFeatureNeighborhood";
 import type { WorkItemResponseDto } from "../collections/workItems";
 import { useFeatureHierarchy } from "./useFeatureHierarchy";
-import { useFeatureDocumentContent } from "./useFeatureDocumentContent";
+import { useFeatureChildCounts } from "./useFeatureChildCounts";
 import { useWorkItems } from "./useWorkItems";
 
+/** What a tree card shows of a Feature. */
+export type FeatureTreeFeature = Pick<
+  WorkItemResponseDto,
+  "id" | "name" | "type" | "parentTaskId" | "tag" | "childCounts"
+>;
+
 export interface FeatureTreeNode {
-  feature: WorkItemResponseDto;
+  feature: FeatureTreeFeature;
   children: FeatureTreeNode[];
 }
 
 export interface UseFeatureTreeReturn {
   roots: FeatureTreeNode[];
-  allFeatures: WorkItemResponseDto[];
+  allFeatures: FeatureTreeFeature[];
   descendantsMap: Map<string, Set<string>>;
   isLoading: boolean;
   isFetched: boolean;
@@ -31,9 +37,9 @@ export interface LocalFeatureNeighborhoodContext {
 /** Upper bound on features fetched for the tree in a single page. */
 const FEATURE_TREE_LIMIT = 500;
 
-function buildTree(features: WorkItemResponseDto[]): FeatureTreeNode[] {
-  const featureMap = new Map<string, WorkItemResponseDto>();
-  const childrenMap = new Map<string, WorkItemResponseDto[]>();
+function buildTree(features: FeatureTreeFeature[]): FeatureTreeNode[] {
+  const featureMap = new Map<string, FeatureTreeFeature>();
+  const childrenMap = new Map<string, FeatureTreeFeature[]>();
 
   for (const f of features) {
     featureMap.set(f.id, f);
@@ -48,7 +54,7 @@ function buildTree(features: WorkItemResponseDto[]): FeatureTreeNode[] {
     }
   }
 
-  function toTreeNode(feature: WorkItemResponseDto): FeatureTreeNode {
+  function toTreeNode(feature: FeatureTreeFeature): FeatureTreeNode {
     const children = (childrenMap.get(feature.id) ?? []).map(toTreeNode);
     return { feature, children };
   }
@@ -104,12 +110,10 @@ export function useFeatureTree(
         !localNeighborhood && !suppliedTree && !!organizationId && !!projectId,
     });
 
-  const { entries } = useFeatureDocumentContent(
+  const childCounts = useFeatureChildCounts(
     organizationId,
     projectId,
     localFeatureIds ?? [],
-    undefined,
-    "metadata",
   );
   // A move is shown from the drop until the server's change event brings the
   // new parent in; it is a view overlay, never a write to the shared records.
@@ -135,17 +139,18 @@ export function useFeatureTree(
     });
   }, [workItems]);
   const allFeatures = useMemo(
-    () =>
+    (): FeatureTreeFeature[] =>
       localFeatureIds
         ? localFeatureIds.flatMap((id) => {
-            const data = entries.get(id)?.data;
             const feature = hierarchy.nodes.get(id)?.feature;
-            return data && feature
+            // A Feature the count read does not return is gone.
+            const total = childCounts.counts?.get(id);
+            return feature && total !== undefined
               ? [
                   {
-                    ...data,
                     ...feature,
                     parentTaskId: feature.parentTaskId ?? undefined,
+                    childCounts: { total },
                   },
                 ]
               : [];
@@ -155,7 +160,7 @@ export function useFeatureTree(
               ? { ...item, parentTaskId: moves.get(item.id) ?? undefined }
               : item,
           ),
-    [localFeatureIds, entries, hierarchy.nodes, workItems, moves],
+    [localFeatureIds, childCounts.counts, hierarchy.nodes, workItems, moves],
   );
   const [errorMap, setErrorMap] = useState<Map<string, string>>(new Map());
 
@@ -239,14 +244,9 @@ export function useFeatureTree(
     [allFeatures, descendantsMap, updateTask, dropMove],
   );
 
-  const localFailure = localFeatureIds
-    ?.map((id) => entries.get(id))
-    .find((entry) => entry?.status === "error");
-  const localError =
-    hierarchy.error ??
-    (localFailure?.status === "error" ? localFailure.error : null);
+  const localError = hierarchy.error ?? childCounts.error;
   const localReady =
-    hierarchy.isReady && allFeatures.length === localFeatureIds?.length;
+    hierarchy.isReady && (localFeatureIds?.length === 0 || childCounts.isReady);
   return (
     suppliedTree ?? {
       roots,

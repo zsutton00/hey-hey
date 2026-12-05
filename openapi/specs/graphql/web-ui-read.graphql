@@ -80,6 +80,11 @@ enum EntityType {
 """A value whose shape is defined by the REST contract."""
 scalar JSON
 
+type LinkedWorkItems {
+  items: [WorkItem!]!
+  truncated: Boolean!
+}
+
 type Message {
   awaitingResponse: Boolean
   conversationId: String!
@@ -207,6 +212,7 @@ type WorkItem {
   archivedAt: String
   assigneeId: String
   childCounts: WorkItemChildCounts
+  children(types: [String!]): [WorkItem!]
   codingSessionCount: Int
   config: JSON
   createdAt: String
@@ -217,8 +223,11 @@ type WorkItem {
   hasProposalSupport: Boolean
   id: ID!
   initiativeId: String
+  linkedItems(linkTypes: [EdgeType!]!, types: [String!]): LinkedWorkItems
   name: String!
+  nearestFeature: WorkItem
   organizationId: String!
+  parent: WorkItem
   parentTaskId: String
   priority: String
   projectId: String!
@@ -288,10 +297,15 @@ type WorkItemHierarchy {
 }
 
 type WorkItemReference {
+  createdAt: String
   id: ID!
   name: String!
   parentTaskId: String
+  priority: String
+  status: String
+  tag: String
   type: String!
+  updatedAt: String
 }
 
 type WorkItemReferencePage {

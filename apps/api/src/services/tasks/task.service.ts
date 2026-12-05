@@ -1,3 +1,7 @@
+import {
+  axiosResponseToLoggable,
+  errorToLoggable,
+} from '../../utils/logging.util';
 import { restrictTaskWhere } from 'src/read-restriction/read-policy';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { withApiSpan } from 'src/telemetry/api-tracing';
@@ -24,6 +28,7 @@ import {
   type WorkItemTypeKey,
 } from 'src/services/tasks/work-item-type-keys';
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Inject,
@@ -70,6 +75,7 @@ import {
   UxFlowMembershipResponseDto,
   FulfilledRequirementsResponseDto,
   WorkItemGraphDerivedReference,
+  type WorkItemReferenceDto,
   WorkItemGraphLayoutValue,
   WorkItemGraphParticipationType,
   WorkItemSectionInput,
@@ -270,6 +276,22 @@ const toIncidentAgentEdgeType = (
   }
   return relationshipType as AgentEdgeType;
 };
+
+/** What lists and trees show of a work item beside its reference. */
+export interface WorkItemReferenceColumns {
+  status: string;
+  priority: string | null;
+  tag: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The items linked to one work item. */
+export interface LinkedWorkItems {
+  items: TaskResponseDto[];
+  /** The graph kept only part of this item's neighbours, so matches may be missing. */
+  truncated: boolean;
+}
 
 const TASK_SECTION_FIELDS = Object.values(TaskSectionKey);
 
@@ -1725,49 +1747,224 @@ export class TaskService {
       );
     }
 
-    const edges = await this.findIncidentEdges(
+    const { edges } = await this.findIncidentEdges(
       organizationId,
       projectId,
       [relatedEntityId],
       edgeTypes,
       userToken,
     );
+    const matches = this.matchLinkedTaskIds(
+      edges,
+      [relatedEntityId],
+      relatedEntityType,
+    );
 
-    const taskIds = new Set<string>();
-    const endpointMatches = (
+    return matches.get(relatedEntityId);
+  }
+
+  /** The work items at the other end of each source entity's edges. */
+  private matchLinkedTaskIds(
+    edges: readonly AgentEdge[],
+    sourceIds: readonly string[],
+    sourceType: AgentEdgeEndpointEntityType,
+  ): Map<string, Set<string>> {
+    const matches = new Map(
+      sourceIds.map((sourceId) => [sourceId, new Set<string>()]),
+    );
+    const matchesFor = (
       nodeId: string,
       entityType: AgentEdgeEndpointEntityType | undefined,
-    ): boolean =>
-      nodeId === relatedEntityId &&
-      (entityType === undefined || entityType === relatedEntityType);
+    ): Set<string> | undefined =>
+      entityType === undefined || entityType === sourceType
+        ? matches.get(nodeId)
+        : undefined;
     const isTaskEndpoint = (
       entityType: AgentEdgeEndpointEntityType | undefined,
     ): boolean => entityType === undefined || entityType === 'TASK';
 
     for (const edge of edges) {
       const touchesRequestedId =
-        edge.sourceNodeId === relatedEntityId ||
-        edge.targetNodeId === relatedEntityId;
+        matches.has(edge.sourceNodeId) || matches.has(edge.targetNodeId);
       if (!touchesRequestedId) {
         throw new Error(
           `Incident edge ${edge.id} did not touch the requested related entity`,
         );
       }
-      if (
-        endpointMatches(edge.sourceNodeId, edge.sourceEntityType) &&
-        isTaskEndpoint(edge.targetEntityType)
-      ) {
-        taskIds.add(edge.targetNodeId);
+      if (isTaskEndpoint(edge.targetEntityType)) {
+        matchesFor(edge.sourceNodeId, edge.sourceEntityType)?.add(
+          edge.targetNodeId,
+        );
       }
-      if (
-        endpointMatches(edge.targetNodeId, edge.targetEntityType) &&
-        isTaskEndpoint(edge.sourceEntityType)
-      ) {
-        taskIds.add(edge.sourceNodeId);
+      if (isTaskEndpoint(edge.sourceEntityType)) {
+        matchesFor(edge.targetNodeId, edge.targetEntityType)?.add(
+          edge.sourceNodeId,
+        );
       }
     }
 
-    return taskIds;
+    return matches;
+  }
+
+  /**
+   * Direct children of several work items in one read, filtered as the list
+   * read filters and never capped. Child counts are not computed.
+   */
+  async findChildrenByParentIds(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    parentTaskIds: TaskId[],
+    taskTypes?: string[],
+  ): Promise<Map<TaskId, TaskResponseDto[]>> {
+    const children = await this.findRelationItems(organizationId, projectId, {
+      parentTaskId: { in: parentTaskIds },
+      ...(taskTypes ? { type: { in: taskTypes } } : {}),
+    });
+
+    return new Map(
+      parentTaskIds.map((parentId) => [
+        parentId,
+        children.filter((child) => child.parentTaskId === parentId),
+      ]),
+    );
+  }
+
+  /**
+   * Work items joined to each source item by a link of the given types, in
+   * either direction. The graph supplies only the links; which items may be
+   * returned is decided here. Child counts are not computed.
+   */
+  async findLinkedByItemIds(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    itemIds: TaskId[],
+    edgeTypes: readonly RelationshipType[],
+    userToken: string | null,
+    taskTypes?: string[],
+  ): Promise<Map<TaskId, LinkedWorkItems>> {
+    if (!userToken) {
+      throw new BadRequestException(
+        'An authenticated user token is required to read linked items',
+      );
+    }
+
+    let links: Awaited<ReturnType<TaskService['findIncidentEdges']>>;
+    let matches: Map<string, Set<string>>;
+    try {
+      links = await this.findIncidentEdges(
+        organizationId,
+        projectId,
+        itemIds,
+        edgeTypes,
+        userToken,
+      );
+      matches = this.matchLinkedTaskIds(links.edges, itemIds, 'TASK');
+    } catch (error) {
+      this.logger.error('[findLinkedByItemIds] graph link lookup failed', {
+        organizationId,
+        projectId,
+        itemCount: itemIds.length,
+        edgeTypes,
+        error: errorToLoggable(error),
+        downstream: axiosResponseToLoggable(error),
+      });
+      throw new BadGatewayException({
+        code: 'WORK_ITEM_LINKS_UNAVAILABLE',
+        message: 'Linked work items could not be read from the graph service',
+      });
+    }
+
+    const linkedIds = [
+      ...new Set([...matches.values()].flatMap((ids) => [...ids])),
+    ];
+    const linked =
+      linkedIds.length > 0
+        ? await this.findRelationItems(organizationId, projectId, {
+            id: { in: linkedIds },
+            ...(taskTypes ? { type: { in: taskTypes } } : {}),
+          })
+        : [];
+
+    return new Map(
+      itemIds.map((itemId) => [
+        itemId,
+        {
+          items: linked.filter((item) => matches.get(itemId)?.has(item.id)),
+          truncated: links.truncatedSeedIds.has(itemId),
+        },
+      ]),
+    );
+  }
+
+  /**
+   * For each start id, the first Feature found at that item or above it. Like
+   * the hierarchy the Web UI resolves, the walk passes through other types and
+   * does not skip archived ancestors.
+   */
+  async findNearestFeatures(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    startIds: TaskId[],
+  ): Promise<Map<TaskId, TaskResponseDto>> {
+    const rows = new Map<string, TaskEntity>();
+    const requested = new Set<string>();
+    const isFeature = (row: TaskEntity): boolean =>
+      this.workItemTypeRegistry.isHierarchyNode(row.type, projectId);
+
+    let frontier: string[] = [...new Set(startIds)];
+    while (frontier.length > 0) {
+      frontier.forEach((id) => requested.add(id));
+      // Only ancestry is followed here; nothing but a Feature is returned.
+      const level = (await this.prisma.db.task.findMany({
+        where: { id: { in: frontier }, organizationId, projectId },
+      })) as TaskEntity[];
+      level.forEach((row) => rows.set(row.id, row));
+
+      const parents = level
+        .filter((row) => !isFeature(row))
+        .map((row) => row.parentTaskId)
+        .filter((id): id is string => !!id && !requested.has(id));
+      frontier = [...new Set(parents)];
+    }
+
+    const features = new Map<TaskId, TaskResponseDto>();
+    const responses = new Map<string, TaskResponseDto>();
+    for (const startId of startIds) {
+      const visited = new Set<string>();
+      let row = rows.get(startId);
+      while (row && !isFeature(row) && !visited.has(row.id)) {
+        visited.add(row.id);
+        row = row.parentTaskId ? rows.get(row.parentTaskId) : undefined;
+      }
+      if (!row || !isFeature(row)) {
+        continue;
+      }
+
+      const response = responses.get(row.id) ?? this.toTaskResponse(row);
+      responses.set(row.id, response);
+      features.set(startId, response);
+    }
+
+    return features;
+  }
+
+  /** The list read's visibility filtering, without its page limit or counts. */
+  private async findRelationItems(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    where: Prisma.TaskWhereInput,
+  ): Promise<TaskResponseDto[]> {
+    const tasks = (await this.prisma.db.task.findMany({
+      where: restrictTaskWhere({
+        ...where,
+        organizationId,
+        projectId,
+        archivedAt: null,
+      }),
+      orderBy: { createdAt: 'desc' },
+    })) as TaskEntity[];
+
+    return tasks.map((task) => this.toTaskResponse(task));
   }
 
   private async buildTaskEdgesMap(
@@ -1788,7 +1985,7 @@ export class TaskService {
       return new Map();
     }
 
-    const edges = await this.findIncidentEdges(
+    const { edges } = await this.findIncidentEdges(
       organizationId,
       projectId,
       taskIds,
@@ -1854,7 +2051,7 @@ export class TaskService {
     nodeIds: string[],
     relationshipTypes: readonly RelationshipType[],
     userToken: string,
-  ): Promise<AgentEdge[]> {
+  ): Promise<{ edges: AgentEdge[]; truncatedSeedIds: Set<string> }> {
     const traversalOnlyTypes = relationshipTypes.filter((type) =>
       TRAVERSAL_ONLY_INCIDENT_EDGE_TYPES.has(type),
     );
@@ -1869,7 +2066,7 @@ export class TaskService {
       traversalOnlyTypes,
     });
 
-    const [incidentEdges, traversalEdges] = await Promise.all([
+    const [incidentEdges, traversal] = await Promise.all([
       authorableTypes.length > 0
         ? this.agentEdgeClient.findIncident(
             organizationId,
@@ -1889,9 +2086,13 @@ export class TaskService {
             traversalOnlyTypes,
             userToken,
           )
-        : Promise.resolve([]),
+        : Promise.resolve({ edges: [], truncatedSeedIds: new Set<string>() }),
     ]);
-    return [...incidentEdges, ...traversalEdges];
+
+    return {
+      edges: [...incidentEdges, ...traversal.edges],
+      truncatedSeedIds: traversal.truncatedSeedIds,
+    };
   }
 
   private async findTraversalOnlyIncidentEdges(
@@ -1900,7 +2101,7 @@ export class TaskService {
     taskIds: string[],
     relationshipTypes: readonly RelationshipType[],
     userToken: string,
-  ): Promise<AgentEdge[]> {
+  ): Promise<{ edges: AgentEdge[]; truncatedSeedIds: Set<string> }> {
     const pageSize = TaskService.TASK_EDGES_PAGE_SIZE;
     const response = await this.graphsClient.readIncidentEdges(
       organizationId,
@@ -1912,8 +2113,10 @@ export class TaskService {
       userToken,
     );
 
+    const truncatedSeedIds = new Set<string>();
     for (const group of response.groups) {
       if (group.neighborTotal > pageSize) {
+        truncatedSeedIds.add(group.seedEntityId);
         this.logger.warn(
           '[findTraversalOnlyIncidentEdges] edges may be truncated',
           {
@@ -1946,7 +2149,7 @@ export class TaskService {
         edges.push(edge);
       }
     }
-    return edges;
+    return { edges, truncatedSeedIds };
   }
 
   private assertRequestedGraphEdgeTypesAllowed(
@@ -3776,6 +3979,41 @@ export class TaskService {
         },
       );
     }
+  }
+
+  /** The display columns of the given items, for reference reads that ask. */
+  async findReferenceColumns(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    ids: TaskId[],
+  ): Promise<Map<TaskId, WorkItemReferenceColumns>> {
+    const rows = await this.prisma.db.task.findMany({
+      where: restrictTaskWhere({
+        organizationId,
+        projectId,
+        id: { in: ids },
+        archivedAt: null,
+      }),
+      select: {
+        id: true,
+        status: true,
+        priority: true,
+        tag: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return new Map(
+      rows.map(({ id, createdAt, updatedAt, ...columns }) => [
+        id as TaskId,
+        {
+          ...columns,
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        },
+      ]),
+    );
   }
 
   async findReferences(
