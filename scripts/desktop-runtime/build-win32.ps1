@@ -216,8 +216,16 @@ try {
     $staged = Join-Path $stage "postgres\bin\$binary.exe"
     Copy-Item (Join-Path $pg "bin\$binary.exe") $staged
     $existing = Join-Path $work "$binary.manifest"
-    mt.exe -nologo "-inputresource:$staged;#1" "-out:$existing"
-    mt.exe -nologo -manifest $existing $utf8Manifest "-outputresource:$staged;#1"
+    # An executable may carry no manifest at all; then there is nothing to keep.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $extraction = mt.exe -nologo "-inputresource:$staged;#1" "-out:$existing"
+    $extractionExit = $LASTEXITCODE
+    $PSNativeCommandUseErrorActionPreference = $true
+    if ($extractionExit -ne 0 -and "$extraction" -notmatch 'c101008c') {
+      throw "MANIFEST_READ_FAILED: $binary.exe, exit $extractionExit, $extraction"
+    }
+    $manifests = if ($extractionExit -eq 0) { $existing, $utf8Manifest } else { , $utf8Manifest }
+    mt.exe -nologo -manifest @manifests "-outputresource:$staged;#1"
   }
   Copy-Item (Join-Path $pg 'bin\libpq.dll') (Join-Path $stage 'postgres\bin')
   Copy-Item $crtFiles (Join-Path $stage 'postgres\bin')
