@@ -165,7 +165,8 @@ try {
   }
   # Cygwin's default select() limit is 64 descriptors; Valkey sizes its event
   # loop from maxclients, so raise it. _GNU_SOURCE exposes dladdr for crash logs.
-  Invoke-Msys "make -C `"`$(cygpath -u '$valkeySource')`" -j $jobs MALLOC=libc BUILD_TLS=no USE_SYSTEMD=no CFLAGS='-D_GNU_SOURCE -DFD_SETSIZE=16384' all"
+  # Newer GCC reports char-subscripts in bundled hiredis, which builds with -Werror.
+  Invoke-Msys "make -C `"`$(cygpath -u '$valkeySource')`" -j $jobs MALLOC=libc BUILD_TLS=no USE_SYSTEMD=no CFLAGS='-D_GNU_SOURCE -DFD_SETSIZE=16384 -Wno-char-subscripts' all"
   Copy-Item (Join-Path $work 'valkey-7.2.16\src\valkey-server.exe') (Join-Path $stage 'valkey\bin')
   Copy-Item (Join-Path $work 'valkey-7.2.16\src\valkey-cli.exe') (Join-Path $stage 'valkey\bin')
   Copy-Item $pinnedDll (Join-Path $stage 'valkey\bin')
