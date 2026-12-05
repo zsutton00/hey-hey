@@ -15,6 +15,7 @@ import {
   type TaskMonitorRuntimeSelection,
   type ReportPayload,
   type TaskMonitorExecutionDefinition,
+  type TaskMonitorFollowUp,
   type TaskMonitorOperationEvidence,
 } from '@hey-hey/contracts/api/models';
 import type {
@@ -126,6 +127,10 @@ export interface TaskMonitorCanonicalEvidence {
   };
   operationPolicy?: TaskMonitorKindConfiguration;
   operationEvidence?: TaskMonitorOperationEvidence | null;
+  /** Follow-ups already saved on this monitor, including those the user resolved. */
+  followUps: ReadonlyArray<
+    Pick<TaskMonitorFollowUp, 'kind' | 'summary' | 'sourceTaskId' | 'state'>
+  >;
   planGuidance: TaskMonitorPlanGuidance | null;
   selectedTask: TaskMonitorSelectedTaskEvidence & { typeStatuses: readonly TaskTypeStatus[] };
   remainingWork: ReadonlyArray<TaskMonitorRemainingWorkEvidence>;
@@ -335,6 +340,9 @@ export const loadTaskMonitorCanonicalEvidence = async (
           : { fastMode: currentNode.launchConfiguration.fastMode }),
       },
     },
+    followUps: (executionDefinition.followUps ?? []).map(
+      ({ kind, summary, sourceTaskId, state }) => ({ kind, summary, sourceTaskId, state }),
+    ),
     planGuidance,
     selectedTask: { ...selectedTask, typeStatuses },
     remainingWork,

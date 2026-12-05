@@ -4038,6 +4038,7 @@ TaskMonitorSupervisionSystemMessageData:
     - $ref: "#/TaskMonitorHaltedSystemMessageData"
     - $ref: "#/TaskMonitorPermissionDecidedSystemMessageData"
     - $ref: "#/TaskMonitorPermissionAnswerResultSystemMessageData"
+    - $ref: "#/TaskMonitorFollowUpRecordedSystemMessageData"
   discriminator:
     propertyName: outcome
     mapping:
@@ -4053,7 +4054,51 @@ TaskMonitorSupervisionSystemMessageData:
       HALTED: "#/TaskMonitorHaltedSystemMessageData"
       PERMISSION_DECIDED: "#/TaskMonitorPermissionDecidedSystemMessageData"
       PERMISSION_ANSWER_RESULT: "#/TaskMonitorPermissionAnswerResultSystemMessageData"
+      FOLLOW_UP_RECORDED: "#/TaskMonitorFollowUpRecordedSystemMessageData"
   x-discriminator-value: TASK_MONITOR_SUPERVISION
+
+TaskMonitorFollowUpRecordedSystemMessageData:
+  allOf:
+    - $ref: "#/SystemMessageData"
+    - type: object
+      additionalProperties: false
+      description: >-
+        Supervision activity naming one follow-up the Task Monitor saved for the
+        user. The follow-up on the monitor remains authoritative.
+      required:
+        [
+          type,
+          response,
+          agentIdentity,
+          outcome,
+          followUpId,
+          followUpKind,
+          summary,
+          settledBy,
+        ]
+      properties:
+        type:
+          type: string
+          enum: [TASK_MONITOR_SUPERVISION]
+        response:
+          type: string
+        agentIdentity:
+          type: string
+          enum: [task-monitor-coordinator]
+        outcome:
+          type: string
+          enum: [FOLLOW_UP_RECORDED]
+        followUpId:
+          type: string
+          minLength: 1
+        followUpKind:
+          $ref: "./work-items.yaml#/TaskMonitorFollowUpKind"
+        summary:
+          type: string
+          minLength: 1
+        settledBy:
+          type: string
+          minLength: 1
 
 TaskMonitorPermissionDecidedSystemMessageData:
   allOf:

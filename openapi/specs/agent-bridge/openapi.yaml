@@ -2208,6 +2208,40 @@ components:
           APPROVE_PERMISSION: "#/components/schemas/LocalTaskMonitorApprovePermissionDecision"
           DENY_PERMISSION: "#/components/schemas/LocalTaskMonitorDenyPermissionDecision"
           ESCALATE_PERMISSION: "#/components/schemas/LocalTaskMonitorEscalatePermissionDecision"
+    LocalTaskMonitorRecordFollowUpEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - kind
+        - summary
+        - whyNotBlocking
+        - settledBy
+        - evidence
+      properties:
+        action:
+          type: string
+          enum: [RECORD_FOLLOW_UP]
+        kind:
+          $ref: "#/components/schemas/TaskMonitorFollowUpKind"
+        summary:
+          type: string
+          minLength: 1
+          description: What the follow-up is.
+        whyNotBlocking:
+          type: string
+          minLength: 1
+        settledBy:
+          type: string
+          minLength: 1
+          description: What would settle it.
+        evidence:
+          type: string
+          minLength: 1
+          description: What showed it.
+      description: >-
+        Saves a follow-up for the user on the monitor. It is not a decision: it may be sent several times before the
+        decision and leaves the machine state unchanged.
     LocalTaskMonitorEventActor:
       type: string
       enum:
@@ -2230,7 +2264,9 @@ components:
             - SEND
           description: LIST returns the events the monitor accepts now. SEND submits one agent event.
         event:
-          $ref: "#/components/schemas/LocalTaskMonitorCoordinatorDecision"
+          oneOf:
+            - $ref: "#/components/schemas/LocalTaskMonitorCoordinatorDecision"
+            - $ref: "#/components/schemas/LocalTaskMonitorRecordFollowUpEvent"
       description: Input of the monitor agent's one tool for acting on the Task Monitor state machine.
     LocalTaskMonitorLegalEvent:
       type: object

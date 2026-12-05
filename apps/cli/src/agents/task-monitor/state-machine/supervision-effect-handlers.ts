@@ -17,7 +17,6 @@ import {
 } from '@hey-hey/contracts/agent-bridge';
 import { buildCodeReviewRequest } from '../../review-subagent/review-request';
 import { reviewRuntimeCatalogIssue, reviewTurnRuntime } from '../coordinator-runtime';
-import type { TaskMonitorReviewRuntime } from './context';
 import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
 import {
   toTaskMonitorReviewLifecycleMessage,
@@ -116,15 +115,25 @@ class TaskMonitorSupervisionOwners {
     await this.patch(auth, `/agent-sessions/${encodeURIComponent(agentSessionId)}`, update);
   }
 
-  public requestReview(
-    agentSessionId: string,
-    rationale: string,
-    reviewRuntime: TaskMonitorReviewRuntime | undefined,
-  ): Promise<void> {
-    const runtime = reviewRuntime ? reviewTurnRuntime(reviewRuntime) : undefined;
-    return this.dependencies.agentService
-      .sendSystemMessage(agentSessionId, buildCodeReviewRequest(rationale, undefined, runtime))
-      .then(() => undefined);
+  public async requestReview(effect: DeliverTaskMonitorReviewEffect): Promise<void> {
+    const runtime = effect.reviewRuntime ? reviewTurnRuntime(effect.reviewRuntime) : undefined;
+    const { definition } = await this.dependencies.taskMonitorStartRuntime.readMonitor({
+      organizationId: effect.organizationId,
+      projectId: effect.projectId,
+      monitorId: effect.taskMonitorId,
+    });
+    const policy = definition.launchPolicy.terminalSupervision;
+    // The Review prompt acts on this sentence; a monitor with no saved choice requires every check.
+    const fullVerificationOff =
+      policy.mode === TaskMonitorReviewMode.RequireReview &&
+      policy.requireFullVerification === false;
+    const request = fullVerificationOff
+      ? `${effect.rationale}\n\nFull verification is off for this monitored Review.`
+      : effect.rationale;
+    await this.dependencies.agentService.sendSystemMessage(
+      effect.agentSessionId,
+      buildCodeReviewRequest(request, undefined, runtime),
+    );
   }
 
   public async publishReviewLifecycle(
@@ -307,11 +316,7 @@ export class TaskMonitorReviewDeliveryEffectHandler implements EffectHandler<
       }
       await this.publish(auth, effect, 'REQUESTING_REVIEW');
       this.logRuntime(effect);
-      await this.owners.requestReview(
-        effect.agentSessionId,
-        effect.rationale,
-        effect.reviewRuntime,
-      );
+      await this.owners.requestReview(effect);
       await this.publish(auth, effect, 'AWAITING_REVIEW');
       this.dependencies.logger.info('task_monitor.review_delivery.accepted', {
         taskMonitorId: effect.taskMonitorId,
@@ -354,11 +359,7 @@ export class TaskMonitorReviewDeliveryEffectHandler implements EffectHandler<
       if (runtimeIssue) return runtimeIssue;
       try {
         this.logRuntime(effect);
-        await this.owners.requestReview(
-          effect.agentSessionId,
-          effect.rationale,
-          effect.reviewRuntime,
-        );
+        await this.owners.requestReview(effect);
         await this.publish(auth, effect, 'AWAITING_REVIEW');
         return this.accepted(effect);
       } catch (error) {

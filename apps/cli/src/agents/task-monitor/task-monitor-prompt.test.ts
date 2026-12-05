@@ -38,6 +38,7 @@ const evidence: TaskMonitorCanonicalEvidence = {
       reasoningEffort: 'high',
     },
   },
+  followUps: [],
   planGuidance: {
     plan: {
       id: '99999999-9999-4999-8999-999999999999',

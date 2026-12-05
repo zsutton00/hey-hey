@@ -54,6 +54,7 @@ import { RunRetentionMaintenance } from '../run-store/run-retention-maintenance'
 import { RunRetentionSettingsStore } from '../run-store/run-retention-settings';
 import { RuntimeCapabilityCatalogLifecycle } from './runtime-capability-catalog';
 import { OperationTimelineRegistry } from './input-admission/operation-timeline';
+import { TaskMonitorStartRuntime } from './task-monitor-start';
 
 export interface StartLocalAgentServerOptions {
   state?: CliState;
@@ -227,6 +228,15 @@ export class LocalAgentServerBootstrap {
     );
     machineRegistry.register(createTaskMonitorDefinition());
     agentRuntime.taskMonitorEventTool.bindMachine(machineRegistry, machineStore);
+    agentRuntime.taskMonitorEventTool.bindFollowUps({
+      monitors: new TaskMonitorStartRuntime({
+        apiBaseUrl: infrastructure.normalizedApiBaseUrl,
+        fetchImpl: fetch,
+        authContext: infrastructure.platformAuthContext,
+        logger: infrastructure.logger.child({ component: 'task-monitor.follow-ups' }),
+      }),
+      messagePoster: runRuntime.messagePoster,
+    });
     const effectRunner = new EffectRunner<
       string,
       TaskMonitorMachineState,

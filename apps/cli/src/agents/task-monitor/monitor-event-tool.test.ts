@@ -139,6 +139,45 @@ const holdPermissionRequest = async (store: TaskMonitorStateStore, fingerprint: 
   });
 };
 
+/** Commits that the monitor is waiting on the agent's decision for `coordinationTurn`. */
+const awaitAgentDecision = async (store: TaskMonitorStateStore) => {
+  const stored = await store.findByInstanceId(MONITOR_ID);
+  if (!stored) throw new Error('Expected a started monitor.');
+  const { snapshot } = stored;
+
+  await store.commit({
+    expectedRevision: snapshot.revision,
+    eventType: 'RUN_SETTLED',
+    priorRevision: snapshot.revision,
+    priorState: snapshot.state,
+    result: {
+      status: 'accepted',
+      ingressId: 'awaiting-decision',
+      effects: [],
+      snapshot: {
+        identity: snapshot.identity,
+        revision: snapshot.revision + 1,
+        state: {
+          RUNNING: {
+            control: 'ACTIVE',
+            work: 'EVALUATING_RUN',
+            intervention: 'CLEAR',
+            input: 'WAITING_FOR_INPUT',
+          },
+        },
+        context: {
+          ...snapshot.context,
+          coordinatorDecision: {
+            correlationId: 'settled-turn-1',
+            coordinatorAttemptId: 'attempt-1',
+            action: null,
+          },
+        },
+      },
+    },
+  });
+};
+
 const permissionTurn = {
   monitorId: MONITOR_ID,
   cause: 'PERMISSION_REQUEST',
@@ -380,5 +419,69 @@ describe('monitor_event', () => {
     expect((await store.findByInstanceId(MONITOR_ID))?.snapshot.revision).toBe(
       before?.snapshot.revision,
     );
+  });
+
+  it('saves several follow-ups without deciding, and names each once in the activity', async () => {
+    const { tool, decisionStore, store } = await startedMonitor();
+    await awaitAgentDecision(store);
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+    const saved = new Map<string, unknown>();
+    const createOutOfBand = vi.fn().mockResolvedValue('message-1');
+    tool.bindFollowUps({
+      monitors: {
+        recordFollowUp: vi.fn(async (_monitor, followUp) => {
+          const record = saved.get(followUp.id) ?? { ...followUp, state: 'OPEN' };
+          saved.set(followUp.id, record);
+          return record as never;
+        }),
+      },
+      messagePoster: { createOutOfBand },
+    });
+    const turn = {
+      ...coordinationTurn,
+      _canonicalEvidence: {
+        monitor: { id: MONITOR_ID },
+        selectedTask: { id: '60000000-0000-4000-8000-000000000006' },
+        selectedSession: null,
+        releasedTurn: null,
+      },
+    };
+    const followUp = (summary: string) => ({
+      operation: 'SEND',
+      event: {
+        action: 'RECORD_FOLLOW_UP',
+        kind: 'CHECK_TO_RUN',
+        summary,
+        whyNotBlocking: 'The run has no database.',
+        settledBy: 'Run it against a database.',
+        evidence: 'The check was reported as not run.',
+      },
+    });
+    const send = (args: Record<string, unknown>) =>
+      tool.execute({
+        runId: 'coordinator-run-1',
+        args,
+        run: {
+          activeTurn: { payload: turn },
+          organizationId: 'organization-1',
+          projectId: '30000000-0000-4000-8000-000000000003',
+          conversationId: 'conversation-1',
+        } as never,
+      });
+    const before = await store.findByInstanceId(MONITOR_ID);
+
+    await send(followUp('Migration test'));
+    await send(followUp('Browser check'));
+    await send(followUp('  migration   TEST '));
+
+    expect(saved.size).toBe(2);
+    const messageKeys = createOutOfBand.mock.calls.map(([message]) => message.dto.idempotencyKey);
+    expect(new Set(messageKeys).size).toBe(2);
+    expect((await store.findByInstanceId(MONITOR_ID))?.snapshot.revision).toBe(
+      before?.snapshot.revision,
+    );
+    const listed = await callTool(tool, { operation: 'LIST' }, turn);
+    expect(String(listed.content[0]?.['text'])).toContain('ACCEPT_TASK');
+    expect(String(listed.content[0]?.['text'])).not.toContain('MARK_NODE_FAILED');
   });
 });
