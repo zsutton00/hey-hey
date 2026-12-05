@@ -177,7 +177,7 @@ try {
   Write-Host 'Building PostgreSQL and pgvector'
   Import-VsDevShell
   $crt = Join-Path $env:VCToolsRedistDir 'x64\Microsoft.VC143.CRT'
-  $crtFiles = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll' | ForEach-Object { Join-Path $crt $_ }
+  $crtFiles = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll' | ForEach-Object { Join-Path $crt $_ }
 
   # --- PostgreSQL 17.10 with pg_trgm and pgvector 0.8.7 ----------------------
   $pgSource = Join-Path $work 'postgresql-17.10'
