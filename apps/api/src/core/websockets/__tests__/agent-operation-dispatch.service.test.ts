@@ -242,6 +242,38 @@ describe('AgentOperationDispatchService', () => {
     expect(context.transaction.message.updateMany).not.toHaveBeenCalled();
   });
 
+  it('dates an input a CLI workflow consumed and clears its queued state, only while it is still undated and queued', async () => {
+    const context = createService({
+      acknowledged: true,
+      machineId: 'machine-1',
+      acknowledgement: {
+        status: 'ACCEPTED',
+        operationId,
+        operationFingerprint: 'a'.repeat(64),
+        replayed: false,
+        inputDisposition: 'NONE',
+      },
+    });
+    context.transaction.message.findMany.mockResolvedValue([{ id: 'reply-1' }]);
+
+    await context.service.dispatchOne();
+
+    expect(context.transaction.message.updateMany).toHaveBeenCalledWith({
+      where: {
+        executionOperationId: operationId,
+        executionStatus: 'queued',
+        createdAt: null,
+      },
+      data: {
+        createdAt: expect.any(Date),
+        contentUpdatedAt: expect.any(Date),
+        executionStatus: null,
+        executionOperationId: null,
+        executionCancellationRequested: false,
+      },
+    });
+  });
+
   it('records no message disposition when the acknowledgement loses its claim', async () => {
     const context = createService({
       acknowledged: true,

@@ -427,16 +427,19 @@ export class AgentOperationDispatchService
         return 'binding_contradiction' as const;
       }
       const disposition = accepted.inputDisposition;
-      if (disposition !== 'NONE') {
-        // Write-once: a replayed acceptance carries the recorded disposition and never rewrites it.
-        await tx.message.updateMany({
-          where: {
-            executionOperationId: dispatch.operationId,
-            executionAdmissionDisposition: null,
-          },
-          data: { executionAdmissionDisposition: disposition },
-        });
+      if (disposition === 'NONE') {
+        await this.acceptAsWorkflowAnswer(tx, dispatch, acknowledgedAt);
+        return 'acknowledged' as const;
       }
+
+      // Write-once: a replayed acceptance carries the recorded disposition and never rewrites it.
+      await tx.message.updateMany({
+        where: {
+          executionOperationId: dispatch.operationId,
+          executionAdmissionDisposition: null,
+        },
+        data: { executionAdmissionDisposition: disposition },
+      });
       return 'acknowledged' as const;
     });
     if (marked === 'acknowledged') {
@@ -455,6 +458,60 @@ export class AgentOperationDispatchService
       );
     }
     return marked;
+  }
+
+  /**
+   * An acceptance with no input disposition means the CLI consumed the input
+   * outside its input queue (a CLI workflow took it), so nothing will ever
+   * report `started` for it. The input is a workflow answer: it takes its
+   * place in the conversation now and is no longer queued. Only a still
+   * undated, queued row for this operation changes, so a replayed acceptance
+   * leaves it untouched.
+   */
+  private async acceptAsWorkflowAnswer(
+    tx: AnyTransactionClient,
+    dispatch: ClaimedDispatch,
+    acceptedAt: Date,
+  ): Promise<void> {
+    const consumed: Prisma.MessageWhereInput = {
+      executionOperationId: dispatch.operationId,
+      executionStatus: 'queued',
+      createdAt: null,
+    };
+    const messages = await tx.message.findMany({
+      where: consumed,
+      select: { id: true },
+    });
+    if (messages.length === 0) {
+      return;
+    }
+
+    await tx.message.updateMany({
+      where: consumed,
+      data: {
+        createdAt: acceptedAt,
+        contentUpdatedAt: acceptedAt,
+        executionStatus: null,
+        executionOperationId: null,
+        executionCancellationRequested: false,
+      },
+    });
+    for (const message of messages) {
+      await this.messages.publishMessageUpdatedEvent(tx, {
+        messageId: message.id as MessageId,
+        organizationId: dispatch.operation.organizationId as OrganizationId,
+        projectId: dispatch.operation.projectId as ProjectId,
+        conversationId: dispatch.operation.conversationId as ConversationId,
+        update: {},
+      });
+    }
+    this.logger.log(
+      '[AgentOperationDispatchService] consumed input accepted as workflow answer',
+      {
+        operationId: dispatch.operationId,
+        messageIds: messages.map((message: { id: string }) => message.id),
+      },
+    );
   }
 
   private async markRejected(
