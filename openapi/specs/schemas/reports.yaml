@@ -2036,6 +2036,27 @@ ReviewReportPayloadV3:
           items:
             $ref: "#/ReviewReportQuestion"
 
+ReviewReportCheckLeftForUser:
+  type: object
+  additionalProperties: false
+  required: [key, check, settledBy]
+  properties:
+    key:
+      type: string
+      maxLength: 64
+      pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+      description: Short stable name of the check.
+    check:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The check and why this environment cannot perform it.
+    settledBy:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What the user can do to verify it.
+
 ReviewReportPayloadV4:
   description: >
     The result of a Review: its task and criteria checks, a check of each
@@ -2068,9 +2089,17 @@ ReviewReportPayloadV4:
             wrote them. Empty when there are none. A criterion, outcome or
             requirement without evidence belongs in assessment as NO_EVIDENCE,
             and an established missing deliverable as NOT_MET. Missing, skipped
-            or failed checks belong in the reply's verification, not here.
+            or failed checks belong in the reply's verification, not here,
+            unless the request leaves only unperformable checks for the user.
           items:
             $ref: "#/ReviewReportDefectFinding"
+        checksLeftForUser:
+          type: array
+          description: >
+            Checks the run environment cannot perform, when the request leaves
+            them for the user.
+          items:
+            $ref: "#/ReviewReportCheckLeftForUser"
         questions:
           type: array
           description: >

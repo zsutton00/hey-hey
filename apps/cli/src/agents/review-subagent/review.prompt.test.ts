@@ -5,6 +5,15 @@ describe('shared Review explanation prompt', () => {
     expect(buildReviewPrompt({ touchedFiles: [] })).toMatchSnapshot();
   });
 
+  it('leaves the user only unperformable checks when full verification is off', () => {
+    const prompt = buildReviewPrompt({ touchedFiles: [] });
+
+    expect(prompt).toContain('only a check this environment cannot perform is left for the user');
+    expect(prompt).toContain(
+      'A failed check, or a runnable check the session skipped, is instead a finding',
+    );
+  });
+
   it('asks for a V2 flow walkthrough of changed parts with bridges and separate supporting changes', () => {
     const prompt = buildReviewPrompt({ touchedFiles: [] });
 

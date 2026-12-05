@@ -716,6 +716,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       evidence.monitor.reviewMode,
       decisionEffect,
       validation.value,
+      evidence.followUps,
     );
     if (refusal) {
       return refuse(refusal);

@@ -1,20 +1,24 @@
 /**
  * Saves a follow-up the coordinator reports and names it in the coordinator's activity. The
- * follow-up's identity comes from its source Task, kind and wording, and its activity Message
- * from that identity, so a replay saves and posts each once.
+ * follow-up's identity comes from its source Task, kind and the coordinator's key, and its activity
+ * Message from that identity, so a replay saves and posts each once. An acceptance may rely only on
+ * saved follow-ups.
  */
 
-import { createHash } from 'node:crypto';
 import Ajv from 'ajv';
 import { taskMonitorEventToolInputJsonSchema } from '@hey-hey/contracts/agent-bridge/custom/task-monitor-contract.schema';
 import {
   LocalPromptType,
+  type LocalTaskMonitorCoordinatorDecision,
   type LocalTaskMonitorRecordFollowUpEvent,
 } from '@hey-hey/contracts/agent-bridge';
 import {
   MessageStatus,
   MessageType,
+  ReportType,
   SystemMessageDataTypeEnum,
+  TaskMonitorFollowUpKind,
+  type ReviewReportCheckLeftForUser,
   type TaskMonitorFollowUp,
   type TaskMonitorSupervisionSystemMessageData,
 } from '@hey-hey/contracts/api/models';
@@ -41,7 +45,7 @@ export const isTaskMonitorFollowUpEvent = (
 ): value is LocalTaskMonitorRecordFollowUpEvent => validateFollowUpEvent(value);
 
 export interface TaskMonitorFollowUpOwners {
-  readonly monitors: Pick<TaskMonitorStartRuntime, 'recordFollowUp'>;
+  readonly monitors: Pick<TaskMonitorStartRuntime, 'recordFollowUp' | 'readMonitor'>;
   readonly messagePoster: Pick<MessagePoster, 'createOutOfBand'>;
 }
 
@@ -52,19 +56,138 @@ export interface TaskMonitorFollowUpRecordingInput {
   readonly projectId: string;
   /** The coordinator's conversation, where the activity is shown. */
   readonly conversationId: string;
-  readonly providerSessionId: string | null;
   readonly logger: ServerLogger;
 }
 
-const followUpIdFor = (
-  sourceTaskId: string,
-  { kind, summary }: LocalTaskMonitorRecordFollowUpEvent,
-): string => {
-  const wording = summary.trim().replace(/\s+/gu, ' ').toLowerCase();
+const followUpIdFor = (sourceTaskId: string, kind: TaskMonitorFollowUpKind, key: string): string =>
+  `${sourceTaskId}:${kind}:${key}`;
 
-  return createHash('sha256')
-    .update(JSON.stringify([sourceTaskId, kind, wording]))
-    .digest('hex');
+/** The coordinator's key for a saved follow-up; absent for one whose id was not built from a key. */
+export const followUpKeyOf = ({
+  id,
+  sourceTaskId,
+  kind,
+}: Pick<TaskMonitorFollowUp, 'id' | 'sourceTaskId' | 'kind'>): string | undefined => {
+  const prefix = followUpIdFor(sourceTaskId, kind, '');
+
+  return id.startsWith(prefix) ? id.slice(prefix.length) : undefined;
+};
+
+/** The checks a released Review Turn left for the user. */
+export const checksLeftByReview = (
+  evidence: TaskMonitorCanonicalEvidence,
+): readonly ReviewReportCheckLeftForUser[] => {
+  const turn = evidence.releasedTurn;
+  if (turn?.promptType !== LocalPromptType.CodeReview) {
+    return [];
+  }
+
+  const turnReportIds = new Set(turn.reports.map((report) => report.reportId));
+
+  return evidence.reports
+    .filter((report) => turnReportIds.has(report.id) && report.reportType === ReportType.Review)
+    .flatMap(({ payload }) =>
+      'checksLeftForUser' in payload ? (payload.checksLeftForUser ?? []) : [],
+    );
+};
+
+/**
+ * Why an acceptance cannot rely on its follow-ups: it names one the monitor has not saved, or its
+ * Review left a check for the user that has none. Null when the decision may proceed.
+ */
+export const unsavedFollowUpRefusal = (
+  decision: LocalTaskMonitorCoordinatorDecision,
+  savedIds: ReadonlySet<string>,
+  reviewChecks: { sourceTaskId: string; checks: readonly ReviewReportCheckLeftForUser[] } | null,
+): string | null => {
+  if (decision.action !== 'ACCEPT_TASK') {
+    return null;
+  }
+
+  const unsavedIds = (decision.followUpIds ?? []).filter((id) => !savedIds.has(id));
+  const unrecordedChecks = reviewChecks
+    ? reviewChecks.checks.filter(
+        ({ key }) =>
+          !savedIds.has(
+            followUpIdFor(reviewChecks.sourceTaskId, TaskMonitorFollowUpKind.CheckToRun, key),
+          ),
+      )
+    : [];
+  if (unsavedIds.length === 0 && unrecordedChecks.length === 0) {
+    return null;
+  }
+
+  const reasons = [
+    ...unrecordedChecks.map(
+      ({ key, check }) =>
+        `the Review left "${key}" (${check}) for the user: record it with RECORD_FOLLOW_UP as CHECK_TO_RUN under that key`,
+    ),
+    ...unsavedIds.map((id) => `no follow-up "${id}" is saved on the monitor`),
+  ];
+
+  return `ACCEPT_TASK needs every check left unperformed saved first; ${reasons.join('; ')}. Then send ACCEPT_TASK again.`;
+};
+
+const postFollowUpActivity = async (
+  messagePoster: TaskMonitorFollowUpOwners['messagePoster'],
+  target: {
+    organizationId: string;
+    projectId: string;
+    conversationId: string;
+    monitorId: string;
+    logger: ServerLogger;
+  },
+  saved: TaskMonitorFollowUp,
+): Promise<void> => {
+  const { organizationId, projectId, conversationId, monitorId } = target;
+  const data: TaskMonitorSupervisionSystemMessageData = {
+    type: SystemMessageDataTypeEnum.TaskMonitorSupervision,
+    agentIdentity: 'task-monitor-coordinator',
+    outcome: 'FOLLOW_UP_RECORDED',
+    response: saved.summary,
+    followUpId: saved.id,
+    followUpKind: saved.kind,
+    summary: saved.summary,
+    settledBy: saved.settledBy,
+  };
+
+  try {
+    await messagePoster.createOutOfBand({
+      organizationId,
+      projectId,
+      conversationId,
+      dto: {
+        projectId: toOpenApiProjectId(projectId),
+        type: MessageType.System,
+        status: MessageStatus.Completed,
+        idempotencyKey: `task-monitor-follow-up:${monitorId}:${saved.id}`,
+        data,
+      },
+      // A repost must carry identical data to be dropped as a repeat, so no provider session.
+      stamp: { providerSessionId: null, promptHandler: LocalPromptType.TaskMonitor },
+    });
+  } catch (error) {
+    // The follow-up is saved and the user can read it; its activity entry must not hold the run.
+    target.logger.error('task_monitor.follow_up.activity_post_failed', {
+      taskMonitorId: monitorId,
+      followUpId: saved.id,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
+/**
+ * Posts the activity entry of every saved follow-up, so one lost to a restart appears. The platform
+ * drops repeats by idempotency key. It does not wait: activity never holds an assessment.
+ */
+export const republishFollowUpActivity = (
+  messagePoster: TaskMonitorFollowUpOwners['messagePoster'],
+  target: Parameters<typeof postFollowUpActivity>[1],
+  followUps: readonly TaskMonitorFollowUp[],
+): void => {
+  for (const followUp of followUps) {
+    void postFollowUpActivity(messagePoster, target, followUp);
+  }
 };
 
 export const recordTaskMonitorFollowUp = async (
@@ -77,10 +200,10 @@ export const recordTaskMonitorFollowUp = async (
   const agentSessionId = evidence.selectedSession?.id;
   const messageId = evidence.releasedTurn?.completedAssistantMessage?.messageId;
 
-  const saved: TaskMonitorFollowUp = await owners.monitors.recordFollowUp(
+  const saved = await owners.monitors.recordFollowUp(
     { id: monitorId, organizationId, projectId },
     {
-      id: followUpIdFor(sourceTaskId, event),
+      id: followUpIdFor(sourceTaskId, event.kind, event.key),
       kind: event.kind,
       summary: event.summary,
       whyNotBlocking: event.whyNotBlocking,
@@ -94,42 +217,17 @@ export const recordTaskMonitorFollowUp = async (
     },
   );
 
-  const data: TaskMonitorSupervisionSystemMessageData = {
-    type: SystemMessageDataTypeEnum.TaskMonitorSupervision,
-    agentIdentity: 'task-monitor-coordinator',
-    outcome: 'FOLLOW_UP_RECORDED',
-    response: saved.summary,
-    followUpId: saved.id,
-    followUpKind: saved.kind,
-    summary: saved.summary,
-    settledBy: saved.settledBy,
-  };
-
-  try {
-    await owners.messagePoster.createOutOfBand({
+  await postFollowUpActivity(
+    owners.messagePoster,
+    {
       organizationId,
       projectId,
       conversationId: input.conversationId,
-      dto: {
-        projectId: toOpenApiProjectId(projectId),
-        type: MessageType.System,
-        status: MessageStatus.Completed,
-        idempotencyKey: `task-monitor-follow-up:${monitorId}:${saved.id}`,
-        data,
-      },
-      stamp: {
-        providerSessionId: input.providerSessionId,
-        promptHandler: LocalPromptType.TaskMonitor,
-      },
-    });
-  } catch (error) {
-    // The follow-up is saved and the user can read it; its activity entry must not hold the run.
-    input.logger.error('task_monitor.follow_up.activity_post_failed', {
-      taskMonitorId: monitorId,
-      followUpId: saved.id,
-      reason: error instanceof Error ? error.message : String(error),
-    });
-  }
+      monitorId,
+      logger: input.logger,
+    },
+    saved,
+  );
 
   return saved.id;
 };

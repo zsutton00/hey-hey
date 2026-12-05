@@ -2216,6 +2216,7 @@ components:
       required:
         - action
         - kind
+        - key
         - summary
         - whyNotBlocking
         - settledBy
@@ -2226,6 +2227,13 @@ components:
           enum: [RECORD_FOLLOW_UP]
         kind:
           $ref: "#/components/schemas/TaskMonitorFollowUpKind"
+        key:
+          type: string
+          maxLength: 64
+          pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+          description: >-
+            Short stable name of the check or problem. The same source Task, kind and key is the same follow-up,
+            however it is worded.
         summary:
           type: string
           minLength: 1
@@ -3032,6 +3040,14 @@ components:
         rationale:
           type: string
           minLength: 1
+        followUpIds:
+          type: array
+          description: >-
+            Saved follow-ups for the checks this acceptance leaves unperformed. The Task is completed only once each
+            one is saved on the monitor.
+          items:
+            type: string
+            minLength: 1
     LocalTaskMonitorWaitDecision:
       type: object
       additionalProperties: false

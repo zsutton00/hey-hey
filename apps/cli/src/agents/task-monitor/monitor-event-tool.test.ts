@@ -13,6 +13,7 @@ import type { Run } from '../../run/run';
 import { SubmissionToolsHttpController } from '../submission-tools/http-mcp';
 import { SubmissionToolRegistry } from '../submission-tools/registry';
 import { SubmissionToolCorrectableError } from '../submission-tools/types';
+import { createPromptTypeHandlerTestDeps } from '../prompt-type-handler.test-support';
 import { TaskMonitorEventTool } from './monitor-event-tool';
 import { TaskMonitorDecisionStore } from './task-monitor-decision-store';
 import { TaskMonitorHandler } from './task-monitor.handler';
@@ -167,6 +168,8 @@ const awaitAgentDecision = async (store: TaskMonitorStateStore) => {
         },
         context: {
           ...snapshot.context,
+          // An earlier assessment's decision, as on any monitor past its first Turn.
+          acceptedSupervisionAttemptId: 'attempt-0',
           coordinatorDecision: {
             correlationId: 'settled-turn-1',
             coordinatorAttemptId: 'attempt-1',
@@ -434,6 +437,7 @@ describe('monitor_event', () => {
           saved.set(followUp.id, record);
           return record as never;
         }),
+        readMonitor: vi.fn(),
       },
       messagePoster: { createOutOfBand },
     });
@@ -446,11 +450,12 @@ describe('monitor_event', () => {
         releasedTurn: null,
       },
     };
-    const followUp = (summary: string) => ({
+    const followUp = (key: string, summary: string) => ({
       operation: 'SEND',
       event: {
         action: 'RECORD_FOLLOW_UP',
         kind: 'CHECK_TO_RUN',
+        key,
         summary,
         whyNotBlocking: 'The run has no database.',
         settledBy: 'Run it against a database.',
@@ -470,9 +475,9 @@ describe('monitor_event', () => {
       });
     const before = await store.findByInstanceId(MONITOR_ID);
 
-    await send(followUp('Migration test'));
-    await send(followUp('Browser check'));
-    await send(followUp('  migration   TEST '));
+    await send(followUp('migration', 'Verify the migration'));
+    await send(followUp('browser', 'Browser check'));
+    await send(followUp('migration', 'Run the migration check'));
 
     expect(saved.size).toBe(2);
     const messageKeys = createOutOfBand.mock.calls.map(([message]) => message.dto.idempotencyKey);
@@ -483,5 +488,190 @@ describe('monitor_event', () => {
     const listed = await callTool(tool, { operation: 'LIST' }, turn);
     expect(String(listed.content[0]?.['text'])).toContain('ACCEPT_TASK');
     expect(String(listed.content[0]?.['text'])).not.toContain('MARK_NODE_FAILED');
+  });
+
+  it('rejects an acceptance until the check its Review left for the user is saved', async () => {
+    const { tool, decisionStore, store } = await startedMonitor();
+    await awaitAgentDecision(store);
+    decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+    const sourceTaskId = '60000000-0000-4000-8000-000000000006';
+    const followUps: Array<{ id: string }> = [];
+    tool.bindFollowUps({
+      monitors: {
+        recordFollowUp: vi.fn(async (_monitor, followUp) => {
+          followUps.push(followUp);
+          return { ...followUp, state: 'OPEN' } as never;
+        }),
+        readMonitor: vi.fn(async () => ({ definition: { followUps } }) as never),
+      },
+      messagePoster: { createOutOfBand: vi.fn().mockResolvedValue('message-1') },
+    });
+    const turn = {
+      ...coordinationTurn,
+      _canonicalEvidence: {
+        monitor: { id: MONITOR_ID },
+        selectedTask: { id: sourceTaskId },
+        selectedSession: null,
+        releasedTurn: { promptType: 'code_review', reports: [{ reportId: 'review-1' }] },
+        reports: [
+          {
+            id: 'review-1',
+            reportType: 'REVIEW',
+            payload: {
+              checksLeftForUser: [
+                { key: 'migration', check: 'Migration test', settledBy: 'Run it.' },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    const send = (event: Record<string, unknown>) =>
+      tool.execute({
+        runId: 'coordinator-run-1',
+        args: { operation: 'SEND', event },
+        run: {
+          activeTurn: { payload: turn },
+          organizationId: 'organization-1',
+          projectId: '30000000-0000-4000-8000-000000000003',
+          conversationId: 'conversation-1',
+        } as never,
+      });
+    const accept = { action: 'ACCEPT_TASK', rationale: 'The work and runnable checks pass.' };
+
+    await expect(send(accept)).rejects.toThrow('"migration"');
+    await send({
+      action: 'RECORD_FOLLOW_UP',
+      kind: 'CHECK_TO_RUN',
+      key: 'migration',
+      summary: 'Run the migration test',
+      whyNotBlocking: 'The run has no database.',
+      settledBy: 'Run it against a database.',
+      evidence: 'The Review left it for the user.',
+    });
+    const accepted = await send({
+      ...accept,
+      followUpIds: [`${sourceTaskId}:CHECK_TO_RUN:migration`],
+    });
+
+    expect(String(accepted.content[0]?.['text'])).toContain('ACCEPT_TASK was accepted');
+  });
+
+  it('posts the activity entry a restart lost between saving a follow-up and posting it', async () => {
+    const followUps: unknown[] = [];
+    const recorder = await startedMonitor();
+    await awaitAgentDecision(recorder.store);
+    recorder.decisionStore.bind('coordinator-run-1', 'settled-turn-1', 'attempt-1');
+    const lostPost = vi.fn().mockRejectedValue(new Error('The CLI stopped before posting.'));
+    recorder.tool.bindFollowUps({
+      monitors: {
+        recordFollowUp: vi.fn(async (_monitor, followUp) => {
+          const record = {
+            ...followUp,
+            state: 'OPEN' as const,
+            recordedAt: '2026-12-05T00:00:00.000Z',
+          };
+          followUps.push(record);
+          return record;
+        }),
+        readMonitor: vi.fn(),
+      },
+      messagePoster: { createOutOfBand: lostPost },
+    });
+    const organizationId = '20000000-0000-4000-8000-000000000002';
+    const projectId = '30000000-0000-4000-8000-000000000003';
+    const taskId = '60000000-0000-4000-8000-000000000006';
+    await recorder.tool.execute({
+      runId: 'coordinator-run-1',
+      args: {
+        operation: 'SEND',
+        event: {
+          action: 'RECORD_FOLLOW_UP',
+          kind: 'CHECK_TO_RUN',
+          key: 'migration',
+          summary: 'Run the migration test',
+          whyNotBlocking: 'The run has no database.',
+          settledBy: 'Run it against a database.',
+          evidence: 'The check was reported as not run.',
+        },
+      },
+      run: {
+        activeTurn: {
+          payload: {
+            ...coordinationTurn,
+            _canonicalEvidence: {
+              monitor: { id: MONITOR_ID },
+              selectedTask: { id: taskId },
+              selectedSession: null,
+              releasedTurn: null,
+            },
+          },
+        },
+        organizationId,
+        projectId,
+        conversationId: 'conversation-1',
+      } as never,
+    });
+
+    const restarted = await startedMonitor();
+    const createOutOfBand = vi.fn().mockResolvedValue('message-1');
+    restarted.tool.bindFollowUps({
+      monitors: { recordFollowUp: vi.fn(), readMonitor: vi.fn() },
+      messagePoster: { createOutOfBand },
+    });
+    const definition = {
+      kind: 'task',
+      cursor: 0,
+      launchPolicy: { terminalSupervision: { mode: 'AGENT_DECIDES' } },
+      executionPlan: [
+        {
+          taskId,
+          dependsOnTaskIds: [],
+          launchConfiguration: {
+            method: 'quick',
+            provider: 'codex',
+            model: 'gpt-5',
+            reasoningEffort: 'high',
+          },
+          agentSessionId: null,
+        },
+      ],
+      followUps,
+    };
+    // Only the monitor can be read: the entry is posted before the rest of the evidence is built.
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      String(input as string).endsWith(`/work-items/${MONITOR_ID}`)
+        ? globalThis.Response.json({
+            data: {
+              id: MONITOR_ID,
+              name: 'Monitor',
+              type: 'TASK_MONITOR',
+              organizationId,
+              projectId,
+              status: 'ACTIVE',
+              source: 'user',
+              sections: [
+                { key: 'executionDefinition', materializedMarkdown: JSON.stringify(definition) },
+              ],
+            },
+          })
+        : new globalThis.Response(null, { status: 503 }),
+    );
+    const handler = new TaskMonitorHandler(restarted.tool, restarted.decisionStore);
+
+    await expect(
+      handler.prepare(
+        {
+          agentic_session_id: 'coordinator-run-2',
+          conversationId: 'conversation-1',
+          contextMetadata: { organizationId, projectId },
+        } as never,
+        { monitorId: MONITOR_ID, cause: 'START', correlationId: 'start-1' } as never,
+        createPromptTypeHandlerTestDeps({ apiBaseUrl: 'https://api.test/v1', fetchImpl }),
+      ),
+    ).rejects.toThrow();
+
+    expect(createOutOfBand).toHaveBeenCalledTimes(1);
+    expect(createOutOfBand.mock.calls[0]).toEqual(lostPost.mock.calls[0]);
   });
 });

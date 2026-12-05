@@ -36,6 +36,7 @@ import {
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import type { TaskMonitorCoordinationLocalState } from './task-monitor-coordination';
 import { workItemTypeStatusesEnvelopeSchema, type TaskTypeStatus } from './task-finished-status';
+import { followUpKeyOf } from './task-monitor-follow-up';
 
 const agentSessionSchema = z
   .object({
@@ -129,7 +130,9 @@ export interface TaskMonitorCanonicalEvidence {
   operationEvidence?: TaskMonitorOperationEvidence | null;
   /** Follow-ups already saved on this monitor, including those the user resolved. */
   followUps: ReadonlyArray<
-    Pick<TaskMonitorFollowUp, 'kind' | 'summary' | 'sourceTaskId' | 'state'>
+    Pick<TaskMonitorFollowUp, 'id' | 'kind' | 'summary' | 'sourceTaskId' | 'state'> & {
+      key?: string;
+    }
   >;
   planGuidance: TaskMonitorPlanGuidance | null;
   selectedTask: TaskMonitorSelectedTaskEvidence & { typeStatuses: readonly TaskTypeStatus[] };
@@ -148,6 +151,8 @@ export interface LoadTaskMonitorEvidenceInput {
   accessToken: string;
   settledTurn?: SessionMonitorSettledTurnEvidence;
   coordination?: TaskMonitorCoordinationLocalState;
+  /** Told the saved follow-ups as soon as the monitor is read, before evidence is built. */
+  onSavedFollowUps?: (followUps: readonly TaskMonitorFollowUp[]) => void;
 }
 
 const parseExecutionDefinition = (
@@ -208,6 +213,7 @@ export const loadTaskMonitorCanonicalEvidence = async (
     throw new Error('Task Monitor read returned a different work-item type.');
   }
   const executionDefinition = parseExecutionDefinition(monitor);
+  input.onSavedFollowUps?.(executionDefinition.followUps ?? []);
   const currentNode = executionDefinition.executionPlan[executionDefinition.cursor];
   if (!currentNode) {
     throw new Error('Task Monitor cursor does not identify an execution node.');
@@ -341,7 +347,11 @@ export const loadTaskMonitorCanonicalEvidence = async (
       },
     },
     followUps: (executionDefinition.followUps ?? []).map(
-      ({ kind, summary, sourceTaskId, state }) => ({ kind, summary, sourceTaskId, state }),
+      ({ id, kind, summary, sourceTaskId, state }) => {
+        const key = followUpKeyOf({ id, sourceTaskId, kind });
+
+        return { id, ...(key ? { key } : {}), kind, summary, sourceTaskId, state };
+      },
     ),
     planGuidance,
     selectedTask: { ...selectedTask, typeStatuses },

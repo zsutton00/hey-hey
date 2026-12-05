@@ -36,11 +36,15 @@ import {
 import type { TaskMonitorDecisionStore } from './task-monitor-decision-store';
 import {
   RECORD_FOLLOW_UP,
+  checksLeftByReview,
   isTaskMonitorFollowUpEvent,
+  republishFollowUpActivity,
+  unsavedFollowUpRefusal,
   recordTaskMonitorFollowUp,
   taskMonitorFollowUpEventJsonSchema,
   type TaskMonitorFollowUpOwners,
 } from './task-monitor-follow-up';
+import type { TaskMonitorFollowUp } from '@hey-hey/contracts/api/models';
 import {
   decisionActionAllowedForCause,
   isTaskMonitorCoordinatorDecision,
@@ -72,6 +76,8 @@ type RejectionCode =
   | 'EVENT_NOT_ACCEPTED_NOW'
   | 'FOLLOW_UP_UNAVAILABLE'
   | 'FOLLOW_UP_NOT_SAVED'
+  | 'FOLLOW_UP_MISSING'
+  | 'FOLLOW_UP_NOT_VERIFIED'
   | 'identity_mismatch'
   | 'ingress_identity_mismatch'
   | 'input_rejected'
@@ -172,6 +178,25 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     this.followUps = owners;
   }
 
+  /** Posts the activity entries of the monitor's saved follow-ups, without waiting for them. */
+  public publishFollowUpActivity(
+    target: Parameters<typeof republishFollowUpActivity>[1],
+    followUps: readonly TaskMonitorFollowUp[],
+  ): void {
+    if (followUps.length === 0) {
+      return;
+    }
+    if (!this.followUps) {
+      target.logger.error('task_monitor.follow_up.activity_post_failed', {
+        taskMonitorId: target.monitorId,
+        reason: 'This CLI has no follow-up owners bound.',
+      });
+      return;
+    }
+
+    republishFollowUpActivity(this.followUps.messagePoster, target, followUps);
+  }
+
   public readonly execute = async (
     ctx: SubmissionToolExecuteContext,
   ): Promise<SubmissionToolPassThroughResult> => {
@@ -220,8 +245,57 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       return this.reject(ctx, turn, action, 'EVENT_INVALID', listed.legal, { findings });
     }
 
-    return this.send(ctx, machine, turn, event, listed);
+    return this.send(ctx, machine, turn, turnPayload as TaskMonitorPromptInput, event, listed);
   };
+
+  /** Rejects an acceptance that relies on a follow-up not yet saved; the decision stays open. */
+  private async requireSavedFollowUps(
+    ctx: SubmissionToolExecuteContext,
+    turn: TaskMonitorCoordinatorTurn,
+    payload: TaskMonitorPromptInput,
+    decision: LocalTaskMonitorCoordinatorDecision,
+    legal: LocalTaskMonitorLegalEvents,
+  ): Promise<void> {
+    if (decision.action !== 'ACCEPT_TASK') {
+      return;
+    }
+    const evidence = (payload as TaskMonitorDecisionPromptInput)._canonicalEvidence;
+    const checks = evidence ? checksLeftByReview(evidence) : [];
+    if (checks.length === 0 && (decision.followUpIds ?? []).length === 0) {
+      return;
+    }
+    const run = ctx.run;
+    if (!this.followUps || !run) {
+      this.reject(ctx, turn, decision.action, 'FOLLOW_UP_NOT_VERIFIED', legal, {
+        machineReason: 'This CLI cannot read the saved follow-ups.',
+      });
+    }
+
+    let savedIds: ReadonlySet<string>;
+    try {
+      const { definition } = await this.followUps.monitors.readMonitor({
+        organizationId: run.organizationId,
+        projectId: run.projectId,
+        monitorId: turn.monitorId,
+      });
+      savedIds = new Set((definition.followUps ?? []).map(({ id }) => id));
+    } catch (error) {
+      this.reject(ctx, turn, decision.action, 'FOLLOW_UP_NOT_VERIFIED', legal, {
+        machineReason: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    const refusal = unsavedFollowUpRefusal(
+      decision,
+      savedIds,
+      evidence ? { sourceTaskId: evidence.selectedTask.id, checks } : null,
+    );
+    if (refusal) {
+      this.reject(ctx, turn, decision.action, 'FOLLOW_UP_MISSING', legal, {
+        machineReason: refusal,
+      });
+    }
+  }
 
   private async recordFollowUp(
     ctx: SubmissionToolExecuteContext,
@@ -242,14 +316,14 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       return this.reject(ctx, turn, event.action, 'FOLLOW_UP_UNAVAILABLE', listed.legal);
     }
 
+    let followUpId: string;
     try {
-      const followUpId = await recordTaskMonitorFollowUp(this.followUps, {
+      followUpId = await recordTaskMonitorFollowUp(this.followUps, {
         event,
         evidence,
         organizationId: run.organizationId,
         projectId: run.projectId,
         conversationId: run.conversationId,
-        providerSessionId: run.providerSessionId ?? null,
         logger: this.logger,
       });
       this.logger.info('task_monitor.monitor_event.follow_up_accepted', {
@@ -268,7 +342,7 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       content: [
         {
           type: 'text',
-          text: 'The follow-up is saved. Record any others, then send your decision.',
+          text: `The follow-up is saved as "${followUpId}". Record any others, then send your decision.`,
         },
       ],
     };
@@ -329,6 +403,7 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     ctx: SubmissionToolExecuteContext,
     machine: BoundMachine,
     turn: TaskMonitorCoordinatorTurn,
+    payload: TaskMonitorPromptInput,
     decision: LocalTaskMonitorCoordinatorDecision,
     listed: ListedState,
   ): Promise<SubmissionToolPassThroughResult> {
@@ -350,6 +425,8 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     ) {
       return this.reject(ctx, turn, decision.action, refusalCode(listed), listed.legal);
     }
+
+    await this.requireSavedFollowUps(ctx, turn, payload, decision, listed.legal);
 
     const identity = { machineType: 'TASK_MONITOR', instanceId: turn.monitorId } as const;
     const result = await machine.registry.admit(identity, ingressId, {
@@ -485,6 +562,10 @@ const rejectionReason = (
       return 'This CLI cannot save a follow-up for this turn.';
     case 'FOLLOW_UP_NOT_SAVED':
       return `The follow-up was not saved: ${machineReason ?? 'unknown cause'}`;
+    case 'FOLLOW_UP_MISSING':
+      return machineReason ?? 'ACCEPT_TASK relies on a follow-up that is not saved.';
+    case 'FOLLOW_UP_NOT_VERIFIED':
+      return `The saved follow-ups could not be checked: ${machineReason ?? 'unknown cause'}`;
     case 'REQUEST_CLOSED':
       return 'The request this turn was opened for is no longer open.';
     case 'NO_PENDING_COORDINATION':
