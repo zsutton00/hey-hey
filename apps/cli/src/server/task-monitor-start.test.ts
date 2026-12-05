@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TaskMonitorLoadEffectHandler } from '../agents/task-monitor/state-machine/monitor-effect-handlers';
@@ -462,9 +464,17 @@ describe('Task Monitor persisted execution definition boundary', () => {
         }),
         { status: 200 },
       );
-    const conflict = new Response(JSON.stringify({ code: 'WORK_ITEM_SECTION_REVISION_CONFLICT' }), {
-      status: 409,
-    });
+    // The body the API's route test asserts it serializes.
+    const conflict = new Response(
+      readFileSync(
+        join(
+          __dirname,
+          '../../../../openapi/specs/fixtures/work-item-section-revision-conflict.json',
+        ),
+        'utf8',
+      ),
+      { status: 409 },
+    );
     // The user resolves "earlier" between the recorder's read and its first save.
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -491,6 +501,7 @@ describe('Task Monitor persisted execution definition boundary', () => {
       sections: [{ content: TaskMonitorExecutionDefinition; expectedContentRevision: string }];
     };
     expect(body.sections[0].expectedContentRevision).toBe('after');
+    expect({ ...body.sections[0].content, followUps: undefined }).toEqual(definition());
     expect(body.sections[0].content.followUps).toEqual([
       followUp('earlier', 'DONE'),
       expect.objectContaining({ id: 'new', state: 'OPEN' }),

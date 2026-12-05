@@ -1,8 +1,5 @@
 import { restrictTaskWhere } from 'src/read-restriction/read-policy';
-import {
-  WorkItemSectionRevisionConflictCode,
-  WorkStatus,
-} from '@hey-hey/contracts/api/models';
+import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { withApiSpan } from 'src/telemetry/api-tracing';
 import type { ProjectModeSettings } from '@hey-hey/contracts/api/models';
 import {
@@ -14,7 +11,10 @@ import {
   validateDiagramSections,
 } from './diagram-metadata';
 import { assertTaskMonitorMatchesKind } from './task-monitor-kind';
-import { workItemSectionContentRevision } from './work-item-section-revision';
+import {
+  assertWorkItemSectionRevision,
+  workItemSectionContentRevision,
+} from './work-item-section-revision';
 import { TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY } from './task-monitor-execution-definition.validator';
 import {
   diagramGroupMemberKey,
@@ -1399,10 +1399,10 @@ export class TaskService {
       sections.map((section) => [section.key, section]),
     );
     for (const { key, expectedContentRevision } of revisionChecks) {
-      this.assertSectionRevision({
+      assertWorkItemSectionRevision({
         taskId,
         key,
-        expectedContentRevision,
+        expectedContentRevision: expectedContentRevision!,
         storedContent: sectionMap.get(key)?.materializedMarkdown,
       });
     }
@@ -1580,35 +1580,6 @@ export class TaskService {
     return {
       initiativeId: existingTask.initiativeId as InitiativeId | null,
     };
-  }
-
-  private assertSectionRevision(params: {
-    taskId: string;
-    key: string;
-    expectedContentRevision: string | undefined;
-    storedContent: string | null | undefined;
-  }): void {
-    const { taskId, key, expectedContentRevision } = params;
-    const currentContentRevision = workItemSectionContentRevision(
-      params.storedContent,
-    );
-    if (currentContentRevision === expectedContentRevision) {
-      return;
-    }
-
-    const code =
-      WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict;
-    this.logger.warn('Rejected a section write based on an out-of-date copy', {
-      code,
-      taskId,
-      sectionKey: key,
-      expectedContentRevision,
-      currentContentRevision,
-    });
-    throw new ConflictException({
-      code,
-      message: `Section "${key}" of work item ${taskId} changed since it was read. Read it again and reapply the change.`,
-    });
   }
 
   private toTaskResponse(

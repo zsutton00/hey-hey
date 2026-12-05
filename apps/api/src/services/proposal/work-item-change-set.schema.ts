@@ -170,6 +170,7 @@ const workItemSectionReplaceOperationSchema = z
     ref: workItemChangeSetIdentitySchema,
     key: z.string().min(1),
     content: jsonValueSchema,
+    expectedContentRevision: z.string().optional(),
   })
   .strict();
 
