@@ -1,12 +1,15 @@
 name: Windows x64 desktop runtime
 
-# Manual only, like the Apple Silicon runtime workflow. Run it before a Windows
-# desktop release or after changing scripts/desktop-runtime.
+# Run manually before a Windows desktop release or after changing
+# scripts/desktop-runtime. Pushing a windows-test/** branch also builds a private
+# test installer signed with a throwaway self-signed certificate.
 #
 # The Valkey-compatible server is accepted only when the API's Lua and pub/sub
 # suite passes against it on Windows. The same suite runs against upstream
 # Valkey 7.2.16 on Linux as the reference.
 on:
+  push:
+    branches: ["windows-test/**"]
   workflow_dispatch:
     inputs:
       installer_version:
@@ -203,3 +206,59 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+
+  test-installer:
+    if: startsWith(github.ref, 'refs/heads/windows-test/') && github.event.repository.private
+    needs: [contracts, reference-valkey, windows-runtime]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DESKTOP_VERSION: 0.0.${{ github.run_number }}
+      HEYHEY_WINDOWS_TIMESTAMP_URL: http://timestamp.digicert.com
+      NODE_OPTIONS: --max-old-space-size=4096
+      npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: actions/download-artifact@v4
+        with:
+          name: heyhey-runtime-win32-x64
+          path: ${{ runner.temp }}/runtime
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install the installer compiler and create a test certificate
+        run: |
+          choco install nsis --version 3.10 --no-progress -y
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert `
+            -Subject 'CN=Hey Hey Test (not for release)' -CertStoreLocation Cert:\CurrentUser\My
+          $public = Join-Path $env:RUNNER_TEMP 'heyhey-test-signing.cer'
+          Export-Certificate -Cert $certificate -FilePath $public | Out-Null
+          Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          "HEYHEY_WINDOWS_SIGNTOOL=$($signTool.FullName)" >> $env:GITHUB_ENV
+          "HEYHEY_WINDOWS_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+      - run: pnpm install --frozen-lockfile
+      - name: Build the test-signed installer
+        run: |
+          pnpm --dir apps/desktop run package:windows $env:DESKTOP_VERSION "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\heyhey-windows-test"
+      - name: Verify the installer and the installed release
+        run: |
+          pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\heyhey-windows-test"
+          Copy-Item "$env:RUNNER_TEMP\heyhey-test-signing.cer" "$env:RUNNER_TEMP\heyhey-windows-test"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-windows-TEST-SIGNED-win32-x64
+          path: ${{ runner.temp }}/heyhey-windows-test/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
