@@ -258,7 +258,8 @@ try {
   $exports = & dumpbin /nologo /exports $ortDlls[0] |
     Where-Object { $_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(\S+)' } | ForEach-Object { $Matches[1] }
   Set-Content (Join-Path $ortLink 'onnxruntime.def') (@('LIBRARY onnxruntime.dll', 'EXPORTS') + $exports)
-  lib /nologo /machine:x64 /def:(Join-Path $ortLink 'onnxruntime.def') /out:(Join-Path $ortLink 'onnxruntime.lib')
+  # Quoted, so PowerShell passes each option and its path as one argument.
+  lib /nologo /machine:x64 "/def:$(Join-Path $ortLink 'onnxruntime.def')" "/out:$(Join-Path $ortLink 'onnxruntime.lib')"
 
   $cargoTarget = if ($env:HEYHEY_RUNTIME_CARGO_TARGET) { $env:HEYHEY_RUNTIME_CARGO_TARGET } else {
     Join-Path $cache 'cargo-target'
