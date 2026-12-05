@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
+import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { version as applicationVersion } from '../../../package.json';

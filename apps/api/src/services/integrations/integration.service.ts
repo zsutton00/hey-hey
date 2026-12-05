@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Integration, IntegrationTargetType, Prisma } from '@prisma/client';
@@ -15,16 +16,27 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { IntegrationId, ProjectId, OrganizationId, UserId } from '../../types';
 import { GitHubWebhookService } from './github-webhook.service';
-import { GitHubOAuthService } from './github-oauth.service';
+import {
+  GitHubOAuthService,
+  GitHubOAuthSettingMissingError,
+  GitHubTokenRefreshRejectedError,
+} from './github-oauth.service';
 import { ExecutionContext } from '../../types/execution-context';
-import { ConfigEncryptionService } from '../config-encryption.service';
+import {
+  ConfigDecryptionError,
+  ConfigEncryptionService,
+} from '../config-encryption.service';
+import { describeSafeError } from '../../common/errors/safe-error-cause';
 import { JobEnqueueingService } from '../job-enqueuing.service';
 import {
   IntegrationJobData,
   IntegrationTestJobData,
 } from '../interfaces/job-enqueuer.interface';
 import { randomBytes } from 'node:crypto';
-import { IntegrationUnavailableException } from './integration-unavailable.exception';
+import {
+  IntegrationUnavailableException,
+  IntegrationUnavailableReason,
+} from './integration-unavailable.exception';
 
 /** Same 400 and message as before; typed so the scoped read can name the reason. */
 export class GitHubRefreshTokenRequiredException extends BadRequestException {
@@ -33,8 +45,30 @@ export class GitHubRefreshTokenRequiredException extends BadRequestException {
   }
 }
 
+/** Names why the stored credentials of an integration could not be made usable. */
+function toCredentialFailure(error: unknown): IntegrationUnavailableException {
+  let reason: IntegrationUnavailableReason = 'token_refresh_failed';
+  if (error instanceof ConfigDecryptionError) {
+    reason = 'decryption_failed';
+  } else if (error instanceof GitHubRefreshTokenRequiredException) {
+    reason = 'missing_refresh_token';
+  }
+
+  return new IntegrationUnavailableException(reason, {
+    ...describeSafeError(error),
+    ...(error instanceof GitHubTokenRefreshRejectedError
+      ? { providerStatus: error.status, providerError: error.oauthError }
+      : {}),
+    ...(error instanceof GitHubOAuthSettingMissingError
+      ? { missingSetting: error.setting }
+      : {}),
+  });
+}
+
 @Injectable()
 export class IntegrationService {
+  private readonly logger = new Logger(IntegrationService.name);
+
   constructor(
     private prisma: PrismaService,
     private configEncryptionService: ConfigEncryptionService,
@@ -292,17 +326,17 @@ export class IntegrationService {
     const refreshed = await this.refreshGitHubAccessTokenIfNeeded(
       integration,
     ).catch((error: unknown) => {
-      throw new IntegrationUnavailableException(
-        error instanceof GitHubRefreshTokenRequiredException
-          ? 'missing_refresh_token'
-          : 'token_refresh_failed',
-      );
+      throw toCredentialFailure(error);
     });
-    const decryptedConfig = await this.configEncryptionService.decryptConfig(
-      refreshed.config as object,
-      IntegrationType.Github,
-      organizationId,
-    );
+    const decryptedConfig = await this.configEncryptionService
+      .decryptConfig(
+        refreshed.config as object,
+        IntegrationType.Github,
+        organizationId,
+      )
+      .catch((error: unknown) => {
+        throw toCredentialFailure(error);
+      });
     const dto = this.mapToDto(refreshed);
     dto.config = decryptedConfig;
     return dto;
@@ -799,11 +833,17 @@ export class IntegrationService {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'GitHub token refresh failed';
+      // The refresh failure is the cause to report, even if recording it also fails.
       await this.updateConnectionStatus(
         integration.id as IntegrationId,
         IntegrationConnectionStatus.Error,
         message,
-      );
+      ).catch((statusError: unknown) => {
+        this.logger.error('Could not record a GitHub token refresh failure', {
+          integrationId: integration.id,
+          ...describeSafeError(statusError),
+        });
+      });
       throw error;
     }
   }

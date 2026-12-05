@@ -14,6 +14,7 @@ import { ExternalRecordsModule } from './external-records.module';
 @Module({
   imports: [CoreDomainModule, ExternalRecordsModule, IntegrationModule],
   controllers: [ExternalRecordController],
+  exports: [ExternalRecordCurrentSourceService],
   providers: [
     ExternalRecordCurrentSourceService,
     GitHubPullRequestSourceService,

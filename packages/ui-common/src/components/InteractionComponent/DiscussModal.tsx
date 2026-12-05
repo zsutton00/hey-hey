@@ -225,7 +225,12 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
   const theme = useTheme();
   const { isOrganizationAdmin } = useRole();
   const { isPlatformAdmin } = usePlatformAdminAccess();
-  const canConfigureCodexSystemPrompt = isOrganizationAdmin || isPlatformAdmin;
+  const canConfigureCodexSystemPrompt =
+    (isOrganizationAdmin || isPlatformAdmin) &&
+    !(
+      focalEntity.kind === "entity" &&
+      focalEntity.entityType === EntityType.ExternalRecord
+    );
   const [selectedSkill, setSelectedSkill] =
     useState<AgentSkillSelection | null>(null);
   const [prompt, setPrompt] = useState(initialValue ?? "");

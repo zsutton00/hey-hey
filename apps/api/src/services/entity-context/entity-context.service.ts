@@ -17,6 +17,7 @@ import {
 } from 'src/services/tasks/work-item-type-keys';
 import {
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Optional,
@@ -635,6 +636,25 @@ export class EntityContextService {
       }
       seed = task;
     }
+    if (entityType === EntityTypeEnum.ExternalRecord) {
+      const record = await this.prisma.db.externalRecord.findFirst({
+        where: { id: entityId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!record) {
+        this.logger.warn(
+          'External Record Context seed missing in requested scope',
+          {
+            entityId,
+            organizationId,
+            projectId,
+          },
+        );
+        throw new NotFoundException(
+          `${entityType} with id ${entityId} not found`,
+        );
+      }
+    }
     let conversationSeed: AuthorizedConversationSeed | undefined;
     if (
       entityType === EntityTypeEnum.Conversation ||
@@ -698,7 +718,13 @@ export class EntityContextService {
     // share so a non-step seed never double-fetches them.
     const edgesPromise =
       wantRelatedEntities || wantHierarchy
-        ? this.fetchAgentEdges(organizationId, projectId, entityId, userToken)
+        ? this.fetchAgentEdges(
+            organizationId,
+            projectId,
+            entityType,
+            entityId,
+            userToken,
+          )
         : Promise.resolve([] as AgentEdge[]);
 
     const hierarchyPromise = Promise.all([
@@ -710,7 +736,7 @@ export class EntityContextService {
             projectId,
             entityType,
             entityId,
-            agentEdges,
+            agentEdges ?? [],
             planPivots.planResidentFeatureSeedId,
           )
         : [],
@@ -728,7 +754,7 @@ export class EntityContextService {
         entityType,
         entityId,
         userToken,
-        agentEdges,
+        agentEdges ?? [],
         new Set(featureHierarchy.map((f) => f.id)),
         planPivots.planPivotEntityIds,
         includeFlags,
@@ -746,8 +772,21 @@ export class EntityContextService {
     ] as const;
     // Preserve the rejection while settling all started work before releasing
     // this seed's batch-concurrency slot.
-    const [content, context, placement, , , featureHierarchy, auxiliary] =
-      await Promise.all(reads).finally(() => Promise.allSettled(reads));
+    const [
+      content,
+      context,
+      placement,
+      ,
+      agentEdges,
+      featureHierarchy,
+      auxiliary,
+    ] = await Promise.all(reads).finally(() => Promise.allSettled(reads));
+
+    if (agentEdges === null) {
+      throw new InternalServerErrorException(
+        'Unable to load External Record incident edges',
+      );
+    }
     const planContext = placement?.planContext ?? null;
 
     // Agent view only: archived neighbors and citations are hidden from what
@@ -2777,9 +2816,10 @@ export class EntityContextService {
   private async fetchAgentEdges(
     organizationId: OrganizationId,
     projectId: ProjectId,
+    entityType: EntityType,
     seedEntityId: string,
     userToken: string | null,
-  ): Promise<AgentEdge[]> {
+  ): Promise<AgentEdge[] | null> {
     if (!userToken) {
       return [];
     }
@@ -2829,9 +2869,10 @@ export class EntityContextService {
         organizationId,
         projectId,
         seedEntityId,
+        entityType,
         error: error instanceof Error ? error.message : String(error),
       });
-      return [];
+      return entityType === EntityTypeEnum.ExternalRecord ? null : [];
     }
   }
 
@@ -2860,14 +2901,18 @@ export class EntityContextService {
         userToken,
       );
     } catch (error) {
-      this.logger.warn(
-        'Entity neighborhood fetch failed; relatedEntities/agentSessions empty',
-        {
-          entityId,
-          entityType,
-          reason: error instanceof Error ? error.message : String(error),
-        },
-      );
+      this.logger.warn('Entity neighborhood fetch failed', {
+        organizationId,
+        projectId,
+        entityId,
+        entityType,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      if (entityType === EntityTypeEnum.ExternalRecord) {
+        throw new InternalServerErrorException(
+          'Unable to load External Record relationships',
+        );
+      }
       return null;
     }
   }
@@ -3238,6 +3283,13 @@ export class EntityContextService {
           select: { createdAt: true, name: true },
         });
         return r && { createdAt: r.createdAt, displayName: r.name };
+      },
+      EXTERNAL_RECORD: async () => {
+        const r = await this.prisma.db.externalRecord.findUnique({
+          where,
+          select: { createdAt: true, displayLabel: true },
+        });
+        return r && { createdAt: r.createdAt, displayName: r.displayLabel };
       },
       IMPLEMENTATION_HINT: async () => {
         const r = await this.prisma.db.implementationHint.findUnique({

@@ -71,7 +71,7 @@ export class ExternalRecordController {
     @Param('externalRecordId', ParseUUIDPipe)
     externalRecordId: ExternalRecordId,
   ): Promise<ExternalRecordDto> {
-    return this.externalRecords.findOne(
+    return this.currentSources.findRecord(
       organizationId,
       projectId,
       externalRecordId,

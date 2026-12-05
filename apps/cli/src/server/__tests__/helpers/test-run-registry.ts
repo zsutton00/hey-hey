@@ -1,3 +1,5 @@
+import { EntityConversationHandler } from '../../../agents/entity-conversation/entity-conversation.handler';
+import { ExternalRecordAgentHandler } from '../../../agents/external-record-agent/external-record-agent.handler';
 import type { SessionRunnerFacade } from '../../runtime/providers/select';
 import type { SubmissionToolDeclaration } from '../../../agents/submission-tools/types';
 /**
@@ -238,15 +240,19 @@ export const createTestRunRegistryWiring = (
     });
 
   const submissionToolRegistry = overrides.submissionToolRegistry ?? new SubmissionToolRegistry();
+  const entityConversation = new EntityConversationHandler({
+    auth: handlerDeps.auth,
+    apiBaseUrl: handlerDeps.apiBaseUrl,
+    fetchImpl: handlerDeps.fetchImpl,
+    logger: handlerDeps.logger,
+  });
   const promptTypeRegistry = new PromptTypeRegistry({
     ...PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES,
-    entityConversation: {
-      ...PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES.entityConversation,
-      auth: handlerDeps.auth,
-      apiBaseUrl: handlerDeps.apiBaseUrl,
-      fetchImpl: handlerDeps.fetchImpl,
-      logger: handlerDeps.logger,
-    },
+    entityConversation,
+    externalRecordAgent: new ExternalRecordAgentHandler(
+      entityConversation.workflowAboutReader,
+      entityConversation.submissionTools,
+    ),
     ...(overrides.createReportProxy ? { createReportProxy: overrides.createReportProxy } : {}),
   });
   const sessionRunnerFacade =

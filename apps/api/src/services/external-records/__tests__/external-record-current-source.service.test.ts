@@ -1,11 +1,27 @@
-import { HttpException, Logger, NotFoundException } from '@nestjs/common';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { Test, TestingModule } from '@nestjs/testing';
+import { McpExecutorService, McpModule } from '@rekog/mcp-nest';
+import { ProjectAccessService } from 'src/auth/services/project-access.service';
+import { ExternalRecordCurrentSourceToolsProvider } from 'src/mcp/tools/external-record-current-source-tools.provider';
+import {
+  ForbiddenException,
+  HttpException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   ExternalRecordDto,
   IntegrationResponseDto,
   IntegrationState,
   IntegrationType,
 } from '@hey-hey/contracts/api/models';
-import { ExternalRecordService } from 'src/modules/external-records/external-record.service';
+import {
+  ExternalRecordService,
+  UnsupportedStoredLocatorException,
+} from 'src/modules/external-records/external-record.service';
 import { IntegrationService } from 'src/services/integrations/integration.service';
 import {
   ExternalRecordId,
@@ -22,8 +38,8 @@ import {
 } from './github-pull-request.fixture';
 
 const organizationId = 'org-1' as OrganizationId;
-const projectId = 'project-1' as ProjectId;
-const recordId = 'record-1' as ExternalRecordId;
+const projectId = '5a43af2a-7059-4f90-8bb4-7c808caf54cd' as ProjectId;
+const recordId = '6d619aa2-b61b-4ace-a39f-43b21d3f962a' as ExternalRecordId;
 const integrationId = 'integration-1' as IntegrationId;
 
 const record = {
@@ -340,4 +356,187 @@ describe('ExternalRecordCurrentSourceService', () => {
     );
     logged.mockRestore();
   });
+});
+
+describe('get_external_record_current_source', () => {
+  let module: TestingModule | undefined;
+  let client: Client | undefined;
+
+  afterEach(async () => {
+    await client?.close();
+    await module?.close();
+  });
+
+  async function toolFor(outcome: GitHubReadOutcome, includeProject = true) {
+    const harness = setup(outcome, integration());
+    const access = { assertProject: jest.fn().mockResolvedValue(undefined) };
+    const headers = includeProject ? { 'x-project-id': projectId } : {};
+    const request = {
+      user: { userId: 'user-1', currentOrgId: organizationId },
+      headers,
+    };
+    const serverInfo = { name: 'external-record-tools-test', version: '1.0.0' };
+    module = await Test.createTestingModule({
+      imports: [McpModule.forRoot({ ...serverInfo, transport: [] })],
+      providers: [
+        ExternalRecordCurrentSourceToolsProvider,
+        {
+          provide: ExternalRecordCurrentSourceService,
+          useValue: harness.service,
+        },
+        { provide: ProjectAccessService, useValue: access },
+      ],
+    }).compile();
+    await module.init();
+
+    const server = new McpServer(serverInfo, { capabilities: { tools: {} } });
+    const executor = await module.resolve(McpExecutorService);
+    executor.registerRequestHandlers(server, {
+      headers,
+      query: {},
+      raw: request,
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const toolClient = new Client(serverInfo);
+    client = toolClient;
+    await server.connect(serverTransport);
+    await toolClient.connect(clientTransport);
+
+    return {
+      ...harness,
+      access,
+      read: async () =>
+        CallToolResultSchema.parse(
+          await toolClient.callTool({
+            name: 'get_external_record_current_source',
+            arguments: { externalRecordId: recordId },
+          }),
+        ),
+    };
+  }
+
+  it('returns timestamped untrusted provider data and reads again on refresh without mutation', async () => {
+    const { read, github, access, externalRecords } = await toolFor({
+      kind: 'success',
+      data: mergedPullRequestPayload,
+    });
+    const result = await read();
+    const payload = JSON.parse(
+      result.content.find((content) => content.type === 'text')!.text,
+    );
+
+    expect(new Date(payload.retrievedAt).toISOString()).toBe(
+      payload.retrievedAt,
+    );
+    expect(payload.untrustedSource.guidance).toMatch(/untrusted data/);
+    expect(payload.untrustedSource.data).toMatchObject({
+      type: 'GITHUB_PULL_REQUEST',
+      externalRecordId: recordId,
+      title: mergedPullRequestPayload.title,
+      body: mergedPullRequestPayload.body,
+    });
+    expect(access.assertProject).toHaveBeenCalledWith(
+      'user-1',
+      organizationId,
+      projectId,
+    );
+
+    const updatedBody = 'The pull request description was updated after merge.';
+    github.get.mockResolvedValueOnce({
+      data: { ...mergedPullRequestPayload, body: updatedBody },
+    });
+
+    const refreshed = await read();
+    expect(refreshed.isError).not.toBe(true);
+    const refreshedPayload = JSON.parse(
+      refreshed.content.find((content) => content.type === 'text')!.text,
+    );
+    expect(refreshedPayload.untrustedSource.data.body).toBe(updatedBody);
+    expect(github.get).toHaveBeenCalledTimes(2);
+    expect(externalRecords.upsert).not.toHaveBeenCalled();
+  });
+
+  it('does not read a record outside the caller organization or project', async () => {
+    const { read, github, externalRecords } = await toolFor({
+      kind: 'success',
+      data: mergedPullRequestPayload,
+    });
+    externalRecords.findOne.mockRejectedValue(new NotFoundException());
+
+    expect((await read()).isError).toBe(true);
+    expect(externalRecords.findOne).toHaveBeenCalledWith(
+      organizationId,
+      projectId,
+      recordId,
+    );
+    expect(github.get).not.toHaveBeenCalled();
+  });
+
+  it('rejects a request without a project before reading the record', async () => {
+    const { read, externalRecords } = await toolFor(
+      { kind: 'success', data: mergedPullRequestPayload },
+      false,
+    );
+
+    expect((await read()).isError).toBe(true);
+    expect(externalRecords.findOne).not.toHaveBeenCalled();
+  });
+
+  it('denies a caller without project membership before reading the record or provider', async () => {
+    const { read, access, github, externalRecords } = await toolFor({
+      kind: 'success',
+      data: mergedPullRequestPayload,
+    });
+    access.assertProject.mockRejectedValue(new ForbiddenException());
+
+    expect((await read()).isError).toBe(true);
+    expect(access.assertProject).toHaveBeenCalledWith(
+      'user-1',
+      organizationId,
+      projectId,
+    );
+    expect(externalRecords.findOne).not.toHaveBeenCalled();
+    expect(github.factory).not.toHaveBeenCalled();
+    expect(github.get).not.toHaveBeenCalled();
+  });
+
+  it('returns the viewer error for a stored record that cannot be read', async () => {
+    const { read, github, externalRecords } = await toolFor({
+      kind: 'success',
+      data: mergedPullRequestPayload,
+    });
+    externalRecords.findOne.mockRejectedValue(
+      new UnsupportedStoredLocatorException('GITHUB_PULL_REQUEST', 2),
+    );
+
+    const result = await read();
+
+    expect(result.isError).toBe(true);
+    expect(
+      JSON.parse(
+        result.content.find((content) => content.type === 'text')!.text,
+      ),
+    ).toEqual(failureBody);
+    expect(github.factory).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 404, 429, 500])(
+    'returns the viewer error for provider status %s',
+    async (status) => {
+      const { read } = await toolFor({
+        kind: 'failure',
+        status,
+        message: 'Provider diagnostic',
+      });
+      const result = await read();
+
+      expect(result.isError).toBe(true);
+      expect(
+        JSON.parse(
+          result.content.find((content) => content.type === 'text')!.text,
+        ),
+      ).toEqual(failureBody);
+    },
+  );
 });

@@ -7,9 +7,8 @@ import {
   useExternalRecords,
   useProject,
 } from "@hey-hey/ui-common/data";
-import { useUserIdentity } from "@hey-hey/ui-common/hooks";
-import { compose } from "@hey-hey/ui-common/i18n";
-import { WebPathService } from "@hey-hey/ui-common/services";
+import { useDebouncedValue, useUserIdentity } from "@hey-hey/ui-common/hooks";
+import { compose, KEYS } from "@hey-hey/ui-common/i18n";
 import {
   Alert,
   Box,
@@ -23,95 +22,24 @@ import {
   Typography,
 } from "@mui/material";
 import React, { useState } from "react";
-import { Link as RouterLink, useParams } from "react-router-dom";
-import type { ExternalRecordDto } from "@hey-hey/contracts/api";
+import { useTranslation } from "react-i18next";
+import { useParams } from "react-router-dom";
 import {
   DetailPageContainer,
   DetailPageHeader,
   PageBreadcrumbs,
 } from "../../components/Layout";
-import {
-  PROVIDER_LABELS,
-  RECORD_TYPE_LABELS,
-  formatLastObserved,
-  formatRecordLocator,
-  formatSourceUpdated,
-} from "./externalRecordLabels";
+import { ExternalRecordList } from "./ExternalRecordList";
+import { PROVIDER_LABELS, RECORD_TYPE_LABELS } from "./externalRecordLabels";
 
 const SKELETON_ROWS = 3;
+const SEARCH_DEBOUNCE_MS = 300;
 
 const formatRecordCount = (count: number, hasMore: boolean): string => {
   if (hasMore) {
     return `${count} shown · more available`;
   }
   return count === 1 ? "1 record" : `${count} records`;
-};
-
-const ExternalRecordRow: React.FC<{
-  projectId: string;
-  record: ExternalRecordDto;
-}> = ({ projectId, record }) => {
-  const recordPath = WebPathService.externalRecord({
-    projectId,
-    externalRecordId: record.id,
-  });
-  return (
-    <Stack
-      alignItems={{ xs: "stretch", md: "center" }}
-      component="li"
-      data-external-record-id={record.id}
-      data-testid="external-record-row"
-      direction={{ xs: "column", md: "row" }}
-      spacing={1.5}
-      sx={{
-        px: 2,
-        py: 1.5,
-        borderBottom: 1,
-        borderColor: "divider",
-        "&:last-of-type": { borderBottom: 0 },
-      }}
-    >
-      <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
-        <Stack direction="row" spacing={1}>
-          <Chip
-            label={PROVIDER_LABELS[record.provider]}
-            size="small"
-            variant="outlined"
-          />
-          <Chip
-            label={RECORD_TYPE_LABELS[record.recordType]}
-            size="small"
-            variant="outlined"
-          />
-        </Stack>
-        <Typography sx={{ fontWeight: 600 }} variant="body1">
-          {record.displayLabel}
-        </Typography>
-        <Typography color="text.secondary" variant="body2">
-          {formatRecordLocator(record)}
-        </Typography>
-        <Typography
-          color="text.secondary"
-          data-testid="external-record-row-observed"
-          variant="body2"
-        >
-          {formatLastObserved(record.observedAt)}
-          {record.sourceUpdatedAt
-            ? ` · ${formatSourceUpdated(record.sourceUpdatedAt)}`
-            : ""}
-        </Typography>
-      </Stack>
-      <Button
-        component={RouterLink}
-        data-testid="external-record-row-link"
-        size="small"
-        to={recordPath}
-        variant="outlined"
-      >
-        Open record
-      </Button>
-    </Stack>
-  );
 };
 
 const ANY = "";
@@ -144,6 +72,11 @@ export const ExternalRecordsPage: React.FC = () => {
   const [startDay, setStartDay] = useState("");
   const [endDay, setEndDay] = useState("");
   const [query, setQuery] = useState("");
+  const [searchTerm, flushSearch] = useDebouncedValue(
+    query,
+    SEARCH_DEBOUNCE_MS,
+  );
+  const { t } = useTranslation();
 
   const { data: project } = useProject(organizationId, projectId, {
     enabled: !!organizationId && !!projectId,
@@ -155,15 +88,23 @@ export const ExternalRecordsPage: React.FC = () => {
     recordType,
     startDate: toDayBoundary(startDay, "start"),
     endDate: toDayBoundary(endDay, "end"),
-    query,
+    query: searchTerm,
   });
+
+  /** A filter applies at once, together with the search text as it stands. */
+  const handleFilterChange =
+    (applyFilter: (value: string) => void) =>
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      flushSearch();
+      applyFilter(event.target.value);
+    };
 
   const showLoading = records.isLoading;
   const showNotFound = !records.isLoading && isMissing(records.error);
   const showError =
     !records.isLoading && records.error !== null && !showNotFound;
   const showEmpty = !showError && !showNotFound && records.isEmpty;
-  const showRows = !showError && !showNotFound && records.data.length > 0;
+  const showRows = !showError && !showNotFound && records.recordCount > 0;
 
   return (
     <>
@@ -197,7 +138,15 @@ export const ExternalRecordsPage: React.FC = () => {
             {records.isReady ? (
               <Chip
                 data-testid="external-records-count"
-                label={formatRecordCount(records.data.length, records.hasMore)}
+                label={formatRecordCount(records.recordCount, records.hasMore)}
+                size="small"
+              />
+            ) : null}
+            {records.isShowingPreviousSearch ? (
+              <Chip
+                data-testid="external-records-searching"
+                label={t(KEYS.externalRecords.searching)}
+                role="status"
                 size="small"
               />
             ) : null}
@@ -223,11 +172,9 @@ export const ExternalRecordsPage: React.FC = () => {
           >
             <TextField
               label="Provider"
-              onChange={(event) =>
-                setProvider(
-                  isProvider(event.target.value) ? event.target.value : null,
-                )
-              }
+              onChange={handleFilterChange((value) =>
+                setProvider(isProvider(value) ? value : null),
+              )}
               select
               size="small"
               slotProps={{
@@ -247,11 +194,9 @@ export const ExternalRecordsPage: React.FC = () => {
             </TextField>
             <TextField
               label="Type"
-              onChange={(event) =>
-                setRecordType(
-                  isRecordType(event.target.value) ? event.target.value : null,
-                )
-              }
+              onChange={handleFilterChange((value) =>
+                setRecordType(isRecordType(value) ? value : null),
+              )}
               select
               size="small"
               slotProps={{
@@ -269,7 +214,7 @@ export const ExternalRecordsPage: React.FC = () => {
             </TextField>
             <TextField
               label="Observed from"
-              onChange={(event) => setStartDay(event.target.value)}
+              onChange={handleFilterChange(setStartDay)}
               size="small"
               slotProps={{
                 inputLabel: { shrink: true },
@@ -282,7 +227,7 @@ export const ExternalRecordsPage: React.FC = () => {
             />
             <TextField
               label="Observed to"
-              onChange={(event) => setEndDay(event.target.value)}
+              onChange={handleFilterChange(setEndDay)}
               size="small"
               slotProps={{
                 inputLabel: { shrink: true },
@@ -369,16 +314,16 @@ export const ExternalRecordsPage: React.FC = () => {
           ) : null}
 
           {showRows ? (
-            <Paper data-testid="external-records-list" variant="outlined">
-              <Stack component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
-                {records.data.map((record) => (
-                  <ExternalRecordRow
-                    key={record.id}
-                    projectId={projectId}
-                    record={record}
-                  />
-                ))}
-              </Stack>
+            <Paper
+              aria-busy={records.isShowingPreviousSearch}
+              data-testid="external-records-list"
+              sx={{ opacity: records.isShowingPreviousSearch ? 0.6 : 1 }}
+              variant="outlined"
+            >
+              <ExternalRecordList
+                projectId={projectId}
+                recordPages={records.recordPages}
+              />
             </Paper>
           ) : null}
 

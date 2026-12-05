@@ -1,5 +1,12 @@
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import {
+  hashKey,
+  useInfiniteQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
+import once from "lodash/once.js";
+import sumBy from "lodash/sumBy.js";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { ExternalRecordDto } from "../../api";
 import {
   externalRecordKeys,
@@ -19,6 +26,19 @@ export type UseExternalRecordsOptions =
   CollectionHookOptions<ExternalRecordDto>;
 
 export interface UseExternalRecordsReturn extends DataCollectionHookReturn<ExternalRecordDto> {
+  /**
+   * The rows of `data`, one array per loaded page. A page keeps its array while
+   * its rows are unchanged, so render from these: reading `data` copies every
+   * loaded row into one list.
+   */
+  recordPages: ExternalRecordDto[][];
+  /** Number of rows across `recordPages`. */
+  recordCount: number;
+  /**
+   * True while `data` still holds the rows of an earlier search term and the
+   * current one has not been read yet.
+   */
+  isShowingPreviousSearch: boolean;
   /** True only after a successful read that matched no records. */
   isEmpty: boolean;
   /** True when the server holds matches beyond the pages loaded so far. */
@@ -37,22 +57,45 @@ type RefusedPage = Extract<ExternalRecordListPage, { kind: "refused" }>;
 const findRefusal = (pages: ExternalRecordListPage[]): RefusedPage | null =>
   pages.find((page): page is RefusedPage => page.kind === "refused") ?? null;
 
-/** Loaded rows, or null when any page was refused or missing. */
-const collectRecords = (
+/** Each loaded page's own rows, or null when any page was refused or missing. */
+const selectRecordPages = (
   pages: ExternalRecordListPage[],
-): ExternalRecordDto[] | null => {
+): ExternalRecordDto[][] | null => {
   if (findRefusal(pages)) {
     return null;
   }
   return pages.flatMap((page) =>
-    page.kind === "page" ? page.page.records : [],
+    page.kind === "page" ? [page.page.records] : [],
   );
 };
+
+type ExternalRecordListKey = ReturnType<typeof externalRecordKeys.list>;
+
+/** Identifies a list's scope and filters, ignoring its search text. */
+const hashWithoutSearch = ([
+  ,
+  organizationId,
+  projectId,
+  ,
+  filters,
+]: ExternalRecordListKey): string =>
+  hashKey(
+    externalRecordKeys.list(organizationId, projectId, {
+      ...filters,
+      query: null,
+    }),
+  );
+
+/** Whether a read left rows that are safe to keep on screen. */
+const hasRows = (data: InfiniteData<ExternalRecordListPage>): boolean =>
+  sumBy(selectRecordPages(data.pages), "length") > 0;
 
 /**
  * Lists a project's External Records with server-applied discovery filters,
  * one cursor page at a time. No request is made until organization and
- * project are known.
+ * project are known. While a new search term loads, rows that were in `data`
+ * just before the change stay there; a change of scope or filter never carries
+ * rows over.
  */
 export function useExternalRecords(
   organizationId: string | undefined,
@@ -65,9 +108,26 @@ export function useExternalRecords(
   const enabled = !!organizationId && !!projectId && options.enabled !== false;
   const queryKey = externalRecordKeys.list(org, project, filters);
   const client = useQueryClient();
+  // Whether the last committed render had rows in `data`.
+  const hadVisibleRows = useRef(false);
 
   const result = useInfiniteQuery({
     ...externalRecordsQueryOptions(org, project, filters),
+    placeholderData: (previousData, previousQuery) => {
+      const onlySearchChanged =
+        previousQuery !== undefined &&
+        hashWithoutSearch(previousQuery.queryKey) ===
+          hashWithoutSearch(queryKey);
+
+      // TanStack offers the last read that succeeded, which a failed search
+      // may since have taken off screen.
+      return onlySearchChanged &&
+        hadVisibleRows.current &&
+        previousData &&
+        hasRows(previousData)
+        ? previousData
+        : undefined;
+    },
     enabled,
     staleTime: options.staleTimeMs ?? dataLayerQueryPolicy.staleTime,
     retryOnMount: shouldRetryOnMount(
@@ -83,9 +143,14 @@ export function useExternalRecords(
 
   const pages = result.data?.pages;
   const refusal = useMemo(() => (pages ? findRefusal(pages) : null), [pages]);
-  const records = useMemo(
-    () => (pages ? (collectRecords(pages) ?? []) : []),
+  const recordPages = useMemo(
+    () => (pages ? (selectRecordPages(pages) ?? []) : []),
     [pages],
+  );
+  // Built only for a consumer that reads `data`.
+  const flattenRecords = useMemo(
+    () => once(() => recordPages.flat()),
+    [recordPages],
   );
 
   useSettledFailureLog({
@@ -118,7 +183,7 @@ export function useExternalRecords(
     }
     try {
       const next = await refetchRead();
-      return next ? collectRecords(next.pages) : null;
+      return next ? (selectRecordPages(next.pages)?.flat() ?? null) : null;
     } catch {
       // The settled failure is logged once by useSettledFailureLog.
       return null;
@@ -130,8 +195,9 @@ export function useExternalRecords(
     if (!enabled || !hasNextPage || isFetching) {
       return;
     }
-    // A failed page settles into the query state and is logged there.
-    void fetchNext();
+    // A repeat call before the next render joins the request in flight. A
+    // failed page settles into the query state and is logged there.
+    void fetchNext({ cancelRefetch: false });
   }, [enabled, hasNextPage, isFetching, fetchNext]);
 
   // A refused or missing answer to any read is cached as the result, so it
@@ -148,15 +214,27 @@ export function useExternalRecords(
     : refusal
       ? (result.error ?? refusal.error)
       : state.error;
-  const isReady = hasLoadedRows ? true : refusal ? false : state.isReady;
-  const visibleRecords = hasLoadedRows ? records : [];
+  const isShowingPreviousSearch = result.isPlaceholderData;
+  const isCurrentRead = hasLoadedRows && !isShowingPreviousSearch;
+  const isReady = isCurrentRead ? true : refusal ? false : state.isReady;
+  // A refused read leaves `recordPages` empty.
+  const recordCount = sumBy(recordPages, "length");
+
+  useEffect(() => {
+    hadVisibleRows.current = recordCount > 0;
+  });
 
   return {
     ...state,
     error: listError,
     isReady,
-    data: visibleRecords,
-    isEmpty: isReady && visibleRecords.length === 0,
+    get data() {
+      return flattenRecords();
+    },
+    recordPages,
+    recordCount,
+    isShowingPreviousSearch,
+    isEmpty: isReady && recordCount === 0,
     hasMore: hasLoadedRows && hasNextPage,
     isFetchingNextPage: result.isFetchingNextPage,
     nextPageError,

@@ -197,6 +197,8 @@ describe('AgentSessionService', () => {
           storeEventInTransaction: jest.fn(),
         } as Partial<OutboxStore> as OutboxStore,
       );
+      // No stored row has a type this release does not know.
+      prisma.db.$queryRaw.mockResolvedValue([]);
       findStoredRecord = jest.fn(({ where }) =>
         Promise.resolve(
           where.id === externalRecordId &&

@@ -90,12 +90,10 @@ const createFakeDatabase = () => {
         .mockResolvedValue({ id: PROJECT_ID, createdBy: RECIPIENT_ID }),
     },
     artifact: {
-      findMany: jest.fn().mockResolvedValue([
-        {
-          id: ARTIFACT_ID,
-          taskRelations: [{ taskId: TASK_ID }],
-        },
-      ]),
+      findMany: jest.fn().mockResolvedValue([{ id: ARTIFACT_ID }]),
+    },
+    artifactTask: {
+      findMany: jest.fn().mockResolvedValue([{ taskId: TASK_ID }]),
     },
     externalRecord: {
       findUnique: async ({ where }: any) => {
@@ -131,16 +129,6 @@ const createFakeDatabase = () => {
           row.revision += revision.increment;
         }
         return row;
-      },
-      findMany: async ({ where }: any) => {
-        const repositoryName = where.AND[0].locator.equals;
-        const pullRequestNumber = where.AND[1].locator.equals;
-        return externalRecords.filter(
-          (row) =>
-            row.projectId === where.projectId &&
-            row.locator.repositoryName === repositoryName &&
-            row.locator.pullRequestNumber === pullRequestNumber,
-        );
       },
     },
     entityRegistry: {
@@ -231,7 +219,6 @@ const createFlow = (options?: { edgeCreate?: jest.Mock }) => {
     prisma,
     { emitSystemNotification: jest.fn() } as any,
     { publish: jest.fn().mockResolvedValue('outbox') } as any,
-    externalRecordService,
   );
 
   // Mirrors CoreProcessor's sequencing: project first, then notify.
@@ -464,17 +451,10 @@ describe('GitHub merge External Record projection', () => {
 
   it.each([
     ['is absent', () => [], undefined],
-    [
-      'is ambiguous',
-      () => [
-        { id: ARTIFACT_ID, taskRelations: [] },
-        { id: TASK_ID, taskRelations: [] },
-      ],
-      undefined,
-    ],
+    ['is ambiguous', () => [{ id: ARTIFACT_ID }, { id: TASK_ID }], undefined],
     [
       'fails in the graph',
-      () => [{ id: ARTIFACT_ID, taskRelations: [] }],
+      () => [{ id: ARTIFACT_ID }],
       jest.fn().mockRejectedValue(new Error('graph unavailable')),
     ],
   ])(

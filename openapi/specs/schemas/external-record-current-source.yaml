@@ -102,5 +102,5 @@ ExternalRecordRetrievalErrorDto:
       type: string
       enum:
         - We encountered an error retrieving the data for this external record.
-      description: Exact display-safe message shown to the user. Provider causes stay in server logs.
-  description: Single error shape for every provider-read failure.
+      description: Exact display-safe message shown to the user. Causes stay in server logs.
+  description: Single error shape for every External Record retrieval failure.

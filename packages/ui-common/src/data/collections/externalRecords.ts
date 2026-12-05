@@ -1,9 +1,12 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
-import type {
-  ExternalRecordDto,
-  ExternalRecordListResponseDto,
-  ExternalRecordProvider,
-  ExternalRecordType,
+import { isAxiosError } from "axios";
+import {
+  ExternalRecordRetrievalErrorDtoMessageEnum,
+  type ExternalRecordDto,
+  type ExternalRecordListResponseDto,
+  type ExternalRecordProvider,
+  type ExternalRecordRetrievalErrorDto,
+  type ExternalRecordType,
 } from "../../api";
 import { unifiedApiClient } from "../../clients/serviceClients";
 import { captureRequestOptions } from "../core/requestInitiator";
@@ -75,6 +78,18 @@ export const externalRecordKeys = {
       externalRecordId,
     ] as const,
 };
+
+/**
+ * True when the server answered a record read with the shared retrieval error:
+ * the record exists but cannot be read, so retrying will not help.
+ */
+export function isExternalRecordRetrievalError(error: unknown): boolean {
+  return (
+    isAxiosError<ExternalRecordRetrievalErrorDto>(error) &&
+    error.response?.data?.message ===
+      ExternalRecordRetrievalErrorDtoMessageEnum.WeEncounteredAnErrorRetrievingTheDataForThisExternalRecord
+  );
+}
 
 /** Upper bound the contract allows for one page. */
 export const EXTERNAL_RECORD_LIST_LIMIT = 100;

@@ -256,6 +256,8 @@ components:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayload
     RunCreatePayloadStartupSession:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadStartupSession
+    RunCreatePayloadExternalRecordAgent:
+      $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadExternalRecordAgent
     RunCreatePayloadEntityConversation:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadEntityConversation
     RunCreatePayloadGoalPm:

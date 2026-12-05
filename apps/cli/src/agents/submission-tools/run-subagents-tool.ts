@@ -12,7 +12,10 @@
  */
 
 import type { ProjectAssistantPromptPayload } from '../project-assistant/project-assistant.handler';
-import { resolveProjectAssistantChecksForRun } from '../project-assistant/task-context';
+import {
+  projectAssistantChecksDependOnTaskType,
+  resolveProjectAssistantChecksForRun,
+} from '../project-assistant/task-context';
 import { MAX_SUBAGENT_OBJECTIVES } from '../subagent-fanout/machine';
 import {
   SubagentFanoutUnavailableError,
@@ -109,6 +112,22 @@ export class RunSubagentsTool implements PassThroughSubmissionToolDeclaration {
     if (!turn) throw new Error('run_subagents: an active Turn is required');
     // Mounted only on project_assistant, so the Turn carries its prepared payload.
     const policy = (turn.payload as ProjectAssistantPromptPayload).projectAssistantHandoff.policy;
+    if (
+      run.entityContextLoadStatus === 'failed' &&
+      projectAssistantChecksDependOnTaskType(policy, run.entity)
+    ) {
+      throw new SubmissionToolCorrectableError({
+        reason:
+          'Research subagents cannot start because the focal item could not be read, so its work-item type is unknown.',
+        findings: [
+          {
+            identity: RUN_SUBAGENTS_TOOL_NAME,
+            reason: 'Reading the focal item failed. The next user reply tries the read again.',
+            correction: 'Continue the research yourself with the project graph tools.',
+          },
+        ],
+      });
+    }
     const projectAssistantChecks = resolveProjectAssistantChecksForRun(
       policy,
       run.entity,

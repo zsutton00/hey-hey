@@ -5,9 +5,12 @@ import {
   GitHubIntegrationConfig,
 } from '@hey-hey/contracts/api/models';
 import { ExternalRecordRetrievalException } from 'src/common/exceptions/external-record-retrieval.exception';
+import { describeSafeError } from 'src/common/errors/safe-error-cause';
 import { IntegrationService } from 'src/services/integrations/integration.service';
-import { ExternalRecordService } from 'src/modules/external-records/external-record.service';
-import { isGitHubPullRequestLocator } from 'src/modules/external-records/github-pull-request.mapper';
+import {
+  ExternalRecordService,
+  UnsupportedStoredLocatorException,
+} from 'src/modules/external-records/external-record.service';
 import {
   ExternalRecordId,
   IntegrationId,
@@ -22,8 +25,9 @@ import { GitHubPullRequestSourceService } from './github-pull-request-source.ser
 
 /**
  * Dispatches an External Record to its provider source and owns the retrieval lifecycle.
- * Reads are live and never persisted. A missing or out-of-scope record is a 404; every
- * failure after the record is resolved is the single display-safe 502.
+ * Reads are live and never persisted. A missing or out-of-scope record is a 404. A stored
+ * record that cannot be read, and every failure after the record is resolved, is the single
+ * display-safe 502.
  */
 @Injectable()
 export class ExternalRecordCurrentSourceService {
@@ -35,13 +39,46 @@ export class ExternalRecordCurrentSourceService {
     private readonly gitHubPullRequests: GitHubPullRequestSourceService,
   ) {}
 
+  /**
+   * Loads one record for a reader. Throws NotFoundException for any record outside this
+   * organization and project.
+   */
+  async findRecord(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    externalRecordId: ExternalRecordId,
+  ): Promise<ExternalRecordDto> {
+    try {
+      return await this.externalRecords.findOne(
+        organizationId,
+        projectId,
+        externalRecordId,
+      );
+    } catch (error) {
+      if (!(error instanceof UnsupportedStoredLocatorException)) {
+        throw error;
+      }
+      const failure = new ExternalRecordRetrievalFailure('unsupported_record');
+      this.logger.error('External Record cannot be read from storage', {
+        organizationId,
+        projectId,
+        externalRecordId,
+        recordType: error.recordType,
+        schemaVersion: error.schemaVersion,
+        storedStateCode: error.errorCode,
+        reason: error.diagnostic,
+        ...failure.diagnostic,
+      });
+      throw new ExternalRecordRetrievalException(externalRecordId);
+    }
+  }
+
   async getCurrentSource(
     organizationId: OrganizationId,
     projectId: ProjectId,
     externalRecordId: ExternalRecordId,
   ): Promise<GitHubPullRequestCurrentSource> {
-    // Throws NotFoundException for any record outside this organization and project.
-    const record = await this.externalRecords.findOne(
+    const record = await this.findRecord(
       organizationId,
       projectId,
       externalRecordId,
@@ -74,15 +111,6 @@ export class ExternalRecordCurrentSourceService {
     projectId: ProjectId,
     record: ExternalRecordDto,
   ): Promise<GitHubPullRequestCurrentSource> {
-    if (!isGitHubPullRequestLocator(record.locator)) {
-      this.logger.error('External Record locator is not supported', {
-        externalRecordId: record.id,
-        recordType: record.recordType,
-        schemaVersion: record.schemaVersion,
-      });
-      throw new ExternalRecordRetrievalFailure('unsupported_record');
-    }
-
     // Rejects a missing, non-GitHub or inactive integration before any token refresh.
     const integration = await this.integrations
       .findActiveGitHubIntegrationForRead(
@@ -119,7 +147,7 @@ export class ExternalRecordCurrentSourceService {
     return {
       category: 'internal',
       code: 'EXTERNAL_RECORD_INTERNAL',
-      errorName: error instanceof Error ? error.constructor.name : typeof error,
+      ...describeSafeError(error),
     };
   }
 }

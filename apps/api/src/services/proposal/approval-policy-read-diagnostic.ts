@@ -3,6 +3,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { readSafeErrorCauses } from 'src/common/errors/safe-error-cause';
 import { EventContextManager } from 'src/core/events/observable-event.context';
 
 export const SAVED_POLICY_INVALID_CODE =
@@ -70,45 +71,6 @@ function isSavedPolicyInvalid(error: unknown): boolean {
     'code' in body &&
     body.code === SAVED_POLICY_INVALID_CODE
   );
-}
-
-/**
- * Driver and database codes are fixed-format identifiers (Prisma `P2010`,
- * SQLSTATE `42P01`, Node `ECONNREFUSED`), unlike messages, which can embed
- * connection strings or payloads. Anything else is dropped.
- */
-const SAFE_CODE_PATTERN = /^(P\d{4}|[0-9A-Z]{5}|E[A-Z]{2,24})$/;
-
-interface CodedError {
-  code?: unknown;
-  errorCode?: unknown;
-  meta?: { code?: unknown };
-}
-
-export interface SafeErrorCauses {
-  errorCode?: string;
-  databaseCode?: string;
-}
-
-function isCodedError(error: unknown): error is CodedError {
-  return error instanceof Error;
-}
-
-function safeCode(value: unknown): string | undefined {
-  return typeof value === 'string' && SAFE_CODE_PATTERN.test(value)
-    ? value
-    : undefined;
-}
-
-/** Allowlisted, bounded cause identifiers; never the error message. */
-export function readSafeErrorCauses(error: unknown): SafeErrorCauses {
-  if (!isCodedError(error)) {
-    return {};
-  }
-  return {
-    errorCode: safeCode(error.code) ?? safeCode(error.errorCode),
-    databaseCode: safeCode(error.meta?.code),
-  };
 }
 
 export function logApprovalPolicyReadFailure(

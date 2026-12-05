@@ -87,5 +87,16 @@ export const readLaunchEntity = (
     );
   }
 
+  if (
+    payload.promptType === 'external_record_agent' &&
+    parsed.data.entityType !== 'EXTERNAL_RECORD'
+  ) {
+    throw new LocalAgentApiError(
+      'INVALID_REQUEST',
+      'External Record discussions require an EXTERNAL_RECORD focal entity.',
+      400,
+    );
+  }
+
   return parsed.data;
 };

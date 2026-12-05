@@ -103,6 +103,8 @@ export const en = {
   "reviewFinding.startFailed": "The session could not be started.",
   "diagramCloseup.moreConnections_one": "+{{count}} more connection",
   "diagramCloseup.moreConnections_other": "+{{count}} more connections",
+  [KEYS.externalRecords.startDiscussion]: "Start a discussion",
+  [KEYS.externalRecords.searching]: "Searching…",
   "projectNavigation.overview": "Overview",
   "projectNavigation.sessions": "Sessions",
   "projectNavigation.work": "Work",

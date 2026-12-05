@@ -94,7 +94,19 @@ export const htmlCssMockupRevisionHandler: PromptTypeHandler<LocalHtmlCssMockupR
     runnerKind: 'provider_session',
     providerSessionCountsForContext: true,
     providerSessionStart: 'fresh',
-    providerSessionLifetime: 'turn',
+    resolveProviderSessionStart(payload) {
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'userMessage' in payload &&
+        typeof payload.userMessage === 'string' &&
+        !('section' in payload)
+      ) {
+        return 'inherit';
+      }
+
+      return 'fresh';
+    },
     reports: [],
     eligibleWorkItemTypeKeys: ['STANDARD'],
     projectAssistant: {

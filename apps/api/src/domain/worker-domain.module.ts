@@ -1,3 +1,4 @@
+import { ExternalRecordsModule } from '../modules/external-records/external-records.module';
 import { HttpModule } from '@nestjs/axios';
 import { Global, Module } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
@@ -23,6 +24,7 @@ class NoopOutboxPublisher {
     HttpModule,
     ConfigModule,
     PrismaModule,
+    ExternalRecordsModule,
     DomainEventModule,
     WorkflowModule,
     ContextModule,

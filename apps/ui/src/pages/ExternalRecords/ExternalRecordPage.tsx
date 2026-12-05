@@ -1,4 +1,5 @@
 import {
+  isExternalRecordRetrievalError,
   isMissing,
   useExternalRecord,
   useProject,
@@ -21,7 +22,10 @@ import {
   DetailPageHeader,
   PageBreadcrumbs,
 } from "../../components/Layout";
-import { ExternalRecordViewerShell } from "./ExternalRecordViewerShell";
+import {
+  CURRENT_SOURCE_ERROR_MESSAGE,
+  ExternalRecordViewerShell,
+} from "./ExternalRecordViewerShell";
 import { formatLastObserved } from "./externalRecordLabels";
 
 /**
@@ -46,7 +50,10 @@ export const ExternalRecordPage: React.FC = () => {
   // A failed refresh keeps the record already loaded on screen.
   const hasRecord = record.data !== null;
   const showNotFound = !hasRecord && isMissing(record.error);
-  const showError = !hasRecord && record.error !== null && !showNotFound;
+  const showUnreadable =
+    !hasRecord && isExternalRecordRetrievalError(record.error);
+  const showError =
+    !hasRecord && record.error !== null && !showNotFound && !showUnreadable;
   const showRefreshError = hasRecord && record.error !== null;
 
   return (
@@ -97,6 +104,16 @@ export const ExternalRecordPage: React.FC = () => {
             sx={{ m: 3 }}
           >
             This external record does not exist in this project.
+          </Alert>
+        ) : null}
+
+        {showUnreadable ? (
+          <Alert
+            data-testid="external-record-unreadable"
+            severity="error"
+            sx={{ m: 3 }}
+          >
+            {CURRENT_SOURCE_ERROR_MESSAGE}
           </Alert>
         ) : null}
 

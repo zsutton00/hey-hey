@@ -1442,7 +1442,7 @@ export class Run {
     if (this.loadedEntityContext !== null) return 'loaded';
     if (!isEntityPromptTemplateFocalType(entity.entityType)) return 'not_loaded';
     if (this.entityContextLoadFailed) return 'failed';
-    // A resolved Turn that carried no startup Context (e.g. a resumed provider session) never loads it.
+    // A resolved Turn without startup Context (a resumed External Record conversation) never loads it.
     return this.entityContextResolved ? 'not_loaded' : 'pending';
   }
 
@@ -5975,6 +5975,10 @@ export class Run {
       providerSwitched = this.switchProvider(session.provider as Run['provider']);
     }
 
+    const providerSessionStart =
+      handler.resolveProviderSessionStart?.(input.payload) ??
+      handler.providerSessionStart ??
+      'inherit';
     const providerSessionDecisionPreview =
       handler.runnerKind === 'provider_session' &&
       typeof handler.id === 'string' &&
@@ -5983,7 +5987,7 @@ export class Run {
             hasProviderSession: this.hasProviderSession,
             outgoingAgentId: this.session.provider_session_agent_id ?? null,
             incomingAgentId: handler.id,
-            providerSessionStart: handler.providerSessionStart ?? 'inherit',
+            providerSessionStart,
             ...(handler.providerSessionLifetime
               ? { providerSessionLifetime: handler.providerSessionLifetime }
               : {}),
@@ -6180,6 +6184,7 @@ export class Run {
       isSubagentOwned,
       consumedPreviousProviderSession,
       startupPromptInput,
+      startupContextRestoreFailed,
       providerSessionStartupSegments,
     } = resolvedPromptData;
 
@@ -6189,6 +6194,9 @@ export class Run {
       if (startupPromptInput.template) {
         this.startupPromptTemplate = startupPromptInput.template;
       }
+      this.readStateChanged();
+    } else if (startupContextRestoreFailed) {
+      this.entityContextLoadFailed = true;
       this.readStateChanged();
     }
     if (providerSessionStartupSegments) {
@@ -6347,7 +6355,6 @@ export class Run {
       const hadProviderSession = this.hasProviderSession;
       const outgoingAgentId = this.session.provider_session_agent_id ?? null;
       const sessionPersistedPromptType = this.session.promptType ?? null;
-      const providerSessionStart = handler.providerSessionStart ?? 'inherit';
       const hasUnownedProviderSession = hadProviderSession && !outgoingAgentId;
       const isAgentTransition =
         hadProviderSession && outgoingAgentId !== null && outgoingAgentId !== incomingAgentId;

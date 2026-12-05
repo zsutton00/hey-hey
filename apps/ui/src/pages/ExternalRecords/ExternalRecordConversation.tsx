@@ -1,4 +1,7 @@
-import type { ConversationStatus } from "@hey-hey/contracts/api";
+import { useModal } from "@hey-hey/ui-common/context";
+import { useTranslation } from "react-i18next";
+import { KEYS } from "@hey-hey/ui-common/i18n";
+import { EntityType, type ConversationStatus } from "@hey-hey/contracts/api";
 import { ConversationStatus as ConversationStatusEnum } from "@hey-hey/contracts/api";
 import { useConversations } from "@hey-hey/ui-common/data";
 import { WebPathService } from "@hey-hey/ui-common/services";
@@ -10,7 +13,6 @@ import {
   ListItem,
   Skeleton,
   Stack,
-  TextField,
   Typography,
 } from "@mui/material";
 import React, { useMemo } from "react";
@@ -24,7 +26,7 @@ export interface ExternalRecordConversationProps {
 }
 
 /** Conversation scope key for External Records (workflow-about spelling). */
-export const EXTERNAL_RECORD_WORKFLOW_ABOUT_TYPE = "external-record";
+export const EXTERNAL_RECORD_WORKFLOW_ABOUT_TYPE = EntityType.ExternalRecord;
 
 /** Every persisted conversation; deleted ones are not history. */
 const HISTORY_STATUSES: ConversationStatus[] = [
@@ -38,12 +40,23 @@ const HISTORY_STATUSES: ConversationStatus[] = [
 ];
 
 /**
- * The External Record's durable conversation history. Starting a new agent
- * session stays disabled until the External Record agent runtime exists.
+ * The External Record's durable discussion surface.
  */
 export const ExternalRecordConversation: React.FC<
   ExternalRecordConversationProps
 > = ({ organizationId, projectId, externalRecordId }) => {
+  const modal = useModal();
+  const { t } = useTranslation();
+  const handleDiscuss = () => {
+    modal?.openModal({
+      type: "discuss",
+      entityType: EntityType.ExternalRecord,
+      entityId: externalRecordId,
+      organizationId,
+      projectId,
+    });
+  };
+
   const conversations = useConversations(organizationId, projectId, {
     workflowAboutType: EXTERNAL_RECORD_WORKFLOW_ABOUT_TYPE,
     workflowAboutId: externalRecordId,
@@ -146,28 +159,14 @@ export const ExternalRecordConversation: React.FC<
         </List>
       ) : null}
 
-      <TextField
-        disabled
-        fullWidth
-        helperText="Starting a discussion with an agent is not available yet."
-        label="Message"
-        minRows={2}
-        multiline
-        placeholder="Ask about this External Record…"
-        slotProps={{
-          htmlInput: { "data-testid": "external-record-conversation-input" },
-        }}
-      />
-      <Typography color="text.secondary" variant="caption">
-        Current GitHub content is treated as untrusted source material.
-      </Typography>
       <Button
-        data-testid="external-record-conversation-send"
-        disabled
+        data-testid="external-record-conversation-start"
+        disabled={!modal}
         fullWidth
+        onClick={handleDiscuss}
         variant="contained"
       >
-        Send
+        {t(KEYS.externalRecords.startDiscussion)}
       </Button>
     </Stack>
   );

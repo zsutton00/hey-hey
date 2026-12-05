@@ -78,6 +78,7 @@ export type {
 } from "./query/requestFailure";
 export {
   externalRecordKeys,
+  isExternalRecordRetrievalError,
   normalizeExternalRecordFilters,
 } from "./collections/externalRecords";
 export { externalRecordCurrentSourceKeys } from "./collections/externalRecordCurrentSources";

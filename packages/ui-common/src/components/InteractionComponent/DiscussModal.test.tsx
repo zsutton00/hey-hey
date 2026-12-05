@@ -458,7 +458,10 @@ const defaultProps = () => ({
 });
 
 const renderModal = (
-  overrides: Partial<ReturnType<typeof defaultProps>> = {},
+  overrides: Partial<
+    Omit<ReturnType<typeof defaultProps>, "focalEntity"> &
+      Pick<React.ComponentProps<typeof DiscussModal>, "focalEntity">
+  > = {},
 ) => {
   const props = { ...defaultProps(), ...overrides };
   const utils = render(
@@ -825,6 +828,39 @@ describe("DiscussModal submit and close behavior", () => {
 
     expect(props.onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ disableCodexSystemPrompt: true }),
+    );
+  });
+
+  it("uses the Codex default for record discussions even for administrators", async () => {
+    roleState.isOrganizationAdmin = true;
+    localStorage.setItem(
+      SURFACE_KEY,
+      JSON.stringify({
+        provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+        model: "gpt-5.6-sol",
+        reasoningEffort: "high",
+        fastMode: false,
+      } satisfies SurfaceSelection),
+    );
+    const { props } = renderModal({
+      focalEntity: {
+        kind: "entity",
+        entityType: EntityType.ExternalRecord,
+        entityId: "record-1",
+      },
+    });
+
+    expect(
+      screen.queryByTestId("discuss-disable-codex-system-prompt"),
+    ).toBeNull();
+    fireEvent.change(screen.getByTestId("mock-editor-input"), {
+      target: { value: "What changed in this pull request?" },
+    });
+    await userEvent.click(screen.getByTestId("discuss-modal-submit"));
+
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+    expect(props.onSubmit.mock.calls[0]?.[0]).not.toHaveProperty(
+      "disableCodexSystemPrompt",
     );
   });
 

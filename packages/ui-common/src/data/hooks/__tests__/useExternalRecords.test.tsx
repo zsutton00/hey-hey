@@ -161,6 +161,86 @@ describe("useExternalRecords", () => {
   });
 });
 
+describe("useExternalRecords while a new read loads", () => {
+  it("carries rows over to a new search only, never to another project", async () => {
+    const { wrapper } = setup();
+    const view = renderHook(
+      ({ projectId, query }) =>
+        useExternalRecords("org-1", projectId, { query }),
+      { wrapper, initialProps: { projectId: "project-1", query: "" } },
+    );
+    await waitFor(() => expect(view.result.current.data).toEqual([record]));
+    list.mockReturnValue(new Promise(() => {}));
+
+    view.rerender({ projectId: "project-1", query: "merge" });
+    expect(view.result.current).toMatchObject({
+      data: [record],
+      isShowingPreviousSearch: true,
+      isLoading: false,
+      isReady: false,
+      hasMore: false,
+    });
+
+    view.rerender({ projectId: "project-1", query: "merged" });
+    expect(view.result.current).toMatchObject({
+      data: [record],
+      isShowingPreviousSearch: true,
+    });
+
+    view.rerender({ projectId: "project-2", query: "merged" });
+    expect(view.result.current).toMatchObject({
+      data: [],
+      isShowingPreviousSearch: false,
+      isLoading: true,
+    });
+  });
+
+  it("does not bring earlier rows back after a failed search", async () => {
+    const { wrapper } = setup();
+    const view = renderHook(
+      ({ query }) => useExternalRecords("org-1", "project-1", { query }),
+      { wrapper, initialProps: { query: "" } },
+    );
+    await waitFor(() => expect(view.result.current.data).toEqual([record]));
+
+    list.mockRejectedValue(
+      Object.assign(new Error("server error"), { status: 500 }),
+    );
+    view.rerender({ query: "merge" });
+    await waitFor(() => expect(view.result.current.error).not.toBeNull());
+    expect(view.result.current.data).toEqual([]);
+    list.mockReturnValue(new Promise(() => {}));
+
+    view.rerender({ query: "merged" });
+
+    expect(view.result.current).toMatchObject({
+      data: [],
+      isShowingPreviousSearch: false,
+      isLoading: true,
+    });
+  });
+
+  it("does not report an earlier empty result for a search still loading", async () => {
+    list.mockResolvedValueOnce({
+      data: { data: { records: [], nextCursor: null } },
+    });
+    const { wrapper } = setup();
+    const view = renderHook(
+      ({ query }) => useExternalRecords("org-1", "project-1", { query }),
+      { wrapper, initialProps: { query: "nothing" } },
+    );
+    await waitFor(() => expect(view.result.current.isEmpty).toBe(true));
+    list.mockReturnValue(new Promise(() => {}));
+
+    view.rerender({ query: "merge" });
+
+    expect(view.result.current).toMatchObject({
+      isEmpty: false,
+      isLoading: true,
+    });
+  });
+});
+
 describe("useExternalRecords first load", () => {
   it("reports a failed first load as a list error, not a refresh error", async () => {
     list.mockRejectedValueOnce(

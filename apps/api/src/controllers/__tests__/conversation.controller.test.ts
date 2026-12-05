@@ -33,7 +33,10 @@ import { ExecutionGrantService } from '../../services/controller-authorization/e
 import { AgentOperationRegistryService } from '../../services/agent-operation/agent-operation-registry.service';
 import { AgentOperationSubmissionService } from '../../services/agent-operation/agent-operation-submission.service';
 import { AgentSessionId, MachineId, MessageId, UserId } from '../../types';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { canonicalizeJcs } from '../../core/websockets/trigger-canonicalization';
 import {
   AgentOperationKind,
@@ -1058,6 +1061,224 @@ describe('ConversationController', () => {
       });
     });
 
+    it('rejects an External Record handler paired with an ordinary payload before claiming the launch', async () => {
+      jest
+        .spyOn(conversationService, 'getConversationFromAdapter')
+        .mockResolvedValue(mockConversation);
+      jest
+        .spyOn(conversationService, 'getOwnerUserId')
+        .mockResolvedValue(ownerUserId);
+      agentSessionService.resolveStartRunConfiguration.mockResolvedValue({
+        type: 'CODING_SESSION',
+        version: 'v2',
+        model: 'gpt-5.6-luna',
+      });
+
+      await expect(
+        startConversationRun(
+          testIds.project,
+          testIds.conversation,
+          testIds.organization,
+          callerUserId,
+          {
+            ...buildRequestDto(),
+            handlerPromptType: 'external_record_agent',
+          },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(agentSessionService.claimStartRunLaunch).not.toHaveBeenCalled();
+      expect(agentOperationSubmission.submitPrepared).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'external_record_agent',
+        'persists the captured config and focal identity in the CLI queue',
+      ],
+      ['startup_session', 'rejects a mismatched handler before kickoff'],
+    ] as const)(
+      'External Record start with %s %s',
+      async (handlerPromptType) => {
+        const config = {
+          type: 'EXTERNAL_RECORD_AGENT',
+          version: 'v1',
+          model: 'gpt-5.6-luna',
+          externalRecordId: '11111111-1111-4111-8111-111111111111',
+          recordType: 'GITHUB_PULL_REQUEST',
+          launchRevision: 7,
+        } as const;
+        jest
+          .spyOn(conversationService, 'getConversationFromAdapter')
+          .mockResolvedValue({
+            ...mockConversation,
+            workflowAboutType: 'EXTERNAL_RECORD',
+            workflowAboutId: config.externalRecordId,
+          });
+        jest
+          .spyOn(conversationService, 'getOwnerUserId')
+          .mockResolvedValue(ownerUserId);
+        connectionManager.hasCliConnectionForUser.mockReturnValue(true);
+        messageService.addMessage.mockResolvedValue({} as any);
+        agentSessionService.resolveStartRunConfiguration.mockResolvedValue(
+          config,
+        );
+        const callerRecordId = '22222222-2222-4222-8222-222222222222';
+
+        const agentSessionId = randomUUID();
+        const request = buildRequestDto();
+        const start = startConversationRun(
+          testIds.project,
+          testIds.conversation,
+          testIds.organization,
+          callerUserId,
+          {
+            ...request,
+            agentSessionId,
+            contextMetadata: { ...request.contextMetadata, agentSessionId },
+            handlerPromptType,
+            initialMessage: { role: MessageType.User },
+            config: {
+              ...config,
+              externalRecordId: callerRecordId,
+              launchRevision: 99,
+            },
+            payload: {
+              promptType: 'external_record_agent',
+              entity: {
+                entityType: 'EXTERNAL_RECORD',
+                entityId: callerRecordId,
+              },
+              userMessage: 'Review the pull request.',
+            },
+          },
+        );
+
+        if (handlerPromptType !== 'external_record_agent') {
+          await expect(start).rejects.toBeInstanceOf(BadRequestException);
+          expect(
+            agentSessionService.claimStartRunLaunch,
+          ).not.toHaveBeenCalled();
+          expect(
+            agentOperationSubmission.submitPrepared,
+          ).not.toHaveBeenCalled();
+          expect(messageService.addMessage).not.toHaveBeenCalled();
+          expect(
+            triggerEmitter.emitConversationTriggerWithAck,
+          ).not.toHaveBeenCalled();
+          return;
+        }
+
+        await start;
+
+        const submitted =
+          agentOperationSubmission.submitPrepared.mock.calls[0]?.[0];
+        expect(submitted?.userMessage).toMatchObject({
+          type: 'USER',
+          data: { comment: 'Review the pull request.' },
+        });
+        const trigger = (submitted?.triggerMessage.data as SystemMessageData)
+          .triggersAgent;
+        const { validateTriggerPayload } = jest.requireActual<{
+          validateTriggerPayload(
+            promptType: 'start_run',
+            payload: unknown,
+          ): unknown;
+        }>(
+          '../../../../cli/src/server/conversation-dispatch/trigger-payload-schemas',
+        );
+        const parsed = validateTriggerPayload(
+          'start_run',
+          JSON.parse(JSON.stringify(trigger.payload)),
+        );
+        const { toStoredTriggerFrame } = jest.requireActual(
+          '../../../../cli/src/server/input-admission/input-admission-payload',
+        );
+        const { storedInput } = jest.requireActual(
+          '../../../../cli/src/server/input-admission/input-admission-codec',
+        );
+        const { InputAdmissionStore } = jest.requireActual(
+          '../../../../cli/src/server/input-admission/input-admission-store',
+        );
+        const { NOOP_LOGGER } = jest.requireActual(
+          '../../../../cli/src/server/logger',
+        );
+        const identity = {
+          key: trigger.operationId,
+          fingerprint: trigger.operationFingerprint,
+          agentSessionId,
+          runId: agentSessionId,
+          organizationId: testIds.organization,
+          projectId: testIds.project,
+          machineId: statusMachineId,
+          userId: callerUserId,
+          messageId: trigger.triggerMessageId,
+        };
+        const wireEvent = JSON.parse(JSON.stringify(trigger));
+        const directory = await mkdtemp(
+          join(tmpdir(), 'external-record-queue-'),
+        );
+        const paths = {
+          directory: join(directory, 'inputs'),
+          legacyStoreFile: join(directory, 'legacy.json'),
+        };
+
+        try {
+          const frame = toStoredTriggerFrame(
+            testIds.conversation,
+            wireEvent,
+            parsed,
+          );
+          const queue = new InputAdmissionStore(paths, NOOP_LOGGER);
+          await queue.writeSession(agentSessionId, {
+            records: [
+              {
+                ...identity,
+                ...storedInput('trigger_frame', 'operation', frame),
+                admissionId: randomUUID(),
+                sequence: 0,
+                state: 'queued',
+                admissionDisposition: 'queued',
+                turnId: null,
+                revision: 1,
+                projectedRevision: 0,
+                settlement: null,
+                settlementDelivered: false,
+              },
+            ],
+            quarantined: [],
+          });
+
+          const reopened = new InputAdmissionStore(paths, NOOP_LOGGER);
+          const { records, quarantined } =
+            await reopened.readSession(agentSessionId);
+          expect(quarantined).toEqual([]);
+          expect(records).toHaveLength(1);
+          const [record] = records;
+          expect(record).toMatchObject({
+            state: 'queued',
+            payload: {
+              signedEvent: wireEvent,
+              event: {
+                promptType: 'start_run',
+                payload: {
+                  handlerPromptType: 'external_record_agent',
+                  config,
+                  payload: {
+                    entity: {
+                      entityType: 'EXTERNAL_RECORD',
+                      entityId: config.externalRecordId,
+                    },
+                  },
+                },
+              },
+            },
+          });
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      },
+    );
+
     describe.skip('retired direct message and trigger-emitter assertions', () => {
       it('authors a SYSTEM triggersAgent message and acks dispatch on the happy path', async () => {
         jest
@@ -1262,6 +1483,8 @@ describe('ConversationController', () => {
           ).toHaveBeenCalledWith({
             organizationId: testIds.organization,
             agentSessionId: requestDto.agentSessionId,
+            projectId: testIds.project,
+            conversationId: testIds.conversation,
             taskMonitorId: requestDto.contextMetadata.taskMonitorId,
             config,
           });
@@ -2251,6 +2474,7 @@ describe('ConversationController', () => {
         ...buildRequestDto(),
         attachments,
         stagedBrowserTab,
+        handlerPromptType: 'task_refiner',
         payload: {
           promptType: 'task_refiner',
           payloadVersion: 1,

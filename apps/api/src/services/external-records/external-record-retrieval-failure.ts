@@ -1,10 +1,18 @@
 import { HttpException } from '@nestjs/common';
-import { IntegrationUnavailableException } from 'src/services/integrations/integration-unavailable.exception';
+import {
+  describeSafeError,
+  SafeErrorDescription,
+} from 'src/common/errors/safe-error-cause';
+import {
+  IntegrationFailureCause,
+  IntegrationUnavailableException,
+} from 'src/services/integrations/integration-unavailable.exception';
 
 /**
- * Allowlisted reasons a current-source retrieval can fail. Only these categories, the HTTP
- * status and a fixed diagnostic code are ever logged for a failure: a provider's message,
- * stack and response body can carry credentials or private content and are never serialized.
+ * Allowlisted reasons a current-source retrieval can fail. Only these categories, HTTP
+ * statuses, fixed codes and the underlying error's class are ever logged for a failure: a
+ * provider's message, stack and response body can carry credentials or private content and
+ * are never serialized.
  */
 export type ExternalRecordRetrievalCategory =
   | 'authentication'
@@ -20,7 +28,9 @@ export type ExternalRecordRetrievalCategory =
   | 'integration_unavailable'
   | 'integration_unconfigured';
 
-export interface ExternalRecordRetrievalDiagnostic {
+export interface ExternalRecordRetrievalDiagnostic
+  extends Partial<SafeErrorDescription>,
+    Partial<IntegrationFailureCause> {
   category: ExternalRecordRetrievalCategory;
   /** Stable, fixed code derived from the category, e.g. `GITHUB_READ_RATE_LIMIT`. */
   code: string;
@@ -37,6 +47,7 @@ export class ExternalRecordRetrievalFailure extends Error {
     category: ExternalRecordRetrievalCategory,
     status?: number,
     reason?: string,
+    cause?: IntegrationFailureCause,
   ) {
     const code = `EXTERNAL_RECORD_${(reason ?? category).toUpperCase()}`;
     super(`External Record retrieval failed: ${code}`);
@@ -45,6 +56,7 @@ export class ExternalRecordRetrievalFailure extends Error {
       category,
       code,
       ...(status === undefined ? {} : { status }),
+      ...cause,
     };
   }
 }
@@ -150,9 +162,8 @@ export function classifyProviderReadFailure(
 }
 
 /**
- * Translates a failed scoped integration lookup into a typed failure carrying only a fixed reason
- * and status. Anything that is not an {@link IntegrationUnavailableException} is reduced to
- * `integration_lookup_failed`; its text is never kept.
+ * Translates a failed scoped integration lookup into a typed failure carrying a fixed reason,
+ * a status and the underlying error's class and codes. The error's text is never kept.
  */
 export function translateIntegrationLookupFailure(
   error: unknown,
@@ -162,6 +173,7 @@ export function translateIntegrationLookupFailure(
       'integration_unavailable',
       error.getStatus(),
       `integration_${error.reason}`,
+      error.failureCause,
     );
   }
 
@@ -169,5 +181,6 @@ export function translateIntegrationLookupFailure(
     'integration_unavailable',
     error instanceof HttpException ? error.getStatus() : undefined,
     'integration_lookup_failed',
+    describeSafeError(error),
   );
 }

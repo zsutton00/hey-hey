@@ -10257,6 +10257,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "502":
+          description: The stored record cannot be read; display-safe message with the External Record identity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalRecordRetrievalErrorDto"
         "500":
           description: Internal Server Error
 

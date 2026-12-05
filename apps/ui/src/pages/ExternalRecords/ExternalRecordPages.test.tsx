@@ -1,3 +1,4 @@
+import { ModalProvider, useModal } from "@hey-hey/ui-common/context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -8,9 +9,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import React from "react";
+import i18n from "@hey-hey/ui-common/i18n";
+import { I18nextProvider } from "react-i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationItem } from "@hey-hey/ui-common/components/Notifications";
+import { WebPathService } from "@hey-hey/ui-common/services";
 import type {
   ConversationResponseDto,
   ExternalRecordDto,
@@ -19,6 +23,7 @@ import type {
   UnifiedGraphSearchResult,
 } from "@hey-hey/contracts/api";
 import { mapNotificationDto } from "../../../../../packages/ui-common/src/data/collections/notifications";
+import { ExternalRecordConversation } from "./ExternalRecordConversation";
 import { ExternalRecordPage } from "./ExternalRecordPage";
 import { ExternalRecordsPage } from "./ExternalRecordsPage";
 
@@ -111,28 +116,38 @@ const newClient = () =>
 /** A failure that may pass: the first try and every transient retry. */
 const TRANSIENT_ATTEMPTS = 4;
 
+function ActiveDiscussion() {
+  const request = useModal()?.currentModal;
+  return request?.type === "discuss" ? (
+    <output data-testid="active-discussion">{request.entityId}</output>
+  ) : null;
+}
+
 const mount = (
   path: string,
   extra?: React.ReactNode,
   client: QueryClient = newClient(),
 ) => {
   const view = render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route
-            path="/projects/:projectId/external-records"
-            element={<ExternalRecordsPage />}
-          />
-          <Route
-            path="/projects/:projectId/external-records/:externalRecordId"
-            element={<ExternalRecordPage />}
-          />
-          <Route path="*" element={extra ?? null} />
-        </Routes>
-        <Location />
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <ModalProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/projects/:projectId/external-records"
+              element={<ExternalRecordsPage />}
+            />
+            <Route
+              path="/projects/:projectId/external-records/:externalRecordId"
+              element={<ExternalRecordPage />}
+            />
+            <Route path="*" element={extra ?? null} />
+          </Routes>
+          <Location />
+        </MemoryRouter>
+      </QueryClientProvider>
+      <ActiveDiscussion />
+    </ModalProvider>,
   );
   return { ...view, client };
 };
@@ -245,7 +260,7 @@ const recordConversation = {
   version: 1,
   workflowName:
     "external_record_agent" as ConversationResponseDto["workflowName"],
-  workflowAboutType: "external-record",
+  workflowAboutType: "EXTERNAL_RECORD",
   workflowAboutId: record.id,
   title: "What changed in this merge?",
   createdAt: "2026-08-19T06:00:00.000Z",
@@ -285,6 +300,10 @@ beforeEach(() => {
 });
 
 describe("External Records list", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("applies every filter on the server and links rows by record identity", async () => {
     mount("/projects/project-1/external-records");
 
@@ -392,6 +411,157 @@ describe("External Records list", () => {
       await screen.findByTestId("external-record-envelope"),
     ).toBeInTheDocument();
   });
+
+  it("renders only the new rows as ten pages of 100 are appended", async () => {
+    const PAGE_COUNT = 10;
+    const PAGE_SIZE = 100;
+    let renamed = new Map<number, string>();
+    api.listExternalRecords.mockImplementation(
+      async ({ cursor }: { cursor?: string }) => {
+        const pageIndex = Number(cursor ?? 0);
+        const records = Array.from({ length: PAGE_SIZE }, (_, offset) => {
+          const index = pageIndex * PAGE_SIZE + offset;
+          const displayLabel = renamed.get(index);
+          return buildRecord(index, displayLabel ? { displayLabel } : {});
+        });
+        const isLast = pageIndex === PAGE_COUNT - 1;
+        return page(records, isLast ? null : `${pageIndex + 1}`);
+      },
+    );
+    // Each row builds its own link once per render.
+    const rowRenders = vi.spyOn(WebPathService, "externalRecord");
+    const expectCount = (text: string) =>
+      waitFor(
+        () =>
+          expect(
+            screen.getByTestId("external-records-count"),
+          ).toHaveTextContent(text),
+        { timeout: 10_000 },
+      );
+    const renderedRecordIds = () =>
+      [...document.querySelectorAll("[data-external-record-id]")].map((row) =>
+        row.getAttribute("data-external-record-id"),
+      );
+    const expectedIds = Array.from(
+      { length: PAGE_COUNT * PAGE_SIZE },
+      (_, index) => `record-${index}`,
+    );
+
+    mount("/projects/project-1/external-records");
+    await expectCount("100 shown");
+
+    for (let loaded = 2; loaded <= PAGE_COUNT; loaded += 1) {
+      rowRenders.mockClear();
+      const loadMore = screen.getByTestId("external-records-load-more");
+      // A repeat click before the list re-renders must not restart the read.
+      fireEvent.click(loadMore);
+      fireEvent.click(loadMore);
+      await expectCount(
+        loaded === PAGE_COUNT ? "1000 records" : `${loaded * PAGE_SIZE} shown`,
+      );
+
+      expect(api.listExternalRecords).toHaveBeenCalledTimes(loaded);
+      expect(rowRenders).toHaveBeenCalledTimes(PAGE_SIZE);
+    }
+    expect(renderedRecordIds()).toEqual(expectedIds);
+
+    renamed = new Map([[250, "Renamed after refresh"]]);
+    rowRenders.mockClear();
+    fireEvent.click(screen.getByTestId("external-records-refresh"));
+
+    expect(
+      await screen.findByText("Renamed after refresh", {}, { timeout: 10_000 }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("external-records-refresh")).toBeEnabled(),
+    );
+    expect(api.listExternalRecords).toHaveBeenCalledTimes(PAGE_COUNT * 2);
+    // Only the page holding the changed row renders again.
+    expect(rowRenders).toHaveBeenCalledTimes(PAGE_SIZE);
+    expect(renderedRecordIds()).toEqual(expectedIds);
+    rowRenders.mockRestore();
+  }, 60_000);
+
+  /**
+   * Two loaded pages with `record-2` focused at the end of the first. The
+   * returned refresh reads a newer record, which pushes it onto the second.
+   */
+  const focusPageBoundaryRecord = async () => {
+    let newer: ExternalRecordDto[] = [];
+    api.listExternalRecords.mockImplementation(
+      async ({ cursor }: { cursor?: string }) => {
+        const records = [
+          ...newer,
+          buildRecord(1),
+          buildRecord(2),
+          buildRecord(3),
+        ];
+        return cursor === "page-2"
+          ? page(records.slice(2), null)
+          : page(records.slice(0, 2), "page-2");
+      },
+    );
+    const { client } = mount("/projects/project-1/external-records");
+    fireEvent.click(await screen.findByTestId("external-records-load-more"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("external-record-row")).toHaveLength(3),
+    );
+    act(() => screen.getAllByTestId("external-record-row-link")[1].focus());
+
+    // A background read, which unlike the Refresh button leaves focus alone.
+    return async () => {
+      newer = [buildRecord(0)];
+      await act(() => client.refetchQueries());
+      await waitFor(() =>
+        expect(screen.getAllByTestId("external-record-row")).toHaveLength(4),
+      );
+    };
+  };
+
+  it("keeps a focused record's link focused when a refresh moves it to the next page", async () => {
+    const refresh = await focusPageBoundaryRecord();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+
+    await refresh();
+
+    const link = screen.getAllByTestId("external-record-row-link")[2];
+    expect(link).toHaveFocus();
+    expect(link).toHaveAttribute(
+      "href",
+      "/projects/project-1/external-records/record-2",
+    );
+    // Restoring focus must not scroll the view.
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    focus.mockRestore();
+
+    fireEvent.click(link);
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/projects/project-1/external-records/record-2",
+    );
+  });
+
+  it.each([
+    [
+      "to another control",
+      () => screen.getByTestId("external-records-search").focus(),
+      () => screen.getByTestId("external-records-search"),
+    ],
+    [
+      "out of every control",
+      () => screen.getAllByTestId("external-record-row-link")[1].blur(),
+      () => document.body,
+    ],
+  ])(
+    "does not take focus back after the user moves it %s",
+    async (_destination, moveFocus, expectedFocus) => {
+      const refresh = await focusPageBoundaryRecord();
+      act(moveFocus);
+
+      await refresh();
+
+      expect(expectedFocus()).toHaveFocus();
+    },
+  );
 
   it("keeps loaded rows openable when Refresh fails, then retries without duplicates", async () => {
     const firstPage = [buildRecord(1), buildRecord(2)];
@@ -669,6 +839,157 @@ describe("External Records list", () => {
     );
   });
 
+  const type = (value: string) =>
+    fireEvent.change(screen.getByTestId("external-records-search"), {
+      target: { value },
+    });
+
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("searches once after typing pauses, keeping current rows until the results arrive", async () => {
+    mount("/projects/project-1/external-records");
+    await screen.findByTestId("external-record-row");
+    api.listExternalRecords.mockClear();
+    const match = buildRecord(7);
+    let answer: (value: ReturnType<typeof page>) => void = () => {};
+    api.listExternalRecords.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    vi.useFakeTimers();
+
+    const typed = "hey-hey/ui #7";
+    for (let length = 1; length <= typed.length; length += 1) {
+      type(typed.slice(0, length));
+      await advance(100);
+    }
+    expect(api.listExternalRecords).not.toHaveBeenCalled();
+
+    await advance(300);
+    expect(api.listExternalRecords).toHaveBeenCalledTimes(1);
+    expect(api.listExternalRecords).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: typed }),
+      expect.anything(),
+    );
+    expect(screen.getByTestId("external-record-row")).toHaveAttribute(
+      "data-external-record-id",
+      record.id,
+    );
+    expect(screen.getByTestId("external-records-list")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(
+      screen.getByTestId("external-records-searching"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("external-records-count")).toBeNull();
+    expect(screen.queryByTestId("external-records-loading")).toBeNull();
+
+    answer(page([match], null));
+    await advance(10);
+    expect(screen.getByTestId("external-record-row")).toHaveAttribute(
+      "data-external-record-id",
+      match.id,
+    );
+    expect(screen.getByTestId("external-records-list")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    expect(screen.queryByTestId("external-records-searching")).toBeNull();
+
+    type("");
+    await advance(300);
+    expect(screen.getByTestId("external-record-row")).toHaveAttribute(
+      "data-external-record-id",
+      record.id,
+    );
+  });
+
+  it("applies a filter change at once, without the previous selection's rows", async () => {
+    mount("/projects/project-1/external-records");
+    await screen.findByTestId("external-record-row");
+    api.listExternalRecords.mockReturnValueOnce(new Promise(() => {}));
+    vi.useFakeTimers();
+
+    fireEvent.change(screen.getByTestId("external-records-provider-filter"), {
+      target: { value: "GITHUB" },
+    });
+    await advance(0);
+
+    expect(api.listExternalRecords).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: "GITHUB" }),
+      expect.anything(),
+    );
+    expect(screen.getByTestId("external-records-loading")).toBeInTheDocument();
+    expectListHidden();
+  });
+
+  it.each([
+    ["external-records-provider-filter", "GITHUB", { provider: "GITHUB" }],
+    [
+      "external-records-type-filter",
+      "GITHUB_PULL_REQUEST",
+      { recordType: "GITHUB_PULL_REQUEST" },
+    ],
+    [
+      "external-records-start-date-filter",
+      "2026-08-01",
+      { startDate: new Date("2026-08-01T00:00:00.000").toISOString() },
+    ],
+    [
+      "external-records-end-date-filter",
+      "2026-08-31",
+      { endDate: new Date("2026-08-31T23:59:59.999").toISOString() },
+    ],
+  ])(
+    "sends one request with the pending text when %s changes",
+    async (filterTestId, value, expected) => {
+      mount("/projects/project-1/external-records");
+      await screen.findByTestId("external-record-row");
+      api.listExternalRecords.mockClear();
+      vi.useFakeTimers();
+
+      type("#314");
+      await advance(100);
+      expect(api.listExternalRecords).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByTestId(filterTestId), {
+        target: { value },
+      });
+      await advance(0);
+      expect(api.listExternalRecords).toHaveBeenCalledTimes(1);
+
+      await advance(1000);
+      expect(api.listExternalRecords).toHaveBeenCalledTimes(1);
+      expect(api.listExternalRecords.mock.calls[0][0]).toEqual({
+        organizationId: "org-1",
+        projectId: "project-1",
+        query: "#314",
+        limit: 100,
+        ...expected,
+      });
+    },
+  );
+
+  it.each([403, 500])(
+    "drops the previous rows when a new search fails with %s, and loads the next one from skeletons",
+    async (status) => {
+      mount("/projects/project-1/external-records");
+      await screen.findByTestId("external-record-row");
+
+      api.listExternalRecords.mockRejectedValue(httpError(status));
+      type("merge");
+      await screen.findByTestId("external-records-error");
+      expectListHidden();
+
+      api.listExternalRecords.mockReturnValueOnce(new Promise(() => {}));
+      type("merged");
+      await screen.findByTestId("external-records-loading");
+      expectListHidden();
+    },
+  );
+
   it("labels the observation date it filters on, separately from the source update", async () => {
     const observedAt = "2026-08-19T12:00:00.000Z";
     const sourceUpdatedAt = "2026-08-16T12:00:00.000Z";
@@ -912,6 +1233,30 @@ describe("External Record detail", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/projects/project-1/external-records/record-314",
     );
+  });
+
+  it("shows the shared retrieval message for a record that cannot be read", async () => {
+    api.findOneExternalRecord.mockRejectedValue(
+      Object.assign(httpError(502), {
+        response: {
+          status: 502,
+          data: {
+            externalRecordId: "record-314",
+            message: CURRENT_SOURCE_ERROR,
+          },
+        },
+      }),
+    );
+    mount("/projects/project-1/external-records/record-314");
+
+    expect(
+      await screen.findByTestId("external-record-unreadable"),
+    ).toHaveTextContent(new RegExp(`^${CURRENT_SOURCE_ERROR}$`));
+    expectRecordHidden();
+    expect(
+      screen.queryByTestId("external-record-error"),
+    ).not.toBeInTheDocument();
+    expect(api.getExternalRecordCurrentSource).not.toHaveBeenCalled();
   });
 
   it("distinguishes not-found from other failures", async () => {
@@ -1209,7 +1554,7 @@ describe("External Record viewer", () => {
     ).toBeInTheDocument();
   });
 
-  it("reads conversations scoped to this External Record, with starting disabled", async () => {
+  it("reads conversations scoped to this External Record", async () => {
     conversations.useConversations.mockReturnValue(
       conversationsResult([
         recordConversation,
@@ -1236,15 +1581,33 @@ describe("External Record viewer", () => {
       "org-1",
       "project-1",
       expect.objectContaining({
-        workflowAboutType: "external-record",
+        workflowAboutType: "EXTERNAL_RECORD",
         workflowAboutId: "record-314",
       }),
     );
+    fireEvent.click(screen.getByTestId("external-record-conversation-start"));
+    expect(screen.getByTestId("active-discussion")).toHaveTextContent(
+      "record-314",
+    );
+  });
+  it("renders the record discussion start action in Spanish", async () => {
+    const spanish = i18n.cloneInstance({ lng: "es" });
+    render(
+      <I18nextProvider i18n={spanish}>
+        <ModalProvider>
+          <MemoryRouter>
+            <ExternalRecordConversation
+              organizationId="org-1"
+              projectId="project-1"
+              externalRecordId={record.id}
+            />
+          </MemoryRouter>
+        </ModalProvider>
+      </I18nextProvider>,
+    );
+
     expect(
-      screen.getByTestId("external-record-conversation-input"),
-    ).toBeDisabled();
-    expect(
-      screen.getByTestId("external-record-conversation-send"),
-    ).toBeDisabled();
+      await screen.findByRole("button", { name: "Iniciar una conversación" }),
+    ).toBeVisible();
   });
 });

@@ -6,6 +6,7 @@ import {
   IntegrationState,
   IntegrationType,
 } from '@hey-hey/contracts/api/models';
+import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { OrganizationGuard } from 'src/auth/guards/organization.guard';
 import { ProjectAccessGuard } from 'src/auth/guards/project-access.guard';
@@ -20,6 +21,8 @@ import {
   mergedPullRequestPayload,
   stubGitHubClient,
 } from 'src/services/external-records/__tests__/github-pull-request.fixture';
+import { ConfigEncryptionService } from 'src/services/config-encryption.service';
+import { GitHubOAuthService } from 'src/services/integrations/github-oauth.service';
 import { IntegrationService } from 'src/services/integrations/integration.service';
 import { ExternalRecordController } from '../external-record.controller';
 import { ExternalRecordService } from '../external-record.service';
@@ -394,6 +397,191 @@ describe('GET external-records/:id/current-source through the production filter'
       spies.forEach((spy) => spy.mockRestore());
     },
   );
+
+  describe('the cause of a failed integration lookup', () => {
+    const sentinel = 'SENTINEL-lookup-secret-91c4';
+    // A real service holding a key that cannot open the stored value.
+    const encryption = new ConfigEncryptionService({
+      createFromEnvironment: () => ({
+        getProviderType: () => 'test',
+        getCurrentVersion: () => 'v1',
+        getKey: jest.fn().mockResolvedValue(Buffer.alloc(32, 1)),
+      }),
+    } as never);
+    const undecryptable = {
+      _encrypted: true,
+      data: Buffer.from(sentinel).toString('base64'),
+      iv: Buffer.alloc(16).toString('base64'),
+      tag: Buffer.alloc(16).toString('base64'),
+    };
+    const row = {
+      id: 'integration-1',
+      type: IntegrationType.Github,
+      state: IntegrationState.Active,
+      organizationId: 'org-1',
+      config: {},
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    function lookupFailureLog(
+      findFirst: jest.Mock,
+      oauth: Partial<GitHubOAuthService> = {},
+      update: jest.Mock = jest.fn(),
+    ) {
+      const integrations = new IntegrationService(
+        { integration: { findFirst, update } } as never,
+        encryption,
+        {} as never,
+        {} as never,
+        oauth as GitHubOAuthService,
+      );
+
+      return async () => {
+        const errorLog = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => undefined);
+        app = await appFor(
+          { kind: 'success', data: mergedPullRequestPayload },
+          { integrations },
+        );
+
+        const response = await request(app.getHttpServer()).get(url);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual(expectedBody);
+        expect(lastGitHub.factory).not.toHaveBeenCalled();
+        const calls = [...errorLog.mock.calls];
+        errorLog.mockRestore();
+
+        return {
+          calls,
+          failure: calls.find(
+            ([message]) =>
+              message === 'External Record current-source retrieval failed',
+          )?.[1],
+        };
+      };
+    }
+
+    const databaseError = new Prisma.PrismaClientKnownRequestError(sentinel, {
+      code: 'P2010',
+      clientVersion: 'test',
+      meta: { code: '42P01' },
+    });
+
+    it('names the error class and database codes', async () => {
+      const read = lookupFailureLog(jest.fn().mockRejectedValue(databaseError));
+
+      const { failure } = await read();
+
+      expect(failure).toMatchObject({
+        code: 'EXTERNAL_RECORD_INTEGRATION_LOOKUP_FAILED',
+        errorName: 'PrismaClientKnownRequestError',
+        errorCode: 'P2010',
+        databaseCode: '42P01',
+      });
+      expect(inspect(failure)).not.toContain(sentinel);
+    });
+
+    it.each([
+      ['while checking token expiry', { token: undecryptable }],
+      [
+        'while reading the token for the provider call',
+        // Decrypts for the expiry check, then fails on the second read.
+        { token: 'plain' },
+      ],
+    ])('reports a decryption failure %s as decryption', async (_n, config) => {
+      const decrypt = jest.spyOn(encryption, 'decryptConfig');
+      if (config.token === 'plain') {
+        const real = ConfigEncryptionService.prototype.decryptConfig;
+        decrypt
+          .mockImplementationOnce(real.bind(encryption))
+          .mockImplementationOnce((_config, type, organizationId) =>
+            real.call(
+              encryption,
+              { token: undecryptable },
+              type,
+              organizationId,
+            ),
+          );
+      }
+      const read = lookupFailureLog(
+        jest.fn().mockResolvedValue({ ...row, config }),
+      );
+
+      const { failure } = await read();
+
+      expect(failure).toMatchObject({
+        code: 'EXTERNAL_RECORD_INTEGRATION_DECRYPTION_FAILED',
+        errorName: 'ConfigDecryptionError',
+      });
+      decrypt.mockRestore();
+    });
+
+    const expiring = {
+      token: 'old',
+      refreshToken: 'r',
+      tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
+    };
+
+    it('records why GitHub refused a token refresh, even when saving that fails', async () => {
+      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: 'bad_refresh_token',
+            error_description: sentinel,
+          }),
+          { status: 200 },
+        ),
+      );
+      const environment = jest.replaceProperty(process, 'env', {
+        ...process.env,
+        GITHUB_CLIENT_ID: 'client',
+        GITHUB_CLIENT_SECRET: 'secret',
+      });
+      const read = lookupFailureLog(
+        jest.fn().mockResolvedValue({ ...row, config: expiring }),
+        new GitHubOAuthService(),
+        jest.fn().mockRejectedValue(databaseError),
+      );
+
+      const { failure, calls } = await read();
+
+      expect(failure).toMatchObject({
+        code: 'EXTERNAL_RECORD_INTEGRATION_TOKEN_REFRESH_FAILED',
+        errorName: 'GitHubTokenRefreshRejectedError',
+        providerStatus: 200,
+        providerError: 'bad_refresh_token',
+      });
+      expect(calls).toContainEqual([
+        'Could not record a GitHub token refresh failure',
+        expect.objectContaining({ errorCode: 'P2010' }),
+      ]);
+      expect(inspect(calls, { depth: null })).not.toContain(sentinel);
+      fetchSpy.mockRestore();
+      environment.restore();
+    });
+
+    it('names the deployment setting a token refresh could not find', async () => {
+      const environment = jest.replaceProperty(process, 'env', {
+        ...process.env,
+        GITHUB_CLIENT_ID: '',
+      });
+      const read = lookupFailureLog(
+        jest.fn().mockResolvedValue({ ...row, config: expiring }),
+        new GitHubOAuthService(),
+      );
+
+      const { failure } = await read();
+
+      expect(failure).toMatchObject({
+        errorName: 'GitHubOAuthSettingMissingError',
+        missingSetting: 'GITHUB_CLIENT_ID',
+      });
+      environment.restore();
+    });
+  });
 
   it('logs the fixed code for an integration without a token', async () => {
     const spy = jest.spyOn(Logger.prototype, 'error');
