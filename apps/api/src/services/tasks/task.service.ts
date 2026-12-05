@@ -262,6 +262,12 @@ type ChildCounts = {
 };
 
 const INCIDENT_AGENT_EDGE_TYPES = new Set<string>(Object.values(AgentEdgeType));
+/** The linked work-item ids found for each source item. */
+interface LinkedTaskMatches {
+  matches: Map<string, Set<string>>;
+  truncatedSeedIds: Set<string>;
+}
+
 const TRAVERSAL_ONLY_INCIDENT_EDGE_TYPES = new Set<RelationshipType>([
   RelationshipType.ProposedTogether,
 ]);
@@ -1833,6 +1839,10 @@ export class TaskService {
    * Work items joined to each source item by a link of the given types, in
    * either direction. The graph supplies only the links; which items may be
    * returned is decided here. Child counts are not computed.
+   *
+   * `rankedNeighbors` first keeps the graph's top-ranked neighbors of each
+   * source item, chosen over every authored link and entity type, and applies
+   * the link and work-item types to those.
    */
   async findLinkedByItemIds(
     organizationId: OrganizationId,
@@ -1841,6 +1851,7 @@ export class TaskService {
     edgeTypes: readonly RelationshipType[],
     userToken: string | null,
     taskTypes?: string[],
+    rankedNeighbors = false,
   ): Promise<Map<TaskId, LinkedWorkItems>> {
     if (!userToken) {
       throw new BadRequestException(
@@ -1848,17 +1859,23 @@ export class TaskService {
       );
     }
 
-    let links: Awaited<ReturnType<TaskService['findIncidentEdges']>>;
-    let matches: Map<string, Set<string>>;
+    let links: LinkedTaskMatches;
     try {
-      links = await this.findIncidentEdges(
-        organizationId,
-        projectId,
-        itemIds,
-        edgeTypes,
-        userToken,
-      );
-      matches = this.matchLinkedTaskIds(links.edges, itemIds, 'TASK');
+      links = rankedNeighbors
+        ? await this.findRankedLinkMatches(
+            organizationId,
+            projectId,
+            itemIds,
+            edgeTypes,
+            userToken,
+          )
+        : await this.findLinkMatches(
+            organizationId,
+            projectId,
+            itemIds,
+            edgeTypes,
+            userToken,
+          );
     } catch (error) {
       this.logger.error('[findLinkedByItemIds] graph link lookup failed', {
         organizationId,
@@ -1875,7 +1892,7 @@ export class TaskService {
     }
 
     const linkedIds = [
-      ...new Set([...matches.values()].flatMap((ids) => [...ids])),
+      ...new Set([...links.matches.values()].flatMap((ids) => [...ids])),
     ];
     const linked =
       linkedIds.length > 0
@@ -1889,11 +1906,79 @@ export class TaskService {
       itemIds.map((itemId) => [
         itemId,
         {
-          items: linked.filter((item) => matches.get(itemId)?.has(item.id)),
+          items: linked.filter((item) =>
+            links.matches.get(itemId)?.has(item.id),
+          ),
           truncated: links.truncatedSeedIds.has(itemId),
         },
       ]),
     );
+  }
+
+  /** Every link of the given types. */
+  private async findLinkMatches(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    itemIds: TaskId[],
+    edgeTypes: readonly RelationshipType[],
+    userToken: string,
+  ): Promise<LinkedTaskMatches> {
+    const { edges, truncatedSeedIds } = await this.findIncidentEdges(
+      organizationId,
+      projectId,
+      itemIds,
+      edgeTypes,
+      userToken,
+    );
+
+    return {
+      matches: this.matchLinkedTaskIds(edges, itemIds, 'TASK'),
+      truncatedSeedIds,
+    };
+  }
+
+  /**
+   * Links of the given types to each item's top-ranked neighbors. The request
+   * names every authored label, as the entity-context read does, because the
+   * graph ranks neighbors over the whole set it is asked for.
+   */
+  private async findRankedLinkMatches(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    itemIds: TaskId[],
+    edgeTypes: readonly RelationshipType[],
+    userToken: string,
+  ): Promise<LinkedTaskMatches> {
+    const response = await this.graphsClient.readIncidentEdges(
+      organizationId,
+      projectId,
+      {
+        seedEntityIds: itemIds,
+        relationshipTypes: [...AGENT_EDGE_LABELS, 'AGENT_LINKED'],
+      },
+      userToken,
+    );
+
+    const requestedTypes = new Set<string>(edgeTypes);
+    const matches = new Map<string, Set<string>>();
+    const truncatedSeedIds = new Set<string>();
+    // Matched group by group: a link between two source items counts only for
+    // the one that kept the other as a neighbor.
+    for (const group of response.groups) {
+      const edges = (group.relationships ?? [])
+        .map(graphRelationshipToAgentEdge)
+        .filter((edge) => edge !== null)
+        .filter((edge) => requestedTypes.has(edge.type));
+      const seedId = group.seedEntityId;
+      const groupMatches = this.matchLinkedTaskIds(edges, [seedId], 'TASK');
+      matches.set(seedId, groupMatches.get(seedId) ?? new Set<string>());
+
+      if (group.neighborTotal > TaskService.TASK_EDGES_PAGE_SIZE) {
+        truncatedSeedIds.add(seedId);
+      }
+    }
+
+    return { matches, truncatedSeedIds };
   }
 
   /**

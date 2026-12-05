@@ -223,7 +223,7 @@ type WorkItem {
   hasProposalSupport: Boolean
   id: ID!
   initiativeId: String
-  linkedItems(linkTypes: [EdgeType!]!, types: [String!]): LinkedWorkItems
+  linkedItems(linkTypes: [EdgeType!]!, rankedNeighbors: Boolean, types: [String!]): LinkedWorkItems
   name: String!
   nearestFeature: WorkItem
   organizationId: String!

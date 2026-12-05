@@ -186,10 +186,12 @@ export class WorkItemLoaders {
     itemId: TaskId,
     edgeTypes: RelationshipType[],
     types: string[] | undefined,
+    rankedNeighbors: boolean,
   ): Promise<LinkedWorkItems> {
     const key = JSON.stringify([
       [...edgeTypes].sort(),
       types ? [...types].sort() : null,
+      rankedNeighbors,
     ]);
     let loader = this.linkedLoaders.get(key);
     if (!loader) {
@@ -202,6 +204,7 @@ export class WorkItemLoaders {
           edgeTypes,
           userToken,
           types,
+          rankedNeighbors,
         );
         this.rememberWithoutChildCounts(
           [...linked.values()].flatMap((result) => result.items),

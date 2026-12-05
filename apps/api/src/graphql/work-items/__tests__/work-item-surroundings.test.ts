@@ -328,6 +328,51 @@ describe('WorkItem surroundings', () => {
     expect(prisma.db.task.groupBy).toHaveBeenCalledTimes(1);
   });
 
+  // The graph ranks 101 neighbors and returns 100 of them.
+  it.each([
+    { neighborhood: '101 Features', others: [], shown: 100 },
+    // The bug takes one of the places, so another Feature falls past the cutoff.
+    { neighborhood: 'a bug and 100 Features', others: [CHILD_BUG], shown: 99 },
+  ])(
+    'shows only the ranked neighbors among $neighborhood',
+    async ({ others, shown }) => {
+      const features = Array.from({ length: 101 - others.length }, (_, index) =>
+        id(3000 + index),
+      );
+      rows.push(
+        ...features.map((featureId) => row(featureId, 'FEATURE', null)),
+      );
+      const kept = [...others, ...features].slice(0, 100);
+      graphsClient.readIncidentEdges.mockResolvedValueOnce({
+        groups: [
+          {
+            seedEntityId: LOOSE,
+            neighborTotal: 101,
+            relationships: kept.map((target) => ({
+              ...link('RELATED_TO', LOOSE, target),
+              properties: { reasoning: '' },
+            })),
+            endpoints: [],
+          },
+        ],
+      });
+
+      const body = await list(
+        [LOOSE],
+        `linkedItems(linkTypes: [RelatedTo], types: ["FEATURE"], rankedNeighbors: true) {
+           truncated items { id }
+         }`,
+      );
+      rows.splice(-features.length);
+
+      expect(body.errors).toBeUndefined();
+      const { linkedItems } = byId(body, LOOSE);
+      expect(ids(linkedItems.items)).toEqual(features.slice(0, shown).sort());
+      expect(linkedItems.truncated).toBe(true);
+      expect(agentEdgeClient.findIncident).not.toHaveBeenCalled();
+    },
+  );
+
   it('returns every child and link of a busy item', async () => {
     const body = await list(
       [BUSY],

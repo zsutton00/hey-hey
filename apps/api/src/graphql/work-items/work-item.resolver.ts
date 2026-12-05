@@ -468,8 +468,9 @@ export class WorkItemResolver {
 
   /**
    * Work items joined to this one by a link of `linkTypes`, in either
-   * direction; limited to work-item `types` when given. Null, with an error,
-   * when the links cannot be read.
+   * direction; limited to work-item `types` when given. `rankedNeighbors`
+   * looks only at the item's 100 top-ranked neighbors of any entity type.
+   * Null, with an error, when the links cannot be read.
    */
   @ResolveField('linkedItems', () => LinkedWorkItemsNode, { nullable: true })
   async linkedItems(
@@ -478,6 +479,8 @@ export class WorkItemResolver {
     @Args('linkTypes', { type: () => [AgentEdgeType] })
     linkTypes: AgentEdgeType[],
     @Args('types', { type: () => [String], nullable: true }) types?: string[],
+    @Args('rankedNeighbors', { type: () => Boolean, nullable: true })
+    rankedNeighbors?: boolean,
   ): Promise<{ items: TaskResponseDto[]; truncated: boolean }> {
     // Rejects an empty list, as the list read's relatedTo filter does.
     const edgeTypes = normalizeEdgeTypeFilter(linkTypes) ?? [];
@@ -486,6 +489,7 @@ export class WorkItemResolver {
       workItem.id as TaskId,
       edgeTypes,
       types,
+      rankedNeighbors ?? false,
     );
   }
 
