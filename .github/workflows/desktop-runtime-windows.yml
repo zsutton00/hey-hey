@@ -85,10 +85,18 @@ jobs:
       - name: Install build tools
         run: |
           python -m pip install meson==1.6.1 ninja==1.11.1.3
-          choco install winflexbison3 --version 2.5.25 --no-progress -y
+          $zip = Join-Path $env:RUNNER_TEMP 'winflexbison.zip'
+          Invoke-WebRequest -OutFile $zip -MaximumRetryCount 3 -TimeoutSec 120 `
+            https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip
+          if ((Get-FileHash $zip).Hash -ne '8d324b62be33604b2c45ad1dd34ab93d722534448f55a16ca7292de32b6ac135') {
+            throw 'CHECKSUM_MISMATCH: winflexbison'
+          }
+          Expand-Archive $zip "$env:RUNNER_TEMP\winflexbison"
+          "$env:RUNNER_TEMP\winflexbison" >> $env:GITHUB_PATH
           $toolchain = (Select-String -Path apps/graph-search/rust-toolchain.toml -Pattern '^channel = "(.+)"').Matches[0].Groups[1].Value
           rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
       - name: Build the runtime
+        timeout-minutes: 60
         run: pwsh scripts/desktop-runtime/build-win32.ps1 "$env:RUNNER_TEMP\runtime"
       - name: Fetch the pinned model
         shell: bash
