@@ -1,3 +1,4 @@
+import { ExternalRecordsModule } from '../modules/external-records/external-records.module';
 import { HttpModule } from '@nestjs/axios';
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
@@ -13,6 +14,7 @@ import { DOMAIN_EXPORTS, DOMAIN_SERVICES } from './domain.providers';
     HttpModule,
     ConfigModule,
     PrismaModule,
+    ExternalRecordsModule,
     DomainEventModule,
     RedisModule,
   ],

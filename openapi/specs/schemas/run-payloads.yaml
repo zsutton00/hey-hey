@@ -19,6 +19,7 @@ LocalPromptType:
     - verification_plan
     - child_task_updates
     - entity_conversation
+    - external_record_agent
     - goal_pm
     - set_splitting
     - free_form
@@ -326,6 +327,7 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadStartupSession"
     - $ref: "#/RunCreatePayloadPlanExecution"
     - $ref: "#/RunCreatePayloadEntityConversation"
+    - $ref: "#/RunCreatePayloadExternalRecordAgent"
     - $ref: "#/RunCreatePayloadGoalPm"
     - $ref: "#/RunCreatePayloadFreeForm"
     - $ref: "#/RunCreatePayloadDebug"
@@ -375,6 +377,7 @@ RunCreatePayload:
       startup_session: "#/RunCreatePayloadStartupSession"
       plan_execution: "#/RunCreatePayloadPlanExecution"
       entity_conversation: "#/RunCreatePayloadEntityConversation"
+      external_record_agent: "#/RunCreatePayloadExternalRecordAgent"
       goal_pm: "#/RunCreatePayloadGoalPm"
       free_form: "#/RunCreatePayloadFreeForm"
       debug: "#/RunCreatePayloadDebug"
@@ -470,6 +473,9 @@ RunCreatePayloadEntityConversation:
           enum:
             - entity_conversation
     - $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalEntityConversationPromptPayload"
+
+RunCreatePayloadExternalRecordAgent:
+  $ref: "../local/openapi.yaml#/components/schemas/RunCreatePayloadExternalRecordAgent"
 
 RunCreatePayloadGoalPm:
   allOf:

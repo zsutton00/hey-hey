@@ -2,6 +2,8 @@
   "syntaxVersion": "V1",
   "supportedPaths": [
     "entity.id",
+    "entity.recordType",
+    "entity.revision",
     "entity.name",
     "entity.title",
     "entity.type",
@@ -64,6 +66,14 @@
       {
         "path": "entity.id",
         "description": "Focal entity identifier."
+      },
+      {
+        "path": "entity.recordType",
+        "description": "External Record type."
+      },
+      {
+        "path": "entity.revision",
+        "description": "Current durable External Record revision."
       },
       {
         "path": "entity.name",

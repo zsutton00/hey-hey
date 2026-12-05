@@ -1260,6 +1260,25 @@ export class ConversationController implements IConversationControllerSpec {
       );
 
       const isWorkflowArm = requestDto.workflowName != null;
+      if (
+        !isWorkflowArm &&
+        (!requestDto.handlerPromptType ||
+          requestDto.handlerPromptType !== requestDto.payload?.promptType)
+      ) {
+        this.logger.warn(
+          'Turn-firing start rejected for missing or mismatched prompt types',
+          {
+            conversationId,
+            agentSessionId: requestDto.agentSessionId,
+            handlerPromptType: requestDto.handlerPromptType,
+            payloadPromptType: requestDto.payload?.promptType,
+          },
+        );
+        throw new BadRequestException(
+          'Turn-firing starts require matching handler and payload prompt types',
+        );
+      }
+
       // The CLI sequences this workflow itself, so the workflow service gets no kickoff.
       const workflowOwner = isWorkflowArm
         ? this.workflowOwnership.ownerOf(requestDto.workflowName)
@@ -1292,10 +1311,46 @@ export class ConversationController implements IConversationControllerSpec {
         await this.agentSessionService.resolveStartRunConfiguration({
           organizationId,
           agentSessionId: requestDto.agentSessionId,
+          projectId,
+          conversationId,
           taskMonitorId: requestDto.contextMetadata.taskMonitorId,
           config: requestDto.config,
         });
       const startRunConfig = resolvedStartRunConfig ?? requestDto.config;
+
+      if (
+        requestDto.payload?.promptType === 'external_record_agent' &&
+        resolvedStartRunConfig?.type !== 'EXTERNAL_RECORD_AGENT'
+      ) {
+        this.logger.warn(
+          'External Record prompt rejected without persisted launch scope',
+          { conversationId, agentSessionId: requestDto.agentSessionId },
+        );
+        throw new BadRequestException(
+          'External Record prompts require a persisted record-scoped session',
+        );
+      }
+      if (startRunConfig?.type === 'EXTERNAL_RECORD_AGENT') {
+        if (
+          isWorkflowArm ||
+          requestDto.payload?.promptType !== 'external_record_agent' ||
+          conversation.workflowAboutType !== 'EXTERNAL_RECORD' ||
+          conversation.workflowAboutId !== startRunConfig.externalRecordId
+        ) {
+          this.logger.warn(
+            'External Record start rejected for invalid prompt or conversation scope',
+            {
+              conversationId,
+              agentSessionId: requestDto.agentSessionId,
+              handlerPromptType: requestDto.handlerPromptType,
+              payloadPromptType: requestDto.payload?.promptType,
+            },
+          );
+          throw new BadRequestException(
+            'External Record start requires its record-scoped conversation and prompt',
+          );
+        }
+      }
 
       // A launch belongs to a Plan either through its Task Monitor (persisted
       // worktree) or through the Plan it was launched from (the Plan's own
@@ -1524,10 +1579,34 @@ export class ConversationController implements IConversationControllerSpec {
         userKickoffMessage = buildUserKickoff(reservedIds.messageId);
       }
 
+      if (startRunConfig?.type === 'EXTERNAL_RECORD_AGENT') {
+        this.logger.log(
+          'Forwarding persisted External Record launch context to CLI',
+          {
+            conversationId,
+            agentSessionId: requestDto.agentSessionId,
+            externalRecordId: startRunConfig.externalRecordId,
+            launchRevision: startRunConfig.launchRevision,
+          },
+        );
+      }
+
       const triggerPayload: AgentTriggerStartRun['payload'] =
         startControllerInputs({
           ...requestDto,
           ...(startRunConfig !== undefined ? { config: startRunConfig } : {}),
+          ...(startRunConfig?.type === 'EXTERNAL_RECORD_AGENT' &&
+          requestDto.payload?.promptType === 'external_record_agent'
+            ? {
+                payload: {
+                  ...requestDto.payload,
+                  entity: {
+                    entityType: 'EXTERNAL_RECORD',
+                    entityId: startRunConfig.externalRecordId,
+                  },
+                },
+              }
+            : {}),
         }).payload;
 
       this.logger.debug(

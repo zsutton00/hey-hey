@@ -67,6 +67,26 @@ export * from "./collections/organizationsDirectory";
 export * from "./collections/adminOrganizationDetail";
 export * from "./collections/adminOrganizationMembers";
 export * from "./collections/projectMetrics";
+export {
+  describeRequestFailure,
+  isMissing,
+  isRefusedOrMissing,
+} from "./query/requestFailure";
+export type {
+  RequestFailureCategory,
+  RequestFailureCause,
+} from "./query/requestFailure";
+export {
+  externalRecordKeys,
+  isExternalRecordRetrievalError,
+  normalizeExternalRecordFilters,
+} from "./collections/externalRecords";
+export { externalRecordCurrentSourceKeys } from "./collections/externalRecordCurrentSources";
+export type { ExternalRecordCurrentSource } from "./collections/externalRecordCurrentSources";
+export type {
+  ExternalRecordFilters,
+  NormalizedExternalRecordFilters,
+} from "./collections/externalRecords";
 export type { ProjectMetricsQueryParams } from "./collections/projectMetrics";
 export { ControllerAuthorizationPromptHost } from "./controllerAuthorization/controllerAuthorizationPrompt";
 export {

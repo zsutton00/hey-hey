@@ -1011,6 +1011,7 @@ export class AgentSessionContinuationService {
     const config = await this.agentSessions.resolveStartRunConfiguration({
       organizationId: scope.organizationId,
       agentSessionId: original.agentSessionId,
+      projectId: scope.projectId,
       taskMonitorId: original.contextMetadata.taskMonitorId,
       config: original.config,
     });

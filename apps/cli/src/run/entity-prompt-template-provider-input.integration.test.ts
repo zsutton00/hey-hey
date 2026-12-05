@@ -213,7 +213,7 @@ const resolveProviderInput = async (entry: CanonicalCase) => {
           syntaxVersion: EntityPromptTemplateSyntaxVersion.V1,
           content,
           ownershipSource: { scope: 'CANONICAL' },
-          revisionId: 'canonical-heading-revision',
+          revisionId: '00000000-0000-4000-8000-000000000001',
           revisionNumber: 4,
           lifecycleState: EntityPromptTemplateEffectiveDtoLifecycleStateEnum.Published,
           validationStatus: EntityPromptTemplateEffectiveDtoValidationStatusEnum.Valid,

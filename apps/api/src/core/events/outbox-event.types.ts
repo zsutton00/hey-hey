@@ -25,6 +25,8 @@ import {
   OrganizationClosedEvent,
   GitHubWebhookAcceptedEvent,
   HelpContentChangedEvent,
+  ExternalRecordCreatedEvent,
+  ExternalRecordUpdatedEvent,
   TaskContentChangedEventPayload,
 } from '@hey-hey/contracts/api/models';
 import { ExecutionContext } from 'src/types/execution-context';
@@ -541,6 +543,14 @@ interface WorkflowFailedEvent
 
 // Discriminated union of all supported events
 export type OutboxEventData =
+  | GeneratedDomainEventOutboxData<
+      ExternalRecordCreatedEvent,
+      'external_record'
+    >
+  | GeneratedDomainEventOutboxData<
+      ExternalRecordUpdatedEvent,
+      'external_record'
+    >
   | ConversationCreatedEvent
   | ConversationUpdatedEvent
   | MessageCreatedEvent
