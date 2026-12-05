@@ -142,7 +142,7 @@ async function copyApiPackageTree(production, target) {
         continue;
       }
       copied.add(path);
-      const installedSource = realpathSync(installed);
+      const installedSource = realpathSync.native(installed);
       queue.push(installedSource);
       const destination = join(target, path);
       if (name === contractName) {
@@ -189,7 +189,9 @@ async function copyApiDependencies(staging, target) {
     { cwd: production },
   );
 
-  await copyApiPackageTree(production, target);
+  // Package paths are compared as text. The native form expands Windows short names such as
+  // RUNNER~1, which a temporary directory can carry and a resolved link does not.
+  await copyApiPackageTree(realpathSync.native(production), target);
 }
 
 export async function copyWorkers(runtime, staging) {
