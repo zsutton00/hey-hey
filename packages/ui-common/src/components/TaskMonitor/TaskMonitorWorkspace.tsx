@@ -44,10 +44,7 @@ import {
 } from "./TaskMonitorCapsuleButtons";
 import { TaskMonitorApplyToUnstartedTasks } from "./TaskMonitorApplyToUnstartedTasks";
 import { TaskMonitorCommandOutcomeAlert } from "./TaskMonitorCommandOutcomeAlert";
-import {
-  ActiveSessionHeading,
-  TaskMonitorInspectorView,
-} from "./TaskMonitorInspectorView";
+import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
 import {
   TaskMonitorGuidanceSetting,
   TaskMonitorSettingsSection,
@@ -926,17 +923,6 @@ export const TaskMonitorWorkspace = ({
               overflow: "hidden",
             }}
           >
-            <Typography
-              variant="h6"
-              data-testid="task-monitor-steps-heading"
-              sx={{
-                display: { xs: "block", lg: tasksOpen ? "block" : "none" },
-                px: 2,
-                pt: 1,
-              }}
-            >
-              {results ? "Results" : "Tasks"}
-            </Typography>
             <Stack
               data-testid="task-monitor-steps-rail"
               alignItems="center"
@@ -1011,7 +997,9 @@ export const TaskMonitorWorkspace = ({
                           ) ?? unstartedNodes[0]
                         ).launchConfiguration
                       }
-                      unstartedTaskCount={unstartedNodes.length}
+                      unstartedConfigurations={unstartedNodes.map(
+                        (node) => node.launchConfiguration,
+                      )}
                       allowedLaunchMethods={
                         monitorKind?.allowedLaunchMethods ?? []
                       }
@@ -1092,7 +1080,6 @@ export const TaskMonitorWorkspace = ({
               </Box>
             ) : (
               <>
-                <ActiveSessionHeading />
                 <Alert
                   severity="info"
                   data-testid="task-monitor-inspector-empty-selection"
