@@ -98,6 +98,13 @@ jobs:
       - name: Build the runtime
         timeout-minutes: 60
         run: pwsh scripts/desktop-runtime/build-win32.ps1 "$env:RUNNER_TEMP\runtime"
+      - name: Keep the built runtime for diagnosing a failed check
+        if: startsWith(github.ref, 'refs/heads/windows-test/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-runtime-UNVERIFIED-win32-x64
+          path: ${{ runner.temp }}/runtime
+          retention-days: 3
       - name: Fetch the pinned model
         shell: bash
         run: bash apps/graph-search/scripts/fetch-model.sh "$RUNNER_TEMP/model"
