@@ -254,8 +254,7 @@ async function resign(path) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "$certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Hey Hey runtime smoke' -CertStoreLocation Cert:\\CurrentUser\\My",
-    "try { Set-AuthenticodeSignature -LiteralPath $env:HEYHEY_SMOKE_SIGN_TARGET -Certificate $certificate | Out-Null }",
-    "finally { Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $certificate.Thumbprint) }",
+    "try { Set-AuthenticodeSignature -LiteralPath $env:HEYHEY_SMOKE_SIGN_TARGET -Certificate $certificate | Out-Null } finally { Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $certificate.Thumbprint) }",
   ].join("; ");
   await exec(
     "powershell.exe",
