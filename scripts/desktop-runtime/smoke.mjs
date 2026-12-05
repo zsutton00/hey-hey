@@ -256,10 +256,17 @@ async function resign(path) {
     "$certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Hey Hey runtime smoke' -CertStoreLocation Cert:\\CurrentUser\\My",
     "try { Set-AuthenticodeSignature -LiteralPath $env:HEYHEY_SMOKE_SIGN_TARGET -Certificate $certificate | Out-Null } finally { Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $certificate.Thumbprint) }",
   ].join("; ");
+  // Windows PowerShell started from PowerShell 7 inherits a module path that
+  // keeps it from loading its own certificate drive.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => name.toUpperCase() !== "PSMODULEPATH",
+    ),
+  );
   await exec(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", script],
-    { env: { ...process.env, HEYHEY_SMOKE_SIGN_TARGET: path } },
+    { env: { ...env, HEYHEY_SMOKE_SIGN_TARGET: path } },
   );
 }
 
