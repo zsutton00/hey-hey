@@ -19,6 +19,9 @@ import {
   buildExternalRecordAgentPrompt,
   readLoadedExternalRecord,
 } from '../prompts/external-record-agent';
+import { reportChangedFilesTool } from '../submission-tools/report-changed-files-tool';
+import { requestAgentSessionServiceScopeTool } from '../service-scope-request/service-scope-tool';
+import { requestAgentSessionWorktreeAttachTool } from '../worktree-attach-request/worktree-attach-tool';
 import type { WorkflowAboutReader } from '../submission-tools/search-messages-proxy';
 
 export class ExternalRecordAgentHandler implements UserLaunchablePromptTypeHandler<RunCreatePayloadExternalRecordAgent> {
@@ -34,11 +37,20 @@ export class ExternalRecordAgentHandler implements UserLaunchablePromptTypeHandl
   public readonly mcpToolUseCase = 'general';
   public readonly additionalAllowedTools = ['get_external_record_current_source'];
   public readonly addUserMessage = defaultAddUserMessage;
+  public readonly submissionTools: EntityConversationHandler['submissionTools'];
 
   public constructor(
     private readonly workflowAboutReader: WorkflowAboutReader,
-    public readonly submissionTools: EntityConversationHandler['submissionTools'],
-  ) {}
+    conversationTools: EntityConversationHandler['submissionTools'],
+  ) {
+    // Discussion only: no repository access, and so no changed files to report.
+    const repositoryWorkTools: EntityConversationHandler['submissionTools'] = [
+      reportChangedFilesTool,
+      requestAgentSessionServiceScopeTool,
+      requestAgentSessionWorktreeAttachTool,
+    ];
+    this.submissionTools = conversationTools.filter((tool) => !repositoryWorkTools.includes(tool));
+  }
 
   public async prepare(
     run: AgenticSession,
