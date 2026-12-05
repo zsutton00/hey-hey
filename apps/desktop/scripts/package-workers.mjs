@@ -4,6 +4,7 @@ import { cp, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shortenModuleNames } from './short-module-names.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const api = join(repo, 'apps/api');
@@ -152,6 +153,9 @@ async function copyApiPackageTree(production, target) {
         await copy(join(contracts, 'dist/cjs'), join(destination, 'dist/cjs'), {
           runtimeOnly: true,
         });
+        if (process.platform === 'win32') {
+          await shortenModuleNames(join(destination, 'dist/cjs'));
+        }
       } else {
         await copy(installedSource, destination, {
           excluded: [join(installedSource, 'node_modules')],

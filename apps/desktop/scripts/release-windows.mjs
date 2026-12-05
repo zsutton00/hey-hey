@@ -77,6 +77,21 @@ async function assemble(appDirectory, runtimeSource, release, staging) {
   await verifyRuntime(runtime, release);
 }
 
+// Windows limits a path to 259 characters. Setup writes below
+// C:\Users\<up to 20>\AppData\Local\Programs\Hey Hey\, which takes up to 61.
+const MAX_PAYLOAD_PATH = 198;
+
+async function assertInstallablePaths(payload) {
+  const paths = await readdir(payload, { recursive: true });
+  const tooLong = paths.filter((path) => path.length > MAX_PAYLOAD_PATH);
+  if (tooLong.length > 0) {
+    const longest = tooLong.reduce((a, b) => (b.length > a.length ? b : a));
+    throw new Error(
+      `PATH_TOO_LONG: ${tooLong.length} packaged paths exceed ${MAX_PAYLOAD_PATH} characters; longest ${longest.length}: ${longest}`,
+    );
+  }
+}
+
 async function main([version, runtime, destination]) {
   if (
     process.platform !== 'win32' ||
@@ -108,6 +123,7 @@ async function main([version, runtime, destination]) {
 
     const appDirectory = join(staging, 'payload');
     await assemble(appDirectory, resolve(runtime), version, staging);
+    await assertInstallablePaths(appDirectory);
 
     await mkdir(output);
     const installer = join(output, `HeyHey-Setup-${version}-win32-x64.exe`);
