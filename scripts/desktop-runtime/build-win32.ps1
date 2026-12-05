@@ -147,6 +147,9 @@ try {
   $msysPackage = ($msysRuntime -replace '\\', '/')
   $valkeySource = (Join-Path $work 'valkey-7.2.16') -replace '\\', '/'
   Invoke-Msys "pacman -U --noconfirm `"`$(cygpath -u '$msysPackage')`""
+  # Processes left running on the replaced runtime (pacman's gpg-agent, for one)
+  # share memory with new ones and make fork fail. Stop them all.
+  Get-Process | Where-Object { $_.Path -like "$msysRoot\*" } | Stop-Process -Force
   Invoke-Msys 'pacman -S --needed --noconfirm gcc make pkgconf && gcc --version | head -1 && make --version | head -1'
   $runtimeDll = Join-Path $msysRoot 'usr\bin\msys-2.0.dll'
   $runtimeCheck = Join-Path $work 'msys2-runtime'
