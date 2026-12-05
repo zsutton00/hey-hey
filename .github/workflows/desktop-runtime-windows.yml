@@ -140,9 +140,9 @@ jobs:
             if ((& "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-cli.exe" -p 6390 PING) -eq 'PONG') { break }
             Start-Sleep -Milliseconds 200
           }
-          if (!(Get-Process -Id $env:VALKEY_PID -ErrorAction SilentlyContinue)) {
+          if ($server.HasExited) {
             Get-Content "$env:RUNNER_TEMP\valkey.log"
-            throw "The bundled Valkey server $env:VALKEY_PID exited before the tests"
+            throw "The bundled Valkey server $($server.Id) exited before the tests"
           }
           pnpm exec jest --runInBand --forceExit --runTestsByPath $env:CONFORMANCE_TESTS.Split(' ')
       - name: Accept a bundled Valkey server that has already exited
