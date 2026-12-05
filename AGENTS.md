@@ -15,6 +15,7 @@ Get explicit user approval before adding or tightening any rule that blocks an o
 - If asked only to commit, commit without running checks.
 - In a linked worktree, OpenAPI generation resolves the matching `openapi/.worktrees/<worktree>` first, then the main checkout. Set `HEY_HEY_OPENAPI_ROOT` only to pin a source deliberately.
 - After editing, run `pnpm exec prettier --write <changed files>`. Claude Code does this via a hook; other agents do it by hand. Pass file paths, never a directory: formatting a directory rewrites unrelated files.
+- Don't prefix commands with `cd`; pass paths instead (`git -C <dir>`). `cd` with `git` triggers a permission prompt.
 
 ## Command cost
 
