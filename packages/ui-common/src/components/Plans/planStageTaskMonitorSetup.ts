@@ -34,7 +34,6 @@ export interface PlanStageTaskMonitorProvenance {
   projectId: string;
   planId: string;
   planWorktreeBranch: string | null;
-  planParentTaskId: string;
   planLabel: string;
   stageId: string;
   stageLabel: string;
@@ -162,11 +161,8 @@ export const composePlanStageTaskMonitorSetup = (
 ): PlanStageTaskMonitorSetupResult => {
   const messages: string[] = [];
   validateSource(input, messages);
-  if (!input.plan.parentTaskId) {
-    messages.push("Task Monitor creation requires a parent Feature.");
-  }
   const graph = buildCanonicalPlanTaskGraph(input.tasks, messages);
-  if (messages.length > 0 || !graph || !input.plan.parentTaskId) {
+  if (messages.length > 0 || !graph) {
     return { ok: false, error: { code: "invalid-source", messages } };
   }
   const executableTaskIds = new Set(
@@ -202,7 +198,6 @@ export const composePlanStageTaskMonitorSetup = (
         projectId: input.projectId,
         planId: input.plan.id,
         planWorktreeBranch: input.configuration.worktreeBranch,
-        planParentTaskId: input.plan.parentTaskId,
         planLabel: input.plan.name.trim(),
         stageId: input.stage.id,
         stageLabel: input.stage.name.trim(),

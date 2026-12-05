@@ -205,3 +205,5 @@ export {
   useVisualArtifacts,
   type VisualArtifactsRead,
 } from "./hooks/useVisualArtifacts";
+
+export { openItemsApiKey } from "./openItemsMapping";

@@ -20,8 +20,7 @@ export type PlanStageTaskMonitorCreateOrReopenState =
   | { status: "created"; monitorId: string }
   | { status: "error"; message: string };
 
-export interface UsePlanStageTaskMonitorCreateOrReopenOptions
-  extends PlanStageTaskMonitorSourceContext {
+export interface UsePlanStageTaskMonitorCreateOrReopenOptions extends PlanStageTaskMonitorSourceContext {
   definition: TaskMonitorExecutionDefinition | null;
   userMessage?: string;
   enabled?: boolean;
@@ -32,16 +31,15 @@ export interface UsePlanStageTaskMonitorCreateOrReopenResult {
 }
 
 const missingContextMessage =
-  "Organization, project, plan, Plan feature parent, and stage context are required before a Task Monitor can be opened.";
+  "Organization, project, plan, and stage context are required before a Task Monitor can be opened.";
 
 const hasSourceContext = (
-  context: PlanStageTaskMonitorSourceContext
+  context: PlanStageTaskMonitorSourceContext,
 ): boolean =>
   [
     context.organizationId,
     context.projectId,
     context.planId,
-    context.planParentTaskId,
     context.stageId,
     context.planLabel,
     context.stageLabel,
@@ -83,7 +81,7 @@ const createRelationship = async ({
 const linkNewMonitor = async (
   context: PlanStageTaskMonitorSourceContext,
   monitorId: string,
-  definition: TaskMonitorExecutionDefinition
+  definition: TaskMonitorExecutionDefinition,
 ): Promise<void> => {
   await Promise.all([
     createRelationship({
@@ -110,7 +108,7 @@ const linkNewMonitor = async (
         targetEntityType: AgentEdgeEndpointEntityType.Task,
         reasoning:
           "The Task Monitor selected-work plan contains this Task and must remain discoverable from its context.",
-      })
+      }),
     ),
   ]);
 };
@@ -119,7 +117,6 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
   organizationId,
   projectId,
   planId,
-  planParentTaskId,
   stageId,
   planLabel,
   stageLabel,
@@ -133,7 +130,6 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
       organizationId,
       projectId,
       planId,
-      planParentTaskId,
       stageId,
       planLabel,
       stageLabel,
@@ -143,12 +139,11 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
       createdBySessionId,
       organizationId,
       planId,
-      planParentTaskId,
       planLabel,
       projectId,
       stageId,
       stageLabel,
-    ]
+    ],
   );
   const hasContext = hasSourceContext(sourceContext);
   const { createTask } = useWorkItems(
@@ -158,12 +153,12 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
     undefined,
     {
       enabled: false,
-    }
+    },
   );
   const [state, setState] = useState<PlanStageTaskMonitorCreateOrReopenState>(
     hasContext
       ? { status: "idle" }
-      : { status: "blocked", message: missingContextMessage }
+      : { status: "blocked", message: missingContextMessage },
   );
   const processedOperation = useRef<string | null>(null);
   const operationKey = useMemo(
@@ -173,13 +168,12 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
             organizationId: sourceContext.organizationId,
             projectId: sourceContext.projectId,
             planId: sourceContext.planId,
-            planParentTaskId: sourceContext.planParentTaskId,
             stageId: sourceContext.stageId,
             definition,
             userMessage,
           })
         : null,
-    [definition, sourceContext, userMessage]
+    [definition, sourceContext, userMessage],
   );
 
   const createMonitor = useCallback(() => {
@@ -187,7 +181,7 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
 
     setState({ status: "creating" });
     void createTask(
-      buildPlanStageTaskMonitorCreateDto(sourceContext, definition)
+      buildPlanStageTaskMonitorCreateDto(sourceContext, definition),
     )
       .then(async (monitor) => {
         setState({ status: "linking" });
@@ -196,7 +190,7 @@ export const usePlanStageTaskMonitorCreateOrReopen = ({
           sourceContext.organizationId,
           sourceContext.projectId,
           monitor.id,
-          userMessage
+          userMessage,
         );
         setState({ status: "created", monitorId: monitor.id });
       })

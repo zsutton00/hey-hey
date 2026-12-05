@@ -2686,6 +2686,18 @@ export class EntityContextService {
         };
       }
 
+      if (task?.type === 'TASK_MONITOR' && task.parentTask?.type === 'PLAN') {
+        return {
+          planContext: {
+            parentPlan: canonicalTaskEntry({
+              ...task.parentTask,
+              type: 'PLAN',
+            }),
+          },
+          planResidentFeatureSeedId: task.parentTask.parentTaskId,
+        };
+      }
+
       if (task?.type === 'PLAN_STAGE' && task.parentTask?.type === 'PLAN') {
         const siblingRows = await this.prisma.db.task.findMany({
           where: {
