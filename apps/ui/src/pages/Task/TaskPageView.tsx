@@ -27,6 +27,7 @@ import {
   type PlanContextEntryDto,
   type TaskResponseDto,
   type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 import {
   CapsuleAction,
@@ -118,10 +119,17 @@ export interface TaskPageViewProps {
   project: { id: string; name?: string } | null | undefined;
   taskServiceIds: string[];
   workItemTypeDefinition?: WorkItemTypeDefinitionDto;
-  activeChildTypeDefinition?: WorkItemTypeDefinitionDto;
+  activeChildTypeDefinition?: WorkItemTypeListingDefinitionDto;
+  newChildSectionSelection: WorkItemSectionSelection;
   workItemSectionSelection: WorkItemSectionSelection;
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
-  activeWorkItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
+  activeWorkItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
 
   // capability flags / loading
   isPlatformAdmin: boolean;
@@ -206,6 +214,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   taskServiceIds,
   workItemTypeDefinition,
   activeChildTypeDefinition,
+  newChildSectionSelection,
   workItemSectionSelection,
   workItemTypeDefinitions,
   activeWorkItemTypeDefinitions,
@@ -973,15 +982,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
               onSubmit={onSubmitNewTask}
               isLoading={isCreatingChildTask}
               initiativeId={initiativeId}
-              sectionSelection={
-                activeChildTypeKey && selectedChildTypeDefinition
-                  ? {
-                      status: "resolved",
-                      typeKey: activeChildTypeKey,
-                      sections: selectedChildTypeDefinition.sections,
-                    }
-                  : { status: "unavailable", reason: "unresolved" }
-              }
+              sectionSelection={newChildSectionSelection}
             />
           )}
           <Dialog

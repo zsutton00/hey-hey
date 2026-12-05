@@ -40,7 +40,7 @@ import {
   type EvalSessionStatus,
   OpenItemGoalTrackedWorkFilter,
   TargetEntityType,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
   type WorkItemTypeEffectiveSource,
 } from "@hey-hey/contracts/api";
 import {
@@ -520,7 +520,10 @@ type OpenItemRowProps = {
   monitorSignal?: TaskMonitorRowSignal;
   outputAttentionState?: AgentSessionOutputAttentionState;
   conversationPhase?: Parameters<typeof ConversationPhaseIndicator>[0]["phase"];
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
   workItemTypeSources: ReadonlyMap<string, WorkItemTypeEffectiveSource>;
   onToggleChildren: (itemKey: string) => void;
   allowClose?: boolean;

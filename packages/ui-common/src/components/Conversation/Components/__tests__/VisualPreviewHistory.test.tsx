@@ -111,30 +111,37 @@ vi.mock("../../../AgentSession/runtime/hooks/useCliRequired", () => ({
 vi.mock("../../../../data/hooks/useSecondaryActions", () => ({
   useSecondaryActions: () => ({ actions: [], isLoading: false }),
 }));
-vi.mock("../../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      {
-        definition: {
-          key: "mockup",
-          name: "Mockup",
-          sections: [],
-          role: "project-info",
+vi.mock("../../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        {
+          definition: {
+            key: "mockup",
+            name: "Mockup",
+            sections: [],
+            role: "project-info",
+          },
         },
+      ],
+      isLoading: false,
+    }),
+    useWorkItemTypeByKey: () => ({
+      workItemTypeDefinition: {
+        key: "mockup",
+        name: "Mockup",
+        sections: [],
+        role: "project-info",
       },
-    ],
-    isLoading: false,
-  }),
-  useWorkItemTypeByKey: () => ({
-    workItemTypeDefinition: {
-      key: "mockup",
-      name: "Mockup",
-      sections: [],
-      role: "project-info",
-    },
-    isLoading: false,
-  }),
-}));
+      isLoading: false,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../../data/hooks/useWorkItemTypes"),
+  );
+});
 vi.mock("../../../../contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "user" }, isAuthenticated: true }),
 }));

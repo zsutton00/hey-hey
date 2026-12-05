@@ -16,7 +16,7 @@ import {
 } from "../../utils/entityIcons";
 import {
   useMentionWorkItemTypeKey,
-  useWorkItemTypeByKey,
+  useWorkItemTypeListing,
 } from "../../data/hooks/useWorkItemTypes";
 import { navigateToEntity } from "../../components/WebUtils/navigateToEntity";
 import type { SearchEntity } from "./types";
@@ -91,7 +91,7 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
     isWorkItem ? mention.entityType : undefined,
   );
   const typeKey = mentionType.typeKey;
-  const typeQuery = useWorkItemTypeByKey(
+  const typeQuery = useWorkItemTypeListing(
     isWorkItem ? ctx?.organizationId : undefined,
     isWorkItem ? ctx?.projectId : undefined,
     isWorkItem ? typeKey : undefined,
@@ -100,8 +100,8 @@ export const MentionBadgeInner: React.FC<MentionBadgeInnerProps> = ({
     isWorkItem && typeKey && typeQuery.isFetched && !typeQuery.error
       ? resolveWorkItemIconPresentation(
           typeKey,
-          typeQuery.workItemTypeDefinition,
-          typeQuery.workItemTypeSummary?.effectiveSource,
+          typeQuery.workItemTypeListing?.definition,
+          typeQuery.workItemTypeListing?.effectiveSource,
         )
       : undefined;
   const IconComponent = isWorkItem

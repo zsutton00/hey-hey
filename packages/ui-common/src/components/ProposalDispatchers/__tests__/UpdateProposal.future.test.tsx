@@ -91,29 +91,36 @@ vi.mock("../useEntityData", () => ({
     error: null,
   }),
 }));
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useMentionWorkItemTypeKey: (
-    _org: string,
-    _project: string,
-    kind: string,
-  ) => ({ typeKey: kind?.toUpperCase(), isResolved: true }),
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
-  useWorkItemTypes: () => ({
-    workItemTypes: mocks.definitions.map((definition) => ({
-      definition,
-      status: "ACTIVE",
-      projectId: "project",
-    })),
-    isLoading: false,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useMentionWorkItemTypeKey: (
+      _org: string,
+      _project: string,
+      kind: string,
+    ) => ({ typeKey: kind?.toUpperCase(), isResolved: true }),
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
+    useWorkItemTypes: () => ({
+      workItemTypes: mocks.definitions.map((definition) => ({
+        definition,
+        status: "ACTIVE",
+        projectId: "project",
+      })),
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 vi.mock("../../../data/hooks/useProposal", () => ({
   useProposal: (_org: string, _project: string, proposalId: string) => ({
     proposal: mocks.proposals.get(proposalId) ?? mocks.proposal,

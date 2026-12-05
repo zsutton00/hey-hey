@@ -1,7 +1,13 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import type { AxiosRequestConfig } from "axios";
 import { captureRequestOptions } from "../core/requestInitiator";
 import type {
+  WorkItemTypeListingDto,
+  OrganizationsOrganizationIdProjectsProjectIdWorkItemTypeSummariesGet200Response,
   WorkItemTypeSummaryDto,
   WorkItemTypeLifecycleStatus,
   OrganizationsOrganizationIdProjectsProjectIdWorkItemTypesGet200Response,
@@ -19,13 +25,15 @@ export type WorkItemTypesFilters = {
 /**
  * Prefix tree for work-item-type reads. Invalidating `all` (or the bare
  * `["workItemTypes"]` root) covers the catalog and every by-key read beneath
- * it. There is exactly one catalog key per project; status subsets are a
- * `select` over it, never a second request.
+ * it. There is exactly one listing key and one full catalog key per project;
+ * status subsets are a `select` over them, never a second request.
  */
 export const workItemTypeKeys = {
   root: () => ["workItemTypes"] as const,
   all: (organizationId: string, projectId: string) =>
     ["workItemTypes", organizationId, projectId] as const,
+  listing: (organizationId: string, projectId: string) =>
+    [...workItemTypeKeys.all(organizationId, projectId), "listing"] as const,
   catalog: (organizationId: string, projectId: string) =>
     [...workItemTypeKeys.all(organizationId, projectId), "catalog"] as const,
   byKey: (organizationId: string, projectId: string, typeKey: string) =>
@@ -77,6 +85,40 @@ async function fetchWorkItemTypes(
   return data as WorkItemTypeSummaryDto[];
 }
 
+async function fetchWorkItemTypeListing(
+  organizationId: string,
+  projectId: string,
+  signal: AbortSignal,
+): Promise<WorkItemTypeListingDto[]> {
+  logger.info("data_core", "[workItemTypes] Fetch work item type listing", {
+    organizationId,
+    projectId,
+  });
+
+  const response =
+    await dataClient.request<OrganizationsOrganizationIdProjectsProjectIdWorkItemTypeSummariesGet200Response>(
+      {
+        ...captureRequestOptions(),
+        signal,
+        method: "GET",
+        url: `/organizations/${organizationId}/projects/${projectId}/work-item-type-summaries`,
+      },
+    );
+
+  const data = response.data?.data;
+
+  if (!Array.isArray(data)) {
+    logger.warn("data_core", "[workItemTypes] Unexpected listing format", {
+      organizationId,
+      projectId,
+      dataType: typeof data,
+    });
+    throw new Error("Work item type listing response is not a list.");
+  }
+
+  return data;
+}
+
 async function fetchWorkItemTypeByKey(
   organizationId: string,
   projectId: string,
@@ -98,23 +140,42 @@ async function fetchWorkItemTypeByKey(
   return response.data.data ?? null;
 }
 
-export function filterWorkItemTypes(
-  workItemTypes: WorkItemTypeSummaryDto[],
-  filters: WorkItemTypesFilters,
-): WorkItemTypeSummaryDto[] {
+export function filterWorkItemTypes<
+  T extends { status: WorkItemTypeLifecycleStatus },
+>(workItemTypes: T[], filters: WorkItemTypesFilters): T[] {
   const { status } = filters;
   return status
     ? workItemTypes.filter((workItemType) => workItemType.status === status)
     : workItemTypes;
 }
 
+export function workItemTypeListingQueryOptions(
+  organizationId: string,
+  projectId: string,
+) {
+  const queryKey: QueryKey = workItemTypeKeys.listing(
+    organizationId,
+    projectId,
+  );
+  return queryOptions({
+    ...dataLayerQueryPolicy,
+    queryKey,
+    queryFn: ({ signal }) =>
+      fetchWorkItemTypeListing(organizationId, projectId, signal),
+  });
+}
+
 export function workItemTypeCatalogQueryOptions(
   organizationId: string,
   projectId: string,
 ) {
+  const queryKey: QueryKey = workItemTypeKeys.catalog(
+    organizationId,
+    projectId,
+  );
   return queryOptions({
     ...dataLayerQueryPolicy,
-    queryKey: workItemTypeKeys.catalog(organizationId, projectId),
+    queryKey,
     queryFn: ({ signal }) =>
       fetchWorkItemTypes(organizationId, projectId, {
         ...captureRequestOptions(),

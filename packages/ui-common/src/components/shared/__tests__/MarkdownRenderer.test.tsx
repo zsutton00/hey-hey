@@ -128,12 +128,21 @@ vi.mock("../../../data/hooks/useWorkItemGraph", () => ({
   useWorkItemGraph: hookMocks.useWorkItemGraph,
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../../../data/hooks/useWorkItemTypes")
-  >()),
-  useWorkItemTypeByKey: hookMocks.useWorkItemTypeByKey,
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = async (
+    importOriginal,
+  ) => ({
+    ...(await importOriginal<
+      typeof import("../../../data/hooks/useWorkItemTypes")
+    >()),
+    useWorkItemTypeByKey: hookMocks.useWorkItemTypeByKey,
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../../clients/serviceClients", () => ({
   platformClient: {

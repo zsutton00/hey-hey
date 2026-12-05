@@ -1,5 +1,5 @@
 import { legacyStatuses } from "../../../test/fixtures/workItemStatuses";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -15,6 +15,7 @@ import { workItemTypeKeys } from "../../collections/workItemTypes";
 import {
   EntityType,
   WorkItemTypeLifecycleStatus,
+  type WorkItemTypeListingDto,
   type WorkItemTypeSummaryDto,
 } from "../../../api";
 
@@ -43,8 +44,8 @@ function createHarness() {
     createElement(QueryClientProvider, { client: queryClient }, children);
   const seedCatalog = (entries: unknown[]) =>
     queryClient.setQueryData(
-      workItemTypeKeys.catalog("org-1", "project-1"),
-      entries as WorkItemTypeSummaryDto[],
+      workItemTypeKeys.listing("org-1", "project-1"),
+      entries as WorkItemTypeListingDto[],
     );
   const seedType = (typeKey: string, summary: unknown) =>
     queryClient.setQueryData(
@@ -390,5 +391,49 @@ describe("useWorkItemTypeByKey", () => {
     expect(result.current.workItemTypeSummary).toEqual(summary);
     expect(result.current.workItemTypeDefinition).toEqual(summary.definition);
     expect(byKeyRead).not.toHaveBeenCalled();
+  });
+});
+
+describe("listing and definitions", () => {
+  const listed = {
+    id: "EPIC",
+    projectId: "project-1",
+    status: WorkItemTypeLifecycleStatus.Active,
+    definition: { key: "EPIC", name: "Epic", role: "work-item", statuses: [] },
+  };
+  const complete = {
+    ...listed,
+    definition: { ...listed.definition, sections: [] },
+  };
+
+  it("loads a definition once, from the server, and again after a type change", async () => {
+    catalogRead.mockResolvedValue({ data: { data: [listed] } });
+    byKeyRead.mockResolvedValue({ data: { data: complete } });
+    const { queryClient, wrapper } = createHarness();
+    const read = () => ({
+      list: useWorkItemTypes("org-1", { projectId: "project-1" }),
+      type: useWorkItemTypeByKey("org-1", "project-1", "EPIC"),
+      again: useWorkItemTypeByKey("org-1", "project-1", "EPIC"),
+    });
+
+    const { result } = renderHook(read, { wrapper });
+    await waitFor(() => expect(result.current.type.isReady).toBe(true));
+    await waitFor(() => expect(result.current.list.isReady).toBe(true));
+
+    expect(catalogRead.mock.calls.map(([request]) => request.url)).toEqual([
+      "/organizations/org-1/projects/project-1/work-item-type-summaries",
+    ]);
+    // A listed entry never stands in for the complete definition.
+    expect(result.current.type.workItemTypeDefinition?.sections).toEqual([]);
+    expect(byKeyRead).toHaveBeenCalledTimes(1);
+
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: workItemTypeKeys.all("org-1", "project-1"),
+      }),
+    );
+
+    expect(catalogRead).toHaveBeenCalledTimes(2);
+    expect(byKeyRead).toHaveBeenCalledTimes(2);
   });
 });

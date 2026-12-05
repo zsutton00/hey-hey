@@ -19,7 +19,7 @@ import {
   type ContextRelatedEntityDto,
   type TaskResponseDto,
   type TrackedEntitySnapshot,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
   WorkflowName,
 } from "@hey-hey/contracts/api";
 import type {
@@ -63,7 +63,7 @@ import {
   useWorkItem,
   useWorkItems,
   useWorkItemTypes,
-  useWorkItemTypeByKey,
+  useWorkItemTypeListing,
   useWorkItemUpdateMethods,
   usePlatformAdminAccess,
 } from "@hey-hey/ui-common/data";
@@ -160,7 +160,10 @@ const trackedEntityFilterStatus = (
     string,
     Pick<TaskResponseDto, "type" | "status">
   >,
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>,
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >,
 ): TaskResponseDto["status"] | undefined => {
   if (entity.targetEntityType !== EntityType.Task) {
     return entity.status;
@@ -294,7 +297,10 @@ interface TrackedEntityRowProps {
   organizationId: string;
   projectId: string;
   task?: TaskResponseDto;
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
   onRemoveFromGoal: (entity: TrackedEntitySnapshot) => void;
 }
 
@@ -375,7 +381,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
   workItemTypeDefinitions,
   onRemoveFromGoal,
 }) => {
-  const presentationRegistry = useWorkItemTypeByKey(
+  const presentationRegistry = useWorkItemTypeListing(
     organizationId,
     projectId,
     task?.type,
@@ -410,7 +416,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
         showEntityKind: true,
         workItemTypeDefinition: resolvedDefinition,
         workItemTypeEffectiveSource:
-          presentationRegistry.workItemTypeSummary?.effectiveSource,
+          presentationRegistry.workItemTypeListing?.effectiveSource,
       });
       const resolvedKindLabel =
         props.entityKindLabel ?? resolvedDefinition?.name.trim();
@@ -445,7 +451,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
     projectId,
     pathService,
     workItemTypeDefinitions,
-    presentationRegistry.workItemTypeSummary?.effectiveSource,
+    presentationRegistry.workItemTypeListing?.effectiveSource,
   ]);
 
   const dependencies =

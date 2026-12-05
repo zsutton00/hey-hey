@@ -35,7 +35,7 @@ import type {
   WorkItemColorKey,
   WorkItemTypeEffectiveSource,
   WorkItemStructuredMockupIconKey,
-  WorkItemTypeDefinitionDto,
+  WorkItemTypeListingDefinitionDto,
 } from "../api";
 import { AgentSessionIcon } from "./icons/AgentSession";
 import { ContractIcon } from "./icons/Contract";
@@ -66,7 +66,7 @@ export interface EntityColors {
 
 export interface WorkItemIconIdentity {
   typeKey: string;
-  definition: WorkItemTypeDefinitionDto | undefined;
+  definition: WorkItemTypeListingDefinitionDto | undefined;
   effectiveSource?: WorkItemTypeEffectiveSource;
 }
 
@@ -290,7 +290,7 @@ export const getEntityIcon = (
  */
 export const resolveWorkItemIcon = (
   taskType: string | undefined,
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): ComponentType<SvgIconProps> | undefined => {
   if (taskType === undefined) {
     return workItemIconMap.task;
@@ -336,7 +336,7 @@ const BUILT_IN_WORK_ITEM_ICON_KEYS: Partial<Record<string, WorkItemIconKey>> = {
  */
 export const getBuiltInWorkItemIconKey = (
   typeKey: string,
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): WorkItemIconKey | undefined => {
   if (
     !definition ||
@@ -361,7 +361,7 @@ export interface ResolvedWorkItemIconPresentation {
  */
 export const resolveWorkItemIconPresentation = (
   taskType: string,
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
   effectiveSource?: WorkItemTypeEffectiveSource,
 ): ResolvedWorkItemIconPresentation | undefined => {
   if (definition?.key !== taskType) return undefined;

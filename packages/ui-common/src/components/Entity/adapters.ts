@@ -10,7 +10,7 @@ import {
   type ImplementationHintDto,
   type InitiativeResponseDto,
   type ServiceDto,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
   type WorkItemTypeEffectiveSource,
   type WorkItemReferenceDto,
 } from "../../api";
@@ -82,7 +82,7 @@ export interface AdapterOptions {
    * Resolved registry definition for a task-like work item. Passing this
    * option, or requesting the entity kind, enters registry-aware rendering.
    */
-  workItemTypeDefinition?: WorkItemTypeDefinitionDto;
+  workItemTypeDefinition?: WorkItemTypeListingDefinitionDto;
   workItemTypeEffectiveSource?: WorkItemTypeEffectiveSource;
 
   /**

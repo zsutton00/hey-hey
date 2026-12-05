@@ -50,7 +50,7 @@ import { getProposalDisplayTitle } from "./getProposalDisplayTitle";
 import { staticProposalTypePresentation } from "./proposalHeaderType";
 import type { DiffViewMode } from "../SuggestedContent";
 import { WorkItemGraphChangeSummary } from "./WorkItemGraphChangeSummary";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { getCreatedGraphRootType, isPlaceholderEntityId } from "./types";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
@@ -709,7 +709,7 @@ export const WorkItemGraphProposalRenderer: FC<
   diffDefaultViewMode,
 }) => {
   const published = status.state === "applied";
-  const registry = useWorkItemTypes(organizationId, { projectId });
+  const registry = useWorkItemTypeDefinitions(organizationId, { projectId });
   const existingRootId =
     proposal.updates.root.refType === "existing"
       ? proposal.updates.root.id

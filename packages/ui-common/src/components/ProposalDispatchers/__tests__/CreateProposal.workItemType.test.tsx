@@ -47,46 +47,53 @@ vi.mock("../../shared/MarkdownRenderer", () => ({
   ),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: false,
-    isReady: true,
-    error: null,
-    workItemTypes: [],
-  }),
-  useWorkItemTypes: () => ({
-    isReady: true,
-    error: null,
-    workItemTypes: [
-      {
-        id: "feature-type",
-        projectId: PROJ_ID,
-        status: WorkItemTypeLifecycleStatus.Active,
-        effectiveSource: WorkItemTypeEffectiveSource.Canonical,
-        definition: {
-          key: "FEATURE",
-          name: "Feature",
-          role: WorkItemTypeRole.ProjectInfo,
-          sections: [],
-          statuses: legacyStatuses([]),
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: false,
+      isReady: true,
+      error: null,
+      workItemTypes: [],
+    }),
+    useWorkItemTypes: () => ({
+      isReady: true,
+      error: null,
+      workItemTypes: [
+        {
+          id: "feature-type",
+          projectId: PROJ_ID,
+          status: WorkItemTypeLifecycleStatus.Active,
+          effectiveSource: WorkItemTypeEffectiveSource.Canonical,
+          definition: {
+            key: "FEATURE",
+            name: "Feature",
+            role: WorkItemTypeRole.ProjectInfo,
+            sections: [],
+            statuses: legacyStatuses([]),
+          },
         },
-      },
-      {
-        id: "goal-type",
-        projectId: PROJ_ID,
-        status: WorkItemTypeLifecycleStatus.Active,
-        effectiveSource: WorkItemTypeEffectiveSource.Canonical,
-        definition: {
-          key: "GOAL",
-          name: "Goal",
-          role: WorkItemTypeRole.ProjectInfo,
-          sections: [],
-          statuses: legacyStatuses([]),
+        {
+          id: "goal-type",
+          projectId: PROJ_ID,
+          status: WorkItemTypeLifecycleStatus.Active,
+          effectiveSource: WorkItemTypeEffectiveSource.Canonical,
+          definition: {
+            key: "GOAL",
+            name: "Goal",
+            role: WorkItemTypeRole.ProjectInfo,
+            sections: [],
+            statuses: legacyStatuses([]),
+          },
         },
-      },
-    ],
-  }),
-}));
+      ],
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 const useDesignDocMock = vi.fn();
 const useWorkItemMock = vi.fn();

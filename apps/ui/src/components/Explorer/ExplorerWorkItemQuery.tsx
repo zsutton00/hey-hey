@@ -1,6 +1,6 @@
 import type {
   TaskResponseDto,
-  WorkItemTypeDefinitionDto,
+  WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 import { WorkStatus } from "@hey-hey/contracts/api";
 import { useWorkItems } from "@hey-hey/ui-common/data";
@@ -30,7 +30,7 @@ export type ExplorerWorkItemQueryState = {
 export interface ExplorerWorkItemQueryProps {
   organizationId: string;
   projectId: string;
-  definition: WorkItemTypeDefinitionDto;
+  definition: WorkItemTypeListingDefinitionDto;
   enabled: boolean;
   onStateChange: (typeKey: string, state: ExplorerWorkItemQueryState) => void;
 }

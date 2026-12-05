@@ -409,6 +409,8 @@ export {
   useTrackingTargetWorkItemTypes,
   useWorkItemStatusVocabularies,
   useWorkItemTypeByKey,
+  useWorkItemTypeDefinitions,
+  useWorkItemTypeListing,
   useWorkItemTypeRelationshipIndex,
   useWorkItemTypes,
   useWorkItemTypeTrackingEligibility,
@@ -806,6 +808,9 @@ export type {
   UseWorkItemTypesOptions,
   UseWorkItemTypesReturn,
   UseWorkItemTypeByKeyReturn,
+  UseWorkItemTypeDefinitionsOptions,
+  UseWorkItemTypeDefinitionsReturn,
+  UseWorkItemTypeListingReturn,
 } from "./useWorkItemTypes";
 export type {
   CreateWorkItemTypeVariables,

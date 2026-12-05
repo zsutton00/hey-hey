@@ -57,20 +57,27 @@ vi.mock("../../../data/hooks/useUsers", () => ({
   useUsers: () => ({ data: [] }),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: useWorkItemTypeByKeyMock,
-  useWorkItemTypes: () => ({
-    workItemTypes: [],
-    isLoading: false,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: useWorkItemTypeByKeyMock,
+    useWorkItemTypes: () => ({
+      workItemTypes: [],
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../../data/hooks/useWorkItemTypeLifecycle", () => ({
   useMarkWorkItemTypeDataStale: () => markWorkItemTypeDataStaleMock,

@@ -121,7 +121,10 @@ import { EntityStarController } from './controllers/entity-star.controller';
 import { ProposalController } from './controllers/proposal.controller';
 import { ProposalGroupController } from './controllers/proposal-group.controller';
 import { ProposalGroupAuthoringController } from './controllers/proposal-group-authoring.controller';
-import { WorkItemTypeController } from './controllers/work-item-type.controller';
+import {
+  WorkItemTypeController,
+  WorkItemTypeListingController,
+} from './controllers/work-item-type.controller';
 import {
   EntityContextController,
   FeatureSyncContextController,
@@ -353,6 +356,7 @@ import { isLocalApplication } from './deployment-environment';
     ProposalGroupController,
     ProposalGroupAuthoringController,
     WorkItemTypeController,
+    WorkItemTypeListingController,
     EntityContextController,
     FeatureSyncContextController,
     ProjectFeaturesController,

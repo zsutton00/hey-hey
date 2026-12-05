@@ -24,7 +24,7 @@ import {
   type FeatureRequirementsEditorContext,
 } from "../WorkItem/FeatureRequirementsSectionEditor";
 import { StructuredRequirementsView } from "../shared/StructuredRequirementsView";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import {
   getWorkItemStatusChoices,
   getWorkItemStatusLabel,
@@ -64,7 +64,7 @@ export function ScopedResolutionEditor({
   disabled: boolean;
 }) {
   const projection = projectThreeWayReview(proposal, state);
-  const registry = useWorkItemTypes(proposal.organizationId, {
+  const registry = useWorkItemTypeDefinitions(proposal.organizationId, {
     projectId: proposal.projectId,
   });
   const definition = registry.workItemTypes.find(

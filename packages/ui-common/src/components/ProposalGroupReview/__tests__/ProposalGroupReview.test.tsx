@@ -308,94 +308,101 @@ vi.mock("../../../data/hooks/useWorkItem", () => ({
   }),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      {
-        definition: {
-          key: "DIAGRAM",
-          name: "Diagram",
-          role: WorkItemTypeRole.ProjectInfo,
-          sections: [
-            {
-              key: "layout",
-              kind: "json",
-              schemaRef: "work-item-graph-layout.v1",
-            },
-          ],
-          statuses: legacyStatuses([]),
-          capabilities: {
-            graph: {
-              nodeChildType: "DIAGRAM_ELEMENT",
-              layout: {
-                sectionKey: "layout",
-                schemaRef: "work-item-graph-layout.v1",
-              },
-              layoutPreference: {
-                sectionKey: "layoutPreference",
-                schemaRef: "work-item-graph-layout-preference.v1",
-              },
-              readableRelationships: [],
-              editableRelationships: [],
-              rendererKey: "work-item-graph",
-              editorKey: "work-item-graph-editor",
-              supportedActions: [],
-            },
-          },
-        },
-        status: "ACTIVE",
-        projectId: "project-1",
-      },
-    ],
-    isLoading: false,
-    error: workItemRegistryError,
-  }),
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: (
-    _organizationId: string,
-    _projectId: string,
-    typeKey: string | undefined,
-  ) => ({
-    workItemTypeDefinition: workItemTypeMetadataAvailable
-      ? [
-          { key: "STANDARD", name: "Task", iconKey: "task" },
-          { key: "CONTRACT", name: "Contract", iconKey: "contract" },
-          {
-            key: "mockup",
-            name: "Mockup",
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        {
+          definition: {
+            key: "DIAGRAM",
+            name: "Diagram",
+            role: WorkItemTypeRole.ProjectInfo,
             sections: [
               {
-                key: "mockup",
-                label: "Mockup",
-                kind: "structured-mockup",
-                defaultSizeKey: "panel",
-                sizeProfiles: [
-                  {
-                    key: "panel",
-                    label: "Panel",
-                    breakpoints: [
-                      {
-                        minContainerWidth: 0,
-                        inline: { width: 400, height: 260 },
-                        page: { width: 800, height: 600 },
-                      },
-                    ],
-                  },
-                ],
+                key: "layout",
+                kind: "json",
+                schemaRef: "work-item-graph-layout.v1",
               },
             ],
+            statuses: legacyStatuses([]),
+            capabilities: {
+              graph: {
+                nodeChildType: "DIAGRAM_ELEMENT",
+                layout: {
+                  sectionKey: "layout",
+                  schemaRef: "work-item-graph-layout.v1",
+                },
+                layoutPreference: {
+                  sectionKey: "layoutPreference",
+                  schemaRef: "work-item-graph-layout-preference.v1",
+                },
+                readableRelationships: [],
+                editableRelationships: [],
+                rendererKey: "work-item-graph",
+                editorKey: "work-item-graph-editor",
+                supportedActions: [],
+              },
+            },
           },
-        ].find((definition) => definition.key === typeKey)
-      : undefined,
-    isLoading: false,
-    error: null,
-  }),
-}));
+          status: "ACTIVE",
+          projectId: "project-1",
+        },
+      ],
+      isLoading: false,
+      error: workItemRegistryError,
+    }),
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: (
+      _organizationId: string,
+      _projectId: string,
+      typeKey: string | undefined,
+    ) => ({
+      workItemTypeDefinition: workItemTypeMetadataAvailable
+        ? [
+            { key: "STANDARD", name: "Task", iconKey: "task" },
+            { key: "CONTRACT", name: "Contract", iconKey: "contract" },
+            {
+              key: "mockup",
+              name: "Mockup",
+              sections: [
+                {
+                  key: "mockup",
+                  label: "Mockup",
+                  kind: "structured-mockup",
+                  defaultSizeKey: "panel",
+                  sizeProfiles: [
+                    {
+                      key: "panel",
+                      label: "Panel",
+                      breakpoints: [
+                        {
+                          minContainerWidth: 0,
+                          inline: { width: 400, height: 260 },
+                          page: { width: 800, height: 600 },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ].find((definition) => definition.key === typeKey)
+        : undefined,
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock(
   "../../shared/WorkflowMentionInlineRenderer",

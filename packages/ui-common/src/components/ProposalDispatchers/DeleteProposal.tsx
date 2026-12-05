@@ -29,7 +29,10 @@ import { WorkItemTypeLifecycleRenderer } from "./WorkItemTypeLifecycleRenderer";
 import { useMarkWorkItemTypeDataStale } from "../../data/hooks/useWorkItemTypeLifecycle";
 import { RejectedProposalCard } from "./RejectedProposalCard";
 import { definesVisualSections } from "./isVisualProposal";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import {
+  useWorkItemTypeByKey,
+  useWorkItemTypeDefinitions,
+} from "../../data/hooks/useWorkItemTypes";
 import { MentionExpansionProvider } from "../shared/MentionExpansionContext";
 import { ProposalTitle } from "./ProposalTitle";
 import {
@@ -146,15 +149,6 @@ export const DeleteProposal: React.FC<DeleteProposalProps> = ({
   const isEvaluationOutput = renderMode === "evaluation-output";
   const { getState, applyItem, rejectItem } = useProposalState(proposals);
   const markWorkItemTypeDataStale = useMarkWorkItemTypeDataStale();
-  const { workItemTypes } = useWorkItemTypes(organizationId, { projectId });
-  const workItemTypeDefinitionsByKey = useMemo(
-    () =>
-      new Map<string, WorkItemTypeDefinitionDto>(
-        workItemTypes.map(({ definition }) => [definition.key, definition]),
-      ),
-    [workItemTypes],
-  );
-
   const siblingProposals = useMemo(
     () =>
       new Map<string, ProposalResponseDto>(
@@ -169,6 +163,32 @@ export const DeleteProposal: React.FC<DeleteProposalProps> = ({
     projectId,
     renderMode === "evaluation-output" ? "retained" : "live",
   );
+
+  const taskTypeKeys = new Set(
+    Object.values(entities).flatMap((target) =>
+      target.type === "task" && target.data.type ? [target.data.type] : [],
+    ),
+  );
+  const needsSeveralDefinitions = taskTypeKeys.size > 1;
+  const [onlyTaskTypeKey] = taskTypeKeys;
+  const { workItemTypeDefinition } = useWorkItemTypeByKey(
+    organizationId,
+    projectId,
+    needsSeveralDefinitions ? undefined : onlyTaskTypeKey,
+  );
+  const { workItemTypes } = useWorkItemTypeDefinitions(organizationId, {
+    projectId,
+    enabled: needsSeveralDefinitions,
+  });
+  const workItemTypeDefinitionsByKey = useMemo(() => {
+    const definitions = workItemTypes.map(({ definition }) => definition);
+    if (workItemTypeDefinition) {
+      definitions.push(workItemTypeDefinition);
+    }
+    return new Map<string, WorkItemTypeDefinitionDto>(
+      definitions.map((definition) => [definition.key, definition]),
+    );
+  }, [workItemTypeDefinition, workItemTypes]);
 
   const handleApply = useCallback(
     (id: string, approvalRequest: ProposalApprovalRequest = {}) => {

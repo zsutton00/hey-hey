@@ -208,7 +208,7 @@ export const getPlanStatusLabel = (
 ): string => (status === "BACKLOG" ? "Draft" : getStatusLabel(status));
 
 export function getWorkItemTypeStatusNames(
-  definition: WorkItemTypeDefinitionDto,
+  definition: Pick<WorkItemTypeDefinitionDto, "statuses" | "capabilities">,
 ): string[] {
   return [
     ...definition.statuses.map((status) => status.name),

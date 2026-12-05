@@ -1,7 +1,7 @@
 import {
   type ContextRelatedEntityDto,
   type EntityContextDtoProposalsInner,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 import { Card } from "@hey-hey/ui-common/components";
 import { useWorkItemTypes } from "@hey-hey/ui-common/data";
@@ -65,7 +65,7 @@ export const HistoryCard: React.FC<HistoryCardProps> = ({
   }, [proposals, originProposal]);
 
   const workItemTypeDefinitions = useMemo<
-    ReadonlyMap<string, WorkItemTypeDefinitionDto>
+    ReadonlyMap<string, WorkItemTypeListingDefinitionDto>
   >(
     () =>
       new Map(

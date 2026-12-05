@@ -62,17 +62,24 @@ const definition = (
     ],
   }) as unknown as WorkItemTypeDefinitionDto;
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      { definition: definition("STANDARD") },
-      { definition: definition("project_mockup", "structured-mockup") },
-      { definition: definition("screen", "html/css") },
-    ],
-    isLoading: false,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        { definition: definition("STANDARD") },
+        { definition: definition("project_mockup", "structured-mockup") },
+        { definition: definition("screen", "html/css") },
+      ],
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../useEntityData", () => ({
   useEntityData: (proposals: ProposalResponseDto[]) => ({

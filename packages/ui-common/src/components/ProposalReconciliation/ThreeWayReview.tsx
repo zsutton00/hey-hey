@@ -8,7 +8,7 @@ import type {
   ProposalResponseDto,
   ProposalReconciliationState,
 } from "../../api";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { usePathService } from "../../contexts/PathServiceContext";
 import {
   isCanonicalFeatureRequirementsDefinition,
@@ -58,7 +58,7 @@ export function ThreeWayReview({
   ];
   const projection = projectThreeWayReview(proposal, state);
   const paths = usePathService();
-  const registry = useWorkItemTypes(proposal.organizationId, {
+  const registry = useWorkItemTypeDefinitions(proposal.organizationId, {
     projectId: proposal.projectId,
   });
   const definition = registry.workItemTypes.find(

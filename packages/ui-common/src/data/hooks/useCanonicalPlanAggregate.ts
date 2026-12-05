@@ -10,7 +10,7 @@ import {
 } from "../plans/canonicalPlan";
 import { useWorkItem } from "./useWorkItem";
 import { useWorkItems } from "./useWorkItems";
-import { useWorkItemTypes } from "./useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "./useWorkItemTypes";
 
 export type { CanonicalPlanAggregate } from "../plans/canonicalPlan";
 
@@ -29,7 +29,7 @@ export type UseCanonicalPlanAggregateReturn =
     };
 
 const sectionKeysFor = (
-  workItemTypes: ReturnType<typeof useWorkItemTypes>["workItemTypes"],
+  workItemTypes: ReturnType<typeof useWorkItemTypeDefinitions>["workItemTypes"],
   typeKey: string,
 ): string[] =>
   workItemTypes
@@ -50,10 +50,13 @@ export const useCanonicalPlanAggregate = (
   planId: string,
 ): UseCanonicalPlanAggregateReturn => {
   const hasScope = Boolean(organizationId && projectId && planId);
-  const registryQuery = useWorkItemTypes(organizationId || undefined, {
-    projectId: projectId || undefined,
-    enabled: hasScope,
-  });
+  const registryQuery = useWorkItemTypeDefinitions(
+    organizationId || undefined,
+    {
+      projectId: projectId || undefined,
+      enabled: hasScope,
+    },
+  );
   const registryMessages = registryQuery.isReady
     ? validateCanonicalPlanRegistry(registryQuery.workItemTypes)
     : [];

@@ -6,7 +6,7 @@ import {
 } from "../../api";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useWorkItems } from "../../data/hooks/useWorkItems";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { validateCanonicalPlanRegistry } from "../../data/plans/canonicalPlan";
 import type { MachineDto } from "../../api";
 import { supportsFastMode } from "../AgentSession/capabilityCatalog";
@@ -115,7 +115,7 @@ export const usePlanStageTaskMonitorSetup = ({
     }),
     [machineId, machineResolution],
   );
-  const registryQuery = useWorkItemTypes(organizationId, {
+  const registryQuery = useWorkItemTypeDefinitions(organizationId, {
     projectId,
     enabled: hasRequiredContext,
   });

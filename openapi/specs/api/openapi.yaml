@@ -7984,6 +7984,44 @@ paths:
         "500":
           description: A saved policy could not be read or validated.
 
+  /organizations/{organizationId}/projects/{projectId}/work-item-type-summaries:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List work-item types without their full definitions
+      description: |
+        Every type in the project, active and archived, with only what is
+        needed to list, label and route it.
+      operationId: organizationsOrganizationIdProjectsProjectIdWorkItemTypeSummariesGet
+      tags: [WorkItemTypes]
+      responses:
+        "200":
+          description: The project's work-item type listing.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/WorkItemTypeListingDto"
+        "401":
+          description: Unauthorized
+
   /organizations/{organizationId}/projects/{projectId}/work-item-types:
     parameters:
       - name: organizationId
@@ -31703,6 +31741,10 @@ components:
       $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeEffectiveSource"
     WorkItemTypeSummaryDto:
       $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeSummaryDto"
+    WorkItemTypeListingDefinitionDto:
+      $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeListingDefinitionDto"
+    WorkItemTypeListingDto:
+      $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeListingDto"
     WorkItemTypeCanonicalComparisonDto:
       $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeCanonicalComparisonDto"
     WorkItemTypeEditRequestDto:
