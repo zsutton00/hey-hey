@@ -116,7 +116,17 @@ jobs:
         run: node scripts/desktop-runtime/smoke.mjs "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\model"
       - name: Desktop process containment on Windows
         run: node --test apps/desktop/test/platform.test.ts
-      - name: Start the bundled Valkey server
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter hey-hey-api exec prisma generate
+      - run: pnpm --filter @hey-hey/contracts build:unlocked
+      # Started in the same step: a server started in an earlier step did not survive it.
+      - name: API Lua and pub/sub against the bundled server
+        timeout-minutes: 10
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6390
+          REDIS_URL: redis://127.0.0.1:6390
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'valkey data'
           New-Item -ItemType Directory $data | Out-Null
@@ -127,21 +137,9 @@ jobs:
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'valkey.log')
           "VALKEY_PID=$($server.Id)" >> $env:GITHUB_ENV
           for ($i = 0; $i -lt 50; $i++) {
-            if ((& "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-cli.exe" -p 6390 PING) -eq 'PONG') { exit 0 }
+            if ((& "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-cli.exe" -p 6390 PING) -eq 'PONG') { break }
             Start-Sleep -Milliseconds 200
           }
-          throw 'The bundled Valkey server did not answer PING'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter hey-hey-api exec prisma generate
-      - run: pnpm --filter @hey-hey/contracts build:unlocked
-      - name: API Lua and pub/sub against the bundled server
-        timeout-minutes: 10
-        working-directory: apps/api
-        env:
-          NODE_ENV: test
-          VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6390
-          REDIS_URL: redis://127.0.0.1:6390
-        run: |
           if (!(Get-Process -Id $env:VALKEY_PID -ErrorAction SilentlyContinue)) {
             Get-Content "$env:RUNNER_TEMP\valkey.log"
             throw "The bundled Valkey server $env:VALKEY_PID exited before the tests"
