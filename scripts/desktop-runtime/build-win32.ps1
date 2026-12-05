@@ -16,6 +16,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The download progress bar slows Invoke-WebRequest badly and hides nothing useful.
+$ProgressPreference = 'SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-StrictMode -Version 3
 
@@ -49,7 +51,8 @@ function Fetch([string]$Name, [string]$Sha256, [string]$Url) {
   $cached = Join-Path $cache $Name
   if (-not (Test-Path -LiteralPath $cached)) {
     $download = Join-Path $work $Name
-    Invoke-WebRequest -Uri $Url -OutFile $download -MaximumRetryCount 2
+    Write-Host "Downloading $Name from $Url"
+    Invoke-WebRequest -Uri $Url -OutFile $download -MaximumRetryCount 2 -TimeoutSec 300 -OperationTimeoutSeconds 120
     Assert-Sha256 $download $Sha256
     Move-Item -Force $download $cached
   }
@@ -127,6 +130,7 @@ try {
   $msysRuntime = Fetch "msys2-runtime-$msysRuntimeVersion.pkg.tar.zst" '20f39ad6d0fd2aae93ca84c2e9efbe567d3d7f5d465dc0810b700d7cbac0c3a4' `
     "https://repo.msys2.org/msys/x86_64/msys2-runtime-$msysRuntimeVersion-x86_64.pkg.tar.zst"
 
+  Write-Host 'Extracting sources'
   foreach ($archive in $postgresArchive, $vectorArchive, $valkeyArchive) {
     tar -xf $archive -C $work
   }
@@ -137,6 +141,7 @@ try {
   # --- Valkey 7.2.16 on the pinned MSYS2 POSIX layer ------------------------
   # The pinned runtime is installed before building so the shipped DLL is the
   # one the executables were built and tested against.
+  Write-Host 'Building Valkey with MSYS2'
   $msysPackage = ($msysRuntime -replace '\\', '/')
   $valkeySource = (Join-Path $work 'valkey-7.2.16') -replace '\\', '/'
   Invoke-Msys "pacman -U --noconfirm `"`$(cygpath -u '$msysPackage')`""
@@ -159,6 +164,7 @@ try {
   Copy-Item (Join-Path $runtimeCheck 'usr\share\doc\Cygwin\COPYING') (Join-Path $stage 'licenses\msys2-runtime.txt')
   Copy-Item (Join-Path $runtimeCheck 'usr\share\doc\Cygwin\CYGWIN_LICENSE') (Join-Path $stage 'licenses\msys2-runtime-exception.txt')
 
+  Write-Host 'Building PostgreSQL and pgvector'
   Import-VsDevShell
   $crt = Join-Path $env:VCToolsRedistDir 'x64\Microsoft.VC143.CRT'
   $crtFiles = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll' | ForEach-Object { Join-Path $crt $_ }
@@ -219,6 +225,7 @@ try {
   Copy-Item (Join-Path $work 'pgvector-0.8.7\LICENSE') (Join-Path $stage 'licenses\pgvector.txt')
 
   # --- graph/search with ONNX Runtime 1.31.0 beside it -----------------------
+  Write-Host 'Building graph search'
   $ort = Join-Path $work 'ort'
   Expand-Archive -LiteralPath $ortWheel -DestinationPath $ort
   $ortDlls = 'onnxruntime.dll', 'onnxruntime_providers_shared.dll' |
