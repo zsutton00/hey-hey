@@ -30,6 +30,7 @@ const evidence: TaskMonitorCanonicalEvidence = {
     executionStatus: 'RUNNING',
     cursor: 0,
     reviewMode: 'AGENT_DECIDES',
+    requireFullVerification: true,
     launch: {
       method: 'quick',
       provider: 'codex',
@@ -130,22 +131,36 @@ describe('buildTaskMonitorPrompt', () => {
   });
 });
 
-it('snapshots the complete validation correction prompt', () => {
-  expect(
-    buildTaskMonitorPrompt(
-      {
-        ...payload,
-        coordinatorAttemptId: '88888888-8888-4888-8888-888888888888',
-        correction: {
-          attempt: 2,
-          validationFailure: {
-            code: 'SCHEMA_VALIDATION_FAILED',
-            message: 'The selected action requires shorter guidance.',
-            issues: ['/guidance must NOT have more than 5000 characters'],
-          },
+it('requires every check to run only when the monitor requires full verification', () => {
+  const rule = 'Every check must run';
+  const relaxed = { ...evidence, monitor: { ...evidence.monitor, requireFullVerification: false } };
+
+  expect(buildTaskMonitorPrompt(payload, evidence)).toContain(rule);
+  expect(buildTaskMonitorPrompt(payload, relaxed)).not.toContain(rule);
+});
+
+it("lets the user's explicit answer override full verification", () => {
+  expect(buildTaskMonitorPrompt(payload, evidence)).toContain(
+    'An explicit user answer to such a request to accept or complete the Task despite those checks overrides this rule.',
+  );
+});
+
+it('asks for a corrected decision after a validation failure', () => {
+  const prompt = buildTaskMonitorPrompt(
+    {
+      ...payload,
+      coordinatorAttemptId: '88888888-8888-4888-8888-888888888888',
+      correction: {
+        attempt: 2,
+        validationFailure: {
+          code: 'SCHEMA_VALIDATION_FAILED',
+          message: 'The selected action requires shorter guidance.',
+          issues: ['/guidance must NOT have more than 5000 characters'],
         },
       },
-      evidence,
-    ),
-  ).toMatchSnapshot();
+    },
+    evidence,
+  );
+  expect(prompt).toContain('## Correction required');
+  expect(prompt).toContain('/guidance must NOT have more than 5000 characters');
 });

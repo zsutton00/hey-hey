@@ -308,4 +308,61 @@ describe("Task Monitor Service readiness", () => {
     );
     expect(screen.getByTestId("task-monitor-ready-start")).toBeEnabled();
   });
+
+  it("keeps full verification on for a monitor saved without a choice, until the user turns it off", async () => {
+    const saved: TaskMonitorExecutionDefinition[] = [];
+    globalThis.mswServer.use(
+      http.patch(
+        "*/organizations/:organizationId/projects/:projectId/work-items/:taskId",
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            sections: { content: TaskMonitorExecutionDefinition }[];
+          };
+          const { content } = body.sections[0];
+          saved.push(content);
+          items = items.map((item) =>
+            item.id === MONITOR_ID
+              ? {
+                  ...item,
+                  sections: [
+                    {
+                      id: "section-1",
+                      key: "executionDefinition",
+                      order: 0,
+                      materializedMarkdown: JSON.stringify(content),
+                    },
+                  ],
+                }
+              : item,
+          );
+          return ok({});
+        },
+      ),
+    );
+    renderMonitor();
+    const user = userEvent.setup();
+
+    const setting = await screen.findByRole("checkbox", {
+      name: "Require full verification",
+    });
+    expect(setting).toBeChecked();
+
+    await user.click(setting);
+
+    await waitFor(() => expect(setting).not.toBeChecked());
+    expect(saved.at(-1)?.launchPolicy.terminalSupervision).toEqual({
+      mode: "AGENT_DECIDES",
+      requireFullVerification: false,
+    });
+
+    // Changing Review mode keeps the verification choice.
+    await user.click(screen.getByRole("radio", { name: /Require review/ }));
+
+    await waitFor(() =>
+      expect(saved.at(-1)?.launchPolicy.terminalSupervision).toEqual({
+        mode: "REQUIRE_REVIEW",
+        requireFullVerification: false,
+      }),
+    );
+  });
 });

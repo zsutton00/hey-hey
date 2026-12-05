@@ -403,7 +403,13 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
     });
 
     expect(evidence).toMatchObject({
-      monitor: { id: MONITOR_ID, cursor: 0, reviewMode: 'REQUIRE_REVIEW' },
+      monitor: {
+        id: MONITOR_ID,
+        cursor: 0,
+        reviewMode: 'REQUIRE_REVIEW',
+        // Saved without a choice, so full verification applies.
+        requireFullVerification: true,
+      },
       selectedTask: { executionIndex: 0, id: TASK_ID },
       planGuidance: {
         plan: { id: PLAN_ID },

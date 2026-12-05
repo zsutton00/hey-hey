@@ -113,6 +113,7 @@ export interface TaskMonitorCanonicalEvidence {
     executionStatus: string;
     cursor: number;
     reviewMode: TaskMonitorReviewMode;
+    requireFullVerification: boolean;
     /** Saved runtime the Review sub-agent runs on; absent means the task session's runtime. */
     reviewRuntime?: TaskMonitorRuntimeSelection;
     launch: {
@@ -318,6 +319,9 @@ export const loadTaskMonitorCanonicalEvidence = async (
       executionStatus: monitor.status,
       cursor: executionDefinition.cursor,
       reviewMode: executionDefinition.launchPolicy.terminalSupervision.mode,
+      // Monitors saved before the choice existed require full verification.
+      requireFullVerification:
+        executionDefinition.launchPolicy.terminalSupervision.requireFullVerification ?? true,
       ...(executionDefinition.launchPolicy.terminalSupervision.reviewRuntime
         ? { reviewRuntime: executionDefinition.launchPolicy.terminalSupervision.reviewRuntime }
         : {}),

@@ -3,7 +3,9 @@ import {
   Alert,
   AlertTitle,
   Box,
+  Checkbox,
   CircularProgress,
+  FormControlLabel,
   Paper,
   Stack,
   Typography,
@@ -679,17 +681,44 @@ export const TaskMonitorWorkspace = ({
             value={definition.launchPolicy.terminalSupervision.mode}
             disabled={!editableSetup || isSavingLaunchConfiguration}
             onChange={(mode) => {
-              const { terminalSupervision } = definition.launchPolicy;
+              const { reviewRuntime, ...terminalSupervision } =
+                definition.launchPolicy.terminalSupervision;
               saveLaunchPolicy({
                 ...definition.launchPolicy,
                 // A Review runtime applies only to required Review, so leaving it drops the choice.
                 terminalSupervision:
-                  mode === TaskMonitorReviewMode.RequireReview
-                    ? { ...terminalSupervision, mode }
-                    : { mode },
+                  mode === TaskMonitorReviewMode.RequireReview && reviewRuntime
+                    ? { ...terminalSupervision, mode, reviewRuntime }
+                    : { ...terminalSupervision, mode },
               });
             }}
           />
+          <FormControlLabel
+            data-testid="task-monitor-require-full-verification"
+            label="Require full verification"
+            disabled={!editableSetup || isSavingLaunchConfiguration}
+            control={
+              <Checkbox
+                checked={
+                  definition.launchPolicy.terminalSupervision
+                    .requireFullVerification ?? true
+                }
+                onChange={(event) =>
+                  saveLaunchPolicy({
+                    ...definition.launchPolicy,
+                    terminalSupervision: {
+                      ...definition.launchPolicy.terminalSupervision,
+                      requireFullVerification: event.target.checked,
+                    },
+                  })
+                }
+              />
+            }
+          />
+          <Typography variant="caption" color="text.secondary">
+            When off, the monitor leaves checks it can&apos;t run for you and
+            continues.
+          </Typography>
           {definition.launchPolicy.terminalSupervision.mode ===
           TaskMonitorReviewMode.RequireReview ? (
             <>

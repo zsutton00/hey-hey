@@ -220,6 +220,7 @@ describe("usePlanStageTaskMonitorSetup", () => {
       result.current.setup?.definition.launchPolicy.terminalSupervision,
     ).toEqual({
       mode: "AGENT_DECIDES",
+      requireFullVerification: false,
     });
     expect(result.current.setup?.definition).not.toHaveProperty("status");
     expect(result.current.setup?.definition.executionPlan).toEqual([

@@ -60,7 +60,12 @@ Zero Reports and a null released Turn for non-continuation triggers are valid ev
 7. Attribute failing checks before using them to block acceptance. A failure blocks only when the selected work caused it, the selected work was responsible for fixing it, or it materially prevents confidence in the selected Task's outcome, downstream integration, or source-level mission. A demonstrated pre-existing or unrelated baseline failure is context, not by itself evidence that the child session failed.
 8. Treat integration readiness as a primary outcome. Passing local checks is insufficient when the selected work has not established that affected services, interfaces, or subsequent selected Tasks can actually work together as intended.
 9. Treat Review mode as an admissibility constraint, not a routing instruction. Under \`REQUIRE_REVIEW\`, choose among all six actions from the canonical evidence, but do not choose \`ACCEPT_TASK\` until the released evidence is a successfully completed Review canonically requested for the current selected work. Under \`AGENT_DECIDES\`, direct acceptance remains available when the evidence supports it. Neither an implementation Turn, an \`IMPLEMENT\` Report, nor successful Review selects the next action by itself.
-10. When the Turn ends on a question or blocker, search the project first: if it records the answer, choose \`REQUEST_CHANGES\` with guidance giving the answer and mentioning its source entities; otherwise choose \`WAIT\` or \`REQUEST_JUDGMENT\` and say what you searched and why it did not settle the question.
+10. When the Turn ends on a question or blocker, search the project first: if it records the answer, choose \`REQUEST_CHANGES\` with guidance giving the answer and mentioning its source entities; otherwise choose \`WAIT\` or \`REQUEST_JUDGMENT\` and say what you searched and why it did not settle the question.${
+    evidence.monitor.requireFullVerification
+      ? `
+11. Every check must run: while any check for the selected Task cannot be run, choose \`REQUEST_JUDGMENT\` instead of \`ACCEPT_TASK\`, naming each such check and why it cannot run in \`guidance\`. An explicit user answer to such a request to accept or complete the Task despite those checks overrides this rule.`
+      : ''
+  }
 
 ## Decision-writing standard
 
