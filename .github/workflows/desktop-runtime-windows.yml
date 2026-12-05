@@ -98,13 +98,6 @@ jobs:
       - name: Build the runtime
         timeout-minutes: 60
         run: pwsh scripts/desktop-runtime/build-win32.ps1 "$env:RUNNER_TEMP\runtime"
-      - name: Keep the built runtime for diagnosing a failed check
-        if: startsWith(github.ref, 'refs/heads/windows-test/')
-        uses: actions/upload-artifact@v4
-        with:
-          name: heyhey-runtime-UNVERIFIED-win32-x64
-          path: ${{ runner.temp }}/runtime
-          retention-days: 3
       - name: Fetch the pinned model
         shell: bash
         run: bash apps/graph-search/scripts/fetch-model.sh "$RUNNER_TEMP/model"
@@ -230,7 +223,7 @@ jobs:
           retention-days: 90
 
   test-installer:
-    if: startsWith(github.ref, 'refs/heads/windows-test/') && github.event.repository.private
+    if: startsWith(github.ref, 'refs/heads/windows-test/')
     needs: [contracts, reference-valkey, windows-runtime]
     runs-on: windows-2022
     timeout-minutes: 60
@@ -277,10 +270,46 @@ jobs:
         run: |
           pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\heyhey-windows-test"
           Copy-Item "$env:RUNNER_TEMP\heyhey-test-signing.cer" "$env:RUNNER_TEMP\heyhey-windows-test"
+      # Build files of a public repository can be downloaded by any GitHub user,
+      # so the installer leaves the runner encrypted. Only the holder of the
+      # private key for this certificate can open it.
+      - name: Encrypt the test installer
+        shell: bash
+        env:
+          ARTIFACT_CERTIFICATE: |
+            -----BEGIN CERTIFICATE-----
+            MIIDujCCAiICCQCAf1he532OrzANBgkqhkiG9w0BAQsFADAfMR0wGwYDVQQDDBRo
+            ZXloZXktdGVzdC1hcnRpZmFjdDAeFw0yNjEyMDUxMzMzMTZaFw0yNzAxMDQxMzMz
+            MTZaMB8xHTAbBgNVBAMMFGhleWhleS10ZXN0LWFydGlmYWN0MIIBojANBgkqhkiG
+            9w0BAQEFAAOCAY8AMIIBigKCAYEAo3L3cmmvFlDj4Hd71NeGKMaM5X5qOronEXjX
+            6cwvcYQEU/o+vjd1fqxXiQjn3AKFMZBZD0taVOGT0vWyWdQXQP7H1US8YFYcOr2w
+            ZGBGRuAdabbAxLWfD0EExq/5KYtJX8xW1KbxRfAsaFc5BXPKMA4u4kayQfQ1aW2T
+            86to+k5/pFRdxcfP3wfG0RWwBAh8gdyNaKans0UWEDPywMi6VtnjLXwbIJ4Jwf9l
+            O1YrdgSif/vf8crcxk8Xv+mhFmJrNV1+lBiIk+6IyoR8ljMcytwy9BSoGveRLNbj
+            +SRcaKYCSSWc0xmLNdGN2wBVDNK/Y6KZs/C/bhifilUZ1OPZgChQmRoMdlxARKUm
+            EpYqvF3QIKioVHiDZ0Gax9AW75611KDFj2JPw36W3MRiSjPCMLEkcExVC1FSt9ir
+            /qPjx1NnB+dt89DF8o1EDIVG3/VPbgQJlg89Dze5oendDq8SfdRF0pB+O7mCeMiQ
+            m1HHGJG9Mhtf5/Kprvc3mL7W936HAgMBAAEwDQYJKoZIhvcNAQELBQADggGBAJV2
+            cHSgfPMVbSddVfOroroDDXdmEi6mFMHuNYNmKkpJjU8LmVMcFHQTMo5Z23nGYTwh
+            ciYdSF3hYW0fZ1EC/SX6fbJd4v37Q9UzIGU56wxVDmePGafg2sgTyCjGllK37dex
+            fSLr6MpnxVogn9zXJj4PfYH86TiU6Iis2E0z5kNudYoSlUgwcV2PlDTwxOx0jMSx
+            TouQQCyG6FqeS7kJOe4rTJcsyLwonYh6WdGliELCbwG3K5u+muhE0X1hIlchRkQz
+            4I2MUUc4Dl920QzOrVKEXxZPmuHh/wOdA1P/+qwjJ8u4JzVvwXCY48u4U9IeWMgl
+            cm0kgEGwa9j3Z/SpIG7iBjGSKRcjOdJnEITbJ4HT2vdI7u7lewUx4zr8xHtBzOzm
+            /YXaIDHd4fWRagMzj3MlKTir4QBZgB6YJssZry3NW3yOny/eD/2NKZL/GdyTM80A
+            D4exaQiR+94cKptW7cAmnEA41hY6bToegfwa/nqo9uyEAt+xOsRfUNJ7+PFOAg==
+            -----END CERTIFICATE-----
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          printf '%s' "$ARTIFACT_CERTIFICATE" > artifact.crt
+          tar -cf heyhey-windows-test.tar -C heyhey-windows-test .
+          openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER \
+            -in heyhey-windows-test.tar -out heyhey-windows-test.tar.cms artifact.crt
       - uses: actions/upload-artifact@v4
         with:
-          name: heyhey-windows-TEST-SIGNED-win32-x64
-          path: ${{ runner.temp }}/heyhey-windows-test/
+          name: heyhey-windows-TEST-SIGNED-ENCRYPTED-win32-x64
+          path: ${{ runner.temp }}/heyhey-windows-test.tar.cms
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 7
