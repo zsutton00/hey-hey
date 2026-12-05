@@ -120,7 +120,8 @@ jobs:
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'valkey data'
           New-Item -ItemType Directory $data | Out-Null
-          $server = Start-Process -PassThru -NoNewWindow `
+          # Its own hidden console, so the server outlives this step's console.
+          $server = Start-Process -PassThru -WindowStyle Hidden `
             -FilePath "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-server.exe" `
             -ArgumentList '--bind', '127.0.0.1', '--port', '6390', '--save', '""', '--appendonly', 'no', '--dir', "`"$data`"" `
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'valkey.log')
@@ -134,12 +135,18 @@ jobs:
       - run: pnpm --filter hey-hey-api exec prisma generate
       - run: pnpm --filter @hey-hey/contracts build:unlocked
       - name: API Lua and pub/sub against the bundled server
+        timeout-minutes: 10
         working-directory: apps/api
         env:
           NODE_ENV: test
           VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6390
           REDIS_URL: redis://127.0.0.1:6390
-        run: pnpm exec jest --runInBand --runTestsByPath $env:CONFORMANCE_TESTS.Split(' ')
+        run: |
+          if (!(Get-Process -Id $env:VALKEY_PID -ErrorAction SilentlyContinue)) {
+            Get-Content "$env:RUNNER_TEMP\valkey.log"
+            throw "The bundled Valkey server $env:VALKEY_PID exited before the tests"
+          }
+          pnpm exec jest --runInBand --forceExit --runTestsByPath $env:CONFORMANCE_TESTS.Split(' ')
       - name: Accept a bundled Valkey server that has already exited
         run: |
           $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
@@ -161,7 +168,7 @@ jobs:
           path: ${{ runner.temp }}/runtime
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: windows-runtime-logs
           path: |
