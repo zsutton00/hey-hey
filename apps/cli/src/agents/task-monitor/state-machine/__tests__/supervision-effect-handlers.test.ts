@@ -989,13 +989,9 @@ describe('Task Monitor Review delivery', () => {
     expect(sendMessage.mock.calls[0]?.[1]).not.toHaveProperty('turnRuntime');
   });
 
-  it.each([
-    [false, true],
-    [true, false],
-    [undefined, false],
-  ])(
-    'tells required Review that full verification is off only when saved off (%s)',
-    async (requireFullVerification, told) => {
+  it.each([true, false, undefined])(
+    'tells every monitored Review that a Task Monitor requested it, whatever retired full-verification value was saved (%s)',
+    async (requireFullVerification) => {
       const { input, sendMessage } = deliveryDependencies('implement', {
         mode: 'REQUIRE_REVIEW',
         requireFullVerification,
@@ -1004,7 +1000,7 @@ describe('Task Monitor Review delivery', () => {
       await new TaskMonitorReviewDeliveryEffectHandler(input).execute(reviewEffect, execution);
 
       const message: string = sendMessage.mock.calls[0]?.[1].payload.userMessage;
-      expect(message.includes('Full verification is off')).toBe(told);
+      expect(message).toContain('A Task Monitor requested this Review.');
     },
   );
 

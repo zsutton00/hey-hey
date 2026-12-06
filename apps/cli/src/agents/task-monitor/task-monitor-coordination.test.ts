@@ -17,7 +17,6 @@ const evidence = (
     executionStatus: 'ACTIVE',
     cursor: 0,
     reviewMode: 'AGENT_DECIDES',
-    requireFullVerification: true,
     launch: {
       method: 'quick',
       provider: 'codex',

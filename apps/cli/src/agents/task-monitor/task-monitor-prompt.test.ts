@@ -30,7 +30,6 @@ const evidence: TaskMonitorCanonicalEvidence = {
     executionStatus: 'RUNNING',
     cursor: 0,
     reviewMode: 'AGENT_DECIDES',
-    requireFullVerification: true,
     launch: {
       method: 'quick',
       provider: 'codex',
@@ -132,18 +131,12 @@ describe('buildTaskMonitorPrompt', () => {
   });
 });
 
-it('requires every check to run only when the monitor requires full verification', () => {
-  const rule = 'Every check must run';
-  const relaxed = { ...evidence, monitor: { ...evidence.monitor, requireFullVerification: false } };
+it('offers no decision that waits for the user about the work', () => {
+  const prompt = buildTaskMonitorPrompt(payload, evidence);
 
-  expect(buildTaskMonitorPrompt(payload, evidence)).toContain(rule);
-  expect(buildTaskMonitorPrompt(payload, relaxed)).not.toContain(rule);
-});
-
-it("lets the user's explicit answer override full verification", () => {
-  expect(buildTaskMonitorPrompt(payload, evidence)).toContain(
-    'An explicit user answer to such a request to accept or complete the Task despite those checks overrides this rule.',
-  );
+  for (const action of ['WAIT', 'REQUEST_JUDGMENT', 'HALT']) {
+    expect(prompt).not.toContain(`\`${action}\``);
+  }
 });
 
 it('asks for a corrected decision after a validation failure', () => {

@@ -119,19 +119,8 @@ class TaskMonitorSupervisionOwners {
 
   public async requestReview(effect: DeliverTaskMonitorReviewEffect): Promise<void> {
     const runtime = effect.reviewRuntime ? reviewTurnRuntime(effect.reviewRuntime) : undefined;
-    const { definition } = await this.dependencies.taskMonitorStartRuntime.readMonitor({
-      organizationId: effect.organizationId,
-      projectId: effect.projectId,
-      monitorId: effect.taskMonitorId,
-    });
-    const policy = definition.launchPolicy.terminalSupervision;
-    // The Review prompt acts on this sentence; a monitor with no saved choice requires every check.
-    const fullVerificationOff =
-      policy.mode === TaskMonitorReviewMode.RequireReview &&
-      policy.requireFullVerification === false;
-    const request = fullVerificationOff
-      ? `${effect.rationale}\n\nFull verification is off for this monitored Review.`
-      : effect.rationale;
+    // The Review prompt acts on this sentence: it leaves only checks the run cannot perform to the user.
+    const request = `${effect.rationale}\n\nA Task Monitor requested this Review.`;
     await this.dependencies.agentService.sendSystemMessage(
       effect.agentSessionId,
       buildCodeReviewRequest(request, undefined, runtime),
