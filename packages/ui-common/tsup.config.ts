@@ -57,6 +57,8 @@ export default defineConfig({
     "jotai/utils",
     "@puckeditor/core",
     "@puckeditor/core/puck.css",
+    // The consuming bundler resolves the stylesheet and its fonts.
+    "katex/dist/katex.min.css",
   ],
   tsconfig: "./tsconfig.json",
 });
