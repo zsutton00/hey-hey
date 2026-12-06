@@ -121,6 +121,8 @@ export async function runTool(
           cwd: options.cwd,
           env: options.env,
           stdio: [options.input === undefined ? 'ignore' : 'pipe', fd, fd],
+          // pg_ctl starts the server through cmd.exe, which inherits this hidden console.
+          windowsHide: true,
         });
       } catch (error) {
         // An unrunnable binary (wrong format, no permission) throws here instead of emitting.
@@ -366,6 +368,7 @@ export class NativeChild implements SupervisedChild {
           cwd: this.options.cwd,
           env: { ...this.options.env, ...childEnvironment(marker) },
           stdio: ipc ? [stdin, fd, fd, 'ipc'] : [stdin, fd, fd],
+          windowsHide: true,
         });
       } catch (error) {
         logger.error('local.native.child_start_failed', { service: this.service, error });
