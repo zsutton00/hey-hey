@@ -5182,6 +5182,9 @@ export class Run {
       if (error.code === 'CLAUDE_USAGE_LIMIT') {
         return 'CLAUDE_USAGE_LIMIT';
       }
+      if (error.code === 'CLAUDE_NOT_SIGNED_IN') {
+        return 'CLAUDE_NOT_SIGNED_IN';
+      }
     }
     return fallback;
   }

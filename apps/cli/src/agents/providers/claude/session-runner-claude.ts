@@ -172,9 +172,15 @@ class ClaudeTurnFailedError extends Error {
     public readonly subtype: string | null,
     errorText: string,
     public readonly usageLimitRejected: boolean,
+    private readonly authenticationFailed: boolean,
   ) {
     super(`Claude run failed: ${errorText}`);
     this.name = 'ClaudeTurnFailedError';
+  }
+
+  /** Claude Code is installed but not signed in on this computer. */
+  public get notSignedIn(): boolean {
+    return this.authenticationFailed || this.message.includes('Not logged in');
   }
 }
 
@@ -922,6 +928,25 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
    * card gains a row describing the request, and the request waits for its own
    * decision.
    */
+  /** Maps a failed Turn to the runner error whose code selects the conversation notice. */
+  private mapTurnFailure(error: unknown): AgentSessionRunnerError {
+    if (error instanceof ClaudeTurnFailedError && error.usageLimitRejected) {
+      return new AgentSessionRunnerError(
+        'CLAUDE_USAGE_LIMIT',
+        'Claude usage limit reached.',
+        error,
+      );
+    }
+
+    if (error instanceof ClaudeTurnFailedError && error.notSignedIn) {
+      return new AgentSessionRunnerError('CLAUDE_NOT_SIGNED_IN', 'Claude is not signed in.', error);
+    }
+
+    const message = error instanceof Error ? error.message : 'Unknown agent session runner error';
+
+    return new AgentSessionRunnerError('RUN_FAILED', message, error);
+  }
+
   private async joinOpenPermissionCard(
     cardRequestId: string,
     toolName: string,
@@ -1344,6 +1369,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       >();
 
       let usageLimitRejected = false;
+      let authenticationFailed = false;
       const eventsDone = new Promise<void>((resolve, reject) => {
         this.client.onEvent((event: ClaudeCodeSdkEvent) => {
           const eventRecord = toEventRecord(event);
@@ -1436,6 +1462,10 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           const rateLimitStatus = normalizedProviderEvent.facts?.rateLimitStatus;
           if (rateLimitStatus) {
             usageLimitRejected = rateLimitStatus === 'rejected';
+          }
+
+          if (normalizedProviderEvent.facts?.authenticationFailed) {
+            authenticationFailed = true;
           }
 
           // The normalizer determines the canonical event type (e.g. 'diff',
@@ -2332,6 +2362,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           turnResult.subtype,
           turnResult.errorText,
           usageLimitRejected,
+          authenticationFailed,
         );
       }
 
@@ -2439,17 +2470,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         throw error;
       }
 
-      const mapped = new AgentSessionRunnerError(
-        error instanceof ClaudeTurnFailedError && error.usageLimitRejected
-          ? 'CLAUDE_USAGE_LIMIT'
-          : 'RUN_FAILED',
-        error instanceof ClaudeTurnFailedError && error.usageLimitRejected
-          ? 'Claude usage limit reached.'
-          : error instanceof Error
-            ? error.message
-            : 'Unknown agent session runner error',
-        error,
-      );
+      const mapped = this.mapTurnFailure(error);
 
       await this.runStore.appendEvent(session.agentic_session_id, {
         run_id: runId,
