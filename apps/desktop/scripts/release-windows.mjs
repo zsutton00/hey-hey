@@ -60,6 +60,12 @@ async function assemble(appDirectory, runtimeSource, release, staging) {
     await copyFile(join(runtime, 'postgres', 'bin', file), join(appDirectory, file));
   }
   await copyWorkers(runtime, staging);
+  // Node resolves an addon's imports from the addon's own directory, not the executable's, and a
+  // clean Windows has no system-wide Visual C++ runtime.
+  await copyFile(
+    join(runtime, 'postgres', 'bin', 'vcruntime140.dll'),
+    join(runtime, 'workers/cli/node_modules/@napi-rs/keyring-win32-x64-msvc/vcruntime140.dll'),
+  );
   await signPayload(appDirectory);
 
   const descriptor = join(staging, 'workers.json');

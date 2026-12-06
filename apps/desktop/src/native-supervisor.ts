@@ -765,7 +765,8 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
     return {
       cwd: this.profile.directory,
       env: { ...this.baseEnvironment(), ...extra },
-      logPath: this.profile.log(service),
+      // Not the server's own log: on Windows the running server holds that file against writers.
+      logPath: join(this.profile.logs, `${service}-tools.log`),
     };
   }
 
