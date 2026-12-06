@@ -3711,6 +3711,7 @@ ChangeWalkthroughStep:
       $ref: "#/ChangeWalkthroughExcerpt"
     explanation:
       type: string
+      description: How the code shown works, naming what it relies on by the job it does, without repeating what changed.
 ChangeWalkthroughChange:
   type: object
   required: [title, context, walkthrough, behavioralConsequence]
@@ -3803,7 +3804,7 @@ ChangeWalkthroughFlowStep:
     role:
       type: string
       minLength: 1
-      description: What the part does in the product, for a reader who does not know its name.
+      description: 'The job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.'
     bridgeBefore:
       type: string
       minLength: 1
@@ -3819,7 +3820,7 @@ ChangeWalkthroughFlowStep:
     whatChanged:
       type: string
       minLength: 1
-      description: Plain-language explanation of what changed in this part and why.
+      description: Only the difference from before in this part, and the reason for it.
     walkthrough:
       type: array
       minItems: 1
