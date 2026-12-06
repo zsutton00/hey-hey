@@ -354,7 +354,10 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
             }
           : modeDispatch
             ? modeDispatch.buildPayload({
-                launch: { taskId: entityId },
+                entity: buildRunEntityReference(
+                  legacyRunWorkItemType ? EntityType.Task : entityType,
+                  entityId,
+                ),
                 userMessage: "",
               })
             : verifyFeature

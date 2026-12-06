@@ -2139,11 +2139,19 @@ describe("DiscussModal mode menu", () => {
     await user.click(option);
   };
 
-  it.each(["STANDARD", "BUG", "FEATURE"])(
+  it.each([
+    "STANDARD",
+    "BUG",
+    "FEATURE",
+    "mockup",
+    "DIAGRAM",
+    "CONTRACT",
+    "RISK",
+  ])(
     "opens on Conversation for a %s, with Quick Question and the menu beside Start",
     async (type) => {
       focalWorkItemState.workItem = { type };
-      renderModal({ offersModes: true });
+      renderModal();
 
       const menuButton = screen.getByRole("button", {
         name: "Mode: Conversation",
@@ -2170,22 +2178,40 @@ describe("DiscussModal mode menu", () => {
         "design",
       ]);
       expect(options[1]).toHaveTextContent("System Design");
-      expect(options[1]).toHaveTextContent(
-        "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
-      );
     },
   );
 
-  it("shows nothing extra where no mode applies or the entry point decides the run", () => {
-    focalWorkItemState.workItem = { type: "GOAL" };
-    const { unmount } = renderModal({ offersModes: true });
+  it("offers Design for the project, without Agent Modes", async () => {
+    focalWorkItemState.workItem = undefined;
+    renderModal({
+      focalEntity: {
+        kind: "entity",
+        entityType: EntityType.Project,
+        entityId: "project-1",
+      },
+    });
+
+    await userEvent.click(screen.getByTestId("discuss-mode-button"));
+    expect(
+      screen
+        .getAllByTestId("discuss-mode-option")
+        .map((option) => option.dataset.mode),
+    ).toEqual(["conversation", "design"]);
+  });
+
+  it.each([
+    { kind: "none" as const },
+    {
+      kind: "entity" as const,
+      entityType: EntityType.Service,
+      entityId: "service-1",
+    },
+  ])("shows no mode menu for an unsupported subject %o", (focalEntity) => {
+    focalWorkItemState.workItem = undefined;
+    renderModal({ focalEntity });
+
     expect(screen.queryByTestId("discuss-mode-button")).toBeNull();
     expect(screen.getByTestId("discuss-modal-ask")).toBeInTheDocument();
-    unmount();
-
-    focalWorkItemState.workItem = { type: "STANDARD" };
-    renderModal();
-    expect(screen.queryByTestId("discuss-mode-button")).toBeNull();
   });
 
   it("starts Design with everything prepared, and switching back restores Conversation", async () => {
@@ -2197,7 +2223,7 @@ describe("DiscussModal mode menu", () => {
     };
     localStorage.setItem(SURFACE_KEY, JSON.stringify(stored));
     focalWorkItemState.workItem = { type: "FEATURE" };
-    const { props } = renderModal({ offersModes: true });
+    const { props } = renderModal();
 
     fireEvent.click(screen.getByTestId("mock-select-service-1"));
     fireEvent.click(screen.getByTestId("mock-work-in"));
@@ -2256,7 +2282,7 @@ describe("DiscussModal mode menu", () => {
 
   it("keeps Design and the draft after a failed start", async () => {
     const onSubmit = vi.fn().mockResolvedValue(false);
-    renderModal({ offersModes: true, onSubmit });
+    renderModal({ onSubmit });
 
     typePrompt("Design the retry flow");
     await chooseMode("design");
@@ -2274,7 +2300,7 @@ describe("DiscussModal mode menu", () => {
   });
 
   it("shows launch progress on the start button while Design is starting", async () => {
-    const { props, rerender } = renderModal({ offersModes: true });
+    const { props, rerender } = renderModal();
 
     typePrompt("Design the retry flow");
     await chooseMode("design");
@@ -2296,7 +2322,7 @@ describe("DiscussModal mode menu", () => {
 
   it("opens on Conversation again after a Design start when the owner keeps the modal mounted", async () => {
     const onSubmit = vi.fn().mockResolvedValue(true);
-    const { props, rerender } = renderModal({ offersModes: true, onSubmit });
+    const { props, rerender } = renderModal({ onSubmit });
 
     typePrompt("Design the retry flow");
     await chooseMode("design");
@@ -2323,7 +2349,7 @@ describe("DiscussModal mode menu", () => {
   });
 
   it("can be operated from the keyboard", async () => {
-    renderModal({ offersModes: true });
+    renderModal();
     const user = userEvent.setup();
 
     screen.getByTestId("discuss-mode-button").focus();
@@ -2345,7 +2371,7 @@ describe("DiscussModal mode menu", () => {
       addListener: () => {},
       removeListener: () => {},
     }));
-    renderModal({ offersModes: true });
+    renderModal();
 
     expect(
       screen.getByRole("button", { name: "Start Conversation" }),
@@ -2380,7 +2406,7 @@ describe("DiscussModal Agent Modes", () => {
   it("lists available Agent Modes, searchable, and starts the chosen one as a conversation", async () => {
     projectModeState.catalog = [reviewMode];
     focalWorkItemState.workItem = { type: "FEATURE" };
-    const { props } = renderModal({ offersModes: true });
+    const { props } = renderModal();
 
     await openMenu();
     await userEvent.type(screen.getByLabelText("Search modes"), "boundary");
@@ -2412,7 +2438,7 @@ describe("DiscussModal Agent Modes", () => {
   it("reports a chosen mode that stopped being available before anything starts", async () => {
     projectModeState.catalog = [reviewMode];
     focalWorkItemState.workItem = { type: "STANDARD" };
-    const { props, rerender } = renderModal({ offersModes: true });
+    const { props, rerender } = renderModal();
 
     await openMenu();
     await userEvent.click(

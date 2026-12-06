@@ -28,6 +28,7 @@ import {
 } from "./graphConversationLaunchInput";
 import { buildGoalEntityFields } from "./goalSnapshot";
 import {
+  resolveDiscussSubjectType,
   resolveEntityTypeConfig,
   type LineageFieldMapping,
 } from "./entityTypeRegistry";
@@ -35,6 +36,7 @@ import { bindGraphConversationAgentSessionMachine } from "./bindGraphConversatio
 import {
   getHandlerDispatch,
   getMethodConfig,
+  listDiscussSessionMethods,
 } from "../../agents/coordination/sessionMethodRegistry";
 
 // Defaults used when the caller omits model / reasoningEffort.
@@ -133,16 +135,26 @@ export const useEntityConversationLauncher = ({
           config?.lineageFieldMapping;
         const isExternalRecord =
           context.entityType.toUpperCase() === EntityType.ExternalRecord;
-        const normalisedEntityType = mapping?.entityType ?? context.entityType;
+        const subjectType = resolveDiscussSubjectType(context.entityType);
+        // Every work item, whatever its type key, is persisted as a task.
+        const normalisedEntityType =
+          subjectType === EntityType.Task
+            ? "task"
+            : (mapping?.entityType ?? context.entityType);
         const isTaskSubject =
           normalisedEntityType.toUpperCase() === EntityType.Task;
         // A mode's own handler runs the conversation. Only handler-dispatched
-        // modes about a work item can start here; anything else is reported
-        // before a session exists.
+        // modes offered for this kind of subject can start here; anything else
+        // is reported before a session exists.
         const modeDispatch = sessionMethod
           ? getHandlerDispatch(sessionMethod)
           : null;
-        if (sessionMethod && (!modeDispatch || !isTaskSubject)) {
+        const isModeOffered =
+          subjectType !== null &&
+          listDiscussSessionMethods(subjectType).some(
+            (method) => method === sessionMethod,
+          );
+        if (sessionMethod && (!modeDispatch || !isModeOffered)) {
           setError({
             code: "MODE_UNAVAILABLE",
             message: `${getMethodConfig(sessionMethod).label} can't start from Discuss for this item.`,
@@ -191,7 +203,7 @@ export const useEntityConversationLauncher = ({
                 ? { [mapping.sessionField]: context.entityId }
                 : {}),
             ...(!isExternalRecord && mapping?.sessionField === "entityId"
-              ? { entityType: mapping.entityType.toUpperCase() as EntityType }
+              ? { entityType: normalisedEntityType.toUpperCase() as EntityType }
               : {}),
             provider,
             type: AgentSessionType.EntityConversation,
@@ -257,7 +269,10 @@ export const useEntityConversationLauncher = ({
             };
         const payload =
           modeDispatch?.buildPayload({
-            launch: { taskId: context.entityId },
+            entity: buildRunEntityReference(
+              normalisedEntityType,
+              context.entityId,
+            ),
             userMessage: prompt,
           }) ?? conversationPayload;
 

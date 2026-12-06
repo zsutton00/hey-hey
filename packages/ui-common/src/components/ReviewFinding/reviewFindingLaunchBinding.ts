@@ -7,7 +7,10 @@ import {
   type AgentSessionConfigV2,
   type AgentSessionDto,
 } from "../../api";
-import { getHandlerDispatch } from "../../agents/coordination/sessionMethodRegistry";
+import {
+  buildTaskEntity,
+  getHandlerDispatch,
+} from "../../agents/coordination/sessionMethodRegistry";
 import { supportsFastMode } from "../AgentSession/capabilityCatalog";
 import type { AgentSessionLaunchBinding } from "../AgentSession/operations/launchAgentSession";
 import type { SurfaceSelection } from "../AgentSession/surfaceSelectionMemory";
@@ -117,7 +120,10 @@ export const buildReviewFindingLaunchBinding = ({
     start: {
       handlerPromptType: dispatch.handlerPromptType,
       payload: (prompt) =>
-        dispatch.buildPayload({ launch: { taskId }, userMessage: prompt }),
+        dispatch.buildPayload({
+          entity: buildTaskEntity({ taskId }),
+          userMessage: prompt,
+        }),
       initialMessage: true,
     },
   };

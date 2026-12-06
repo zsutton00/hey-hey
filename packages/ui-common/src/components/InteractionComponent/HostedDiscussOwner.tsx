@@ -5,7 +5,7 @@ import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useAgentSession } from "../../data/hooks/useAgentSession";
 import { EntityType } from "../../api";
 import type { DiscussOpeningRequest } from "../../contexts/types/persistentModalRequest";
-import { normalizeEntityType } from "../entityTypeUtils";
+import { resolveDiscussSubjectType } from "./entityTypeRegistry";
 import { resolveFileReferenceScope } from "../SmarterTextAreaCard/fileReferences/types";
 import { getGoalSnapshotFromWorkItem } from "./goalSnapshot";
 import { toGuidableEntityFromExplorer } from "../GuidedWalkthrough/types";
@@ -64,7 +64,7 @@ export function HostedDiscussOwner({
     workItem?.type,
     entityId,
   );
-  const normalizedFocalEntityType = normalizeEntityType(entityType);
+  const normalizedFocalEntityType = resolveDiscussSubjectType(entityType);
   const focalEntity = normalizedFocalEntityType
     ? {
         kind: "entity" as const,
@@ -152,7 +152,6 @@ export function HostedDiscussOwner({
       entityTitle={entityTitle}
       organizationId={organizationId}
       projectId={projectId}
-      offersModes
       focalEntity={focalEntity}
       walkthroughEntity={walkthroughEntity}
       fileReferenceScope={fileReferenceScope}

@@ -25,9 +25,6 @@ import {
 } from '../prompt-type-handler';
 import { buildSystemDesignPrompt } from './prompt';
 
-/** Work-item types a Design session can start from. */
-export const SYSTEM_DESIGN_WORK_ITEM_TYPE_KEYS = ['STANDARD', 'BUG', 'FEATURE'] as const;
-
 export const SYSTEM_DESIGN_ALLOWED_TOOLS: readonly string[] = [
   ...VISUAL_DRAFTING_ALLOWED_TOOLS,
   'get_agent_session',
@@ -37,6 +34,7 @@ export const SYSTEM_DESIGN_ALLOWED_TOOLS: readonly string[] = [
 interface EnrichedSystemDesignPromptPayload extends LocalSystemDesignPromptPayload {
   _mayHavePriorTurns?: boolean;
   _hasResearch?: boolean;
+  _isProjectScope?: boolean;
   _agentSessionId?: string;
 }
 
@@ -47,7 +45,6 @@ export const systemDesignHandler: UserLaunchablePromptTypeHandler<LocalSystemDes
     promptType: LocalPromptType.SystemDesign,
     service: 'optional',
     launchEntity: 'required',
-    eligibleWorkItemTypeKeys: SYSTEM_DESIGN_WORK_ITEM_TYPE_KEYS,
     implementationReadiness: 'none',
     graphResearchGuidance: true,
     projectAssistant: {
@@ -87,6 +84,7 @@ export const systemDesignHandler: UserLaunchablePromptTypeHandler<LocalSystemDes
         ...payload,
         _mayHavePriorTurns: mayHavePriorTurns,
         _hasResearch: hasResearch,
+        _isProjectScope: run.entity?.entityType === 'PROJECT',
         _agentSessionId: run.agentic_session_id,
       };
       return { payload: enriched };
@@ -97,6 +95,7 @@ export const systemDesignHandler: UserLaunchablePromptTypeHandler<LocalSystemDes
       return buildSystemDesignPrompt({
         mayHavePriorTurns: enriched._mayHavePriorTurns ?? false,
         hasResearch: enriched._hasResearch ?? false,
+        isProjectScope: enriched._isProjectScope ?? false,
         agentSessionId: enriched._agentSessionId ?? '',
       });
     },

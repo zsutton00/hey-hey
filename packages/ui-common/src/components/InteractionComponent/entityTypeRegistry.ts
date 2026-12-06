@@ -6,6 +6,7 @@ import {
   type AvailableMcpToolDto,
 } from "../../api";
 import type { OpenItemEntityType } from "../../types/openItems";
+import { normalizeEntityType } from "../entityTypeUtils";
 import { resolvePreviewEntityType } from "../../utils/mentionFormatting";
 import type {
   LineageContext,
@@ -361,6 +362,22 @@ export function resolveEntityTypeConfig(
   };
 }
 
+/**
+ * The kind of subject a Discuss launch is about. Work items reach Discuss as
+ * `TASK`, a built-in key such as `plan`, or a project-defined type key; all of
+ * them resolve to `TASK`.
+ */
+export function resolveDiscussSubjectType(
+  entityType: string,
+): EntityType | null {
+  return (
+    normalizeEntityType(entityType) ??
+    normalizeEntityType(
+      resolveEntityTypeConfig(entityType)?.lineageFieldMapping.entityType ?? "",
+    )
+  );
+}
+
 export function buildDefaultMenuContributions(
   entityType: string,
   context: MenuContributionContext,
@@ -376,10 +393,10 @@ export function buildDefaultMenuContributions(
         ? config.displayLabel
         : normalizedSubtype.toLowerCase().replace(/_/g, " ")
       : config.displayLabel;
-  const label = displayLabel.replace(/\b\w/g, (value) =>
-    value.toUpperCase(),
+  const label = displayLabel.replace(/\b\w/g, (value) => value.toUpperCase());
+  const discussItem = config.menuItems.find(
+    (item) => item.action === "discuss",
   );
-  const discussItem = config.menuItems.find((item) => item.action === "discuss");
   const contributions: MenuContribution[] = discussItem
     ? [
         {

@@ -109,11 +109,6 @@ export interface DiscussModalProps {
   /** Prefer the machine that owns the source run when the modal opens. */
   preferredMachineId?: string | null;
   fixedServiceScope?: FixedServiceScope;
-  /**
-   * Offer the configured modes beside Start Conversation. Entry points that
-   * already decide how the conversation runs leave this off.
-   */
-  offersModes?: boolean;
   focalEntity: SlashFocalEntityState;
   /** Walkthrough identity of the discussed entity; null when not guidable. */
   walkthroughEntity: GuidableEntity | null;
@@ -212,7 +207,6 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
   projectId,
   preferredMachineId = null,
   fixedServiceScope,
-  offersModes = false,
   focalEntity,
   walkthroughEntity,
   fileReferenceScope,
@@ -262,24 +256,22 @@ export const DiscussModal: React.FC<DiscussModalProps> = ({
     projectId,
     workItemTypeKey,
   );
+  const focalEntityType =
+    focalEntity.kind === "entity" ? focalEntity.entityType : null;
   const discussMethods = useMemo(
-    () =>
-      offersModes && workItemTypeKey
-        ? listDiscussSessionMethods(workItemTypeKey)
-        : [],
-    [offersModes, workItemTypeKey],
+    () => (focalEntityType ? listDiscussSessionMethods(focalEntityType) : []),
+    [focalEntityType],
   );
   const { featureIds: focalFeatureIds } = useFocalFeatureIds({
     organizationId: organizationId ?? "",
     projectId: projectId ?? "",
-    workItem: offersModes && focalWorkItem ? focalWorkItem : null,
+    workItem: focalWorkItem ?? null,
   });
   const projectModeCatalog = useProjectModeCatalog({
     organizationId: organizationId ?? "",
     projectId: projectId ?? "",
     place: ProjectModePlace.Discuss,
-    effectiveWorkItemTypeKey:
-      offersModes && open ? (workItemTypeKey ?? null) : null,
+    effectiveWorkItemTypeKey: open ? (workItemTypeKey ?? null) : null,
     focalFeatureIds,
   });
   const [chosenMode, setChosenMode] = useState<DiscussModeChoice>(null);

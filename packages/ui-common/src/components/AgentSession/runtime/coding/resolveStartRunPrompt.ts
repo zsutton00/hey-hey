@@ -137,8 +137,10 @@ export const resolveStartRunPrompt = ({
       payload,
     };
   }
+  const entity = buildTaskEntity(launch);
   const ctx = {
-    launch,
+    entity,
+    ...(launch.sessionMethod ? { sessionMethod: launch.sessionMethod } : {}),
     userMessage,
     ...(launchPlanId !== undefined ? { launchPlanId } : {}),
     ...(launchStepId !== undefined ? { launchStepId } : {}),
@@ -161,7 +163,7 @@ export const resolveStartRunPrompt = ({
       payload: {
         promptType:
           RunCreatePayloadWorkflowKickoffPromptTypeEnum.WorkflowKickoff,
-        entity: buildTaskEntity(launch),
+        entity,
         userMessage,
       },
     };

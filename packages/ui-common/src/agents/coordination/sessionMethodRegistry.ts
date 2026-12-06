@@ -65,7 +65,10 @@ export interface StartRunLaunchContext {
  * place, not a switch.
  */
 export interface BuildPayloadCtx {
-  launch: StartRunLaunchContext;
+  /** The Run's subject, as the platform persists it. */
+  entity: RunEntityReference;
+  /** A coding launch's method selection; absent for Discuss launches. */
+  sessionMethod?: SessionMethodSelection;
   userMessage: string;
   launchPlanId?: string | null;
   launchStepId?: string | null;
@@ -114,11 +117,12 @@ export interface MethodConfig {
   steps?: readonly SessionMethodStep[];
   compatibleWorkItemTypeKeys: readonly string[];
   /**
-   * Whether the Discuss modal offers this mode beside Start Conversation for
-   * a subject whose work-item type is in `compatibleWorkItemTypeKeys`. Only
-   * handler-dispatched rows can start from Discuss.
+   * The subjects the Discuss modal offers this mode for beside Start
+   * Conversation; empty keeps it out of Discuss. "TASK" covers every work-item
+   * type, including project-defined ones. Only handler-dispatched rows can
+   * start from Discuss. Coding-session setup uses `compatibleWorkItemTypeKeys`.
    */
-  offeredInDiscuss: boolean;
+  discussSubjects: readonly RunEntityReference["entityType"][];
   dispatch: MethodDispatch;
 }
 
@@ -135,11 +139,11 @@ const buildSetSplittingPayload = (
   // array so the build stays total instead of throwing when an upstream
   // forgets to thread it.
   const services: LocalSetSplittingService[] =
-    ctx.launch.sessionMethod?.services.map(
+    ctx.sessionMethod?.services.map(
       ({ id, name }): LocalSetSplittingService => ({ id, name }),
     ) ?? [];
   return {
-    entity: buildTaskEntity(ctx.launch),
+    entity: ctx.entity,
     promptType: "set_splitting",
     splitMode,
     services,
@@ -166,7 +170,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
     // Plan binds to FeatureSync; the workflow drives every turn after the
     // start-run materializes the task-scoped Run.
-    offeredInDiscuss: false,
+    discussSubjects: [],
     dispatch: { kind: "workflow", workflowName: WorkflowName.FeatureSync },
   },
   open: {
@@ -180,12 +184,12 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       { name: "Freeform", gloss: "Responds to your prompt" },
     ],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
-    offeredInDiscuss: false,
+    discussSubjects: [],
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.FreeForm,
       buildPayload: (ctx): RunCreatePayloadFreeForm => ({
-        entity: buildTaskEntity(ctx.launch),
+        entity: ctx.entity,
         promptType: "free_form",
         userMessage: ctx.userMessage,
       }),
@@ -200,12 +204,12 @@ export const SESSION_METHOD_REGISTRY: Readonly<
       "Best for quick questions or requests, or when you are certain the task and project are in sync.",
     steps: [{ name: "Freeform", gloss: "Responds to your prompt" }],
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
-    offeredInDiscuss: false,
+    discussSubjects: [],
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.Quick,
       buildPayload: (ctx): RunCreatePayloadQuick => ({
-        entity: buildTaskEntity(ctx.launch),
+        entity: ctx.entity,
         promptType: "quick",
         userMessage: ctx.userMessage,
       }),
@@ -217,18 +221,18 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     iconKey: "Architecture",
     label: "System Design",
     description:
-      "Works out the design with you and records it in this item's Diagrams and Mockups as proposals.",
+      "Works out the design with you and records it in Diagrams and Mockups as proposals.",
     steps: [
       { name: "System Design" },
       { name: "Add system diagrams or design mockups" },
     ],
     compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
-    offeredInDiscuss: true,
+    discussSubjects: ["PROJECT", "TASK"],
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.SystemDesign,
       buildPayload: (ctx): RunCreatePayloadSystemDesign => ({
-        entity: buildTaskEntity(ctx.launch),
+        entity: ctx.entity,
         promptType: "system_design",
         userMessage: ctx.userMessage,
       }),
@@ -242,12 +246,12 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Investigate a specific bug or runtime failure. The agent focuses on reproducing and diagnosing the issue.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
-    offeredInDiscuss: false,
+    discussSubjects: [],
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.Debug,
       buildPayload: (ctx): RunCreatePayloadDebug => ({
-        entity: buildTaskEntity(ctx.launch),
+        entity: ctx.entity,
         promptType: "debug",
         userMessage: ctx.userMessage,
       }),
@@ -261,7 +265,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Decompose work across services. The agent generates a focused task proposal for each selected service.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
-    offeredInDiscuss: false,
+    discussSubjects: [],
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.SetSplitting,
@@ -276,7 +280,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
     description:
       "Decompose by functional area. The agent generates focused task proposals grouped by feature or capability.",
     compatibleWorkItemTypeKeys: STANDARD_AND_BUG_WORK_ITEM_TYPES,
-    offeredInDiscuss: false,
+    discussSubjects: [],
     dispatch: {
       kind: "handler",
       handlerPromptType: LocalPromptType.SetSplitting,
@@ -313,14 +317,15 @@ export const getHandlerDispatch = (
   return dispatch.kind === "handler" ? dispatch : null;
 };
 
-/** The modes Discuss offers for a subject of this work-item type, in registry order. */
+/** The modes Discuss offers for this kind of subject, in registry order. */
 export const listDiscussSessionMethods = (
-  workItemTypeKey: string,
+  entityType: string,
 ): readonly SessionMethod[] =>
-  listCompatibleSessionMethods(workItemTypeKey).filter(
+  listSessionMethods().filter(
     (method) =>
-      SESSION_METHOD_REGISTRY[method].offeredInDiscuss &&
-      getHandlerDispatch(method) !== null,
+      SESSION_METHOD_REGISTRY[method].discussSubjects.some(
+        (subject) => subject === entityType,
+      ) && getHandlerDispatch(method) !== null,
   );
 
 /**
@@ -334,7 +339,7 @@ export const buildDefaultStartupSessionPayload = (
 ): RunCreatePayloadStartupSession & {
   promptType: "startup_session";
 } => ({
-  entity: buildTaskEntity(ctx.launch),
+  entity: ctx.entity,
   promptType: "startup_session",
   ...(ctx.userMessage ? { userMessage: ctx.userMessage } : {}),
   ...(ctx.launchPlanId ? { launchPlanId: ctx.launchPlanId } : {}),

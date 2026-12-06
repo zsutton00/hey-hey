@@ -35,12 +35,12 @@ const promptFor = async (
 };
 
 describe('System Design agent', () => {
-  it('runs read-only with an explicit role and starts from tasks, bugs and Features', () => {
+  it('runs read-only with an explicit role and starts from any work item or the project', () => {
     expect(systemDesignHandler.readOnlyFilesystem).toBe(true);
     expect(systemDesignHandler.sessionRole).toBe(SessionRole.Planning);
     expect(systemDesignHandler.launchEntity).toBe('required');
     expect(systemDesignHandler.service).toBe('optional');
-    expect(systemDesignHandler.eligibleWorkItemTypeKeys).toEqual(['STANDARD', 'BUG', 'FEATURE']);
+    expect(systemDesignHandler.eligibleWorkItemTypeKeys).toBeUndefined();
   });
 
   it('puts the user request first and drafts nothing in its first reply', async () => {
@@ -83,6 +83,14 @@ describe('System Design agent', () => {
     expect(prompt).toContain('**Record it in the project.**');
     expect(prompt).toContain('including the design you settled together in conversation');
     expect(prompt).not.toMatch(/feature sync|feature_sync/i);
+  });
+
+  it('agrees on the owning Feature before drafting when the subject is the project', async () => {
+    const projectRun = { ...run(), entity: { entityType: 'PROJECT', entityId: 'project-1' } };
+    const heading = '## When the focal context is the whole project';
+
+    expect(await promptFor(projectRun as AgenticSession)).toContain(heading);
+    expect(await promptFor(run())).not.toContain(heading);
   });
 
   it('uses Project Assistant research only when a memo is on the Run', async () => {

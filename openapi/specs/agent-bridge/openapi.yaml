@@ -1364,7 +1364,7 @@ components:
     LocalSystemDesignPromptPayload:
       type: object
       description: >-
-        One System Design turn (promptType=system_design). The focal task, bug or Feature comes from the
+        One System Design turn (promptType=system_design). The focal project or work item comes from the
         persisted Run entity; a reply in the session carries only the user's message.
       required:
         - userMessage
