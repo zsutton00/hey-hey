@@ -175,33 +175,42 @@ describe('Diagram semantic boundaries', () => {
     );
   });
 
-  it('accepts an existing Mockup as a TASK reference under the canonical unrestricted TASK policy', () => {
-    const canonicalDefinitions: WorkItemTypeSectionDefinition[] = [
-      {
-        ...definitions[0]!,
-        diagramElementPolicy: {
-          roles: [{ key: 'UI', label: 'UI', notation: 'box' }],
-          referenceTargets: [{ entityType: 'TASK' }, { entityType: 'SERVICE' }],
-        },
-      },
-    ];
-    expect(() =>
-      checkDiagramSections({
-        type: 'DIAGRAM_ELEMENT',
-        definitions: canonicalDefinitions,
-        sections: [
-          {
-            key: 'diagramElementMetadata',
-            content: {
-              role: 'UI',
-              canonicalReference: { entityType: 'TASK', entityId: targetId },
-            },
+  it.each([
+    ['an existing Mockup', 'UI', 'mockup'],
+    ['an identity Diagram Element', 'COMPONENT', 'DIAGRAM_ELEMENT'],
+  ])(
+    'accepts %s as a TASK reference under the canonical unrestricted TASK policy',
+    (_target, role, targetType) => {
+      const canonicalDefinitions: WorkItemTypeSectionDefinition[] = [
+        {
+          ...definitions[0]!,
+          diagramElementPolicy: {
+            roles: [{ key: role, label: role, notation: 'box' }],
+            referenceTargets: [
+              { entityType: 'TASK' },
+              { entityType: 'SERVICE' },
+            ],
           },
-        ],
-        lookupTarget: () => ({ type: 'mockup' }),
-      }),
-    ).not.toThrow();
-  });
+        },
+      ];
+      expect(() =>
+        checkDiagramSections({
+          type: 'DIAGRAM_ELEMENT',
+          definitions: canonicalDefinitions,
+          sections: [
+            {
+              key: 'diagramElementMetadata',
+              content: {
+                role,
+                canonicalReference: { entityType: 'TASK', entityId: targetId },
+              },
+            },
+          ],
+          lookupTarget: () => ({ type: targetType }),
+        }),
+      ).not.toThrow();
+    },
+  );
 
   it('rejects unavailable, archived and disallowed targets', async () => {
     taskFind.mockResolvedValue(null);
