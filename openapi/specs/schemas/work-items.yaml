@@ -1009,6 +1009,7 @@ TaskMonitorFollowUpState:
     - OPEN
     - DONE
     - DISMISSED
+    - CONVERTED
 
 TaskMonitorFollowUpEvidence:
   type: object
@@ -1034,8 +1035,10 @@ TaskMonitorFollowUp:
   additionalProperties: false
   description: >
     A check to run or a problem found that deserves the user's attention but
-    does not hold the run. Once saved it cannot be removed or edited; its only
-    change is from OPEN to DONE or DISMISSED.
+    does not hold the run. Once saved it cannot be removed or edited. While
+    OPEN it may point at, or stop pointing at, a pending Bug or Task proposal;
+    its only other change is from OPEN to DONE, DISMISSED or CONVERTED, after
+    which it cannot change again.
   required:
     - id
     - kind
@@ -1080,11 +1083,39 @@ TaskMonitorFollowUp:
     resolvedAt:
       type: string
       format: date-time
-      description: Present exactly when state is DONE or DISMISSED.
+      description: >
+        Present exactly when state is DONE, DISMISSED or CONVERTED. For
+        CONVERTED, when the proposal that created the item was approved.
     resolvedBy:
       type: string
       format: uuid
-      description: User who resolved it. Present exactly when state is DONE or DISMISSED.
+      description: >
+        User who resolved it. Present exactly when state is DONE, DISMISSED or
+        CONVERTED. For CONVERTED, the user whose approval created the item.
+    proposalId:
+      type: string
+      format: uuid
+      description: >
+        The Bug or Task create proposal made from this follow-up. While OPEN it
+        marks the follow-up as proposed; several follow-ups may name the same
+        proposal. The proposal names the monitor among its influences
+        (entityType TASK, the monitor's id). When that proposal is approved,
+        every OPEN follow-up naming it becomes CONVERTED and keeps this id;
+        when it is rejected, they return to OPEN without it. Never present on
+        DONE or DISMISSED.
+    convertedItemId:
+      type: string
+      format: uuid
+      description: >
+        The Bug or Task created from this follow-up. Present exactly when state
+        is CONVERTED. The item's content stays on the item.
+    resolutionNote:
+      type: string
+      minLength: 1
+      pattern: "^[^\\r\\n]*$"
+      description: >
+        Optional one-line note the user gave when marking the follow-up DONE or
+        DISMISSED. Only on those states.
 
 TaskMonitorFollowUpRejectionCode:
   type: string
@@ -1093,6 +1124,7 @@ TaskMonitorFollowUpRejectionCode:
     - TASK_MONITOR_FOLLOW_UP_CHANGED
     - TASK_MONITOR_FOLLOW_UP_REOPENED
     - TASK_MONITOR_FOLLOW_UP_DUPLICATE_ID
+    - TASK_MONITOR_FOLLOW_UP_INCONSISTENT_STATE
 
 TaskMonitorExecutionDefinition:
   type: object

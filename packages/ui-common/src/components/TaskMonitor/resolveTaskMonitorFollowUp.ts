@@ -14,7 +14,8 @@ export const resolveTaskMonitorFollowUp = (
   resolution: Required<
     Pick<TaskMonitorFollowUp, "id" | "resolvedAt" | "resolvedBy">
   > & {
-    state: Exclude<TaskMonitorFollowUpState, "OPEN">;
+    // CONVERTED is recorded by the server when the proposal is approved.
+    state: Extract<TaskMonitorFollowUpState, "DONE" | "DISMISSED">;
   },
 ): TaskMonitorExecutionDefinition => {
   const { id, state, resolvedAt, resolvedBy } = resolution;

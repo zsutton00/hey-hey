@@ -15,7 +15,11 @@ import {
   assertWorkItemSectionRevision,
   workItemSectionContentRevision,
 } from './work-item-section-revision';
-import { TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY } from './task-monitor-execution-definition.validator';
+import {
+  TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+  validateTaskMonitorExecutionDefinitionContent,
+} from './task-monitor-execution-definition.validator';
+import { settleProposedTaskMonitorFollowUps } from './task-monitor-follow-up-outcomes';
 import {
   diagramGroupMemberKey,
   formatDiagramGroupsIssues,
@@ -1405,6 +1409,16 @@ export class TaskService {
         expectedContentRevision: expectedContentRevision!,
         storedContent: sectionMap.get(key)?.materializedMarkdown,
       });
+    }
+    if (writesMonitorDefinition) {
+      updates = await this.settleNewlyProposedFollowUps(
+        tx,
+        organizationId,
+        taskId,
+        updates,
+        sectionMap.get(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY)
+          ?.materializedMarkdown,
+      );
     }
     await this.assertMonitorNodesMatchKind(tx, {
       organizationId,
@@ -5809,6 +5823,61 @@ export class TaskService {
       executionDefinitionContent: params.executionDefinitionContent,
       storedExecutionDefinitionContent: params.storedExecutionDefinitionContent,
     });
+  }
+
+  /**
+   * A save that points follow-ups at a Bug or Task proposal that has already
+   * been decided (a user's own proposal is often approved as it is created)
+   * settles them in the same write: CONVERTED when approved, plain OPEN when
+   * rejected. The monitor row is held, so a decision recorded afterwards sees
+   * this save and one recorded before is seen by it.
+   */
+  private async settleNewlyProposedFollowUps<
+    Update extends { key: TaskSectionField; content: string | null },
+  >(
+    tx: Prisma.TransactionClient,
+    organizationId: OrganizationId,
+    monitorId: TaskId,
+    updates: Update[],
+    storedContent: string | null | undefined,
+  ): Promise<Update[]> {
+    const index = updates.findLastIndex(
+      (update) => update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+    );
+    const content = updates[index]?.content;
+    if (content === null || content === undefined) {
+      return updates;
+    }
+    // Structural problems are reported by the section validator.
+    const next = validateTaskMonitorExecutionDefinitionContent(content);
+    if (!next.success || next.value.followUps === undefined) {
+      return updates;
+    }
+    const stored = storedContent
+      ? validateTaskMonitorExecutionDefinitionContent(storedContent)
+      : undefined;
+
+    const settled = await settleProposedTaskMonitorFollowUps({
+      tx,
+      organizationId,
+      stored: stored?.success ? (stored.value.followUps ?? []) : [],
+      next: next.value.followUps,
+    });
+    if (settled.settledIds.length === 0) {
+      return updates;
+    }
+
+    this.logger.log('Settled follow-ups pointed at a decided proposal', {
+      monitorId,
+      followUpIds: settled.settledIds,
+    });
+    const settledContent = JSON.stringify({
+      ...next.value,
+      followUps: settled.followUps,
+    });
+    return updates.map((update, position) =>
+      position === index ? { ...update, content: settledContent } : update,
+    );
   }
 
   private async reconcileDiagramGroupsUpdate(

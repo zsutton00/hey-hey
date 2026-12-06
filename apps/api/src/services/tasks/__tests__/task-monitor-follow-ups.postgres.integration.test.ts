@@ -73,6 +73,15 @@ describe('Task Monitor follow-ups with PostgreSQL', () => {
     resolvedBy: userId,
   });
 
+  const converted = (saved: TaskMonitorFollowUp): TaskMonitorFollowUp => ({
+    ...saved,
+    state: 'CONVERTED',
+    proposalId: randomUUID(),
+    convertedItemId: randomUUID(),
+    resolvedAt: '2026-12-04T12:00:00.000Z',
+    resolvedBy: userId,
+  });
+
   async function createMonitor(): Promise<TaskId> {
     const monitorId = randomUUID();
     await prisma.db.task.create({
@@ -260,9 +269,48 @@ describe('Task Monitor follow-ups with PostgreSQL', () => {
       'TASK_MONITOR_FOLLOW_UP_DUPLICATE_ID',
       (saved: TaskMonitorFollowUp[]) => [...saved, saved[1]!],
     ],
+    [
+      'TASK_MONITOR_FOLLOW_UP_CHANGED',
+      // Relinking a Converted follow-up to another item.
+      (saved: TaskMonitorFollowUp[]) => [
+        saved[0]!,
+        saved[1]!,
+        { ...saved[2]!, convertedItemId: randomUUID() },
+      ],
+    ],
+    [
+      'TASK_MONITOR_FOLLOW_UP_REOPENED',
+      (saved: TaskMonitorFollowUp[]) => {
+        const { resolvedAt, resolvedBy, convertedItemId, ...reopened } =
+          saved[2]!;
+        return [saved[0]!, saved[1]!, { ...reopened, state: 'OPEN' as const }];
+      },
+    ],
+    [
+      'TASK_MONITOR_FOLLOW_UP_INCONSISTENT_STATE',
+      // Converted without the item it became.
+      (saved: TaskMonitorFollowUp[]) => [
+        saved[0]!,
+        { ...resolved(saved[1]!, 'DONE'), state: 'CONVERTED' as const },
+        saved[2]!,
+      ],
+    ],
+    [
+      'TASK_MONITOR_FOLLOW_UP_INCONSISTENT_STATE',
+      // Dismissed while still pointing at a pending proposal.
+      (saved: TaskMonitorFollowUp[]) => [
+        saved[0]!,
+        { ...resolved(saved[1]!, 'DISMISSED'), proposalId: randomUUID() },
+        saved[2]!,
+      ],
+    ],
   ])('rejects the whole write with %s', async (code, change) => {
     const monitorId = await createMonitor();
-    const saved = [resolved(followUp('a'), 'DONE'), followUp('b')];
+    const saved = [
+      resolved(followUp('a'), 'DONE'),
+      followUp('b'),
+      converted(followUp('c')),
+    ];
     await save(monitorId, ...saved);
     const { definition } = await read(monitorId);
 
@@ -276,6 +324,46 @@ describe('Task Monitor follow-ups with PostgreSQL', () => {
     ).rejects.toMatchObject({ status: 422, response: { code } });
 
     expect((await read(monitorId)).definition).toEqual(definition);
+  });
+
+  it('lets open follow-ups share a pending proposal and drop it, and keeps resolution notes', async () => {
+    const monitorId = await createMonitor();
+    const proposalId = randomUUID();
+    const [a, b, c] = [followUp('a'), followUp('b'), followUp('c')];
+    await save(monitorId, a, b, c);
+    const before = await read(monitorId);
+
+    await save(
+      monitorId,
+      { ...a, proposalId },
+      { ...b, proposalId },
+      {
+        ...resolved(c, 'DISMISSED'),
+        resolutionNote: 'Covered by the smoke test',
+      },
+    );
+    expect((await read(monitorId)).definition.followUps).toEqual([
+      { ...a, proposalId },
+      { ...b, proposalId },
+      {
+        ...resolved(c, 'DISMISSED'),
+        resolutionNote: 'Covered by the smoke test',
+      },
+    ]);
+
+    await save(
+      monitorId,
+      a,
+      { ...b, proposalId },
+      {
+        ...resolved(c, 'DISMISSED'),
+        resolutionNote: 'Covered by the smoke test',
+      },
+    );
+    const after = await read(monitorId);
+    expect(after.definition.followUps?.[0]).toEqual(a);
+    expect(after.definition.cursor).toBe(before.definition.cursor);
+    expect(after.status).toBe(before.status);
   });
 
   it('refuses a save from an old copy so neither change is lost on retry', async () => {

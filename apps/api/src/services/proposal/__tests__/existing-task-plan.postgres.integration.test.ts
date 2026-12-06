@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type INestApplication, ValidationPipe } from '@nestjs/common';
+import { type INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
@@ -663,6 +663,281 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
         where: { proposalId: proposal.id },
       });
     expect(intent.lastError).toContain('cannot be removed');
+  });
+
+  describe('a Bug proposed from Task Monitor follow-ups', () => {
+    const followUp = (id: string): TaskMonitorFollowUp => ({
+      id,
+      kind: 'PROBLEM_FOUND',
+      summary: `Problem ${id}`,
+      whyNotBlocking: 'The selected Task still meets its outcome',
+      settledBy: 'Fixing it',
+      sourceTaskId: taskIds[0]!,
+      evidence: { summary: 'Seen in the review' },
+      state: 'OPEN',
+      recordedAt: '2026-12-04T10:00:00.000Z',
+    });
+
+    async function monitorWith(followUps: TaskMonitorFollowUp[]) {
+      return prisma.task.create({
+        data: {
+          name: 'Monitor',
+          type: 'TASK_MONITOR',
+          status: 'ACTIVE',
+          organizationId,
+          projectId,
+          sections: {
+            create: {
+              key: 'executionDefinition',
+              order: 0,
+              materializedMarkdown: JSON.stringify({
+                ...shippedMonitorDefinition,
+                followUps,
+              }),
+            },
+          },
+        },
+      });
+    }
+
+    async function definitionOf(monitorId: string) {
+      const section = await prisma.taskSection.findUniqueOrThrow({
+        where: {
+          taskId_key: { taskId: monitorId, key: 'executionDefinition' },
+        },
+      });
+      return JSON.parse(
+        section.materializedMarkdown!,
+      ) as TaskMonitorExecutionDefinition;
+    }
+
+    /**
+     * A Bug proposal made from the monitor's follow-ups. The user's own is
+     * approved as it is created; an agent's waits for review.
+     */
+    async function proposeBug(
+      monitorId: string,
+      source: 'user' | 'agent' = 'agent',
+    ) {
+      return proposals.create(organizationId, projectId, authorId, {
+        type: 'SINGLE',
+        action: 'CREATE',
+        targetEntityId: '00000000-0000-0000-0000-000000000000',
+        targetEntityType: 'TASK',
+        title: 'Fix the merged problems',
+        eli5: 'Creates a Bug for two follow-ups.',
+        updates: {
+          name: 'Fix the merged problems',
+          type: 'BUG',
+          parentTaskId: featureId,
+          sections: [
+            { key: 'description', content: 'Both follow-ups show this.' },
+          ],
+        },
+        influences: [
+          {
+            entityId: monitorId,
+            entityType: 'TASK',
+            reasoning: 'Made from follow-ups on this Task Monitor.',
+            reasonType: 'derived',
+          },
+        ],
+        requestorContext: {
+          userId: authorId,
+          organizationId,
+          toolName: 'create_work_item',
+          timestamp: new Date().toISOString(),
+          source,
+        },
+      } as unknown as StampedCreateProposalDto);
+    }
+
+    async function pointAt(monitorId: string, proposalId: string) {
+      const definition = await definitionOf(monitorId);
+      await tasks.update(organizationId, null, monitorId as never, {
+        sections: [
+          {
+            key: 'executionDefinition',
+            content: {
+              ...definition,
+              followUps: definition.followUps?.map((saved) =>
+                saved.id === 'third' ? saved : { ...saved, proposalId },
+              ),
+            },
+          },
+        ],
+      });
+    }
+
+    it("converts the follow-ups when the user's own Bug was approved as it was created", async () => {
+      const monitor = await monitorWith([followUp('first'), followUp('third')]);
+      const proposal = await proposeBug(monitor.id, 'user');
+      expect(proposal.status).toBe('APPROVED');
+      const approvalRecord =
+        await prisma.proposalApprovalRecord.findFirstOrThrow({
+          where: { proposalId: proposal.id },
+        });
+      const createdId = (
+        await prisma.proposal.findUniqueOrThrow({
+          where: { id: proposal.id },
+          include: { workItemChangeSetMaterialization: true },
+        })
+      ).workItemChangeSetMaterialization?.rootWorkItemId;
+
+      await pointAt(monitor.id, proposal.id);
+
+      const after = await definitionOf(monitor.id);
+      expect(after.followUps).toEqual([
+        {
+          ...followUp('first'),
+          state: 'CONVERTED',
+          proposalId: proposal.id,
+          convertedItemId: createdId ?? expect.any(String),
+          resolvedAt: approvalRecord.createdAt.toISOString(),
+          resolvedBy: approvalRecord.userId,
+        },
+        followUp('third'),
+      ]);
+      const created = await prisma.task.findUniqueOrThrow({
+        where: { id: after.followUps![0]!.convertedItemId! },
+      });
+      expect(created.type).toBe('BUG');
+    });
+
+    it('converts every follow-up pointing at it when approved, and nothing else', async () => {
+      const monitor = await monitorWith([
+        followUp('first'),
+        followUp('second'),
+        followUp('third'),
+      ]);
+      const proposal = await proposeBug(monitor.id);
+      await pointAt(monitor.id, proposal.id);
+      const before = await definitionOf(monitor.id);
+
+      const result = await approval.approve(
+        proposal.id,
+        organizationId,
+        projectId,
+        reviewerId,
+      );
+
+      expect(result.enacted).toBe(true);
+      const createdId = result.resultingEntityId!;
+      const created = await prisma.task.findUniqueOrThrow({
+        where: { id: createdId },
+      });
+      expect(created.type).toBe('BUG');
+      const approvalRecord =
+        await prisma.proposalApprovalRecord.findFirstOrThrow({
+          where: { proposalId: proposal.id, userId: reviewerId },
+        });
+      const after = await definitionOf(monitor.id);
+      const converted = (saved: TaskMonitorFollowUp) => ({
+        ...saved,
+        state: 'CONVERTED',
+        proposalId: proposal.id,
+        convertedItemId: createdId,
+        resolvedAt: approvalRecord.createdAt.toISOString(),
+        resolvedBy: reviewerId,
+      });
+      expect(after).toEqual({
+        ...before,
+        followUps: [
+          converted(followUp('first')),
+          converted(followUp('second')),
+          followUp('third'),
+        ],
+      });
+      expect(
+        (await prisma.task.findUniqueOrThrow({ where: { id: monitor.id } }))
+          .status,
+      ).toBe('ACTIVE');
+
+      // Whoever writes the monitor next cannot relink or reopen them.
+      await expect(
+        tasks.update(organizationId, null, monitor.id as never, {
+          sections: [
+            {
+              key: 'executionDefinition',
+              content: {
+                ...after,
+                followUps: after.followUps?.map((saved) => ({
+                  ...saved,
+                  convertedItemId: randomUUID(),
+                })),
+              },
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+    });
+
+    it('returns the follow-ups to plain Open when rejected', async () => {
+      const monitor = await monitorWith([
+        followUp('first'),
+        followUp('second'),
+        followUp('third'),
+      ]);
+      const proposal = await proposeBug(monitor.id);
+      await pointAt(monitor.id, proposal.id);
+      const before = await definitionOf(monitor.id);
+
+      await approval.reject(
+        proposal.id,
+        organizationId,
+        projectId,
+        reviewerId,
+        'Not a bug',
+      );
+
+      expect(await definitionOf(monitor.id)).toEqual({
+        ...before,
+        followUps: [followUp('first'), followUp('second'), followUp('third')],
+      });
+    });
+
+    it('still approves when the monitor cannot be updated, leaving the follow-ups proposed', async () => {
+      const monitor = await monitorWith([followUp('first'), followUp('third')]);
+      const proposal = await proposeBug(monitor.id);
+      await pointAt(monitor.id, proposal.id);
+      const before = await definitionOf(monitor.id);
+      const original = tasks.applySectionUpdatesInTransaction.bind(tasks);
+      const save = jest
+        .spyOn(tasks, 'applySectionUpdatesInTransaction')
+        .mockImplementation((tx, org, taskId, ...rest) =>
+          taskId === monitor.id
+            ? Promise.reject(new Error('database unavailable'))
+            : original(tx, org, taskId, ...rest),
+        );
+
+      const logged = jest.spyOn(Logger.prototype, 'error');
+      let errorLogs: unknown[][] = [];
+
+      try {
+        const result = await approval.approve(
+          proposal.id,
+          organizationId,
+          projectId,
+          reviewerId,
+        );
+        expect(result.enacted).toBe(true);
+      } finally {
+        errorLogs = [...logged.mock.calls];
+        save.mockRestore();
+        logged.mockRestore();
+      }
+
+      expect(await definitionOf(monitor.id)).toEqual(before);
+      expect(errorLogs).toContainEqual([
+        expect.any(String),
+        expect.objectContaining({
+          proposalId: proposal.id,
+          monitorId: monitor.id,
+          followUpIds: ['first'],
+          cause: 'database unavailable',
+        }),
+      ]);
+    });
   });
 
   describe('Task Monitor saves through PATCH /work-items/:taskId', () => {
