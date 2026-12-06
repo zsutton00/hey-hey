@@ -89,30 +89,45 @@ Finalize before signing the outer app so that its signature seals the finalized 
 
 Startup can import `verifyRuntime(runtimeDirectory, expectedRelease)` and `verifyModel(modelDirectory)` from `manifest.mjs` using Electron's embedded Node. A successful runtime check returns the manifest. Errors include a stable code and the specific artifact or release that failed. Model files belong in the writable profile, outside the signed bundle.
 
-## Private Windows installer
+## Signed Windows release candidate
 
-Run the **Windows x64 desktop runtime** workflow in the private repository
-with an `installer_version` such as `1.8.0`. An empty version runs only the
-runtime checks. The installer job waits for the native runtime smoke test and
-both Valkey conformance jobs, then packages the runtime from that same run.
+Run the **Windows x64 desktop runtime** workflow with an `installer_version`
+such as `1.8.0`. An empty version runs only the runtime checks. The candidate
+job waits for the native runtime smoke test and both Valkey conformance jobs,
+then packages the runtime from that same run on a GitHub-hosted Windows runner.
 
-The release owner provisions a dedicated Windows x64 Actions runner labeled
-`heyhey-windows-signing` for the `windows-signing` environment and restricts
-that environment to approved release refs. Use a clean runner account with
-PowerShell 7, Git for Windows in its default location, NSIS 3.10 or later (`makensis.exe` on PATH) and the
-x64 Windows SDK SignTool on PATH. The build uses a publicly trusted signing
-certificate and provider-backed private key accessible through that account's
-`CurrentUser\My` certificate store. Configure the environment variables
-`HEYHEY_WINDOWS_CERT_THUMBPRINT` and `HEYHEY_WINDOWS_TIMESTAMP_URL` with the
-certificate thumbprint and the provider's RFC 3161 endpoint.
+The job runs in the `windows-signing` environment, which waits for the owner's
+approval. It signs through Azure Artifact Signing with SignTool and the
+Artifact Signing dlib. It signs in with GitHub OIDC, using a federated
+credential bound to that environment. The hook fetches a fresh token for each
+SignTool run, so signing late in a long build still succeeds. Set these
+environment variables (no secrets): `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
+`AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`,
+`AZURE_SIGNING_PROFILE` and `HEYHEY_WINDOWS_TIMESTAMP_URL`. Artifact Signing
+issues short-lived certificates, so nothing pins a thumbprint. Verification
+relies on the runner's root store, which holds no test root.
 
-The artifact contains the signed setup EXE, its version, source revision and
-SHA-256 in `build.json`, the finalized runtime manifest, and the Windows SDK
-verification transcript. CI installs silently under the runner account,
-verifies every installed EXE, DLL and native addon (including the uninstaller),
-checks the installed manifest and Start menu target, and verifies that default
-uninstall preserves data. Download and retain that artifact with its evidence
-for each version needed during onboarding and upgrade qualification.
+CI installs silently under the runner account and verifies Authenticode on the
+installer and every installed EXE, DLL and native addon, including the
+uninstaller. All of them must share the installer's publisher. It also checks
+the installed manifest and Start menu target, and that default uninstall
+preserves data.
+
+The artifact `heyhey-windows-candidate-VERSION-win32-x64` is kept for 90 days.
+It holds the candidate encrypted to the owner's artifact certificate (a
+`.tar.cms` archive) and a readable `candidate.json`. The archive contains:
+
+- the signed setup EXE;
+- `build.json` (version, source revision and installer SHA-256);
+- the finalized runtime manifest;
+- `signatures.json` (publisher, issuer, timestamp authority and SHA-256 for
+  each signed file);
+- the Windows SDK verification transcript.
+
+`candidate.json` repeats the build record and adds the run, the SHA-256 of the
+archive and of the tar inside it, and the publisher, so promotion can match the
+retained bytes before decrypting. Decrypt with
+`openssl cms -decrypt -binary -inform DER -in ARCHIVE -inkey KEY -out candidate.tar`.
 
 For the interactive pass on Windows 10 and 11 x64, sign in with a standard
 account on a clean machine. Check the downloaded installer's SHA-256 against

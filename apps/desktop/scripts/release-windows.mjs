@@ -22,7 +22,7 @@ async function signPayload(root) {
     .sort();
   // Keep each invocation below the Windows command-line length limit.
   for (let i = 0; i < binaries.length; i += 10) {
-    signWindows(binaries.slice(i, i + 10));
+    await signWindows(binaries.slice(i, i + 10));
   }
 }
 
@@ -146,7 +146,7 @@ async function main([version, runtime, destination]) {
       ],
       { stdio: 'inherit' },
     );
-    signWindows([installer]);
+    await signWindows([installer]);
 
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(installer)) {

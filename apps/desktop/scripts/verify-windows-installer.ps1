@@ -26,8 +26,24 @@ function Invoke-Setup($Path) {
   }
 }
 
-function Verify-Authenticode($Path) {
+$signatures = [System.Collections.Generic.List[object]]::new()
+
+# Verification trusts the machine's root store and never a pinned certificate: Artifact Signing
+# issues a new short-lived certificate for every signing run.
+function Verify-Authenticode($Path, $Name) {
   & $env:HEYHEY_WINDOWS_SIGNTOOL verify /pa /all /v /tw $Path
+  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($signature.Status -ne 'Valid') {
+    throw "Authenticode status $($signature.Status) for ${Name}: $($signature.StatusMessage)"
+  }
+  $signatures.Add([ordered]@{
+    file = $Name
+    sha256 = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    publisher = $signature.SignerCertificate.Subject
+    issuer = $signature.SignerCertificate.Issuer
+    certificateThumbprint = $signature.SignerCertificate.Thumbprint
+    timestampAuthority = $signature.TimeStamperCertificate.Subject
+  })
 }
 
 foreach ($path in $program, $profile, $shortcut) {
@@ -39,7 +55,7 @@ foreach ($path in $program, $profile, $shortcut) {
 Start-Transcript -LiteralPath (Join-Path $artifact 'authenticode-verification.txt')
 try {
   Assert-Digest $installer $build.sha256
-  Verify-Authenticode $installer
+  Verify-Authenticode $installer $build.installer
   Invoke-Setup $installer
 
   $launcher = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
@@ -55,7 +71,14 @@ try {
   & node (Join-Path $PSScriptRoot '../../../scripts/desktop-runtime/manifest.mjs') verify (Split-Path $manifest) $build.version
   Get-ChildItem -LiteralPath $program -File -Recurse |
     Where-Object Extension -in '.exe', '.dll', '.node' |
-    ForEach-Object { Verify-Authenticode $_.FullName }
+    ForEach-Object { Verify-Authenticode $_.FullName $_.FullName.Substring($program.Length + 1) }
+  $publisher = $signatures[0].publisher
+  $foreign = @($signatures | Where-Object { $_.publisher -ne $publisher })
+  if ($foreign.Count -gt 0) {
+    throw "$($foreign.Count) installed files are not signed by the installer's publisher ($publisher), first: $($foreign[0].file)"
+  }
+  ConvertTo-Json -Depth 3 ([ordered]@{ publisher = $publisher; files = $signatures }) |
+    Set-Content -LiteralPath (Join-Path $artifact 'signatures.json')
 
   # Nonempty data exercises uninstall preservation without requiring an interactive workspace.
   New-Item -ItemType Directory -Path $profile | Out-Null
