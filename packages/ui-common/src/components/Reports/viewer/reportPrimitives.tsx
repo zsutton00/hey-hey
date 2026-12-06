@@ -159,6 +159,7 @@ export interface ReportLabeledTextProps {
   value: React.ReactNode;
   testId?: string;
   renderMentions?: boolean;
+  labelFontSize?: string;
 }
 
 export const ReportLabeledText: React.FC<ReportLabeledTextProps> = ({
@@ -166,9 +167,14 @@ export const ReportLabeledText: React.FC<ReportLabeledTextProps> = ({
   value,
   testId,
   renderMentions,
+  labelFontSize,
 }) => (
   <Stack data-testid={testId} spacing={0.25}>
-    <Typography color="text.secondary" variant="caption">
+    <Typography
+      color="text.secondary"
+      variant="caption"
+      sx={labelFontSize ? { "&&&": { fontSize: labelFontSize } } : undefined}
+    >
       {label}
     </Typography>
     {typeof value === "string" ? (
