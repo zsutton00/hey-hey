@@ -309,7 +309,31 @@ describe("Task Monitor Service readiness", () => {
     expect(screen.getByTestId("task-monitor-ready-start")).toBeEnabled();
   });
 
-  it("keeps full verification on for a monitor saved without a choice, until the user turns it off", async () => {
+  it("opens and saves a monitor saved with the retired full-verification choice, with no control for it", async () => {
+    const legacy: TaskMonitorExecutionDefinition = {
+      ...definition,
+      launchPolicy: {
+        terminalSupervision: {
+          mode: "AGENT_DECIDES",
+          requireFullVerification: true,
+        },
+      },
+    };
+    items = items.map((item) =>
+      item.id === MONITOR_ID
+        ? {
+            ...item,
+            sections: [
+              {
+                id: "section-1",
+                key: "executionDefinition",
+                order: 0,
+                materializedMarkdown: JSON.stringify(legacy),
+              },
+            ],
+          }
+        : item,
+    );
     const saved: TaskMonitorExecutionDefinition[] = [];
     globalThis.mswServer.use(
       http.patch(
@@ -342,27 +366,19 @@ describe("Task Monitor Service readiness", () => {
     renderMonitor();
     const user = userEvent.setup();
 
-    const setting = await screen.findByRole("checkbox", {
-      name: "Require full verification",
+    const requireReview = await screen.findByRole("radio", {
+      name: /Require review/,
     });
-    expect(setting).toBeChecked();
+    expect(
+      screen.queryByRole("checkbox", { name: "Require full verification" }),
+    ).not.toBeInTheDocument();
 
-    await user.click(setting);
-
-    await waitFor(() => expect(setting).not.toBeChecked());
-    expect(saved.at(-1)?.launchPolicy.terminalSupervision).toEqual({
-      mode: "AGENT_DECIDES",
-      requireFullVerification: false,
-    });
-
-    // Changing Review mode keeps the verification choice.
-    await user.click(screen.getByRole("radio", { name: /Require review/ }));
+    await user.click(requireReview);
 
     await waitFor(() =>
-      expect(saved.at(-1)?.launchPolicy.terminalSupervision).toEqual({
-        mode: "REQUIRE_REVIEW",
-        requireFullVerification: false,
-      }),
+      expect(saved.at(-1)?.launchPolicy.terminalSupervision.mode).toBe(
+        "REQUIRE_REVIEW",
+      ),
     );
   });
 });

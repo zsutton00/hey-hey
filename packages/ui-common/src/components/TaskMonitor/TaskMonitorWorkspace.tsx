@@ -3,9 +3,7 @@ import {
   Alert,
   AlertTitle,
   Box,
-  Checkbox,
   CircularProgress,
-  FormControlLabel,
   Paper,
   Stack,
   Typography,
@@ -693,32 +691,6 @@ export const TaskMonitorWorkspace = ({
               });
             }}
           />
-          <FormControlLabel
-            data-testid="task-monitor-require-full-verification"
-            label="Require full verification"
-            disabled={!editableSetup || isSavingLaunchConfiguration}
-            control={
-              <Checkbox
-                checked={
-                  definition.launchPolicy.terminalSupervision
-                    .requireFullVerification ?? true
-                }
-                onChange={(event) =>
-                  saveLaunchPolicy({
-                    ...definition.launchPolicy,
-                    terminalSupervision: {
-                      ...definition.launchPolicy.terminalSupervision,
-                      requireFullVerification: event.target.checked,
-                    },
-                  })
-                }
-              />
-            }
-          />
-          <Typography variant="caption" color="text.secondary">
-            When off, the monitor leaves checks it can&apos;t run for you and
-            continues.
-          </Typography>
           {definition.launchPolicy.terminalSupervision.mode ===
           TaskMonitorReviewMode.RequireReview ? (
             <>

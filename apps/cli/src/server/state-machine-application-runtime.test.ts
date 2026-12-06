@@ -373,12 +373,12 @@ describe('StateMachineApplicationRuntime', () => {
     await owners.applicationLifecycle.dispose();
   });
 
-  it('keeps prompt-only policy out of saved state so older CLIs can still decode it', async () => {
+  it('runs a monitor saved with the retired full-verification choice and keeps it out of saved state', async () => {
     const owners = createTestLocalAgentServerRuntimeOwners();
     temporaryDirectories.push(owners.dataDir);
     const monitorId = '40000000-0000-4000-8000-000000000004';
     const monitor = emptyLoadedMonitor(monitorId);
-    monitor.definition.launchPolicy.terminalSupervision.requireFullVerification = false;
+    monitor.definition.launchPolicy.terminalSupervision.requireFullVerification = true;
     vi.spyOn(TaskMonitorStartRuntime.prototype, 'readMonitor').mockResolvedValue(monitor);
     await owners.stateMachineRuntime.start();
 

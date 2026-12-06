@@ -218,10 +218,7 @@ describe("usePlanStageTaskMonitorSetup", () => {
     expect(result.current.state.status).toBe("ready");
     expect(
       result.current.setup?.definition.launchPolicy.terminalSupervision,
-    ).toEqual({
-      mode: "AGENT_DECIDES",
-      requireFullVerification: false,
-    });
+    ).toEqual({ mode: "AGENT_DECIDES" });
     expect(result.current.setup?.definition).not.toHaveProperty("status");
     expect(result.current.setup?.definition.executionPlan).toEqual([
       expect.objectContaining({

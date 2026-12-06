@@ -271,10 +271,7 @@ export const usePlanStageTaskMonitorSetup = ({
               },
             }
           : {}),
-        terminalSupervision: {
-          mode: TaskMonitorReviewMode.AgentDecides,
-          requireFullVerification: false,
-        },
+        terminalSupervision: { mode: TaskMonitorReviewMode.AgentDecides },
       },
       preparedByAgentSessionId,
     });

@@ -231,7 +231,8 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
                   },
                 ],
                 launchPolicy: {
-                  terminalSupervision: { mode: 'REQUIRE_REVIEW' },
+                  // Saved by a monitor before Require full verification was retired.
+                  terminalSupervision: { mode: 'REQUIRE_REVIEW', requireFullVerification: true },
                 },
                 cursor: 0,
               }),
@@ -407,8 +408,6 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
         id: MONITOR_ID,
         cursor: 0,
         reviewMode: 'REQUIRE_REVIEW',
-        // Saved without a choice, so full verification applies.
-        requireFullVerification: true,
       },
       selectedTask: { executionIndex: 0, id: TASK_ID },
       planGuidance: {
@@ -432,6 +431,7 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
       },
       releasedTurn: { turnId: 'turn-review-1', promptType: 'code_review' },
     });
+    expect(evidence.monitor).not.toHaveProperty('requireFullVerification');
     expect(evidence.reports.map(({ id }) => id)).toEqual([IMPLEMENT_REPORT_ID, REVIEW_REPORT_ID]);
     expect(evidence.selectedTask.featureHierarchy).toHaveLength(1);
     expect(evidence.selectedTask.contracts).toHaveLength(1);

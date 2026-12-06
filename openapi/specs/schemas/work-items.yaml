@@ -861,9 +861,11 @@ TaskMonitorTerminalSupervisionPolicy:
         Session's runtime. Absent means Review runs on the task Agent Session's runtime.
     requireFullVerification:
       type: boolean
+      deprecated: true
       description: >
-        Whether a check the run cannot perform makes the monitor ask the user
-        instead of completing the Task. Chosen before Start. Absent means true.
+        Retired and ignored: no monitor waits for the user over a check it cannot
+        perform. Accepted only so monitors saved with it still read and save; never
+        write it.
 
 TaskMonitorExecutionNodeLaunchConfiguration:
   type: object

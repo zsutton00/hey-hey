@@ -5,10 +5,12 @@ describe('shared Review explanation prompt', () => {
     expect(buildReviewPrompt({ touchedFiles: [] })).toMatchSnapshot();
   });
 
-  it('leaves the user only unperformable checks when full verification is off', () => {
+  it('leaves the user only unperformable checks in a Review a Task Monitor requested', () => {
     const prompt = buildReviewPrompt({ touchedFiles: [] });
 
-    expect(prompt).toContain('only a check this environment cannot perform is left for the user');
+    expect(prompt).toContain(
+      'When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user',
+    );
     expect(prompt).toContain(
       'A failed check, or a runnable check the session skipped, is instead a finding',
     );
