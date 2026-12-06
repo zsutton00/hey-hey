@@ -318,7 +318,7 @@ export const en = {
   "localSetup.pairing.returning.purpose":
     "You've set up Hey Hey on this computer before. Use the passkey you created then to reconnect it. Your projects and work are still here.",
   "localSetup.pairing.returning.note":
-    "This computer was set up before. Your browser will ask for the passkey you created then.",
+    "This computer was set up before. You'll be asked for the passkey you created then.",
   "localSetup.pairing.returning.usePasskey": "Use your passkey",
   "localSetup.pairing.terminalConfirmation":
     "After the passkey step, confirm once in the terminal where heyhey local is running.",
@@ -355,7 +355,7 @@ export const en = {
   "localSetup.progress.explanation":
     "Hey Hey is getting set up on this computer.",
   "localSetup.progress.explanationDesktop":
-    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge on this computer.",
+    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge.",
   "localSetup.progress.terminalHint":
     "If your terminal asks you to confirm, confirm it there. Keep it open.",
   "localSetup.progress.failed":
