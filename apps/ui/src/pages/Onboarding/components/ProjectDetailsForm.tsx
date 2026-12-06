@@ -7,6 +7,8 @@ import type { ProjectResponseDto } from "@hey-hey/contracts/api";
 import { useProjectAutosave } from "@hey-hey/ui-common/data";
 import { projectCapabilitiesForRole } from "@hey-hey/ui-common/hooks";
 import {
+  BRANDED_COLORS,
+  BRANDED_FOCUS_SX,
   BrandedHeadline,
   useBrandedAppearance,
 } from "@hey-hey/ui-common/components";
@@ -192,7 +194,11 @@ export const ProjectDetailsForm: React.FC<ProjectDetailsFormProps> = ({
               aria-label="Edit project details"
               onClick={handleEdit}
               data-testid="project-details-edit-button"
-              sx={{ ml: 1, color: "rgb(255 255 255 / 70%)" }}
+              sx={{
+                ml: 1,
+                color: BRANDED_COLORS.mutedText,
+                ...BRANDED_FOCUS_SX,
+              }}
             >
               <EditIcon fontSize="small" />
             </IconButton>

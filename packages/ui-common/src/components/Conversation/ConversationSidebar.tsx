@@ -8,10 +8,8 @@ import { type ConversationStepData } from "./ConversationStep";
 import { ConversationStep } from "./ConversationStep";
 import { type MessageResponseDto } from "../../api";
 import {
-  BRANDED_CARD_FILL,
-  BRANDED_NESTED_HEADER_FILL,
-  BRANDED_RULE_COLOR,
-  BRANDED_TEAL,
+  BRANDED_COLORS,
+  BRANDED_FOCUS_SX,
   BrandedCardTitle,
   useBrandedAppearance,
 } from "../BrandedFrame";
@@ -67,9 +65,9 @@ export const ConversationSidebar = ({
           boxSizing: "border-box",
           width: "100%",
           p: "1.5rem",
-          border: `1px solid ${BRANDED_RULE_COLOR}`,
+          border: `1px solid ${BRANDED_COLORS.cardRule}`,
           borderRadius: "10px",
-          bgcolor: BRANDED_CARD_FILL,
+          bgcolor: BRANDED_COLORS.cardFill,
         }}
       >
         <BrandedCardTitle id="conversation-progress-title">
@@ -102,17 +100,22 @@ export const ConversationSidebar = ({
                   px: "0.8rem",
                   py: "0.6rem",
                   borderRadius: "8px",
-                  border: `1px solid ${step.isActive ? "#fff" : BRANDED_RULE_COLOR}`,
+                  border: `1px solid ${step.isActive ? BRANDED_COLORS.activeRule : BRANDED_COLORS.cardRule}`,
                   bgcolor: step.isActive
-                    ? BRANDED_NESTED_HEADER_FILL
+                    ? BRANDED_COLORS.activeFill
                     : "transparent",
                   fontWeight: 700,
                   fontSize: "0.9rem",
-                  color: "#fff",
+                  color: BRANDED_COLORS.text,
                   "&.Mui-disabled": {
-                    color: "#fff",
-                    opacity: step.isActive ? 1 : 0.6,
+                    color: step.isActive
+                      ? BRANDED_COLORS.text
+                      : BRANDED_COLORS.disabledStepText,
+                    opacity: step.isActive
+                      ? 1
+                      : BRANDED_COLORS.disabledStepOpacity,
                   },
+                  ...BRANDED_FOCUS_SX,
                 }}
               >
                 <Box
@@ -122,7 +125,7 @@ export const ConversationSidebar = ({
                     width: "0.6rem",
                     height: "0.6rem",
                     borderRadius: "50%",
-                    bgcolor: BRANDED_TEAL,
+                    bgcolor: BRANDED_COLORS.teal,
                     opacity: step.isCompleted || step.isActive ? 1 : 0.35,
                   }}
                 />
