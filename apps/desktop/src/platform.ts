@@ -491,7 +491,7 @@ export const MAC_PLATFORM: DesktopPlatform = {
       ? 'Mac credential storage is locked.'
       : kind === 'denied'
         ? 'macOS denied Hey Hey access to its protected credentials.'
-        : 'Hey Hey could not open or use protected credential storage on this Mac.',
+        : 'Hey Hey could not open or use protected credential storage on this computer.',
 };
 
 /** Variables Windows programs and their DLLs expect, plus the person's own folders. */
