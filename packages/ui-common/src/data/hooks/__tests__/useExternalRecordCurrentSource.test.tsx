@@ -181,6 +181,26 @@ describe("useExternalRecordCurrentSource", () => {
     await waitFor(() => expect(currentSource).toHaveBeenCalledTimes(2));
   });
 
+  it("reads again on a second visit at the same record revision", async () => {
+    const { wrapper } = setup();
+    const first = renderHook(() => useExternalRecordCurrentSource(scope), {
+      wrapper,
+    });
+    await waitFor(() => expect(first.result.current.status).toBe("success"));
+    first.unmount();
+
+    currentSource.mockResolvedValue({
+      data: { data: { ...source, title: "Changed on GitHub" } },
+    });
+    const second = renderHook(() => useExternalRecordCurrentSource(scope), {
+      wrapper,
+    });
+
+    await waitFor(() =>
+      expect(second.result.current.data?.title).toBe("Changed on GitHub"),
+    );
+  });
+
   it("hides earlier content after a failed refetch until a read succeeds, logging each failure once without content", async () => {
     const warn = vi.spyOn(logger, "warn");
     const { wrapper } = setup();
