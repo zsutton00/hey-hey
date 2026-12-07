@@ -19,8 +19,10 @@
   line-height: 28px;
   app-region: drag;
 }
+/* Fixed, so the fade-in's downward offset cannot make the page scroll. */
 .splash {
-  min-height: 100vh;
+  position: fixed;
+  inset: 0;
   display: grid;
   place-content: center;
   justify-items: center;
