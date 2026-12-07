@@ -231,13 +231,12 @@ export const TaskMonitor = ({
                 setUserMessage(message);
               }}
               taskServices={taskServices}
-              onResolveFollowUp={async (followUpId, state) => {
+              onResolveFollowUp={async (resolution) => {
                 if (!user) {
                   throw new Error("Sign in to resolve follow-ups.");
                 }
                 await projection.resolveFollowUp({
-                  id: followUpId,
-                  state,
+                  ...resolution,
                   resolvedAt: new Date().toISOString(),
                   resolvedBy: user.id,
                 });

@@ -16,7 +16,7 @@ import { tasksClient, unifiedApiClient } from "../../clients/serviceClients";
 import { extractErrorCode, getErrorMessage } from "../../utils/errorUtils";
 import {
   resolveTaskMonitorFollowUp,
-  type TaskMonitorFollowUpResolution,
+  type TaskMonitorFollowUpResolutionRequest,
 } from "./resolveTaskMonitorFollowUp";
 import { agentSessionListQueryOptions } from "../../data/collections/agentSessions";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
@@ -87,7 +87,9 @@ export interface UseTaskMonitorProjectionResult {
   /** Saves monitor-wide launch policy (Review mode, shared worktree) before Start. */
   saveLaunchPolicy: (launchPolicy: TaskMonitorLaunchPolicy) => Promise<void>;
   /** Marks one open follow-up Done or Dismissed; nothing else on the monitor changes. */
-  resolveFollowUp: (resolution: TaskMonitorFollowUpResolution) => Promise<void>;
+  resolveFollowUp: (
+    resolution: TaskMonitorFollowUpResolutionRequest,
+  ) => Promise<void>;
   /**
    * Replaces the launch configuration on every task without a session. The
    * server decides which tasks are unstarted and changes all of them or none.
@@ -354,6 +356,7 @@ export const useTaskMonitorProjection = ({
       change: (
         current: TaskMonitorExecutionDefinition,
       ) => TaskMonitorExecutionDefinition,
+      maxAttempts = MAX_DEFINITION_SAVE_ATTEMPTS,
     ): Promise<void> => {
       if (!parsed.definition || isSavingLaunchConfiguration) {
         throw new Error("The Task Monitor setup is unavailable.");
@@ -367,7 +370,11 @@ export const useTaskMonitorProjection = ({
               "The Task Monitor could not be read before saving.",
             );
           }
-          const content = change(parseMonitorDefinition(latestMonitor));
+          const current = parseMonitorDefinition(latestMonitor);
+          const content = change(current);
+          if (content === current) {
+            return;
+          }
           const expectedContentRevision =
             executionDefinitionSection(latestMonitor)?.contentRevision;
 
@@ -391,7 +398,7 @@ export const useTaskMonitorProjection = ({
             const conflict =
               extractErrorCode(error) ===
               WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict;
-            if (!conflict || attempt >= MAX_DEFINITION_SAVE_ATTEMPTS) {
+            if (!conflict || attempt >= maxAttempts) {
               throw error;
             }
             console.warn(
@@ -469,9 +476,10 @@ export const useTaskMonitorProjection = ({
     [saveDefinition],
   );
   const resolveFollowUp = useCallback(
-    (resolution: TaskMonitorFollowUpResolution): Promise<void> =>
-      saveDefinition((current) =>
-        resolveTaskMonitorFollowUp(current, resolution),
+    (resolution: TaskMonitorFollowUpResolutionRequest): Promise<void> =>
+      saveDefinition(
+        (current) => resolveTaskMonitorFollowUp(current, resolution),
+        2,
       ),
     [saveDefinition],
   );

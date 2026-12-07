@@ -13,6 +13,9 @@ import {
   CurrentControllerMachineEligibilityState,
   MachineExecutionReadinessState,
   TaskMonitorFollowUpKind,
+  ProposalAction,
+  ProposalType,
+  TargetEntityType,
   TaskMonitorFollowUpState,
   WorkItemSectionRevisionConflictCode,
   WorkStatus,
@@ -21,7 +24,8 @@ import {
   type TaskMonitorFollowUp,
 } from "../../../api";
 import { createApiRuntime, registerApiRuntime } from "../../../clients";
-import { getGraphQLClients } from "../../../data/graphql/client";
+import { createStore } from "jotai";
+import { WebSocketHandler } from "../../../data/websockets/handler";
 import { ProjectContext } from "../../../contexts";
 import { workItemHandlers } from "../../../test/workItemGraphQLHandlers";
 import type { FakeWorkItem } from "../../../test/workItemGraphQLAnswers";
@@ -62,6 +66,7 @@ const ORGANIZATION_ID = "org-1";
 const PROJECT_ID = "project-1";
 const MONITOR_ID = "66666666-6666-4666-8666-666666666666";
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
+const PROPOSAL_ID = "99999999-9999-4999-8999-999999999999";
 const SESSION_ID = "44444444-4444-4444-8444-444444444444";
 
 const machine: MachineDto = {
@@ -152,17 +157,24 @@ const CaptureGraphQLClient = () => {
   return null;
 };
 
-/** What a change notification does: every active read asks again. */
-const readEverythingAgain = async (queryClient: QueryClient) => {
+/** Deliver the same task-update event the browser receives when a monitor saves. */
+const deliverMonitorUpdate = (queryClient: QueryClient) => {
   if (!graphql) {
     throw new Error("The GraphQL client was not captured.");
   }
-  await Promise.all([
-    ...[...getGraphQLClients(graphql)].map((client) =>
-      client.refetchQueries({ include: "active" }),
-    ),
-    queryClient.invalidateQueries(),
-  ]);
+  const handler = new WebSocketHandler(
+    createStore(),
+    undefined,
+    queryClient,
+    graphql,
+  );
+  handler.handleEvent({
+    type: "task.updated",
+    taskId: MONITOR_ID,
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    timestamp: "2026-12-07T00:00:00.000Z",
+  });
 };
 
 const ok = (data: unknown) =>
@@ -239,6 +251,7 @@ describe("Task Monitor Follow-ups pane", () => {
   let saves: SaveRequest[];
   /** Saves the server refuses because another writer saved first. */
   let concurrentWrites: (() => void)[];
+  let saveFailure: number | undefined;
 
   beforeEach(() => {
     const network = axios.create({ baseURL: "http://localhost:3000/api/v1" });
@@ -255,8 +268,23 @@ describe("Task Monitor Follow-ups pane", () => {
     stored = { definition: definitionWith(undefined), revision: 1 };
     saves = [];
     concurrentWrites = [];
+    saveFailure = undefined;
     globalThis.mswServer.use(
       ...workItemHandlers(items),
+      http.get("*/organizations/:organizationId/members", () =>
+        ok([{ userId: USER_ID, user: { name: "Morgan" } }]),
+      ),
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/proposals/:proposalId",
+        () =>
+          ok({
+            id: PROPOSAL_ID,
+            action: ProposalAction.Create,
+            type: ProposalType.TaskCreate,
+            targetEntityType: TargetEntityType.Task,
+            updates: { type: "BUG" },
+          }),
+      ),
       http.get("*/api/v1/machines", () => ok({ machines: [machine] })),
       http.post(
         "*/organizations/:organizationId/projects/:projectId/work-items/execution-state\\:batch",
@@ -281,6 +309,16 @@ describe("Task Monitor Follow-ups pane", () => {
           const body = (await request.json()) as { sections: SaveRequest[] };
           const save = body.sections[0];
           saves.push(save);
+          if (saveFailure) {
+            return HttpResponse.json(
+              {
+                success: false,
+                message: "Follow-up save failed.",
+                statusCode: saveFailure,
+              },
+              { status: saveFailure },
+            );
+          }
 
           const concurrent = concurrentWrites.shift();
           if (concurrent) {
@@ -324,6 +362,9 @@ describe("Task Monitor Follow-ups pane", () => {
     const { queryClient } = renderMonitor();
     const pane = await showFollowUps(userEvent.setup());
 
+    expect(
+      screen.getByRole("button", { name: "Follow-ups (1)" }),
+    ).toBeInTheDocument();
     const card = cardFor(pane, "problem-1");
     expect(
       within(card).getByTestId("task-monitor-follow-up-kind"),
@@ -361,10 +402,11 @@ describe("Task Monitor Follow-ups pane", () => {
       ]),
       revision: stored.revision + 1,
     };
-    await act(async () => {
-      await readEverythingAgain(queryClient);
-    });
+    act(() => deliverMonitorUpdate(queryClient));
 
+    expect(
+      await screen.findByRole("button", { name: "Follow-ups (2)" }),
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(
         within(cardFor(pane, "check-1")).getByTestId(
@@ -402,9 +444,10 @@ describe("Task Monitor Follow-ups pane", () => {
     );
     await user.click(await screen.findByTestId("task-monitor-follow-up-done"));
 
-    await waitFor(() =>
-      expect(cardFor(pane, "problem-1")).toHaveAttribute("data-state", "DONE"),
+    await user.click(
+      await within(pane).findByRole("button", { name: "Resolved (1)" }),
     );
+    expect(cardFor(pane, "problem-1")).toHaveAttribute("data-state", "DONE");
 
     // The first save was refused as out of date and reapplied to a fresh read.
     expect(saves).toHaveLength(2);
@@ -433,51 +476,186 @@ describe("Task Monitor Follow-ups pane", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps a dismissed follow-up dismissed when the monitor is opened again", async () => {
+  it("dismisses selected follow-ups across sources in one save and shows the result on reopen", async () => {
+    const pending = followUp("pending", { proposalId: PROPOSAL_ID });
     stored.definition = definitionWith([
-      followUp("problem-1", {
-        proposalId: "99999999-9999-4999-8999-999999999999",
+      followUp("problem-1"),
+      pending,
+      followUp("check-2", {
+        sourceTaskId: "22222222-2222-4222-8222-222222222222",
       }),
     ]);
     const first = renderMonitor();
     const user = userEvent.setup();
     const pane = await showFollowUps(user);
+    expect(
+      await within(cardFor(pane, "pending")).findByRole("link", {
+        name: "Bug proposed",
+      }),
+    ).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/proposals/${PROPOSAL_ID}`,
+    );
+    expect(
+      within(cardFor(pane, "pending")).getByRole("checkbox"),
+    ).toBeDisabled();
+    const select = (id: string) =>
+      user.click(within(cardFor(pane, id)).getByRole("checkbox"));
+    await select("problem-1");
+    await select("check-2");
+    const bar = within(pane).getByTestId("selection-bar");
+    expect(bar).toHaveTextContent("2 selected");
+    for (const name of [
+      "Start session",
+      "Create Bug",
+      "Create Task",
+      "Dismiss",
+      "Clear",
+    ]) {
+      expect(within(bar).getByRole("button", { name })).toBeInTheDocument();
+    }
+    expect(saves).toHaveLength(0);
+    await user.click(within(bar).getByRole("button", { name: "Clear" }));
+    expect(within(pane).queryByTestId("selection-bar")).not.toBeInTheDocument();
+    await select("problem-1");
+    await select("check-2");
+    await user.click(
+      within(within(pane).getByTestId("selection-bar")).getByRole("button", {
+        name: "Dismiss",
+      }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Reason (optional)" }),
+      "Covered by the release checks",
+    );
+    await user.click(screen.getByTestId("task-monitor-dismiss-confirm"));
 
     expect(
-      within(cardFor(pane, "problem-1")).getByTestId(
-        "task-monitor-follow-up-proposed",
-      ),
+      await screen.findByRole("button", { name: "Follow-ups (1)" }),
     ).toBeInTheDocument();
-    await user.click(
-      within(cardFor(pane, "problem-1")).getByTestId(
-        "task-monitor-follow-up-actions",
-      ),
-    );
-    await user.click(
-      await screen.findByTestId("task-monitor-follow-up-dismiss"),
-    );
-    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(within(pane).queryByTestId("selection-bar")).not.toBeInTheDocument();
+    expect(saves).toHaveLength(1);
+    expect(saves[0].expectedContentRevision).toBe("rev-1");
+    expect(stored.definition.followUps).toEqual([
+      expect.objectContaining({
+        id: "problem-1",
+        state: "DISMISSED",
+        resolutionNote: "Covered by the release checks",
+        resolvedBy: USER_ID,
+      }),
+      pending,
+      expect.objectContaining({
+        id: "check-2",
+        state: "DISMISSED",
+        resolutionNote: "Covered by the release checks",
+        resolvedBy: USER_ID,
+      }),
+    ]);
 
-    // A dismissed follow-up no longer waits on the proposal.
-    expect(stored.definition.followUps?.[0]).toEqual({
-      ...followUp("problem-1"),
-      state: TaskMonitorFollowUpState.Dismissed,
-      resolvedAt: expect.any(String),
-      resolvedBy: USER_ID,
-    });
-
-    // Reopen from the server's copy.
     first.unmount();
     renderMonitor();
     const reopened = await showFollowUps(user);
-    expect(cardFor(reopened, "problem-1")).toHaveAttribute(
-      "data-state",
-      "DISMISSED",
-    );
-    expect(
-      within(cardFor(reopened, "problem-1")).getByTestId(
-        "task-monitor-follow-up-state",
-      ),
-    ).toHaveTextContent("Dismissed");
+    const disclosure = within(reopened).getByRole("button", {
+      name: "Resolved (2)",
+    });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await user.click(disclosure);
+    const resolved = within(cardFor(reopened, "problem-1"));
+    expect(resolved.getByRole("checkbox")).toBeDisabled();
+    expect(resolved.getByText("Dismissed")).toBeVisible();
+    expect(resolved.getByText("Covered by the release checks")).toBeVisible();
+    expect(await resolved.findByText("Resolved by Morgan")).toBeVisible();
   });
+
+  it("keeps a conversion that lands during dismissal and retries for the other selected item", async () => {
+    const convertedItemId = "33333333-3333-4333-8333-333333333333";
+    const converted = followUp("problem-1", {
+      state: TaskMonitorFollowUpState.Converted,
+      proposalId: PROPOSAL_ID,
+      convertedItemId,
+      resolvedAt: "2026-12-07T00:00:00.000Z",
+      resolvedBy: USER_ID,
+    });
+    stored.definition = definitionWith([
+      followUp("problem-1"),
+      followUp("problem-2"),
+    ]);
+    concurrentWrites.push(() => {
+      stored.definition = definitionWith([converted, followUp("problem-2")]);
+      stored.revision += 1;
+    });
+    renderMonitor();
+    const user = userEvent.setup();
+    const pane = await showFollowUps(user);
+    await user.click(within(cardFor(pane, "problem-1")).getByRole("checkbox"));
+    await user.click(within(cardFor(pane, "problem-2")).getByRole("checkbox"));
+    await user.click(
+      within(within(pane).getByTestId("selection-bar")).getByRole("button", {
+        name: "Dismiss",
+      }),
+    );
+    await user.click(screen.getByTestId("task-monitor-dismiss-confirm"));
+
+    await user.click(
+      await within(pane).findByRole("button", { name: "Resolved (2)" }),
+    );
+    const segment = await screen.findByRole("button", {
+      name: "Follow-ups (0)",
+    });
+    expect(within(segment).getByText("0")).toBeVisible();
+    expect(saves.map((save) => save.expectedContentRevision)).toEqual([
+      "rev-1",
+      "rev-2",
+    ]);
+    expect(stored.definition.followUps).toEqual([
+      converted,
+      expect.objectContaining({ id: "problem-2", state: "DISMISSED" }),
+    ]);
+    expect(
+      within(cardFor(pane, "problem-1")).getByRole("link", {
+        name: "Open created item",
+      }),
+    ).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/tasks/${convertedItemId}`,
+    );
+  });
+
+  it.each([409, 500])(
+    "keeps selection and the dismissal draft when saving fails with %s",
+    async (status) => {
+      stored.definition = definitionWith([followUp("problem-1")]);
+      renderMonitor();
+      const user = userEvent.setup();
+      const pane = await showFollowUps(user);
+      const checkbox = within(cardFor(pane, "problem-1")).getByRole("checkbox");
+      await user.click(checkbox);
+      await user.click(
+        within(within(pane).getByTestId("selection-bar")).getByRole("button", {
+          name: "Dismiss",
+        }),
+      );
+      const reason = screen.getByRole("textbox", { name: "Reason (optional)" });
+      await user.type(reason, "Still selected");
+      if (status === 409) {
+        const advanceRevision = () => {
+          stored.revision += 1;
+        };
+        concurrentWrites.push(advanceRevision, advanceRevision);
+      } else {
+        saveFailure = status;
+      }
+      await user.click(screen.getByTestId("task-monitor-dismiss-confirm"));
+      expect(
+        await screen.findByTestId("task-monitor-follow-up-error"),
+      ).toBeVisible();
+      expect(reason).toHaveValue("Still selected");
+      expect(saves).toHaveLength(status === 409 ? 2 : 1);
+      await user.click(screen.getByTestId("task-monitor-dismiss-cancel"));
+      expect(checkbox).toBeChecked();
+      expect(stored.definition.followUps?.[0].state).toBe(
+        TaskMonitorFollowUpState.Open,
+      );
+    },
+  );
 });
