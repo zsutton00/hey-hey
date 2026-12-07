@@ -43,6 +43,7 @@ vi.mock("../../data/hooks/useWorkItemExecutionState", () => ({
   useWorkItemExecutionState: mocks.useExecutionState,
 }));
 vi.mock("../../contexts", () => ({
+  useAuth: () => ({ user: { id: "user-1" } }),
   TrackingProvider: ({
     children,
     ...props

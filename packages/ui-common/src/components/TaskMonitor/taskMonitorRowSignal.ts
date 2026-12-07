@@ -53,6 +53,7 @@ const rowMonitorStatus = (
     startBlockedReason: null,
     layout: "wide",
     choices: NO_TASK_MONITOR_CHOICES,
+    openFollowUpCount: 0,
   }).status;
 
 /** A judgment first, then a monitor that cannot continue, then a request awaiting a person. */

@@ -28,6 +28,7 @@ import { createSession } from "./taskMonitorTestFixtures";
 // Analytics only; it needs the signed-in organization stack, not this flow.
 vi.mock("../../../contexts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../contexts")>()),
+  useAuth: () => ({ user: { id: "user-1" } }),
   TrackingProvider: ({ children }: { children: ReactNode }) => children,
 }));
 

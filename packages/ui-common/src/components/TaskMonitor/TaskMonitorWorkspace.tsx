@@ -13,6 +13,7 @@ import {
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import {
   MessageType,
+  TaskMonitorFollowUpState,
   TaskMonitorReviewMode,
   type MachineDto,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
@@ -24,6 +25,7 @@ import {
   type UserMessageDataTaskMonitor,
 } from "../../api";
 import { apiClient } from "../../clients/client.js";
+import { extractErrorCode, getErrorMessage } from "../../utils/errorUtils";
 import {
   toOpenApiConversationId,
   toOpenApiProjectId,
@@ -44,6 +46,8 @@ import {
 } from "./TaskMonitorCapsuleButtons";
 import { TaskMonitorApplyToUnstartedTasks } from "./TaskMonitorApplyToUnstartedTasks";
 import { TaskMonitorCommandOutcomeAlert } from "./TaskMonitorCommandOutcomeAlert";
+import { TaskMonitorFollowUpsPane } from "./TaskMonitorFollowUpsPane";
+import type { TaskMonitorFollowUpResolution } from "./resolveTaskMonitorFollowUp";
 import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
 import {
   TaskMonitorGuidanceSetting,
@@ -124,6 +128,11 @@ export interface TaskMonitorWorkspaceProps {
   startMessage: string;
   onChangeStartMessage: (message: string) => void;
   taskServices: TaskMonitorTaskServicesControl;
+  /** Marks one open follow-up Done or Dismissed; nothing else on the monitor changes. */
+  onResolveFollowUp: (
+    followUpId: string,
+    state: TaskMonitorFollowUpResolution["state"],
+  ) => Promise<void>;
 }
 
 const startBlockedReasonOf = ({
@@ -325,6 +334,7 @@ export const TaskMonitorWorkspace = ({
   startMessage,
   onChangeStartMessage,
   taskServices,
+  onResolveFollowUp,
 }: TaskMonitorWorkspaceProps) => {
   const theme = useTheme();
   const compactLayout = useMediaQuery(
@@ -344,6 +354,14 @@ export const TaskMonitorWorkspace = ({
     null,
   );
   const [worktreeBranchPending, setWorktreeBranchPending] = useState(false);
+  const [resolvingFollowUpId, setResolvingFollowUpId] = useState<string | null>(
+    null,
+  );
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const followUps = definition.followUps ?? [];
+  const openFollowUpCount = followUps.filter(
+    (followUp) => followUp.state === TaskMonitorFollowUpState.Open,
+  ).length;
 
   const monitorKind = useMonitorKind(
     organizationId,
@@ -386,6 +404,7 @@ export const TaskMonitorWorkspace = ({
     }),
     layout: compactLayout ? "compact" : "wide",
     choices,
+    openFollowUpCount,
   });
   const { status, layoutKey } = state;
   const setup = status.kind === "setup";
@@ -396,6 +415,7 @@ export const TaskMonitorWorkspace = ({
   const tasksOpen = isOpen("tasks");
   const monitorOpen = isOpen("monitor");
   const sessionOpen = isOpen("session");
+  const followUpsOpen = isOpen("followUps");
 
   /** Records a pane choice for the situation the user made it in. */
   const choosePanes = useCallback(
@@ -569,6 +589,27 @@ export const TaskMonitorWorkspace = ({
     monitorRef,
     startIntent,
   });
+
+  const resolveFollowUp = (
+    followUpId: string,
+    state: TaskMonitorFollowUpResolution["state"],
+  ): void => {
+    setFollowUpError(null);
+    setResolvingFollowUpId(followUpId);
+    void onResolveFollowUp(followUpId, state)
+      .catch((error: unknown) => {
+        const message = getErrorMessage(
+          error,
+          "The follow-up could not be saved.",
+        );
+        console.error(
+          `Task Monitor ${monitorId}: resolving follow-up ${followUpId} as ${state} failed (${extractErrorCode(error) ?? "no error code"}): ${message}`,
+          error,
+        );
+        setFollowUpError(message);
+      })
+      .finally(() => setResolvingFollowUpId(null));
+  };
 
   const saveLaunchPolicy = (launchPolicy: TaskMonitorLaunchPolicy): void => {
     setLaunchPolicyError(null);
@@ -829,7 +870,7 @@ export const TaskMonitorWorkspace = ({
     ) : null;
 
   const stepsColumn = tasksOpen
-    ? !sessionOpen && !monitorOpen
+    ? !sessionOpen && !monitorOpen && !followUpsOpen
       ? "minmax(0, 1fr)"
       : setup
         ? "minmax(0, 1fr)"
@@ -900,7 +941,7 @@ export const TaskMonitorWorkspace = ({
           sx={{
             display: { xs: "block", lg: "grid" },
             gridTemplateColumns: {
-              lg: `${stepsColumn} ${monitorOpen ? "minmax(0, 1fr)" : "0px"} ${sessionOpen ? "minmax(0, 1fr)" : "0px"}`,
+              lg: `${stepsColumn} ${monitorOpen ? "minmax(0, 1fr)" : "0px"} ${sessionOpen ? "minmax(0, 1fr)" : "0px"} ${followUpsOpen ? "minmax(0, 1fr)" : "0px"}`,
             },
             flex: 1,
             height: "100%",
@@ -1090,6 +1131,35 @@ export const TaskMonitorWorkspace = ({
                 </Alert>
               </>
             )}
+          </Paper>
+
+          <Paper
+            variant="outlined"
+            data-testid="task-monitor-follow-ups-pane"
+            data-open={followUpsOpen || undefined}
+            inert={!followUpsOpen}
+            sx={{
+              display: {
+                xs: followUpsOpen ? "flex" : "none",
+                lg: "flex",
+              },
+              visibility: { lg: followUpsOpen ? "visible" : "hidden" },
+              ml: { lg: followUpsOpen ? PANE_GAP : 0 },
+              flexDirection: "column",
+              minWidth: 0,
+              minHeight: 0,
+              height: "100%",
+              overflowY: "auto",
+            }}
+          >
+            <TaskMonitorFollowUpsPane
+              projectId={projectId}
+              followUps={followUps}
+              nodes={nodes}
+              resolvingId={resolvingFollowUpId}
+              errorMessage={followUpError}
+              onResolve={resolveFollowUp}
+            />
           </Paper>
         </Box>
       </Stack>
