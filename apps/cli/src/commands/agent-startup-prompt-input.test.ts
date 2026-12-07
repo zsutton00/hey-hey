@@ -928,7 +928,10 @@ describe('External Record startup input', () => {
     'unsupported substitution after malformed delimiter',
     'unsupported substitution',
     'missing substitution',
+    'available for an issue',
   ])('renders and pins a scoped record template when the subtype is %s', async (subtypeState) => {
+    const isIssue = subtypeState === 'available for an issue';
+    const recordType = isIssue ? 'GITHUB_ISSUE' : 'GITHUB_PULL_REQUEST';
     const id = '11111111-1111-4111-8111-111111111111';
     const organizationId = '22222222-2222-4222-8222-222222222222';
     const projectId = asProjectId('33333333-3333-4333-8333-333333333333');
@@ -954,17 +957,17 @@ describe('External Record startup input', () => {
       projectId,
       integrationId: 'integration-1',
       provider: 'GITHUB',
-      recordType: 'GITHUB_PULL_REQUEST',
+      recordType,
       externalIdentity: 'hey-hey/example#42',
-      sourceUrl: 'https://github.com/hey-hey/example/pull/42',
+      sourceUrl: `https://github.com/hey-hey/example/${isIssue ? 'issues' : 'pull'}/42`,
       displayLabel: label,
       observedAt: '2026-08-20T00:00:00.000Z',
       revision: '8',
       schemaVersion: 1,
       locator: {
-        type: 'GITHUB_PULL_REQUEST',
+        type: recordType,
         repositoryName: 'hey-hey/example',
-        pullRequestNumber: 42,
+        ...(isIssue ? { issueNumber: 42 } : { pullRequestNumber: 42 }),
       },
     };
     const config = {
@@ -1023,11 +1026,11 @@ describe('External Record startup input', () => {
     const generic = { entityType: EntityPromptTemplateSelectorEntityType.ExternalRecord };
     const subtype = {
       ...generic,
-      recordType: 'GITHUB_PULL_REQUEST',
+      recordType,
     } satisfies EntityPromptTemplateSelectorDto;
     const genericKey = 'entity_context.external_record';
-    const subtypeKey = 'entity_context.external_record.github_pull_request';
-    const usesSubtype = subtypeState === 'available';
+    const subtypeKey = `entity_context.external_record.${recordType.toLowerCase()}`;
+    const usesSubtype = subtypeState === 'available' || isIssue;
     const selected = usesSubtype ? subtype : generic;
     const templateKey = usesSubtype ? subtypeKey : genericKey;
     const ownershipSource = usesSubtype
@@ -1110,11 +1113,11 @@ describe('External Record startup input', () => {
       }),
     });
 
+    const migrationName = isIssue
+      ? 'V2026.12.07.083926__publish_github_issue_external_record_entity_prompt_template.sql'
+      : 'V2026.11.25.104415__publish_canonical_external_record_entity_prompt_templates.sql';
     const migration = readFileSync(
-      resolve(
-        __dirname,
-        '../../../api/db/flyway/V2026.11.25.104415__publish_canonical_external_record_entity_prompt_templates.sql',
-      ),
+      resolve(__dirname, '../../../api/db/flyway', migrationName),
       'utf8',
     );
     const canonicalFormat = /format\(E'([^']+)'/u.exec(migration)?.[1];
@@ -1165,7 +1168,7 @@ describe('External Record startup input', () => {
     );
     expect(findOneExternalRecord).toHaveBeenCalledOnce();
     const [instructions, source] = result.renderedInput.split('<untrusted-external-record-source>');
-    expect(instructions).toContain('GITHUB_PULL_REQUEST 8');
+    expect(instructions).toContain(`${recordType} 8`);
     expect(instructions).toContain('Review integration');
     expect(instructions).not.toContain('Provider label');
     expect(instructions).not.toContain(providerText);
@@ -1184,7 +1187,7 @@ describe('External Record startup input', () => {
     expect(renderedCanonical).toContain(`## ${canonicalFields[1]}`);
     expect(renderedCanonical).toContain('Review integration');
     expect(renderedCanonical).toContain('revision 8');
-    if (subtypeState === 'available' || subtypeState === 'unlisted') {
+    if (usesSubtype || subtypeState === 'unlisted') {
       const projection = projectProviderSessionStartupInput({
         decision: 'first-turn-mint',
         prompt: buildExternalRecordAgentPrompt(

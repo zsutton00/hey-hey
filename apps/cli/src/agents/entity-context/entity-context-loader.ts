@@ -14,6 +14,7 @@ import {
 import {
   DesignDocTemplate,
   ExternalRecordDto,
+  GitHubIssueLocator,
   GitHubPullRequestLocator,
   AgentSessionConfigExternalRecordAgentV1,
   EntityType as CanonicalEntityType,
@@ -61,11 +62,18 @@ const externalRecordSchema = z.custom<ExternalRecordDto>(
         observedAt: z.string().datetime({ offset: true }),
         sourceUpdatedAt: z.string().datetime({ offset: true }).optional(),
         schemaVersion: z.number().int().positive(),
-        locator: z.object({
-          type: z.nativeEnum(GitHubPullRequestLocator.TypeEnum),
-          repositoryName: z.string().min(1),
-          pullRequestNumber: z.number().int().positive(),
-        }),
+        locator: z.discriminatedUnion('type', [
+          z.object({
+            type: z.literal(GitHubPullRequestLocator.TypeEnum.GithubPullRequest),
+            repositoryName: z.string().min(1),
+            pullRequestNumber: z.number().int().positive(),
+          }),
+          z.object({
+            type: z.literal(GitHubIssueLocator.TypeEnum.GithubIssue),
+            repositoryName: z.string().min(1),
+            issueNumber: z.number().int().positive(),
+          }),
+        ]),
       })
       .safeParse(value).success,
 );

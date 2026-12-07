@@ -13,7 +13,7 @@ import { ProjectAccessGuard } from 'src/auth/guards/project-access.guard';
 import { HttpExceptionFilter } from 'src/common/filters/http-exception.filter';
 import { ExternalRecordCurrentSourceService } from 'src/services/external-records/external-record-current-source.service';
 import {
-  GITHUB_PULL_REQUEST_READ_CLIENT_FACTORY,
+  GITHUB_READ_CLIENT_FACTORY,
   GitHubPullRequestSourceService,
 } from 'src/services/external-records/github-pull-request-source.service';
 import {
@@ -21,6 +21,8 @@ import {
   mergedPullRequestPayload,
   stubGitHubClient,
 } from 'src/services/external-records/__tests__/github-pull-request.fixture';
+import { GitHubIssueSourceService } from 'src/services/external-records/github-issue-source.service';
+import { openedIssuePayload } from 'src/services/external-records/__tests__/github-issue.fixture';
 import { ConfigEncryptionService } from 'src/services/config-encryption.service';
 import { GitHubOAuthService } from 'src/services/integrations/github-oauth.service';
 import { IntegrationService } from 'src/services/integrations/integration.service';
@@ -68,8 +70,9 @@ async function appFor(outcome: GitHubReadOutcome, options: AppOptions = {}) {
     providers: [
       ExternalRecordCurrentSourceService,
       GitHubPullRequestSourceService,
+      GitHubIssueSourceService,
       {
-        provide: GITHUB_PULL_REQUEST_READ_CLIENT_FACTORY,
+        provide: GITHUB_READ_CLIENT_FACTORY,
         useValue: github.factory,
       },
       {
@@ -182,6 +185,46 @@ describe('GET external-records/:id/current-source through the production filter'
       errorLog.mockRestore();
     },
   );
+
+  it('returns an issue record as the generated issue member', async () => {
+    app = await appFor(
+      { kind: 'success', data: openedIssuePayload },
+      {
+        record: {
+          ...record,
+          externalIdentity: String(openedIssuePayload.id),
+          recordType: 'GITHUB_ISSUE',
+          locator: {
+            type: 'GITHUB_ISSUE',
+            repositoryName: 'acme/widgets',
+            issueNumber: 31,
+          },
+        } as unknown as typeof record,
+      },
+    );
+
+    const response = await request(app.getHttpServer()).get(url);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      type: 'GITHUB_ISSUE',
+      externalRecordId: recordId,
+      repositoryName: 'acme/widgets',
+      issueNumber: 31,
+      title: 'Retries never back off',
+      body: 'The worker retries in a tight loop.',
+      state: 'OPEN',
+      stateReason: null,
+      authorLogin: 'octocat',
+      labels: ['bug', 'needs triage'],
+      assigneeLogins: ['hubot'],
+      commentCount: 2,
+      createdAt: '2026-11-20T10:00:00Z',
+      updatedAt: '2026-11-21T10:00:00Z',
+      closedAt: null,
+      htmlUrl: 'https://github.com/acme/widgets/issues/31',
+    });
+  });
 
   const expectedBody = {
     externalRecordId: recordId,

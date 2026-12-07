@@ -6029,6 +6029,11 @@ paths:
                     - $ref: "../schemas/agent-edges.yaml#/WorkflowTransitionRole"
                   nullable: true
                   description: Optional explicit meaning of this flow transition (primary progression, error path or recovery); omitted means unclassified.
+                messageOrder:
+                  allOf:
+                    - $ref: "../schemas/agent-edges.yaml#/WorkflowMessageOrder"
+                  nullable: true
+                  description: Optional position of this message in a SEQUENCE Diagram's message order; ignored by other kinds.
                 metadata:
                   type: object
                   additionalProperties: true
@@ -6218,6 +6223,11 @@ paths:
                     - $ref: "../schemas/agent-edges.yaml#/WorkflowTransitionRole"
                   nullable: true
                   description: Optional explicit meaning of this flow transition (primary progression, error path or recovery); omitted means unclassified; set null to clear it.
+                messageOrder:
+                  allOf:
+                    - $ref: "../schemas/agent-edges.yaml#/WorkflowMessageOrder"
+                  nullable: true
+                  description: Optional position of this message in a SEQUENCE Diagram's message order; ignored by other kinds; set null to clear it.
                 metadata:
                   type: object
                   additionalProperties: true
@@ -28405,6 +28415,8 @@ components:
       $ref: "../schemas/external-records.yaml#/ExternalRecordType"
     GitHubPullRequestLocator:
       $ref: "../schemas/external-records.yaml#/GitHubPullRequestLocator"
+    GitHubIssueLocator:
+      $ref: "../schemas/external-records.yaml#/GitHubIssueLocator"
     ExternalRecordLocator:
       $ref: "../schemas/external-records.yaml#/ExternalRecordLocator"
     ExternalRecordDto:
@@ -28413,6 +28425,8 @@ components:
       $ref: "../schemas/external-records.yaml#/ExternalRecordListResponseDto"
     GitHubPullRequestCurrentSource:
       $ref: "../schemas/external-record-current-source.yaml#/GitHubPullRequestCurrentSource"
+    GitHubIssueCurrentSource:
+      $ref: "../schemas/external-record-current-source.yaml#/GitHubIssueCurrentSource"
     ExternalRecordCurrentSourceDto:
       $ref: "../schemas/external-record-current-source.yaml#/ExternalRecordCurrentSourceDto"
     ExternalRecordRetrievalErrorDto:

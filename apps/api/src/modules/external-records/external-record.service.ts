@@ -14,7 +14,7 @@ import {
 import {
   ExternalRecordDto,
   ExternalRecordListResponseDto,
-  GitHubPullRequestLocator,
+  ExternalRecordLocator,
 } from '@hey-hey/contracts/api/models';
 import { ServerStateException } from 'src/common/exceptions/server-state.exceptions';
 import { runWithWorkflowContext } from 'src/core/events/context-utils';
@@ -28,14 +28,17 @@ import {
   OrganizationId,
   ProjectId,
 } from 'src/types';
-import { isGitHubPullRequestLocator } from './github-pull-request.mapper';
+import {
+  isExternalRecordLocator,
+  sameExternalRecordLocator,
+} from './external-record-locator';
 
 export class UnsupportedStoredLocatorException extends ServerStateException {
   constructor(
     /** As stored, so it may be a type this release does not know. */
     readonly recordType: string,
     readonly schemaVersion: number,
-    diagnostic = 'Stored locator does not match the GitHub pull request locator schema',
+    diagnostic = 'Stored locator does not match the locator schema for its record type',
   ) {
     super('EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED', diagnostic);
   }
@@ -88,7 +91,7 @@ export interface ExternalRecordUpsertInput {
   observedAt: Date;
   sourceUpdatedAt: Date | null;
   schemaVersion: number;
-  locator: GitHubPullRequestLocator;
+  locator: ExternalRecordLocator;
 }
 
 export type ExternalRecordUpsertOutcome = 'created' | 'revised' | 'unchanged';
@@ -240,7 +243,10 @@ export class ExternalRecordService {
   }
 
   toDto(record: ExternalRecord): ExternalRecordDto {
-    if (!isGitHubPullRequestLocator(record.locator)) {
+    if (
+      !isExternalRecordLocator(record.locator) ||
+      record.locator.type !== record.recordType
+    ) {
       throw new UnsupportedStoredLocatorException(
         record.recordType,
         record.schemaVersion,
@@ -397,7 +403,7 @@ export class ExternalRecordService {
       (existing.sourceUrl !== input.sourceUrl ||
         existing.displayLabel !== input.displayLabel ||
         existing.schemaVersion !== input.schemaVersion ||
-        !this.sameLocator(existing.locator, input.locator));
+        !sameExternalRecordLocator(existing.locator, input.locator));
 
     // Timestamps move forward only, so replaying an older delivery cannot regress them.
     const observedAt =
@@ -436,17 +442,6 @@ export class ExternalRecordService {
     });
 
     return { record, outcome: pointerChanged ? 'revised' : 'unchanged' };
-  }
-
-  private sameLocator(
-    stored: Prisma.JsonValue,
-    incoming: GitHubPullRequestLocator,
-  ): boolean {
-    return (
-      isGitHubPullRequestLocator(stored) &&
-      stored.repositoryName === incoming.repositoryName &&
-      stored.pullRequestNumber === incoming.pullRequestNumber
-    );
   }
 
   /**

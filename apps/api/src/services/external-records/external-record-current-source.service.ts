@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
-  GitHubPullRequestCurrentSource,
+  ExternalRecordCurrentSourceDto,
   ExternalRecordDto,
   GitHubIntegrationConfig,
 } from '@hey-hey/contracts/api/models';
@@ -21,6 +21,7 @@ import {
   ExternalRecordRetrievalFailure,
   translateIntegrationLookupFailure,
 } from './external-record-retrieval-failure';
+import { GitHubIssueSourceService } from './github-issue-source.service';
 import { GitHubPullRequestSourceService } from './github-pull-request-source.service';
 
 /**
@@ -37,6 +38,7 @@ export class ExternalRecordCurrentSourceService {
     private readonly externalRecords: ExternalRecordService,
     private readonly integrations: IntegrationService,
     private readonly gitHubPullRequests: GitHubPullRequestSourceService,
+    private readonly gitHubIssues: GitHubIssueSourceService,
   ) {}
 
   /**
@@ -77,7 +79,7 @@ export class ExternalRecordCurrentSourceService {
     organizationId: OrganizationId,
     projectId: ProjectId,
     externalRecordId: ExternalRecordId,
-  ): Promise<GitHubPullRequestCurrentSource> {
+  ): Promise<ExternalRecordCurrentSourceDto> {
     const record = await this.findRecord(
       organizationId,
       projectId,
@@ -110,7 +112,7 @@ export class ExternalRecordCurrentSourceService {
     organizationId: OrganizationId,
     projectId: ProjectId,
     record: ExternalRecordDto,
-  ): Promise<GitHubPullRequestCurrentSource> {
+  ): Promise<ExternalRecordCurrentSourceDto> {
     // Rejects a missing, non-GitHub or inactive integration before any token refresh.
     const integration = await this.integrations
       .findActiveGitHubIntegrationForRead(
@@ -132,7 +134,12 @@ export class ExternalRecordCurrentSourceService {
       );
     }
 
-    return this.gitHubPullRequests.read(record, record.locator, token);
+    switch (record.locator.type) {
+      case 'GITHUB_PULL_REQUEST':
+        return this.gitHubPullRequests.read(record, record.locator, token);
+      case 'GITHUB_ISSUE':
+        return this.gitHubIssues.read(record, record.locator, token);
+    }
   }
 
   /**

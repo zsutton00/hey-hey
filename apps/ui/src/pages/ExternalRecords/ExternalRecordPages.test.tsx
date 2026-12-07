@@ -18,6 +18,7 @@ import { WebPathService } from "@hey-hey/ui-common/services";
 import type {
   ConversationResponseDto,
   ExternalRecordDto,
+  GitHubIssueCurrentSource,
   GitHubPullRequestCurrentSource,
   PullRequestMergedNotificationDto,
   UnifiedGraphSearchResult,
@@ -1375,6 +1376,67 @@ describe("External Record viewer", () => {
     ]);
     expect(JSON.stringify(cachedRecord)).not.toContain(
       "Adds the merge activity card.",
+    );
+  });
+
+  it("shows an issue's current details, GitHub link and filter type", async () => {
+    const issue = buildRecord(314, {
+      recordType: "GITHUB_ISSUE",
+      sourceUrl: "https://github.com/hey-hey/ui/issues/314",
+      locator: {
+        type: "GITHUB_ISSUE",
+        repositoryName: "hey-hey/ui",
+        issueNumber: 314,
+      },
+    });
+    api.findOneExternalRecord.mockResolvedValue({ data: { data: issue } });
+    api.getExternalRecordCurrentSource.mockResolvedValue({
+      data: {
+        data: {
+          type: "GITHUB_ISSUE",
+          externalRecordId: issue.id,
+          repositoryName: "hey-hey/ui",
+          issueNumber: 314,
+          title: "List flickers on refresh",
+          body: "Rows <b>jump</b>.",
+          state: "CLOSED",
+          stateReason: "not_planned",
+          authorLogin: "octo",
+          labels: ["bug"],
+          assigneeLogins: ["zac"],
+          commentCount: 4,
+          createdAt: "2026-08-18T05:30:00.000Z",
+          updatedAt: "2026-08-19T05:30:00.000Z",
+          closedAt: "2026-08-19T05:30:00.000Z",
+          htmlUrl: "https://github.com/hey-hey/ui/issues/314",
+        } satisfies GitHubIssueCurrentSource,
+      },
+    });
+    mount(detailPath);
+
+    const viewer = await screen.findByTestId("github-issue-viewer");
+    expect(viewer).toHaveTextContent("List flickers on refresh");
+    expect(viewer).toHaveTextContent("Closed · not planned");
+    expect(viewer).toHaveTextContent("Rows <b>jump</b>.");
+    expect(screen.getByTestId("external-record-source-link")).toHaveAttribute(
+      "href",
+      "https://github.com/hey-hey/ui/issues/314",
+    );
+  });
+
+  it("filters the list to issue records", async () => {
+    mount("/projects/project-1/external-records");
+
+    fireEvent.change(
+      await screen.findByTestId("external-records-type-filter"),
+      { target: { value: "GITHUB_ISSUE" } },
+    );
+
+    await waitFor(() =>
+      expect(api.listExternalRecords).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recordType: "GITHUB_ISSUE" }),
+        expect.anything(),
+      ),
     );
   });
 

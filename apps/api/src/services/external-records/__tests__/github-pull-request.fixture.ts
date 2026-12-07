@@ -1,4 +1,4 @@
-import { GitHubPullRequestReadClient } from '../github-pull-request-source.service';
+import { GitHubReadClient } from '../github-pull-request-source.service';
 
 /** A realistic GitHub `pulls.get` payload for a merged pull request. */
 export const mergedPullRequestPayload = {
@@ -69,8 +69,8 @@ export function stubGitHubClient(outcome: GitHubReadOutcome) {
     return { data: outcome.data };
   });
   const client = {
-    rest: { pulls: { get } },
-  } as unknown as GitHubPullRequestReadClient;
+    rest: { pulls: { get }, issues: { get } },
+  } as unknown as GitHubReadClient;
   const factory = jest.fn((_token: string) => client);
 
   return { get, factory };

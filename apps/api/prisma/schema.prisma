@@ -1960,6 +1960,7 @@ enum ExternalRecordProvider {
 
 enum ExternalRecordType {
   GITHUB_PULL_REQUEST
+  GITHUB_ISSUE
 
   @@map("external_record_type")
 }

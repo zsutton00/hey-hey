@@ -1,0 +1,1 @@
+ALTER TYPE external_record_type ADD VALUE IF NOT EXISTS 'GITHUB_ISSUE';

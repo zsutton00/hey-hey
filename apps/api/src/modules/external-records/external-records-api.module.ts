@@ -3,10 +3,11 @@ import { CoreDomainModule } from 'src/domain/core-domain.module';
 import { IntegrationModule } from 'src/integration/integration.module';
 import { ExternalRecordCurrentSourceService } from 'src/services/external-records/external-record-current-source.service';
 import {
-  defaultGitHubPullRequestReadClientFactory,
-  GITHUB_PULL_REQUEST_READ_CLIENT_FACTORY,
+  defaultGitHubReadClientFactory,
+  GITHUB_READ_CLIENT_FACTORY,
   GitHubPullRequestSourceService,
 } from 'src/services/external-records/github-pull-request-source.service';
+import { GitHubIssueSourceService } from 'src/services/external-records/github-issue-source.service';
 import { ExternalRecordController } from './external-record.controller';
 import { ExternalRecordsModule } from './external-records.module';
 
@@ -18,9 +19,10 @@ import { ExternalRecordsModule } from './external-records.module';
   providers: [
     ExternalRecordCurrentSourceService,
     GitHubPullRequestSourceService,
+    GitHubIssueSourceService,
     {
-      provide: GITHUB_PULL_REQUEST_READ_CLIENT_FACTORY,
-      useValue: defaultGitHubPullRequestReadClientFactory,
+      provide: GITHUB_READ_CLIENT_FACTORY,
+      useValue: defaultGitHubReadClientFactory,
     },
   ],
 })

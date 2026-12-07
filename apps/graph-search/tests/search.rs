@@ -211,12 +211,44 @@ async fn search_finds_text_and_meaning_within_the_callers_tenant_and_deletion_re
                         "id": record_id, "organizationId": ORG, "projectId": project,
                         "displayLabel": pointer_title, "provider": "GITHUB",
                         "recordType": "GITHUB_PULL_REQUEST", "observedAt": "2026-11-01T09:00:00.123Z",
-                        "locator": {"repositoryName": "observatory/telescope", "pullRequestNumber": 42}
+                        "locator": {"type": "GITHUB_PULL_REQUEST", "repositoryName": "observatory/telescope", "pullRequestNumber": 42}
                     }
                 }
             }))
             .await?;
     }
+    app.ingest
+        .handle(&json!({
+            "id": "evt-issue-record",
+            "type": "external_record.created",
+            "aggregateId": "issue-record",
+            "payload": {
+                "payloadType": "external_record.created",
+                "organizationId": ORG,
+                "projectId": BULK_PROJECT,
+                "externalRecord": {
+                    "id": "issue-record", "organizationId": ORG, "projectId": BULK_PROJECT,
+                    "displayLabel": "observatory/dome #31: Shutter sticks", "provider": "GITHUB",
+                    "recordType": "GITHUB_ISSUE", "observedAt": "2026-11-01T09:00:00.123Z",
+                    "locator": {"type": "GITHUB_ISSUE", "repositoryName": "observatory/dome", "issueNumber": 31}
+                }
+            }
+        }))
+        .await?;
+    let sibling_search = format!("/orgs/{ORG}/projects/{BULK_PROJECT}/embeddings/search");
+    for query in ["observatory/dome #31", "Shutter sticks"] {
+        let (status, hits) = app
+            .call(
+                "POST",
+                &sibling_search,
+                &alice,
+                json!({"query": query, "query_mode": "exact"}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{hits}");
+        assert_eq!(ids(&hits), ["issue-record"]);
+    }
+
     let pointer_query = json!({"query": pointer_title, "query_mode": "exact"});
     assert_eq!(
         app.search(&alice, pointer_query.clone()).await,

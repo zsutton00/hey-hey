@@ -51,7 +51,7 @@ import { DOMAIN_EVENT_PUBLISHER_TOKEN } from 'src/core/events/tokens';
 import { EVENT_TYPES } from 'src/core/events/types/event.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RedisService } from 'src/core/redis/redis.service';
-import type { ProjectedGitHubMerge } from 'src/modules/external-records/github-merge-projector.service';
+import type { ProjectedGitHubMerge } from 'src/modules/external-records/github-record-projector.service';
 import { MessageService } from 'src/services/message.service';
 import { sessionMonitorSystemMessageDataSchema } from 'src/services/schemas/session-monitor.schemas';
 import {

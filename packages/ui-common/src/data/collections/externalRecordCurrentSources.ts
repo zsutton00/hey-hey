@@ -1,11 +1,11 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { GitHubPullRequestCurrentSource } from "../../api";
+import type { ExternalRecordCurrentSourceDto } from "../../api";
 import { unifiedApiClient } from "../../clients/serviceClients";
 import { captureRequestOptions } from "../core/requestInitiator";
 import { dataLayerQueryPolicy } from "../query/queryPolicy";
 
 /** Current provider content for one External Record, read live and never stored. */
-export type ExternalRecordCurrentSource = GitHubPullRequestCurrentSource;
+export type ExternalRecordCurrentSource = ExternalRecordCurrentSourceDto;
 
 /**
  * Kept under its own root, apart from `externalRecordKeys`, so current
@@ -38,6 +38,9 @@ export const externalRecordCurrentSourceQueryOptions = (
 ) =>
   queryOptions({
     ...dataLayerQueryPolicy,
+    // The provider can change without a new record revision, so every visit
+    // reads again.
+    staleTime: 0,
     queryKey: externalRecordCurrentSourceKeys.detail(
       organizationId,
       projectId,

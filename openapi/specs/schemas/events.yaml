@@ -4295,6 +4295,35 @@ components:
               type: string
             baseSha:
               type: string
+        issue:
+          type: object
+          additionalProperties: false
+          required:
+            - id
+            - number
+            - title
+            - state
+            - htmlUrl
+            - authorLogin
+            - createdAt
+          properties:
+            id:
+              type: integer
+              format: int64
+            number:
+              type: integer
+            title:
+              type: string
+            state:
+              type: string
+            htmlUrl:
+              type: string
+              format: uri
+            authorLogin:
+              type: string
+            createdAt:
+              type: string
+              format: date-time
         acceptedAt:
           type: string
           format: date-time

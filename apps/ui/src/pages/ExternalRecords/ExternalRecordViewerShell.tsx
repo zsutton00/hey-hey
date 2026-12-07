@@ -19,6 +19,7 @@ import React from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { ExternalRecordConversation } from "./ExternalRecordConversation";
 import { ExternalRecordRelationships } from "./ExternalRecordRelationships";
+import { GitHubIssueViewer } from "./GitHubIssueViewer";
 import { GitHubPullRequestViewer } from "./GitHubPullRequestViewer";
 import {
   PROVIDER_LABELS,
@@ -167,6 +168,9 @@ export const ExternalRecordViewerShell: React.FC<
 
             {source.data?.type === "GITHUB_PULL_REQUEST" ? (
               <GitHubPullRequestViewer source={source.data} />
+            ) : null}
+            {source.data?.type === "GITHUB_ISSUE" ? (
+              <GitHubIssueViewer source={source.data} />
             ) : null}
 
             <Divider />

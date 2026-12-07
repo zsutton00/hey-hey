@@ -11,6 +11,7 @@ ExternalRecordType:
   type: string
   enum:
     - GITHUB_PULL_REQUEST
+    - GITHUB_ISSUE
   description: Kind of provider-owned record the pointer references. New record types add explicit members.
 
 GitHubPullRequestLocator:
@@ -34,13 +35,36 @@ GitHubPullRequestLocator:
       description: GitHub pull-request number.
   description: Typed pointer to one GitHub pull request.
 
+GitHubIssueLocator:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+    - repositoryName
+    - issueNumber
+  properties:
+    type:
+      type: string
+      enum:
+        - GITHUB_ISSUE
+    repositoryName:
+      type: string
+      description: Full GitHub repository name in owner/repository form.
+    issueNumber:
+      type: integer
+      minimum: 1
+      description: GitHub issue number.
+  description: Typed pointer to one GitHub issue.
+
 ExternalRecordLocator:
   oneOf:
     - $ref: "#/GitHubPullRequestLocator"
+    - $ref: "#/GitHubIssueLocator"
   discriminator:
     propertyName: type
     mapping:
       GITHUB_PULL_REQUEST: "#/GitHubPullRequestLocator"
+      GITHUB_ISSUE: "#/GitHubIssueLocator"
   description: Closed, provider-specific locator. Each provider record type is an explicit member.
 
 ExternalRecordDto:

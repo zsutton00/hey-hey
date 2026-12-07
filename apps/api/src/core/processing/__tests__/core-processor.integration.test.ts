@@ -29,7 +29,7 @@ import { AgentSessionService } from 'src/services/agent-session.service';
 import { ReportService } from 'src/services/reports/report.service';
 import * as TestUtils from '../../../utils/testUtils';
 import { FlowUserMessage } from 'src/types/flow-internal.types';
-import { GitHubMergeProjector } from 'src/modules/external-records/github-merge-projector.service';
+import { GitHubRecordProjector } from 'src/modules/external-records/github-record-projector.service';
 import { EVENT_TYPES } from '../../events/types/event.types';
 import {
   GitHubWebhookAcceptedEvent,
@@ -63,8 +63,8 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
     handleAgentSessionStatusChangedEvent: jest.fn(),
     handleGitHubPullRequestMerged: jest.fn(),
   };
-  const mockGitHubMergeProjector = {
-    projectAcceptedMerge: jest.fn(),
+  const mockGitHubRecordProjector = {
+    projectAcceptedActivity: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -152,8 +152,8 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
           useValue: mockReportService,
         },
         {
-          provide: GitHubMergeProjector,
-          useValue: mockGitHubMergeProjector,
+          provide: GitHubRecordProjector,
+          useValue: mockGitHubRecordProjector,
         },
         createRedisServiceMock(),
         createFlowNodeProcessorMock(),
@@ -505,8 +505,12 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
         throw new Error('GitHub webhook accepted handler not registered');
       }
 
-      const projected = { record: { id: 'record-1' }, merge: {} };
-      mockGitHubMergeProjector.projectAcceptedMerge.mockResolvedValueOnce(
+      const projected = {
+        kind: 'pull_request_merged',
+        record: { id: 'record-1' },
+        merge: {},
+      };
+      mockGitHubRecordProjector.projectAcceptedActivity.mockResolvedValueOnce(
         projected,
       );
 
@@ -517,20 +521,25 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
       ).toHaveBeenCalledWith(event, projected);
     });
 
-    it('does not notify when the delivery projects no External Record', async () => {
-      await (coreProcessor as any).setupEventListeners();
-      const handler = registeredHandlers.get(
-        EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED,
-      );
-      mockGitHubMergeProjector.projectAcceptedMerge.mockResolvedValueOnce(null);
+    it.each([null, { kind: 'issue_opened', record: { id: 'record-2' } }])(
+      'does not notify when projection returns %j',
+      async (projected) => {
+        await (coreProcessor as any).setupEventListeners();
+        const handler = registeredHandlers.get(
+          EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED,
+        );
+        mockGitHubRecordProjector.projectAcceptedActivity.mockResolvedValueOnce(
+          projected,
+        );
 
-      await handler?.({
-        event: { id: 'e', type: EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED },
-      });
+        await handler?.({
+          event: { id: 'e', type: EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED },
+        });
 
-      expect(
-        mockNotificationGenerationProcessor.handleGitHubPullRequestMerged,
-      ).not.toHaveBeenCalled();
-    });
+        expect(
+          mockNotificationGenerationProcessor.handleGitHubPullRequestMerged,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 });

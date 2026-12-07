@@ -80,13 +80,89 @@ GitHubPullRequestCurrentSource:
       description: Canonical GitHub link for the pull request.
   description: Current GitHub pull-request data read live from GitHub.
 
+GitHubIssueCurrentSource:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+    - externalRecordId
+    - repositoryName
+    - issueNumber
+    - title
+    - state
+    - authorLogin
+    - labels
+    - assigneeLogins
+    - commentCount
+    - createdAt
+    - updatedAt
+    - htmlUrl
+  properties:
+    type:
+      type: string
+      enum:
+        - GITHUB_ISSUE
+    externalRecordId:
+      $ref: "./common.yaml#/ExternalRecordId"
+    repositoryName:
+      type: string
+      description: Full GitHub repository name in owner/repository form.
+    issueNumber:
+      type: integer
+      minimum: 1
+    title:
+      type: string
+    body:
+      type: string
+      nullable: true
+      description: Current issue description, or null when empty.
+    state:
+      type: string
+      enum:
+        - OPEN
+        - CLOSED
+    stateReason:
+      type: string
+      nullable: true
+      description: GitHub's reason for the current state, such as completed or not_planned.
+    authorLogin:
+      type: string
+    labels:
+      type: array
+      items:
+        type: string
+    assigneeLogins:
+      type: array
+      items:
+        type: string
+    commentCount:
+      type: integer
+      minimum: 0
+    createdAt:
+      type: string
+      format: date-time
+    updatedAt:
+      type: string
+      format: date-time
+    closedAt:
+      type: string
+      format: date-time
+      nullable: true
+    htmlUrl:
+      type: string
+      format: uri
+      description: Canonical GitHub link for the issue.
+  description: Current GitHub issue data read live from GitHub.
+
 ExternalRecordCurrentSourceDto:
   oneOf:
     - $ref: "#/GitHubPullRequestCurrentSource"
+    - $ref: "#/GitHubIssueCurrentSource"
   discriminator:
     propertyName: type
     mapping:
       GITHUB_PULL_REQUEST: "#/GitHubPullRequestCurrentSource"
+      GITHUB_ISSUE: "#/GitHubIssueCurrentSource"
   description: Closed, provider-specific current-source response. Each record type is an explicit member.
 
 ExternalRecordRetrievalErrorDto:

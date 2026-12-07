@@ -1,6 +1,7 @@
 import type { GitHubPullRequestCurrentSource } from "@hey-hey/contracts/api";
 import { Box, Chip, Divider, Stack, Typography } from "@mui/material";
 import React from "react";
+import { ExternalRecordFact as Fact } from "./ExternalRecordFact";
 import { formatObservedAt } from "./externalRecordLabels";
 
 export interface GitHubPullRequestViewerProps {
@@ -27,23 +28,6 @@ const stateColor = (
 };
 
 const shortSha = (sha: string): string => sha.slice(0, 7);
-
-interface FactProps {
-  label: string;
-  testId: string;
-  children: React.ReactNode;
-}
-
-const Fact: React.FC<FactProps> = ({ label, testId, children }) => (
-  <Box data-testid={testId} sx={{ minWidth: 0 }}>
-    <Typography color="text.secondary" variant="overline">
-      {label}
-    </Typography>
-    <Typography sx={{ overflowWrap: "anywhere" }} variant="body2">
-      {children}
-    </Typography>
-  </Box>
-);
 
 /**
  * Current GitHub pull request details. Title and body are provider-owned,

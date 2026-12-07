@@ -1,13 +1,14 @@
 import { Octokit } from '@octokit/rest';
 
 /** The slice of Octokit this service reads from; tests and fixtures supply it without GitHub. */
-export interface GitHubPullRequestReadClient {
-  rest: { pulls: Pick<Octokit['rest']['pulls'], 'get'> };
+export interface GitHubReadClient {
+  rest: {
+    pulls: Pick<Octokit['rest']['pulls'], 'get'>;
+    issues: Pick<Octokit['rest']['issues'], 'get'>;
+  };
 }
 
-export type GitHubPullRequestReadClientFactory = (
-  token: string,
-) => GitHubPullRequestReadClient;
+export type GitHubReadClientFactory = (token: string) => GitHubReadClient;
 
 const discardLog = (): void => undefined;
 
@@ -16,15 +17,16 @@ const discardLog = (): void => undefined;
  * the request path, upstream request ID and timing. Every handler is a no-op: failures are logged
  * once, by this service, as allowlisted fields only.
  */
-export const defaultGitHubPullRequestReadClientFactory: GitHubPullRequestReadClientFactory =
-  (token) =>
-    new Octokit({
-      auth: token,
-      userAgent: 'HeyHey-External-Records',
-      log: {
-        debug: discardLog,
-        info: discardLog,
-        warn: discardLog,
-        error: discardLog,
-      },
-    });
+export const defaultGitHubReadClientFactory: GitHubReadClientFactory = (
+  token,
+) =>
+  new Octokit({
+    auth: token,
+    userAgent: 'HeyHey-External-Records',
+    log: {
+      debug: discardLog,
+      info: discardLog,
+      warn: discardLog,
+      error: discardLog,
+    },
+  });

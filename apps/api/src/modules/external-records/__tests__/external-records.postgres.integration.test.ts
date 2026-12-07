@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import {
   ExternalRecordProvider,
   ExternalRecordType,
+  GitHubIssueLocator,
   GitHubPullRequestLocator,
   WorkflowName,
 } from '@hey-hey/contracts/api/models';
@@ -25,7 +26,7 @@ import { ExternalRecordId, OrganizationId, ProjectId, UserId } from 'src/types';
 import { HttpExceptionFilter } from 'src/common/filters/http-exception.filter';
 import { ExternalRecordCurrentSourceService } from 'src/services/external-records/external-record-current-source.service';
 import {
-  GITHUB_PULL_REQUEST_READ_CLIENT_FACTORY,
+  GITHUB_READ_CLIENT_FACTORY,
   GitHubPullRequestSourceService,
 } from 'src/services/external-records/github-pull-request-source.service';
 import {
@@ -33,6 +34,7 @@ import {
   stubGitHubClient,
 } from 'src/services/external-records/__tests__/github-pull-request.fixture';
 import { IntegrationService } from 'src/services/integrations/integration.service';
+import { GitHubIssueSourceService } from 'src/services/external-records/github-issue-source.service';
 import { EVENT_TYPES } from 'src/core/events/types/event.types';
 import { NotificationGenerationProcessor } from 'src/core/processing/notification-generation-processor.service';
 import { AgentSessionService } from 'src/services/agent-session.service';
@@ -42,7 +44,7 @@ import { WorkflowTypeRegistryService } from 'src/services/workflows/workflow-typ
 import { AgentEdgeClientService } from 'src/services/agent-edge-client.service';
 import { ExternalRecordAssociationService } from '../external-record-association.service';
 import { ExternalRecordController } from '../external-record.controller';
-import { GitHubMergeProjector } from '../github-merge-projector.service';
+import { GitHubRecordProjector } from '../github-record-projector.service';
 import {
   ExternalRecordService,
   ExternalRecordUpsertInput,
@@ -218,8 +220,9 @@ describe('External Records on PostgreSQL', () => {
         ProjectAccessService,
         ExternalRecordCurrentSourceService,
         GitHubPullRequestSourceService,
+        GitHubIssueSourceService,
         {
-          provide: GITHUB_PULL_REQUEST_READ_CLIENT_FACTORY,
+          provide: GITHUB_READ_CLIENT_FACTORY,
           useValue: github.factory,
         },
         {
@@ -484,6 +487,40 @@ describe('External Records on PostgreSQL', () => {
         .set('x-test-user', tenant.memberId)
         .expect(200);
       expect(noMatch.body.records).toEqual([]);
+    });
+
+    it('lists, filters and searches an issue record beside a pull request', async () => {
+      const mixedTenant = await seedTenant();
+      const { record: pullRequest } = await records.upsert(
+        upsertInput(mixedTenant),
+      );
+      const { record: issue } = await records.upsert(
+        upsertInput(mixedTenant, {
+          recordType: ExternalRecordType.GithubIssue,
+          sourceUrl: 'https://github.com/hey-hey/api/issues/31',
+          displayLabel: 'hey-hey/api #31: Retries never back off',
+          observedAt: T2,
+          locator: {
+            type: GitHubIssueLocator.TypeEnum.GithubIssue,
+            repositoryName: 'hey-hey/api',
+            issueNumber: 31,
+          },
+        }),
+      );
+      const listed = async (query: Record<string, string>) => {
+        const response = await request(app.getHttpServer())
+          .get(
+            `/api/v1/organizations/${mixedTenant.organizationId}/projects/${mixedTenant.projectId}/external-records`,
+          )
+          .query(query)
+          .set('x-test-user', mixedTenant.memberId)
+          .expect(200);
+        return response.body.records.map((r: { id: string }) => r.id);
+      };
+
+      expect(await listed({})).toEqual([issue.id, pullRequest.id]);
+      expect(await listed({ recordType: 'GITHUB_ISSUE' })).toEqual([issue.id]);
+      expect(await listed({ query: 'back off' })).toEqual([issue.id]);
     });
 
     it('pages through records that share an observation time without skipping or repeating any', async () => {
@@ -1010,7 +1047,7 @@ describe('External Records on PostgreSQL', () => {
   describe('merge notification reload', () => {
     it('reads a new merge notification with no task back through a fresh request and opens its record', async () => {
       const mergeTenant = await seedTenant();
-      const projector = new GitHubMergeProjector(
+      const projector = new GitHubRecordProjector(
         records,
         new ExternalRecordAssociationService(
           prisma,
@@ -1073,11 +1110,13 @@ describe('External Records on PostgreSQL', () => {
           },
           acceptedAt: '2026-09-03T10:01:00.000Z',
         },
-      } as Parameters<GitHubMergeProjector['projectAcceptedMerge']>[0];
+      } as Parameters<GitHubRecordProjector['projectAcceptedActivity']>[0];
 
-      const projected = await projector.projectAcceptedMerge(event);
-      expect(projected).not.toBeNull();
-      await processor.handleGitHubPullRequestMerged(event, projected!);
+      const projected = await projector.projectAcceptedActivity(event);
+      if (projected?.kind !== 'pull_request_merged') {
+        throw new Error('Expected the merge to be projected');
+      }
+      await processor.handleGitHubPullRequestMerged(event, projected);
       expect(published).toHaveLength(1);
       const [systemEvent] = published;
       await freshNotificationService().handleSystemNotificationEvent(

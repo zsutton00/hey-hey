@@ -21,8 +21,8 @@ globalThis.fetch = async () =>
         status: 500,
         headers: { 'content-type': 'application/json', 'x-github-request-id': failure.requestId },
       });
-const { defaultGitHubPullRequestReadClientFactory } = require(process.cwd() + '/src/services/external-records/github-read-client');
-defaultGitHubPullRequestReadClientFactory('token-value').rest.pulls
+const { defaultGitHubReadClientFactory } = require(process.cwd() + '/src/services/external-records/github-read-client');
+defaultGitHubReadClientFactory('token-value').rest.pulls
   .get({ owner: 'acme', repo: 'widgets', pull_number: 7 })
   .then(() => ({ rejected: false }), (e) => ({ rejected: true, status: e.status }))
   .then((outcome) => process.stdout.write(JSON.stringify({ outcome, calls })));

@@ -15,7 +15,12 @@ import { EntityRegistryService } from 'src/services/entity-registry/entity-regis
 import { NotificationService } from 'src/services/notifications/notification.service';
 import { ExternalRecordAssociationService } from 'src/modules/external-records/external-record-association.service';
 import { ExternalRecordService } from 'src/modules/external-records/external-record.service';
-import { GitHubMergeProjector } from 'src/modules/external-records/github-merge-projector.service';
+import { GitHubRecordProjector } from 'src/modules/external-records/github-record-projector.service';
+import { GitHubIntegrationHandler } from 'src/integration/handlers/github.integration.handler';
+import {
+  issuesWebhookPayload,
+  openedIssuePayload,
+} from 'src/services/external-records/__tests__/github-issue.fixture';
 import { OrganizationId, ProjectId } from 'src/types';
 import { resolveOpenapiRoot } from '../../test/helpers/openapi-root';
 
@@ -191,7 +196,7 @@ const createFlow = (options?: { edgeCreate?: jest.Mock }) => {
       storeEventInTransaction,
     } as Partial<OutboxStore> as OutboxStore,
   );
-  const projector = new GitHubMergeProjector(
+  const projector = new GitHubRecordProjector(
     externalRecordService,
     new ExternalRecordAssociationService(
       prisma,
@@ -223,8 +228,8 @@ const createFlow = (options?: { edgeCreate?: jest.Mock }) => {
 
   // Mirrors CoreProcessor's sequencing: project first, then notify.
   const deliver = async (event: GitHubWebhookAcceptedEvent) => {
-    const projected = await projector.projectAcceptedMerge(event);
-    if (projected) {
+    const projected = await projector.projectAcceptedActivity(event);
+    if (projected?.kind === 'pull_request_merged') {
       await processor.handleGitHubPullRequestMerged(event, projected);
     }
   };
@@ -480,5 +485,154 @@ describe('GitHub merge External Record projection', () => {
     expect(edgeCreate).toHaveBeenCalled();
     expect(flow.database.externalRecords).toHaveLength(1);
     expect(flow.published).toHaveLength(1);
+  });
+});
+
+/** The real acceptance handler over an in-memory inbox; returns the events it publishes. */
+const createIngestion = () => {
+  const inbox = new Map<string, { id: string; acceptedAt: Date }>();
+  const accepted: GitHubWebhookAcceptedEvent[] = [];
+  const tx = {
+    $queryRaw: async () => [],
+    gitHubWebhookInbox: {
+      findUnique: async ({ where }: any) =>
+        inbox.get(where.integrationId_deliveryId.deliveryId) ?? null,
+      create: async ({ data }: any) => {
+        const row = {
+          id: `inbox-${inbox.size + 1}`,
+          acceptedAt: new Date(Date.UTC(2026, 10, 20, 10, inbox.size)),
+        };
+        inbox.set(data.deliveryId, row);
+        return row;
+      },
+    },
+  };
+  const handler = new GitHubIntegrationHandler(
+    undefined!,
+    undefined!,
+    { $transaction: async (run: any) => run(tx) } as any,
+    {
+      publishInTransaction: async (_tx: unknown, event: any) => {
+        accepted.push({ id: `event-${accepted.length + 1}`, ...event });
+      },
+    } as any,
+  );
+
+  const receive = (deliveryId: string, payload: any, eventName = 'issues') =>
+    handler.handleWebhook(
+      {
+        payload,
+        eventName,
+        deliveryId,
+        rawBody: Buffer.from(JSON.stringify(payload)),
+      },
+      {
+        id: INTEGRATION_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+      } as any,
+    );
+
+  return { receive, accepted };
+};
+
+describe('GitHub issue External Record projection', () => {
+  const deliverAll = async (
+    flow: ReturnType<typeof createFlow>,
+    events: GitHubWebhookAcceptedEvent[],
+  ) => {
+    for (const event of events) {
+      await flow.deliver(event);
+    }
+  };
+
+  it('creates one record and no notification for an opened issue, however often it arrives', async () => {
+    const flow = createFlow();
+    const ingestion = createIngestion();
+
+    await ingestion.receive('d-1', issuesWebhookPayload('opened'));
+    const retry = await ingestion.receive(
+      'd-1',
+      issuesWebhookPayload('opened'),
+    );
+    await ingestion.receive('d-2', issuesWebhookPayload('opened'));
+    // The outbox may also hand the same accepted event to projection twice.
+    await deliverAll(flow, [...ingestion.accepted, ingestion.accepted[0]!]);
+
+    expect(retry.duplicate).toBe(true);
+    expect(ingestion.accepted).toHaveLength(2);
+    expect(flow.database.externalRecords).toHaveLength(1);
+    expect(flow.database.externalRecords[0]).toMatchObject({
+      recordType: 'GITHUB_ISSUE',
+      providerExternalId: String(openedIssuePayload.id),
+      displayLabel: 'acme/widgets #31: Retries never back off',
+      sourceUrl: openedIssuePayload.html_url,
+      locator: {
+        type: 'GITHUB_ISSUE',
+        repositoryName: 'acme/widgets',
+        issueNumber: 31,
+      },
+      revision: 1,
+    });
+    expect(JSON.stringify(flow.database.externalRecords)).not.toContain(
+      openedIssuePayload.body,
+    );
+    expect(flow.published).toHaveLength(0);
+
+    const validateEvent = loadEventValidator();
+    const [, created] = flow.storeEventInTransaction.mock.calls[0]!;
+    validateEvent({
+      id: 'outbox-event',
+      type: created.eventType,
+      aggregateId: created.aggregateId,
+      payload: created.payload,
+    });
+    expect(validateEvent.errors).toBeNull();
+  });
+
+  it.each(['edited', 'closed', 'reopened', 'transferred', 'deleted'])(
+    'neither creates nor updates a record when an issue is %s',
+    async (action) => {
+      const flow = createFlow();
+      const ingestion = createIngestion();
+      const later = issuesWebhookPayload(action, {
+        ...openedIssuePayload,
+        title: 'Retitled later',
+      });
+
+      await ingestion.receive('d-before', later);
+      await deliverAll(flow, ingestion.accepted);
+      expect(flow.database.externalRecords).toHaveLength(0);
+
+      await ingestion.receive('d-open', issuesWebhookPayload('opened'));
+      await ingestion.receive('d-after', later);
+      await deliverAll(flow, ingestion.accepted.slice(1));
+
+      expect(flow.database.externalRecords).toHaveLength(1);
+      expect(flow.database.externalRecords[0]).toMatchObject({
+        revision: 1,
+        displayLabel: 'acme/widgets #31: Retries never back off',
+      });
+      expect(flow.published).toHaveLength(0);
+    },
+  );
+
+  it('still accepts a delivery with an unusable issue, and records nothing', async () => {
+    const flow = createFlow();
+    const ingestion = createIngestion();
+
+    const result = await ingestion.receive(
+      'd-bad',
+      issuesWebhookPayload('opened', {
+        ...openedIssuePayload,
+        number: 'thirty-one',
+      }),
+    );
+    await deliverAll(flow, ingestion.accepted);
+
+    expect(result).toMatchObject({ accepted: true, duplicate: false });
+    expect(ingestion.accepted).toHaveLength(1);
+    expect(flow.database.externalRecords).toHaveLength(0);
+    expect(flow.published).toHaveLength(0);
   });
 });

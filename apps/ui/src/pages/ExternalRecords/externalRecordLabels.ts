@@ -10,6 +10,7 @@ export const PROVIDER_LABELS: Record<ExternalRecordProvider, string> = {
 
 export const RECORD_TYPE_LABELS: Record<ExternalRecordType, string> = {
   GITHUB_PULL_REQUEST: "Pull request",
+  GITHUB_ISSUE: "Issue",
 };
 
 export const formatObservedAt = (value: string): string => {
@@ -21,8 +22,13 @@ export const formatObservedAt = (value: string): string => {
 };
 
 /** Repository and number, read from the record's typed locator. */
-export const formatRecordLocator = (record: ExternalRecordDto): string =>
-  `${record.locator.repositoryName} · #${record.locator.pullRequestNumber}`;
+export const formatRecordLocator = ({ locator }: ExternalRecordDto): string => {
+  const number =
+    locator.type === "GITHUB_ISSUE"
+      ? locator.issueNumber
+      : locator.pullRequestNumber;
+  return `${locator.repositoryName} · #${number}`;
+};
 
 /** Observation time: what the list filters and sorts by. */
 export const formatLastObserved = (value: string): string =>

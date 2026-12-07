@@ -27,10 +27,34 @@ pub(crate) struct Record {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Locator {
-    repository_name: String,
-    pull_request_number: u64,
+#[serde(tag = "type")]
+enum Locator {
+    #[serde(rename = "GITHUB_PULL_REQUEST", rename_all = "camelCase")]
+    GitHubPullRequest {
+        repository_name: String,
+        pull_request_number: u64,
+    },
+    #[serde(rename = "GITHUB_ISSUE", rename_all = "camelCase")]
+    GitHubIssue {
+        repository_name: String,
+        issue_number: u64,
+    },
+}
+
+impl Locator {
+    /// The `owner/repository #number` text people search by.
+    fn reference(&self) -> String {
+        match self {
+            Self::GitHubPullRequest {
+                repository_name,
+                pull_request_number,
+            } => format!("{repository_name} #{pull_request_number}"),
+            Self::GitHubIssue {
+                repository_name,
+                issue_number,
+            } => format!("{repository_name} #{issue_number}"),
+        }
+    }
 }
 
 pub(crate) fn parse(event: &Value) -> Result<Record, IngestError> {
@@ -61,12 +85,11 @@ pub(super) async fn handle(ingest: &Ingest, event: &Value) -> Result<(), IngestE
         "recordType": record.record_type,
     });
     let text = format!(
-        "{}\n{}\n{}\n{} #{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}",
         record.display_label,
         record.provider,
         record.record_type,
-        record.locator.repository_name,
-        record.locator.pull_request_number,
+        record.locator.reference(),
         record.observed_at,
         record.source_updated_at.as_deref().unwrap_or_default(),
     );

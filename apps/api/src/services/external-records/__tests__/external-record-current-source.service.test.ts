@@ -31,6 +31,8 @@ import {
 } from 'src/types';
 import { ExternalRecordCurrentSourceService } from '../external-record-current-source.service';
 import { GitHubPullRequestSourceService } from '../github-pull-request-source.service';
+import { GitHubIssueSourceService } from '../github-issue-source.service';
+import { openedIssuePayload } from './github-issue.fixture';
 import {
   GitHubReadOutcome,
   mergedPullRequestPayload,
@@ -69,10 +71,14 @@ function integration(
   } as unknown as IntegrationResponseDto;
 }
 
-function setup(outcome: GitHubReadOutcome, found: IntegrationResponseDto) {
+function setup(
+  outcome: GitHubReadOutcome,
+  found: IntegrationResponseDto,
+  stored: ExternalRecordDto = record,
+) {
   const github = stubGitHubClient(outcome);
   const externalRecords = {
-    findOne: jest.fn().mockResolvedValue(record),
+    findOne: jest.fn().mockResolvedValue(stored),
     upsert: jest.fn(),
   };
   const integrations = {
@@ -82,6 +88,7 @@ function setup(outcome: GitHubReadOutcome, found: IntegrationResponseDto) {
     externalRecords as unknown as ExternalRecordService,
     integrations as unknown as IntegrationService,
     new GitHubPullRequestSourceService(github.factory),
+    new GitHubIssueSourceService(github.factory),
   );
 
   return { service, github, externalRecords, integrations };
@@ -356,6 +363,53 @@ describe('ExternalRecordCurrentSourceService', () => {
     );
     logged.mockRestore();
   });
+});
+
+describe('ExternalRecordCurrentSourceService for a GitHub issue', () => {
+  const issueRecord = {
+    ...record,
+    externalIdentity: String(openedIssuePayload.id),
+    recordType: 'GITHUB_ISSUE',
+    locator: {
+      type: 'GITHUB_ISSUE',
+      repositoryName: 'acme/widgets',
+      issueNumber: 31,
+    },
+  } as unknown as ExternalRecordDto;
+
+  it.each([
+    [
+      'answers with a pull request',
+      {
+        kind: 'success',
+        data: { ...openedIssuePayload, pull_request: { url: 'x' } },
+      },
+    ],
+    [
+      'answers with another issue',
+      { kind: 'success', data: { ...openedIssuePayload, id: 1 } },
+    ],
+    ['has no such issue', { kind: 'failure', status: 404, message: 'Gone' }],
+    ['refuses the token', { kind: 'failure', status: 401, message: 'Bad' }],
+    ['rate limits', { kind: 'failure', status: 429, message: 'Slow down' }],
+  ] as [string, GitHubReadOutcome][])(
+    'returns the shared retrieval error when GitHub %s',
+    async (_name, outcome) => {
+      const { service, externalRecords } = setup(
+        outcome,
+        integration(),
+        issueRecord,
+      );
+
+      const error = await failureOf(
+        service.getCurrentSource(organizationId, projectId, recordId),
+      );
+
+      expect(error.getStatus()).toBe(502);
+      expect(error.getResponse()).toEqual(failureBody);
+      expect(externalRecords.upsert).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('get_external_record_current_source', () => {

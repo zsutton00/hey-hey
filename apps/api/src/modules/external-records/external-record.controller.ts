@@ -7,7 +7,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  GitHubPullRequestCurrentSource,
+  ExternalRecordCurrentSourceDto,
   ExternalRecordDto,
   ExternalRecordListResponseDto,
   ExternalRecordProvider,
@@ -84,7 +84,7 @@ export class ExternalRecordController {
     @Param('projectId') projectId: ProjectId,
     @Param('externalRecordId', ParseUUIDPipe)
     externalRecordId: ExternalRecordId,
-  ): Promise<GitHubPullRequestCurrentSource> {
+  ): Promise<ExternalRecordCurrentSourceDto> {
     return this.currentSources.getCurrentSource(
       organizationId,
       projectId,

@@ -53,6 +53,7 @@ export const ENTITY_PROMPT_TEMPLATE_KEYS = [
   'entity_context.agent_session',
   'entity_context.external_record',
   'entity_context.external_record.github_pull_request',
+  'entity_context.external_record.github_issue',
   'entity_context.work_item.standard',
   'entity_context.work_item.feature',
   'entity_context.work_item.goal',
@@ -91,6 +92,10 @@ export const ENTITY_PROMPT_TEMPLATE_SELECTOR_BY_KEY: Readonly<
   'entity_context.external_record.github_pull_request': {
     entityType: 'EXTERNAL_RECORD',
     recordType: 'GITHUB_PULL_REQUEST',
+  },
+  'entity_context.external_record.github_issue': {
+    entityType: 'EXTERNAL_RECORD',
+    recordType: 'GITHUB_ISSUE',
   },
   'entity_context.work_item.standard': {
     entityType: 'WORK_ITEM',
