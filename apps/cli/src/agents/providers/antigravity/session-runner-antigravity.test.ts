@@ -225,6 +225,9 @@ const makeRunner = (
   const recordTokens = vi
     .spyOn(runStore, 'updateRunTokenUsage')
     .mockImplementation(() => Promise.resolve(run.session));
+  const saveIdentity = vi
+    .spyOn(runStore, 'updateRunProviderIdentity')
+    .mockImplementation(() => Promise.resolve(run.session));
   const agentOutput = vi.spyOn(run, 'onAgentOutput').mockImplementation(() => {});
   const localAgentEndpoint = new LocalAgentEndpoint();
   const submissionToolRegistry = new SubmissionToolRegistry();
@@ -245,12 +248,19 @@ const makeRunner = (
     },
   });
   const { launchServiceId: _launch, ...baseSession } = run.session;
-  const session = { ...baseSession, provider: 'antigravity' as const, services: [] };
+  const session = {
+    ...baseSession,
+    provider: 'antigravity' as const,
+    services: [],
+    provider_session_agent_id: 'quick',
+  };
   return {
     runner,
     session,
     run,
     recordTokens,
+    runStore,
+    saveIdentity,
     agentOutput,
     localAgentEndpoint,
     submissionToolRegistry,
@@ -305,6 +315,28 @@ describe('Antigravity streamed replies', () => {
 describe('Antigravity launch selection and compaction', () => {
   beforeEach(() => {
     vi.mocked(spawn).mockReset();
+  });
+
+  it('saves the native session and its owner so a later Turn resumes it', async () => {
+    startFakeAgy();
+    const { runner, session, runStore, saveIdentity } = makeRunner();
+    saveIdentity.mockRestore();
+    await runStore.initialize();
+    const created = await runStore.createRun({
+      ...session,
+      provider_session_id: 'pending_antigravity',
+    });
+
+    await runner.runPrompt({
+      session: { ...created, services: [], provider_session_agent_id: 'entity_conversation' },
+      prompt: 'hello',
+    });
+
+    expect(await runStore.getRunMetadata(created.agentic_session_id)).toMatchObject({
+      provider_session_id: recorded.created.sessionId,
+      provider_session_agent_id: 'entity_conversation',
+    });
+    await runner.dispose();
   });
 
   it('runs the model and thinking level the launch selected before the first prompt', async () => {
