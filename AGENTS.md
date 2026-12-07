@@ -1,3 +1,7 @@
+Engineering is trade-offs.
+
+Before adding a step, dependency, check, or artifact, ask why it needs to exist, when it will actually be useful, and for how long. Weigh that benefit against the time it adds, the maintenance it requires, and the ways it can fail. Leave additions out when their benefit does not justify their cost.
+
 # Hey Hey
 
 pnpm monorepo: `apps/api`, `apps/cli`, `apps/ui`, `packages/ui-common`, and the `openapi` source of truth. Cross-project rules (cleanliness, commits, git safety) live in `~/CLAUDE.md`. Package-specific rules live in each package's `AGENTS.md`.
