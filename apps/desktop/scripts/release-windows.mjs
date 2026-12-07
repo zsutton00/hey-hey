@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyRuntime } from '../../../scripts/desktop-runtime/manifest.mjs';
+import { channelPointerUrl } from '../src/release-channel.ts';
 import { copy, copyWorkers, runPnpm } from './package-workers.mjs';
 import { signWindows } from './windows-sign.mjs';
 
@@ -26,7 +27,7 @@ async function signPayload(root) {
   }
 }
 
-async function assemble(appDirectory, runtimeSource, release, staging) {
+async function assemble(appDirectory, runtimeSource, release, channel, staging) {
   const electron = dirname(requireDesktop.resolve('electron/package.json'));
   execFileSync(process.execPath, [join(electron, 'install.js')], {
     env: { ...process.env, ELECTRON_INSTALL_PLATFORM: 'win32', ELECTRON_INSTALL_ARCH: 'x64' },
@@ -37,6 +38,8 @@ async function assemble(appDirectory, runtimeSource, release, staging) {
 
   const resources = join(appDirectory, 'resources');
   await rm(join(resources, 'default_app.asar'));
+  // The release channel this build checks for updates; see src/release-channel.ts.
+  await writeFile(join(resources, 'desktop-update-url'), channel.href);
   const app = join(resources, 'app');
   await copy(join(desktop, 'dist'), join(app, 'dist'));
   await writeFile(
@@ -107,8 +110,15 @@ async function main([version, runtime, destination]) {
     !runtime ||
     !destination
   ) {
-    throw new Error('Usage on Windows x64\n  pnpm package:windows VERSION RUNTIME OUTPUT');
+    throw new Error(
+      'Usage on Windows x64, with HEYHEY_DESKTOP_UPDATE_URL set to the channel releases.json\n' +
+        '  pnpm package:windows VERSION RUNTIME OUTPUT',
+    );
   }
+  if (!process.env.HEYHEY_DESKTOP_UPDATE_URL) {
+    throw new Error('HEYHEY_DESKTOP_UPDATE_URL is required: the channel this build updates from.');
+  }
+  const channel = channelPointerUrl(process.env.HEYHEY_DESKTOP_UPDATE_URL);
 
   const output = resolve(destination);
   const staging = mkdtempSync(join(tmpdir(), 'heyhey-'));
@@ -128,7 +138,7 @@ async function main([version, runtime, destination]) {
     runPnpm(['--dir', 'apps/desktop', 'run', 'build']);
 
     const appDirectory = join(staging, 'payload');
-    await assemble(appDirectory, resolve(runtime), version, staging);
+    await assemble(appDirectory, resolve(runtime), version, channel, staging);
     await assertInstallablePaths(appDirectory);
 
     await mkdir(output);
@@ -158,6 +168,7 @@ async function main([version, runtime, destination]) {
         {
           version,
           platform: 'win32-x64',
+          updateChannel: channel.href,
           revision: execFileSync('git', ['rev-parse', 'HEAD'], {
             cwd: repo,
             encoding: 'utf8',

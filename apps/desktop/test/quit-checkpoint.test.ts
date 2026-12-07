@@ -268,7 +268,9 @@ test('an update waits for the same confirmed stop before it downloads', async (t
     download: async () => {
       events.push('download');
     },
-    install: () => events.push('install'),
+    install: () => {
+      events.push('install');
+    },
     failed: (error) => assert.fail(String(error)),
   });
 

@@ -7,9 +7,9 @@ import { delimiter, isAbsolute, join, win32 } from 'node:path';
  * decided here; the supervisor, startup view, splash, quit checkpoint, Connection Target and
  * workspace bridge stay shared and ask this boundary instead of checking the operating system.
  *
- * Release packaging is per platform too: scripts/release.mjs builds the signed Mac app. The
- * Windows installer, its signing and its update feed are not built yet, so Windows reports its
- * updater as unavailable.
+ * Release packaging is per platform too: scripts/release.mjs builds the signed Mac app and
+ * scripts/release-windows.mjs the signed Windows installer. Both read one release channel shape
+ * (release-channel.ts).
  */
 export interface DesktopPlatform {
   /** The runtime manifest's platform; the app accepts only a runtime staged for it. */
@@ -45,7 +45,11 @@ export interface DesktopPlatform {
   containChildren(pid?: number): Promise<void>;
   /** How the passkey authenticator is provided to the workspace window. */
   readonly passkeys: 'touch-id' | 'windows-hello';
-  readonly updater: 'squirrel-mac' | 'unavailable';
+  /**
+   * `squirrel-mac`: Electron's updater replaces the app bundle from the feed's update archive.
+   * `windows-installer`: the app verifies the feed's signed installer and runs it in update mode.
+   */
+  readonly updater: 'squirrel-mac' | 'windows-installer';
   /** The Mac startup window draws its own title area; Windows keeps its frame and controls. */
   readonly hiddenTitleBar: boolean;
   /** Where the person reopens the app from, for messages that ask them to. */
@@ -123,7 +127,7 @@ export type PowerShellRunner = (args: readonly string[], timeoutMs: number) => P
 /** Bounds each identity lookup; PowerShell normally answers in well under a second. */
 export const WINDOWS_IDENTITY_TIMEOUT_MS = 10_000;
 
-const runPowerShell: PowerShellRunner = (args, timeoutMs) => {
+export const runPowerShell: PowerShellRunner = (args, timeoutMs) => {
   const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
   const powershell = win32.join(
     systemRoot,
@@ -143,7 +147,7 @@ const runPowerShell: PowerShellRunner = (args, timeoutMs) => {
 };
 
 /** Keeps only the failure's code: the error text of a failed launch can carry its output. */
-function powerShellFailureCode(error: unknown): string {
+export function powerShellFailureCode(error: unknown): string {
   const killed = error instanceof Error && 'killed' in error && error.killed === true;
   return killed
     ? 'TIMEOUT'
@@ -425,6 +429,111 @@ export function windowsContainChildren(
   };
 }
 
+/**
+ * Starts a program outside the app's kill-on-close job, so it keeps running after the app exits.
+ * The job allows breakaway only for a process created with CREATE_BREAKAWAY_FROM_JOB, which Node's
+ * own `spawn` never sets. Used for the update installer, which must outlive the app it replaces.
+ */
+const WINDOWS_BREAKAWAY_SOURCE = `
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class HeyHeyBreakaway {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct StartupInfo {
+    public int cb;
+    public string lpReserved, lpDesktop, lpTitle;
+    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    public short wShowWindow, cbReserved2;
+    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct ProcessInformation {
+    public IntPtr hProcess, hThread;
+    public int dwProcessId, dwThreadId;
+  }
+
+  const uint CreateBreakawayFromJob = 0x01000000;
+
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInformation info);
+  [DllImport("kernel32.dll")]
+  static extern bool CloseHandle(IntPtr handle);
+
+  public static int Start(string application, string commandLine, string directory) {
+    StartupInfo startup = new StartupInfo();
+    startup.cb = Marshal.SizeOf(typeof(StartupInfo));
+    ProcessInformation info;
+    if (!CreateProcessW(application, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob, IntPtr.Zero, directory, ref startup, out info)) {
+      throw new Exception("CREATE_PROCESS:" + Marshal.GetLastWin32Error());
+    }
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return info.dwProcessId;
+  }
+}
+`;
+
+/** A PowerShell single-quoted string, which expands nothing. */
+export function powerShellLiteral(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+/** Quotes one argument for a Windows command line; the arguments used here never end in `\`. */
+function windowsArgument(value: string): string {
+  return /[\s"]/.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value;
+}
+
+/** Resolves with the started process's ID; rejects with the failed Win32 step and error code. */
+export function windowsStartOutsideJob(
+  run: PowerShellRunner = runPowerShell,
+): (executable: string, args: readonly string[]) => Promise<number> {
+  return async (executable, args) => {
+    const commandLine = [executable, ...args].map(windowsArgument).join(' ');
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      'try {',
+      `  Add-Type -TypeDefinition @'\n${WINDOWS_BREAKAWAY_SOURCE}\n'@`,
+      `  'started ' + [HeyHeyBreakaway]::Start(${powerShellLiteral(executable)}, ${powerShellLiteral(commandLine)}, ${powerShellLiteral(win32.dirname(executable))})`,
+      '} catch {',
+      '  $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }',
+      "  if ($inner.Message -match '^[A-Z_]+:\\d+$') { 'failed ' + $inner.Message }",
+      "  else { 'failed POWERSHELL:' + $inner.HResult }",
+      '}',
+    ].join('\n');
+    let output: string;
+    try {
+      output = (
+        await run(
+          [
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-EncodedCommand',
+            Buffer.from(script, 'utf16le').toString('base64'),
+          ],
+          WINDOWS_CONTAINMENT_TIMEOUT_MS,
+        )
+      ).trim();
+    } catch (error) {
+      throw Object.assign(new Error('Windows could not start the update installer.'), {
+        code: 'UPDATE_INSTALLER_NOT_STARTED',
+        step: powerShellFailureCode(error),
+      });
+    }
+    const started = /^started (\d+)$/.exec(output)?.[1];
+    if (started !== undefined) {
+      return Number(started);
+    }
+    throw Object.assign(new Error('Windows could not start the update installer.'), {
+      code: 'UPDATE_INSTALLER_NOT_STARTED',
+      step: /^failed ([A-Z_]+:-?\d+)$/.exec(output)?.[1] ?? 'UNREADABLE',
+    });
+  };
+}
+
 /** Copies the named variables from the environment, matching names case-insensitively. */
 function pick(environment: NodeJS.ProcessEnv, names: readonly string[]): Record<string, string> {
   const picked: Record<string, string> = {};
@@ -576,7 +685,7 @@ export const WINDOWS_PLATFORM: DesktopPlatform = {
   identityLookupMs: WINDOWS_IDENTITY_TIMEOUT_MS,
   containChildren: windowsContainChildren(),
   passkeys: 'windows-hello',
-  updater: 'unavailable',
+  updater: 'windows-installer',
   hiddenTitleBar: false,
   reopenFrom: 'the Start menu',
   credentialStorageFailure: (kind) =>

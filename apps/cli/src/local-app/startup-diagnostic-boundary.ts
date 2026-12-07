@@ -85,6 +85,15 @@ const safeCode = z.enum([
   'MIGRATION_CHECKSUM_MISMATCH',
   'MIGRATION_HISTORY_MISSING',
   'MIGRATION_OPTIONS_MISSING',
+  'UPDATE_UNAVAILABLE',
+  'UPDATE_METADATA_INVALID',
+  'UPDATE_PLATFORM_MISMATCH',
+  'UPDATE_LOCATION_UNTRUSTED',
+  'UPDATE_SIZE_MISMATCH',
+  'UPDATE_DIGEST_MISMATCH',
+  'UPDATE_PUBLISHER_UNTRUSTED',
+  'UPDATE_PUBLISHER_UNVERIFIED',
+  'UPDATE_INSTALLER_NOT_STARTED',
   ...Object.values(MachineEnrollmentClaimFailureCode),
 ]);
 /** The closed vocabulary of cause codes; also used to recognise codes in unstructured output. */

@@ -16,6 +16,11 @@ on:
       installer_version:
         description: Optional three-part version for a signed release candidate
         type: string
+      update_channel:
+        description: Release channel the candidate checks for updates (staging builds a test baseline)
+        type: choice
+        options: [production, staging]
+        default: production
 
 permissions:
   contents: read
@@ -209,6 +214,8 @@ jobs:
     env:
       DESKTOP_VERSION: ${{ inputs.installer_version }}
       CANDIDATE: heyhey-windows-candidate-${{ inputs.installer_version }}-win32-x64
+      # Built into the app; recorded in build.json and candidate.json as updateChannel.
+      HEYHEY_DESKTOP_UPDATE_URL: ${{ inputs.update_channel == 'staging' && 'https://staging.heyhey.dev/desktop/windows/releases.json' || 'https://heyhey.dev/desktop/windows/releases.json' }}
       HEYHEY_WINDOWS_TIMESTAMP_URL: ${{ vars.HEYHEY_WINDOWS_TIMESTAMP_URL }}
       # Read by the Artifact Signing dlib; the signing hook refreshes the token file per SignTool run.
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
@@ -345,6 +352,7 @@ jobs:
         shell: pwsh
     env:
       DESKTOP_VERSION: 0.0.${{ github.run_number }}
+      HEYHEY_DESKTOP_UPDATE_URL: https://staging.heyhey.dev/desktop/windows/releases.json
       HEYHEY_WINDOWS_TIMESTAMP_URL: http://timestamp.digicert.com
       NODE_OPTIONS: --max-old-space-size=4096
       npm_config_script_shell: C:\Program Files\Git\bin\bash.exe

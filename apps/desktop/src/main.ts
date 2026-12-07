@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -24,6 +24,9 @@ import {
   desktopUpdateUrl,
   downloadDesktopUpdate,
   offeredDesktopUpdate,
+  stageWindowsInstaller,
+  windowsPublisherCheck,
+  type OfferedUpdate,
 } from './desktop-update.ts';
 import { NativeSupervisor, type NativeSupervisorOptions } from './native-supervisor.ts';
 import {
@@ -33,7 +36,7 @@ import {
   WEBAUTHN_ACCESS_GROUP_RESOURCE,
   type PasskeyAccount,
 } from './passkeys.ts';
-import { desktopPlatform } from './platform.ts';
+import { desktopPlatform, runPowerShell, windowsStartOutsideJob } from './platform.ts';
 import { DesktopProfile } from './profile.ts';
 import { SplashGate, SPLASH_TIMEOUT_MS } from './splash-gate.ts';
 import {
@@ -57,6 +60,21 @@ const platform = desktopPlatform();
 const profileDirectory =
   process.env['HEYHEY_DESKTOP_PROFILE'] || platform.defaultProfileDirectory();
 const initialWindowSize = { width: 1280, height: 860 };
+/** What an update failure means for the person; the specific cause code is logged. */
+const UPDATE_FAILURE_DETAIL: Record<string, string> = {
+  ETIMEDOUT: 'The update download timed out.',
+  RELEASE_MISMATCH: 'The offered update is no longer available.',
+  UPDATE_METADATA_INVALID: 'The update channel published incomplete release details.',
+  UPDATE_PLATFORM_MISMATCH: 'The available update is for a different computer.',
+  UPDATE_LOCATION_UNTRUSTED: "The update is not served from Hey Hey's update channel.",
+  UPDATE_SIZE_MISMATCH: 'The downloaded update was incomplete or changed.',
+  UPDATE_DIGEST_MISMATCH: 'The downloaded update was incomplete or changed.',
+  UPDATE_PUBLISHER_UNTRUSTED: "The update is not signed by Hey Hey's publisher.",
+  UPDATE_PUBLISHER_UNVERIFIED: 'Windows did not confirm who signed the update.',
+  UPDATE_INSTALLER_NOT_STARTED: 'Windows could not start the update installer.',
+};
+/** Holds a verified Windows update installer until it runs; cleared on the next launch. */
+const WINDOWS_UPDATE_DIRECTORY = join(profileDirectory, 'updates');
 
 /** Electron's own clipboard; success is confirmed by reading the text back. */
 const electronClipboard: ClipboardWriter = {
@@ -175,44 +193,7 @@ class DesktopShell {
   private quitPending = false;
   private installRequested = false;
   private bridgeConnection: DesktopBridgeConnection | null = null;
-  private readonly updater = new DesktopUpdate({
-    check: async () => {
-      const feed = desktopUpdateUrl(
-        (await readFile(join(process.resourcesPath, 'desktop-update-url'), 'utf8')).trim(),
-      );
-      const response = await fetch(feed, { signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) {
-        throw Object.assign(new Error('The desktop update feed could not be fetched.'), {
-          status: response.status,
-        });
-      }
-      const update = offeredDesktopUpdate(feed, app.getVersion(), await response.json());
-      if (!update) {
-        await dialog.showMessageBox({ message: 'Hey Hey is up to date.' });
-      }
-      return update;
-    },
-    offer: async (version) => {
-      const { response } = await dialog.showMessageBox({
-        type: 'info',
-        message: `Install Hey Hey ${version}?`,
-        detail:
-          'Hey Hey will close the workspace before downloading the update and reopen it after installation.',
-        buttons: ['Keep Working', 'Install and Restart'],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      return response === 1;
-    },
-    checkpoint: () => this.quitCheckpoint('update'),
-    download: (feed) => downloadDesktopUpdate(autoUpdater, feed),
-    install: () => {
-      this.quitComplete = true;
-      this.installRequested = true;
-      autoUpdater.quitAndInstall();
-    },
-    failed: (error, workspaceStopped) => this.updateFailed(error, workspaceStopped),
-  });
+  private readonly updater: Pick<DesktopUpdate, 'inProgress' | 'run'> = this.createUpdater();
 
   constructor(target: ConnectionTarget) {
     this.target = target;
@@ -262,6 +243,14 @@ class DesktopShell {
     );
     if (app.isPackaged) {
       this.installApplicationMenu();
+    }
+    if (platform.updater === 'windows-installer') {
+      // A previous update's installer has run by now; its copy is no longer needed.
+      void rm(WINDOWS_UPDATE_DIRECTORY, { recursive: true, force: true }).catch(
+        (error: unknown) => {
+          logger.warn('local.native.update_cleanup_failed', { cause: safeStartupCause(error) });
+        },
+      );
     }
     supervisor.on('change', (state) => {
       this.startupWindow?.webContents.send(STARTUP_CHANNELS.view, startupView(state));
@@ -389,6 +378,84 @@ class DesktopShell {
     return accounts[response]?.credentialId;
   }
 
+  /** The shared update sequence with this platform's download and install steps. */
+  private createUpdater(): Pick<DesktopUpdate, 'inProgress' | 'run'> {
+    const shared = {
+      check: () => this.checkForUpdate(),
+      offer: (version: string) => this.offerUpdate(version),
+      checkpoint: () => this.quitCheckpoint('update'),
+      failed: (error: unknown, workspaceStopped: boolean) =>
+        this.updateFailed(error, workspaceStopped),
+    };
+    if (platform.updater === 'windows-installer') {
+      return new DesktopUpdate<string>({
+        ...shared,
+        download: (update) =>
+          stageWindowsInstaller(update, {
+            directory: WINDOWS_UPDATE_DIRECTORY,
+            verifyPublisher: windowsPublisherCheck(runPowerShell, process.execPath),
+          }),
+        install: (installer) => this.runWindowsInstaller(installer),
+      });
+    }
+    return new DesktopUpdate({
+      ...shared,
+      download: (update) => downloadDesktopUpdate(autoUpdater, update.feed),
+      install: () => {
+        this.quitComplete = true;
+        this.installRequested = true;
+        autoUpdater.quitAndInstall();
+      },
+    });
+  }
+
+  private async checkForUpdate(): Promise<OfferedUpdate | null> {
+    const channel = desktopUpdateUrl(
+      (await readFile(join(process.resourcesPath, 'desktop-update-url'), 'utf8')).trim(),
+    );
+    // The pointer is revalidated on every check so a newly published release is seen at once.
+    const response = await fetch(channel, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      throw Object.assign(new Error('The desktop update feed could not be fetched.'), {
+        code: 'UPDATE_UNAVAILABLE',
+        status: response.status,
+      });
+    }
+    const update = offeredDesktopUpdate(channel, app.getVersion(), await response.json());
+    if (!update) {
+      await dialog.showMessageBox({ message: 'Hey Hey is up to date.' });
+    }
+    return update;
+  }
+
+  private async offerUpdate(version: string): Promise<boolean> {
+    const { response } = await dialog.showMessageBox({
+      type: 'info',
+      message: `Install Hey Hey ${version}?`,
+      detail:
+        'Hey Hey will close the workspace before downloading the update and reopen it after installation.',
+      buttons: ['Keep Working', 'Install and Restart'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    return response === 1;
+  }
+
+  /**
+   * Starts the verified installer in update mode, outside the app's job so it outlives the app,
+   * then exits. The installer waits for this app's files to be free, replaces the whole install
+   * and reopens Hey Hey against the same data, where startup applies pending migrations.
+   */
+  private async runWindowsInstaller(installer: string): Promise<void> {
+    const pid = await windowsStartOutsideJob()(installer, ['/S', '/UPDATE']);
+    logger.info('local.native.update_installer_started', { pid });
+    this.quitComplete = true;
+    app.exit(0);
+  }
+
   /** The explicit-quit checkpoint, reused by updates before the bundle is replaced. */
   async quitCheckpoint(reason: QuitReason): Promise<QuitOutcome> {
     if (!this.checkpoint) {
@@ -422,11 +489,12 @@ class DesktopShell {
     this.installRequested = false;
     const cause = safeStartupCause(error);
     logger.error('local.native.update_failed', { cause, workspaceStopped });
-    let detail = `Update check or installation failed (${cause.code}).`;
-    if (workspaceStopped && cause.code === 'ETIMEDOUT') {
-      detail = 'The update download timed out. Hey Hey will restart the workspace.';
-    } else if (cause.status) {
-      detail = `The update feed returned HTTP ${cause.status}.`;
+    let detail = UPDATE_FAILURE_DETAIL[cause.code] ?? `The update failed (${cause.code}).`;
+    if (cause.status) {
+      detail = `The update server returned HTTP ${cause.status}.`;
+    }
+    if (workspaceStopped) {
+      detail += ' Nothing was installed. Hey Hey will reopen your workspace.';
     }
     dialog.showErrorBox('Hey Hey could not install the update', detail);
     if (workspaceStopped) {
@@ -438,14 +506,22 @@ class DesktopShell {
   }
 
   private installApplicationMenu(): void {
-    if (platform.updater === 'unavailable') {
-      // No update feed exists for this platform yet, so there is nothing to check for.
+    const checkForUpdates: Electron.MenuItemConstructorOptions = {
+      label: 'Check for Updates…',
+      click: () => {
+        if (!this.quitPending && !this.quitComplete) {
+          void this.updater.run();
+        }
+      },
+    };
+    if (platform.updater === 'windows-installer') {
       Menu.setApplicationMenu(
         Menu.buildFromTemplate([
           { role: 'fileMenu' },
           { role: 'editMenu' },
           { role: 'viewMenu' },
           { role: 'windowMenu' },
+          { role: 'help', submenu: [checkForUpdates] },
         ]),
       );
       return;
@@ -463,14 +539,7 @@ class DesktopShell {
           role: 'appMenu',
           submenu: [
             { role: 'about' },
-            {
-              label: 'Check for Updates…',
-              click: () => {
-                if (!this.quitPending && !this.quitComplete) {
-                  void this.updater.run();
-                }
-              },
-            },
+            checkForUpdates,
             { type: 'separator' },
             { role: 'services' },
             { type: 'separator' },
