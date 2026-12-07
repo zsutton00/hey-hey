@@ -276,7 +276,8 @@ export const unifiedSearchParameters = z.object({
     .enum(['semantic', 'exact'])
     .optional()
     .describe(
-      'Match mode, default "semantic" (ranked by meaning). Use "exact" to ' +
+      'Match mode, default "semantic" (finds items sharing words with ' +
+        'the query, ranked by meaning). Use "exact" to ' +
         'find a literal string: only entities whose title or body contains ' +
         'the query as a contiguous, case-insensitive phrase are returned ' +
         '(no stemming, no near matches), title matches first. An empty ' +
@@ -1057,7 +1058,9 @@ export class SearchToolsProvider {
       'Search the project: work items (features, goals, plans, tasks, bugs, ' +
       'contracts, diagrams and project-defined types), design docs and ' +
       'messages. Returns ranked results with relevance scores and matched ' +
-      'text excerpts (a snippet only for hits without them). Each search ' +
+      'text excerpts (a snippet only for hits without them). By default, ' +
+      'search finds items that share words with the query and ranks them ' +
+      'by meaning. Each search ' +
       'finds text matches and follows links from them, so a related item ' +
       'can rank or appear even when its own text does not match. Provide ' +
       'EITHER `query` (a single search, returning a flat { results, total, ' +
