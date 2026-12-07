@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,6 +14,7 @@ import {
   type SecondaryActionConfig,
   type UIElement,
 } from "../../../../api";
+import { proposalKeys } from "../../../../data/collections/proposals";
 import { useConversationEvents } from "../../../Conversation/hooks/useConversationEvents";
 import { getButtonSecondActions } from "../../../Conversation/utils/conversationFormHelpers";
 import type { SecondaryActionContext } from "../types";
@@ -48,7 +50,30 @@ const approveAction: SecondaryActionConfig = {
   fieldId: feedbackElement.id,
 };
 
-const createApproveAction = (handleNext: ReturnType<typeof vi.fn>) => {
+let queryClient: QueryClient;
+const wrapper = ({ children }: { children: React.ReactNode }) => (
+  <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+);
+
+/** Serves each proposal's current status through the real proposal read. */
+const serveStatuses = (statuses: Record<string, string>) =>
+  mocks.getProposal.mockImplementation(
+    async ({ proposalId }: { proposalId: string }) => ({
+      data: { data: { id: proposalId, status: statuses[proposalId] } },
+    }),
+  );
+
+const createApproveAction = (
+  handleNext: ReturnType<typeof vi.fn>,
+  reviewProposalIds?: string[],
+) => {
+  const config: SecondaryActionConfig = {
+    ...approveAction,
+    payload: {
+      handlerType: "plan_generation_visual_preview_approve",
+      reviewProposalIds,
+    },
+  };
   const context: SecondaryActionContext = {
     conversationId: "conversation",
     organizationId: "org",
@@ -57,12 +82,12 @@ const createApproveAction = (handleNext: ReturnType<typeof vi.fn>) => {
       type: "QUESTIONS",
       nodeId: "plan-shaping-visual-preview-feedback",
       uiElements: [feedbackElement],
-      secondaryActions: [approveAction],
+      secondaryActions: [config],
     },
     interaction: { proposals: [] },
   };
   const [action] = getButtonSecondActions(
-    { secondaryActions: [approveAction] },
+    { secondaryActions: [config] },
     [feedbackElement],
     "feedback-message",
     vi.fn(),
@@ -72,9 +97,9 @@ const createApproveAction = (handleNext: ReturnType<typeof vi.fn>) => {
   return action;
 };
 
-const mount = () => {
+const mount = (reviewProposalIds?: string[]) => {
   const handleNext = vi.fn();
-  const action = createApproveAction(handleNext);
+  const action = createApproveAction(handleNext, reviewProposalIds);
   render(
     <>
       {action.render?.(
@@ -82,6 +107,7 @@ const mount = () => {
         { isSubmissionLocked: false },
       )}
     </>,
+    { wrapper },
   );
   return { handleNext };
 };
@@ -103,7 +129,9 @@ const mountInFormButtons = (
     formValues: { [feedbackElement.id]: "" },
     showButtons: false,
   };
-  const view = render(<DynamicFormButtons {...props} {...state} />);
+  const view = render(<DynamicFormButtons {...props} {...state} />, {
+    wrapper,
+  });
   return {
     handleNext,
     rerender: (
@@ -126,6 +154,9 @@ const approvedAnswer = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
 });
 
 describe("PlanGenerationVisualPreviewApproveAction", () => {
@@ -197,4 +228,65 @@ describe("PlanGenerationVisualPreviewApproveAction", () => {
       ).toBeEnabled();
     },
   );
+
+  const button = () =>
+    screen.getByTestId("plan-generation-visual-preview-approve");
+  const settled = () => waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  it.each([
+    { statuses: { a: "DRAFT" } },
+    { statuses: { a: "REJECTED" } },
+    { statuses: { a: "APPROVED", b: "DRAFT" } },
+  ])(
+    "stays disabled until every visual under review is approved (%o)",
+    async ({ statuses }) => {
+      serveStatuses(statuses);
+      mount(Object.keys(statuses));
+
+      expect(button()).toBeDisabled();
+      await settled();
+      expect(button()).toBeDisabled();
+    },
+  );
+
+  it("opens enabled when the visuals are already approved", async () => {
+    serveStatuses({ a: "APPROVED", b: "APPROVED" });
+    const { handleNext } = mount(["a", "b"]);
+
+    await waitFor(() => expect(button()).toBeEnabled());
+    await userEvent.setup().click(button());
+
+    expect(handleNext).toHaveBeenCalledWith(...approvedAnswer);
+  });
+
+  it("enables when the proposal is refreshed after approval", async () => {
+    serveStatuses({ a: "DRAFT" });
+    mount(["a"]);
+    await settled();
+    expect(button()).toBeDisabled();
+
+    // Approving on the proposal card invalidates the project's proposal reads.
+    serveStatuses({ a: "APPROVED" });
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: proposalKeys.project("org", "project"),
+      }),
+    );
+
+    await waitFor(() => expect(button()).toBeEnabled());
+  });
+
+  it("stays disabled when the status cannot be read", async () => {
+    // A client error is final; the shared read policy retries other failures.
+    mocks.getProposal.mockRejectedValue(
+      Object.assign(new Error("not found"), {
+        isAxiosError: true,
+        response: { status: 404 },
+      }),
+    );
+    mount(["a"]);
+
+    await settled();
+    expect(button()).toBeDisabled();
+  });
 });

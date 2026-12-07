@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import {
   ExtendedUIFieldType,
+  PlanGenerationVisualPreviewApprovePayload,
   PlanGenerationVisualPreviewPayload,
   SecondaryActionConfig,
   SecondaryActionHandler,
@@ -230,6 +231,14 @@ export class PlanShapingVisualPreviewFeedbackNode extends QuestionsNodeBase<Plan
               } satisfies PlanGenerationVisualPreviewPayload,
             },
           ];
+    const approvePayload = {
+      handlerType: 'plan_generation_visual_preview_approve',
+      ...(reviewingVisuals
+        ? {
+            reviewProposalIds: position.review.map((entry) => entry.proposalId),
+          }
+        : {}),
+    } satisfies PlanGenerationVisualPreviewApprovePayload;
     const uiElements: UIElement[] = [
       ...previewElements,
       {
@@ -270,7 +279,7 @@ export class PlanShapingVisualPreviewFeedbackNode extends QuestionsNodeBase<Plan
         handler: SecondaryActionHandler.PlanGenerationVisualPreviewApprove,
         fieldId: reviewFieldId,
         disabled: false,
-        payload: { handlerType: 'plan_generation_visual_preview_approve' },
+        payload: approvePayload,
       },
     ];
 

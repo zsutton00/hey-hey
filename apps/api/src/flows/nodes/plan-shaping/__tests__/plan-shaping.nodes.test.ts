@@ -10,6 +10,7 @@ import {
   PlanGenerationFinalizePayload,
   SecondaryActionConfig,
   SecondaryActionHandler,
+  type PlanGenerationVisualPreviewApprovePayload,
 } from '@hey-hey/contracts/api/models';
 import {
   ExternalAgentValidationError,
@@ -1205,6 +1206,23 @@ describe('visual proposal reuse across conversations', () => {
     ).secondaryActions.map(({ label }) => label),
   });
 
+  /** The proposals the move-on button waits for. */
+  const awaitedProposalIds = (
+    result: Awaited<
+      ReturnType<PlanShapingVisualPreviewFeedbackNode['execute']>
+    >,
+  ) =>
+    (
+      result.data as { secondaryActions: SecondaryActionConfig[] }
+    ).secondaryActions
+      .map(
+        ({ payload }) => payload as PlanGenerationVisualPreviewApprovePayload,
+      )
+      .find(
+        ({ handlerType }) =>
+          handlerType === 'plan_generation_visual_preview_approve',
+      )?.reviewProposalIds;
+
   const visualTriggerPayload = (
     trigger: Awaited<
       ReturnType<PlanShapingVisualPreviewNode['buildTriggerMessage']>
@@ -1403,6 +1421,7 @@ describe('visual proposal reuse across conversations', () => {
         gate.data as { secondaryActions: SecondaryActionConfig[] }
       ).secondaryActions.map(({ label }) => label),
     ).toEqual(['Continue Revising', 'Confirm Visual Set']);
+    expect(awaitedProposalIds(gate)).toBeUndefined();
 
     const confirm = answer(PLAN_SHAPING_ACTIONS.APPROVED);
     await feedback.processUserResponse(tracker, confirm);
@@ -1420,7 +1439,9 @@ describe('visual proposal reuse across conversations', () => {
   it('redrafts a rejected visual instead of moving past it', async () => {
     const { rows, preview, feedback, tracker, ready } = setup(['DRAFT']);
     await ready({ setComplete: false });
-    await feedback.execute(tracker);
+    expect(awaitedProposalIds(await feedback.execute(tracker))).toEqual([
+      entries[0]!.proposalId,
+    ]);
     rows[0]!.status = 'REJECTED';
 
     const next = answer(PLAN_SHAPING_ACTIONS.APPROVED);
@@ -1460,6 +1481,10 @@ describe('visual proposal reuse across conversations', () => {
       presented: [],
       labels: ['Continue Revising', 'Next Visual'],
     });
+    expect(awaitedProposalIds(gate)).toEqual([
+      entries[0]!.proposalId,
+      entries[1]!.proposalId,
+    ]);
     expect(
       gate.uiElements?.some(
         ({ type }) => type === ExtendedUIFieldType.PlanGenerationVisualPreview,
@@ -1479,10 +1504,12 @@ describe('visual proposal reuse across conversations', () => {
     rows[1]!.status = 'APPROVED';
     const next = answer(PLAN_SHAPING_ACTIONS.APPROVED);
     await feedback.processUserResponse(tracker, next);
-    expect(gateView(await feedback.execute(tracker)).labels).toEqual([
+    const confirmation = await feedback.execute(tracker);
+    expect(gateView(confirmation).labels).toEqual([
       'Continue Revising',
       'Confirm Visual Set',
     ]);
+    expect(awaitedProposalIds(confirmation)).toBeUndefined();
   });
 
   describe('lets the agent change any visual the user asks about', () => {

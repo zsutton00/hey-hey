@@ -10471,7 +10471,17 @@ PlanGenerationVisualPreviewApprovePayload:
   allOf:
     - $ref: "#/SecondaryActionPayload"
     - type: object
-      properties: {}
+      properties:
+        reviewProposalIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Proposals of the visuals under review. The button stays disabled
+            until all of them are approved. Absent when confirming the
+            complete visual set.
   description: >-
     Payload for moving past the visual under review once it is approved, or
     for confirming the complete visual set once every visual is approved.
