@@ -260,6 +260,7 @@ const priorRelationshipExplanation = (
           direction: relationship.direction ?? undefined,
           predicate: relationship.predicate,
           transitionRole: relationship.transitionRole,
+          messageOrder: relationship.messageOrder,
           reasoning: relationship.reasoning,
           metadata: relationship.metadata,
           deleted: false,
@@ -311,6 +312,9 @@ const relationshipExplanation = (
     relationship.predicate ? `Label: ${relationship.predicate}` : null,
     relationship.transitionRole
       ? `Transition role: ${humanize(relationship.transitionRole)}`
+      : null,
+    relationship.messageOrder
+      ? `Message position: ${relationship.messageOrder}`
       : null,
     typeof metadata?.label === "string" ? `Label: ${metadata.label}` : null,
     typeof metadata?.description === "string"

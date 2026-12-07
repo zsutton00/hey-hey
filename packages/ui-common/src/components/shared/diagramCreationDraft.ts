@@ -149,6 +149,8 @@ export function diagramCreationDraft({
       edgeType: "STANDARD",
       category: "flow",
       direction: "forward",
+      // A Sequence needs a complete order; other kinds ignore it.
+      messageOrder: 1,
     },
     {
       op: "layout.replace",

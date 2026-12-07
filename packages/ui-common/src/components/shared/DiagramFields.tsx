@@ -40,10 +40,10 @@ export const parseDiagramMetadata = (value: unknown): DiagramMetadata => {
     const candidate = value as { kind: unknown; level: unknown };
     if (
       Object.values(DiagramKind).includes(
-        candidate.kind as DiagramMetadata["kind"]
+        candidate.kind as DiagramMetadata["kind"],
       ) &&
       Object.values(DiagramLevel).includes(
-        candidate.level as DiagramMetadata["level"]
+        candidate.level as DiagramMetadata["level"],
       )
     ) {
       return candidate as DiagramMetadata;
@@ -57,7 +57,7 @@ export const isValidDiagramMetadata = (value: DiagramMetadata): boolean =>
   value.kind === DiagramKind.Architecture;
 
 export const parseDiagramElementMetadata = (
-  value: unknown
+  value: unknown,
 ): DiagramElementMetadata => {
   if (
     typeof value === "object" &&
@@ -87,7 +87,7 @@ export const parseDiagramSectionInput = (value: string): unknown => {
 
 export const isValidDiagramElementMetadata = (
   value: DiagramElementMetadata,
-  policy: DiagramElementPolicy
+  policy: DiagramElementPolicy,
 ): boolean => {
   if (!policy.roles.some((role) => role.key === value.role)) return false;
   const reference = value.canonicalReference;
@@ -97,13 +97,13 @@ export const isValidDiagramElementMetadata = (
       policy.referenceTargets.some(
         (rule) =>
           rule.entityType === reference.entityType &&
-          rule.workItemTypeKeys?.includes("DIAGRAM")
+          rule.workItemTypeKeys?.includes("DIAGRAM"),
       )
     );
   }
   if (!reference) return true;
   const rule = policy.referenceTargets.find(
-    (candidate) => candidate.entityType === reference.entityType
+    (candidate) => candidate.entityType === reference.entityType,
   );
   return (
     Boolean(rule) &&
@@ -116,24 +116,37 @@ export const isValidDiagramElementMetadata = (
 
 export function DiagramMetadataFields({
   value,
+  direction,
   onChange,
 }: {
   value: DiagramMetadata;
+  direction: "row" | "column";
   onChange: (value: DiagramMetadata) => void;
 }) {
   const valid = isValidDiagramMetadata(value);
+  // Sequence Diagrams exist only at Overview, so their level is fixed.
+  const isSequence = value.kind === DiagramKind.Sequence;
   return (
-    <Stack spacing={2} data-testid="diagram-metadata-fields">
+    <Stack
+      direction={direction}
+      spacing={2}
+      data-testid="diagram-metadata-fields"
+      sx={direction === "row" ? { "& > *": { flex: "0 1 14rem" } } : undefined}
+    >
       <TextField
         select
+        size={direction === "row" ? "small" : "medium"}
         label="Diagram kind"
         value={value.kind}
-        onChange={(event) =>
-          onChange({
-            ...value,
-            kind: event.target.value as DiagramMetadata["kind"],
-          })
-        }
+        onChange={(event) => {
+          const kind = event.target.value as DiagramMetadata["kind"];
+          onChange(
+            kind === DiagramKind.Sequence
+              ? { kind, level: DiagramLevel.Overview }
+              : { ...value, kind },
+          );
+        }}
+        data-testid="diagram-kind-field"
       >
         {Object.values(DiagramKind).map((kind) => (
           <MenuItem key={kind} value={kind}>
@@ -143,14 +156,19 @@ export function DiagramMetadataFields({
       </TextField>
       <TextField
         select
+        size={direction === "row" ? "small" : "medium"}
         label="Diagram level"
         value={value.level}
+        disabled={isSequence}
         error={!valid}
         helperText={
           !valid
             ? "Detailed C4 levels require an Architecture diagram."
-            : undefined
+            : isSequence
+              ? "Sequence Diagrams use Overview."
+              : undefined
         }
+        data-testid="diagram-level-field"
         onChange={(event) =>
           onChange({
             ...value,
@@ -203,15 +221,15 @@ export function DiagramCanonicalReferencePicker({
   const [error, setError] = useState(false);
   const allowedTypes = useMemo(
     () => [...new Set(policy.referenceTargets.map((rule) => rule.entityType))],
-    [policy]
+    [policy],
   );
   const allowedTaskTypes = useMemo(
     () => [
       ...new Set(
-        policy.referenceTargets.flatMap((rule) => rule.workItemTypeKeys ?? [])
+        policy.referenceTargets.flatMap((rule) => rule.workItemTypeKeys ?? []),
       ),
     ],
-    [policy]
+    [policy],
   );
   useEffect(() => {
     if (
@@ -256,13 +274,13 @@ export function DiagramCanonicalReferencePicker({
               !result.title ||
               !result.entityType ||
               !allowedTypes.includes(
-                result.entityType as DiagramCanonicalReference["entityType"]
+                result.entityType as DiagramCanonicalReference["entityType"],
               )
             )
               return [];
             const taskType = taskTypeOf(result);
             const rule = policy.referenceTargets.find(
-              (candidate) => candidate.entityType === result.entityType
+              (candidate) => candidate.entityType === result.entityType,
             );
             if (
               result.entityType === EntityType.Task &&
@@ -279,7 +297,7 @@ export function DiagramCanonicalReferencePicker({
                 ...(taskType ? { taskType } : {}),
               },
             ];
-          }
+          },
         );
         setOptions(next);
         setLoading(false);
@@ -314,7 +332,7 @@ export function DiagramCanonicalReferencePicker({
           onChange(
             option
               ? { entityId: option.entityId, entityType: option.entityType }
-              : null
+              : null,
           )
         }
         renderInput={(params) => (

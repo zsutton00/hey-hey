@@ -324,6 +324,7 @@ export const WorkflowDetailPageView: React.FC<WorkflowDetailPageViewProps> = ({
                     <WorkItemGraphEditor
                       draft={graphDraft}
                       participation={graphData?.participation ?? null}
+                      savedElements={graphData?.steps ?? []}
                       childTypeDefinition={childTypeDefinition}
                       organizationId={organizationId}
                       projectId={projectId}

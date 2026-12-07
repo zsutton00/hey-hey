@@ -615,6 +615,7 @@ describe("editing view", () => {
         organizationId="org-1"
         projectId="project-1"
         participation={null}
+        savedElements={[]}
       />
     );
   };
