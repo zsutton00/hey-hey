@@ -55,6 +55,7 @@ fragment WorkItemEdgeFields on WorkItemEdge {
   predicate
   actionLabel
   transitionRole
+  messageOrder
   reasoning
   origin
   createdBySessionId

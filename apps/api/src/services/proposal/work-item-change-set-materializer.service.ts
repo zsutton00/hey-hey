@@ -1093,6 +1093,9 @@ export class WorkItemChangeSetMaterializerService {
         ...('transitionRole' in link && link.transitionRole !== undefined
           ? { transitionRole: link.transitionRole }
           : {}),
+        ...('messageOrder' in link && link.messageOrder !== undefined
+          ? { messageOrder: link.messageOrder }
+          : {}),
       };
       const operation =
         link.type === 'CONDITIONAL'
@@ -3691,6 +3694,13 @@ export class WorkItemChangeSetMaterializerService {
             : null),
       ],
       [
+        'messageOrder',
+        (edge.messageOrder ?? null) ===
+          ('messageOrder' in operation
+            ? (operation.messageOrder ?? null)
+            : null),
+      ],
+      [
         'reasoning',
         edge.reasoning ===
           (operation.reasoning ?? 'Generic work-item change-set relationship.'),
@@ -3728,6 +3738,8 @@ export class WorkItemChangeSetMaterializerService {
         (edge.predicate ?? null) === (operation.predicate ?? null)) &&
       (!Object.prototype.hasOwnProperty.call(operation, 'transitionRole') ||
         (edge.transitionRole ?? null) === (operation.transitionRole ?? null)) &&
+      (!Object.prototype.hasOwnProperty.call(operation, 'messageOrder') ||
+        (edge.messageOrder ?? null) === (operation.messageOrder ?? null)) &&
       (!Object.prototype.hasOwnProperty.call(operation, 'reasoning') ||
         edge.reasoning === operation.reasoning) &&
       (!Object.prototype.hasOwnProperty.call(operation, 'metadata') ||
@@ -4920,6 +4932,9 @@ export class WorkItemChangeSetMaterializerService {
       ...('transitionRole' in operation
         ? { transitionRole: operation.transitionRole ?? undefined }
         : {}),
+      ...('messageOrder' in operation
+        ? { messageOrder: operation.messageOrder ?? undefined }
+        : {}),
       metadata: operation.metadata,
       reasoning:
         operation.reasoning ?? 'Generic work-item change-set relationship.',
@@ -4967,6 +4982,7 @@ export class WorkItemChangeSetMaterializerService {
       predicate: operation.predicate,
       actionLabel: operation.actionLabel,
       transitionRole: operation.transitionRole,
+      messageOrder: operation.messageOrder,
       metadata: operation.metadata,
       reasoning: operation.reasoning ?? undefined,
       lastModifiedBySessionId: proposalId,

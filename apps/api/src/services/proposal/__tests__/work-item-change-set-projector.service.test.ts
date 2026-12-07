@@ -3,6 +3,7 @@ import { PlanToolsProvider } from '../../../mcp/tools/plan-tools.provider';
 import { workItemChangeSetValidationRequestSchema } from '../work-item-change-set.schema';
 import type { WorkflowTransitionRole } from '@hey-hey/contracts/api/models';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { isEqual } from 'lodash';
 import { PlanSubmissionAdmissionService } from '../../plan/plan-submission-admission.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import type {
@@ -1602,9 +1603,19 @@ describe('WorkItemChangeSetProjectorService', () => {
       request: request([...validAlphaOperations()].reverse()),
     });
 
+    // Creation order is the one field that follows operation order: it is
+    // how new Sequence participants keep their authored order.
+    const withoutCreationOrder = (result: typeof first) => ({
+      ...result,
+      projectedRoot: { ...result.projectedRoot, creationIndex: undefined },
+      children: result.children.map((child) => ({
+        ...child,
+        creationIndex: undefined,
+      })),
+    });
     expect(first.valid).toBe(true);
     expect(second.valid).toBe(true);
-    expect(second).toEqual(first);
+    expect(withoutCreationOrder(second)).toEqual(withoutCreationOrder(first));
   });
 
   it('validates a differently named configured graph fixture through the same path', async () => {
@@ -3673,6 +3684,446 @@ describe('UX flow constraints', () => {
     expect(projected.valid).toBe(false);
     expect(projected.issues.map((issue) => issue.code)).toContain(
       'transition_role_requires_flow_relationship',
+    );
+  });
+});
+
+describe('Sequence Diagram messages', () => {
+  const FEATURE = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+  const DIAGRAM = 'a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2';
+  const CLIENT = 'a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3';
+  const SERVER = 'a4a4a4a4-a4a4-4a4a-8a4a-a4a4a4a4a4a4';
+  const CALL = 'a5a5a5a5-a5a5-4a5a-8a5a-a5a5a5a5a5a5';
+  const VALIDATE = 'a6a6a6a6-a6a6-4a6a-8a6a-a6a6a6a6a6a6';
+  const REPLY = 'a7a7a7a7-a7a7-4a7a-8a7a-a7a7a7a7a7a7';
+
+  const existing = (id: string) => ({ refType: 'existing' as const, id });
+  const temporary = (tempId: string) => ({
+    refType: 'temporary' as const,
+    tempId,
+  });
+
+  type StoredMessage = {
+    id: string;
+    source: string;
+    target: string;
+    type?: 'STANDARD' | 'CONDITIONAL' | 'LOOP';
+    messageOrder?: number;
+    transitionRole?: WorkflowTransitionRole;
+  };
+
+  // Stored out of order so nothing depends on storage order.
+  const orderedMessages: StoredMessage[] = [
+    {
+      id: REPLY,
+      source: SERVER,
+      target: CLIENT,
+      messageOrder: 3,
+      transitionRole: 'RETURN',
+    },
+    { id: CALL, source: CLIENT, target: SERVER, messageOrder: 1 },
+    { id: VALIDATE, source: SERVER, target: SERVER, messageOrder: 2 },
+  ];
+
+  async function project(
+    stored: { kind: string; messages: StoredMessage[] },
+    operations: WorkItemChangeSetOperation[],
+    root: WorkItemChangeSetIdentity = existing(DIAGRAM),
+  ) {
+    const { projector, prisma, mockAgentEdgeClient } = await createProjector(
+      undefined,
+      undefined,
+      true,
+    );
+    const rows = [
+      persistedTask(FEATURE, 'Provider events', 'FEATURE'),
+      {
+        ...persistedTask(
+          DIAGRAM,
+          'Provider event dispatch',
+          'DIAGRAM',
+          FEATURE,
+        ),
+        parentTask: { type: 'FEATURE' },
+        sections: [
+          {
+            key: 'diagramMetadata',
+            materializedMarkdown: JSON.stringify({
+              kind: stored.kind,
+              level: 'OVERVIEW',
+            }),
+          },
+        ],
+      },
+      ...[
+        [CLIENT, 'Provider event normalizer'],
+        [SERVER, 'Dispatcher'],
+      ].map(([id, name]) => ({
+        ...persistedTask(id!, name!, 'DIAGRAM_ELEMENT', DIAGRAM),
+        parentTask: { type: 'DIAGRAM' },
+        sections: [
+          {
+            key: 'diagramElementMetadata',
+            materializedMarkdown: JSON.stringify({ role: 'GENERIC' }),
+          },
+        ],
+      })),
+    ];
+    (prisma.db.task.findMany as jest.Mock).mockImplementation(
+      async ({ where }) =>
+        rows.filter(
+          (row) =>
+            where.id?.in?.includes(row.id) ||
+            where.id === row.id ||
+            (where.parentTaskId && row.parentTaskId === where.parentTaskId),
+        ),
+    );
+    mockAgentEdgeClient.findIncident.mockResolvedValue(
+      stored.messages.map((message) => ({
+        id: message.id,
+        sourceNodeId: message.source,
+        sourceEntityType: 'TASK',
+        targetNodeId: message.target,
+        targetEntityType: 'TASK',
+        type: message.type ?? 'STANDARD',
+        category: 'flow',
+        ...(message.type === 'LOOP' ? {} : { direction: 'forward' }),
+        ...(message.type === 'CONDITIONAL' ? { predicate: 'valid' } : {}),
+        actionLabel: `message ${message.id.slice(0, 2)}`,
+        ...(message.messageOrder === undefined
+          ? {}
+          : { messageOrder: message.messageOrder }),
+        ...(message.transitionRole
+          ? { transitionRole: message.transitionRole }
+          : {}),
+        reasoning: 'Sequence message',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      })),
+    );
+
+    return projector.project({
+      organizationId,
+      projectId,
+      request: { root, operations },
+    });
+  }
+
+  const touchDescription: WorkItemChangeSetOperation = {
+    op: 'section.replace',
+    ref: existing(DIAGRAM),
+    key: 'description',
+    content: 'How provider events reach their effects.',
+  };
+  const reorder = (id: string, messageOrder: number | null) =>
+    ({
+      op: 'relationship.update',
+      ref: existing(id),
+      messageOrder,
+    }) satisfies WorkItemChangeSetOperation;
+  const codes = (result: { issues: Array<{ code: string }> }) =>
+    result.issues.map((issue) => issue.code);
+  const orderOf = (
+    result: {
+      incidentRelationships: Array<{
+        identity: unknown;
+        messageOrder?: number | null;
+      }>;
+    },
+    id: string,
+  ) =>
+    result.incidentRelationships.find((relationship) =>
+      isEqual(relationship.identity, existing(id)),
+    )?.messageOrder;
+
+  it('accepts ordered messages including a self-message and a reply', async () => {
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [touchDescription],
+    );
+
+    expect(result.issues).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(orderOf(result, CALL)).toBe(1);
+    expect(orderOf(result, VALIDATE)).toBe(2);
+    expect(orderOf(result, REPLY)).toBe(3);
+  });
+
+  it('swaps two message positions in one change set', async () => {
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [reorder(CALL, 2), reorder(VALIDATE, 1)],
+    );
+
+    expect(result.issues).toEqual([]);
+    expect(orderOf(result, CALL)).toBe(2);
+    expect(orderOf(result, VALIDATE)).toBe(1);
+  });
+
+  it('rejects a repeated position and names every message that shares it', async () => {
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [reorder(REPLY, 1)],
+    );
+
+    expect(result.valid).toBe(false);
+    expect(
+      result.issues
+        .filter((issue) => issue.code === 'duplicate_sequence_message_order')
+        .map((issue) => issue.field)
+        .sort(),
+    ).toEqual(
+      [
+        `relationships.${CALL}.messageOrder`,
+        `relationships.${REPLY}.messageOrder`,
+      ].sort(),
+    );
+  });
+
+  it('rejects clearing a message position', async () => {
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [reorder(VALIDATE, null)],
+    );
+
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({
+        code: 'missing_sequence_message_order',
+        field: `relationships.${VALIDATE}.messageOrder`,
+      }),
+    );
+  });
+
+  it('rejects a position the Graph cannot store and names the relationship', async () => {
+    const tooLarge = 2_147_483_648;
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [
+        reorder(REPLY, tooLarge),
+        {
+          op: 'relationship.create',
+          ref: temporary('ack'),
+          source: existing(CLIENT),
+          target: existing(SERVER),
+          edgeType: 'STANDARD',
+          category: 'flow',
+          direction: 'forward',
+          actionLabel: 'acknowledge',
+          messageOrder: tooLarge + 1,
+        },
+      ],
+    );
+
+    expect(result.valid).toBe(false);
+    expect(
+      result.issues
+        .filter((issue) => issue.code === 'message_order_out_of_range')
+        .map((issue) => issue.field)
+        .sort(),
+    ).toEqual(
+      [
+        `relationships.existing:${REPLY}.messageOrder`,
+        'relationships.temporary:ack.messageOrder',
+      ].sort(),
+    );
+  });
+
+  it('rejects a new message without a position', async () => {
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [
+        {
+          op: 'relationship.create',
+          ref: temporary('ack'),
+          source: existing(CLIENT),
+          target: existing(SERVER),
+          edgeType: 'STANDARD',
+          category: 'flow',
+          direction: 'forward',
+          actionLabel: 'acknowledge',
+        },
+      ],
+    );
+
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({
+        code: 'missing_sequence_message_order',
+        field: 'relationships.ack.messageOrder',
+      }),
+    );
+  });
+
+  it.each(['CONDITIONAL', 'LOOP'] as const)(
+    'rejects a %s link in a Sequence Diagram',
+    async (type) => {
+      const result = await project(
+        {
+          kind: 'SEQUENCE',
+          messages: [
+            ...orderedMessages,
+            {
+              id: 'a8a8a8a8-a8a8-4a8a-8a8a-a8a8a8a8a8a8',
+              source: SERVER,
+              target: SERVER,
+              type,
+              messageOrder: 4,
+            },
+          ],
+        },
+        [touchDescription],
+      );
+
+      expect(result.issues).toContainEqual(
+        expect.objectContaining({
+          code: 'invalid_sequence_message_variant',
+          field: 'relationships.a8a8a8a8-a8a8-4a8a-8a8a-a8a8a8a8a8a8.edgeType',
+        }),
+      );
+    },
+  );
+
+  it('validates the whole graph when a Diagram changes to Sequence', async () => {
+    const result = await project(
+      {
+        kind: 'DYNAMIC',
+        messages: [
+          { id: CALL, source: CLIENT, target: SERVER },
+          { id: REPLY, source: SERVER, target: CLIENT, messageOrder: 1 },
+        ],
+      },
+      [
+        {
+          op: 'section.replace',
+          ref: existing(DIAGRAM),
+          key: 'diagramMetadata',
+          content: { kind: 'SEQUENCE', level: 'OVERVIEW' },
+        },
+      ],
+    );
+
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({
+        code: 'missing_sequence_message_order',
+        field: `relationships.${CALL}.messageOrder`,
+      }),
+    );
+  });
+
+  it('rejects a Sequence Diagram at a level other than Overview', async () => {
+    const result = await project(
+      { kind: 'SEQUENCE', messages: orderedMessages },
+      [
+        {
+          op: 'section.replace',
+          ref: existing(DIAGRAM),
+          key: 'diagramMetadata',
+          content: { kind: 'SEQUENCE', level: 'COMPONENT' },
+        },
+      ],
+    );
+
+    expect(codes(result)).toContain('invalid_diagram_metadata');
+  });
+
+  it('ignores message order on other kinds', async () => {
+    const result = await project(
+      {
+        kind: 'DYNAMIC',
+        messages: [
+          { id: CALL, source: CLIENT, target: SERVER, messageOrder: 1 },
+          { id: REPLY, source: SERVER, target: CLIENT, messageOrder: 1 },
+          { id: VALIDATE, source: SERVER, target: SERVER, type: 'LOOP' },
+        ],
+      },
+      [touchDescription],
+    );
+
+    expect(result.issues).toEqual([]);
+  });
+
+  it('creates a Sequence Diagram and keeps participant creation order', async () => {
+    const participant = (tempId: string, name: string) =>
+      [
+        {
+          op: 'workItem.create',
+          ref: temporary(tempId),
+          name,
+          type: 'DIAGRAM_ELEMENT',
+          parent: temporary('sequence'),
+        },
+        {
+          op: 'section.replace',
+          ref: temporary(tempId),
+          key: 'diagramElementMetadata',
+          content: { role: 'GENERIC' },
+        },
+      ] satisfies WorkItemChangeSetOperation[];
+    const message = (
+      tempId: string,
+      source: string,
+      target: string,
+      messageOrder: number,
+      transitionRole?: WorkflowTransitionRole,
+    ): WorkItemChangeSetOperation => ({
+      op: 'relationship.create',
+      ref: temporary(tempId),
+      source: temporary(source),
+      target: temporary(target),
+      edgeType: 'STANDARD',
+      category: 'flow',
+      direction: 'forward',
+      actionLabel: tempId,
+      messageOrder,
+      ...(transitionRole ? { transitionRole } : {}),
+    });
+
+    const result = await project(
+      { kind: 'GENERAL', messages: [] },
+      [
+        {
+          op: 'workItem.create',
+          ref: temporary('sequence'),
+          name: 'Provider event dispatch',
+          type: 'DIAGRAM',
+          parent: existing(FEATURE),
+        },
+        {
+          op: 'section.replace',
+          ref: temporary('sequence'),
+          key: 'diagramMetadata',
+          content: { kind: 'SEQUENCE', level: 'OVERVIEW' },
+        },
+        // Created in this order: dispatcher (index 4) after normalizer (index 2).
+        ...participant('normalizer', 'Provider event normalizer'),
+        ...participant('dispatcher', 'Dispatcher'),
+        message('reply', 'dispatcher', 'normalizer', 3, 'RETURN'),
+        message('dispatch', 'normalizer', 'dispatcher', 1),
+        message('validate', 'dispatcher', 'dispatcher', 2),
+      ],
+      temporary('sequence'),
+    );
+
+    expect(result.issues).toEqual([]);
+    expect(
+      result.children.map((child) => [child.name, child.creationIndex]),
+    ).toEqual(
+      expect.arrayContaining([
+        ['Provider event normalizer', 2],
+        ['Dispatcher', 4],
+      ]),
+    );
+    expect(
+      result.incidentRelationships.map((relationship) => [
+        relationship.identity,
+        relationship.messageOrder,
+        relationship.transitionRole ?? null,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [temporary('dispatch'), 1, null],
+        [temporary('validate'), 2, null],
+        [temporary('reply'), 3, 'RETURN'],
+      ]),
     );
   });
 });

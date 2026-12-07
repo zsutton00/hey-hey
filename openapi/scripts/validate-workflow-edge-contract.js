@@ -288,6 +288,29 @@ const assertions = [
     "Transition role must be a closed four-value vocabulary exposed on every flow link, relationship create, edge read, create and update contract.",
   ],
   [
+    agentEdges.WorkflowMessageOrder.type === "integer" &&
+      agentEdges.WorkflowMessageOrder.minimum === 1 &&
+      agentEdges.WorkflowMessageOrder.maximum === 2147483647 &&
+      composesRef(
+        agentEdgeResponse.properties.messageOrder,
+        "#/WorkflowMessageOrder",
+      ) &&
+      apiCreateAgentEdge.properties.messageOrder &&
+      apiUpdateAgentEdge.properties.messageOrder &&
+      graphAgentEdge.properties.messageOrder &&
+      graphCreateAgentEdge.properties.messageOrder &&
+      graphUpdateAgentEdge.properties.messageOrder &&
+      workflowProposalStandardLink.properties.messageOrder &&
+      workflowProposalConditionalLink.properties.messageOrder &&
+      workflowProposalLoopLink.properties.messageOrder &&
+      workItemStandardRelationshipCreate.properties.messageOrder &&
+      workItemConditionalRelationshipCreate.properties.messageOrder &&
+      workItemLoopRelationshipCreate.properties.messageOrder &&
+      proposals.WorkItemRelationshipUpdateOperation.properties.messageOrder &&
+      proposals.ProjectedWorkItemRelationship.properties.messageOrder,
+    "Message order must be an int32 from 1 to 2147483647 exposed on every flow link, relationship create and update, projected relationship, edge read, create and update contract.",
+  ],
+  [
     agentEdgeResponse.properties.targetNodeType?.type === "string" &&
       agentEdgeResponse.properties.targetNodeType?.nullable === true &&
       graphAgentEdge.properties.targetNodeType?.type === "string" &&

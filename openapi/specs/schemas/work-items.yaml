@@ -1515,7 +1515,7 @@ WorkItemFinalizeResponse:
 
 DiagramKind:
   type: string
-  enum: [GENERAL, ARCHITECTURE, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW]
+  enum: [GENERAL, ARCHITECTURE, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW, SEQUENCE]
   default: GENERAL
 
 DiagramLevel:
@@ -1533,7 +1533,7 @@ DiagramMetadata:
     properties:
       kind:
         type: string
-        enum: [GENERAL, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW]
+        enum: [GENERAL, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW, SEQUENCE]
       level:
         type: string
         enum: [SYSTEM_CONTEXT, CONTAINER, COMPONENT, CODE]

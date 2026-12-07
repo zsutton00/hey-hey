@@ -917,6 +917,8 @@ WorkflowProposalStandardLinkInput:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     description:
       type: string
       description: Optional human-readable explanation for the link.
@@ -948,6 +950,8 @@ WorkflowProposalConditionalLinkInput:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     description:
       type: string
       description: Optional human-readable explanation for the link.
@@ -976,6 +980,8 @@ WorkflowProposalLoopLinkInput:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     description:
       type: string
       description: Optional human-readable explanation for the link.

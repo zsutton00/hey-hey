@@ -378,6 +378,153 @@ describe('GetDiagramToolsProvider', () => {
     );
   });
 
+  describe('a Sequence Diagram', () => {
+    const sequenceEdges = () => [
+      // Storage order is not message order, and 10 must sort after 2.
+      edge('msg-reply', AgentEdgeType.Standard, STEP_TWO_ID, STEP_ONE_ID, {
+        category: 'flow',
+        direction: 'forward',
+        actionLabel: 'payment "accepted"',
+        transitionRole: 'RETURN',
+        messageOrder: 10,
+      }),
+      edge('msg-call', AgentEdgeType.Standard, STEP_ONE_ID, STEP_TWO_ID, {
+        category: 'flow',
+        direction: 'forward',
+        actionLabel: 'authorize payment',
+        messageOrder: 1,
+      }),
+      edge('msg-self', AgentEdgeType.Standard, STEP_TWO_ID, STEP_TWO_ID, {
+        category: 'flow',
+        direction: 'forward',
+        messageOrder: 2,
+      }),
+      ...checkoutEdges().filter((candidate) => candidate.category === 'meta'),
+    ];
+
+    beforeEach(() => {
+      taskService.findOneByOrganization.mockResolvedValue(
+        workItem(DIAGRAM_ID, 'DIAGRAM', 'Checkout', PROJECT_ID, undefined, [
+          ...diagramSections(undefined, 'SEQUENCE'),
+        ]),
+      );
+      agentEdgeClient.findIncident.mockResolvedValue(sequenceEdges());
+    });
+
+    it('lists messages once, in numeric order, with sender, receiver, label and reply status', async () => {
+      const result = await provider.getDiagram(
+        { workflowId: DIAGRAM_ID },
+        {} as any,
+        request(),
+      );
+      const text = textOf(result);
+
+      expect(result).not.toHaveProperty('isError');
+      expect(text).toContain(
+        `DIAGRAM ${DIAGRAM_ID} "Checkout" kind=SEQUENCE level=OVERVIEW`,
+      );
+      expect(text).toContain(
+        [
+          'messages:',
+          `  #1 msg-call ${STEP_ONE_ID} -> ${STEP_TWO_ID} action="authorize payment" reply=no`,
+          `  #2 msg-self ${STEP_TWO_ID} -> ${STEP_TWO_ID} action=- reply=no`,
+          `  #10 msg-reply ${STEP_TWO_ID} -> ${STEP_ONE_ID} action="payment \\"accepted\\"" reply=yes`,
+          'flow:',
+          '  none returned by this read',
+          'fulfillment:',
+          `  edge-fulfillment ${STEP_ONE_ID} FULFILLED_BY STANDARD:${IMPLEMENTATION_ID} "Implement checkout"`,
+          'contracts:',
+          `  edge-guarantee ${STEP_TWO_ID} GUARANTEES CONTRACT:${CONTRACT_ID} "Payment contract"`,
+        ].join('\n'),
+      );
+      expect(text).toContain(
+        `  edge-depends ${STEP_TWO_ID} DEPENDS_ON CONTRACT:${CONTRACT_ID} "Payment contract"`,
+      );
+    });
+
+    it('reads participants in creation order', async () => {
+      await provider.getDiagram(
+        { workflowId: DIAGRAM_ID },
+        {} as any,
+        request(),
+      );
+
+      expect(taskService.findAll).toHaveBeenCalledWith(
+        ORGANIZATION_ID,
+        null,
+        expect.objectContaining({ sortBy: 'createdAt', sortDir: 'asc' }),
+      );
+    });
+
+    it('keeps an unordered or non-STANDARD link under flow rather than dropping it', async () => {
+      agentEdgeClient.findIncident.mockResolvedValueOnce([
+        ...sequenceEdges(),
+        edge('legacy-loop', AgentEdgeType.Loop, STEP_ONE_ID, STEP_ONE_ID, {
+          category: 'flow',
+        }),
+      ]);
+
+      const text = textOf(
+        await provider.getDiagram(
+          { workflowId: DIAGRAM_ID },
+          {} as any,
+          request(),
+        ),
+      );
+
+      expect(text).toContain(
+        `flow:\n  legacy-loop ${STEP_ONE_ID} -> ${STEP_ONE_ID} LOOP\nfulfillment:`,
+      );
+    });
+
+    it('still says when the element read hit its limit', async () => {
+      taskService.findAll.mockResolvedValueOnce(
+        Array.from({ length: 500 }, (_, index) =>
+          step(
+            `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+            `Participant ${index}`,
+            elementSections('COMPONENT'),
+          ),
+        ),
+      );
+
+      const text = textOf(
+        await provider.getDiagram(
+          { workflowId: DIAGRAM_ID },
+          {} as any,
+          request(),
+        ),
+      );
+
+      expect(text).toContain(
+        '  more elements may exist beyond this read; the view is incomplete\nmessages:',
+      );
+    });
+  });
+
+  it('does not list messages or order for other kinds', async () => {
+    agentEdgeClient.findIncident.mockResolvedValueOnce([
+      edge('edge-standard', AgentEdgeType.Standard, STEP_ONE_ID, STEP_TWO_ID, {
+        category: 'flow',
+        direction: 'forward',
+        messageOrder: 1,
+      }),
+    ]);
+
+    const text = textOf(
+      await provider.getDiagram(
+        { workflowId: DIAGRAM_ID },
+        {} as any,
+        request(),
+      ),
+    );
+
+    expect(text).not.toContain('messages:');
+    expect(text).toContain(
+      `flow:\n  edge-standard ${STEP_ONE_ID} -> ${STEP_TWO_ID} STANDARD direction=forward\n`,
+    );
+  });
+
   it('reads the same view whether the layout is positioned, cleared or missing', async () => {
     for (const layout of [POSITIONED_LAYOUT, '  \n', undefined]) {
       taskService.findOneByOrganization.mockResolvedValueOnce(

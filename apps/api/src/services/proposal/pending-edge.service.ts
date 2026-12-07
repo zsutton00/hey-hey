@@ -78,6 +78,7 @@ export interface MaterializableEdge {
   predicate?: string;
   actionLabel?: string;
   transitionRole?: WorkflowTransitionRole;
+  messageOrder?: number;
   description?: string;
 }
 
@@ -1262,6 +1263,9 @@ export class PendingEdgeService {
         : {}),
       ...(edge.transitionRole !== undefined
         ? { transitionRole: edge.transitionRole }
+        : {}),
+      ...(edge.messageOrder !== undefined
+        ? { messageOrder: edge.messageOrder }
         : {}),
       reasoning:
         edge.description ?? `Declared via proposal edge (${edge.edgeType})`,

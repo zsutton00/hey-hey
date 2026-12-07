@@ -162,6 +162,9 @@ export class WorkItemEdgeNode {
   @Field(() => String, { nullable: true })
   transitionRole?: string | null;
 
+  @Field(() => Int, { nullable: true })
+  messageOrder?: number | null;
+
   @Field()
   reasoning!: string;
 

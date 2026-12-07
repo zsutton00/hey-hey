@@ -3914,6 +3914,9 @@ export class ProposalApprovalService {
               ...(link.transitionRole !== undefined
                 ? { transitionRole: link.transitionRole }
                 : {}),
+              ...(link.messageOrder !== undefined
+                ? { messageOrder: link.messageOrder }
+                : {}),
             }
           : link.type === 'STANDARD'
             ? {
@@ -3923,6 +3926,9 @@ export class ProposalApprovalService {
                   : {}),
                 ...(link.transitionRole !== undefined
                   ? { transitionRole: link.transitionRole }
+                  : {}),
+                ...(link.messageOrder !== undefined
+                  ? { messageOrder: link.messageOrder }
                   : {}),
               }
             : {
@@ -3934,6 +3940,9 @@ export class ProposalApprovalService {
                   : {}),
                 ...(link.transitionRole !== undefined
                   ? { transitionRole: link.transitionRole }
+                  : {}),
+                ...(link.messageOrder !== undefined
+                  ? { messageOrder: link.messageOrder }
                   : {}),
               };
 

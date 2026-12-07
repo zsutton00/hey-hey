@@ -215,6 +215,7 @@ function graphContentBasis(graph: ProjectedWorkItemChangeSetResponse) {
         direction: edge.direction ?? null,
         predicate: edge.predicate ?? null,
         transitionRole: edge.transitionRole ?? null,
+        messageOrder: edge.messageOrder ?? null,
         reasoning: edge.reasoning ?? null,
         metadata: edge.metadata ?? null,
       },

@@ -108,6 +108,7 @@ impl Edge {
             "predicate",
             "actionLabel",
             "transitionRole",
+            "messageOrder",
             "metadata",
             "createdBySessionId",
             "lastModifiedBySessionId",

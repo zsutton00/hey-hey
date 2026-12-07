@@ -2441,5 +2441,49 @@ async fn transition_role_persists_changes_clears_and_stays_on_flow_edges() -> an
     let meta = json!({"id":id(9713),"sourceNodeId":id(9701),"sourceEntityType":"TASK","targetNodeId":id(9703),"targetEntityType":"TASK","type":"RELATED_TO","reasoning":"meta","transitionRole":"RECOVERY"});
     let (status, _) = f.call("POST", &base, &token, meta).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A Sequence message order round-trips, survives unrelated edits and clears.
+    let (status, ordered) = f
+        .call(
+            "POST",
+            &base,
+            &token,
+            flow(9714, 9702, json!({"messageOrder":2})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ordered}");
+    assert_eq!(ordered["messageOrder"], 2);
+    let ordered_path = format!("{base}/{}", id(9714));
+    let (_, kept) = f
+        .call(
+            "PATCH",
+            &ordered_path,
+            &token,
+            json!({"lastModifiedBySessionId":id(1),"reasoning":"renamed"}),
+        )
+        .await;
+    assert_eq!(kept["messageOrder"], 2);
+    let (_, cleared) = f
+        .call(
+            "PATCH",
+            &ordered_path,
+            &token,
+            json!({"lastModifiedBySessionId":id(1),"messageOrder":null}),
+        )
+        .await;
+    assert!(cleared.get("messageOrder").is_none());
+    for invalid in [
+        json!({"messageOrder":0}),
+        json!({"messageOrder":"1"}),
+        json!({"messageOrder":2147483648_u64}),
+    ] {
+        let (status, _) = f
+            .call("POST", &base, &token, flow(9715, 9703, invalid))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let meta = json!({"id":id(9716),"sourceNodeId":id(9701),"sourceEntityType":"TASK","targetNodeId":id(9703),"targetEntityType":"TASK","type":"RELATED_TO","reasoning":"meta","messageOrder":1});
+    let (status, _) = f.call("POST", &base, &token, meta).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     Ok(())
 }

@@ -82,7 +82,8 @@ async fn validate(
         && (direction
             || predicate
             || !v["actionLabel"].is_null()
-            || !v["transitionRole"].is_null()))
+            || !v["transitionRole"].is_null()
+            || !v["messageOrder"].is_null()))
         || (matches!(kind, "STANDARD" | "CONDITIONAL") && !direction)
         || (kind == "LOOP" && direction)
         || (kind == "CONDITIONAL" && !predicate)
@@ -100,6 +101,15 @@ async fn validate(
         )
     {
         return Err(invalid("Invalid transition role"));
+    }
+    if !v["messageOrder"].is_null()
+        && !v["messageOrder"]
+            .as_u64()
+            .is_some_and(|order| (1..=i32::MAX as u64).contains(&order))
+    {
+        return Err(invalid(
+            "Message order must be an integer from 1 to 2147483647",
+        ));
     }
     let participation = matches!(kind, "GUARANTEES" | "IMPLEMENTS" | "CONSUMES");
     if ((flow || participation)
@@ -381,6 +391,7 @@ pub async fn update(
             let object = value.as_object_mut().unwrap();
             object.remove("actionLabel");
             object.remove("transitionRole");
+            object.remove("messageOrder");
         }
     }
     for (key, item) in patch.as_object().unwrap() {

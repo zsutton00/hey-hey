@@ -1572,6 +1572,51 @@ describe('ProposalService.create — origin influence stamping', () => {
     expect((mockPrisma.db as any).proposal.create).not.toHaveBeenCalled();
   });
 
+  it.each([2_147_483_648, 0, 1.5])(
+    'rejects a Sequence message order of %p and names the relationship',
+    async (messageOrder) => {
+      const dto = {
+        ...baseDto,
+        action: 'CREATE' as const,
+        targetEntityId: '00000000-0000-0000-0000-000000000000',
+        title: 'Checkout sequence',
+        updates: {
+          root: { refType: 'temporary', tempId: 'diagram-root' },
+          operations: [
+            {
+              op: 'relationship.create',
+              ref: { refType: 'temporary', tempId: 'submit-order' },
+              source: { refType: 'temporary', tempId: 'client' },
+              target: { refType: 'temporary', tempId: 'server' },
+              edgeType: 'STANDARD',
+              category: 'flow',
+              direction: 'forward',
+              messageOrder,
+            },
+          ],
+        },
+      };
+
+      const rejection = service.create(
+        testIds.organization,
+        testIds.project,
+        approvingUserId,
+        dto as never,
+      );
+
+      await expect(rejection).rejects.toMatchObject({
+        response: {
+          errors: expect.arrayContaining([
+            expect.objectContaining({
+              metadata: { relationship: 'temporary:submit-order' },
+            }),
+          ]),
+        },
+      });
+      expect((mockPrisma.db as any).proposal.create).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects an invalid compound TRACKS attachment before creating a proposal row', async () => {
     const validationEngine = (service as any).validationEngine as ReturnType<
       typeof createMockValidationEngine

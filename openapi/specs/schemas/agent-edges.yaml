@@ -143,6 +143,17 @@ WorkflowTransitionRole:
     unclassified; the role is never inferred from labels, position or topology.
     Valid only on flow edges (`STANDARD`, `CONDITIONAL`, `LOOP`).
 
+WorkflowMessageOrder:
+  type: integer
+  format: int32
+  minimum: 1
+  maximum: 2147483647
+  description: >
+    Optional position of a flow link in the single message order of a
+    SEQUENCE Diagram, from 1 to 2147483647. On a SEQUENCE Diagram every STANDARD
+    message carries one and the values are unique; other Diagram kinds
+    ignore it. Valid only on flow edges (`STANDARD`, `CONDITIONAL`, `LOOP`).
+
 AgentEdgeEndpointEntityType:
   type: string
   enum:
@@ -385,6 +396,11 @@ AgentEdgeResponseDto:
         - $ref: "#/WorkflowTransitionRole"
       nullable: true
       description: Optional explicit meaning of this flow transition (primary progression, error path or recovery); omitted means unclassified.
+    messageOrder:
+      allOf:
+        - $ref: "#/WorkflowMessageOrder"
+      nullable: true
+      description: Optional position of this message in a SEQUENCE Diagram's message order; ignored by other kinds.
     reasoning:
       type: string
     source:

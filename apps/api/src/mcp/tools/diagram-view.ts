@@ -26,6 +26,8 @@ export interface DiagramView {
   elements: DiagramViewElement[];
   elementsTruncated: boolean;
   flowLinks: AgentEdge[];
+  /** SEQUENCE Diagrams only: messages in numeric message order, not repeated under flow. */
+  messages: AgentEdge[] | null;
   fulfillmentLinks: AgentEdge[];
   contractLinks: AgentEdge[];
   informationalLinks: AgentEdge[];
@@ -86,6 +88,12 @@ const flowLine = (edge: AgentEdge): string => {
   return `  ${edge.id} ${edge.sourceNodeId} -> ${edge.targetNodeId} ${edge.type}${direction}${predicate}${actionLabel}${transitionRole}`;
 };
 
+const messageLine = (edge: AgentEdge): string => {
+  const action = edge.actionLabel ? quoted(edge.actionLabel) : ABSENT;
+  const reply = edge.transitionRole === 'RETURN' ? 'yes' : 'no';
+  return `  #${edge.messageOrder} ${edge.id} ${edge.sourceNodeId} -> ${edge.targetNodeId} action=${action} reply=${reply}`;
+};
+
 const linkLine = (edge: AgentEdge): string =>
   `  ${edge.id} ${edge.sourceNodeId} ${edge.type} ${endpoint(
     edge.targetNodeType ?? edge.targetEntityType,
@@ -110,6 +118,9 @@ export function renderDiagramView(view: DiagramView): string {
     `DIAGRAM ${view.id} ${quoted(view.name)} kind=${view.kind ?? ABSENT} level=${view.level ?? ABSENT}`,
     ...descriptionLines(view.description),
     ...section('elements', elementLines),
+    ...(view.messages
+      ? section('messages', view.messages.map(messageLine))
+      : []),
     ...section('flow', view.flowLinks.map(flowLine)),
     ...section('fulfillment', view.fulfillmentLinks.map(linkLine)),
     ...section('contracts', view.contractLinks.map(linkLine)),

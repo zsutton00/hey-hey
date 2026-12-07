@@ -136,6 +136,7 @@ export function toEdgeNode(edge: AgentEdgeResponseDto): WorkItemEdgeNode {
     predicate: edge.predicate ?? null,
     actionLabel: edge.actionLabel ?? null,
     transitionRole: edge.transitionRole ?? null,
+    messageOrder: edge.messageOrder ?? null,
     reasoning: edge.reasoning,
     origin: edge.source ?? null,
     createdBySessionId: edge.createdBySessionId ?? null,

@@ -249,6 +249,7 @@ type WorkItemEdge {
   direction: String
   id: ID!
   lastModifiedBySessionId: String
+  messageOrder: Int
   metadata: JSON
   origin: String
   predicate: String

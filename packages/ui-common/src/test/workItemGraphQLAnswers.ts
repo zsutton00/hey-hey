@@ -269,6 +269,7 @@ export const edgeNodeOf = (edge: Record<string, unknown>) => {
     predicate: null,
     actionLabel: null,
     transitionRole: null,
+    messageOrder: null,
     origin: edge.source ?? null,
     createdBySessionId: null,
     lastModifiedBySessionId: null,

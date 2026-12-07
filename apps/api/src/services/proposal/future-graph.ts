@@ -64,6 +64,7 @@ export function graphContentBasis(graph: ProjectedWorkItemChangeSetResponse) {
         direction: edge.direction ?? null,
         predicate: edge.predicate ?? null,
         transitionRole: edge.transitionRole ?? null,
+        messageOrder: edge.messageOrder ?? null,
         reasoning: edge.reasoning ?? null,
         metadata: edge.metadata ?? null,
       },
@@ -113,6 +114,7 @@ const edgeFields = [
   'direction',
   'predicate',
   'transitionRole',
+  'messageOrder',
   'reasoning',
   'metadata',
 ] as const;
@@ -253,6 +255,7 @@ export function graphChangeSet(
         reasoning: edge.reasoning,
         metadata: edge.metadata,
         ...(edge.transitionRole ? { transitionRole: edge.transitionRole } : {}),
+        ...(edge.messageOrder ? { messageOrder: edge.messageOrder } : {}),
       };
       if (
         edge.edgeType === 'STANDARD' ||
