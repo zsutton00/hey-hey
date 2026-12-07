@@ -80,7 +80,10 @@ import {
   validateTaskMonitorDecision,
   type TaskMonitorCoordinationSnapshot,
 } from '../task-monitor-coordination';
-import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
+import {
+  describeSettledWithoutDecision,
+  type TaskMonitorDecisionStore,
+} from '../task-monitor-decision-store';
 import {
   decisionRejectionFailure,
   supervisionPolicyRefusal,
@@ -601,7 +604,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
     }
     return this.failed(
       effect,
-      `Task Monitor ${cause} coordinator settled without a decision (${result.terminalOutcome}).`,
+      describeSettledWithoutDecision(`Task Monitor ${cause} coordinator`, result),
     );
   }
 

@@ -15,7 +15,19 @@ export type TaskMonitorDecisionResult =
   | {
       status: 'TURN_SETTLED';
       terminalOutcome: ManagedTurnTerminalOutcome;
+      /** Why the coordinator Turn failed, when its runner reported a cause. */
+      failureReason?: string;
     };
+
+/** States why a coordinator Turn ended without a decision, including the runner's cause when known. */
+export const describeSettledWithoutDecision = (
+  coordinator: string,
+  result: Extract<TaskMonitorDecisionResult, { status: 'TURN_SETTLED' }>,
+): string => {
+  const settled = `${coordinator} settled without a decision (${result.terminalOutcome})`;
+
+  return result.failureReason ? `${settled}: ${result.failureReason}` : `${settled}.`;
+};
 
 interface PendingWaiter {
   resolve: (result: TaskMonitorDecisionResult) => void;
@@ -163,10 +175,12 @@ export class TaskMonitorDecisionStore {
       runId: event.agentSessionId,
       turnId: event.turnId,
       terminalOutcome: event.terminalOutcome,
+      failureReason: event.failureReason ?? null,
     });
     this.resolve(event.agentSessionId, {
       status: 'TURN_SETTLED',
       terminalOutcome: event.terminalOutcome,
+      ...(event.failureReason ? { failureReason: event.failureReason } : {}),
     });
   }
 

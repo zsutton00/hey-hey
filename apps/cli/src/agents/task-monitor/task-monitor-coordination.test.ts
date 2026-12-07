@@ -46,6 +46,7 @@ const evidence = (
   selectedSession: null,
   releasedTurn: null,
   reports: [],
+  earlierReportsOmitted: false,
   ...overrides,
 });
 

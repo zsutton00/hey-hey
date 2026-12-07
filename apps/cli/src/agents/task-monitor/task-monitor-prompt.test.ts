@@ -103,13 +103,11 @@ const evidence: TaskMonitorCanonicalEvidence = {
       reportType: 'SESSION_SUMMARY',
       sourceExecutionId: '44444444-4444-4444-8444-444444444444',
       createdAt: '2026-08-02T00:00:00.000Z',
-      payload: {
-        reportType: 'SESSION_SUMMARY',
-        summary: 'Release checks are implemented and verified.',
-        text: 'The focused release checks pass.',
-      },
+      summary: 'Release checks are implemented and verified.',
+      isNew: true,
     },
   ],
+  earlierReportsOmitted: true,
 };
 
 describe('buildTaskMonitorPrompt', () => {

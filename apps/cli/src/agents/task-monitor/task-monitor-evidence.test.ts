@@ -1,9 +1,10 @@
 import { mixedMonitorKinds, taskMonitorTypeBody } from './kinds/task-monitor-kind.test-support';
 import { describe, expect, it, vi } from 'vitest';
+import { ReportType } from '@hey-hey/contracts/api/models';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { createPromptTypeHandlerTestDeps } from '../prompt-type-handler.test-support';
 import type { ServerLogger } from '../../server/logger';
-import { loadTaskMonitorCanonicalEvidence } from './task-monitor-evidence';
+import { EARLIER_REPORT_WINDOW, loadTaskMonitorCanonicalEvidence } from './task-monitor-evidence';
 
 const ORGANIZATION_ID = '11111111-1111-4111-8111-111111111111';
 const PROJECT_ID = '22222222-2222-4222-8222-222222222222';
@@ -71,6 +72,84 @@ const logger = {
   error: vi.fn(),
   child: vi.fn(),
 } as unknown as ServerLogger;
+
+/** Reads for a one-Task monitor whose selected session answers Report lists with `listReports`. */
+const selectedSessionReads = (listReports: (url: URL) => Response) => {
+  const fetchImpl = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+    const rawUrl =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(rawUrl);
+    const path = url.pathname;
+    if (path.endsWith('/work-item-types/STANDARD')) {
+      return envelope(standardType);
+    }
+    if (path.endsWith(`/work-items/${MONITOR_ID}`)) {
+      return envelope({
+        ...workItem(MONITOR_ID, 'Release monitor'),
+        type: 'TASK_MONITOR',
+        sections: [
+          {
+            key: 'executionDefinition',
+            materializedMarkdown: JSON.stringify({
+              kind: 'task',
+              executionPlan: [
+                {
+                  taskId: TASK_ID,
+                  dependsOnTaskIds: [],
+                  launchConfiguration,
+                  agentSessionId: SESSION_ID,
+                },
+              ],
+              launchPolicy: {
+                terminalSupervision: { mode: 'AGENT_DECIDES' },
+              },
+              cursor: 0,
+            }),
+          },
+        ],
+      });
+    }
+    if (path.endsWith(`/work-items/${TASK_ID}`)) {
+      return envelope(workItem(TASK_ID, 'Current Task'));
+    }
+    if (path.endsWith(`/entities/TASK/${TASK_ID}/context`)) {
+      return envelope({
+        entityId: TASK_ID,
+        entityType: 'TASK',
+        displayName: 'Current Task',
+        createdAt: '2026-09-07T00:00:00.000Z',
+      });
+    }
+    if (path.endsWith(`/agent-sessions/${SESSION_ID}`)) {
+      return envelope({
+        id: SESSION_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        status: 'IN_PROGRESS',
+        conversationId: CONVERSATION_ID,
+        serviceIds: ['service-1'],
+        launchServiceId: 'service-1',
+        config: {
+          version: 'v2',
+          type: 'CODING_SESSION',
+          taskMonitorId: MONITOR_ID,
+        },
+      });
+    }
+    if (path.endsWith('/reports')) return listReports(url);
+    return new Response('not found', { status: 404 });
+  });
+  const deps = createPromptTypeHandlerTestDeps({
+    fetchImpl: (input, init) =>
+      String(input).endsWith('/work-item-types/TASK_MONITOR')
+        ? Promise.resolve(Response.json(taskMonitorTypeBody(PROJECT_ID, mixedMonitorKinds())))
+        : fetchImpl(input),
+    apiBaseUrl: 'https://api.test/v1',
+    logger,
+  });
+
+  return { fetchImpl, deps };
+};
 
 describe('loadTaskMonitorCanonicalEvidence', () => {
   it('projects reusable-item content and operation policies without Task-only sections or Plan reads', async () => {
@@ -197,7 +276,7 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
     expect(evidence.reports.map(({ id }) => id)).toEqual([IMPLEMENT_REPORT_ID]);
   });
 
-  it('loads and correlates monitor, Tasks, graph context, session, and full Reports', async () => {
+  it('loads and correlates monitor, Tasks, graph context, session, and the Report list', async () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request): Promise<Response> => {
       const rawUrl =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -373,9 +452,10 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
         });
       }
       if (path.endsWith('/reports')) {
+        // The API answers the newest-first request newest first.
         return envelope([
-          report(IMPLEMENT_REPORT_ID, 'SESSION_SUMMARY'),
           report(REVIEW_REPORT_ID, 'RISK_ALERT'),
+          report(IMPLEMENT_REPORT_ID, 'SESSION_SUMMARY'),
         ]);
       }
       return new Response('not found', { status: 404 });
@@ -435,91 +515,38 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
     expect(evidence.reports.map(({ id }) => id)).toEqual([IMPLEMENT_REPORT_ID, REVIEW_REPORT_ID]);
     expect(evidence.selectedTask.featureHierarchy).toHaveLength(1);
     expect(evidence.selectedTask.contracts).toHaveLength(1);
-    expect(evidence.reports[0]).toMatchObject({
-      reportType: 'SESSION_SUMMARY',
-      sourceExecutionId: SESSION_ID,
-      payload: { summary: 'SESSION_SUMMARY evidence' },
-    });
+    // Bodies stay with Reports; the coordinator reads the ones it needs by id.
+    expect(evidence.reports).toEqual([
+      {
+        id: IMPLEMENT_REPORT_ID,
+        reportType: 'SESSION_SUMMARY',
+        createdAt: '2026-08-02T00:00:00.000Z',
+        sourceExecutionId: SESSION_ID,
+        summary: 'SESSION_SUMMARY evidence',
+        isNew: false,
+      },
+      {
+        id: REVIEW_REPORT_ID,
+        reportType: 'RISK_ALERT',
+        createdAt: '2026-08-02T00:00:00.000Z',
+        sourceExecutionId: SESSION_ID,
+        summary: 'RISK_ALERT evidence',
+        isNew: true,
+      },
+    ]);
     expect(fetchImpl).toHaveBeenCalledTimes(13);
     const reportListSources = fetchImpl.mock.calls
       .map(([input]) => new URL(String(input)))
       .filter(({ pathname }) => pathname.endsWith('/reports'))
-      .map(({ searchParams }) => searchParams.get('sourceExecutionId'));
-    expect(reportListSources).toEqual([SESSION_ID]);
+      .map(({ searchParams }) => [
+        searchParams.get('sourceExecutionId'),
+        searchParams.get('sortOrder'),
+      ]);
+    expect(reportListSources).toEqual([[SESSION_ID, 'DESC']]);
   });
 
   it('treats zero Reports as ordinary selected-session evidence', async () => {
-    const fetchImpl = vi.fn(async (input: string | URL | Request): Promise<Response> => {
-      const rawUrl =
-        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      const path = new URL(rawUrl).pathname;
-      if (path.endsWith('/work-item-types/STANDARD')) {
-        return envelope(standardType);
-      }
-      if (path.endsWith(`/work-items/${MONITOR_ID}`)) {
-        return envelope({
-          ...workItem(MONITOR_ID, 'Release monitor'),
-          type: 'TASK_MONITOR',
-          sections: [
-            {
-              key: 'executionDefinition',
-              materializedMarkdown: JSON.stringify({
-                kind: 'task',
-                executionPlan: [
-                  {
-                    taskId: TASK_ID,
-                    dependsOnTaskIds: [],
-                    launchConfiguration,
-                    agentSessionId: SESSION_ID,
-                  },
-                ],
-                launchPolicy: {
-                  terminalSupervision: { mode: 'AGENT_DECIDES' },
-                },
-                cursor: 0,
-              }),
-            },
-          ],
-        });
-      }
-      if (path.endsWith(`/work-items/${TASK_ID}`)) {
-        return envelope(workItem(TASK_ID, 'Current Task'));
-      }
-      if (path.endsWith(`/entities/TASK/${TASK_ID}/context`)) {
-        return envelope({
-          entityId: TASK_ID,
-          entityType: 'TASK',
-          displayName: 'Current Task',
-          createdAt: '2026-09-07T00:00:00.000Z',
-        });
-      }
-      if (path.endsWith(`/agent-sessions/${SESSION_ID}`)) {
-        return envelope({
-          id: SESSION_ID,
-          organizationId: ORGANIZATION_ID,
-          projectId: PROJECT_ID,
-          status: 'IN_PROGRESS',
-          conversationId: CONVERSATION_ID,
-          serviceIds: ['service-1'],
-          launchServiceId: 'service-1',
-          config: {
-            version: 'v2',
-            type: 'CODING_SESSION',
-            taskMonitorId: MONITOR_ID,
-          },
-        });
-      }
-      if (path.endsWith('/reports')) return envelope([]);
-      return new Response('not found', { status: 404 });
-    });
-    const deps = createPromptTypeHandlerTestDeps({
-      fetchImpl: (input, init) =>
-        String(input).endsWith('/work-item-types/TASK_MONITOR')
-          ? Promise.resolve(Response.json(taskMonitorTypeBody(PROJECT_ID, mixedMonitorKinds())))
-          : fetchImpl(input),
-      apiBaseUrl: 'https://api.test/v1',
-      logger,
-    });
+    const { fetchImpl, deps } = selectedSessionReads(() => envelope([]));
 
     await expect(
       loadTaskMonitorCanonicalEvidence(deps, {
@@ -537,6 +564,56 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
       }),
     ).resolves.toMatchObject({ reports: [] });
     expect(fetchImpl).toHaveBeenCalledTimes(7);
+  });
+
+  it('lists the released Turn and a recent window of a long session, flagging older Reports', async () => {
+    const reportId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const sessionReports = (count: number) =>
+      Array.from({ length: count }, (_, index) => report(reportId(index + 1), 'IMPLEMENT'));
+    const assess = async (count: number) => {
+      // The API pages newest first and honors the requested limit.
+      const { deps } = selectedSessionReads((url) =>
+        envelope(
+          sessionReports(count)
+            .reverse()
+            .slice(0, Number(url.searchParams.get('limit'))),
+        ),
+      );
+
+      return loadTaskMonitorCanonicalEvidence(deps, {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        monitorId: MONITOR_ID,
+        accessToken: 'token',
+        settledTurn: {
+          turnId: 'turn-1',
+          promptType: 'quick',
+          terminalOutcome: 'COMPLETED',
+          completedAssistantMessage: null,
+          // The Turn released the session's two newest Reports.
+          reports: [count - 1, count].map((n) => ({
+            reportId: reportId(n),
+            reportType: ReportType.Implement,
+          })),
+        },
+      });
+    };
+
+    const long = await assess(100);
+    expect(long.earlierReportsOmitted).toBe(true);
+    expect(long.reports.map(({ id }) => id)).toEqual(
+      Array.from({ length: EARLIER_REPORT_WINDOW + 2 }, (_, index) =>
+        reportId(100 - EARLIER_REPORT_WINDOW - 1 + index),
+      ),
+    );
+    expect(long.reports.filter(({ isNew }) => isNew).map(({ id }) => id)).toEqual([
+      reportId(99),
+      reportId(100),
+    ]);
+
+    const short = await assess(EARLIER_REPORT_WINDOW + 2);
+    expect(short.earlierReportsOmitted).toBe(false);
+    expect(short.reports).toHaveLength(EARLIER_REPORT_WINDOW + 2);
   });
 
   it('keeps canonical work evidence usable before a session is selected', async () => {

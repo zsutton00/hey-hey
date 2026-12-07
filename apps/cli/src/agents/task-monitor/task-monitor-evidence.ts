@@ -125,6 +125,26 @@ export interface TaskMonitorReportEvidence {
   payload: ReportPayload;
 }
 
+/**
+ * One Report on the selected session, listed without its body. Reports stays the owner of the
+ * body; the coordinator reads the ones it needs by id, so the prompt does not grow with them.
+ */
+export interface TaskMonitorReportReference {
+  id: string;
+  reportType: string;
+  createdAt: string;
+  sourceExecutionId: string | null;
+  summary?: string;
+  /** Released by the Turn this assessment judges. */
+  isNew: boolean;
+}
+
+/**
+ * How many Reports before the released Turn's each assessment lists. A long Task's oldest
+ * Reports fall out of the list so it stays a fixed size; the coordinator can still list them.
+ */
+export const EARLIER_REPORT_WINDOW = 20;
+
 export interface TaskMonitorCanonicalEvidence {
   monitor: {
     id: string;
@@ -155,7 +175,10 @@ export interface TaskMonitorCanonicalEvidence {
   remainingWork: ReadonlyArray<TaskMonitorRemainingWorkEvidence>;
   selectedSession: TaskMonitorSessionEvidence | null;
   releasedTurn: SessionMonitorSettledTurnEvidence | null;
-  reports: ReadonlyArray<TaskMonitorReportEvidence>;
+  /** The released Turn's Reports and at most {@link EARLIER_REPORT_WINDOW} earlier ones. */
+  reports: ReadonlyArray<TaskMonitorReportReference>;
+  /** The session has earlier Reports than `reports` lists. */
+  earlierReportsOmitted: boolean;
   /** Local machine evidence is present when coordination was admitted by the machine. */
   coordination?: TaskMonitorCoordinationLocalState;
 }
@@ -224,11 +247,12 @@ export interface LoadTaskMonitorReportInput {
   accessToken: string;
 }
 
-/** Reads one released Review Report by its canonical ID; throws unless its payload is usable. */
-export const loadTaskMonitorReviewReport = async (
+type CanonicalReport = z.infer<typeof reportSchema>;
+
+const readReviewReport = async (
   deps: Pick<PromptTypeHandlerDeps, 'apiBaseUrl' | 'fetchImpl' | 'logger'>,
   input: LoadTaskMonitorReportInput,
-): Promise<TaskMonitorReportEvidence> => {
+): Promise<CanonicalReport> => {
   const { data: report } = await readValidated(
     deps,
     `${deps.apiBaseUrl}/organizations/${encode(input.organizationId)}/reports/${encode(input.reportId)}`,
@@ -245,8 +269,14 @@ export const loadTaskMonitorReviewReport = async (
     throw new Error(`Released Review Report payload is unreadable: ${issues.join('; ')}`);
   }
 
-  return toReportEvidence(report);
+  return report;
 };
+
+/** Reads one released Review Report by its canonical ID; throws unless its payload is usable. */
+export const loadTaskMonitorReviewReport = async (
+  deps: Pick<PromptTypeHandlerDeps, 'apiBaseUrl' | 'fetchImpl' | 'logger'>,
+  input: LoadTaskMonitorReportInput,
+): Promise<TaskMonitorReportEvidence> => toReportEvidence(await readReviewReport(deps, input));
 
 /**
  * The released Turn's Reviews, read by ID because the session's Report list is paged. One that
@@ -255,14 +285,14 @@ export const loadTaskMonitorReviewReport = async (
 const loadReleasedReviews = async (
   deps: Pick<PromptTypeHandlerDeps, 'apiBaseUrl' | 'fetchImpl' | 'logger'>,
   input: LoadTaskMonitorEvidenceInput,
-): Promise<TaskMonitorReportEvidence[]> => {
+): Promise<CanonicalReport[]> => {
   const released = (input.settledTurn?.reports ?? []).filter(
     (report) => report.reportType === ReportType.Review,
   );
   const loaded = await Promise.all(
     released.map(async ({ reportId }) => {
       try {
-        return await loadTaskMonitorReviewReport(deps, { ...input, reportId });
+        return await readReviewReport(deps, { ...input, reportId });
       } catch (error) {
         deps.logger.error('task_monitor.coordinator.evidence.review_unreadable', {
           monitorId: input.monitorId,
@@ -355,14 +385,20 @@ export const loadTaskMonitorCanonicalEvidence = async (
 
   const planGuidance = await coordinatorInputs.resolveGuidance(input, currentNode.taskId);
 
-  const listedReports = session
-    ? await (async (): Promise<TaskMonitorReportEvidence[]> => {
+  const releasedReportIds = new Set(
+    (input.settledTurn?.reports ?? []).map(({ reportId }) => reportId),
+  );
+  // One past the window, so a longer session is detectable without counting it.
+  const reportPageSize = releasedReportIds.size + EARLIER_REPORT_WINDOW + 1;
+  const newestReports = session
+    ? await (async (): Promise<CanonicalReport[]> => {
+        // Newest first, so the released Turn's and the latest earlier Reports are the page.
         const params = new URLSearchParams({
           projectId: input.projectId,
           sourceExecutionId: session.id,
           sortBy: 'createdAt',
-          sortOrder: 'ASC',
-          limit: '100',
+          sortOrder: 'DESC',
+          limit: String(reportPageSize),
         });
         const reportList = await readValidated(
           deps,
@@ -371,19 +407,34 @@ export const loadTaskMonitorCanonicalEvidence = async (
           listEnvelopeSchema(reportSchema),
           input.accessToken,
         );
-        // Inline visuals illustrate a reply; they are not evidence of the work.
-        const evidenceReports = (reportList.data ?? []).filter(
-          (report) => report.reportType !== 'INLINE_VISUAL',
-        );
-        return evidenceReports.map(toReportEvidence);
+        return reportList.data ?? [];
       })()
     : [];
+  const earlierReportsOmitted = newestReports.length === reportPageSize;
+  const earlierReports = newestReports
+    .filter(({ id }) => !releasedReportIds.has(id))
+    .slice(0, EARLIER_REPORT_WINDOW);
+  const listedReports = [
+    ...newestReports.filter(({ id }) => releasedReportIds.has(id)),
+    ...earlierReports,
+  ]
+    // Inline visuals illustrate a reply; they are not evidence of the work.
+    .filter((report) => report.reportType !== 'INLINE_VISUAL')
+    .reverse();
   const releasedReviews = await loadReleasedReviews(deps, input);
   const releasedReviewIds = new Set(releasedReviews.map(({ id }) => id));
+  const toReference = (report: CanonicalReport): TaskMonitorReportReference => ({
+    id: report.id,
+    reportType: report.reportType,
+    createdAt: report.createdAt,
+    sourceExecutionId: report.sourceExecutionId ?? null,
+    ...(report.payload.summary ? { summary: report.payload.summary } : {}),
+    isNew: releasedReportIds.has(report.id),
+  });
   const reports = [
     ...listedReports.filter(({ id }) => !releasedReviewIds.has(id)),
     ...releasedReviews,
-  ];
+  ].map(toReference);
 
   const { selectedTask, remainingWork } = coordinatorInputs.project(
     nodeReads,
@@ -438,6 +489,7 @@ export const loadTaskMonitorCanonicalEvidence = async (
     selectedSession,
     releasedTurn: input.settledTurn ?? null,
     reports,
+    earlierReportsOmitted,
     ...(input.coordination ? { coordination: input.coordination } : {}),
   };
   deps.logger.debug('task_monitor.coordinator.evidence.resolved', {
@@ -445,6 +497,8 @@ export const loadTaskMonitorCanonicalEvidence = async (
     currentTaskId: currentNode.taskId,
     remainingTaskCount: result.remainingWork.length,
     reportCount: result.reports.length,
+    newReportCount: result.reports.filter(({ isNew }) => isNew).length,
+    earlierReportsOmitted,
     hasPlanGuidance: result.planGuidance != null,
     hasSelectedSession: result.selectedSession != null,
     turnId: result.releasedTurn?.turnId,

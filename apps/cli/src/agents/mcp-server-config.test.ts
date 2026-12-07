@@ -675,7 +675,7 @@ describe('buildMcpServerConfig', () => {
   });
 
   describe('task_monitor use case', () => {
-    it('exposes exactly the read-only project knowledge tools', async () => {
+    it('exposes exactly the read-only project knowledge and Report tools', async () => {
       const client = createMockOAuthClient({ success: true, data: TEST_TOKEN });
 
       const result = await buildMcpServerConfig(client, {}, { useCase: 'task_monitor' });
@@ -687,6 +687,8 @@ describe('buildMcpServerConfig', () => {
           'get_context',
           'get_edges',
           'unified_search',
+          'get_report_body',
+          'list_reports_by_entity',
         ].map(qualifyMcpToolName),
       );
     });

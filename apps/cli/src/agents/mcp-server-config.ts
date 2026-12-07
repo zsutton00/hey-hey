@@ -245,14 +245,22 @@ const AUTHORING_GUIDANCE_GATED_MUTATION_MCP_TOOLS = new Set([
 export const SESSION_MONITOR_MCP_TOOLS: readonly string[] = ['get_report_body'];
 
 /**
- * Task Monitor supervision takes monitor, Task, session, Turn, Review and Report
- * state only from the boundary-validated evidence package loaded before each
- * decision. These read-only tools are for project knowledge, so the monitor can
- * answer a coding session's question from the graph instead of asking the user.
- * The coordinator's single provider session serves every Turn, so permission
- * and conversation Turns see the same reads; none of them can mutate anything.
+ * Task Monitor supervision takes monitor, Task, session, Turn and Review state,
+ * and the session's recent Reports, only from the boundary-validated
+ * evidence package loaded before each decision. Report bodies, and Reports older
+ * than its recent window, are not in that package: `get_report_body` and
+ * `list_reports_by_entity` read the ones a decision needs from Reports, their
+ * owner, so the prompt does not grow with every Report. The shared read tools are
+ * for project knowledge, so the monitor can answer a coding session's question
+ * from the graph instead of asking the user. The coordinator's single provider
+ * session serves every Turn, so permission and conversation Turns see the same
+ * reads; none of them can mutate anything.
  */
-export const TASK_MONITOR_MCP_TOOLS: readonly string[] = [...SHARED_READ_MCP_TOOLS];
+export const TASK_MONITOR_MCP_TOOLS: readonly string[] = [
+  ...SHARED_READ_MCP_TOOLS,
+  'get_report_body',
+  'list_reports_by_entity',
+];
 
 /**
  * Project report evidence comes from the host's request-bound reader plus

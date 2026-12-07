@@ -1,5 +1,5 @@
 import type { TaskMonitorPromptPayload } from '@hey-hey/contracts/agent-bridge';
-import type { TaskMonitorCanonicalEvidence } from './task-monitor-evidence';
+import { EARLIER_REPORT_WINDOW, type TaskMonitorCanonicalEvidence } from './task-monitor-evidence';
 
 export const buildTaskMonitorPrompt = (
   payload: TaskMonitorPromptPayload,
@@ -37,10 +37,12 @@ Your previous decision was not accepted. Correct the problems in trigger.correct
     : ''
 }## Canonical decision evidence
 
-The CLI loaded and boundary-validated this purpose-shaped projection immediately before this assessment. It contains the selected Task body and de-duplicated Feature/Contract topology once, concise remaining work, monitor policy, the selected session's actual service scope, the explicitly released Turn, Plan identity and stage/step placement with any available Plan design document, and each canonical Report payload once. Take monitor, Task, session, Turn, Review and Report state only from this projection; use project search and reads only to answer questions about the work.
+The CLI loaded and boundary-validated this purpose-shaped projection immediately before this assessment. It contains the selected Task body and de-duplicated Feature/Contract topology once, concise remaining work, monitor policy, the selected session's actual service scope, the explicitly released Turn, Plan identity and stage/step placement with any available Plan design document, and the session's recent Reports. Take monitor, Task, session and Turn state, and the released Turn's Reports, only from this projection; use project search and reads only to answer questions about the work.
+
+\`reports\` lists every Report the released Turn produced, marked \`isNew\`, and the ${String(EARLIER_REPORT_WINDOW)} most recent before them, each without its body. When \`earlierReportsOmitted\` is true the session has older Reports too; list them with \`list_reports_by_entity\` and the selected session's \`id\` only if the decision depends on one. Read a Report's body with \`get_report_body\` and its \`id\` whenever the decision depends on it: always the new Reports and any Review you judge, and an earlier Report only when it matters. A body read this way is canonical Report state. You may already have read an earlier Report in this conversation; read it again only if you need it and no longer have it.
 
 \`\`\`json
-${JSON.stringify(evidence, null, 2)}
+${JSON.stringify(evidence)}
 \`\`\`
 
 The operationPolicy separates operation satisfaction from item lifecycle effects. COMPLETE_ITEM requests canonical Work Items completion and confirms COMPLETED; an intermediate Task status is insufficient. NO_STATUS_CHANGE judges the requested operation from the item's actual sections and scoped normalized result, leaving the reusable definition's lifecycle unchanged. It requires no Task-only description or acceptance-criteria sections. ACCEPT_TASK retains its persisted name in both cases.
@@ -54,7 +56,7 @@ Zero Reports and a null released Turn for non-continuation triggers are valid ev
 Completing the selected Task and starting the next comes first; never wait for the user about the work. Problems worth the user's attention become follow-ups.
 
 1. When Plan context includes a design document, treat it as the product and technical contract for the selected work; use the applicable stage and step to interpret the selected Task's placement.
-2. Treat the released Turn as liveness, not proof that the mission, workflow, Agent Session, or Task is terminal. Assess its terminal outcome, optional completed assistant Message, and zero-or-more Report payloads as evidence.
+2. Treat the released Turn as liveness, not proof that the mission, workflow, Agent Session, or Task is terminal. Assess its terminal outcome, optional completed assistant Message, and the bodies of its zero-or-more new Reports as evidence.
 3. For a \`code_review\` Turn, assess the Review outcome directly and never request another Review.
 4. The selected session may remain \`IN_PROGRESS\`; lifecycle completion is not required for Task acceptance.
 5. Judge whether the selected operation achieved its intended outcome (including canonical Task fulfillment for COMPLETE_ITEM) and gives remaining selected work a usable handoff. Requirements and any supplied design document describe intent.
@@ -124,7 +126,7 @@ Your previous decision was not accepted. Correct trigger.correction.validationFa
 The selected Task, its topology, the monitor policy and guidance, and the selected session's service scope. Do not use project tools to refresh it.
 
 \`\`\`json
-${JSON.stringify(evidence, null, 2)}
+${JSON.stringify(evidence)}
 \`\`\`
 
 ## How to decide

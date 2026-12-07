@@ -669,7 +669,9 @@ describe('monitor_event', () => {
       globalThis.Response.json({ data: reviewWithCheck }),
     );
 
-    expect(JSON.stringify(payload)).toContain('"checksLeftForUser":[{"key":"migration"');
+    // Listed as new without its body; acceptance still reads it from Reports.
+    expect(JSON.stringify(payload)).toContain(`"id":"${REVIEW_ID}","reportType":"REVIEW"`);
+    expect(JSON.stringify(payload)).not.toContain('checksLeftForUser');
     await expect(send(accept)).rejects.toMatchObject({
       findings: [{ code: 'FOLLOW_UP_MISSING' }],
     });

@@ -18,7 +18,10 @@ import {
 } from '@hey-hey/contracts/agent-bridge';
 import { buildCodeReviewRequest } from '../../review-subagent/review-request';
 import { reviewRuntimeCatalogIssue, reviewTurnRuntime } from '../coordinator-runtime';
-import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
+import {
+  describeSettledWithoutDecision,
+  type TaskMonitorDecisionStore,
+} from '../task-monitor-decision-store';
 import {
   toTaskMonitorReviewLifecycleMessage,
   toTaskMonitorSupervisionMessage,
@@ -711,7 +714,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       }
       return this.failed(
         effect,
-        `Task Monitor coordinator settled without a decision (${result.terminalOutcome}).`,
+        describeSettledWithoutDecision('Task Monitor coordinator', result),
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Task Monitor supervision failed.';
