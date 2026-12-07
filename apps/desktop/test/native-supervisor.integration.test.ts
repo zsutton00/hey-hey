@@ -130,8 +130,8 @@ function watch(app: NativeSupervisor, profile: string) {
     }
     if (state.kind === 'starting' || state.kind === 'failed') {
       for (const step of SERVICE_STEPS) {
-        if (state.steps[step].phase !== previous[step].phase) {
-          steps.push(`${step}:${state.steps[step].phase}`);
+        if (state.steps[step] !== previous[step]) {
+          steps.push(`${step}:${state.steps[step]}`);
         }
       }
       previous = state.steps;
@@ -428,7 +428,7 @@ test(
     // The step that failed is marked failed; none is left in progress.
     const failedState = app.state;
     assert.ok(failedState.kind === 'failed');
-    assert.ok(SERVICE_STEPS.every((step) => failedState.steps[step].phase !== 'started'));
+    assert.ok(SERVICE_STEPS.every((step) => failedState.steps[step] !== 'started'));
     assert.equal(await accepts(await webPort(profile)), false);
     const prompt = await app.troubleshootingPrompt();
     assert.ok(prompt?.savedPath);

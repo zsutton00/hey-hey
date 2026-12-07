@@ -173,11 +173,11 @@ async function exists(path: string): Promise<boolean> {
 
 /** Startup fails only inside the step that was running, so that step is the one that failed. */
 function failRunningStep(steps: ServiceSteps): ServiceSteps {
-  const running = SERVICE_STEPS.find((step) => steps[step].phase === 'started');
+  const running = SERVICE_STEPS.find((step) => steps[step] === 'started');
   if (running === undefined) {
     return steps;
   }
-  return { ...steps, [running]: { ...steps[running], phase: 'failed' } };
+  return { ...steps, [running]: 'failed' };
 }
 
 /**
@@ -223,8 +223,8 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
       (text) => process.stdout.write(`${text}\n`),
       async () => join(this.workerRoot('cli'), 'docs'),
       {
-        fallback: 'open View startup details again',
-        again: 'It is also under View startup details in the Hey Hey startup window.',
+        fallback: 'copy it from the Hey Hey startup window',
+        again: 'It is also shown in the Hey Hey startup window.',
       },
       {
         name: 'the Hey Hey desktop app',
@@ -633,8 +633,7 @@ export class NativeSupervisor extends EventEmitter<{ change: [SupervisorState] }
 
   /** Records a step's progress and, while startup runs, tells the state's listeners. */
   private reportStep(step: ServiceStep, phase: 'started' | 'ready'): void {
-    const startedAt = phase === 'started' ? Date.now() : this.steps[step].startedAt;
-    this.steps = { ...this.steps, [step]: { phase, startedAt } };
+    this.steps = { ...this.steps, [step]: phase };
     if (this.state.kind === 'starting') {
       this.show({ ...this.state, steps: this.steps });
     }

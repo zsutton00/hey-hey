@@ -1,11 +1,6 @@
 import type { NativeStartupStage } from '@hey-hey/cli/local-supervisor';
 import type { StartupFailure, SupervisorState } from './native-supervisor.ts';
-import {
-  SERVICE_STEPS,
-  type ServicePhase,
-  type ServiceStep,
-  type ServiceStepProgress,
-} from './service-steps.ts';
+import { SERVICE_STEPS, type ServicePhase, type ServiceStep } from './service-steps.ts';
 
 /** Rows for the setup that runs before the services start. */
 export type SetupStepId = 'database' | 'model';
@@ -17,17 +12,16 @@ export interface StartupStep {
   label: string;
   status: StepStatus;
   note?: string;
-  /** Epoch milliseconds when a running service step started. Set only while that step runs. */
-  startedAt?: number;
 }
 
 /** Everything the isolated startup window renders. It holds no paths beyond the saved evidence. */
 export interface StartupView {
   heading: string;
-  stage: NativeStartupStage | null;
   steps: StartupStep[];
   /** Live download amount while the model step runs. */
   progress: string | null;
+  /** Measured share of the file being downloaded; null when its size is unknown. */
+  downloadFraction: number | null;
   failure: (StartupFailure & { promptOffered: boolean }) | null;
   ready: boolean;
 }
@@ -68,15 +62,6 @@ const SERVICE_STATUS: Record<ServicePhase, StepStatus> = {
   failed: 'failed',
 };
 
-/** Formats a running step's elapsed time: seconds, then minutes and seconds. */
-export function formatElapsed(milliseconds: number): string {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  if (seconds < 60) {
-    return `${String(seconds)}s`;
-  }
-  return `${String(Math.floor(seconds / 60))}m ${String(seconds % 60).padStart(2, '0')}s`;
-}
-
 function megabytes(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
@@ -89,14 +74,6 @@ function stepStatus(index: number, currentIndex: number, failed: boolean): StepS
     return 'waiting';
   }
   return failed ? 'failed' : 'current';
-}
-
-function serviceRow(step: ServiceStep, progress: ServiceStepProgress): StartupStep {
-  const status = SERVICE_STATUS[progress.phase];
-  if (status === 'current' && progress.startedAt !== null) {
-    return { id: step, label: STEP_LABELS[step], status, startedAt: progress.startedAt };
-  }
-  return { id: step, label: STEP_LABELS[step], status };
 }
 
 /**
@@ -112,13 +89,13 @@ export function startupView(state: SupervisorState): StartupView {
       ready && state.modelDownloaded ? ['database', 'model'] : ['database'];
     return {
       heading,
-      stage: null,
       steps: [...setup, ...SERVICE_STEPS].map((id) => ({
         id,
         label: STEP_LABELS[id],
         status: 'complete',
       })),
       progress: null,
+      downloadFraction: null,
       failure: null,
       ready,
     };
@@ -134,7 +111,9 @@ export function startupView(state: SupervisorState): StartupView {
       ? { id, label: STEP_LABELS[id], status, note: MODEL_NOTE }
       : { id, label: STEP_LABELS[id], status };
   });
-  const serviceRows = SERVICE_STEPS.map((step) => serviceRow(step, state.steps[step]));
+  const serviceRows = SERVICE_STEPS.map(
+    (id): StartupStep => ({ id, label: STEP_LABELS[id], status: SERVICE_STATUS[state.steps[id]] }),
+  );
 
   const detail = state.kind === 'starting' ? state.detail : null;
   const progress =
@@ -146,9 +125,9 @@ export function startupView(state: SupervisorState): StartupView {
 
   return {
     heading,
-    stage: state.stage,
     steps: [...setupRows, ...serviceRows],
     progress,
+    downloadFraction: detail?.bytesTotal ? detail.bytesDone / detail.bytesTotal : null,
     failure: failed
       ? {
           ...state.failure,

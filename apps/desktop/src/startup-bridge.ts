@@ -12,7 +12,7 @@ export const STARTUP_CHANNELS = {
   copyPrompt: 'startup:copy-prompt',
 } as const;
 
-/** What View startup details shows: the failure plus, once offered, the troubleshooting prompt. */
+/** What a failed startup shows: the failure plus, once offered, the troubleshooting prompt. */
 export interface StartupDetails {
   view: StartupView;
   prompt: Pick<PreparedPrompt, 'text' | 'headline' | 'savedPath' | 'saveFailure'> | null;

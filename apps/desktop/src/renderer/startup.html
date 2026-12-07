@@ -24,19 +24,17 @@
       <h1 id="heading">Setting up your workspace</h1>
       <section class="card" aria-label="Startup progress">
         <ol id="steps" class="steps" aria-live="polite"></ol>
+        <progress
+          id="bar"
+          class="progress"
+          max="1"
+          value="0"
+          aria-label="Startup progress"
+        ></progress>
         <section id="details" class="details" hidden></section>
-        <footer class="footer">
-          <button id="retry" type="button" hidden>Try again</button>
+        <footer id="actions" class="footer" hidden>
+          <button id="retry" type="button">Try again</button>
           <button id="clean-up" type="button" hidden>Clean up and retry</button>
-          <button
-            id="startup-details"
-            class="details-toggle"
-            type="button"
-            aria-expanded="false"
-            aria-controls="details"
-          >
-            View startup details
-          </button>
         </footer>
       </section>
     </main>
