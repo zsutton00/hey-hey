@@ -1,4 +1,5 @@
 import type { TaskMonitorPromptPayload } from '@hey-hey/contracts/agent-bridge';
+import { MINOR_PROBLEM_DEFINITION } from '../prompts/common';
 import { EARLIER_REPORT_WINDOW, type TaskMonitorCanonicalEvidence } from './task-monitor-evidence';
 
 export const buildTaskMonitorPrompt = (
@@ -60,8 +61,8 @@ Completing the selected Task and starting the next comes first; never wait for t
 3. For a \`code_review\` Turn, assess the Review outcome directly and never request another Review.
 4. The selected session may remain \`IN_PROGRESS\`; lifecycle completion is not required for Task acceptance.
 5. Judge whether the selected operation achieved its intended outcome (including canonical Task fulfillment for COMPLETE_ITEM) and gives remaining selected work a usable handoff. Requirements and any supplied design document describe intent.
-6. Choose \`REQUEST_CHANGES\` when the work caused a problem, a check failed, a check the run could perform was skipped, or this or a later selected Task needs something fixed to work, even if the problem existed before.
-7. Anything else worth the user's attention, including an existing defect or Contract breach, a check the run cannot perform, or work that would widen the Task's scope, does not withhold \`ACCEPT_TASK\`: record it with \`RECORD_FOLLOW_UP\` before your decision, reusing any \`key\` in \`followUps\` or a Review's \`checksLeftForUser\`.
+6. Choose \`REQUEST_CHANGES\` when the work caused a problem that is not minor, a check failed, a check the run could perform was skipped, or this or a later selected Task needs something fixed to work, even if the problem existed before. ${MINOR_PROBLEM_DEFINITION}
+7. Anything else worth the user's attention, including a minor problem the work caused, an existing defect or Contract breach, a check the run cannot perform, or work that would widen the Task's scope, does not withhold \`ACCEPT_TASK\`: record it with \`RECORD_FOLLOW_UP\` before your decision, reusing any \`key\` in \`followUps\` or a Review's \`checksLeftForUser\`.
 8. Treat Review mode as an admissibility constraint, not a routing instruction. Under \`REQUIRE_REVIEW\`, do not choose \`ACCEPT_TASK\` until the released evidence is a successfully completed Review canonically requested for the current selected work. Under \`AGENT_DECIDES\`, direct acceptance remains available when the evidence supports it.
 9. When the Turn ends on a question or blocker, search the project first: if it records the answer, choose \`REQUEST_CHANGES\` with guidance giving the answer and mentioning its source entities. Otherwise decide it yourself: give your choice in that guidance and record what you searched, what you chose and why as a follow-up.
 10. Work that needs access, an answer or an environment the run lacks does not withhold \`ACCEPT_TASK\` once everything else is done: record what was left undone as a follow-up.

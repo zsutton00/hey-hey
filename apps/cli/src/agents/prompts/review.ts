@@ -1,4 +1,8 @@
-import { buildServicesContextBlock, type ServicesContextInput } from './common';
+import {
+  buildServicesContextBlock,
+  MINOR_PROBLEM_DEFINITION,
+  type ServicesContextInput,
+} from './common';
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
 import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
@@ -40,7 +44,7 @@ This context informs the assessment. It does not permit edits or expand approved
 
 /** How a cited requirement is judged. */
 const REQUIREMENT_ROW_RULES = [
-  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong, No evidence when you could not verify it.",
+  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong in more than a minor way, No evidence when you could not verify it.",
   '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies; on a Not met row, put this after what is missing or wrong and its cause.',
   '- The citation says what to check. It is not evidence.',
   '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
@@ -217,6 +221,8 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       '',
       'Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
       '',
+      `${MINOR_PROBLEM_DEFINITION} Still file a minor problem as a rated finding, but it does not make a row (task outcome, acceptance criterion or Feature requirement) Not met: judge the row on everything else, lead with that result and name the finding at the end.`,
+      '',
       'The evidence on every Not met row (task outcome, acceptance criterion or Feature requirement) must explain the result on its own. Begin with what is missing or wrong. State the concrete condition that causes it, including any limit or value involved, so the reader does not have to open a finding to understand it. When a finding covers the failure, name it by the exact title it has in this report, not by number. A row with no finding explains the gap by itself; do not file a finding just to have one to name. Put anything that passed afterwards, only as far as it helps the reader, and leave out checks that did not affect the result.',
     ].join('\n'),
   );
@@ -232,7 +238,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       '',
       'When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.',
       '',
-      'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Report missing, skipped and failed checks in the reply. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user: name it in the reply with what they can do to verify it, and list it in the report\'s `checksLeftForUser`. A failed check, or a runnable check the session skipped, is instead a finding that needs correction.',
+      'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user: name it in the reply with what they can do to verify it, and list it in the report\'s `checksLeftForUser`. A failed check, or a runnable check the session skipped, is instead a finding that needs correction.',
     ].join('\n'),
   );
 
