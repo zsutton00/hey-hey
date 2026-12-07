@@ -299,7 +299,7 @@ describe("Task Monitor waiting on a judgment while paused", () => {
       "Tasks",
       "Task Monitor",
       "Active Session",
-      "Follow-ups",
+      "Follow-ups0",
     ]);
     await waitFor(() =>
       expect(screen.getByTestId("task-monitor-inspector-pane")).toHaveAttribute(
