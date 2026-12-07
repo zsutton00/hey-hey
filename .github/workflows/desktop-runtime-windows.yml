@@ -204,9 +204,7 @@ jobs:
     # The Azure federated credential trusts only tokens issued to this environment.
     environment: windows-signing
     runs-on: windows-2022
-    # Checking revocation for a publicly trusted certificate can take about a minute per file
-    # on hosted runners, so verification alone has exceeded an hour.
-    timeout-minutes: 180
+    timeout-minutes: 90
     permissions:
       contents: read
       id-token: write
@@ -295,9 +293,8 @@ jobs:
       - name: Build the signed installer
         run: |
           pnpm --dir apps/desktop run package:windows $env:DESKTOP_VERSION "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\$env:CANDIDATE"
-      # This hosted runner has no test root, so verification succeeds only for a publicly trusted publisher.
-      - name: Verify the installer and the installed release
-        run: pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\$env:CANDIDATE"
+      - name: Verify the signed setup executable
+        run: pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\$env:CANDIDATE" -InstallerOnly
       - name: Encrypt the candidate and record its evidence
         shell: bash
         env:

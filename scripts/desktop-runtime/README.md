@@ -107,11 +107,11 @@ environment variables (no secrets): `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
 issues short-lived certificates, so nothing pins a thumbprint. Verification
 relies on the runner's root store, which holds no test root.
 
-CI installs silently under the runner account and verifies Authenticode on the
-installer and every installed EXE, DLL and native addon, including the
-uninstaller. All of them must share the installer's publisher. It also checks
-the installed manifest and Start menu target, and that default uninstall
-preserves data.
+The signing job verifies the setup executable's digest and Authenticode signature
+before uploading it. Verify the installed binaries and exercise install, update
+and uninstall during Windows release qualification. The `windows-test/**`
+workflow still runs the automated installer lifecycle checks on the test-signed
+build.
 
 The artifact `heyhey-windows-candidate-VERSION-win32-x64` is kept for 90 days.
 It holds the candidate encrypted to the owner's artifact certificate (a
@@ -120,9 +120,9 @@ It holds the candidate encrypted to the owner's artifact certificate (a
 - the signed setup EXE;
 - `build.json` (version, source revision and installer SHA-256);
 - the finalized runtime manifest;
-- `signatures.json` (publisher, issuer, timestamp authority and SHA-256 for
-  each signed file);
-- the Windows SDK verification transcript.
+- `signatures.json` (publisher, issuer, timestamp authority and SHA-256 of the
+  setup executable);
+- the Windows SDK verification transcript for the setup executable.
 
 `candidate.json` repeats the build record and adds the run, the SHA-256 of the
 archive and of the tar inside it, and the publisher, so promotion can match the

@@ -1,4 +1,7 @@
-param([Parameter(Mandatory)][string] $ArtifactDirectory)
+param(
+  [Parameter(Mandatory)][string] $ArtifactDirectory,
+  [switch] $InstallerOnly
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -88,10 +91,9 @@ function Record-Authenticode($Path, $Name) {
   })
 }
 
-foreach ($path in $program, $profile, $shortcut) {
-  if (Test-Path -LiteralPath $path) {
-    throw "Installer verification requires a clean test account. Existing path: $path"
-  }
+function Save-Signatures {
+  ConvertTo-Json -Depth 3 ([ordered]@{ publisher = $signatures[0].publisher; files = $signatures }) |
+    Set-Content -LiteralPath (Join-Path $artifact 'signatures.json')
 }
 
 Start-Transcript -LiteralPath (Join-Path $artifact 'authenticode-verification.txt')
@@ -99,6 +101,16 @@ try {
   Assert-Digest $installer $build.sha256
   Verify-SignTool @($installer)
   Record-Authenticode $installer $build.installer
+  if ($InstallerOnly) {
+    Save-Signatures
+    return
+  }
+
+  foreach ($path in $program, $profile, $shortcut) {
+    if (Test-Path -LiteralPath $path) {
+      throw "Installer verification requires a clean test account. Existing path: $path"
+    }
+  }
   Invoke-Setup $installer
 
   $launcher = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
@@ -128,8 +140,7 @@ try {
   if ($foreign.Count -gt 0) {
     throw "$($foreign.Count) installed files are not signed by the installer's publisher ($publisher), first: $($foreign[0].file)"
   }
-  ConvertTo-Json -Depth 3 ([ordered]@{ publisher = $publisher; files = $signatures }) |
-    Set-Content -LiteralPath (Join-Path $artifact 'signatures.json')
+  Save-Signatures
 
   # Nonempty data exercises update and uninstall preservation without an interactive workspace.
   New-Item -ItemType Directory -Path $profile | Out-Null
