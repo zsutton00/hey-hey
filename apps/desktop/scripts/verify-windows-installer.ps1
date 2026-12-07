@@ -54,8 +54,26 @@ $signatures = [System.Collections.Generic.List[object]]::new()
 
 # Verification trusts the machine's root store and never a pinned certificate: Artifact Signing
 # issues a new short-lived certificate for every signing run.
-function Verify-Authenticode($Path, $Name) {
-  & $env:HEYHEY_WINDOWS_SIGNTOOL verify /pa /all /v /tw $Path
+# One SignTool process per file took over an hour for a release install, so files are verified in
+# batches that stay under the Windows command-line limit.
+function Verify-SignTool([string[]] $Paths) {
+  $batch = [System.Collections.Generic.List[string]]::new()
+  $length = 0
+  foreach ($path in $Paths) {
+    if ($batch.Count -gt 0 -and $length + $path.Length -gt 24000) {
+      & $env:HEYHEY_WINDOWS_SIGNTOOL verify /pa /all /tw $batch.ToArray()
+      $batch.Clear()
+      $length = 0
+    }
+    $batch.Add($path)
+    $length += $path.Length + 3
+  }
+  if ($batch.Count -gt 0) {
+    & $env:HEYHEY_WINDOWS_SIGNTOOL verify /pa /all /tw $batch.ToArray()
+  }
+}
+
+function Record-Authenticode($Path, $Name) {
   $signature = Get-AuthenticodeSignature -LiteralPath $Path
   if ($signature.Status -ne 'Valid') {
     throw "Authenticode status $($signature.Status) for ${Name}: $($signature.StatusMessage)"
@@ -79,7 +97,8 @@ foreach ($path in $program, $profile, $shortcut) {
 Start-Transcript -LiteralPath (Join-Path $artifact 'authenticode-verification.txt')
 try {
   Assert-Digest $installer $build.sha256
-  Verify-Authenticode $installer $build.installer
+  Verify-SignTool @($installer)
+  Record-Authenticode $installer $build.installer
   Invoke-Setup $installer
 
   $launcher = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
@@ -93,9 +112,17 @@ try {
   }
   Assert-Digest $manifest (Get-FileHash -LiteralPath $installedManifest -Algorithm SHA256).Hash
   & node (Join-Path $PSScriptRoot '../../../scripts/desktop-runtime/manifest.mjs') verify (Split-Path $manifest) $build.version
-  Get-ChildItem -LiteralPath $program -File -Recurse |
+  $installed = @(Get-ChildItem -LiteralPath $program -File -Recurse |
     Where-Object Extension -in '.exe', '.dll', '.node' |
-    ForEach-Object { Verify-Authenticode $_.FullName $_.FullName.Substring($program.Length + 1) }
+    ForEach-Object FullName)
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  Verify-SignTool $installed
+  Write-Output "SignTool verified $($installed.Count) installed files in $([int]$timer.Elapsed.TotalSeconds) s."
+  $timer.Restart()
+  foreach ($path in $installed) {
+    Record-Authenticode $path $path.Substring($program.Length + 1)
+  }
+  Write-Output "Read $($installed.Count) installed signatures in $([int]$timer.Elapsed.TotalSeconds) s."
   $publisher = $signatures[0].publisher
   $foreign = @($signatures | Where-Object { $_.publisher -ne $publisher })
   if ($foreign.Count -gt 0) {

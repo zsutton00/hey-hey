@@ -204,7 +204,9 @@ jobs:
     # The Azure federated credential trusts only tokens issued to this environment.
     environment: windows-signing
     runs-on: windows-2022
-    timeout-minutes: 90
+    # Checking revocation for a publicly trusted certificate can take about a minute per file
+    # on hosted runners, so verification alone has exceeded an hour.
+    timeout-minutes: 180
     permissions:
       contents: read
       id-token: write
