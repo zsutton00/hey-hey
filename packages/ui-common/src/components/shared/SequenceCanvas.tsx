@@ -7,6 +7,8 @@ import {
   DIAGRAM_DRAWING_ATTRIBUTES,
   diagramDrawingFontSx,
 } from "./diagramDrawing";
+import { formatDiagramSemanticLabel } from "./diagramElementDirectLinks";
+import { getDiagramRoleIcon } from "./diagramElementRoles";
 import {
   describeSequenceMessage,
   type SequenceMessage,
@@ -14,7 +16,7 @@ import {
 } from "./sequenceDiagram";
 
 const PADDING = 16;
-const COLUMN_WIDTH = 176;
+const COLUMN_WIDTH = 200;
 const LABEL_LINE_HEIGHT = 20;
 const LABEL_GAP = 4;
 /** Horizontal padding and border around a group label's text. */
@@ -23,17 +25,59 @@ const LABEL_CHROME = 18;
 const LABEL_CHAR_WIDTH = 13;
 const BAND_HEIGHT = 26;
 const BAND_GAP = 6;
-const HEAD_HEIGHT = 44;
 const HEAD_INSET = 10;
-const ROW_HEIGHT = 52;
+const ICON_SIZE = 32;
+const ICON_GAP = 4;
+const NAME_FONT_SIZE = 14;
+const NAME_LINE_HEIGHT = 18;
+const ROLE_LINE_HEIGHT = 16;
+const HEAD_BOTTOM_GAP = 10;
+const CAPTION_FONT_SIZE = 13;
+const CAPTION_LINE_HEIGHT = 18;
+/** Space either side of a caption, so it never touches a lifeline. */
+const CAPTION_INSET = 4;
 const ROW_TOP_GAP = 8;
-const ARROW_OFFSET = 32;
-const SELF_LOOP_WIDTH = 36;
+const CAPTION_ARROW_GAP = 6;
+const ROW_BOTTOM_GAP = 12;
+const SELF_LOOP_WIDTH = 64;
 const SELF_LOOP_HEIGHT = 14;
 const TAIL = 20;
 
-/** Solid fills only: selection and highlight never rely on transparency. */
-const SELECTED_ROW_COLOR = { light: "#dce9fb", dark: "#1f3047" };
+/**
+ * Generous average glyph widths of the bold name and semibold caption fonts.
+ * Overestimating only adds space; text is never cut to fit.
+ */
+const NAME_CHAR_WIDTH = 8;
+const CAPTION_CHAR_WIDTH = 7.5;
+
+/**
+ * Lines `text` takes when wrapped at spaces in `width` pixels. A word longer
+ * than a line breaks anywhere, as the drawing's `overflow-wrap` does.
+ */
+const estimateWrappedLines = (
+  text: string,
+  width: number,
+  charWidth: number,
+): number => {
+  const perLine = Math.max(Math.floor(width / charWidth), 1);
+  let lines = 1;
+  let used = 0;
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const length = [...word].length;
+    const needed = used === 0 ? length : used + 1 + length;
+    if (needed <= perLine) {
+      used = needed;
+      continue;
+    }
+    if (used > 0) {
+      lines += 1;
+    }
+    lines += Math.ceil(length / perLine) - 1;
+    used = length % perLine || perLine;
+  }
+  return lines;
+};
+
 /**
  * Solid light fills for each group color; the border and text take the theme's
  * group color, which reads at 4.5:1 or better on these fills.
@@ -59,30 +103,77 @@ const getGroupColors = (theme: Theme, color: DiagramGroupColor) => {
         : theme.palette.background.paper,
   };
 };
-const PARTICIPANT_COLOR = {
-  light: { fill: "#f4f6fa", border: "#9cacbf" },
-  dark: { fill: "#242a33", border: "#5b6878" },
+const LIFELINE_COLOR = { light: "#9cabb9", dark: "#6d7c91" };
+const CALL_COLOR = { light: "#263d5b", dark: "#c3d0e2" };
+const REPLY_COLOR = { light: "#526b81", dark: "#a3b3c6" };
+/** The selected message's caption and arrow. */
+const SELECTED_COLOR = { light: "#226c63", dark: "#7fcabd" };
+/** A called-out participant or message: text and arrow, never a box. */
+const HIGHLIGHT_COLOR = { light: "#2e7d32", dark: "#81c784" };
+const NUMBER_COLOR = { light: "#526b84", dark: "#9fb0c4" };
+const ROLE_COLOR = { light: "#52687e", dark: "#a3b3c6" };
+/** The first participant's icon takes the accent; the rest share one color. */
+const ICON_COLOR = {
+  first: { light: "#286962", dark: "#7fcabd" },
+  other: { light: "#456982", dark: "#9db8cc" },
 };
-const LIFELINE_COLOR = { light: "#899ab2", dark: "#6d7c91" };
-const MESSAGE_COLOR = { light: "#263d5b", dark: "#c3d0e2" };
 
 export const SEQUENCE_CANVAS_BACKGROUND = (theme: Theme): string =>
   theme.palette.background.paper;
+
+export interface SequenceRow {
+  top: number;
+  height: number;
+  /** The arrow's y, from the row's top. The caption sits above it. */
+  arrowOffset: number;
+}
 
 export interface SequenceGeometry {
   width: number;
   height: number;
   headTop: number;
-  rowsTop: number;
+  headHeight: number;
   /** One height per labeled group, in model order. */
   labelHeights: number[];
+  /** One row per message, in message order. */
+  rows: SequenceRow[];
   centerX: (index: number) => number;
 }
 
-/** Where the canvas draws everything, from participant and message order alone. */
+/** "3 Read report": what a caption shows, for estimating its lines. */
+const captionText = (message: SequenceMessage) =>
+  `${message.number} ${message.label}`;
+
+/** The caption's box: over the span it connects, or beside a self loop. */
+const captionBox = (
+  message: SequenceMessage,
+  centerX: SequenceGeometry["centerX"],
+) => {
+  if (message.isSelf) {
+    return { left: centerX(message.sourceIndex), width: COLUMN_WIDTH };
+  }
+  const source = centerX(message.sourceIndex);
+  const target = centerX(message.targetIndex);
+  return { left: Math.min(source, target), width: Math.abs(target - source) };
+};
+
+/**
+ * Where the canvas draws everything, from participant and message order and
+ * the length of their text. Names and captions wrap; rows grow to hold them.
+ */
 export const getSequenceGeometry = (model: SequenceModel): SequenceGeometry => {
   const columns = Math.max(model.participants.length, 1);
-  const width = PADDING * 2 + columns * COLUMN_WIDTH;
+  const centerX = (index: number) =>
+    PADDING + index * COLUMN_WIDTH + COLUMN_WIDTH / 2;
+  // A self message on the last participant draws its caption past the column.
+  const lastIndex = columns - 1;
+  const hasTrailingSelf = model.messages.some(
+    (message) => message.isSelf && message.sourceIndex === lastIndex,
+  );
+  const width =
+    PADDING * 2 +
+    columns * COLUMN_WIDTH +
+    (hasTrailingSelf ? COLUMN_WIDTH / 2 : 0);
 
   // Each labeled group takes its own row, wrapping within the drawing's width.
   const charsPerLine = Math.floor(
@@ -95,19 +186,53 @@ export const getSequenceGeometry = (model: SequenceModel): SequenceGeometry => {
   const labelRows = sum(labelHeights.map((height) => height + LABEL_GAP));
   const bandRows = model.bands.length > 0 ? BAND_HEIGHT + BAND_GAP : 0;
   const headTop = PADDING + labelRows + bandRows;
-  const rowsTop = headTop + HEAD_HEIGHT + ROW_TOP_GAP;
+
+  const nameLines = Math.max(
+    ...model.participants.map(({ name }) =>
+      estimateWrappedLines(
+        name,
+        COLUMN_WIDTH - HEAD_INSET * 2,
+        NAME_CHAR_WIDTH,
+      ),
+    ),
+    1,
+  );
+  const hasRoles = model.participants.some(({ role }) => role !== null);
+  const headHeight =
+    ICON_SIZE +
+    ICON_GAP +
+    nameLines * NAME_LINE_HEIGHT +
+    (hasRoles ? ROLE_LINE_HEIGHT : 0) +
+    HEAD_BOTTOM_GAP;
+
+  let top = headTop + headHeight + ROW_TOP_GAP;
+  const rows = model.messages.map((message): SequenceRow => {
+    const captionLines = estimateWrappedLines(
+      captionText(message),
+      captionBox(message, centerX).width - CAPTION_INSET * 2,
+      CAPTION_CHAR_WIDTH,
+    );
+    const arrowOffset =
+      ROW_TOP_GAP + captionLines * CAPTION_LINE_HEIGHT + CAPTION_ARROW_GAP;
+    const height =
+      arrowOffset + (message.isSelf ? SELF_LOOP_HEIGHT : 0) + ROW_BOTTOM_GAP;
+    const row = { top, height, arrowOffset };
+    top += height;
+    return row;
+  });
 
   return {
     width,
-    height: rowsTop + model.messages.length * ROW_HEIGHT + TAIL,
+    height: top + TAIL,
     headTop,
-    rowsTop,
+    headHeight,
     labelHeights,
-    centerX: (index) => PADDING + index * COLUMN_WIDTH + COLUMN_WIDTH / 2,
+    rows,
+    centerX,
   };
 };
 
-/** Participant head boxes, in canvas pixels, keyed by participant id. */
+/** Participant columns, in canvas pixels, keyed by participant id. */
 export const getSequenceParticipantRects = (
   model: SequenceModel,
 ): Map<string, { x: number; y: number; width: number; height: number }> => {
@@ -127,7 +252,7 @@ export const getSequenceParticipantRects = (
 
 export const SequenceLegend: React.FC = () => {
   const theme = useTheme();
-  const color = MESSAGE_COLOR[theme.palette.mode];
+  const mode = theme.palette.mode;
   const sample = (dashed: boolean) => (
     <Box
       component="svg"
@@ -141,7 +266,7 @@ export const SequenceLegend: React.FC = () => {
         y1={4}
         x2={22}
         y2={4}
-        stroke={color}
+        stroke={dashed ? REPLY_COLOR[mode] : CALL_COLOR[mode]}
         strokeWidth={2}
         strokeDasharray={dashed ? "5 3" : undefined}
       />
@@ -175,9 +300,9 @@ export const SequenceLegend: React.FC = () => {
 const messagePath = (
   message: SequenceMessage,
   geometry: SequenceGeometry,
-  index: number,
+  row: SequenceRow,
 ): string => {
-  const y = geometry.rowsTop + index * ROW_HEIGHT + ARROW_OFFSET;
+  const y = row.top + row.arrowOffset;
   const x1 = geometry.centerX(message.sourceIndex);
   if (message.isSelf) {
     const right = x1 + SELF_LOOP_WIDTH;
@@ -187,6 +312,29 @@ const messagePath = (
   const x2 = geometry.centerX(message.targetIndex);
   const end = x2 > x1 ? x2 - 2 : x2 + 2;
   return `M ${x1} ${y} H ${end}`;
+};
+
+type MessageTone = "call" | "reply" | "selected" | "highlighted";
+
+const messageTone = (
+  message: SequenceMessage,
+  isSelected: boolean,
+  isHighlighted: boolean,
+): MessageTone => {
+  if (isSelected) {
+    return "selected";
+  }
+  if (isHighlighted) {
+    return "highlighted";
+  }
+  return message.isReply ? "reply" : "call";
+};
+
+const TONE_COLORS: Record<MessageTone, { light: string; dark: string }> = {
+  call: CALL_COLOR,
+  reply: REPLY_COLOR,
+  selected: SELECTED_COLOR,
+  highlighted: HIGHLIGHT_COLOR,
 };
 
 export interface SequenceCanvasProps {
@@ -201,7 +349,8 @@ export interface SequenceCanvasProps {
 /**
  * The lifeline presentation of a Sequence Diagram: participants across the
  * top in order, messages top to bottom by position. Layout comes only from
- * participant and message order, never from saved coordinates.
+ * participant and message order, never from saved coordinates. Names and
+ * captions wrap in full; the drawing grows rather than cutting them short.
  */
 export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
   model,
@@ -211,11 +360,8 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
 }) => {
   const theme = useTheme();
   const mode = theme.palette.mode;
-  const markerId = `sequence-arrow-${useId().replace(/:/g, "")}`;
+  const markerPrefix = `sequence-arrow-${useId().replace(/:/g, "")}`;
   const geometry = getSequenceGeometry(model);
-  const messageColor = MESSAGE_COLOR[mode];
-  const participantColor = PARTICIPANT_COLOR[mode];
-  const highlightOutline = `2px solid ${theme.palette.success.main}`;
 
   if (model.participants.length === 0) {
     return (
@@ -294,7 +440,9 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
             data-group-color={group.color}
             data-first-participant={model.participants[group.firstIndex]?.id}
             data-last-participant={model.participants[group.lastIndex]?.id}
+            title={group.label}
             sx={{
+              boxSizing: "border-box",
               position: "absolute",
               top: geometry.headTop - BAND_HEIGHT - BAND_GAP,
               left: PADDING + group.firstIndex * COLUMN_WIDTH + HEAD_INSET / 2,
@@ -302,9 +450,8 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
                 (group.lastIndex - group.firstIndex + 1) * COLUMN_WIDTH -
                 HEAD_INSET,
               height: BAND_HEIGHT,
-              border: `1px solid ${colors.border}`,
-              borderRadius: 1,
-              bgcolor: colors.fill,
+              // A label over its participants with a rule beneath, not a box.
+              borderBottom: `1px solid ${colors.border}`,
               color: colors.text,
               fontSize: 12,
               fontWeight: 650,
@@ -324,7 +471,6 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
         aria-hidden
         width={geometry.width}
         height={geometry.height}
-        // Above the message rows so a selected row's fill never hides its arrow.
         sx={{
           position: "absolute",
           inset: 0,
@@ -333,17 +479,20 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
         }}
       >
         <defs>
-          <marker
-            id={markerId}
-            viewBox="0 0 10 10"
-            refX={9}
-            refY={5}
-            markerWidth={7}
-            markerHeight={7}
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 0 L 10 5 L 0 10 z" fill={messageColor} />
-          </marker>
+          {(Object.keys(TONE_COLORS) as MessageTone[]).map((tone) => (
+            <marker
+              key={tone}
+              id={`${markerPrefix}-${tone}`}
+              viewBox="0 0 10 10"
+              refX={9}
+              refY={5}
+              markerWidth={7}
+              markerHeight={7}
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" fill={TONE_COLORS[tone][mode]} />
+            </marker>
+          ))}
         </defs>
         {model.participants.map((participant) => (
           <line
@@ -351,77 +500,110 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
             data-testid="sequence-lifeline"
             x1={geometry.centerX(participant.index)}
             x2={geometry.centerX(participant.index)}
-            y1={geometry.headTop + HEAD_HEIGHT}
+            y1={geometry.headTop + geometry.headHeight}
             y2={geometry.height - PADDING / 2}
             stroke={LIFELINE_COLOR[mode]}
             strokeWidth={1}
             strokeDasharray="4 4"
           />
         ))}
-        {model.messages.map((message, index) => (
-          <path
-            key={message.id}
-            data-testid="sequence-message-arrow"
-            data-message-id={message.id}
-            data-reply={message.isReply ? "true" : "false"}
-            d={messagePath(message, geometry, index)}
-            fill="none"
-            stroke={messageColor}
-            strokeWidth={2}
-            strokeDasharray={message.isReply ? "6 4" : undefined}
-            markerEnd={`url(#${markerId})`}
-          />
-        ))}
+        {model.messages.map((message, index) => {
+          const tone = messageTone(
+            message,
+            message.id === selectedMessageId,
+            highlightedIds.has(message.id),
+          );
+          return (
+            <path
+              key={message.id}
+              data-testid="sequence-message-arrow"
+              data-message-id={message.id}
+              data-reply={message.isReply ? "true" : "false"}
+              d={messagePath(message, geometry, geometry.rows[index]!)}
+              fill="none"
+              stroke={TONE_COLORS[tone][mode]}
+              strokeWidth={2}
+              strokeDasharray={message.isReply ? "6 4" : undefined}
+              markerEnd={`url(#${markerPrefix}-${tone})`}
+            />
+          );
+        })}
       </Box>
       <Box
         component="ol"
         aria-label="Participants"
         sx={{ listStyle: "none", m: 0, p: 0 }}
       >
-        {model.participants.map((participant) => (
-          <Box
-            component="li"
-            key={participant.id}
-            data-testid="sequence-participant"
-            data-participant-id={participant.id}
-            data-highlighted={
-              highlightedIds.has(participant.id) ? "true" : "false"
-            }
-            sx={{
-              position: "absolute",
-              top: geometry.headTop,
-              left: PADDING + participant.index * COLUMN_WIDTH + HEAD_INSET,
-              width: COLUMN_WIDTH - HEAD_INSET * 2,
-              height: HEAD_HEIGHT,
-              display: "grid",
-              placeItems: "center",
-              px: 1,
-              border: `1px solid ${participantColor.border}`,
-              borderRadius: 1,
-              bgcolor: participantColor.fill,
-              fontSize: 13,
-              fontWeight: 650,
-              textAlign: "center",
-              overflow: "hidden",
-              outline: highlightedIds.has(participant.id)
-                ? highlightOutline
-                : undefined,
-              outlineOffset: 2,
-            }}
-          >
+        {model.participants.map((participant) => {
+          const RoleIcon = getDiagramRoleIcon(participant.role ?? "GENERIC");
+          const iconColor =
+            participant.index === 0 ? ICON_COLOR.first : ICON_COLOR.other;
+          return (
             <Box
-              component="span"
+              component="li"
+              key={participant.id}
+              data-testid="sequence-participant"
+              data-participant-id={participant.id}
+              data-highlighted={
+                highlightedIds.has(participant.id) ? "true" : "false"
+              }
               sx={{
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                maxWidth: "100%",
+                boxSizing: "border-box",
+                position: "absolute",
+                top: geometry.headTop,
+                left: PADDING + participant.index * COLUMN_WIDTH + HEAD_INSET,
+                width: COLUMN_WIDTH - HEAD_INSET * 2,
+                height: geometry.headHeight,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                textAlign: "center",
+                color: highlightedIds.has(participant.id)
+                  ? HIGHLIGHT_COLOR[mode]
+                  : undefined,
               }}
             >
-              {participant.name}
+              <RoleIcon
+                aria-hidden
+                data-testid="sequence-participant-icon"
+                sx={{
+                  width: ICON_SIZE,
+                  height: ICON_SIZE,
+                  flexShrink: 0,
+                  mb: `${ICON_GAP}px`,
+                  color: iconColor[mode],
+                }}
+              />
+              <Box
+                component="span"
+                data-testid="sequence-participant-name"
+                sx={{
+                  maxWidth: "100%",
+                  fontSize: NAME_FONT_SIZE,
+                  fontWeight: 700,
+                  lineHeight: `${NAME_LINE_HEIGHT}px`,
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {participant.name}
+              </Box>
+              {participant.role ? (
+                <Box
+                  component="span"
+                  data-testid="sequence-participant-role"
+                  sx={{
+                    fontSize: 12,
+                    fontWeight: 500,
+                    lineHeight: `${ROLE_LINE_HEIGHT}px`,
+                    color: ROLE_COLOR[mode],
+                  }}
+                >
+                  {formatDiagramSemanticLabel(participant.role)}
+                </Box>
+              ) : null}
             </Box>
-          </Box>
-        ))}
+          );
+        })}
       </Box>
       <Box
         component="ol"
@@ -430,43 +612,52 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
         sx={{ listStyle: "none", m: 0, p: 0 }}
       >
         {model.messages.map((message, index) => {
+          const row = geometry.rows[index]!;
           const description = describeSequenceMessage(
             message,
             model.participants,
           );
-          const left = Math.min(
-            geometry.centerX(message.sourceIndex),
-            geometry.centerX(message.targetIndex),
+          const isSelected = message.id === selectedMessageId;
+          const tone = messageTone(
+            message,
+            isSelected,
+            highlightedIds.has(message.id),
           );
-          const span = Math.abs(
-            geometry.centerX(message.targetIndex) -
-              geometry.centerX(message.sourceIndex),
-          );
+          const box = captionBox(message, geometry.centerX);
+          // Anchored to its arrow: a caption that wraps further grows upward
+          // into its own row's space, never over the arrow below it.
           const caption = (
             <Box
               component="span"
               data-testid="sequence-message-caption"
               sx={{
+                boxSizing: "border-box",
                 position: "absolute",
-                top: 6,
-                left: message.isSelf ? left + 8 : left,
-                width: message.isSelf ? COLUMN_WIDTH - 12 : span,
-                textAlign: message.isSelf ? "left" : "center",
-                fontSize: 13,
+                bottom: row.height - row.arrowOffset + CAPTION_ARROW_GAP,
+                left: box.left,
+                width: box.width,
+                px: `${CAPTION_INSET}px`,
+                textAlign: "center",
+                fontSize: CAPTION_FONT_SIZE,
                 fontWeight: 600,
-                color: messageColor,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
+                lineHeight: `${CAPTION_LINE_HEIGHT}px`,
+                color: TONE_COLORS[tone][mode],
+                whiteSpace: "normal",
+                overflowWrap: "anywhere",
               }}
             >
               <Box
                 component="span"
                 data-testid="sequence-message-number"
                 sx={{
+                  display: "inline-block",
                   mr: 0.5,
                   fontWeight: 750,
                   fontVariantNumeric: "tabular-nums",
+                  color:
+                    tone === "call" || tone === "reply"
+                      ? NUMBER_COLOR[mode]
+                      : "inherit",
                 }}
               >
                 {message.number}
@@ -474,7 +665,6 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
               {message.label}
             </Box>
           );
-          const isSelected = message.id === selectedMessageId;
 
           return (
             <Box
@@ -491,16 +681,10 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
               aria-label={description}
               sx={{
                 position: "absolute",
-                top: geometry.rowsTop + index * ROW_HEIGHT,
+                top: row.top,
                 left: 0,
                 width: geometry.width,
-                height: ROW_HEIGHT,
-                borderRadius: 1,
-                bgcolor: isSelected ? SELECTED_ROW_COLOR[mode] : undefined,
-                outline: highlightedIds.has(message.id)
-                  ? highlightOutline
-                  : undefined,
-                outlineOffset: -2,
+                height: row.height,
               }}
             >
               {onSelectMessage ? (

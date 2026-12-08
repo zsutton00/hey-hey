@@ -7797,9 +7797,10 @@ const getSequenceSteps = (
       child.creationIndex,
     ]),
   );
-  return graphData.steps.map(({ id, name }) => ({
+  return graphData.steps.map(({ id, name, sections }) => ({
     id,
     name,
+    sections,
     createdAt: createdAtById.get(id),
     creationIndex: creationIndexById.get(id),
   }));
@@ -8459,10 +8460,16 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         ([id, status]) => (status === "deleted" ? [id] : []),
       ),
     );
+    // A new Diagram's elements are all added, so they are drawn as authored.
     const changedIds = [
       ...changes.diffStatusByNodeId,
       ...changes.diffStatusByEdgeId,
-    ].flatMap(([id, status]) => (status === "deleted" ? [] : [id]));
+    ].flatMap(([id, status]) =>
+      status !== "deleted" &&
+      isWorkflowGraphDiffPresentation(status, presentationState)
+        ? [id]
+        : [],
+    );
 
     const sequenceHref = projection
       ? undefined

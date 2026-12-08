@@ -9,7 +9,10 @@ import {
   resolveDiagramGroupColors,
   resolveDiagramGroupMemberNodeId,
 } from "./diagramGroupBoundaries";
-import type { GraphWorkItem } from "./diagramElementMetadata";
+import {
+  getDiagramElementMetadata,
+  type GraphWorkItem,
+} from "./diagramElementMetadata";
 
 type Position = { x: number; y: number };
 
@@ -17,6 +20,8 @@ export interface SequenceParticipant {
   id: string;
   name: string;
   index: number;
+  /** The element role key (PERSON, DATABASE…), or null when none is set. */
+  role: string | null;
 }
 
 export interface SequenceMessage {
@@ -62,7 +67,7 @@ export interface SequenceModel {
  */
 export type SequenceParticipantSource = Pick<
   GraphWorkItem,
-  "id" | "name" | "createdAt"
+  "id" | "name" | "createdAt" | "sections"
 > & { creationIndex?: number | null };
 
 export interface SequenceModelInput {
@@ -116,6 +121,7 @@ export const orderSequenceParticipants = (
   const entries = steps.map((step, index) => ({
     id: step.id,
     name: step.name,
+    role: getDiagramElementMetadata(step)?.role ?? null,
     createdAt: step.createdAt,
     creationIndex: step.creationIndex,
     index,
@@ -128,10 +134,11 @@ export const orderSequenceParticipants = (
     .filter((entry) => entry.x === undefined)
     .sort(compareCreation);
 
-  return [...positioned, ...unpositioned].map(({ id, name }, index) => ({
+  return [...positioned, ...unpositioned].map(({ id, name, role }, index) => ({
     id,
     name,
     index,
+    role,
   }));
 };
 

@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
-import { blue, green, purple } from "@mui/material/colors";
+import { blue, green } from "@mui/material/colors";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -359,6 +359,200 @@ describe("Sequence Diagram presentation", () => {
       "Report store",
     ]);
     expect(messageTexts()).toEqual(EXPECTED_MESSAGES);
+  });
+
+  describe("with realistic participant names and captions", () => {
+    const EVENT_PARTICIPANTS = [
+      { id: "mapper", name: "Antigravity event mapper", role: "COMPONENT" },
+      {
+        id: "normalizer",
+        name: "Provider event normalizer",
+        role: "COMPONENT",
+      },
+      {
+        id: "dispatcher",
+        name: "Event dispatcher and run store",
+        role: "DATABASE",
+      },
+    ];
+    const EVENT_MESSAGES = [
+      {
+        id: "map",
+        from: "mapper",
+        to: "normalizer",
+        label: "Maps the raw event",
+      },
+      {
+        id: "deliver",
+        from: "normalizer",
+        to: "dispatcher",
+        label: "Delivers the normalized event",
+      },
+      {
+        id: "ack",
+        from: "dispatcher",
+        to: "normalizer",
+        label: "Acknowledges receipt (illustrative)",
+        reply: true,
+      },
+    ];
+    const roleSection = (role: string) =>
+      section("diagramElementMetadata", { role });
+
+    const savedEventGraph = () => ({
+      ...savedGraph([]),
+      steps: EVENT_PARTICIPANTS.map(({ id, name, role }) =>
+        item(id, name, "DIAGRAM_ELEMENT", [roleSection(role)]),
+      ),
+      edges: EVENT_MESSAGES.map((message, index) => ({
+        ...savedGraph([]).edges[0]!,
+        id: message.id,
+        sourceNodeId: message.from,
+        targetNodeId: message.to,
+        actionLabel: message.label,
+        messageOrder: index + 1,
+        transitionRole: message.reply
+          ? WorkflowTransitionRole.Return
+          : undefined,
+      })),
+      layout: {
+        nodes: EVENT_PARTICIPANTS.map(({ id }, index) => ({
+          node: { kind: "persistedWorkItem" as const, workItemId: id },
+          position: { x: index * 240, y: 0 },
+        })),
+      },
+    });
+
+    const eventPreview = (
+      <WorkflowGraphSurface
+        projection={{
+          projectedRoot: {
+            ...projectedRoot,
+            identity: { refType: "temporary", tempId: "diagram" },
+            sections: [{ key: "diagramMetadata", content: METADATA }],
+          },
+          children: EVENT_PARTICIPANTS.map(({ id, name, role }, index) => ({
+            identity: { refType: "temporary", tempId: id },
+            label: name,
+            name,
+            type: "DIAGRAM_ELEMENT",
+            sections: [{ key: "diagramElementMetadata", content: { role } }],
+            deleted: false,
+            creationIndex: index,
+          })),
+          incidentRelationships: EVENT_MESSAGES.map((message, index) => ({
+            identity: { refType: "temporary", tempId: message.id },
+            label: message.label,
+            source: { refType: "temporary", tempId: message.from },
+            target: { refType: "temporary", tempId: message.to },
+            edgeType: AgentEdgeType.Standard,
+            category: AgentEdgeCategory.Flow,
+            direction: AgentEdgeDirection.Forward,
+            actionLabel: message.label,
+            messageOrder: index + 1,
+            ...(message.reply
+              ? { transitionRole: WorkflowTransitionRole.Return }
+              : {}),
+            deleted: false,
+          })),
+          layoutSource: "authored",
+          effectiveLayout: { nodes: [] },
+        }}
+        currentElements={[]}
+        // What a Diagram CREATE review passes: everything added, drawn as authored.
+        diffElements={{
+          added: {
+            children: EVENT_PARTICIPANTS.map(({ id }) => ({
+              refType: "temporary" as const,
+              tempId: id,
+            })),
+            relationships: EVENT_MESSAGES.map(({ id }) => ({
+              refType: "temporary" as const,
+              tempId: id,
+            })),
+          },
+          changed: { children: [], relationships: [] },
+          deleted: { children: [], relationships: [] },
+        }}
+        presentationState="authored"
+        organizationId="org-1"
+        projectId="project-1"
+      />
+    );
+
+    const box = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return {
+        top: parseFloat(style.top),
+        left: parseFloat(style.left),
+        width: parseFloat(style.width),
+        height: parseFloat(style.height),
+      };
+    };
+
+    const expectReadable = () => {
+      const names = screen.getAllByTestId("sequence-participant-name");
+      expect(names.map((name) => name.textContent)).toEqual(
+        EVENT_PARTICIPANTS.map(({ name }) => name),
+      );
+      expect(
+        screen
+          .getAllByTestId("sequence-participant-role")
+          .map((role) => role.textContent),
+      ).toEqual(["Component", "Component", "Database"]);
+      const captions = screen.getAllByTestId("sequence-message-caption");
+      expect(captions.map((caption) => caption.textContent)).toEqual([
+        "1Maps the raw event",
+        "2Delivers the normalized event",
+        "3Acknowledges receipt (illustrative)",
+      ]);
+      // Nothing is cut short: every name and caption wraps in full.
+      for (const text of [...names, ...captions]) {
+        expect(text).not.toHaveStyle({ textOverflow: "ellipsis" });
+        expect(text).not.toHaveStyle({ whiteSpace: "nowrap" });
+      }
+
+      // Rows follow message order without overlapping.
+      const rows = screen.getAllByTestId("sequence-message").map(box);
+      rows.slice(1).forEach((row, index) => {
+        const previous = rows[index]!;
+        expect(row.top).toBeGreaterThanOrEqual(previous.top + previous.height);
+      });
+
+      // Each lifeline runs down the middle of its participant.
+      const lifelines = screen.getAllByTestId("sequence-lifeline");
+      screen.getAllByTestId("sequence-participant").forEach((head, index) => {
+        const { left, width } = box(head);
+        expect(Number(lifelines[index]!.getAttribute("x1"))).toBe(
+          left + width / 2,
+        );
+      });
+
+      expect(
+        screen
+          .getAllByTestId("sequence-message-arrow")
+          .map((arrow) => arrow.getAttribute("stroke-dasharray")),
+      ).toEqual([null, null, "6 4"]);
+    };
+
+    it("shows every name and caption in full in the saved Diagram", () => {
+      render(
+        inLightTheme(<WorkflowGraphSurface graphData={savedEventGraph()} />),
+      );
+      expectReadable();
+    });
+
+    it("shows every name and caption in full in a new Diagram's review preview", () => {
+      render(inLightTheme(eventPreview));
+      expectReadable();
+
+      // Everything in a new Diagram is new, so nothing is called out as such.
+      const marked = [
+        ...screen.getAllByTestId("sequence-participant"),
+        ...screen.getAllByTestId("sequence-message"),
+      ].filter((element) => element.dataset.highlighted === "true");
+      expect(marked).toEqual([]);
+    });
   });
 
   it("shows nested and overlapping groups by label instead of a band", () => {
@@ -1183,7 +1377,9 @@ describe("Sequence group colors", () => {
     const band = screen.getByTestId("sequence-group-band");
     expect(band).toHaveTextContent("Reporting");
     expect(band).toHaveAttribute("data-group-color", "purple");
-    expect(band).toHaveStyle({ backgroundColor: purple[50] });
+    expect(band).toHaveStyle({
+      borderBottomColor: createHeyTheme("light").palette.diagramGroups.purple,
+    });
 
     const labels = screen.getAllByTestId("sequence-group-label");
     expect(
