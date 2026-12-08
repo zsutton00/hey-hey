@@ -1919,7 +1919,7 @@ describe('session-runner-claude', () => {
     }
   });
 
-  it('lists same-tool requests with different inputs on one card with a decision per request', async () => {
+  const startGroupedRun = async (prompt: string) => {
     const onAgentOutput = vi.fn();
     const runner = new ClaudeAgentSessionRunner({
       localAgentEndpoint,
@@ -1930,7 +1930,7 @@ describe('session-runner-claude', () => {
       agentOutputOwner: createProviderTestAgentOutputOwner(onAgentOutput),
     });
     const session = makeSession();
-    const runPromise = runner.runPrompt({ session, prompt: 'Search the web.' });
+    const runPromise = runner.runPrompt({ session, prompt });
     await waitForPermissionHandler();
 
     const emitted = () =>
@@ -1963,6 +1963,12 @@ describe('session-runner-claude', () => {
           deciderUserId: 'user-1',
         }),
       });
+
+    return { session, runPromise, cards, joinedRows, decide };
+  };
+
+  it('lists same-tool requests with different inputs on one card with a decision per request', async () => {
+    const { runPromise, cards, joinedRows, decide } = await startGroupedRun('Search the web.');
 
     const alpha = { query: 'alpha', mode: 'standard' };
     const beta = { query: 'beta', mode: 'standard' };
@@ -2001,6 +2007,35 @@ describe('session-runner-claude', () => {
     const deltaRequestId = (cards()[1]!.payload!['permission_request'] as { id: string }).id;
     await decide(deltaRequestId, 'approve');
     await expect(deltaPromise).resolves.toMatchObject({ behavior: 'allow' });
+
+    await waitForEventHandler();
+    emitClaudeEvent({ type: 'result' });
+    await runPromise;
+  });
+
+  it('lists pending page fetches on one card showing each whole URL', async () => {
+    const { runPromise, cards, joinedRows, decide } = await startGroupedRun('Read the docs.');
+
+    const prompt = 'Summarise the page. '.repeat(20);
+    const first = { url: 'https://example.com/docs', prompt };
+    const long = { url: `https://example.com/search?q=${'long-'.repeat(80)}end`, prompt };
+    const firstPromise = permissionRequestHandler!('WebFetch', first);
+    const longPromise = permissionRequestHandler!('WebFetch', long);
+    await vi.waitFor(() => expect(joinedRows()).toHaveLength(1));
+
+    expect(cards()).toHaveLength(1);
+    const cardRequestId = (cards()[0]!.payload!['permission_request'] as { id: string }).id;
+    const [longRow] = joinedRows();
+    expect(longRow).toMatchObject({
+      cardRequestId,
+      cardDescription: first.url,
+      description: long.url,
+    });
+
+    await decide(longRow!['requestId']!, 'approve');
+    await expect(longPromise).resolves.toEqual({ behavior: 'allow', updatedInput: long });
+    await decide(cardRequestId, 'deny');
+    await expect(firstPromise).resolves.toMatchObject({ behavior: 'deny' });
 
     await waitForEventHandler();
     emitClaudeEvent({ type: 'result' });

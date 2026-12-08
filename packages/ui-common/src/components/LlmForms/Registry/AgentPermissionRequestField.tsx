@@ -517,6 +517,8 @@ const approvalExplanation = (toolName: string): string => {
       return "Approving lets the agent connect to that host.";
     case "WebSearch":
       return "Approving lets the agent run that search.";
+    case "WebFetch":
+      return "Approving lets the agent fetch that page.";
     default:
       return `Approving lets the agent make that ${toolName} request.`;
   }

@@ -11,11 +11,14 @@ const MAX_DESCRIPTION_LENGTH = 200;
  * `host` is the expected field, and the summary fallback covers any other
  * shape until real `coalesce_decision` logs confirm it.
  */
-const GROUPED_PERMISSION_TOOLS: Readonly<Record<string, { descriptiveFields: readonly string[] }>> =
-  {
-    WebSearch: { descriptiveFields: ['query'] },
-    SandboxNetworkAccess: { descriptiveFields: ['host'] },
-  };
+const GROUPED_PERMISSION_TOOLS: Readonly<
+  Record<string, { descriptiveFields: readonly string[]; showInFull?: boolean }>
+> = {
+  WebSearch: { descriptiveFields: ['query'] },
+  SandboxNetworkAccess: { descriptiveFields: ['host'] },
+  // An approval must cover exactly the address shown.
+  WebFetch: { descriptiveFields: ['url'], showInFull: true },
+};
 
 export function isGroupedPermissionTool(toolName: string): boolean {
   return Object.hasOwn(GROUPED_PERMISSION_TOOLS, toolName);
@@ -26,11 +29,16 @@ export function describeGroupedPermissionRequest(
   toolName: string,
   input: Readonly<Record<string, unknown>> | null,
 ): string {
-  const fields = GROUPED_PERMISSION_TOOLS[toolName]?.descriptiveFields ?? [];
+  const tool = GROUPED_PERMISSION_TOOLS[toolName];
+  const fields = tool?.descriptiveFields ?? [];
   const values = fields
     .map((field) => input?.[field])
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     .map((value) => value.trim());
+  if (tool?.showInFull && values.length > 0) {
+    return values.join(', ');
+  }
+
   const description =
     values.length > 0
       ? values.join(', ')
