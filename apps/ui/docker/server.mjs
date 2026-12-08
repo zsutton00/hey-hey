@@ -210,6 +210,7 @@ async function writeRuntimeConfig() {
     localAgentPort: readRuntimeValue("VITE_LOCAL_AGENT_PORT", ""),
     botCheckSiteKey: readRuntimeValue("VITE_BOT_CHECK_SITE_KEY", ""),
     macDownloadUrl: readRuntimeValue("VITE_MAC_DOWNLOAD_URL", ""),
+    windowsDownloadUrl: readRuntimeValue("VITE_WINDOWS_DOWNLOAD_URL", ""),
   };
 
   const runtimeConfigContent = `window.__HEY_HEY_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify(

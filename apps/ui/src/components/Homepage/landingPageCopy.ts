@@ -71,9 +71,18 @@ export const landingPageCopy = {
       "Connect plans, decisions, workflows, conversations, and implementation in one living graph. Agents help build and maintain your structure as the project changes.",
     entryLabel: "Get started",
     download: {
-      label: "Download for Mac",
-      requirements: "Apple Silicon · macOS · .dmg",
-      comingSoon: "Windows and Linux coming soon",
+      mac: {
+        label: "Download for Mac",
+        requirements: "Apple Silicon · macOS · .dmg",
+      },
+      windows: {
+        label: "Download for Windows",
+        requirements: "Windows 11 · x64 · Signed .exe",
+      },
+      comingSoon: {
+        windowsAndLinux: "Windows and Linux coming soon",
+        linux: "Linux coming soon",
+      },
       // 24x24 stroked arrow into a tray.
       iconPath: "M12 3v11m0 0l-4.5-4.5M12 14l4.5-4.5M4 19h16",
     },
