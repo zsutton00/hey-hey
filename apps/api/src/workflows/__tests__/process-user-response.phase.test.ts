@@ -39,7 +39,7 @@ jest.mock('../phases/shared', () => ({
 describe('handleUserResponseProcessing — parkOnUserResponse', () => {
   const mockedPatched = patched as jest.Mock;
   const mockedProcessNodeResponse = processNodeResponse as unknown as jest.Mock;
-  const NODE_ID = 'plan-shaping-feature-sync-iterate';
+  const NODE_ID = 'feature-sync-coding-plan';
   const EXEC_ID = 'exec-1';
 
   const buildState = () =>
@@ -104,7 +104,7 @@ describe('handleUserResponseProcessing — parkOnUserResponse', () => {
     mockedPatched.mockReturnValue(true);
     const state = buildState();
     mockedProcessNodeResponse.mockResolvedValue({
-      nextNodeId: 'plan-shaping-proposed-stages',
+      nextNodeId: 'feature-sync-implement',
       updatedContext: state.context,
       parkOnUserResponse: false,
     });
@@ -112,11 +112,11 @@ describe('handleUserResponseProcessing — parkOnUserResponse', () => {
     const result = await handleUserResponseProcessing(state as any);
 
     expect(loadNodeConfiguration).toHaveBeenCalled();
-    expect(state.currentNodeId).toBe('plan-shaping-proposed-stages');
+    expect(state.currentNodeId).toBe('feature-sync-implement');
     expect(result.nextStep).not.toBe(WorkflowStep.WAITING_FOR_USER_INPUT);
   });
 
-  it('re-enters the current step for a non-parked REFINE self-loop', async () => {
+  it('re-enters the coding-plan node for a non-parked REFINE self-loop', async () => {
     mockedPatched.mockReturnValue(true);
     const state = buildState();
     mockedProcessNodeResponse.mockResolvedValue({

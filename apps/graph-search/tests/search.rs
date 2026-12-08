@@ -191,57 +191,6 @@ async fn search_finds_text_and_meaning_within_the_callers_tenant_and_deletion_re
     };
     let alice = user(ORG);
 
-    // Keep the test caller authorized for both projects so access revocation
-    // cannot stand in for removing the search projection.
-    let pointer_title = "Replace the telescope focus assembly";
-    for (project, record_id) in [
-        (PROJECT, "external-record"),
-        (BULK_PROJECT, "sibling-record"),
-    ] {
-        app.ingest
-            .handle(&json!({
-                "id": format!("evt-{record_id}"),
-                "type": "external_record.created",
-                "aggregateId": record_id,
-                "payload": {
-                    "payloadType": "external_record.created",
-                    "organizationId": ORG,
-                    "projectId": project,
-                    "externalRecord": {
-                        "id": record_id, "organizationId": ORG, "projectId": project,
-                        "displayLabel": pointer_title, "provider": "GITHUB",
-                        "recordType": "GITHUB_PULL_REQUEST", "observedAt": "2026-11-01T09:00:00.123Z",
-                        "locator": {"repositoryName": "observatory/telescope", "pullRequestNumber": 42}
-                    }
-                }
-            }))
-            .await?;
-    }
-    let pointer_query = json!({"query": pointer_title, "query_mode": "exact"});
-    assert_eq!(
-        app.search(&alice, pointer_query.clone()).await,
-        ["external-record"]
-    );
-    let deletion_event = json!({
-        "id": "evt-project-deletion", "type": "project.deleted", "aggregateId": PROJECT,
-        "payload": {
-            "payloadType": "project.deleted", "organizationId": ORG, "projectId": PROJECT,
-            "deletedAt": "2026-11-01T10:00:00.000Z"
-        }
-    });
-    app.ingest.handle(&deletion_event).await?;
-    app.ingest.handle(&deletion_event).await?;
-    assert!(app.search(&alice, pointer_query.clone()).await.is_empty());
-    let sibling_path = format!("/orgs/{ORG}/projects/{BULK_PROJECT}/embeddings/search");
-    let (status, sibling_hits) = app.call("POST", &sibling_path, &alice, pointer_query).await;
-    assert_eq!(status, StatusCode::OK, "{sibling_hits}");
-    assert_eq!(ids(&sibling_hits), ["sibling-record"]);
-    let mut sibling_deletion = deletion_event;
-    sibling_deletion["id"] = json!("evt-sibling-deletion");
-    sibling_deletion["aggregateId"] = json!(BULK_PROJECT);
-    sibling_deletion["payload"]["projectId"] = json!(BULK_PROJECT);
-    app.ingest.handle(&sibling_deletion).await?;
-
     app.index(
         "billing",
         PROJECT,

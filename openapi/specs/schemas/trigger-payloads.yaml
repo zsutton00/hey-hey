@@ -17,7 +17,7 @@ FeatureSyncDiscrepancy:
     A single discrepancy surfaced by the feature-sync analyze turn when
     it detects drift between a declared feature/task and the observed
     code. Mirrors the server-side `featureSyncDiscrepancySchema` in
-    apps/api/src/flows/nodes/shared/feature-sync-discrepancy.ts and is the canonical
+    api/src/flows/nodes/feature-sync/schemas.ts and is the canonical
     wire shape carried into the iterate trigger payload so the
     iterate prompt can render the outstanding items directly instead
     of leaning on conversation history.
@@ -2403,99 +2403,6 @@ UserMessagePromptPayload:
         CHANGE_WALKTHROUGH report, preserved from
         UserMessageData.agentInput. Absent means true. Valid only for
         `code_review`.
-
-ConversationWorkflowOwner:
-  type: string
-  enum:
-    - CLI
-  description: >
-    Who sequences a conversation's workflow when it is not the workflow
-    service. The API derives it from the workflow name and stamps it on the
-    signed envelope; no client supplies it. `CLI` means the addressed CLI keeps
-    the workflow's position and chooses each next step.
-
-WorkflowInputReviewAnswer:
-  type: object
-  additionalProperties: false
-  required:
-    - kind
-    - nodeId
-    - action
-  properties:
-    kind:
-      type: string
-      enum:
-        - review_answer
-    nodeId:
-      type: string
-      minLength: 1
-      description: >
-        The review step this answer was accepted for. The CLI delivers it only
-        while the bound workflow is at this step.
-    action:
-      type: string
-      minLength: 1
-      description: >
-        The user-authored action the API accepted after validating it against
-        the action-discriminated workflow-answer schema.
-    payload:
-      type: object
-      additionalProperties: true
-      description: >
-        The payload accepted with `action`, unchanged from the validated
-        workflow-answer request.
-    reviewedCodingPlan:
-      $ref: "#/ReviewedCodingPlan"
-
-ReviewedCodingPlan:
-  type: object
-  additionalProperties: false
-  required:
-    - versionMessageId
-    - approvedVersion
-    - planningDiscussion
-  description: >
-    The reviewed Coding Plan an accepted approval names, resolved by the API
-    from the persisted conversation when it admitted the approval. Present
-    only on an approval of a conversational Coding Plan version; the CLI
-    hands it to Implement unchanged.
-  properties:
-    versionMessageId:
-      type: string
-      format: uuid
-      description: The SYSTEM message that carries the approved plan version.
-    approvedVersion:
-      $ref: "./conversations.yaml#/CodingPlanVersion"
-    planningDiscussion:
-      type: string
-      description: The planning discussion that led to the approved version.
-
-WorkflowInputPromptPayload:
-  type: object
-  additionalProperties: false
-  required:
-    - agentSessionId
-    - workflowName
-    - input
-  description: >
-    Payload for the workflow-input envelope variant
-    (AgentTriggerWorkflowInput, sentinel promptType=`workflow_input`). Carries
-    one accepted user input to the CLI workflow bound to the conversation. The
-    CLI delivers it to that workflow before any handler is selected, and only
-    when the workflow belongs to `agentSessionId`.
-  properties:
-    agentSessionId:
-      type: string
-      format: uuid
-      description: The Agent Session that owns the bound workflow.
-    workflowName:
-      type: string
-      minLength: 1
-      description: >
-        The conversation's workflow name. Value-set mirrors the `WorkflowName`
-        enum; carried as a plain string like `StartRunPromptPayload.workflowName`.
-    input:
-      $ref: "#/WorkflowInputReviewAnswer"
 
 StagedBrowserTabReference:
   type: object

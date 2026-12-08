@@ -1,12 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TaskMonitorLoadEffectHandler } from '../agents/task-monitor/state-machine/monitor-effect-handlers';
-import type {
-  TaskMonitorExecutionDefinition,
-  TaskMonitorFollowUp,
-} from '@hey-hey/contracts/api/models';
+import type { TaskMonitorExecutionDefinition } from '@hey-hey/contracts/api/models';
 import { NOOP_LOGGER, type ServerLogger } from './logger';
 import { createTestPlatformAuthContext } from './monitors/test-owners.test-support';
 import { TaskMonitorStartRuntime, type TaskMonitorStartMonitor } from './task-monitor-start';
@@ -431,92 +426,5 @@ describe('Task Monitor persisted execution definition boundary', () => {
     expect(saved[0]).toMatchObject({ agentSessionId: AGENT_SESSION_ID });
     expect(saved[1]?.launchConfiguration).toEqual(appliedConfiguration);
     expect(saved[2]?.launchConfiguration).toEqual(appliedConfiguration);
-  });
-
-  it("records a follow-up once, and keeps another writer's change when its save is refused", async () => {
-    const followUp = (id: string, state: 'OPEN' | 'DONE'): TaskMonitorFollowUp => ({
-      id,
-      kind: 'CHECK_TO_RUN',
-      summary: 'Check it on a device',
-      whyNotBlocking: 'Every runnable check passed',
-      settledBy: 'Running it on a device',
-      sourceTaskId: TASK_IDS[0],
-      evidence: { summary: 'No device was available' },
-      state,
-      recordedAt: '2026-12-04T10:00:00.000Z',
-      ...(state === 'DONE'
-        ? { resolvedAt: '2026-12-04T11:00:00.000Z', resolvedBy: AGENT_SESSION_ID }
-        : {}),
-    });
-    const read = (followUps: TaskMonitorFollowUp[], contentRevision: string): Response =>
-      new Response(
-        JSON.stringify({
-          data: {
-            ...mutationTask(MONITOR_ID, 'ACTIVE'),
-            sections: [
-              {
-                key: 'executionDefinition',
-                materializedMarkdown: JSON.stringify({ ...definition(), followUps }),
-                contentRevision,
-              },
-            ],
-          },
-        }),
-        { status: 200 },
-      );
-    // The body the API's route test asserts it serializes.
-    const conflict = new Response(
-      readFileSync(
-        join(
-          __dirname,
-          '../../../../openapi/specs/fixtures/work-item-section-revision-conflict.json',
-        ),
-        'utf8',
-      ),
-      { status: 409 },
-    );
-    // The user resolves "earlier" between the recorder's read and its first save.
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(read([followUp('earlier', 'OPEN')], 'before'))
-      .mockResolvedValueOnce(read([followUp('earlier', 'OPEN')], 'before'))
-      .mockResolvedValueOnce(conflict)
-      .mockResolvedValueOnce(read([followUp('earlier', 'DONE')], 'after'))
-      .mockResolvedValueOnce(mutationResponse(MONITOR_ID, 'APPLIED'))
-      .mockResolvedValueOnce(read([followUp('earlier', 'DONE')], 'after'));
-    const runtime = new TaskMonitorStartRuntime({
-      apiBaseUrl: 'https://api.example.test',
-      fetchImpl,
-      authContext: createTestPlatformAuthContext(null, 'token'),
-      logger: NOOP_LOGGER,
-    });
-    const { state: _state, recordedAt: _recordedAt, ...recording } = followUp('new', 'OPEN');
-
-    await expect(runtime.recordFollowUp(monitor(), recording)).resolves.toMatchObject({
-      ...recording,
-      state: 'OPEN',
-    });
-
-    const body = JSON.parse(String(fetchImpl.mock.calls[4]?.[1]?.body)) as {
-      sections: [{ content: TaskMonitorExecutionDefinition; expectedContentRevision: string }];
-    };
-    expect(body.sections[0].expectedContentRevision).toBe('after');
-    expect({ ...body.sections[0].content, followUps: undefined }).toEqual(definition());
-    expect(body.sections[0].content.followUps).toEqual([
-      followUp('earlier', 'DONE'),
-      expect.objectContaining({ id: 'new', state: 'OPEN' }),
-    ]);
-
-    const {
-      state: _s,
-      recordedAt: _r,
-      resolvedAt,
-      resolvedBy,
-      ...replay
-    } = followUp('earlier', 'DONE');
-    await expect(runtime.recordFollowUp(monitor(), replay)).resolves.toEqual(
-      followUp('earlier', 'DONE'),
-    );
-    expect(fetchImpl).toHaveBeenCalledTimes(6);
   });
 });

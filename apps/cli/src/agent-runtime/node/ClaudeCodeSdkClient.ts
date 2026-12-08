@@ -292,7 +292,7 @@ export class ClaudeCodeSdkClient {
   private pendingReject: ((reason: Error) => void) | null = null;
   private pendingPermissionAbort: AbortController | null = null;
   private activeAbortCleanup: (() => void) | null = null;
-  private launchFilesDir: string | null = null;
+  private mcpConfigTempDir: string | null = null;
   private pendingControlRequests = new Map<string, PendingControlRequest>();
   private pendingCompactRequests: Array<PendingCompactRequest> = [];
 
@@ -538,10 +538,10 @@ export class ClaudeCodeSdkClient {
     }
 
     if (config.mcpServers) {
-      const configPath = this.writeLaunchFile(
-        'mcp-servers.json',
-        JSON.stringify({ mcpServers: config.mcpServers }),
-      );
+      const tempDir = mkdtempSync(join(tmpdir(), 'claude-mcp-'));
+      this.mcpConfigTempDir = tempDir;
+      const configPath = join(tempDir, 'mcp-servers.json');
+      writeFileSync(configPath, JSON.stringify({ mcpServers: config.mcpServers }), 'utf8');
       args.push('--mcp-config', configPath);
     }
 
@@ -567,18 +567,10 @@ export class ClaudeCodeSdkClient {
       }
     }
 
-    // System prompts go through files: the platform prompt alone exceeds
-    // Windows' 32,767-character command-line limit (spawn ENAMETOOLONG).
     if (config.systemPrompt) {
-      args.push(
-        '--system-prompt-file',
-        this.writeLaunchFile('system-prompt.md', config.systemPrompt),
-      );
+      args.push('--system-prompt', config.systemPrompt);
     } else if (config.appendSystemPrompt) {
-      args.push(
-        '--append-system-prompt-file',
-        this.writeLaunchFile('append-system-prompt.md', config.appendSystemPrompt),
-      );
+      args.push('--append-system-prompt', config.appendSystemPrompt);
     }
 
     if (config.resumeSessionId) {
@@ -607,14 +599,6 @@ export class ClaudeCodeSdkClient {
       }),
     );
     return args;
-  }
-
-  /** Writes one launch input into this session's temp directory, removed in cleanup(). */
-  private writeLaunchFile(name: string, content: string): string {
-    this.launchFilesDir ??= mkdtempSync(join(tmpdir(), 'claude-launch-'));
-    const path = join(this.launchFilesDir, name);
-    writeFileSync(path, content, 'utf8');
-    return path;
   }
 
   private spawnProcess(config: ClaudeCodeSessionConfig): void {
@@ -1000,13 +984,13 @@ export class ClaudeCodeSdkClient {
     this.rejectPendingControlRequests((subtype) => new ControlRequestDisconnectedError(subtype));
     this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact'));
 
-    if (this.launchFilesDir) {
+    if (this.mcpConfigTempDir) {
       try {
-        rmSync(this.launchFilesDir, { recursive: true, force: true });
+        rmSync(this.mcpConfigTempDir, { recursive: true, force: true });
       } catch {
         // best-effort
       }
-      this.launchFilesDir = null;
+      this.mcpConfigTempDir = null;
     }
   }
 }

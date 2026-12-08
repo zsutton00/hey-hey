@@ -13,7 +13,6 @@ import { OutboxEventStatus } from '../../services/outbox-store.service';
 import { MessageBus } from './message-bus.interface';
 import { MESSAGE_BUS_TOKEN } from './tokens';
 import { ServiceEvent } from './types/domain-events';
-import { EVENT_TYPES } from './types/event.types';
 import { EventEnvelope } from './types/event-envelope';
 import { runWithWorkflowContext } from './context-utils';
 import { ContextAwareLogger } from '../logging/context-aware-logger.service';
@@ -279,35 +278,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
       causationId: evt.causationId ?? undefined,
       headers: { ...(evt.headers as Record<string, unknown>), eventId: evt.id },
     };
-    if (
-      evt.eventType !== EVENT_TYPES.EXTERNAL_RECORD.CREATED &&
-      evt.eventType !== EVENT_TYPES.EXTERNAL_RECORD.UPDATED
-    ) {
-      await this.messageBus.publish(envelope);
-      return;
-    }
-
-    // Serialize publication with project deletion, including delayed outbox retries.
-    // Consumers order these events and project.deleted in the same lane.
-    await this.prisma.db.$transaction(async (tx) => {
-      const projects = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT p.id FROM projects p
-        JOIN external_records r ON r.project_id = p.id AND r.organization_id = p.organization_id
-        WHERE r.id = ${evt.aggregateId} AND p.deleted_at IS NULL
-        FOR SHARE OF p
-      `;
-      if (projects.length === 0) {
-        this.logger.debug(
-          'Skipping External Record event without a live project',
-          {
-            eventId: evt.id,
-            externalRecordId: evt.aggregateId,
-          },
-        );
-        return;
-      }
-      await this.messageBus.publish(envelope);
-    });
+    await this.messageBus.publish(envelope);
   }
 
   private async handleEventError(

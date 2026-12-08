@@ -374,12 +374,6 @@ export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
       status: 'QUEUED',
       measurements: [],
     },
-    INLINE_VISUAL: {
-      reportType: 'INLINE_VISUAL',
-      fidelity: 'sketch',
-      html: '<button>Upgrade</button>',
-      css: '',
-    },
     EVAL_HUMAN_REVIEW: {
       reportType: 'EVAL_HUMAN_REVIEW',
       summary: 'Eval human review stub.',

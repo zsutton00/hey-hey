@@ -1,5 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import {
   EntityPromptTemplateLifecycleState,
   EntityPromptTemplateOwnershipScope,
@@ -198,65 +196,6 @@ describe('EntityPromptTemplateService', () => {
       revisionId: 'mockup-revision-id',
       selector: { entityType: 'WORK_ITEM', workItemTypeKey: 'mockup' },
     });
-  });
-
-  it('serves the published generic and GitHub External Record templates from the shipped seed', async () => {
-    // Run outside Jest's VM so PGlite can load its WASM engine.
-    const script = `
-      import { PGlite } from '@electric-sql/pglite';
-      import { readFileSync } from 'node:fs';
-      import { resolve } from 'node:path';
-      const db = new PGlite();
-      const migration = (name) => readFileSync(resolve(process.argv[1], name), 'utf8');
-      try {
-        await db.exec("CREATE TYPE target_entity_type AS ENUM ('TASK'); CREATE TABLE projects (id TEXT PRIMARY KEY);");
-        await db.exec(migration('V2026.08.18.7__create_entity_prompt_template_revisions.sql'));
-        await db.exec(migration('V2026.11.25.104415__publish_canonical_external_record_entity_prompt_templates.sql'));
-        const { rows } = await db.query(\`
-          SELECT id, template_key AS "templateKey", selector, content
-          FROM entity_prompt_template_revisions
-          WHERE selector ->> 'entityType' = 'EXTERNAL_RECORD'
-            AND ownership_scope = 'CANONICAL'
-            AND lifecycle_state = 'PUBLISHED'
-            AND validation_status = 'VALID'
-        \`);
-        process.stdout.write(JSON.stringify(rows));
-      } finally {
-        await db.close();
-      }
-    `;
-    const rows: Pick<
-      RevisionRow,
-      'id' | 'templateKey' | 'selector' | 'content'
-    >[] = JSON.parse(
-      execFileSync(
-        process.execPath,
-        [
-          '--input-type=module',
-          '-e',
-          script,
-          resolve(__dirname, '../../../db/flyway'),
-        ],
-        { encoding: 'utf8' },
-      ),
-    );
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
-      const fixture = createSubject([makeRevision(row)]);
-      const effective = await fixture.subject.getEffectiveTemplate(
-        organizationId,
-        projectId,
-        row.templateKey,
-      );
-      expect(effective).toMatchObject({
-        revisionId: row.id,
-        selector: row.selector,
-        content: row.content,
-      });
-      expect(validateEntityPromptTemplateContent(row.content, 'V1')).toEqual(
-        [],
-      );
-    }
   });
 
   it('returns for every canonical template the revision the catalog lists as effective', async () => {

@@ -1,6 +1,22 @@
 import { z } from 'zod';
 
 /**
+ * Shared feature-sync discrepancy contract.
+ *
+ * Both feature-sync flows surface the same drift shape: the task-anchored
+ * `feature-sync` flow (analyze + iterate against a task-seeded feature
+ * tree) and the plan-anchored plan-shaping feature-sync nodes (analyze +
+ * iterate against a design-doc-declared plan structure). This module is
+ * the single source of truth for the discrepancy schema and the
+ * safeParse-then-extract helper both flows depend on, so the contract
+ * does not drift between them.
+ *
+ * `src/flows/nodes/feature-sync/schemas.ts` re-exports these names so the
+ * task-anchored flow's existing importers keep working unchanged; the
+ * plan-shaping nodes import them from here directly.
+ */
+
+/**
  * A single discrepancy surfaced by a feature-sync agent when it detects
  * drift between the declared structure and the observed code/tasks. The
  * shape is intentionally minimal: the agent describes the gap, optionally
@@ -24,6 +40,10 @@ export type FeatureSyncDiscrepancy = z.infer<
 export const discrepancyListPayloadSchema = z.object({
   discrepancies: z.array(featureSyncDiscrepancySchema).min(1),
 });
+
+export type FeatureSyncDiscrepancyListPayload = z.infer<
+  typeof discrepancyListPayloadSchema
+>;
 
 /**
  * safeParse a completion-message payload into the discrepancy list it

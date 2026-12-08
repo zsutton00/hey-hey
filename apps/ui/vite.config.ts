@@ -139,12 +139,8 @@ export default defineConfig(({ mode }) => {
         // lazy MermaidCodeBlock -> import("mermaid")). Vite's default preload
         // graph traversal warms it up on every page load. Skip it so the
         // chunk only loads when a markdown block actually contains mermaid.
-        // katex-vendor likewise loads only when a formula is shown.
         resolveDependencies: (_filename, deps) =>
-          deps.filter(
-            (dep) =>
-              !dep.includes("diagram-vendor") && !dep.includes("katex-vendor"),
-          ),
+          deps.filter((dep) => !dep.includes("diagram-vendor")),
       },
       rollupOptions: {
         plugins: [
@@ -233,13 +229,10 @@ export default defineConfig(({ mode }) => {
             if (
               id.includes("/node_modules/mermaid/") ||
               id.includes("/node_modules/cytoscape/") ||
-              id.includes("/node_modules/dagre/")
+              id.includes("/node_modules/dagre/") ||
+              id.includes("/node_modules/katex/")
             ) {
               return "diagram-vendor";
-            }
-
-            if (id.includes("/node_modules/katex/")) {
-              return "katex-vendor";
             }
 
             if (

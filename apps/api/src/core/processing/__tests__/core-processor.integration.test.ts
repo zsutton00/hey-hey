@@ -29,7 +29,6 @@ import { AgentSessionService } from 'src/services/agent-session.service';
 import { ReportService } from 'src/services/reports/report.service';
 import * as TestUtils from '../../../utils/testUtils';
 import { FlowUserMessage } from 'src/types/flow-internal.types';
-import { GitHubMergeProjector } from 'src/modules/external-records/github-merge-projector.service';
 import { EVENT_TYPES } from '../../events/types/event.types';
 import {
   GitHubWebhookAcceptedEvent,
@@ -61,10 +60,7 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
     handleReportCreatedEvent: jest.fn(),
     handleTaskStatusChangedEvent: jest.fn(),
     handleAgentSessionStatusChangedEvent: jest.fn(),
-    handleGitHubPullRequestMerged: jest.fn(),
-  };
-  const mockGitHubMergeProjector = {
-    projectAcceptedMerge: jest.fn(),
+    handleGitHubWebhookAcceptedEvent: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -150,10 +146,6 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
         {
           provide: ReportService,
           useValue: mockReportService,
-        },
-        {
-          provide: GitHubMergeProjector,
-          useValue: mockGitHubMergeProjector,
         },
         createRedisServiceMock(),
         createFlowNodeProcessorMock(),
@@ -505,32 +497,11 @@ describe('CoreProcessor Integration - Artifact Creation', () => {
         throw new Error('GitHub webhook accepted handler not registered');
       }
 
-      const projected = { record: { id: 'record-1' }, merge: {} };
-      mockGitHubMergeProjector.projectAcceptedMerge.mockResolvedValueOnce(
-        projected,
-      );
-
       await handler({ event });
 
       expect(
-        mockNotificationGenerationProcessor.handleGitHubPullRequestMerged,
-      ).toHaveBeenCalledWith(event, projected);
-    });
-
-    it('does not notify when the delivery projects no External Record', async () => {
-      await (coreProcessor as any).setupEventListeners();
-      const handler = registeredHandlers.get(
-        EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED,
-      );
-      mockGitHubMergeProjector.projectAcceptedMerge.mockResolvedValueOnce(null);
-
-      await handler?.({
-        event: { id: 'e', type: EVENT_TYPES.GITHUB_WEBHOOK.ACCEPTED },
-      });
-
-      expect(
-        mockNotificationGenerationProcessor.handleGitHubPullRequestMerged,
-      ).not.toHaveBeenCalled();
+        mockNotificationGenerationProcessor.handleGitHubWebhookAcceptedEvent,
+      ).toHaveBeenCalledWith(event);
     });
   });
 });

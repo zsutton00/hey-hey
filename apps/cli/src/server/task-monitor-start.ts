@@ -7,10 +7,7 @@ import {
   TaskSectionUpdateSource,
   UpdateTaskResultStatus,
   WorkStatus,
-  TaskMonitorFollowUpState,
-  WorkItemSectionRevisionConflictCode,
   type TaskMonitorExecutionDefinition,
-  type TaskMonitorFollowUp,
   type TaskMonitorOperationEvidence,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from './logger';
@@ -28,7 +25,6 @@ const sectionSchema = z
   .object({
     key: z.string(),
     materializedMarkdown: z.string(),
-    contentRevision: z.string().optional(),
   })
   .passthrough();
 
@@ -106,28 +102,6 @@ export interface TaskMonitorHaltCommand extends TaskMonitorCompletionCommand {
 export interface TaskMonitorHaltResult {
   status: 'halted';
 }
-
-/** A follow-up as its recorder states it; saving sets the state and time. */
-export type TaskMonitorFollowUpRecording = Omit<
-  TaskMonitorFollowUp,
-  'state' | 'recordedAt' | 'resolvedAt' | 'resolvedBy'
->;
-
-/** How often a definition write is reapplied when another writer got there first. */
-const MAX_DEFINITION_WRITE_ATTEMPTS = 5;
-
-const revisionConflictSchema = z.object({
-  code: z.literal(WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict),
-});
-
-const isRevisionConflict = async (response: Response): Promise<boolean> => {
-  if (response.status !== 409) return false;
-  const body: unknown = await response
-    .clone()
-    .json()
-    .catch(() => null);
-  return revisionConflictSchema.safeParse(body).success;
-};
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -451,11 +425,7 @@ export class TaskMonitorStartRuntime {
     organizationId: string;
     projectId: string;
     monitorId: string;
-  }): Promise<{
-    monitor: TaskMonitorStartMonitor;
-    migratedLegacyReviewMode: boolean;
-    definitionRevision: string | undefined;
-  }> {
+  }): Promise<{ monitor: TaskMonitorStartMonitor; migratedLegacyReviewMode: boolean }> {
     const monitor = await this.readWorkItem(input.organizationId, input.projectId, input.monitorId);
     if (monitor.type !== 'TASK_MONITOR') throw new Error('Command target is not a Task Monitor.');
     if (monitor.status === undefined) {
@@ -472,8 +442,6 @@ export class TaskMonitorStartRuntime {
         definition: parsedDefinition.definition,
       },
       migratedLegacyReviewMode: parsedDefinition.migratedLegacyReviewMode,
-      definitionRevision: monitor.sections?.find((section) => section.key === 'executionDefinition')
-        ?.contentRevision,
     };
   }
 
@@ -627,110 +595,51 @@ export class TaskMonitorStartRuntime {
   }
 
   /**
-   * Saves a follow-up on the monitor and resolves once the API has confirmed it.
-   * A follow-up already saved under the same id is returned as stored, without
-   * writing, so a replay never reopens one the user resolved.
-   */
-  public async recordFollowUp(
-    monitor: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
-    followUp: TaskMonitorFollowUpRecording,
-  ): Promise<TaskMonitorFollowUp> {
-    const findSaved = (
-      definition: TaskMonitorExecutionDefinition,
-    ): TaskMonitorFollowUp | undefined =>
-      definition.followUps?.find((candidate) => candidate.id === followUp.id);
-    const { monitor: current } = await this.readMonitorSnapshot({
-      organizationId: monitor.organizationId,
-      projectId: monitor.projectId,
-      monitorId: monitor.id,
-    });
-    const alreadySaved = findSaved(current.definition);
-    if (alreadySaved) return alreadySaved;
-
-    const recorded: TaskMonitorFollowUp = {
-      ...followUp,
-      state: TaskMonitorFollowUpState.Open,
-      recordedAt: new Date().toISOString(),
-    };
-    const persisted = await this.persistDefinition(
-      monitor,
-      (definition) =>
-        findSaved(definition)
-          ? definition
-          : { ...definition, followUps: [...(definition.followUps ?? []), recorded] },
-      'Record a Task Monitor follow-up for the user.',
-    );
-    this.dependencies.logger.info('task_monitor.follow_up.recorded', {
-      monitorId: monitor.id,
-      followUpId: followUp.id,
-    });
-    return findSaved(persisted.definition) ?? recorded;
-  }
-
-  /**
-   * Every writer saves the whole execution definition, so each write names the
-   * revision it was based on. When another writer saved first (for example the
-   * user resolving a follow-up), the API refuses it and the change is reapplied
-   * to a fresh read.
+   * Every writer saves the whole execution definition and the server keeps the
+   * last one, so a copy read earlier would put back other writers' changes
+   * (for example an "Apply to tasks that haven't started" from the UI). Reading
+   * again immediately before the PATCH and applying only this writer's change
+   * narrows that window to one round trip; it does not close it.
    */
   private async persistDefinition(
     target: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
     change: (current: TaskMonitorExecutionDefinition) => TaskMonitorExecutionDefinition,
     reason: string,
   ): Promise<TaskMonitorStartMonitor> {
-    for (let attempt = 1; attempt <= MAX_DEFINITION_WRITE_ATTEMPTS; attempt += 1) {
-      const { monitor, definitionRevision } = await this.readMonitorSnapshot({
-        organizationId: target.organizationId,
-        projectId: target.projectId,
-        monitorId: target.id,
-      });
-      const definition = change(monitor.definition);
-      if (!validateDefinition(definition)) {
-        throw new Error('Refusing to persist an invalid Task Monitor execution definition.');
-      }
-      const token = await this.dependencies.authContext.getAccessToken();
-      const response = await this.dependencies.fetchImpl(
-        this.buildUrl(monitor.organizationId, monitor.projectId, monitor.id),
-        {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            sections: [
-              {
-                key: 'executionDefinition',
-                content: definition,
-                expectedContentRevision: definitionRevision,
-              },
-            ],
-            sectionUpdateSource: TaskSectionUpdateSource.AgentSuggested,
-            reason,
-          }),
-        },
-      );
-      if (await isRevisionConflict(response)) {
-        this.dependencies.logger.warn('task_monitor.definition.write.revision_conflict', {
-          monitorId: monitor.id,
-          code: WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict,
-          attempt,
-        });
-        continue;
-      }
-      await requireOk(response, 'Task Monitor execution-definition update');
-      const mutation = parseTaskMonitorMutationResponse(await response.text());
-      this.requireAppliedTaskMonitorMutation(
-        monitor.organizationId,
-        monitor.projectId,
-        monitor.id,
-        mutation,
-      );
-      return { ...monitor, definition };
+    const { monitor } = await this.readMonitorSnapshot({
+      organizationId: target.organizationId,
+      projectId: target.projectId,
+      monitorId: target.id,
+    });
+    const definition = change(monitor.definition);
+    if (!validateDefinition(definition)) {
+      throw new Error('Refusing to persist an invalid Task Monitor execution definition.');
     }
-    throw new Error(
-      `Task Monitor execution-definition update failed: ${WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict} on all ${String(MAX_DEFINITION_WRITE_ATTEMPTS)} attempts, because the monitor kept changing between read and save.`,
+    const token = await this.dependencies.authContext.getAccessToken();
+    const response = await this.dependencies.fetchImpl(
+      this.buildUrl(monitor.organizationId, monitor.projectId, monitor.id),
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sections: [{ key: 'executionDefinition', content: definition }],
+          sectionUpdateSource: TaskSectionUpdateSource.AgentSuggested,
+          reason,
+        }),
+      },
     );
+    await requireOk(response, 'Task Monitor execution-definition update');
+    const mutation = parseTaskMonitorMutationResponse(await response.text());
+    this.requireAppliedTaskMonitorMutation(
+      monitor.organizationId,
+      monitor.projectId,
+      monitor.id,
+      mutation,
+    );
+    return { ...monitor, definition };
   }
 
   public async persistCursor({

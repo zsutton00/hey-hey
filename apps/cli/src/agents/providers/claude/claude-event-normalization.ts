@@ -756,9 +756,6 @@ export const normalizeProviderEventPayload = (
       facts.rateLimitStatus = rateLimit.data.status;
     }
   }
-  if (input.eventType === 'assistant' && input.rawEvent['error'] === 'authentication_failed') {
-    facts.authenticationFailed = true;
-  }
   payload['normalized_facts'] = facts;
 
   return {

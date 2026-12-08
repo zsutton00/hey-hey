@@ -12,7 +12,7 @@ import {
 import { createMutableContextHandle } from 'src/utils/mutable-context';
 import * as TestUtils from 'src/utils/testUtils';
 import { PLAN_SHAPING_NODES } from '../../../constants/node-ids';
-import { FEATURE_SYNC_ACTIONS } from '../schemas';
+import { FEATURE_SYNC_ACTIONS } from '../../feature-sync/schemas';
 import type { FeatureSyncDiscrepancy } from '../../shared/feature-sync-discrepancy';
 import { PlanShapingFeatureSyncAnalyzeNode } from '../feature-sync-analyze.node';
 import { PlanShapingFeatureSyncIterateNode } from '../feature-sync-iterate.node';
@@ -315,7 +315,7 @@ describe('PlanShapingFeatureSyncIterateNode', () => {
         WorkflowReviewAction.Dismissed,
       ].sort(),
     );
-    expect(node.actions['RESOLVED']).toBeUndefined();
+    expect(node.actions[FEATURE_SYNC_ACTIONS.RESOLVED]).toBeUndefined();
   });
 
   it('validates Continue Revising (request_revisions) via the EXTERNAL_AGENT engine validator — this is the token that was rejected as unknown_action before the fix', () => {
@@ -366,7 +366,7 @@ describe('PlanShapingFeatureSyncIterateNode', () => {
       validateExternalAgentCompletion({
         nodeId: PLAN_SHAPING_NODES.FEATURE_SYNC_ITERATE,
         actions: planShapingFeatureSyncIterateActions,
-        message: buildAgentMessage({ action: 'RESOLVED' }),
+        message: buildAgentMessage({ action: FEATURE_SYNC_ACTIONS.RESOLVED }),
       }),
     ).toThrow(expect.objectContaining({ reason: 'unknown_action' }));
   });
@@ -395,7 +395,7 @@ describe('PlanShapingFeatureSyncIterateNode', () => {
     });
 
     expect(result.action).toBe(FEATURE_SYNC_ACTIONS.REVISED);
-    expect(node.actions['RESOLVED']).toBeUndefined();
+    expect(node.actions[FEATURE_SYNC_ACTIONS.RESOLVED]).toBeUndefined();
   });
 
   it('on REVISED, replaces the saved items while keeping echoed ids stable and numbering new items past the highest known id', async () => {
@@ -406,6 +406,7 @@ describe('PlanShapingFeatureSyncIterateNode', () => {
           buildDiscrepancy({ id: 'fs-2', summary: 'two' }),
           buildDiscrepancy({ id: 'fs-3', summary: 'three' }),
         ],
+        featureSyncResolved: false,
         featureSyncSourceMessageId: 'old-message-id',
       }),
     );
@@ -434,6 +435,7 @@ describe('PlanShapingFeatureSyncIterateNode', () => {
       { id: 'fs-4', summary: 'new' },
       { id: 'fs-5', summary: 'invented id' },
     ]);
+    expect(ctx.featureSyncResolved).toBe(false);
     expect(ctx.featureSyncSourceMessageId).toBe('old-message-id');
   });
 
@@ -462,6 +464,7 @@ describe('PlanShapingFeatureSyncIterateNode', () => {
     const ctx = tracker.getContext();
     expect(ctx.featureSyncPendingDecisions).toEqual(decisions);
     expect(ctx.featureSyncDiscrepancies).toHaveLength(1);
+    expect(ctx.featureSyncResolved).toBeUndefined();
   });
 });
 
@@ -867,7 +870,9 @@ describe('feature-sync revise-and-return loop (cross-node)', () => {
   });
 
   it('a REVISED pass refreshes the saved items and the next trigger carries them — continuity never depends on provider session history', async () => {
-    const tracker = createMutableContextHandle(buildContext());
+    const tracker = createMutableContextHandle(
+      buildContext({ featureSyncResolved: false }),
+    );
 
     const revised = [
       buildDiscrepancy({ summary: 'Fresh: checkout step omitted' }),
@@ -909,10 +914,11 @@ describe('feature-sync revise-and-return loop (cross-node)', () => {
       buildContext({
         featureSyncDiscrepancies: original,
         featureSyncPendingDecisions: [],
+        featureSyncResolved: false,
       }),
     );
     const resolvedMsg = buildAgentMessage({
-      action: 'RESOLVED',
+      action: FEATURE_SYNC_ACTIONS.RESOLVED,
     });
 
     expect(() =>
@@ -925,6 +931,7 @@ describe('feature-sync revise-and-return loop (cross-node)', () => {
 
     await iterateNode.processUserResponse(tracker, resolvedMsg);
     expect(tracker.getContext().featureSyncDiscrepancies).toEqual(original);
+    expect(tracker.getContext().featureSyncResolved).toBe(false);
 
     const result = await iterateNode.execute(tracker);
     const payload = (

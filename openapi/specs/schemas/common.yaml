@@ -60,7 +60,6 @@ OrganizationId:
 EntityType:
   type: string
   enum:
-    - EXTERNAL_RECORD
     - ARTIFACT
     - INITIATIVE
     - PROJECT
@@ -147,16 +146,6 @@ ArtifactId:
   example: "550e8400-e29b-41d4-a716-446655440006"
   x-typescript-type: "ArtifactId"
   x-brand: "ArtifactId"
-  x-semantic-type: "resource-identifier"
-
-ExternalRecordId:
-  type: string
-  format: branded-ExternalRecordId
-  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-  description: "Unique identifier for an external record (branded type)"
-  example: "550e8400-e29b-41d4-a716-446655440007"
-  x-typescript-type: "ExternalRecordId"
-  x-brand: "ExternalRecordId"
   x-semantic-type: "resource-identifier"
 
 InitiativeId:

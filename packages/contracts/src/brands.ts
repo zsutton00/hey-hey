@@ -18,7 +18,6 @@ export type IntegrationId = Brand<string, "IntegrationId">;
 export type LlmId = Brand<string, "LlmId">;
 export type ImplementationHintId = Brand<string, "ImplementationHintId">;
 export type ValidationSessionId = Brand<string, "ValidationSessionId">;
-export type ExternalRecordId = Brand<string, "ExternalRecordId">;
 export type MachineId = Brand<string, "MachineId">;
 export type DesignDocId = Brand<string, "DesignDocId">;
 export type DesignDocLinkId = Brand<string, "DesignDocLinkId">;

@@ -84,17 +84,14 @@ const context = (overrides: Record<string, unknown> = {}): PromptTypeHandlerCont
 });
 
 describe('htmlCssMockupRevisionHandler', () => {
-  it('starts fresh for annotation revisions and inherits for text replies', () => {
+  it('registers a fresh, one-turn proposal-authoring handler', () => {
     expect(htmlCssMockupRevisionHandler).toMatchObject({
       promptType: 'html_css_mockup_revision',
       runnerKind: 'provider_session',
       providerSessionStart: 'fresh',
+      providerSessionLifetime: 'turn',
       eligibleWorkItemTypeKeys: ['STANDARD'],
     });
-    expect(htmlCssMockupRevisionHandler.resolveProviderSessionStart?.(payload())).toBe('fresh');
-    expect(
-      htmlCssMockupRevisionHandler.resolveProviderSessionStart?.({ userMessage: 'Continue.' }),
-    ).toBe('inherit');
     expect(htmlCssMockupRevisionHandler.additionalAllowedTools).toContain('edit_work_item');
   });
 

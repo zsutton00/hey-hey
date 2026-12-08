@@ -73,7 +73,8 @@ export interface SessionReportReadyToastItem {
 export interface PullRequestMergedToastItem {
   notificationId: string;
   projectId: string;
-  externalRecordId: PullRequestMergedNotificationDto["payload"]["externalRecordId"];
+  pullRequestUrl: string;
+  taskId: string | null;
   notification: NotificationRecord;
 }
 
@@ -306,7 +307,8 @@ const toPullRequestMergedToastItem = (
   return {
     notificationId: notification.id,
     projectId: affectedProjectId,
-    externalRecordId: notification.payload.externalRecordId,
+    pullRequestUrl: notification.payload.pullRequestUrl,
+    taskId: notification.payload.taskId ?? null,
     notification: toNotificationRecord(notification),
   };
 };

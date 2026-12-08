@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** The services the native supervisor runs, in start order. */
@@ -111,6 +112,11 @@ export async function assertLoopbackPortFree(
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+}
+
+/** Default profile: ~/Library/Application Support/HeyHey Desktop. */
+export function defaultProfileDirectory(home = homedir()): string {
+  return join(home, 'Library', 'Application Support', 'HeyHey Desktop');
 }
 
 /**

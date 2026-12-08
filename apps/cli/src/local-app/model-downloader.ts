@@ -48,17 +48,14 @@ export class ModelDownloader {
     private readonly baseUrl: string = ARCTIC_EMBED_S_BASE_URL,
   ) {}
 
-  /** `signal` cancels a download in progress; the partial file is removed. */
   async ensure(
     directory: string,
     progress: (action: string) => void,
     onDetail?: (detail: DownloadDetail | undefined) => void,
-    signal?: AbortSignal,
   ): Promise<void> {
     await mkdir(directory, { recursive: true });
 
     for (const file of this.files) {
-      signal?.throwIfAborted();
       const target = join(directory, file.name);
 
       if (await this.isInstalled(target, file)) {
@@ -68,7 +65,7 @@ export class ModelDownloader {
 
       progress(`Downloading ${file.name}`);
       try {
-        await this.download(file, target, onDetail, signal);
+        await this.download(file, target, onDetail);
       } finally {
         onDetail?.(undefined);
       }
@@ -90,14 +87,13 @@ export class ModelDownloader {
     file: ModelFile,
     target: string,
     onDetail?: (detail: DownloadDetail) => void,
-    signal?: AbortSignal,
   ): Promise<void> {
     const url = `${this.baseUrl}/${file.path}`;
     const temporary = `${target}.${process.pid}.tmp`;
     this.logger.info('local.model.download_started', { file: file.name, url });
 
     try {
-      const response = await fetch(url, { signal: signal ?? null });
+      const response = await fetch(url);
       if (!response.ok) {
         throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
       }
@@ -125,7 +121,7 @@ export class ModelDownloader {
           yield chunk;
         }
       }
-      await pipeline(counted(), createWriteStream(temporary), { signal });
+      await pipeline(counted(), createWriteStream(temporary));
 
       const actual = hash.digest('hex');
       if (actual !== file.sha256) {

@@ -114,18 +114,6 @@ function taskMonitorInvariantIssues(
     issues.push('cursor must reference an executionPlan node');
   }
 
-  definition.followUps?.forEach((followUp, index) => {
-    const resolved = followUp.state !== 'OPEN';
-    if (
-      (followUp.resolvedAt !== undefined) !== resolved ||
-      (followUp.resolvedBy !== undefined) !== resolved
-    ) {
-      issues.push(
-        `followUps[${index}] must have resolvedAt and resolvedBy exactly when state is DONE or DISMISSED`,
-      );
-    }
-  });
-
   return [...new Set(issues)];
 }
 

@@ -39,14 +39,6 @@ const SENSITIVE_FIELDS_MAP: Record<IntegrationType, string[]> = {
   WEBHOOK: ['secret', 'authToken', 'apiKey'],
 };
 
-/** A stored encrypted field could not be decrypted with the configured keys. */
-export class ConfigDecryptionError extends Error {
-  constructor(field: string) {
-    super(`Failed to decrypt sensitive field: ${field}`);
-    this.name = 'ConfigDecryptionError';
-  }
-}
-
 @Injectable()
 export class ConfigEncryptionService {
   private readonly logger = new Logger(ConfigEncryptionService.name);
@@ -174,7 +166,7 @@ export class ConfigEncryptionService {
           );
         } catch (error) {
           this.logger.error(`Failed to decrypt field ${field}:`, error);
-          throw new ConfigDecryptionError(field);
+          throw new Error(`Failed to decrypt sensitive field: ${field}`);
         }
       }
     }

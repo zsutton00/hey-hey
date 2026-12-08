@@ -190,7 +190,6 @@ export const featureTreeConversationHandler: UserLaunchablePromptTypeHandler<Loc
     launchEntity: 'required',
     implementationReadiness: 'none',
     graphResearchGuidance: true,
-    inlineVisualGuidance: true,
     epistemicCalibration: true,
     runnerKind: 'provider_session',
     providerSessionCountsForContext: true,

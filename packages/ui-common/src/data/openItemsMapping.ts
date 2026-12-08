@@ -38,30 +38,16 @@ const entityTypes = {
   task: EntityType.Task,
   goal: EntityType.Task,
   plan: EntityType.Task,
-  plan_stage: EntityType.Task,
-  plan_step: EntityType.Task,
   conversation: EntityType.Conversation,
   design_doc: EntityType.DesignDoc,
   agent_session: EntityType.AgentSession,
   proposal: EntityType.Proposal,
-} satisfies Record<
-  EntityActivationType | NavigationLineageEntry["entityType"],
-  EntityType
->;
+} satisfies Record<EntityActivationType, EntityType>;
 
-export const openItemsRef = (
-  identity: OpenItemsIdentity | NavigationLineageEntry,
-): OpenItemRef => ({
+export const openItemsRef = (identity: OpenItemsIdentity): OpenItemRef => ({
   entityType: entityTypes[identity.entityType],
   entityId: identity.entityId,
 });
-
-export const openItemsApiKey = (
-  identity: OpenItemsIdentity | NavigationLineageEntry,
-): string => {
-  const { entityType, entityId } = openItemsRef(identity);
-  return `${entityType}:${entityId}`;
-};
 
 const lineageKinds = {
   plan: "p",
@@ -118,7 +104,13 @@ export function openItemsPresentation(
 }
 
 export const openItemsLineage = (activation: EntityActivation) =>
-  (activation.lineage ?? []).map(openItemsRef);
+  (activation.lineage ?? []).map((entry) => ({
+    entityType:
+      entry.entityType === "agent_session"
+        ? EntityType.AgentSession
+        : EntityType.Task,
+    entityId: entry.entityId,
+  }));
 
 function uiEntityType(
   item: Pick<OpenItem, "entityType" | "presentation">,

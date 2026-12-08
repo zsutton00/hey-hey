@@ -1044,19 +1044,6 @@ export class ConversationWorkflowService {
       );
     }
 
-    const validatedWorkflowType =
-      this.workflowTypeRegistry.validateWorkflowName(workflowType);
-
-    if (
-      this.workflowTypeRegistry.isNonTemporalBackedWorkflow(
-        validatedWorkflowType,
-      )
-    ) {
-      throw new ConversationWorkflowError(
-        `Workflow start is not supported for non-Temporal workflow '${validatedWorkflowType}'`,
-      );
-    }
-
     if (conversation.workflowId) {
       const isActive = await this.workflowRouterService.isWorkflowRunning(
         conversation.workflowId,
@@ -1070,6 +1057,19 @@ export class ConversationWorkflowService {
 
       this.logger.warn(
         `Conversation ${conversationId} has inactive workflow ${conversation.workflowId}; starting new workflow`,
+      );
+    }
+
+    const validatedWorkflowType =
+      this.workflowTypeRegistry.validateWorkflowName(workflowType);
+
+    if (
+      this.workflowTypeRegistry.isNonTemporalBackedWorkflow(
+        validatedWorkflowType,
+      )
+    ) {
+      throw new ConversationWorkflowError(
+        `Workflow start is not supported for non-Temporal workflow '${validatedWorkflowType}'`,
       );
     }
 

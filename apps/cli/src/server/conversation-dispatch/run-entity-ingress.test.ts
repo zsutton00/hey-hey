@@ -19,7 +19,6 @@ describe('readLaunchEntity', () => {
     ['DESIGN_DOC', 'design_doc_refiner'],
     ['TASK', 'plan_shaping_finalize'],
     ['AGENT_SESSION', 'entity_conversation'],
-    ['EXTERNAL_RECORD', 'external_record_agent'],
     ['TASK', 'session_monitor'],
     ['TASK', 'task_monitor'],
     ['TASK', 'goal_pm'],
@@ -40,17 +39,6 @@ describe('readLaunchEntity', () => {
       entityType,
       entityId: '11111111-1111-4111-8111-111111111111',
     });
-  });
-
-  it('rejects launching an External Record discussion about a task', () => {
-    expect(() =>
-      readLaunchEntity(
-        payload({
-          promptType: 'external_record_agent',
-          entity: { entityType: 'TASK', entityId: '11111111-1111-4111-8111-111111111111' },
-        }),
-      ),
-    ).toThrow(/EXTERNAL_RECORD focal entity/);
   });
 
   it('validates a generated triage launch and rejects missing or malformed identity', () => {

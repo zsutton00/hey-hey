@@ -650,11 +650,10 @@ impl EmbeddingRequest {
             "message" => &["conversationId"],
             "conversation" => &["projectId", "workflowName", "initiatedBy", "status"],
             "artifact" => &["artifactType"],
-            "external_record" => &["projectId", "title", "provider", "recordType"],
             _ => {
                 return Err(invalid(
                     "metadata",
-                    "metadata.type must be message, initiative, task, design_doc, artifact, service, implementation_hint or external_record",
+                    "metadata.type must be message, initiative, task, design_doc, artifact, service or implementation_hint",
                 ));
             }
         };

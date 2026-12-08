@@ -174,7 +174,6 @@ const CONVERSATION_PROMPT_TYPE_ACCEPTANCE: Record<AgentTrigger['promptType'], bo
   start_run: true,
   startup_session: true,
   user_message: true,
-  workflow_input: true,
 };
 
 /** Accepted `trigger.conversation` promptTypes, derived from the map above. */

@@ -13,7 +13,6 @@ pub mod consumer;
 mod conversation;
 pub mod error;
 pub mod event;
-pub(crate) mod external_record;
 mod help;
 mod html_css;
 mod knowledge;
@@ -72,19 +71,6 @@ impl Ingest {
             event::TASK_UPDATED => task::updated(self, Event::parse(event)?).await,
             event::TASK_STATUS_CHANGED => task::status_changed(self, Event::parse(event)?).await,
             event::TASK_ARCHIVED => task::archived(self, Event::parse(event)?).await,
-            "external_record.created" | "external_record.updated" => {
-                external_record::handle(self, event).await
-            }
-            event::PROJECT_DELETED => {
-                let scope = event::project_deletion(event)?;
-                store::delete_project_external_records(
-                    &self.pool,
-                    &scope.organization_id,
-                    &scope.project_id,
-                )
-                .await?;
-                Ok(())
-            }
             event::HELP_CONTENT_CHANGED => help::handle(self, event).await,
             kind if kind.starts_with("artifact.") => artifact::handle(self, kind, event).await,
             kind if kind.starts_with("message.")

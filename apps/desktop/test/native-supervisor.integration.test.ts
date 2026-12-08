@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { access, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { connect } from 'node:net';
@@ -328,25 +328,19 @@ test(
     assert.equal((await fetch(`${origin}/health`)).status, 200);
     assert.equal((await fetch(`${origin}/api/v1/auth/jwks`)).status, 200);
 
-    // Each process's actual exit, and whether the lock was still held at that moment.
-    const exited: Array<{ service: string; locked: boolean }> = [];
-    const lockPath = join(profile, 'lifecycle.lock');
+    const stopped: string[] = [];
     const unsubscribe = observeServerLogs({
       append(entry: ServerLogEntry) {
-        if (entry.event === 'local.native.child_exited' && typeof entry['service'] === 'string') {
-          exited.push({ service: entry['service'], locked: existsSync(lockPath) });
+        if (entry.event === 'local.native.child_stopped' && typeof entry['service'] === 'string') {
+          stopped.push(entry['service']);
         }
       },
     });
     assert.equal(await new QuitCheckpoint(first, new Answers([true])).run('quit'), 'stopped');
     unsubscribe();
-    assert.deepEqual(
-      exited.map(({ service }) => service),
-      ['bridge', 'ui', 'graph-search', 'api', 'valkey', 'postgres'],
-    );
-    assert.ok(exited.every(({ locked }) => locked));
+    assert.deepEqual(stopped, ['ui', 'bridge', 'api', 'graph-search', 'valkey', 'postgres']);
     assert.equal(await accepts(await webPort(profile)), false);
-    await assert.rejects(access(lockPath));
+    await assert.rejects(access(join(profile, 'lifecycle.lock')));
 
     // Relaunch reuses the verified model and keeps the data.
     await writeFile(join(profile, 'test-runs.json'), '[]');
@@ -443,20 +437,7 @@ test(
     const saved = await app.profile.readChildren();
     const ui = saved.find((child) => child.service === 'ui');
     assert.ok(ui);
-    // The UI ignores its stop message and every signal, so the stop can never be confirmed.
     const signals: string[] = [];
-    const disconnect = ChildProcess.prototype.disconnect;
-    const ignoreStop = t.mock.method(
-      ChildProcess.prototype,
-      'disconnect',
-      function (this: ChildProcess) {
-        if (this.pid === ui.pid) {
-          signals.push('disconnect');
-          return;
-        }
-        disconnect.call(this);
-      },
-    );
     const kill = ChildProcess.prototype.kill;
     const suppressExit = t.mock.method(
       ChildProcess.prototype,
@@ -476,13 +457,11 @@ test(
     });
     try {
       assert.equal(await checkpoint.run('update'), 'stop-failed');
-      // Its own stop message first, forced termination only after the bounded wait.
-      assert.deepEqual(signals, ['disconnect', 'SIGKILL']);
+      assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
       assert.ok(app.holdsLock);
       assert.deepEqual(await app.profile.readChildren(), saved);
       assert.equal(await accepts(port), false);
     } finally {
-      ignoreStop.mock.restore();
       suppressExit.mock.restore();
     }
     assert.equal(await checkpoint.run('quit'), 'stopped');

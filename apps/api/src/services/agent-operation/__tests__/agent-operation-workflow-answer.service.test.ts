@@ -9,7 +9,6 @@ import { AgentOperationRegistryService } from '../agent-operation-registry.servi
 import { MessageService } from '../../message.service';
 import { ExecutionGrantService } from '../../controller-authorization/execution-grant.service';
 import { AgentOperationDispatchService } from '../../../core/websockets/agent-operation-dispatch.service';
-import { ConversationWorkflowOwnership } from '../../workflows/conversation-workflow-ownership';
 import {
   ConversationId,
   MessageId,
@@ -28,7 +27,6 @@ const buildService = (): AgentOperationWorkflowAnswerService =>
     {} as MessageService,
     {} as ExecutionGrantService,
     {} as AgentOperationDispatchService,
-    new ConversationWorkflowOwnership(),
   );
 
 const triggerMessage = {
@@ -119,7 +117,6 @@ const buildBindingService = (operation: BindingOperation) => {
     messageService,
     {} as ExecutionGrantService,
     dispatchService as unknown as AgentOperationDispatchService,
-    new ConversationWorkflowOwnership(),
   );
   return {
     service,
@@ -193,7 +190,6 @@ describe('AgentOperationWorkflowAnswerService', () => {
       messageService,
       executionGrantService,
       {} as AgentOperationDispatchService,
-      new ConversationWorkflowOwnership(),
     );
     const request = {
       operationId: 'operation-1',
@@ -227,16 +223,15 @@ describe('AgentOperationWorkflowAnswerService', () => {
       executionOwner: 'owner-1',
     });
 
-    expect(tx.message.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          id: 'question-message-1',
-          conversationId: 'conversation-1',
-          projectId: 'project-1',
-          type: 'SYSTEM',
-        },
-      }),
-    );
+    expect(tx.message.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'question-message-1',
+        conversationId: 'conversation-1',
+        projectId: 'project-1',
+        type: 'SYSTEM',
+      },
+      select: { id: true },
+    });
     expect(messageService.addMessageInTransaction).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({
@@ -354,7 +349,6 @@ describe('AgentOperationWorkflowAnswerService', () => {
         messageService,
         executionGrantService,
         {} as AgentOperationDispatchService,
-        new ConversationWorkflowOwnership(),
       );
       const request = {
         operationId: 'operation-1',
@@ -421,16 +415,15 @@ describe('AgentOperationWorkflowAnswerService', () => {
         operationState: 'ROUTING_PENDING',
       });
 
-      expect(tx.message.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            id: 'question-message-1',
-            conversationId: 'conversation-1',
-            projectId: 'project-1',
-            type: 'SYSTEM',
-          },
-        }),
-      );
+      expect(tx.message.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'question-message-1',
+          conversationId: 'conversation-1',
+          projectId: 'project-1',
+          type: 'SYSTEM',
+        },
+        select: { id: true },
+      });
       expect(messageService.addMessageInTransaction).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({
@@ -754,488 +747,4 @@ describe('AgentOperationWorkflowAnswerService', () => {
     });
     expect(context.dispatchCreate).not.toHaveBeenCalled();
   });
-});
-
-describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences', () => {
-  const principal = {
-    organizationId: 'organization-1' as OrganizationId,
-    projectId: 'project-1' as ProjectId,
-    userId: 'user-1' as never,
-  };
-  const admission = {
-    authorizationId: 'authorization-1',
-    envelopeAuthorization: {
-      kind: AgentOperationAuthorizationKind.BOUNDED_GRANT,
-    },
-  } as never;
-  const answer = (
-    input: Partial<SubmitWorkflowAnswerRequestDto['input']> = {},
-  ): SubmitWorkflowAnswerRequestDto => ({
-    operationId: 'operation-1',
-    operationFingerprint: 'f'.repeat(64),
-    agentSessionId: 'agent-session-1',
-    conversationId: 'conversation-1' as ConversationId,
-    authorization: { kind: 'bounded_grant', grantId: 'grant-1' },
-    input: {
-      kind: 'WORKFLOW_ANSWER',
-      workflowName: WorkflowName.FeatureSync,
-      nodeId: 'review-step',
-      parentMessageId: 'question-message-1' as MessageId,
-      action: 'DISMISSED',
-      payload: { reason: 'Out of scope' },
-      ...input,
-    },
-  });
-
-  const buildCliService = (conversation: {
-    workflowName: WorkflowName;
-    workflowId: string | null;
-  }) => {
-    const routed = {
-      operationId: 'operation-1',
-      organizationId: 'organization-1',
-      fingerprint: 'f'.repeat(64),
-      kind: 'WORKFLOW_ANSWER',
-      state: AgentOperationState.ROUTING_PENDING,
-      authorizationId: 'authorization-1',
-      authorizationKind: AgentOperationAuthorizationKind.BOUNDED_GRANT,
-      grantId: 'grant-1',
-      messageId: 'answer-message-1',
-    };
-    const tx = {
-      $executeRaw: jest.fn(),
-      agentOperation: {
-        findUnique: jest
-          .fn()
-          .mockResolvedValueOnce({
-            operationId: 'operation-1',
-            executionOwner: 'owner-1',
-            state: AgentOperationState.SUBMITTING,
-          })
-          .mockResolvedValueOnce({
-            ...routed,
-            state: AgentOperationState.DISPATCH_PENDING,
-          }),
-        update: jest.fn(),
-      },
-      conversation: {
-        findFirst: jest
-          .fn()
-          .mockResolvedValue({ id: 'conversation-1', ...conversation }),
-      },
-      message: {
-        findFirst: jest.fn().mockResolvedValue({ id: 'question-message-1' }),
-        findMany: jest.fn().mockResolvedValue([]),
-      },
-      executionGrant: {
-        findUnique: jest.fn().mockResolvedValue({ machineId: 'machine-1' }),
-      },
-      agentOperationWorkflowInputDelivery: { create: jest.fn() },
-      agentOperationDispatch: { create: jest.fn() },
-    };
-    const prisma = {
-      db: {
-        $transaction: jest.fn(
-          async (callback: (client: typeof tx) => Promise<unknown>) =>
-            callback(tx),
-        ),
-      },
-    } as unknown as PrismaService;
-    const addMessageInTransaction = jest
-      .fn()
-      .mockImplementation((_tx: unknown, message: { id: string }) =>
-        Promise.resolve({ id: message.id }),
-      );
-    const registry = {
-      reservedMessageIds: jest.fn().mockReturnValue({
-        messageId: 'answer-message-1',
-        triggerMessageId: 'trigger-message-1',
-      }),
-      recordAuthorizationInTransaction: jest.fn(),
-      markRoutingPendingInTransaction: jest.fn().mockResolvedValue(routed),
-      toSnapshot: jest.fn((operation: { state: string }) => ({
-        operationId: 'operation-1',
-        fingerprint: 'f'.repeat(64),
-        state: operation.state,
-      })),
-    } as unknown as AgentOperationRegistryService;
-    const dispatchService = { nudge: jest.fn() };
-    const service = new AgentOperationWorkflowAnswerService(
-      prisma,
-      registry,
-      { addMessageInTransaction } as unknown as MessageService,
-      {
-        deriveInteractiveGrantInTransaction: jest
-          .fn()
-          .mockResolvedValue({ grant: { id: 'grant-1' } }),
-      } as unknown as ExecutionGrantService,
-      dispatchService as unknown as AgentOperationDispatchService,
-      new ConversationWorkflowOwnership(new Set([WorkflowName.FeatureSync])),
-    );
-    return { service, tx, addMessageInTransaction, dispatchService };
-  };
-
-  it('saves the answer and sends its action and payload to the addressed CLI instead of the workflow service', async () => {
-    const { service, tx, addMessageInTransaction, dispatchService } =
-      buildCliService({
-        workflowName: WorkflowName.FeatureSync,
-        workflowId: null,
-      });
-
-    const response = await service.admit({
-      request: answer(),
-      principal,
-      admission,
-      executionOwner: 'owner-1',
-    });
-
-    expect(response.operationState).toBe('DISPATCH_PENDING');
-    expect(
-      tx.agentOperationWorkflowInputDelivery.create,
-    ).not.toHaveBeenCalled();
-    expect(addMessageInTransaction).toHaveBeenCalledWith(
-      tx,
-      expect.objectContaining({ id: 'answer-message-1', type: 'USER' }),
-      'organization-1',
-      'workflowAnswer:evidence',
-    );
-    expect(addMessageInTransaction).toHaveBeenCalledWith(
-      tx,
-      expect.objectContaining({
-        id: 'trigger-message-1',
-        type: 'SYSTEM',
-        conversationId: 'conversation-1',
-        parentMessageId: 'answer-message-1',
-        data: expect.objectContaining({
-          triggersAgent: expect.objectContaining({
-            promptType: 'workflow_input',
-            operationId: 'operation-1',
-            operationFingerprint: 'f'.repeat(64),
-            triggerMessageId: 'trigger-message-1',
-            sourceUserMessageId: 'answer-message-1',
-            payload: {
-              agentSessionId: 'agent-session-1',
-              workflowName: WorkflowName.FeatureSync,
-              input: {
-                kind: 'review_answer',
-                nodeId: 'review-step',
-                action: 'DISMISSED',
-                payload: { reason: 'Out of scope' },
-              },
-            },
-          }),
-        }),
-      }),
-      'organization-1',
-      'workflowAnswer:trigger',
-      { executableOperationId: 'operation-1' },
-    );
-    expect(tx.agentOperationDispatch.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        operationId: 'operation-1',
-        grantId: 'grant-1',
-        machineId: 'machine-1',
-        triggerMessageId: 'trigger-message-1',
-        state: 'PENDING',
-      }),
-    });
-    expect(dispatchService.nudge).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects a Coding Plan answer whose action does not match its schema before saving or sending it', async () => {
-    const { service, tx, addMessageInTransaction, dispatchService } =
-      buildCliService({
-        workflowName: WorkflowName.FeatureSync,
-        workflowId: null,
-      });
-
-    await expect(
-      service.admit({
-        request: answer({
-          nodeId: 'feature-sync-coding-plan',
-          action: 'REVISED',
-          payload: {},
-        }),
-        principal,
-        admission,
-        executionOwner: 'owner-1',
-      }),
-    ).rejects.toThrow('Invalid Coding Plan action or approval payload.');
-
-    expect(addMessageInTransaction).not.toHaveBeenCalled();
-    expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
-    expect(dispatchService.nudge).not.toHaveBeenCalled();
-  });
-
-  describe('approving a Coding Plan the CLI sequences', () => {
-    const SERVICE_ID = '80000000-0000-4000-8000-000000000001';
-    const FIRST_PLAN_ID = '80000000-0000-4000-8000-000000000002';
-    const CURRENT_PLAN_ID = '80000000-0000-4000-8000-000000000003';
-    const planMessage = (id: string, markdown: string) => ({
-      id,
-      type: 'SYSTEM',
-      parentMessageId: null,
-      data: {
-        response: 'Here is the plan.',
-        uiElements: [
-          {
-            type: 'coding_plan_version',
-            payload: {
-              responseType: 'coding_plan_version_v1',
-              markdown,
-              requiredServiceIds: [SERVICE_ID],
-            },
-          },
-        ],
-      },
-    });
-    const conversation = [
-      planMessage(FIRST_PLAN_ID, '## First plan'),
-      {
-        id: '80000000-0000-4000-8000-000000000004',
-        type: 'USER',
-        parentMessageId: FIRST_PLAN_ID,
-        data: { agentInput: { userMessage: 'Make it weekly' } },
-      },
-      planMessage(CURRENT_PLAN_ID, '## Weekly plan'),
-    ];
-    const approve = (versionMessageId: string) =>
-      answer({
-        nodeId: 'feature-sync-coding-plan',
-        parentMessageId: versionMessageId as MessageId,
-        action: 'APPROVED',
-        payload: {
-          responseType: 'coding_plan_version_approval_v1',
-          versionMessageId,
-          feedback: 'Ship it behind a flag',
-          runtime: { provider: 'codex', model: 'gpt-5-codex' },
-        },
-      });
-
-    it('sends the approval to the CLI with the reviewed plan it names, resolved from the saved conversation', async () => {
-      const { service, tx, addMessageInTransaction } = buildCliService({
-        workflowName: WorkflowName.FeatureSync,
-        workflowId: null,
-      });
-      tx.message.findMany.mockResolvedValue(conversation);
-
-      await service.admit({
-        request: approve(CURRENT_PLAN_ID),
-        principal,
-        admission,
-        executionOwner: 'owner-1',
-      });
-
-      const trigger = addMessageInTransaction.mock.calls.find(
-        ([, message]) => message.type === 'SYSTEM',
-      )?.[1];
-      expect(trigger.data.triggersAgent.payload.input).toEqual({
-        kind: 'review_answer',
-        nodeId: 'feature-sync-coding-plan',
-        action: 'APPROVED',
-        payload: expect.objectContaining({ versionMessageId: CURRENT_PLAN_ID }),
-        reviewedCodingPlan: {
-          versionMessageId: CURRENT_PLAN_ID,
-          approvedVersion: {
-            responseType: 'coding_plan_version_v1',
-            markdown: '## Weekly plan',
-            requiredServiceIds: [SERVICE_ID],
-          },
-          planningDiscussion: expect.stringContaining('Make it weekly'),
-        },
-      });
-    });
-
-    it('refuses an approval of an outdated plan before saving or sending anything', async () => {
-      const { service, addMessageInTransaction, dispatchService, tx } =
-        buildCliService({
-          workflowName: WorkflowName.FeatureSync,
-          workflowId: null,
-        });
-      tx.message.findMany.mockResolvedValue(conversation);
-
-      await expect(
-        service.admit({
-          request: approve(FIRST_PLAN_ID),
-          principal,
-          admission,
-          executionOwner: 'owner-1',
-        }),
-      ).rejects.toThrow(
-        'The reviewed planning context is missing or has changed',
-      );
-
-      expect(addMessageInTransaction).not.toHaveBeenCalled();
-      expect(dispatchService.nudge).not.toHaveBeenCalled();
-    });
-  });
-
-  it.each(['REFINE', 'APPROVED'] as const)(
-    'preserves a historical startup plan sent as %s',
-    async (action) => {
-      const { service, tx, addMessageInTransaction } = buildCliService({
-        workflowName: WorkflowName.FeatureSync,
-        workflowId: 'older-workflow-id',
-      });
-      const payload = {
-        responseType: 'startup_plan_v1',
-        sessionTitle: 'Support weekly summaries',
-        requiredServiceIds: ['service-1'],
-        primaryImplementations: [
-          {
-            title: 'Weekly interval',
-            content: 'Use the existing summary cadence setting.',
-            rationale: 'Keep the reporting schedule editable.',
-          },
-        ],
-        executionPlan: [
-          {
-            stepId: 'weekly-schedule',
-            title: 'Schedule the summary',
-            description: 'Generate the summary every Monday.',
-            references: [],
-            phase: 1,
-          },
-        ],
-        discrepancies: [],
-        clarificationQuestions: [],
-        stepFeedback: [
-          { stepId: 'weekly-schedule', note: 'Use project time.' },
-        ],
-      };
-      tx.message.findMany.mockResolvedValue([
-        {
-          id: 'question-message-1',
-          type: 'SYSTEM',
-          parentMessageId: null,
-          data: { response: 'Review the weekly summary plan.' },
-        },
-      ]);
-
-      await service.admit({
-        request: answer({
-          nodeId: 'feature-sync-coding-plan',
-          action,
-          payload,
-        }),
-        principal,
-        admission,
-        executionOwner: 'owner-1',
-      });
-
-      const messages = addMessageInTransaction.mock.calls.map(
-        ([, message]) => message,
-      );
-      expect(messages).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            type: 'USER',
-            data: expect.objectContaining({ action, payload }),
-          }),
-          expect.objectContaining({
-            type: 'SYSTEM',
-            data: expect.objectContaining({
-              triggersAgent: expect.objectContaining({
-                promptType: 'workflow_input',
-                payload: expect.objectContaining({
-                  input: expect.objectContaining({ action, payload }),
-                }),
-              }),
-            }),
-          }),
-        ]),
-      );
-      expect(
-        tx.agentOperationWorkflowInputDelivery.create,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
-    [
-      'plan-shaping-feature-sync-review',
-      'REFINE',
-      { feedback: 'Review the rollback step before advancing.' },
-    ],
-    ['plan-shaping-feature-sync-iterate', 'DISMISSED', {}],
-  ] as const)(
-    'forwards a valid From Design Doc answer at %s (%s)',
-    async (nodeId, action, payload) => {
-      const { service, tx, dispatchService } = buildCliService({
-        workflowName: WorkflowName.PlanFromDesignDoc,
-        workflowId: 'workflow-1',
-      });
-      tx.message.findFirst.mockResolvedValue({
-        id: 'question-message-1',
-        data: { nodeId },
-      });
-
-      await service.admit({
-        request: answer({
-          workflowName: WorkflowName.PlanFromDesignDoc,
-          nodeId,
-          action,
-          payload,
-        }),
-        principal,
-        admission,
-        executionOwner: 'owner-1',
-      });
-
-      expect(
-        tx.agentOperationWorkflowInputDelivery.create,
-      ).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          workflowId: 'workflow-1',
-          workflowName: WorkflowName.PlanFromDesignDoc,
-          action,
-          answer: expect.objectContaining({ payload }),
-        }),
-      });
-      expect(dispatchService.nudge).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
-    ['plan-shaping-feature-sync-review', 'REFINE', { feedback: '' }],
-    [
-      'plan-shaping-feature-sync-iterate',
-      'DISMISSED',
-      { feedback: 'Ignore this' },
-    ],
-  ] as const)(
-    'rejects an invalid From Design Doc answer at %s (%s) before recording it',
-    async (nodeId, action, payload) => {
-      const { service, tx, addMessageInTransaction, dispatchService } =
-        buildCliService({
-          workflowName: WorkflowName.PlanFromDesignDoc,
-          workflowId: 'workflow-1',
-        });
-      tx.message.findFirst.mockResolvedValue({
-        id: 'question-message-1',
-        data: { nodeId },
-      });
-
-      await expect(
-        service.admit({
-          request: answer({
-            workflowName: WorkflowName.PlanFromDesignDoc,
-            nodeId,
-            action,
-            payload,
-          }),
-          principal,
-          admission,
-          executionOwner: 'owner-1',
-        }),
-      ).rejects.toMatchObject({ status: 400 });
-
-      expect(addMessageInTransaction).not.toHaveBeenCalled();
-      expect(
-        tx.agentOperationWorkflowInputDelivery.create,
-      ).not.toHaveBeenCalled();
-      expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
-      expect(dispatchService.nudge).not.toHaveBeenCalled();
-    },
-  );
 });

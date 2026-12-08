@@ -14,7 +14,7 @@ import {
   type StoredInput,
 } from './input-admission-codec';
 import { InputAdmissionStore, type InputAdmissionStorePaths } from './input-admission-store';
-import { storedTriggerFrameV20Schema } from './storage-schema/v20';
+import { storedTriggerFrameV19Schema } from './storage-schema/v19';
 
 export const MAX_PROJECTION_ATTEMPTS = 3;
 /** A `started` projection gates the Turn's output, so it retries quickly and never exhausts. */
@@ -212,7 +212,7 @@ export class InputAdmissionOwner {
     for (const records of sessions)
       for (const record of records) {
         if (record.state !== 'failed' || record.kind !== 'trigger_frame') continue;
-        const frame = storedTriggerFrameV20Schema.safeParse(record.payload);
+        const frame = storedTriggerFrameV19Schema.safeParse(record.payload);
         if (
           frame.success &&
           frame.data.event.promptType === 'start_run' &&

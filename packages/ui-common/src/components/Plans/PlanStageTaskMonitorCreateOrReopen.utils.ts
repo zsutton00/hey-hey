@@ -9,6 +9,7 @@ export interface PlanStageTaskMonitorSourceContext {
   organizationId: string;
   projectId: string;
   planId: string;
+  planParentTaskId: string;
   stageId: string;
   planLabel: string;
   stageLabel: string;
@@ -23,7 +24,7 @@ export const buildPlanStageTaskMonitorCreateDto = (
   return {
     name,
     type: TASK_MONITOR_TYPE,
-    parentTaskId: context.planId,
+    parentTaskId: context.planParentTaskId,
     sections: [
       {
         key: TASK_MONITOR_SUMMARY_SECTION_KEY,

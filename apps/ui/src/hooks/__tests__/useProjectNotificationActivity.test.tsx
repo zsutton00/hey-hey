@@ -108,24 +108,26 @@ const buildSessionReportReadyNotification = (
 };
 
 const buildPullRequestMergedNotification = (
-  overrides: { id?: string; projectId?: string } = {},
+  overrides: { id?: string; projectId?: string; taskId?: string | null } = {},
 ): NotificationDto =>
   ({
     id: overrides.id ?? "notif-pr-1",
-    entityId: "record-314",
-    entityType: "EXTERNAL_RECORD",
-    entityTitle: "hey-hey/ui #314",
+    entityId: overrides.projectId ?? "project-1",
+    entityType: "PROJECT",
+    entityTitle: "Hey Hey",
     affectedEntities: [
       { type: "PROJECT", id: overrides.projectId ?? "project-1" },
     ],
     payload: {
-      externalRecordId: "record-314",
       repositoryName: "hey-hey/ui",
       pullRequestNumber: 314,
       pullRequestTitle: "Render merge activity",
       pullRequestUrl: "https://github.com/hey-hey/ui/pull/314",
       mergedAt: "2026-08-19T05:30:00.000Z",
       actorLogin: "octocat",
+      ...(overrides.taskId === null
+        ? {}
+        : { taskId: overrides.taskId ?? "task-314" }),
     },
     createdAt: "2026-08-19T05:30:00.000Z",
     status: "unread",
@@ -379,7 +381,8 @@ describe("useProjectNotificationActivity — session_report_ready coordination",
     expect(result.current.currentPullRequestMergedToast).toMatchObject({
       notificationId: "notif-pr-1",
       projectId: "project-1",
-      externalRecordId: "record-314",
+      pullRequestUrl: "https://github.com/hey-hey/ui/pull/314",
+      taskId: "task-314",
     });
     expect(result.current.hasUnseenPullRequestMerged).toBe(true);
     expect(

@@ -24,7 +24,7 @@ import { useProjectIds } from "../../hooks/useEditorContext";
 import type { FileReferenceScope } from "../../data/hooks/useFileReferenceCandidates";
 import { SmarterTextAreaEditor } from "./SmarterTextAreaEditor";
 import {
-  BRANDED_COLORS,
+  BRANDED_NESTED_FILL,
   BRANDED_QUESTION_CARD_SX,
   BrandedQuestionHeader,
   useBrandedAppearance,
@@ -265,10 +265,9 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
         containerSx: isBranded
           ? {
               position: "relative",
-              border: `1px solid ${BRANDED_COLORS.fieldRule}`,
+              border: "1px solid rgb(255 255 255 / 35%)",
               borderRadius: "6px",
-              bgcolor: BRANDED_COLORS.nestedFill,
-              "&:focus-within": { borderColor: BRANDED_COLORS.focus },
+              bgcolor: BRANDED_NESTED_FILL,
             }
           : {
               bgcolor: transparent ? "transparent" : "background.paper",
@@ -296,7 +295,7 @@ export const SmarterTextAreaCard: React.FC<SmarterTextAreaCardProps> = ({
         placeholder,
         placeholderStyle: {
           color: isBranded
-            ? BRANDED_COLORS.placeholder
+            ? "rgb(255 255 255 / 55%)"
             : theme.palette.text.secondary,
         },
       }}

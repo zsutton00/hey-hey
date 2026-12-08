@@ -103,19 +103,6 @@ const getOutcomePresentation = (
           value: data.reason,
         },
       };
-    case "FOLLOW_UP_RECORDED":
-      return {
-        label:
-          data.followUpKind === "CHECK_TO_RUN"
-            ? "Follow-up: check to run"
-            : "Follow-up: problem found",
-        color: "info" as const,
-        detail: {
-          label: "What would settle it",
-          testId: "supervision-decision-follow-up-settled-by",
-          value: data.settledBy,
-        },
-      };
     default:
       return assertNever(data);
   }
@@ -150,9 +137,7 @@ export const SupervisionDecisionMessage = ({
             data-testid="supervision-decision-rationale"
           >
             <MarkdownRenderer allowMentionEscapes>
-              {data.outcome === "FOLLOW_UP_RECORDED"
-                ? data.summary
-                : data.rationale}
+              {data.rationale}
             </MarkdownRenderer>
           </Typography>
         )}

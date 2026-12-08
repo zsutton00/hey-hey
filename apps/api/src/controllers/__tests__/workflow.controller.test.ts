@@ -74,7 +74,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
       conversation: {
         id: CONVERSATION_ID,
         workflowId: WORKFLOW_ID,
-        workflowName: 'plan-from-design-doc',
+        workflowName: 'feature-sync',
       },
       query: jest.fn().mockResolvedValue({
         isComplete: false,
@@ -90,7 +90,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
 
     expect(result).toEqual({
       currentNodeId: 'FeatureSyncAnalyze',
-      workflowName: 'plan-from-design-doc',
+      workflowName: 'feature-sync',
     });
     expect(findFirst).toHaveBeenCalledWith({
       where: {
@@ -109,7 +109,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
       conversation: {
         id: CONVERSATION_ID,
         workflowId: WORKFLOW_ID,
-        workflowName: 'plan-from-design-doc',
+        workflowName: 'feature-sync',
       },
       query: jest.fn().mockResolvedValue({
         isComplete: true,
@@ -125,34 +125,9 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
 
     expect(result).toEqual({
       currentNodeId: null,
-      workflowName: 'plan-from-design-doc',
+      workflowName: 'feature-sync',
     });
   });
-
-  it.each([null, WORKFLOW_ID])(
-    'reports no current step for CLI Plan Mode (workflow ID %s)',
-    async (workflowId) => {
-      const { controller, temporalClient } = buildController({
-        conversation: {
-          id: CONVERSATION_ID,
-          workflowId,
-          workflowName: WorkflowName.FeatureSync,
-        },
-      });
-
-      const result = await controller.getConversationWorkflowNode(
-        ORG_ID,
-        PROJECT_ID,
-        CONVERSATION_ID,
-      );
-
-      expect(result).toEqual({
-        currentNodeId: null,
-        workflowName: WorkflowName.FeatureSync,
-      });
-      expect(temporalClient.workflow.getHandle).not.toHaveBeenCalled();
-    },
-  );
 
   it('returns fully-null payload when the conversation has no workflow attached', async () => {
     const { controller, temporalClient } = buildController({
@@ -182,7 +157,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
       conversation: {
         id: CONVERSATION_ID,
         workflowId: WORKFLOW_ID,
-        workflowName: 'plan-from-design-doc',
+        workflowName: 'feature-sync',
       },
       query: jest.fn().mockRejectedValue(error),
     });
@@ -195,7 +170,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
 
     expect(result).toEqual({
       currentNodeId: null,
-      workflowName: 'plan-from-design-doc',
+      workflowName: 'feature-sync',
     });
   });
 
@@ -208,7 +183,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
       conversation: {
         id: CONVERSATION_ID,
         workflowId: WORKFLOW_ID,
-        workflowName: 'plan-from-design-doc',
+        workflowName: 'feature-sync',
       },
       query: jest.fn().mockRejectedValue(error),
     });
@@ -221,7 +196,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
 
     expect(result).toEqual({
       currentNodeId: null,
-      workflowName: 'plan-from-design-doc',
+      workflowName: 'feature-sync',
     });
   });
 
@@ -234,7 +209,7 @@ describe('WorkflowController.getConversationWorkflowNode', () => {
       conversation: {
         id: CONVERSATION_ID,
         workflowId: WORKFLOW_ID,
-        workflowName: 'plan-from-design-doc',
+        workflowName: 'feature-sync',
       },
       query: jest.fn().mockRejectedValue(error),
     });

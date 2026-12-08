@@ -444,7 +444,6 @@ describe('TaskService', () => {
       key: section.key,
       order: section.order,
       materializedMarkdown: section.materializedMarkdown,
-      contentRevision: expect.any(String),
       materializedProposalId: '',
     }));
   const createUpdateSectionRows = (
@@ -6202,7 +6201,6 @@ describe('TaskService', () => {
       const buildTx = (
         executionDefinition: TaskMonitorExecutionDefinition,
       ) => ({
-        $queryRaw: jest.fn(),
         task: {
           findFirst: jest.fn().mockResolvedValue({
             ...mockTaskData,
@@ -7215,7 +7213,6 @@ describe('TaskService', () => {
       it('rejects an edit that adds a node the kind does not allow', async () => {
         const taskSectionUpdate = jest.fn();
         const tx = {
-          $queryRaw: jest.fn(),
           task: {
             findFirst: jest.fn().mockResolvedValue({
               ...mockTaskData,

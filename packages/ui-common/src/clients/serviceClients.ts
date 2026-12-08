@@ -857,25 +857,6 @@ export class UnifiedApiClient {
     return this.clients.integrations.testIntegrationConnection(...args);
   }
 
-  // External Record methods
-  findOneExternalRecord(
-    ...args: Parameters<IntegrationsApi["findOneExternalRecord"]>
-  ) {
-    return this.clients.integrations.findOneExternalRecord(...args);
-  }
-
-  listExternalRecords(
-    ...args: Parameters<IntegrationsApi["listExternalRecords"]>
-  ) {
-    return this.clients.integrations.listExternalRecords(...args);
-  }
-
-  getExternalRecordCurrentSource(
-    ...args: Parameters<IntegrationsApi["getExternalRecordCurrentSource"]>
-  ) {
-    return this.clients.integrations.getExternalRecordCurrentSource(...args);
-  }
-
   // GitHub Integration Repository methods
   listGitHubRepositories(
     ...args: Parameters<IntegrationsApi["listGitHubRepositories"]>

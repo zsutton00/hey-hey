@@ -146,7 +146,6 @@ WorkflowTransitionRole:
 AgentEdgeEndpointEntityType:
   type: string
   enum:
-    - EXTERNAL_RECORD
     - ARTIFACT
     - INITIATIVE
     - PROJECT

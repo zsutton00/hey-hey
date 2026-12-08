@@ -2,21 +2,13 @@ import { oneMessageInputs } from '../agents/run-eval/eval-case-inputs.fixture';
 import { EvalAttemptExecution } from '../agents/run-eval/eval-attempt-execution';
 import type { AgenticSession } from '../session/types';
 import type { EvalRecordedAttempt } from '@hey-hey/contracts/api/models';
-import {
-  TasksApi,
-  EntityContextApi,
-  AgentSessionsApi,
-  ConversationsApi,
-} from '@hey-hey/contracts/api';
+import { TasksApi, EntityContextApi } from '@hey-hey/contracts/api';
 import { z } from 'zod';
 import { AgentStartupPromptInput } from '../commands/agent-startup-prompt-input';
 import { EntityContextLoader } from '../agents/entity-context/entity-context-loader';
 import type { MessagePosterApiClient } from '../run/types';
 import { createTestMonitorProjectContext } from '../run/run.test-support';
-import {
-  createPromptTypeHandlerTestAuth,
-  createPromptTypeHandlerTestDeps,
-} from '../agents/prompt-type-handler.test-support';
+import { createPromptTypeHandlerTestDeps } from '../agents/prompt-type-handler.test-support';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import type { LocalCreateRunRequest } from '../shared/agent-bridge-contract/runtime-types';
 import { createRunArgsFromSession } from '../run/run-activation';
@@ -48,14 +40,7 @@ import {
   LOCAL_AGENT_SERVICE_TEST_DEPENDENCIES,
 } from './__tests__/helpers/test-run-registry';
 import { LocalAgentService } from './local-agent-service';
-import {
-  toCreateRunRequest,
-  toRunPromptRequest,
-  validateConversationTrigger,
-} from './trigger-verification/dispatch';
-import type { AgentTriggerUserMessage } from '@hey-hey/contracts/api/models';
-import type { ResumeArgs } from '../agents/providers/session-runner';
-import { randomUUID } from 'node:crypto';
+import { toCreateRunRequest } from './trigger-verification/dispatch';
 import { SETTLED_CATALOG_AVAILABILITY } from '../test-support/capability-catalog';
 
 // Creation and output boundaries use ordinary Runs with persisted metadata.
@@ -93,19 +78,11 @@ const makeHarness = async () => {
   const runPrompt = vi.fn(() =>
     Promise.resolve({ providerSessionId: null, providerConversationId: null, errorCount: 0 }),
   );
-  const resumeSession = vi.fn(async (_args: ResumeArgs) => ({
-    providerSessionId: 'record-provider-session',
-    providerConversationId: null,
-    errorCount: 0,
-  }));
   const projectModeBundleMaterializer = new ProjectModeBundleMaterializer();
   const postMessage = vi.fn(() => Promise.resolve({ id: 'message' }));
   const updateMessage = vi.fn<MessagePosterApiClient['updateMessage']>(() => Promise.resolve({}));
   const wiring = createTestRunRegistryWiring({
     handlerDeps: createPromptTypeHandlerTestDeps({
-      auth: createPromptTypeHandlerTestAuth(
-        `x.${Buffer.from(JSON.stringify({ organizationId: 'org-1' })).toString('base64url')}.y`,
-      ),
       runStore,
       fetchImpl: () => Promise.resolve(Response.json({ data: [] })),
     }),
@@ -115,7 +92,7 @@ const makeHarness = async () => {
       dataDir: baseDir,
     }),
     runStore,
-    sessionRunner: { runPrompt, resumeSession },
+    sessionRunner: { runPrompt, resumeSession: runPrompt },
     oauthClient: createTestOAuthClient({
       getAccessToken: vi.fn(() => Promise.resolve({ success: true as const, data: 'test-token' })),
     }),
@@ -132,16 +109,7 @@ const makeHarness = async () => {
     messagesApi: wiring.messagesApi,
     projectModeBundleMaterializer,
   });
-  return {
-    baseDir,
-    runStore,
-    service,
-    runPrompt,
-    resumeSession,
-    wiring,
-    postMessage,
-    updateMessage,
-  };
+  return { baseDir, runStore, service, runPrompt, wiring, postMessage, updateMessage };
 };
 
 const startRunPayload = (overrides: Partial<StartRunTriggerPayload>): StartRunTriggerPayload =>
@@ -230,144 +198,6 @@ describe('ordinary inert Run creation', () => {
   });
 });
 
-describe('reopened External Record discussion', () => {
-  it.each([
-    { conflict: 'none', mismatchedFields: [] },
-    { conflict: 'conversation', mismatchedFields: [] },
-    { conflict: 'agent session entity', mismatchedFields: ['entityId'] },
-    {
-      conflict: 'agent session scope and launch',
-      mismatchedFields: [
-        'projectId',
-        'conversationId',
-        'config.externalRecordId',
-        'config.launchRevision',
-      ],
-    },
-  ])(
-    'checks persisted scope before resuming (conflict: $conflict)',
-    async ({ conflict, mismatchedFields }) => {
-      const logError = vi.spyOn(NOOP_LOGGER, 'error');
-      const { service, runStore, runPrompt, resumeSession, wiring } = await makeHarness();
-      const entity = { entityType: 'EXTERNAL_RECORD', entityId: randomUUID() } as const;
-      const promptType = LocalPromptType.ExternalRecordAgent;
-      const config = {
-        type: 'EXTERNAL_RECORD_AGENT',
-        version: 'v1',
-        model: 'claude-test',
-        externalRecordId: entity.entityId,
-        recordType: 'GITHUB_PULL_REQUEST',
-        launchRevision: 1,
-      } as const;
-      const request = toCreateRunRequest(
-        startRunPayload({
-          workflowName: 'agent-entity-conversation',
-          config,
-          handlerPromptType: promptType,
-          payload: { promptType, entity, userMessage: 'Summarize the latest review.' },
-        }),
-        CONVERSATION_ID,
-      );
-      await service.materializeAdmittedRun(request);
-      await runStore.updateRunPromptType(AGENT_SESSION_ID, promptType);
-      await runStore.updateRunProviderIdentity(AGENT_SESSION_ID, {
-        providerSessionId: 'record-provider-session',
-        providerSessionAgentId: promptType,
-      });
-      expect(wiring.runRegistry.get(AGENT_SESSION_ID)).toBeNull();
-
-      const read = vi.spyOn(ConversationsApi.prototype, 'getConversation').mockImplementation(
-        vi.fn().mockResolvedValue({
-          data: {
-            data: {
-              workflowAboutType: 'EXTERNAL_RECORD',
-              workflowAboutId: conflict === 'conversation' ? randomUUID() : entity.entityId,
-            },
-          },
-        }),
-      );
-      const readSession = vi
-        .spyOn(AgentSessionsApi.prototype, 'getAgentSession')
-        .mockImplementation(
-          vi.fn().mockResolvedValue({
-            data: {
-              success: true,
-              data: {
-                ...entity,
-                id: AGENT_SESSION_ID,
-                organizationId: 'org-1',
-                projectId:
-                  conflict === 'agent session scope and launch' ? randomUUID() : 'project-1',
-                conversationId:
-                  conflict === 'agent session scope and launch' ? randomUUID() : CONVERSATION_ID,
-                entityId: conflict === 'agent session entity' ? randomUUID() : entity.entityId,
-                config:
-                  conflict === 'agent session scope and launch'
-                    ? { ...config, externalRecordId: randomUUID(), launchRevision: 0 }
-                    : config,
-              },
-            },
-          }),
-        );
-      const followUp = {
-        promptType: 'user_message',
-        operationId: randomUUID(),
-        operationFingerprint: 'a'.repeat(64),
-        triggerMessageId: randomUUID(),
-        sourceUserMessageId: randomUUID(),
-        payload: {
-          handlerPromptType: promptType,
-          userMessage: 'Has the review changed?',
-          attachments: [],
-        },
-      } satisfies AgentTriggerUserMessage;
-
-      await service.sendSystemMessage(
-        AGENT_SESSION_ID,
-        toRunPromptRequest(validateConversationTrigger(followUp, wiring.promptTypeRegistry)),
-      );
-      const reopened = wiring.runRegistry.get(AGENT_SESSION_ID);
-      expect(reopened).toBeDefined();
-      await reopened?.awaitIdle();
-
-      expect(runPrompt).not.toHaveBeenCalled();
-      if (conflict !== 'none') {
-        expect(resumeSession).not.toHaveBeenCalled();
-      } else {
-        expect(resumeSession).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({
-            session: expect.objectContaining({ provider_session_id: 'record-provider-session' }),
-            prompt: followUp.payload.userMessage,
-            additionalAllowedTools: ['get_external_record_current_source'],
-          }),
-        );
-      }
-      if (mismatchedFields.length > 0) {
-        expect(logError).toHaveBeenCalledWith(
-          'local.run.start_turn.resolve_failed',
-          expect.objectContaining({
-            error: expect.objectContaining({
-              message: `External Record Agent Session binding mismatch (${mismatchedFields.join(', ')}).`,
-            }),
-          }),
-        );
-      }
-      expect(read).toHaveBeenCalledExactlyOnceWith({
-        organizationId: 'org-1',
-        conversationId: CONVERSATION_ID,
-        projectId: 'project-1',
-      });
-      if (conflict !== 'conversation') {
-        expect(readSession).toHaveBeenCalledExactlyOnceWith({
-          agentSessionId: AGENT_SESSION_ID,
-          organizationId: 'org-1',
-          projectId: 'project-1',
-        });
-      }
-    },
-  );
-});
-
 // Exercise the production provider runner; only the SDK and remote APIs are replaced.
 const provider = vi.hoisted(() => ({
   start:
@@ -413,7 +243,7 @@ import { LocalAgentEndpoint } from './local-base-url';
 import { ToolRuleStore } from '../session/tool-rules';
 import { AgentSessionReader } from './monitors/agent-session-reader';
 import { PlatformAuthContext } from './platform-auth-context';
-import { WorkItemTypesApi, ProjectsApi } from '@hey-hey/contracts/api';
+import { WorkItemTypesApi, ProjectsApi, ConversationsApi } from '@hey-hey/contracts/api';
 import { CreateReportProxy } from '../agents/submission-tools/create-report-proxy';
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
 import { SubmissionToolAuth } from '../agents/submission-tools/submission-tool-auth';
@@ -619,7 +449,7 @@ describe('ordinary Run output boundaries', () => {
                   syntaxVersion: 'V1',
                   content: 'Review the authoritative task.',
                   ownershipSource: { scope: 'CANONICAL' },
-                  revisionId: '00000000-0000-4000-8000-000000000001',
+                  revisionId: 'template-revision',
                   revisionNumber: 1,
                   lifecycleState: 'PUBLISHED',
                   validationStatus: 'VALID',

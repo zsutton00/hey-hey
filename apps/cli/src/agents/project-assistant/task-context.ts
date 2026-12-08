@@ -25,17 +25,6 @@ export const resolveProjectAssistantTaskType = (
 };
 
 /**
- * True when the child checks differ between work-item types, so an unread type
- * cannot safely fall back to Standard.
- */
-export const projectAssistantChecksDependOnTaskType = (
-  policy: ProjectAssistantPolicy,
-  focalEntity: RunEntityReference | null,
-): boolean =>
-  resolveProjectAssistantChildChecks(policy, focalEntity, LocalPromptTaskType.Standard)
-    .fulfilledBySuggestionEligible;
-
-/**
  * The one resolution of a Run's research-child checks. The handler's prompt
  * and `run_subagents` both read the focal task type through
  * `resolveProjectAssistantTaskType`, so the children's gates match the parent's.

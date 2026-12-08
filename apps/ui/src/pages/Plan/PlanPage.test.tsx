@@ -4,26 +4,6 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { PlanPage } from "./PlanPage";
-import { PlanTaskMonitorPage } from "./PlanTaskMonitorPage";
-import { TaskMonitorPage } from "../Task/TaskMonitorPage";
-import type {
-  CanonicalPageDescriptor,
-  createCanonicalPageDescriptor,
-} from "@hey-hey/ui-common/context";
-import {
-  openItemsLineage,
-  openItemsPresentation,
-  openItemsRef,
-  openItemsRows,
-} from "../../../../../packages/ui-common/src/data/openItemsMapping";
-import {
-  filterProjectedOpenItems,
-  projectOpenItems,
-} from "../../components/Explorer/openItemsProjection";
-import {
-  removeOpenItemBranch,
-  upsertOpenItem,
-} from "../../contexts/openItemsModel";
 
 const mocks = vi.hoisted(() => ({
   aggregate: vi.fn(),
@@ -31,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   viewer: vi.fn(),
   generation: vi.fn(),
   worktree: vi.fn(),
-  descriptor: vi.fn<typeof createCanonicalPageDescriptor>(),
+  descriptor: vi.fn(),
   automation: vi.fn(),
   designDocs: vi.fn(),
   layoutMainScrollOwner: {
@@ -60,46 +40,13 @@ vi.mock("@hey-hey/ui-common", () => ({
     entityId,
   }),
 }));
-vi.mock("@hey-hey/ui-common/context", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@hey-hey/ui-common/context")>();
-  return {
-    CanonicalPageBoundary: ({ children }: { children: ReactNode }) => children,
-    TrackingProvider: ({ children }: { children: ReactNode }) => children,
-    createCanonicalPageDescriptor: mocks.descriptor.mockImplementation(
-      actual.createCanonicalPageDescriptor,
-    ),
-  };
-});
-const monitor = {
-  id: "monitor-1",
-  name: "Release Monitor",
-  type: "TASK_MONITOR",
-} as const;
-
-vi.mock("@hey-hey/ui-common/hooks", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@hey-hey/ui-common/hooks")>()),
-  useUserIdentity: () => ({ currentOrgId: "org-1" }),
+vi.mock("@hey-hey/ui-common/context", () => ({
+  CanonicalPageBoundary: ({ children }: { children: ReactNode }) => children,
+  TrackingProvider: ({ children }: { children: ReactNode }) => children,
+  createCanonicalPageDescriptor: (...args: unknown[]) =>
+    mocks.descriptor(...args),
 }));
-vi.mock("../../components/TaskMonitorResponsiveWorkspace", () => ({
-  TaskMonitorResponsiveWorkspace: () => null,
-}));
-vi.mock("@hey-hey/ui-common/data", async () => ({
-  openItemsApiKey: (
-    await import("../../../../../packages/ui-common/src/data/openItemsMapping")
-  ).openItemsApiKey,
-  usePlanTaskMonitorPageItem: () => ({
-    data: monitor,
-    error: null,
-    isLoading: false,
-  }),
-  useFullEntityContext: () => ({
-    isFetched: true,
-    error: null,
-    data: {
-      planContext: { parentPlan: { id: plan.id, displayName: plan.name } },
-    },
-  }),
+vi.mock("@hey-hey/ui-common/data", () => ({
   usePlatformAdminAccess: () => ({ isPlatformAdmin: true, isResolved: true }),
   useCanonicalPlanMutations: () => ({ updatePlan: vi.fn() }),
   useFutureOffers: () => null,
@@ -314,87 +261,6 @@ describe("canonical Plan page", () => {
       error: null,
     });
   });
-  it("keeps monitors from both pages under the same open Plan after storage", () => {
-    const planView = renderPage();
-    const planActivation = mocks.descriptor.mock.results.find(
-      (result) => result.value?.entityId === plan.id,
-    )?.value as CanonicalPageDescriptor;
-    expect(planActivation?.entityType).toBe("task");
-    planView.unmount();
-
-    const hostedView = render(
-      <MemoryRouter
-        initialEntries={[
-          "/projects/project-1/plans/plan-1/stages/stage-1/task-monitor/monitor-1",
-        ]}
-      >
-        <Routes>
-          <Route
-            path="/projects/:projectId/plans/:planId/stages/:stageId/task-monitor/:monitorId"
-            element={<PlanTaskMonitorPage />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-    const hosted = mocks.descriptor.mock.results.find(
-      (result) => result.value?.entityId === monitor.id,
-    )?.value as CanonicalPageDescriptor;
-    expect(openItemsLineage(hosted)).toEqual([
-      { entityType: "TASK", entityId: plan.id },
-      { entityType: "TASK", entityId: "stage-1" },
-    ]);
-    hostedView.unmount();
-
-    mocks.descriptor.mockClear();
-    render(
-      <TaskMonitorPage
-        organizationId="org-1"
-        projectId="project-1"
-        monitorId={monitor.id}
-        task={monitor as never}
-      />,
-    );
-    const direct = mocks.descriptor.mock.results.find(
-      (result) => result.value?.entityId === monitor.id,
-    )?.value as CanonicalPageDescriptor;
-    expect(openItemsLineage(direct)).toEqual([
-      { entityType: "TASK", entityId: plan.id },
-    ]);
-
-    for (const activation of [hosted, direct]) {
-      const items = openItemsRows(
-        [planActivation, activation].map((descriptor, index) => ({
-          ...openItemsRef(descriptor),
-          lineage: openItemsLineage(descriptor),
-          presentation: openItemsPresentation(descriptor),
-          position: String(index),
-          pinned: false,
-          removedAt: null,
-          note: null,
-          groupId: null,
-          memberPosition: null,
-          revision: 1,
-          updatedAt: "2026-12-05T00:00:00.000Z",
-          goalTrackedWorkFilter: "ALL",
-          goalCollapsed: false,
-        })),
-      );
-      const revisited = upsertOpenItem(items, direct);
-      expect(revisited[1]?.firstAddedOrder).toBe(items[1]?.firstAddedOrder);
-      const projected = projectOpenItems(revisited);
-      expect(
-        projected.map(({ item, depth }) => [item.entityId, depth]),
-      ).toEqual([
-        [plan.id, 0],
-        [monitor.id, 1],
-      ]);
-      expect(filterProjectedOpenItems(projected, monitor.name)).toEqual(
-        projected,
-      );
-      expect(removeOpenItemBranch(revisited, planActivation)).toEqual([]);
-    }
-  });
-
   it("renders a standalone Plan with project-level navigation", () => {
     mocks.aggregate.mockReturnValue({
       status: "ready",

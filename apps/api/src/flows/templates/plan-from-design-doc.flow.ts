@@ -5,10 +5,8 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { PlanFromDesignDocFlowContext } from 'src/types/flow-internal.types';
 import { PLAN_SHAPING_NODES } from '../constants';
-import {
-  FEATURE_SYNC_ACTIONS,
-  PLAN_SHAPING_ACTIONS,
-} from '../nodes/plan-shaping/schemas';
+import { FEATURE_SYNC_ACTIONS } from '../nodes/feature-sync/schemas';
+import { PLAN_SHAPING_ACTIONS } from '../nodes/plan-shaping/schemas';
 import { createFlow } from './utils';
 
 /**

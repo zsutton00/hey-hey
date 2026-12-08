@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { EntityType as EntityTypeValue } from "../../api";
 import type { EntityType, UnifiedGraphSearchResult } from "../../api";
 import { platformClient } from "../../clients/serviceClients";
 
 export type TopologyEntityGraphDirection =
-  "INCOMING" | "OUTGOING" | "UNDIRECTED";
+  | "INCOMING"
+  | "OUTGOING"
+  | "UNDIRECTED";
 
 export interface TopologyEntityGraphNode {
   id: string;
@@ -54,7 +56,7 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 
 function readString(
   record: Record<string, unknown>,
-  keys: string[],
+  keys: string[]
 ): string | undefined {
   for (const key of keys) {
     const value = record[key];
@@ -67,7 +69,7 @@ function readString(
 
 function readNumber(
   record: Record<string, unknown>,
-  keys: string[],
+  keys: string[]
 ): number | undefined {
   for (const key of keys) {
     const value = record[key];
@@ -97,7 +99,7 @@ function toEntityType(value: string | undefined): EntityType | undefined {
 
 function normalizeNodeLabel(
   result: UnifiedGraphSearchResult,
-  entityId: string,
+  entityId: string
 ): string {
   if (!isObjectRecord(result.node)) {
     return entityId;
@@ -123,7 +125,7 @@ function normalizeNodeLabel(
 }
 
 function normalizeNodeSummary(
-  result: UnifiedGraphSearchResult,
+  result: UnifiedGraphSearchResult
 ): string | undefined {
   if (!isObjectRecord(result.node)) {
     return undefined;
@@ -133,7 +135,7 @@ function normalizeNodeSummary(
 }
 
 function normalizeNodeTitle(
-  result: UnifiedGraphSearchResult,
+  result: UnifiedGraphSearchResult
 ): string | undefined {
   if (!isObjectRecord(result.node)) {
     return undefined;
@@ -152,7 +154,7 @@ function normalizeNodeTitle(
 function normalizeEdge(
   relationship: Record<string, unknown>,
   entityTypeByEntityId: Map<string, EntityType>,
-  nodeIds: Set<string>,
+  nodeIds: Set<string>
 ): TopologyEntityGraphEdge | null {
   const sourceRaw = readString(relationship, [
     "sourceEntityId",
@@ -183,7 +185,7 @@ function normalizeEdge(
 
   const resolveNodeId = (
     rawValue: string,
-    explicitTypeValue: string | undefined,
+    explicitTypeValue: string | undefined
   ): string | null => {
     if (nodeIds.has(rawValue)) {
       return rawValue;
@@ -242,7 +244,7 @@ export function useTopologyEntityGraph(
   organizationId: string | undefined,
   projectId: string | undefined,
   entityId: string | undefined,
-  options: UseTopologyEntityGraphOptions = {},
+  options: UseTopologyEntityGraphOptions = {}
 ): UseTopologyEntityGraphReturn {
   const { depth = 1, enabled = true } = options;
 
@@ -256,129 +258,110 @@ export function useTopologyEntityGraph(
   const [isFetching, setIsFetching] = useState(false);
   const [isFetched, setIsFetched] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const latestRequest = useRef(0);
 
   const shouldFetch = enabled && !!organizationId && !!projectId && !!entityId;
 
-  const fetchGraph = useCallback(
-    async (initialLoad: boolean) => {
-      const request = ++latestRequest.current;
-      if (!shouldFetch || !organizationId || !projectId || !entityId) {
-        setNodes([]);
-        setEdges([]);
-        setTotalElements(0);
-        setTotalPages(0);
-        setPage(0);
-        setSize(0);
-        setError(null);
-        setIsLoading(false);
-        setIsFetching(false);
-        setIsFetched(false);
-        return;
-      }
-
-      if (initialLoad) {
-        setIsFetched(false);
-      }
-      setIsLoading(initialLoad);
-      setIsFetching(true);
+  const fetchGraph = useCallback(async () => {
+    if (!shouldFetch || !organizationId || !projectId || !entityId) {
+      setNodes([]);
+      setEdges([]);
+      setTotalElements(0);
+      setTotalPages(0);
+      setPage(0);
+      setSize(0);
       setError(null);
+      setIsLoading(false);
+      setIsFetching(false);
+      setIsFetched(false);
+      return;
+    }
 
-      try {
-        const response = await platformClient.getTopologyEntityGraph({
-          organizationId: organizationId,
-          projectId: projectId,
-          entityId: entityId,
-          depth: depth,
-        });
-        if (request !== latestRequest.current) {
-          return;
-        }
-        const graph = response.data?.data;
-        const results = graph?.results ?? [];
-        const relationships = graph?.relationships ?? [];
+    setIsLoading(!isFetched);
+    setIsFetching(true);
+    setError(null);
 
-        const normalizedNodes = results
-          .map((result): TopologyEntityGraphNode | null => {
-            if (!result.entityId || !result.entityType) {
-              return null;
-            }
+    try {
+      const response = await platformClient.getTopologyEntityGraph({
+        organizationId: organizationId,
+        projectId: projectId,
+        entityId: entityId,
+        depth: depth,
+      });
+      const graph = response.data?.data;
+      const results = graph?.results ?? [];
+      const relationships = graph?.relationships ?? [];
 
-            const resultDepth = result.path?.depth ?? 1;
+      const normalizedNodes = results
+        .map((result): TopologyEntityGraphNode | null => {
+          if (!result.entityId || !result.entityType) {
+            return null;
+          }
 
-            return {
-              id: toNodeId(result.entityType, result.entityId),
-              entityId: result.entityId,
-              entityType: result.entityType,
-              label: normalizeNodeLabel(result, result.entityId),
-              title: normalizeNodeTitle(result),
-              summary: normalizeNodeSummary(result),
-              score: result.score,
-              pathDepth: resultDepth,
-              pathCount: result.pathCount,
-              isSeed: result.entityId === entityId,
-            };
-          })
-          .filter((node): node is TopologyEntityGraphNode => node !== null);
+          const resultDepth = result.path?.depth ?? 1;
 
-        const entityTypeByEntityId = new Map<string, EntityType>();
-        const nodeIds = new Set<string>();
-        normalizedNodes.forEach((node) => {
-          entityTypeByEntityId.set(node.entityId, node.entityType);
-          nodeIds.add(node.id);
-        });
+          return {
+            id: toNodeId(result.entityType, result.entityId),
+            entityId: result.entityId,
+            entityType: result.entityType,
+            label: normalizeNodeLabel(result, result.entityId),
+            title: normalizeNodeTitle(result),
+            summary: normalizeNodeSummary(result),
+            score: result.score,
+            pathDepth: resultDepth,
+            pathCount: result.pathCount,
+            isSeed: result.entityId === entityId,
+          };
+        })
+        .filter((node): node is TopologyEntityGraphNode => node !== null);
 
-        const normalizedEdges = relationships
-          .map((relationship) =>
-            isObjectRecord(relationship)
-              ? normalizeEdge(relationship, entityTypeByEntityId, nodeIds)
-              : null,
-          )
-          .filter((edge): edge is TopologyEntityGraphEdge => edge !== null);
+      const entityTypeByEntityId = new Map<string, EntityType>();
+      const nodeIds = new Set<string>();
+      normalizedNodes.forEach((node) => {
+        entityTypeByEntityId.set(node.entityId, node.entityType);
+        nodeIds.add(node.id);
+      });
 
-        setNodes(normalizedNodes);
-        setEdges(normalizedEdges);
-        setTotalElements(graph?.totalElements ?? normalizedNodes.length);
-        setTotalPages(graph?.totalPages ?? 1);
-        setPage(graph?.page ?? 0);
-        setSize(graph?.size ?? normalizedNodes.length);
-        setIsFetched(true);
-      } catch (requestError) {
-        if (request !== latestRequest.current) {
-          return;
-        }
-        const normalizedError =
-          requestError instanceof Error
-            ? requestError
-            : new Error("Failed to fetch topology entity graph.");
-        setError(normalizedError);
-        setNodes([]);
-        setEdges([]);
-        setTotalElements(0);
-        setTotalPages(0);
-        setPage(0);
-        setSize(0);
-        setIsFetched(true);
-      } finally {
-        if (request === latestRequest.current) {
-          setIsLoading(false);
-          setIsFetching(false);
-        }
-      }
-    },
-    [depth, entityId, organizationId, projectId, shouldFetch],
-  );
+      const normalizedEdges = relationships
+        .map((relationship) =>
+          isObjectRecord(relationship)
+            ? normalizeEdge(relationship, entityTypeByEntityId, nodeIds)
+            : null
+        )
+        .filter((edge): edge is TopologyEntityGraphEdge => edge !== null);
+
+      setNodes(normalizedNodes);
+      setEdges(normalizedEdges);
+      setTotalElements(graph?.totalElements ?? normalizedNodes.length);
+      setTotalPages(graph?.totalPages ?? 1);
+      setPage(graph?.page ?? 0);
+      setSize(graph?.size ?? normalizedNodes.length);
+      setIsFetched(true);
+    } catch (requestError) {
+      const normalizedError =
+        requestError instanceof Error
+          ? requestError
+          : new Error("Failed to fetch topology entity graph.");
+      setError(normalizedError);
+      setNodes([]);
+      setEdges([]);
+      setTotalElements(0);
+      setTotalPages(0);
+      setPage(0);
+      setSize(0);
+      setIsFetched(true);
+    } finally {
+      setIsLoading(false);
+      setIsFetching(false);
+    }
+  }, [depth, entityId, isFetched, organizationId, projectId, shouldFetch]);
 
   useEffect(() => {
-    void fetchGraph(true);
-    return () => {
-      latestRequest.current += 1;
-    };
+    void fetchGraph();
   }, [fetchGraph]);
 
   const refetch = useCallback(async () => {
-    await fetchGraph(!isFetched);
-  }, [fetchGraph, isFetched]);
+    await fetchGraph();
+  }, [fetchGraph]);
 
   return {
     nodes,

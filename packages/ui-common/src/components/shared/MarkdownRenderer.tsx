@@ -23,8 +23,6 @@ import { FileReferenceLink } from "../SmarterTextAreaCard/fileReferences/FileRef
 import { parseFileReferenceMarkdownParts } from "../SmarterTextAreaCard/fileReferences/fileReferenceMarkdown";
 import { renderMentionNode } from "./WorkflowMentionInlineRenderer";
 import { MentionCopyBoundary } from "./MentionCopyBoundary";
-import { createMathAwareCode } from "./math/MathCode";
-import { mathNotationRemarkPlugins } from "./math/remarkMathNotation";
 
 export interface MarkdownRendererMentionConfig {
   organizationId: string;
@@ -61,11 +59,13 @@ type MarkdownAnchorProps = React.ComponentProps<MarkdownAnchorComponent>;
 
 const SUPPORTED_FILE_REFERENCE_DESTINATION_PREFIX = "heyhey-file:v1:";
 
-const markdownChildrenToText = (children: React.ReactNode): string | null => {
+const markdownChildrenToText = (
+  children: React.ReactNode
+): string | null => {
   const textChildren = React.Children.toArray(children);
   if (
     textChildren.some(
-      (child) => typeof child !== "string" && typeof child !== "number",
+      (child) => typeof child !== "string" && typeof child !== "number"
     )
   ) {
     return null;
@@ -75,7 +75,7 @@ const markdownChildrenToText = (children: React.ReactNode): string | null => {
 };
 
 const createFileReferenceAwareAnchor = (
-  anchorComponent: Components["a"] | undefined,
+  anchorComponent: Components["a"] | undefined
 ): NonNullable<Components["a"]> => {
   const FileReferenceAwareAnchor = ({
     children,
@@ -84,7 +84,7 @@ const createFileReferenceAwareAnchor = (
   }: MarkdownAnchorProps) => {
     const value = parseFileReferenceMarkdownParts(
       markdownChildrenToText(children) ?? "",
-      href ?? "",
+      href ?? ""
     );
 
     if (value) {
@@ -106,7 +106,7 @@ const createFileReferenceAwareAnchor = (
 };
 
 const createFileReferenceAwareUrlTransform = (
-  urlTransform: MarkdownRendererProps["urlTransform"],
+  urlTransform: MarkdownRendererProps["urlTransform"]
 ): UrlTransform => {
   const delegate = urlTransform ?? defaultUrlTransform;
 
@@ -336,14 +336,14 @@ const BLOCK_MENTION_ENTITY_TYPES = new Set(["workflow", "report"]);
  */
 export function escapeMentionTokens(
   content: string,
-  opts?: MentionParseOptions,
+  opts?: MentionParseOptions
 ): string {
   return splitContentByMentions(content, opts)
     .map((segment) => {
       if (segment.type === "text") return segment.text;
 
       return formatMention(segment.mention)
-        .replace(/([`*~\\|$])/g, "\\$1")
+        .replace(/([`*~\\|])/g, "\\$1")
         .replace(/@\[/g, "@\\[");
     })
     .join("");
@@ -353,10 +353,7 @@ export function escapeMentionTokens(
 export function renderWithMentions(
   children: React.ReactNode,
   mentionMode?: MentionMode,
-  opts?: MentionParseOptions & {
-    disableMentionLinks?: boolean;
-    badgeMentions?: boolean;
-  },
+  opts?: MentionParseOptions & { disableMentionLinks?: boolean; badgeMentions?: boolean }
 ): React.ReactNode {
   // Merge adjacent string children so mention tokens that the markdown
   // parser splits across text nodes (e.g. "@" + "[task:id|name]") are
@@ -384,17 +381,15 @@ export function renderWithMentions(
         {segments.map((seg, i) =>
           seg.type === "mention" ? (
             <React.Fragment key={i}>
-              {opts?.disableMentionLinks ? (
-                seg.mention.entityName
-              ) : opts?.badgeMentions ? (
-                <MentionBadgeInner mention={seg.mention} mode={mentionMode} />
-              ) : (
-                renderMentionNode(seg.mention, mentionMode)
-              )}
+              {opts?.disableMentionLinks
+                ? seg.mention.entityName
+                : opts?.badgeMentions
+                ? <MentionBadgeInner mention={seg.mention} mode={mentionMode} />
+                : renderMentionNode(seg.mention, mentionMode)}
             </React.Fragment>
           ) : (
             <React.Fragment key={i}>{seg.text}</React.Fragment>
-          ),
+          )
         )}
       </React.Fragment>
     );
@@ -403,7 +398,7 @@ export function renderWithMentions(
 
 const childrenContainBlockMention = (
   children: React.ReactNode,
-  opts?: MentionParseOptions,
+  opts?: MentionParseOptions
 ): boolean => {
   const raw = React.Children.toArray(children);
   const merged: React.ReactNode[] = [];
@@ -427,7 +422,7 @@ const childrenContainBlockMention = (
     return splitContentByMentions(child, opts).some(
       (segment) =>
         segment.type === "mention" &&
-        BLOCK_MENTION_ENTITY_TYPES.has(segment.mention.entityType),
+        BLOCK_MENTION_ENTITY_TYPES.has(segment.mention.entityType)
     );
   });
 };
@@ -436,10 +431,7 @@ const childrenContainBlockMention = (
 function withMentions(
   Tag: keyof React.JSX.IntrinsicElements,
   mentionMode?: MentionMode,
-  opts?: MentionParseOptions & {
-    disableMentionLinks?: boolean;
-    badgeMentions?: boolean;
-  },
+  opts?: MentionParseOptions & { disableMentionLinks?: boolean; badgeMentions?: boolean }
 ): React.FC<React.HTMLAttributes<HTMLElement> & { node?: unknown }> {
   const Component = ({
     node: _node,
@@ -452,7 +444,7 @@ function withMentions(
     return React.createElement(
       resolvedTag,
       props,
-      renderWithMentions(children, mentionMode, opts),
+      renderWithMentions(children, mentionMode, opts)
     );
   };
   Component.displayName = `WithMentions(${Tag})`;
@@ -461,10 +453,7 @@ function withMentions(
 
 function buildMentionComponents(
   mentionMode?: MentionMode,
-  opts?: MentionParseOptions & {
-    disableMentionLinks?: boolean;
-    badgeMentions?: boolean;
-  },
+  opts?: MentionParseOptions & { disableMentionLinks?: boolean; badgeMentions?: boolean }
 ): Components {
   return {
     p: withMentions("p", mentionMode, opts),
@@ -490,8 +479,6 @@ function buildMentionComponents(
 const MENTION_COMPONENTS = buildMentionComponents(undefined, {
   allowMentionEscapes: true,
 });
-
-const REMARK_PLUGINS = [remarkGfm, remarkBreaks, ...mathNotationRemarkPlugins];
 
 const MarkdownRendererBase: React.FC<MarkdownRendererProps> = ({
   sx,
@@ -527,24 +514,20 @@ const MarkdownRendererBase: React.FC<MarkdownRendererProps> = ({
             badgeMentions,
           })
         : MENTION_COMPONENTS,
-    [mentionMode, allowMentionEscapes, disableMentionLinks, badgeMentions],
+    [mentionMode, allowMentionEscapes, disableMentionLinks, badgeMentions]
   );
 
   const components = useMemo(() => {
-    const merged: Components = {
+    return {
       ...mentionComponents,
       ...markdownProps.components,
-    };
-    return {
-      ...merged,
       a: createFileReferenceAwareAnchor(markdownProps.components?.a),
-      code: createMathAwareCode(merged.code ?? "code"),
     };
   }, [mentionComponents, markdownProps.components]);
 
   const urlTransform = useMemo(
     () => createFileReferenceAwareUrlTransform(markdownProps.urlTransform),
-    [markdownProps.urlTransform],
+    [markdownProps.urlTransform]
   );
 
   const processedChildren = useMemo(() => {
@@ -559,7 +542,7 @@ const MarkdownRendererBase: React.FC<MarkdownRendererProps> = ({
       <MarkdownRendererContainer sx={sx}>
         <ReactMarkdown
           {...markdownProps}
-          remarkPlugins={REMARK_PLUGINS}
+          remarkPlugins={[remarkGfm, remarkBreaks]}
           components={components}
           urlTransform={urlTransform}
           children={processedChildren}

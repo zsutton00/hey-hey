@@ -25,9 +25,6 @@ pub const SUBSCRIBED: &[&str] = &[
     "conversation.updated",
     "conversation.deleted",
     "conversation.status_changed",
-    "project.deleted",
-    "external_record.created",
-    "external_record.updated",
     "design_doc.created",
     "design_doc.updated",
     "design_doc.archived",
@@ -253,32 +250,6 @@ pub async fn handle(ingest: &Ingest, e: &Value) -> Result<(), IngestError> {
         return Ok(());
     }
     match family {
-        "project" => {
-            let scope = event::project_deletion(e)?;
-            sqlx::query(
-                "DELETE FROM graph.node WHERE organization_id=$1 AND project_id=$2 AND entity_type='EXTERNAL_RECORD'",
-            )
-            .bind(scope.organization_id)
-            .bind(scope.project_id)
-            .execute(&mut *projection.tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-        }
-        "external_record" => {
-            let record = crate::search::ingest::external_record::parse(e)?;
-            projection
-                .node(
-                    id,
-                    "EXTERNAL_RECORD",
-                    json!({
-                        "title": record.display_label,
-                        "provider": record.provider,
-                        "recordType": record.record_type,
-                    }),
-                    false,
-                )
-                .await?;
-        }
         "task" | "initiative" | "service" | "design_doc" | "conversation" | "artifact" => {
             work_items::simple(&mut projection, family, action, p).await?
         }

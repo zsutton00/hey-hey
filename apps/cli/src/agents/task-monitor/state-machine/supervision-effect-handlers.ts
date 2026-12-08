@@ -9,7 +9,6 @@ import {
   type TaskMonitorExecutionDefinition,
   type TaskMonitorLaunchConfig,
   type TaskMonitorTerminalSupervisionPolicy,
-  type TaskMonitorFollowUp,
 } from '@hey-hey/contracts/api/models';
 import {
   LocalPromptType,
@@ -18,13 +17,13 @@ import {
 } from '@hey-hey/contracts/agent-bridge';
 import { buildCodeReviewRequest } from '../../review-subagent/review-request';
 import { reviewRuntimeCatalogIssue, reviewTurnRuntime } from '../coordinator-runtime';
+import type { TaskMonitorReviewRuntime } from './context';
 import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
 import {
   toTaskMonitorReviewLifecycleMessage,
   toTaskMonitorSupervisionMessage,
   type TaskMonitorReviewLifecycle,
 } from '../task-monitor-decision-message';
-import { unsavedFollowUpRefusal } from '../task-monitor-follow-up';
 import { MachineEffectProofSigner } from '../../../auth/machine-effect-proof';
 import type { RunStore } from '../../../run-store';
 import type { MessagePoster } from '../../../run/message-poster';
@@ -117,14 +116,15 @@ class TaskMonitorSupervisionOwners {
     await this.patch(auth, `/agent-sessions/${encodeURIComponent(agentSessionId)}`, update);
   }
 
-  public async requestReview(effect: DeliverTaskMonitorReviewEffect): Promise<void> {
-    const runtime = effect.reviewRuntime ? reviewTurnRuntime(effect.reviewRuntime) : undefined;
-    // The Review prompt acts on this sentence: it leaves only checks the run cannot perform to the user.
-    const request = `${effect.rationale}\n\nA Task Monitor requested this Review.`;
-    await this.dependencies.agentService.sendSystemMessage(
-      effect.agentSessionId,
-      buildCodeReviewRequest(request, undefined, runtime),
-    );
+  public requestReview(
+    agentSessionId: string,
+    rationale: string,
+    reviewRuntime: TaskMonitorReviewRuntime | undefined,
+  ): Promise<void> {
+    const runtime = reviewRuntime ? reviewTurnRuntime(reviewRuntime) : undefined;
+    return this.dependencies.agentService
+      .sendSystemMessage(agentSessionId, buildCodeReviewRequest(rationale, undefined, runtime))
+      .then(() => undefined);
   }
 
   public async publishReviewLifecycle(
@@ -307,7 +307,11 @@ export class TaskMonitorReviewDeliveryEffectHandler implements EffectHandler<
       }
       await this.publish(auth, effect, 'REQUESTING_REVIEW');
       this.logRuntime(effect);
-      await this.owners.requestReview(effect);
+      await this.owners.requestReview(
+        effect.agentSessionId,
+        effect.rationale,
+        effect.reviewRuntime,
+      );
       await this.publish(auth, effect, 'AWAITING_REVIEW');
       this.dependencies.logger.info('task_monitor.review_delivery.accepted', {
         taskMonitorId: effect.taskMonitorId,
@@ -350,7 +354,11 @@ export class TaskMonitorReviewDeliveryEffectHandler implements EffectHandler<
       if (runtimeIssue) return runtimeIssue;
       try {
         this.logRuntime(effect);
-        await this.owners.requestReview(effect);
+        await this.owners.requestReview(
+          effect.agentSessionId,
+          effect.rationale,
+          effect.reviewRuntime,
+        );
         await this.publish(auth, effect, 'AWAITING_REVIEW');
         return this.accepted(effect);
       } catch (error) {
@@ -510,14 +518,13 @@ const acceptsTaskUnderReviewPolicy = (
     effect.terminalOutcome === 'COMPLETED');
 
 /**
- * Policy refusals of an admitted decision, checked before any owner applies it. They go
+ * Review-policy refusals of an admitted decision, checked before any owner applies it. They go
  * back to the agent as a bounded correction, so a refused decision never parks the monitor.
  */
 export const supervisionPolicyRefusal = (
   mode: TaskMonitorReviewMode,
   effect: Pick<TaskMonitorSupervisionEffect, 'promptType' | 'terminalOutcome' | 'reviewRequestId'>,
   decision: LocalTaskMonitorCoordinatorDecision,
-  savedFollowUps: ReadonlyArray<Pick<TaskMonitorFollowUp, 'id'>>,
 ): string | null => {
   if (
     decision.action === 'REQUEST_REVIEW' &&
@@ -529,7 +536,7 @@ export const supervisionPolicyRefusal = (
     return 'Task acceptance requires a successful Review bound to the current selected work.';
   }
 
-  return unsavedFollowUpRefusal(decision, new Set(savedFollowUps.map(({ id }) => id)), null);
+  return null;
 };
 
 /** The correction the agent receives when canonical evidence refuses its admitted decision. */
@@ -760,12 +767,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     }
 
     const policy = current.definition.launchPolicy.terminalSupervision;
-    const refusal = supervisionPolicyRefusal(
-      policy.mode,
-      effect,
-      decision,
-      current.definition.followUps ?? [],
-    );
+    const refusal = supervisionPolicyRefusal(policy.mode, effect, decision);
     if (refusal) {
       this.dependencies.logger.warn('task_monitor.supervision.decision_refused', {
         taskMonitorId: effect.taskMonitorId,

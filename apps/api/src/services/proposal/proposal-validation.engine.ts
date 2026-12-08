@@ -248,7 +248,6 @@ const taskSectionSchema: z.ZodType<TaskSectionInput> = z.object({
   key: z.string().min(1),
   content: jsonSectionContentSchema,
   order: z.number().int().optional(),
-  expectedContentRevision: z.string().optional(),
 });
 
 // Work-item `type` recognition is enforced at the referential layer against

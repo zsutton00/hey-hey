@@ -1,9 +1,3 @@
-import { z } from 'zod';
-import {
-  ExternalRecordService,
-  UnsupportedStoredLocatorException,
-} from 'src/modules/external-records/external-record.service';
-import type { ExternalRecordId } from 'src/types';
 import { ReadVisibilityService } from '../read-restriction/read-visibility.service';
 import { ServerStateException } from '../common/exceptions/server-state.exceptions';
 import { isSerializableWorkflowState } from '../workflows/conversation-workflow-state';
@@ -13,7 +7,6 @@ import {
   BadRequestException,
   ConflictException,
   HttpException,
-  InternalServerErrorException,
   Injectable,
   Logger,
   NotFoundException,
@@ -45,7 +38,6 @@ import {
   AgentSessionType,
   AgentSessionConfig,
   AgentSessionConfigEntityConversationV1,
-  AgentSessionConfigExternalRecordAgentV1,
   AgentSessionConfigProjectReportV1,
   AgentSessionConfigV1,
   AgentSessionConfigV2,
@@ -520,30 +512,11 @@ type AgentSessionWithServiceRow = {
 };
 
 const SESSION_METHOD_VALUES = new Set<string>(Object.values(SessionMethod));
-const externalRecordConfigSchema = z
-  .object({
-    type: z.literal(
-      AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent,
-    ),
-    version: z.literal(AgentSessionConfigExternalRecordAgentV1.VersionEnum.V1),
-    model: z.string().min(1),
-    effort: z
-      .nativeEnum(AgentSessionConfigExternalRecordAgentV1.EffortEnum)
-      .optional(),
-    externalRecordId: z.string().uuid(),
-    recordType: z.nativeEnum(
-      AgentSessionConfigExternalRecordAgentV1.RecordTypeEnum,
-    ),
-    launchRevision: z.number().int().positive(),
-  })
-  .strict();
-
 const AGENT_SESSION_CONFIG_TYPES = new Set<string>([
   AgentSessionConfigV1.TypeEnum.CodingSessionV1,
   AgentSessionConfigV2.TypeEnum.CodingSession,
   AgentSessionConfigEntityConversationV1.TypeEnum.EntityConversation,
   AgentSessionConfigProjectReportV1.TypeEnum.ProjectReport,
-  AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent,
 ]);
 const ENTITY_CONVERSATION_EFFORT_VALUES = new Set<string>(
   Object.values(AgentSessionConfigEntityConversationV1.EffortEnum),
@@ -625,8 +598,6 @@ export class AgentSessionService {
     private readonly workItemTypeRegistry?: WorkItemTypeRegistryService,
     @Optional()
     private readonly projectModeEligibility?: ProjectModeEligibilityService,
-    @Optional()
-    private readonly externalRecords?: ExternalRecordService,
   ) {
     this.visibility = new ReadVisibilityService(prisma);
   }
@@ -745,22 +716,7 @@ export class AgentSessionService {
       dto.launchServiceId,
       selectedServiceIds,
     );
-    const validatedConfig =
-      dto.entityType === 'EXTERNAL_RECORD'
-        ? await this.captureExternalRecordConfig(organizationId, projectId, dto)
-        : this.assertValidConfig(dto.config, true);
-    if (
-      validatedConfig?.type === 'EXTERNAL_RECORD_AGENT' &&
-      dto.entityType !== 'EXTERNAL_RECORD'
-    ) {
-      this.logger.warn(
-        'External Record config rejected without External Record target',
-        { organizationId, projectId },
-      );
-      throw new BadRequestException(
-        'External Record config requires an External Record target',
-      );
-    }
+    const validatedConfig = this.assertValidConfig(dto.config, true);
     parseEntityTypeQuery(dto.entityType);
     parseAgentSessionTypeQuery(dto.type);
 
@@ -920,97 +876,6 @@ export class AgentSessionService {
       throw new BadRequestException(
         `Unable to create agent session: ${(error as Error).message}`,
       );
-    }
-  }
-
-  private async captureExternalRecordConfig(
-    organizationId: OrganizationId,
-    projectId: ProjectId,
-    dto: CreateAgentSessionDto,
-  ): Promise<AgentSessionConfigExternalRecordAgentV1> {
-    const config = dto.config;
-    if (
-      !dto.entityId ||
-      dto.type !== 'ENTITY_CONVERSATION' ||
-      dto.existingWorkflowBinding ||
-      (config?.type !== 'ENTITY_CONVERSATION' &&
-        config?.type !== 'EXTERNAL_RECORD_AGENT')
-    ) {
-      this.logger.warn('Invalid External Record session launch scope', {
-        organizationId,
-        projectId,
-      });
-      throw new BadRequestException(
-        'External Record launches require an entity conversation with model settings and a record target',
-      );
-    }
-    if (!this.externalRecords) {
-      this.logger.error('External Record read service unavailable', {
-        organizationId,
-        projectId,
-      });
-      throw new ServerStateException(
-        'AGENT_SESSION_STATE_INCONSISTENT',
-        'External Record read service unavailable',
-      );
-    }
-
-    try {
-      const record = await this.externalRecords.findOne(
-        organizationId,
-        projectId,
-        dto.entityId as ExternalRecordId,
-      );
-      const captured = externalRecordConfigSchema.parse({
-        type: 'EXTERNAL_RECORD_AGENT',
-        version: 'v1',
-        model: config.model,
-        ...(config.effort !== undefined ? { effort: config.effort } : {}),
-        externalRecordId: record.id,
-        recordType: record.recordType,
-        launchRevision: Number(record.revision),
-      }) satisfies AgentSessionConfigExternalRecordAgentV1;
-      this.logger.log('Captured authorized External Record launch revision', {
-        organizationId,
-        projectId,
-        externalRecordId: record.id,
-        launchRevision: captured.launchRevision,
-      });
-      return captured;
-    } catch (error) {
-      const prismaCode =
-        error instanceof Prisma.PrismaClientKnownRequestError
-          ? error.code
-          : undefined;
-      this.logger.warn('External Record launch capture failed', {
-        organizationId,
-        projectId,
-        externalRecordId: dto.entityId,
-        cause: error instanceof Error ? error.name : 'UnknownError',
-        ...(prismaCode !== undefined ? { code: prismaCode } : {}),
-        ...(error instanceof UnsupportedStoredLocatorException
-          ? {
-              code: error.errorCode,
-              recordType: error.recordType,
-              schemaVersion: error.schemaVersion,
-              reason: error.diagnostic,
-            }
-          : {}),
-        ...(error instanceof z.ZodError
-          ? { issues: error.issues.map(({ code, path }) => ({ code, path })) }
-          : {}),
-      });
-      if (error instanceof z.ZodError) {
-        throw new BadRequestException(
-          'Invalid External Record launch configuration',
-        );
-      }
-      if (prismaCode !== undefined) {
-        throw new InternalServerErrorException(
-          'Unable to load External Record for launch',
-        );
-      }
-      throw error;
     }
   }
 
@@ -1427,44 +1292,15 @@ export class AgentSessionService {
       };
     }
 
-    const externalConfig = this.parseStoredConfig(session.config ?? null);
-    const externalRecordId =
-      externalConfig?.type === 'EXTERNAL_RECORD_AGENT'
-        ? externalConfig.externalRecordId
-        : undefined;
-    if (
-      session.entityType === 'EXTERNAL_RECORD' &&
-      externalRecordId !== session.entityId
-    ) {
-      this.logger.error(
-        'External Record conversation requires matching launch scope',
-        { agentSessionId },
-      );
-      throw new ServerStateException(
-        'AGENT_SESSION_STATE_INCONSISTENT',
-        'External Record session has inconsistent launch scope',
-      );
-    }
-    if (externalRecordId) {
-      this.logger.log('Anchoring conversation to authorized External Record', {
-        agentSessionId,
-        externalRecordId,
-      });
-    }
     const createDto: CreateConversationDto = {
       projectId,
       organizationId,
       initiatedBy: InitiationType.User,
       triggerEvent: EVENT_TYPES.AGENT_SESSION.CREATED,
       ...(dto.title ? { title: dto.title } : {}),
-      workflowName: externalRecordId
-        ? WorkflowName.AgentEntityConversation
-        : dto.workflowType,
-      workflowAboutType: externalRecordId
-        ? 'EXTERNAL_RECORD'
-        : (dto.workflowAboutType ?? 'agent-session'),
-      workflowAboutId:
-        externalRecordId ?? dto.workflowAboutId ?? agentSessionId,
+      workflowName: dto.workflowType,
+      workflowAboutType: dto.workflowAboutType ?? 'agent-session',
+      workflowAboutId: dto.workflowAboutId ?? agentSessionId,
       context: {},
     } as unknown as CreateConversationDto;
 
@@ -1887,24 +1723,6 @@ export class AgentSessionService {
 
           if (!existing) {
             throw new NotFoundException('Agent session not found');
-          }
-
-          if (
-            dto.entityType === 'EXTERNAL_RECORD' ||
-            validatedConfig?.type === 'EXTERNAL_RECORD_AGENT' ||
-            (existing.entityType === 'EXTERNAL_RECORD' &&
-              (dto.config !== undefined ||
-                dto.type !== undefined ||
-                dto.entityType !== undefined ||
-                dto.entityId !== undefined))
-          ) {
-            this.logger.warn(
-              'Rejected update to External Record session scope',
-              { agentSessionId },
-            );
-            throw new BadRequestException(
-              'External Record session scope is fixed at creation',
-            );
           }
 
           if (dto.machineId !== undefined) {
@@ -2520,25 +2338,16 @@ export class AgentSessionService {
     agentSessionId: string;
     taskMonitorId?: string;
     config: AgentSessionConfig | null | undefined;
-    projectId?: ProjectId;
-    conversationId?: ConversationId;
-  }): Promise<
-    | ProjectModeCapableConfig
-    | AgentSessionConfigExternalRecordAgentV1
-    | undefined
-  > {
+  }): Promise<ProjectModeCapableConfig | undefined> {
+    const requestedConfig = this.assertValidConfig(params.config, true, true);
     const session = await this.prisma.db.agentSession.findFirst({
       where: {
         id: params.agentSessionId,
         organizationId: params.organizationId,
-        ...(params.projectId ? { projectId: params.projectId } : {}),
       },
       select: {
         autoDecide: true,
         config: true,
-        conversationId: true,
-        entityType: true,
-        entityId: true,
       },
     });
     if (!session) {
@@ -2546,34 +2355,6 @@ export class AgentSessionService {
     }
 
     const persistedConfig = this.parseStoredConfig(session.config ?? null);
-    if (
-      persistedConfig?.type === 'EXTERNAL_RECORD_AGENT' ||
-      session.entityType === 'EXTERNAL_RECORD' ||
-      params.config?.type === 'EXTERNAL_RECORD_AGENT'
-    ) {
-      if (
-        persistedConfig?.type !== 'EXTERNAL_RECORD_AGENT' ||
-        session.entityType !== 'EXTERNAL_RECORD' ||
-        session.entityId !== persistedConfig.externalRecordId ||
-        !session.conversationId ||
-        (params.conversationId &&
-          session.conversationId !== params.conversationId)
-      ) {
-        this.logger.warn(
-          'External Record start rejected for invalid persisted binding',
-          {
-            agentSessionId: params.agentSessionId,
-            conversationId: params.conversationId,
-          },
-        );
-        throw new BadRequestException(
-          'External Record start requires its bound conversation and persisted launch context',
-        );
-      }
-      return persistedConfig;
-    }
-
-    const requestedConfig = this.assertValidConfig(params.config, true, true);
     const requestedTaskMonitorId =
       requestedConfig?.type === AgentSessionConfigV2.TypeEnum.CodingSession
         ? requestedConfig.taskMonitorId
@@ -3651,9 +3432,6 @@ export class AgentSessionService {
         ...(config.fastMode !== undefined ? { fastMode: config.fastMode } : {}),
       };
     }
-    if (config.type === 'EXTERNAL_RECORD_AGENT') {
-      return { ...config };
-    }
     if ('method' in config && config.method !== undefined) {
       serialized.method = config.method;
     }
@@ -4430,16 +4208,6 @@ export class AgentSessionService {
         'config must be an object or null when present',
       );
     }
-    if (config.type === 'EXTERNAL_RECORD_AGENT') {
-      const result = externalRecordConfigSchema.safeParse(config);
-      if (!result.success) {
-        this.logger.warn('Invalid External Record config', {
-          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
-        });
-        throw new BadRequestException('Invalid External Record config');
-      }
-      return result.data;
-    }
     if (!AGENT_SESSION_CONFIG_TYPES.has(config.type)) {
       throw new BadRequestException(
         `config.type must be one of: ${Array.from(
@@ -4815,19 +4583,6 @@ export class AgentSessionService {
     const record = value as Record<string, unknown>;
     const typeRaw = record.type;
     const versionRaw = record.version;
-    if (typeRaw === 'EXTERNAL_RECORD_AGENT') {
-      const result = externalRecordConfigSchema.safeParse(value);
-      if (!result.success) {
-        this.logger.error('Stored External Record config is invalid', {
-          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
-        });
-        throw new ServerStateException(
-          'AGENT_SESSION_STATE_INCONSISTENT',
-          'Stored External Record config is invalid',
-        );
-      }
-      return result.data;
-    }
     if (typeRaw === AgentSessionConfigProjectReportV1.TypeEnum.ProjectReport) {
       return parseProjectReportSessionConfig(value);
     }
@@ -5635,10 +5390,6 @@ export class AgentSessionService {
 
     if (entityType && dto.entityId) {
       switch (entityType) {
-        case 'EXTERNAL_RECORD': {
-          // The External Record read service already checked the launch scope.
-          break;
-        }
         case 'PROJECT': {
           const project = await dbClient.project.findFirst({
             where: { id: dto.entityId, organizationId },

@@ -210,7 +210,6 @@ async function writeRuntimeConfig() {
     localAgentPort: readRuntimeValue("VITE_LOCAL_AGENT_PORT", ""),
     botCheckSiteKey: readRuntimeValue("VITE_BOT_CHECK_SITE_KEY", ""),
     macDownloadUrl: readRuntimeValue("VITE_MAC_DOWNLOAD_URL", ""),
-    windowsDownloadUrl: readRuntimeValue("VITE_WINDOWS_DOWNLOAD_URL", ""),
   };
 
   const runtimeConfigContent = `window.__HEY_HEY_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify(
@@ -414,14 +413,4 @@ server.listen(port, host, () => {
     distDir,
     logLevel,
   });
-});
-
-// The desktop app stops this worker by closing the IPC channel it opened (Windows has no POSIX
-// signals). Open proxied sockets would hold the server open, so they are closed too.
-process.once("disconnect", () => {
-  log("info", "server_stopping", { reason: "disconnect" });
-  server.close(() => process.exit(0));
-  server.closeAllConnections();
-  // Upgraded websocket sockets are not HTTP connections; don't let one hold the stop.
-  setTimeout(() => process.exit(0), 5_000).unref();
 });

@@ -67,19 +67,12 @@ export interface AgentSessionLaunchBinding {
     | { kind: "new"; body: CreateAgentSessionConversationDto }
     | { kind: "existingWorkflow"; conversationId: string; workflowId: string };
   start: {
+    handlerPromptType?: string;
+    workflowName?: string;
     /** Builds the typed start payload from the first prompt. */
     payload: (prompt: string, conversationId: string) => RunCreatePayload;
     initialMessage?: boolean;
-  } & (
-    | {
-        handlerPromptType?: string;
-        workflowName?: never;
-      }
-    | {
-        handlerPromptType?: never;
-        workflowName: string;
-      }
-  );
+  };
 }
 
 export interface AgentSessionLaunchRequest {

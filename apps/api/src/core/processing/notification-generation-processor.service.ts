@@ -1,5 +1,6 @@
 import { resolveAncestorPlanWorkItem } from '../../services/plan/resolve-plan-work-item';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ArtifactSourceType, ArtifactType } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import type Redis from 'ioredis';
 import { uuidv4 } from 'lib0/random';
@@ -51,13 +52,11 @@ import { DOMAIN_EVENT_PUBLISHER_TOKEN } from 'src/core/events/tokens';
 import { EVENT_TYPES } from 'src/core/events/types/event.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RedisService } from 'src/core/redis/redis.service';
-import type { ProjectedGitHubMerge } from 'src/modules/external-records/github-merge-projector.service';
 import { MessageService } from 'src/services/message.service';
 import { sessionMonitorSystemMessageDataSchema } from 'src/services/schemas/session-monitor.schemas';
 import {
   ConversationId,
   MessageId,
-  ExternalRecordId,
   OrganizationId,
   ProjectId,
   UserId,
@@ -282,16 +281,31 @@ export class NotificationGenerationProcessor {
     }
   }
 
-  /**
-   * Notifies the recipient about a merge whose External Record is already persisted.
-   * The record is the notification's primary identity and required payload reference.
-   */
-  async handleGitHubPullRequestMerged(
+  async handleGitHubWebhookAcceptedEvent(
     event: GitHubWebhookAcceptedEvent,
-    projected: ProjectedGitHubMerge,
   ): Promise<void> {
     const { payload } = event;
-    const { record, merge } = projected;
+    const pullRequest = payload.pullRequest;
+
+    if (
+      payload.eventName !== 'pull_request' ||
+      payload.action !== 'closed' ||
+      !pullRequest?.merged ||
+      !pullRequest.mergedAt ||
+      !pullRequest.mergedByLogin
+    ) {
+      this.logger.debug(
+        'Skipping GitHub webhook notification; delivery is not a merged pull request',
+        {
+          eventId: event.id,
+          inboxId: payload.inboxId,
+          eventName: payload.eventName,
+          action: payload.action,
+          merged: pullRequest?.merged ?? null,
+        },
+      );
+      return;
+    }
 
     try {
       const integration = await this.prisma.db.integration.findFirst({
@@ -307,10 +321,14 @@ export class NotificationGenerationProcessor {
           id: payload.projectId,
           organizationId: payload.organizationId,
         },
-        select: { id: true, createdBy: true },
+        select: { id: true, name: true, createdBy: true },
       });
+      const integrationRecipient = this.collectDistinctUserIds(
+        integration?.createdBy,
+      )[0];
+
       const recipient =
-        this.collectDistinctUserIds(integration?.createdBy)[0] ??
+        integrationRecipient ??
         this.collectDistinctUserIds(project?.createdBy)[0];
 
       if (!recipient || !project) {
@@ -321,20 +339,55 @@ export class NotificationGenerationProcessor {
             inboxId: payload.inboxId,
             integrationId: payload.integrationId,
             projectId: payload.projectId,
-            externalRecordId: record.id,
           },
         );
         return;
       }
 
+      const repositoryName = payload.repository.fullName.trim();
+      const artifact = await this.prisma.db.artifact.findFirst({
+        where: {
+          organizationId: payload.organizationId,
+          projectId: payload.projectId,
+          type: ArtifactType.DECISION,
+          sourceType: ArtifactSourceType.GITHUB_PULL_REQUEST,
+          sourceId: `${repositoryName}:${pullRequest.number}`,
+        },
+        select: {
+          id: true,
+          title: true,
+          taskRelations: {
+            where: {
+              task: {
+                organizationId: payload.organizationId,
+                projectId: payload.projectId,
+              },
+            },
+            orderBy: { createdAt: 'asc' },
+            take: 1,
+            select: {
+              task: {
+                select: { id: true, name: true },
+              },
+            },
+          },
+        },
+      });
+
+      const linkedTask = artifact?.taskRelations[0]?.task;
+      const sourceEntities = this.compactSourceEntities([
+        { type: EntityType.Project, id: payload.projectId },
+        { type: EntityType.Artifact, id: artifact?.id },
+        { type: EntityType.Task, id: linkedTask?.id },
+      ]);
       const notificationPayload: PullRequestMergedPayload = {
-        externalRecordId: record.id as ExternalRecordId,
-        repositoryName: merge.repositoryName,
-        pullRequestNumber: merge.pullRequestNumber,
-        pullRequestTitle: merge.pullRequestTitle,
-        pullRequestUrl: merge.pullRequestUrl,
-        mergedAt: merge.mergedAt,
-        actorLogin: merge.actorLogin,
+        repositoryName,
+        pullRequestNumber: pullRequest.number,
+        pullRequestTitle: pullRequest.title,
+        pullRequestUrl: pullRequest.htmlUrl,
+        mergedAt: pullRequest.mergedAt,
+        actorLogin: pullRequest.mergedByLogin,
+        ...(linkedTask?.id ? { taskId: linkedTask.id } : {}),
       };
       const dedupeIdentity = `${payload.inboxId}:${recipient}`;
 
@@ -345,20 +398,17 @@ export class NotificationGenerationProcessor {
         organizationId: payload.organizationId,
         notificationType: 'PULL_REQUEST_MERGED',
         priority: 'HIGH',
-        sourceEntities: this.compactSourceEntities([
-          { type: EntityType.Project, id: payload.projectId },
-          { type: EntityType.ExternalRecord, id: record.id },
-        ]),
+        sourceEntities,
         preview: {
           title: 'Pull request merged',
-          snippet: record.displayLabel,
+          snippet: `${repositoryName} #${pullRequest.number}: ${pullRequest.title}`,
         },
         primaryEntity: {
-          type: EntityType.ExternalRecord,
-          id: record.id,
-          title: record.displayLabel,
+          type: artifact ? EntityType.Artifact : EntityType.Project,
+          id: artifact?.id ?? project.id,
+          title: artifact?.title?.trim() || project.name,
         },
-        timestamp: merge.mergedAt,
+        timestamp: pullRequest.mergedAt,
         correlationReference: payload.inboxId,
         projectId: payload.projectId,
         notificationEventType: NotificationEventType.PullRequestMerged,
@@ -371,7 +421,8 @@ export class NotificationGenerationProcessor {
         recipient,
         notificationId: candidate.notificationId,
         projectId: payload.projectId,
-        externalRecordId: record.id,
+        artifactId: artifact?.id ?? null,
+        taskId: linkedTask?.id ?? null,
       });
       await this.emitCandidates([candidate]);
     } catch (error) {
@@ -382,7 +433,6 @@ export class NotificationGenerationProcessor {
           eventId: event.id,
           inboxId: payload.inboxId,
           projectId: payload.projectId,
-          externalRecordId: record.id,
         },
       );
     }
@@ -1826,8 +1876,6 @@ export class NotificationGenerationProcessor {
     const linked = await this.prisma.db.report.findFirst({
       where: {
         organizationId,
-        // A notification never points its reader at a throwaway visual.
-        reportType: { not: 'INLINE_VISUAL' },
         reportEntities: {
           some: {
             entityId: {

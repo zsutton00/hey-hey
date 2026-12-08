@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import { safeStartupCause, summarizeServiceLog } from '@hey-hey/cli/local-supervisor';
-import type { SupervisedChild } from './native-process.ts';
+import type { NativeChild } from './native-process.ts';
 import { NATIVE_SERVICES, type DesktopProfile } from './profile.ts';
 
 /** Enough of each log's end to cover the summary's line window. */
@@ -34,7 +34,7 @@ async function readTail(path: string): Promise<{ text: string; cut: boolean } | 
  */
 export async function collectNativeEvidence(
   profile: DesktopProfile,
-  children: ReadonlyMap<string, SupervisedChild>,
+  children: ReadonlyMap<string, NativeChild>,
 ): Promise<Array<Record<string, unknown>>> {
   const records: Array<Record<string, unknown>> = [];
   for (const service of NATIVE_SERVICES) {

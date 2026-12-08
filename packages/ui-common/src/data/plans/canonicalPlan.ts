@@ -432,14 +432,8 @@ export const composeCanonicalPlanAggregate = (input: {
   );
   const stages: PlanStageWorkItem[] = [];
   for (const candidate of stageCandidates) {
-    if (candidate.type === "TASK_MONITOR") {
-      continue;
-    }
     if (!isPlanStageWorkItem(candidate)) {
-      addMessage(
-        messages,
-        "Direct Plan children must be Plan Stages or Task Monitors.",
-      );
+      addMessage(messages, "Every direct Plan child must be a PLAN_STAGE.");
     } else {
       stages.push(candidate);
     }

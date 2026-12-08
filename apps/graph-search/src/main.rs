@@ -22,7 +22,6 @@ async fn main() -> Result<()> {
         .json()
         .init();
 
-    let stop_on_stdin_close = stop_on_stdin_close()?;
     let config = Config::from_env()?;
     let auth = hey_hey_graph_search::auth::Authenticator::from_env().await?;
     // Load the model before touching the database so a missing file fails fast.
@@ -71,7 +70,7 @@ async fn main() -> Result<()> {
         .context("Cannot bind GRAPH_SEARCH_BIND; choose an available address and port")?;
     tracing::info!(address = %listener.local_addr()?, "graph/search ready");
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown(stop_on_stdin_close))
+        .with_graceful_shutdown(shutdown())
         .await?;
     if let Some(events) = events {
         events.stop().await;
@@ -91,32 +90,7 @@ fn events_config() -> Result<Option<ingest::config::EventsConfig>> {
     })
 }
 
-/// The desktop app has no Ctrl-C or SIGTERM to send on Windows. It opts in with
-/// GRAPH_SEARCH_STOP_ON_STDIN_CLOSE=1 and stops the service by closing its standard input, a pipe
-/// only the app holds. Other deployments leave it unset: their standard input may be empty.
-fn stop_on_stdin_close() -> Result<bool> {
-    match std::env::var("GRAPH_SEARCH_STOP_ON_STDIN_CLOSE") {
-        Err(std::env::VarError::NotPresent) => Ok(false),
-        Ok(value) if value == "1" => Ok(true),
-        _ => anyhow::bail!("GRAPH_SEARCH_STOP_ON_STDIN_CLOSE must be 1 or unset"),
-    }
-}
-
-/// Resolves once standard input reaches its end or fails. A plain thread does the blocking read so
-/// it never holds up the runtime's own shutdown.
-async fn stdin_closed() {
-    let (closed, wait) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let outcome = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-        if let Err(error) = outcome {
-            tracing::warn!(%error, "standard input failed; stopping as if closed");
-        }
-        let _ = closed.send(());
-    });
-    let _ = wait.await;
-}
-
-async fn shutdown(stop_on_stdin_close: bool) {
+async fn shutdown() {
     let interrupt = async {
         tokio::signal::ctrl_c()
             .await
@@ -131,18 +105,9 @@ async fn shutdown(stop_on_stdin_close: bool) {
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
-    let stdin = async {
-        if stop_on_stdin_close {
-            stdin_closed().await;
-            tracing::info!("standard input closed");
-        } else {
-            std::future::pending::<()>().await;
-        }
-    };
     tokio::select! {
         _ = interrupt => {},
         _ = terminate => {},
-        _ = stdin => {},
     }
     tracing::info!("shutting down");
 }

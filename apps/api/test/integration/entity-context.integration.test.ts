@@ -7,17 +7,11 @@ import { EntityContextService } from '../../src/services/entity-context/entity-c
 import { GraphsClientService } from '../../src/services/graphs-client.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { JwtAuthGuard } from '../../src/auth/guards/jwt-auth.guard';
-import { ProjectAccessGuard } from '../../src/auth/guards/project-access.guard';
 import { OrganizationGuard } from '../../src/auth/guards/organization.guard';
 import { WorkItemTypeRegistryService } from '../../src/services/tasks/work-item-type-registry.service';
 import { createWarmWorkItemTypeRegistry } from '../setup/work-item-type-registry.fixture';
 import { RelationshipType } from '../../src/generated/graphs/model/relationshipType';
 import * as TestUtils from '../../src/utils/testUtils';
-
-import { PlanDependenciesService } from '../../src/services/plan/plan-dependencies.service';
-import { ProjectApprovalPolicyService } from '../../src/services/proposal/project-approval-policy.service';
-import { ProposalReconciliationService } from '../../src/services/proposal/proposal-reconciliation.service';
-import { TaskService } from '../../src/services/tasks/task.service';
 
 const { testIds } = TestUtils;
 
@@ -84,11 +78,9 @@ function contextUrl(
 describe('EntityContext API Integration Tests', () => {
   let app: INestApplication;
   let mockPrisma: ReturnType<typeof TestUtils.createMockPrismaService>;
-  const mockExternalRecord = { findFirst: jest.fn(), findUnique: jest.fn() };
   let mockGraphsClient: {
     searchGraph: jest.Mock;
     getEntityNeighborhood: jest.Mock;
-    readIncidentEdges: jest.Mock;
   };
 
   beforeAll(async () => {
@@ -99,13 +91,7 @@ describe('EntityContext API Integration Tests', () => {
     };
     (mockPrisma.db as any).$queryRaw = jest.fn();
 
-    Object.assign(mockPrisma.db, {
-      externalRecord: mockExternalRecord,
-      taskSection: { findMany: jest.fn().mockResolvedValue([]) },
-    });
-
     mockGraphsClient = {
-      readIncidentEdges: jest.fn().mockResolvedValue({ groups: [] }),
       searchGraph: jest.fn(),
       getEntityNeighborhood: jest.fn(),
     };
@@ -114,21 +100,6 @@ describe('EntityContext API Integration Tests', () => {
       controllers: [EntityContextController],
       providers: [
         EntityContextService,
-        { provide: ProposalReconciliationService, useValue: {} },
-        { provide: PlanDependenciesService, useValue: {} },
-        { provide: ProjectApprovalPolicyService, useValue: {} },
-        {
-          provide: TaskService,
-          useValue: {
-            findPersistedByOrganization: () => ({
-              id: entityId,
-              projectId: testIds.project,
-              createdAt: entityCreatedAt,
-              name: 'Tracked Work Item',
-              type: 'STANDARD',
-            }),
-          },
-        },
         { provide: PrismaService, useValue: mockPrisma },
         { provide: GraphsClientService, useValue: mockGraphsClient },
         {
@@ -148,8 +119,6 @@ describe('EntityContext API Integration Tests', () => {
         },
       })
       .overrideGuard(OrganizationGuard)
-      .useValue({ canActivate: () => true })
-      .overrideGuard(ProjectAccessGuard)
       .useValue({ canActivate: () => true })
       .compile();
 
@@ -187,9 +156,7 @@ describe('EntityContext API Integration Tests', () => {
       { userId: testIds.user },
     ]);
     // Default: Graph returns the bounded, labeled neighborhood projection.
-    mockGraphsClient.getEntityNeighborhood.mockResolvedValue(
-      makeNeighborhood(),
-    );
+    mockGraphsClient.getEntityNeighborhood.mockResolvedValue(makeNeighborhood());
   });
 
   // ── Reverse Lookup & Ordering ───────────────────────────────────────
@@ -408,7 +375,9 @@ describe('EntityContext API Integration Tests', () => {
           }),
         ]),
       );
-      expect(mockGraphsClient.getEntityNeighborhood.mock.calls[0][2]).toEqual(
+      expect(
+        mockGraphsClient.getEntityNeighborhood.mock.calls[0][2],
+      ).toEqual(
         expect.objectContaining({
           depth: 1,
           relationshipTypes: expect.arrayContaining([RelationshipType.Tracks]),
@@ -456,14 +425,6 @@ describe('EntityContext API Integration Tests', () => {
 
       expect(res.body.relatedEntities).toHaveLength(1);
 
-      mockGraphsClient.readIncidentEdges.mockRejectedValueOnce(
-        new Error('Incident edges unavailable'),
-      );
-      const incidentFailure = await request(app.getHttpServer() as App)
-        .get(contextUrl('TASK'))
-        .expect(200);
-      expect(incidentFailure.body.relatedEntities).toHaveLength(1);
-
       mockGraphsClient.getEntityNeighborhood.mockRejectedValue(
         new Error('Graph service unavailable'),
       );
@@ -476,118 +437,6 @@ describe('EntityContext API Integration Tests', () => {
       // Proposals should still be returned
       expect(failedRes.body.proposals).toBeDefined();
     });
-  });
-
-  describe('External Record relationships', () => {
-    const record = {
-      id: entityId,
-      organizationId: testIds.organization,
-      projectId: testIds.project,
-      createdAt: entityCreatedAt,
-      displayLabel: 'acme/web#42: Add account activity filters',
-      recordType: 'GITHUB_PULL_REQUEST',
-      externalIdentity: 'acme/web#42',
-      revision: 8,
-    };
-    const url =
-      contextUrl('EXTERNAL_RECORD') +
-      '?relatedEntityDepth=1&includeFeatureHierarchy=false&includePlan=false&includeProposals=false&includeAvailableMcpTools=false';
-    beforeEach(() => {
-      mockExternalRecord.findFirst.mockResolvedValue(record);
-      mockExternalRecord.findUnique.mockResolvedValue(record);
-    });
-
-    it('groups a direct typed link with its neighbor identity', async () => {
-      mockPrisma.db.task.findMany.mockResolvedValue([]);
-      mockPrisma.db.designDoc.findMany.mockResolvedValue([]);
-      mockPrisma.db.service.findMany.mockResolvedValue([]);
-      mockGraphsClient.getEntityNeighborhood.mockResolvedValueOnce(
-        makeNeighborhood({
-          relatedEntities: [],
-          nodeCatalog: [
-            {
-              entityId: relatedTaskId,
-              entityType: 'TASK',
-              displayName: 'Add account activity filters',
-              taskType: 'STANDARD',
-              status: 'ACTIVE',
-            },
-          ],
-        }),
-      );
-      const reasoning =
-        'The pull request implements the account activity filters';
-      mockGraphsClient.readIncidentEdges.mockResolvedValueOnce({
-        groups: [
-          {
-            seedEntityId: entityId,
-            neighborTotal: 1,
-            relationships: [
-              {
-                id: '123e4567-e89b-42d3-a456-426614174015',
-                type: RelationshipType.RelatedTo,
-                sourceNodeId: entityId,
-                targetNodeId: relatedTaskId,
-                properties: { reasoning },
-                createdAt: entityCreatedAt.toISOString(),
-                updatedAt: entityCreatedAt.toISOString(),
-              },
-            ],
-          },
-        ],
-      });
-
-      const response = await request(app.getHttpServer() as App)
-        .get(url + '&groupRelationships=true')
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        entityId,
-        entityType: 'EXTERNAL_RECORD',
-        displayName: record.displayLabel,
-        groupedRelatedEntities: [
-          {
-            entityId: relatedTaskId,
-            entityType: 'TASK',
-            displayName: 'Add account activity filters',
-            taskType: 'STANDARD',
-            relationships: [{ relationship: 'related-to', reasoning }],
-          },
-        ],
-      });
-    });
-
-    it.each(['neighborhood', 'incident edges'])(
-      'distinguishes an empty External Record neighborhood from a failed %s read',
-      async (failedRead) => {
-        mockGraphsClient.getEntityNeighborhood.mockResolvedValue(
-          makeNeighborhood({ relatedEntities: [] }),
-        );
-
-        const empty = await request(app.getHttpServer() as App)
-          .get(url)
-          .expect(200);
-        expect(empty.body).toMatchObject({
-          entityId,
-          displayName: record.displayLabel,
-          relatedEntities: [],
-        });
-
-        const failedBoundary =
-          failedRead === 'neighborhood'
-            ? mockGraphsClient.getEntityNeighborhood
-            : mockGraphsClient.readIncidentEdges;
-        failedBoundary.mockRejectedValueOnce(
-          new Error('Graph service unavailable'),
-        );
-
-        await request(app.getHttpServer() as App)
-          .get(url)
-          .expect(500);
-        expect(mockGraphsClient.getEntityNeighborhood).toHaveBeenCalledTimes(2);
-        expect(mockGraphsClient.readIncidentEdges).toHaveBeenCalledTimes(2);
-      },
-    );
   });
 
   // ── Error Handling ──────────────────────────────────────────────────

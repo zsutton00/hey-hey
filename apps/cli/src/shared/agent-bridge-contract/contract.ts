@@ -115,8 +115,7 @@ export type LocalAnyPromptPayload =
   | RuntimeLocalFeatureSyncIteratePromptPayload
   | RuntimeLocalPlanShapingFeatureSyncIteratePromptPayload
   | RuntimeLocalCodeReviewPromptPayload
-  | RuntimeTaskMonitorConversationPromptPayload
-  | import('./runtime-types').LocalImplementPromptPayload;
+  | RuntimeTaskMonitorConversationPromptPayload;
 
 export type TaskMonitorConversationPromptPayload = RuntimeTaskMonitorConversationPromptPayload;
 

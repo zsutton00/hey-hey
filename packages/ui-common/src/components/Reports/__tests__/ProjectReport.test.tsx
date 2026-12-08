@@ -416,7 +416,7 @@ describe("ProjectReport", () => {
     )(document, window.Element, { postMessage }, undefined, undefined);
     const heightMessage = postMessage.mock.calls
       .map(([data]) => data as { type?: string; channelToken?: string })
-      .find((data) => data.type === "hey-hey-html-css-height");
+      .find((data) => data.type === "hey-hey-project-report-height");
     expect(heightMessage).toBeDefined();
     act(() => {
       window.dispatchEvent(
@@ -472,7 +472,7 @@ describe("ProjectReport", () => {
     )(document, window.Element, { postMessage }, undefined, undefined);
     const heights = postMessage.mock.calls
       .map(([data]) => data as { type?: string; height?: number })
-      .filter((data) => data.type === "hey-hey-html-css-height")
+      .filter((data) => data.type === "hey-hey-project-report-height")
       .map((data) => data.height);
     expect(heights).toEqual([800]);
   });

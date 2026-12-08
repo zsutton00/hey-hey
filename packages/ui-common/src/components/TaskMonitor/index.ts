@@ -5,7 +5,6 @@ export type { TaskMonitorActivityTabProps } from "./TaskMonitorActivityTab";
 export type { TaskMonitorActivityRouteTarget } from "./TaskMonitorActivityTab";
 export { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
 export type { TaskMonitorWorkspaceProps } from "./TaskMonitorWorkspace";
-export { resolveTaskMonitorFollowUp } from "./resolveTaskMonitorFollowUp";
 export { resolveTaskMonitorWorkspaceState } from "./taskMonitorWorkspaceState";
 export type {
   TaskMonitorPane,

@@ -3,18 +3,13 @@ import type {
   AgentUncertaintySystemMessageData,
   DesignDocResponseDto,
   FullEntityContextDto,
-  ExternalRecordDto,
   ProjectResponseDto,
   TaskResponseDto,
 } from '@hey-hey/contracts/api/models';
 import type { RunEntityReference } from '../../shared/agent-bridge-contract/contract';
 
 export type CurrentEntityDto =
-  | ProjectResponseDto
-  | DesignDocResponseDto
-  | TaskResponseDto
-  | AgentSessionDto
-  | ExternalRecordDto;
+  ProjectResponseDto | DesignDocResponseDto | TaskResponseDto | AgentSessionDto;
 
 export interface ExistingLoadedEntityPromptContext {
   kind: 'entity';
@@ -41,5 +36,4 @@ interface AgentSessionPromptContext {
 }
 
 export type LoadedEntityPromptContext =
-  | ExistingLoadedEntityPromptContext
-  | AgentSessionPromptContext;
+  ExistingLoadedEntityPromptContext | AgentSessionPromptContext;

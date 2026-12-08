@@ -20,6 +20,7 @@ import { createSuggestedTaskFlow } from './templates/create-suggested-task.flow'
 import { createSuggestedDesignDocFlow } from './templates/create-suggested-design-doc.flow';
 import { taskDependencyInferenceFlow } from './templates/task-dependency-inference.flow';
 import { dailySessionFlow } from './templates/daily-session.flow';
+import { featureSyncFlow } from './templates/feature-sync.flow';
 import { planFromDesignDocFlow } from './templates/plan-from-design-doc.flow';
 
 /**
@@ -48,5 +49,6 @@ export const templates = [
   createSuggestedDesignDocFlow,
   taskDependencyInferenceFlow,
   dailySessionFlow,
+  featureSyncFlow,
   planFromDesignDocFlow,
 ];

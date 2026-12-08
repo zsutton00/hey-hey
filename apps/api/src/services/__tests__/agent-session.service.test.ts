@@ -1,12 +1,8 @@
-import type { OutboxStore } from 'src/services/outbox-store.service';
-import { ExternalRecordService } from 'src/modules/external-records/external-record.service';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
-  InternalServerErrorException,
-  Logger,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { AgentSession, Prisma } from '@prisma/client';
@@ -159,273 +155,6 @@ describe('AgentSessionService', () => {
       conversationService as any,
       workItemTypeRegistry as any,
     );
-  });
-
-  describe('External Record launch', () => {
-    const externalRecordId = '8130b66c-e972-4953-b84d-69fb573dabc9';
-    const config = {
-      type: 'EXTERNAL_RECORD_AGENT',
-      version: 'v1',
-      model: 'gpt-5.6-luna',
-      effort: 'high',
-      externalRecordId,
-      recordType: 'GITHUB_PULL_REQUEST',
-      launchRevision: 7,
-    } as const;
-    const launchDto = {
-      sessionDate: '2026-11-25T10:00:00Z',
-      projectId: 'proj-1' as any,
-      type: 'ENTITY_CONVERSATION',
-      entityType: 'EXTERNAL_RECORD',
-      entityId: externalRecordId,
-      config: { ...config, externalRecordId: sessionId2, launchRevision: 99 },
-    } as const;
-
-    let storedLocator: Prisma.JsonObject;
-    let findStoredRecord: jest.Mock;
-
-    beforeEach(() => {
-      storedLocator = {
-        type: 'GITHUB_PULL_REQUEST',
-        repositoryName: 'owner/repo',
-        pullRequestNumber: 42,
-      };
-      const externalRecords = new ExternalRecordService(
-        prisma as any,
-        {} as any,
-        {
-          storeEventInTransaction: jest.fn(),
-        } as Partial<OutboxStore> as OutboxStore,
-      );
-      // No stored row has a type this release does not know.
-      prisma.db.$queryRaw.mockResolvedValue([]);
-      findStoredRecord = jest.fn(({ where }) =>
-        Promise.resolve(
-          where.id === externalRecordId &&
-            where.organizationId === 'org-1' &&
-            where.projectId === 'proj-1'
-            ? {
-                id: externalRecordId,
-                organizationId: 'org-1',
-                projectId: 'proj-1',
-                integrationId: sessionId1,
-                provider: 'GITHUB',
-                recordType: 'GITHUB_PULL_REQUEST',
-                providerExternalId: '42',
-                sourceUrl: 'https://github.com/owner/repo/pull/42',
-                displayLabel: 'Pull request 42',
-                observedAt: now,
-                revision: 7,
-                schemaVersion: 1,
-                locator: storedLocator,
-              }
-            : null,
-        ),
-      );
-      Object.assign(prisma.db, {
-        externalRecord: { findFirst: findStoredRecord },
-      });
-      service = new AgentSessionService(
-        prisma as any,
-        eventPublisher as any,
-        conversationWorkflowService as any,
-        { registerEntity: jest.fn() } as any,
-        reportService as any,
-        undefined,
-        undefined,
-        conversationService as any,
-        undefined,
-        undefined,
-        externalRecords,
-      );
-      prisma.db.project.findFirst.mockResolvedValue({ id: 'proj-1' });
-    });
-
-    it('captures the authorized record and forwards the persisted revision for its conversation', async () => {
-      prisma.db.agentSession.create.mockImplementation(async ({ data }: any) =>
-        buildAgentSession({
-          config: data.config,
-          type: data.type,
-          entityType: data.entityType,
-          entityId: data.entityId,
-        }),
-      );
-      const created = await service.create(
-        'org-1' as any,
-        'proj-1' as any,
-        'user-1' as any,
-        launchDto,
-      );
-      expect(created.config).toEqual(config);
-      prisma.db.agentSession.findFirst.mockResolvedValue(
-        buildAgentSession({
-          config,
-          conversationId: sessionId2,
-          entityType: 'EXTERNAL_RECORD',
-          entityId: externalRecordId,
-        }),
-      );
-      await expect(
-        service.resolveStartRunConfiguration({
-          organizationId: 'org-1' as any,
-          projectId: 'proj-1' as any,
-          agentSessionId: sessionId1,
-          conversationId: sessionId2 as any,
-          config: launchDto.config,
-        }),
-      ).resolves.toEqual(config);
-    });
-
-    it.each([
-      ['a missing discriminator', { repositoryName: 'private/repository' }],
-      [
-        'a zero pull request number',
-        {
-          type: 'GITHUB_PULL_REQUEST',
-          repositoryName: 'private/repository',
-          pullRequestNumber: 0,
-        },
-      ],
-      [
-        'an extra property',
-        {
-          type: 'GITHUB_PULL_REQUEST',
-          repositoryName: 'private/repository',
-          pullRequestNumber: 42,
-          extra: 'private/provider-content',
-        },
-      ],
-    ] satisfies [string, Prisma.JsonObject][])(
-      'logs safe diagnostics and prevents launch for a locator with %s',
-      async (_case, locator) => {
-        storedLocator = locator;
-        const warn = jest
-          .spyOn(Logger.prototype, 'warn')
-          .mockImplementation(() => {});
-        try {
-          await expect(
-            service.create(
-              'org-1' as any,
-              'proj-1' as any,
-              'user-1' as any,
-              launchDto,
-            ),
-          ).rejects.toMatchObject({
-            errorCode: 'EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED',
-          });
-          expect(prisma.db.agentSession.create).not.toHaveBeenCalled();
-          expect(warn).toHaveBeenCalledWith(
-            'External Record launch capture failed',
-            {
-              organizationId: 'org-1',
-              projectId: 'proj-1',
-              externalRecordId,
-              cause: expect.any(String),
-              code: 'EXTERNAL_RECORD_STORED_LOCATOR_UNSUPPORTED',
-              recordType: 'GITHUB_PULL_REQUEST',
-              schemaVersion: 1,
-              reason:
-                'Stored locator does not match the GitHub pull request locator schema',
-            },
-          );
-        } finally {
-          warn.mockRestore();
-        }
-      },
-    );
-
-    it('logs only safe fields when the scoped record lookup fails in Prisma', async () => {
-      findStoredRecord.mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError('private query text', {
-          code: 'P2024',
-          clientVersion: 'test',
-          meta: { record: 'private record content' },
-        }),
-      );
-      const warn = jest
-        .spyOn(Logger.prototype, 'warn')
-        .mockImplementation(() => {});
-      const error = jest
-        .spyOn(Logger.prototype, 'error')
-        .mockImplementation(() => {});
-      try {
-        await expect(
-          service.create(
-            'org-1' as any,
-            'proj-1' as any,
-            'user-1' as any,
-            launchDto,
-          ),
-        ).rejects.toBeInstanceOf(InternalServerErrorException);
-        expect(warn.mock.calls).toEqual([
-          [
-            'External Record launch capture failed',
-            {
-              organizationId: 'org-1',
-              projectId: 'proj-1',
-              externalRecordId,
-              cause: 'PrismaClientKnownRequestError',
-              code: 'P2024',
-            },
-          ],
-        ]);
-        expect(error).not.toHaveBeenCalled();
-        expect(prisma.db.agentSession.create).not.toHaveBeenCalled();
-      } finally {
-        warn.mockRestore();
-        error.mockRestore();
-      }
-    });
-
-    it('rejects a record outside the requested project before creating a session', async () => {
-      await expect(
-        service.create('org-1' as any, 'proj-2' as any, 'user-1' as any, {
-          ...launchDto,
-          projectId: 'proj-2' as any,
-        }),
-      ).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.db.agentSession.create).not.toHaveBeenCalled();
-    });
-
-    it('anchors a non-Temporal conversation to the captured record despite caller about fields', async () => {
-      const session = buildAgentSession({
-        config,
-        entityType: 'EXTERNAL_RECORD',
-        entityId: externalRecordId,
-      });
-      prisma.db.agentSession.findFirst.mockResolvedValue(session);
-      prisma.db.agentSession.findFirstOrThrow.mockResolvedValue({
-        ...session,
-        conversationId: sessionId2,
-      });
-      conversationWorkflowService.createConversation.mockResolvedValue({
-        conversation: { id: sessionId2 },
-        workflowStarted: false,
-      } as any);
-
-      await service.createConversationForSession(
-        'org-1' as any,
-        'proj-1' as any,
-        session.id,
-        {
-          workflowType: 'feature-sync' as any,
-          workflowAboutType: 'project',
-          workflowAboutId: sessionId1,
-        },
-      );
-
-      expect(
-        conversationWorkflowService.createConversation,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({
-          workflowName: 'agent-entity-conversation',
-          workflowAboutType: 'EXTERNAL_RECORD',
-          workflowAboutId: externalRecordId,
-        }),
-        'org-1',
-        expect.objectContaining({ onCreatedInTx: expect.any(Function) }),
-      );
-    });
   });
 
   describe('resolveWorkItemCoordinator', () => {
@@ -5355,13 +5084,7 @@ describe('AgentSessionService', () => {
 
       expect(prisma.db.agentSession.findFirst).toHaveBeenCalledWith({
         where: { id: 'cs-1', organizationId: 'org-1' },
-        select: {
-          autoDecide: true,
-          config: true,
-          conversationId: true,
-          entityType: true,
-          entityId: true,
-        },
+        select: { autoDecide: true, config: true },
       });
     });
 
@@ -5379,13 +5102,7 @@ describe('AgentSessionService', () => {
 
         expect(prisma.db.agentSession.findFirst).toHaveBeenCalledWith({
           where: { id: 'cs-1', organizationId: 'org-1' },
-          select: {
-            autoDecide: true,
-            config: true,
-            conversationId: true,
-            entityType: true,
-            entityId: true,
-          },
+          select: { autoDecide: true, config: true },
         });
       },
     );

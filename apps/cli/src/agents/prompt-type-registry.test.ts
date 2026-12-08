@@ -200,6 +200,7 @@ describe('prompt-type-registry', () => {
       promptType: LocalPromptType.HtmlCssMockupRevision,
       runnerKind: 'provider_session',
       providerSessionStart: 'fresh',
+      providerSessionLifetime: 'turn',
       eligibleWorkItemTypeKeys: ['STANDARD'],
     });
   });

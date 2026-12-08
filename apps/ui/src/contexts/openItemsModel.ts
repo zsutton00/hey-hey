@@ -1,4 +1,3 @@
-import { openItemsApiKey } from "@hey-hey/ui-common/data";
 import {
   AgentSessionType,
   type OpenItemGoalTrackedWorkFilter,
@@ -104,9 +103,7 @@ const openItemBranchKeys = (
   items: OpenItem[],
   branchRoots: readonly OpenItemIdentity[],
 ): Set<string> => {
-  const rowKeyByApiKey = new Map(
-    items.map((item) => [openItemsApiKey(item), openItemKey(item)]),
-  );
+  const itemByKey = new Map(items.map((item) => [openItemKey(item), item]));
   const parentByKey = new Map<string, string>();
 
   // A lineage can reveal relationships between visible ancestors that do not
@@ -114,8 +111,8 @@ const openItemBranchKeys = (
   // both session -> task and task -> plan.
   for (const item of items) {
     const visibleLineageKeys = (item.lineage ?? [])
-      .map((entry) => rowKeyByApiKey.get(openItemsApiKey(entry)))
-      .filter((key) => key !== undefined);
+      .map((entry) => `${entry.entityType}:${entry.entityId}`)
+      .filter((key) => itemByKey.has(key));
     const itemKey = openItemKey(item);
     const nearestVisibleAncestor = visibleLineageKeys.at(-1);
     if (nearestVisibleAncestor && nearestVisibleAncestor !== itemKey) {
@@ -233,9 +230,7 @@ export const upsertOpenItem = (
   const nextFirstAddedOrder =
     Math.max(items.length, ...items.map((item) => item.firstAddedOrder ?? 0)) +
     1;
-  const itemByApiKey = new Map(
-    items.map((item) => [openItemsApiKey(item), item]),
-  );
+  const itemByKey = new Map(items.map((item) => [openItemKey(item), item]));
   const nearestOpenAncestor =
     activation.entityType === "agent_session" &&
     activation.presentation?.kind === "agent_session" &&
@@ -243,10 +238,14 @@ export const upsertOpenItem = (
       ? activation.lineage
           ?.slice()
           .reverse()
-          .find((entry) => itemByApiKey.has(openItemsApiKey(entry)))
+          .find((entry) =>
+            itemByKey.has(`${entry.entityType}:${entry.entityId}`),
+          )
       : undefined;
   const inheritedGroupId = nearestOpenAncestor
-    ? itemByApiKey.get(openItemsApiKey(nearestOpenAncestor))?.groupId
+    ? itemByKey.get(
+        `${nearestOpenAncestor.entityType}:${nearestOpenAncestor.entityId}`,
+      )?.groupId
     : undefined;
 
   return [

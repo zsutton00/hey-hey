@@ -38,15 +38,6 @@ describe('NodeExecutionService - flow template resolution', () => {
       nodes: { start: { transitions: {} } },
     }) as unknown as FlowTemplate;
 
-  it('loads From Design Doc at startup without loading a server Plan Mode template', () => {
-    const service = makeService();
-
-    service.onModuleInit();
-
-    expect(service.getFlow('plan-from-design-doc')).toBeDefined();
-    expect(service.getFlow('feature-sync')).toBeUndefined();
-  });
-
   it('resolves a registered flow by its flow id from the live registry', () => {
     const service = makeService();
     const flow = makeFlow('plan-from-design-doc', 1);

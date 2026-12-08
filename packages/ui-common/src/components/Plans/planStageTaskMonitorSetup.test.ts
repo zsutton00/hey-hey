@@ -124,12 +124,19 @@ const compose = (
   });
 
 describe("composePlanStageTaskMonitorSetup", () => {
-  it("prepares a monitor from a Plan without a parent Feature", () => {
+  it("reports the existing Task Monitor parent requirement for standalone Plans", () => {
     const result = compose([task("task-1", "Implement")], configuration, {
       ...plan,
       parentTaskId: undefined,
     });
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        messages: expect.arrayContaining([
+          "Task Monitor creation requires a parent Feature.",
+        ]),
+      },
+    });
   });
 
   it("uses deterministic topological order while preserving parallel roots", () => {
@@ -209,6 +216,7 @@ describe("composePlanStageTaskMonitorSetup", () => {
     expect(result.draft.provenance).toMatchObject({
       planId,
       stageId,
+      planParentTaskId: featureId,
       planWorktreeBranch: null,
     });
   });

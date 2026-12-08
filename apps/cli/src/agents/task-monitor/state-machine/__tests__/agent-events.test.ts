@@ -292,15 +292,19 @@ describe('the monitor agent sends its decision as a machine event', () => {
   const evaluating = running('EVALUATING_RUN');
   const context = baseContext({ settledRun: settledRun(), ...awaiting() });
 
-  it('offers Review, changes or acceptance, never a wait for the user, while a settled Run awaits the agent', () => {
-    const legal = legalTypes(evaluating, context);
-
-    expect(legal.filter((type) => type.startsWith('agent:'))).toEqual([
-      'agent:REQUEST_REVIEW',
-      'agent:REQUEST_CHANGES',
-      'agent:ACCEPT_TASK',
-    ]);
-    expect(legal).toEqual(expect.arrayContaining(['user:STOP', 'user:PAUSE']));
+  it('offers every supervision decision while a settled Run awaits the agent', () => {
+    expect(legalTypes(evaluating, context)).toEqual(
+      expect.arrayContaining([
+        'agent:REQUEST_REVIEW',
+        'agent:REQUEST_CHANGES',
+        'agent:ACCEPT_TASK',
+        'agent:WAIT',
+        'agent:REQUEST_JUDGMENT',
+        'agent:HALT',
+        'user:STOP',
+        'user:PAUSE',
+      ]),
+    );
     const withoutTurn = legalTaskMonitorEvents({ state: evaluating, context }, null);
     expect(withoutTurn.filter(({ actor }) => actor === 'agent')).toEqual([]);
   });

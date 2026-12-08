@@ -130,27 +130,6 @@ describe('RunSubagentsTool', () => {
     },
   );
 
-  it.each([
-    ['a gate that cannot edit work items', RunEntityReferenceEntityTypeEnum.Task, 'create'],
-    [
-      'a focal item that is not a work item',
-      RunEntityReferenceEntityTypeEnum.ExternalRecord,
-      'all',
-    ],
-  ] as const)(
-    'still starts children after a failed focal read under %s',
-    async (_label, entityType, workItemProposalMode) => {
-      const { tool, run: fanoutRun } = boundTool(() => Promise.resolve([]));
-      const { run } = createProjectAssistantRun({ ...EDIT_POLICY, workItemProposalMode });
-      run.session.entity = { entityType, entityId: 'focal-1' };
-      vi.spyOn(run, 'entityContextLoadStatus', 'get').mockReturnValue('failed');
-
-      await tool.execute({ runId: 'run-1', args: { objectives: ['a'] }, run });
-
-      expect(fanoutRun).toHaveBeenCalledOnce();
-    },
-  );
-
   it('refuses to be bound twice', () => {
     const tool = new RunSubagentsTool();
     tool.bindFanout({ run: () => Promise.resolve([]) });

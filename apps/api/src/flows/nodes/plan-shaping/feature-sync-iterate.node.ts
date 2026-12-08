@@ -19,9 +19,9 @@ import {
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { UserMessageExtractor } from 'src/utils/user-message-extractor';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
+import { FEATURE_SYNC_ACTIONS } from '../feature-sync/schemas';
 import { assignDiscrepancyIds } from '../shared/feature-sync-discrepancy';
 import {
-  FEATURE_SYNC_ACTIONS,
   PlanShapingFeatureSyncReviewRevisionPayload,
   planShapingFeatureSyncIterateActions,
   planShapingRevisedDiscrepancyListPayloadSchema,

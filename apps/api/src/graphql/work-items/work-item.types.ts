@@ -68,9 +68,6 @@ export class WorkItemSectionNode {
   @Field()
   materializedMarkdown!: string;
 
-  @Field()
-  contentRevision!: string;
-
   @Field(() => ID)
   materializedProposalId!: string;
 

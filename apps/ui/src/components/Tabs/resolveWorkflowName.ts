@@ -8,7 +8,6 @@ type WorkflowAboutType =
   | "agent-session"
   | "conversation"
   | "project"
-  | "service"
-  | "external-record";
+  | "service";
 
 export type { WorkflowAboutType };

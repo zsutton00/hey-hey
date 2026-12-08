@@ -70,11 +70,9 @@ export const TaskMonitorPage: React.FC<TaskMonitorPageProps> = ({
     );
   const relatedPlan = findDirectRelated("PLAN");
   const relatedStage = findDirectRelated("PLAN_STAGE");
-  const parentPlan =
-    fullEntityContext?.planContext?.parentPlan ??
-    (relatedPlan
-      ? { id: relatedPlan.entityId, displayName: relatedPlan.displayName }
-      : undefined);
+  const parentPlan = relatedPlan
+    ? { id: relatedPlan.entityId, displayName: relatedPlan.displayName }
+    : undefined;
 
   // Hold activation until the Plan lookup settles so the row is never first
   // published without its Plan and then moved. A failed lookup activates the

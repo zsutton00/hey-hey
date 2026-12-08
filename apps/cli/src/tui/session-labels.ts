@@ -89,12 +89,7 @@ export const sessionContextPath = (metadata: LocalSessionMetadata | undefined): 
     case 'available':
     case 'stale': {
       const entity = context.value.entity;
-      const entityName =
-        'recordType' in entity
-          ? entity.displayLabel
-          : 'name' in entity
-            ? entity.name
-            : entity.title;
+      const entityName = 'name' in entity ? entity.name : entity.title;
       return [...context.value.featureAncestry]
         .reverse()
         .map((feature) => feature.name)

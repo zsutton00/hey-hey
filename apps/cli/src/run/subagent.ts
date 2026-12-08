@@ -623,16 +623,12 @@ export class SubAgent {
       );
     }
 
-    // A child's answer is not the reply a visual would be placed in.
-    const { inlineVisualGuidance: _replyOnly, ...childPromptDeclarations } =
-      sessionPromptDeclarationsOf(handler);
-
     const platformSystemPrompt = buildPlatformSystemPrompt(
       sessionStartContext.workItemTypeDefinitions,
       {
         provider: providerId,
         model: model ?? session.model ?? null,
-        ...childPromptDeclarations,
+        ...sessionPromptDeclarationsOf(handler),
       },
       {
         provider: providerId,

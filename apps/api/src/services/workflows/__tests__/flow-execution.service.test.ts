@@ -844,29 +844,6 @@ describe('FlowExecutionService', () => {
       });
     });
 
-    it.each([null, mockWorkflowId])(
-      'resolves the CLI Plan Mode follow-up without a server template or Temporal (workflow ID %s)',
-      async (workflowId) => {
-        nodeExecutionServiceMock.getFlow.mockReturnValue(undefined);
-
-        await expect(
-          service.resolveConversationPromptType({
-            conversationId: mockConversationId,
-            workflowId,
-            workflowName: WorkflowName.FeatureSync,
-            organizationId: mockOrganizationId,
-          }),
-        ).resolves.toEqual({
-          workflowState: WorkflowState.Terminal,
-          promptType: LocalPromptType.coding_freeform,
-          nodeId: null,
-          triggerMessageId: null,
-        });
-        expect(nodeExecutionServiceMock.getFlow).not.toHaveBeenCalled();
-        expect(temporalClientMock.workflow.getHandle).not.toHaveBeenCalled();
-      },
-    );
-
     it('returns workflowState=terminal with null promptType when conversation has no workflow', async () => {
       const result = await service.resolveConversationPromptType({
         conversationId: mockConversationId,

@@ -423,30 +423,6 @@ describe('inbound agent-input contract: per-arm stamp + persistence', () => {
     },
   );
 
-  it('forwards a Plan Mode composer reply when the conversation has no Temporal run', async () => {
-    const { controller, store, flowExecutionService } = buildHarness({
-      workflowName: WorkflowName.FeatureSync,
-      hasAgentSession: true,
-    });
-    const userMessage = 'Make the digest weekly.';
-    const reply = await post(controller, {
-      agentInput: { promptType: 'workflow-defined', userMessage },
-    });
-
-    expect(store.messages).toHaveLength(2);
-    expect(triggerOf(store.messages[1]!)).toMatchObject({
-      promptType: 'user_message',
-      sourceUserMessageId: reply.id,
-      payload: { handlerPromptType: 'workflow-defined', userMessage },
-    });
-    expect(
-      flowExecutionService.resolveConversationPromptType,
-    ).not.toHaveBeenCalled();
-    expect(
-      flowExecutionService.findPausedByConversation,
-    ).not.toHaveBeenCalled();
-  });
-
   it.each([
     [
       'feature_sync_iterate',
