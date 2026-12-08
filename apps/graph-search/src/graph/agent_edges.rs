@@ -16,31 +16,39 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 // Authored semantic labels are generated from the wire contract; source is independent.
 const LABELS: &[&str] = AGENT_EDGE_TYPES;
+/// Joins selected links to both endpoints, so any number of links costs one statement.
+/// Endpoint foreign keys mean the joins cannot drop a link, including to stub or deleted nodes.
+fn with_endpoints(selection: &str) -> String {
+    format!(
+        "SELECT to_jsonb(e),to_jsonb(s),to_jsonb(t) FROM ({selection}) e \
+         JOIN graph.node s ON s.organization_id=e.organization_id AND s.project_id=e.project_id AND s.id=e.source_id \
+         JOIN graph.node t ON t.organization_id=e.organization_id AND t.project_id=e.project_id AND t.id=e.target_id \
+         ORDER BY e.created_at DESC,e.id"
+    )
+}
+fn wire((edge, source, target): (Value, Value, Value)) -> Result<Value, Failure> {
+    let edge: store::Edge = serde_json::from_value(edge).map_err(anyhow::Error::from)?;
+    let source: store::Node = serde_json::from_value(source).map_err(anyhow::Error::from)?;
+    let target: store::Node = serde_json::from_value(target).map_err(anyhow::Error::from)?;
+    Ok(edge.agent_wire(&source, &target, true))
+}
 async fn read(
     tx: &mut Transaction<'_, Postgres>,
     s: &Scope,
     id: &str,
 ) -> Result<Option<Value>, Failure> {
-    let edge: Option<Value> = sqlx::query_scalar("SELECT to_jsonb(e) FROM graph.edge e WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND relationship_type=ANY($4)").bind(&s.organization).bind(&s.project).bind(id).bind(LABELS).fetch_optional(&mut **tx).await.map_err(anyhow::Error::from)?;
-    let Some(edge) = edge else {
-        return Ok(None);
-    };
-    let edge: store::Edge = serde_json::from_value(edge).map_err(anyhow::Error::from)?;
-    let nodes: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(n) FROM graph.node n WHERE organization_id=$1 AND project_id=$2 AND id=ANY($3)").bind(&s.organization).bind(&s.project).bind(vec![&edge.source_id,&edge.target_id]).fetch_all(&mut **tx).await.map_err(anyhow::Error::from)?;
-    let nodes: Vec<store::Node> = nodes
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect::<Result<_, _>>()
+    let sql = with_endpoints(
+        "SELECT * FROM graph.edge WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND relationship_type=ANY($4)",
+    );
+    let row = sqlx::query_as(&sql)
+        .bind(&s.organization)
+        .bind(&s.project)
+        .bind(id)
+        .bind(LABELS)
+        .fetch_optional(&mut **tx)
+        .await
         .map_err(anyhow::Error::from)?;
-    let source = nodes
-        .iter()
-        .find(|n| n.id == edge.source_id)
-        .ok_or_else(native::missing)?;
-    let target = nodes
-        .iter()
-        .find(|n| n.id == edge.target_id)
-        .ok_or_else(native::missing)?;
-    Ok(Some(edge.agent_wire(source, target, true)))
+    row.map(wire).transpose()
 }
 fn semantics(value: &Value) -> Value {
     let mut v = value.clone();
@@ -303,8 +311,10 @@ pub async fn list(
         .fetch_one(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-    let list_sql = format!("SELECT id {filter} ORDER BY created_at DESC,id LIMIT $8 OFFSET $9");
-    let ids: Vec<String> = sqlx::query_scalar(&list_sql)
+    let list_sql = with_endpoints(&format!(
+        "SELECT * {filter} ORDER BY created_at DESC,id LIMIT $8 OFFSET $9"
+    ));
+    let rows: Vec<(Value, Value, Value)> = sqlx::query_as(&list_sql)
         .bind(&s.organization)
         .bind(&s.project)
         .bind(LABELS)
@@ -317,12 +327,7 @@ pub async fn list(
         .fetch_all(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-    let mut content = Vec::new();
-    for id in &ids {
-        if let Some(edge) = read(&mut tx, &s, id).await? {
-            content.push(edge);
-        }
-    }
+    let content = rows.into_iter().map(wire).collect::<Result<Vec<_>, _>>()?;
     Ok(Json(
         json!({"content":content,"page":{"number":page,"size":size,"totalElements":total,"totalPages":(total+size-1)/size}}),
     ))
@@ -336,13 +341,18 @@ pub async fn incident(
         validation::decode("FindIncidentAgentEdgesRequest", value).map_err(invalid)?;
     let s = super::routes::scope(org, project)?;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM graph.edge WHERE organization_id=$1 AND project_id=$2 AND relationship_type=ANY($4) AND (source_id=ANY($3) OR target_id=ANY($3)) ORDER BY created_at DESC,id").bind(&s.organization).bind(&s.project).bind(&request.node_ids).bind(&request.types).fetch_all(&mut *tx).await.map_err(anyhow::Error::from)?;
-    let mut result = Vec::new();
-    for id in ids {
-        if let Some(edge) = read(&mut tx, &s, &id).await? {
-            result.push(edge);
-        }
-    }
+    let sql = with_endpoints(
+        "SELECT * FROM graph.edge WHERE organization_id=$1 AND project_id=$2 AND relationship_type=ANY($4) AND (source_id=ANY($3) OR target_id=ANY($3))",
+    );
+    let rows: Vec<(Value, Value, Value)> = sqlx::query_as(&sql)
+        .bind(&s.organization)
+        .bind(&s.project)
+        .bind(&request.node_ids)
+        .bind(&request.types)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let result = rows.into_iter().map(wire).collect::<Result<Vec<_>, _>>()?;
     Ok(Json(json!(result)))
 }
 fn expected(current: Option<&Value>, q: &Filters) -> Result<(), Failure> {

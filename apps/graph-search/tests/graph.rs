@@ -2487,3 +2487,106 @@ async fn transition_role_persists_changes_clears_and_stays_on_flow_edges() -> an
     assert_eq!(status, StatusCode::BAD_REQUEST);
     Ok(())
 }
+
+/// Counts the statements SQLx runs on this thread.
+struct Statements(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Statements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn authored_link_reads_keep_order_and_endpoints_at_a_fixed_query_cost() -> anyhow::Result<()>
+{
+    use tracing_subscriber::layer::SubscriberExt;
+    let f = Fixture::new(9800).await?;
+    let token = f.token(&f.scope.organization, vec![]);
+    let base = format!(
+        "/api/organizations/{}/projects/{}/agent-edges",
+        f.scope.organization, f.scope.project
+    );
+    f.node(1, "TASK", json!({"name":"Seed","title":"Ignored"}))
+        .await;
+    f.node(2, "TASK", json!({"title":"By title","type":"FEATURE"}))
+        .await;
+    f.node(3, "SERVICE", json!({"label":"By label"})).await;
+    for (n, stub, deleted) in [(4, true, false), (5, false, true)] {
+        let mut node = f.node(n, "TASK", json!({})).await;
+        (node.stub, node.deleted) = (stub, deleted);
+        store::upsert_node(&f.pool, &f.scope, &node).await?;
+    }
+    // Two links share a timestamp so that the identity tie-break is observable.
+    let mut links = Vec::new();
+    for (source, target, day) in [(1, 2, 1), (3, 1, 3), (1, 4, 2), (5, 1, 2)] {
+        let link = f
+            .edge(
+                source,
+                target,
+                "RELATED_TO",
+                json!({"reasoning":"why","createdBySessionId":id(99)}),
+            )
+            .await;
+        sqlx::query("UPDATE graph.edge SET created_at=make_timestamptz(2026,10,$4,0,0,0,'UTC') WHERE organization_id=$1 AND project_id=$2 AND id=$3")
+            .bind(&f.scope.organization).bind(&f.scope.project).bind(&link).bind(day)
+            .execute(&f.pool).await?;
+        links.push(link);
+    }
+    let mut tied = [links[2].clone(), links[3].clone()];
+    tied.sort();
+    let order = [
+        links[1].clone(),
+        tied[0].clone(),
+        tied[1].clone(),
+        links[0].clone(),
+    ];
+
+    let query = json!({"nodeIds":[id(1)],"types":["RELATED_TO"]});
+    let incident_path = format!("{base}/incident-query");
+    let (status, incident) = f.call("POST", &incident_path, &token, query.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{incident}");
+    let found = incident.as_array().unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|e| e["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        order
+    );
+    for edge in found {
+        let path = format!("{base}/{}", edge["id"].as_str().unwrap());
+        assert_eq!(&f.call("GET", &path, &token, Value::Null).await.1, edge);
+    }
+    let by_id = |link: &String| found.iter().find(|e| e["id"] == **link).unwrap();
+    assert_eq!(by_id(&links[0])["sourceNodeName"], "Seed");
+    assert_eq!(by_id(&links[0])["targetNodeName"], "By title");
+    assert_eq!(by_id(&links[0])["targetNodeType"], "FEATURE");
+    assert_eq!(by_id(&links[1])["sourceNodeName"], "By label");
+    assert!(by_id(&links[2]).get("targetNodeName").is_none());
+    assert!(by_id(&links[3]).get("sourceNodeName").is_none());
+
+    let (_, list) = f
+        .call("GET", &format!("{base}?size=2&page=1"), &token, Value::Null)
+        .await;
+    assert_eq!(list["content"], json!(found[2..]), "{list}");
+
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::registry().with(Statements(count.clone())),
+    );
+    let list_path = format!("{base}?size=100");
+    for (method, path, body, allowed) in [
+        ("POST", &incident_path, query, 1),
+        ("GET", &list_path, Value::Null, 2),
+    ] {
+        count.store(0, std::sync::atomic::Ordering::SeqCst);
+        let (status, result) = f.call(method, path, &token, body).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let ran = count.load(std::sync::atomic::Ordering::SeqCst);
+        assert!((1..=allowed).contains(&ran), "{path} ran {ran} statements");
+    }
+    Ok(())
+}
