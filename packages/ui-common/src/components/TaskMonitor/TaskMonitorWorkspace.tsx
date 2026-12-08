@@ -10,7 +10,7 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   MessageType,
   TaskMonitorFollowUpState,
@@ -20,6 +20,7 @@ import {
   type SubmitTaskMonitorCommandResponseDto,
   type TaskMonitorExecutionDefinition,
   type TaskMonitorExecutionNodeLaunchConfiguration,
+  type TaskMonitorFollowUp,
   type TaskMonitorLaunchPolicy,
   type TaskMonitorRuntimeSelection,
   type UserMessageDataTaskMonitor,
@@ -53,6 +54,7 @@ import {
   FollowUpWorkItemDialog,
   type FollowUpWorkItemRequest,
 } from "./FollowUpWorkItemDialog";
+import { FollowUpSessionDialog } from "./FollowUpSessionDialog";
 import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
 import {
   TaskMonitorGuidanceSetting,
@@ -355,6 +357,9 @@ export const TaskMonitorWorkspace = ({
     useState<TaskMonitorLifecycleCommand | null>(null);
   const [workItemRequest, setWorkItemRequest] =
     useState<FollowUpWorkItemRequest | null>(null);
+  const [sessionFollowUps, setSessionFollowUps] = useState<
+    readonly TaskMonitorFollowUp[] | null
+  >(null);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const [isStoppingCoordinator, setIsStoppingCoordinator] = useState(false);
   const [coordinatorError, setCoordinatorError] = useState<string | null>(null);
@@ -363,6 +368,15 @@ export const TaskMonitorWorkspace = ({
   );
   const [worktreeBranchPending, setWorktreeBranchPending] = useState(false);
   const followUps = definition.followUps ?? [];
+  const linkedSessionIds = useMemo(
+    () =>
+      new Map(
+        definition.executionPlan.flatMap((node) =>
+          node.agentSessionId ? [[node.taskId, node.agentSessionId]] : [],
+        ),
+      ),
+    [definition.executionPlan],
+  );
   const openFollowUpCount = followUps.filter(
     (followUp) => followUp.state === TaskMonitorFollowUpState.Open,
   ).length;
@@ -1145,6 +1159,7 @@ export const TaskMonitorWorkspace = ({
               organizationId={organizationId}
               monitorId={monitorId}
               windowActions={{
+                "Start session": setSessionFollowUps,
                 "Create Bug": (items) =>
                   setWorkItemRequest({ type: "BUG", followUps: items }),
                 "Create Task": (items) =>
@@ -1154,6 +1169,17 @@ export const TaskMonitorWorkspace = ({
             />
           </Paper>
         </Box>
+        {sessionFollowUps && (
+          <FollowUpSessionDialog
+            organizationId={organizationId}
+            projectId={projectId}
+            monitorId={monitorId}
+            followUps={sessionFollowUps}
+            linkedSessionIds={linkedSessionIds}
+            monitorMachineId={selectedMachineId}
+            onClose={() => setSessionFollowUps(null)}
+          />
+        )}
         {workItemRequest && (
           <FollowUpWorkItemDialog
             organizationId={organizationId}

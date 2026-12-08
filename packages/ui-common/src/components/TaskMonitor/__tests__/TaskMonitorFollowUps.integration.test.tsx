@@ -795,4 +795,47 @@ describe("Task Monitor Follow-ups pane", () => {
     expect(requests).toHaveLength(2);
     expect(requests[1].updates).toMatchObject({ type: "STANDARD" });
   });
+
+  it("opens one session window for the selection and changes nothing on cancel", async () => {
+    const user = userEvent.setup();
+    globalThis.mswServer.use(
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId",
+        () => ok({ ...createSession(), id: SESSION_ID }),
+      ),
+    );
+    stored.definition = definitionWith([followUp("one"), followUp("two")]);
+    renderMonitor();
+    const pane = await showFollowUps(user);
+    for (const checkbox of within(pane).getAllByRole("checkbox")) {
+      await user.click(checkbox);
+    }
+    await user.click(
+      within(within(pane).getByTestId("selection-bar")).getByRole("button", {
+        name: "Start session",
+      }),
+    );
+
+    const dialog = await screen.findByTestId("follow-up-session-dialog");
+    expect(
+      within(dialog)
+        .getAllByTestId("follow-up-session-follow-up")
+        .map((item) => item.dataset.followUpId),
+    ).toEqual(["one", "two"]);
+    // Both come from one Task, so it is already chosen.
+    expect(screen.getByTestId("follow-up-session-work-on")).toHaveValue(
+      TASK_ID,
+    );
+    await user.click(screen.getByTestId("follow-up-session-cancel"));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("follow-up-session-dialog"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(saves).toHaveLength(0);
+    expect(within(pane).getByTestId("selection-bar")).toHaveTextContent(
+      "2 selected",
+    );
+  });
 });

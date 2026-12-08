@@ -38,6 +38,31 @@ function evidenceLine({ evidence }: TaskMonitorFollowUp): string {
 }
 
 /**
+ * One follow-up as a Markdown list item holding everything it recorded, with
+ * its source Task and evidence as mentions.
+ */
+export function formatFollowUpEntry(
+  followUp: TaskMonitorFollowUp,
+  sourceTaskName: string | null,
+): string {
+  const source = sourceTaskName
+    ? formatMention({
+        entityType: "task",
+        entityId: followUp.sourceTaskId,
+        entityName: mentionTitle(sourceTaskName),
+      })
+    : "A task outside this monitor's selection";
+
+  return [
+    `- **${FOLLOW_UP_KIND_LABELS[followUp.kind]}:** ${singleLine(followUp.summary)}`,
+    `  - Why it didn't block: ${singleLine(followUp.whyNotBlocking)}`,
+    `  - Settled when: ${singleLine(followUp.settledBy)}`,
+    `  - Source Task: ${source}`,
+    `  - Evidence: ${evidenceLine(followUp)}`,
+  ].join("\n");
+}
+
+/**
  * The title and description a Bug or Task starts from, taken only from what the
  * follow-ups recorded.
  */
@@ -48,24 +73,9 @@ export function buildFollowUpWorkItemDraft(
   const taskCount = uniq(followUps.map((item) => item.sourceTaskId)).length;
   const intro = `Found by Task Monitor on ${String(taskCount)} ${taskCount === 1 ? "Task" : "Tasks"}.`;
 
-  const entries = followUps.map((followUp) => {
-    const taskName = sourceTaskName(followUp.sourceTaskId);
-    const source = taskName
-      ? formatMention({
-          entityType: "task",
-          entityId: followUp.sourceTaskId,
-          entityName: mentionTitle(taskName),
-        })
-      : "A task outside this monitor's selection";
-
-    return [
-      `- **${FOLLOW_UP_KIND_LABELS[followUp.kind]}:** ${singleLine(followUp.summary)}`,
-      `  - Why it didn't block: ${singleLine(followUp.whyNotBlocking)}`,
-      `  - Settled when: ${singleLine(followUp.settledBy)}`,
-      `  - Source Task: ${source}`,
-      `  - Evidence: ${evidenceLine(followUp)}`,
-    ].join("\n");
-  });
+  const entries = followUps.map((followUp) =>
+    formatFollowUpEntry(followUp, sourceTaskName(followUp.sourceTaskId)),
+  );
 
   return {
     name: singleLine(followUps[0]?.summary ?? ""),

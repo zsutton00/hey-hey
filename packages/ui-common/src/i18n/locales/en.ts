@@ -101,6 +101,34 @@ export const en = {
     "A session was already prepared for this attempt, so its model is kept. To change it, close this window and start again.",
   "reviewFinding.retryModels": "Try loading models again",
   "reviewFinding.startFailed": "The session could not be started.",
+  "followUpSession.title_one": "Start a session about 1 follow-up",
+  "followUpSession.title_other": "Start a session about {{count}} follow-ups",
+  "followUpSession.workOn": "Work on",
+  "followUpSession.chooseTask":
+    "These follow-ups come from different Tasks. Choose the one the session works on.",
+  "followUpSession.loadingTask": "Loading Task…",
+  "followUpSession.taskUnavailable": "This Task can't be read",
+  "followUpSession.notes": "Your notes (optional)",
+  "followUpSession.notesHeading": "My notes",
+  "followUpSession.cancel": "Cancel",
+  "followUpSession.submit": "Start session",
+  "followUpSession.checking": "Checking the session that ran this Task…",
+  "followUpSession.unavailable":
+    "A session can't be started on this Task. The session that ran it, the Task, or the computer to use could not be confirmed.",
+  "followUpSession.machineUnavailable":
+    "The session that ran this Task used a computer that isn't paired to your account, so a session can't be started on it from here.",
+  "followUpSession.mainFolder":
+    "{{service}} has no recorded place, so it will work in its main folder.",
+  "followUpSession.loadingServices": "Loading Services…",
+  "followUpSession.serviceMissing":
+    "A Service of this Task is no longer in this project, so a session can't be started.",
+  "followUpSession.servicesFailed": "Services could not be loaded. {{reason}}",
+  "followUpSession.workspaceChanged":
+    "Where the session that ran this Task works has changed. Check the details above, then start again.",
+  "followUpSession.modelKept":
+    "A session was already prepared for this attempt, so its model is kept. To change it, close this window and start again.",
+  "followUpSession.retryModels": "Try loading models again",
+  "followUpSession.startFailed": "The session could not be started.",
   "diagramCloseup.moreConnections_one": "+{{count}} more connection",
   "diagramCloseup.moreConnections_other": "+{{count}} more connections",
   [KEYS.externalRecords.startDiscussion]: "Start a discussion",

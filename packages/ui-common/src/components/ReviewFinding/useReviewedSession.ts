@@ -1,72 +1,17 @@
 import { useEffect } from "react";
-import { AgentSessionType, EntityType, type AgentSessionDto } from "../../api";
-import { getMethodConfig } from "../../agents/coordination/sessionMethodRegistry";
 import { useAgentSession } from "../../data/hooks/useAgentSession";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { log } from "../../utils/logger";
-import { REVIEW_FINDING_METHOD } from "./reviewFindingLaunchBinding";
-
-export type ReviewedSessionRejection =
-  | "different_session"
-  | "different_project"
-  | "not_a_coding_session"
-  | "no_task"
-  | "no_machine"
-  | "unsupported_work_item_type";
-
-/** A coding session a Quick session can follow on from. */
-export interface ReviewedSession {
-  session: AgentSessionDto;
-  taskId: string;
-  machineId: string;
-}
-
-export type ReviewedSessionCheck =
-  | ({ eligible: true } & ReviewedSession)
-  | { eligible: false; rejection: ReviewedSessionRejection };
-
-/** What the session record alone says; the work item's type is checked apart. */
-export const checkReviewedSession = (
-  session: AgentSessionDto,
-  expected: { projectId: string; agentSessionId: string },
-): ReviewedSessionCheck => {
-  const reject = (
-    rejection: ReviewedSessionRejection,
-  ): ReviewedSessionCheck => ({ eligible: false, rejection });
-
-  if (session.id !== expected.agentSessionId) {
-    return reject("different_session");
-  }
-  if (session.projectId !== expected.projectId) {
-    return reject("different_project");
-  }
-  if (session.type !== AgentSessionType.Coding) {
-    return reject("not_a_coding_session");
-  }
-  if (session.entityType !== EntityType.Task || !session.entityId) {
-    return reject("no_task");
-  }
-  if (!session.machineId) {
-    return reject("no_machine");
-  }
-
-  return {
-    eligible: true,
-    session,
-    taskId: session.entityId,
-    machineId: session.machineId,
-  };
-};
-
-export const supportsQuickSessions = (workItemTypeKey: string): boolean =>
-  getMethodConfig(REVIEW_FINDING_METHOD).compatibleWorkItemTypeKeys.includes(
-    workItemTypeKey,
-  );
+import {
+  checkFollowedSession,
+  supportsQuickSessions,
+  type FollowedSession,
+} from "../FollowOnSession/followedSession";
 
 export type ReviewedSessionState =
   | { status: "loading" }
   | { status: "unavailable"; reason: string }
-  | ({ status: "ready"; taskName: string } & ReviewedSession);
+  | ({ status: "ready"; taskName: string } & FollowedSession);
 
 /**
  * The reviewed session read from the platform with its task, or why a Quick
@@ -87,7 +32,7 @@ export const useReviewedSession = ({
     agentSessionId,
   );
   const check = sessionRead.agentSession
-    ? checkReviewedSession(sessionRead.agentSession, {
+    ? checkFollowedSession(sessionRead.agentSession, {
         projectId,
         agentSessionId,
       })
