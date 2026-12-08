@@ -48,8 +48,8 @@ const downloads = () => {
   const { iconPath } = landingPageCopy.hero.download;
   if (platforms.length === 0) return "";
   const buttons = platforms.map(
-    ({ url, label, requirements }) => `
-      <a class="landing-download__button" href="${escapeHtml(url)}" download>
+    ({ url, label, requirements, preferred }) => `
+      <a class="landing-download__button"${preferred ? ' data-preferred="true"' : ""} href="${escapeHtml(url)}" download>
         <svg class="landing-download__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPath}" /></svg>
         <span>
           <span class="landing-download__label">${escapeHtml(label)}</span>
