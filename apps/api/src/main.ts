@@ -171,5 +171,7 @@ async function bootstrap() {
   // Listen for termination signals
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  // The desktop app has no POSIX signals on Windows: closing the IPC channel it opened is its stop.
+  process.once('disconnect', () => gracefulShutdown('disconnect'));
 }
 bootstrap();

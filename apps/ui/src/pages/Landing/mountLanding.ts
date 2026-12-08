@@ -8,7 +8,7 @@ import {
   landingCtaByState,
 } from "../../components/Homepage/landingPageCta";
 import { landingMoleculeMarkup } from "../../components/Homepage/landingHeroMolecule";
-import { getMacDownloadUrl } from "../../components/Homepage/landingRuntimeConfig";
+import { getLandingDownloads } from "../../components/Homepage/landingDownloads";
 import "../../components/Homepage/landingHero.css";
 import "./landing.css";
 import { startLandingAnalytics } from "./landingAnalytics";
@@ -43,20 +43,24 @@ const entryCard = (
     <span class="landing-entry__go" aria-hidden="true">→</span>
   </a>`;
 
-const macDownload = () => {
-  const url = getMacDownloadUrl();
-  const { download } = landingPageCopy.hero;
-  if (!url) return "";
+const downloads = () => {
+  const { platforms, comingSoon } = getLandingDownloads();
+  const { iconPath } = landingPageCopy.hero.download;
+  if (platforms.length === 0) return "";
+  const buttons = platforms.map(
+    ({ url, label, requirements }) => `
+      <a class="landing-download__button" href="${escapeHtml(url)}" download>
+        <svg class="landing-download__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPath}" /></svg>
+        <span>
+          <span class="landing-download__label">${escapeHtml(label)}</span>
+          <span class="landing-download__meta">${escapeHtml(requirements)}</span>
+        </span>
+      </a>`,
+  );
   return `
     <div class="landing-download">
-      <a class="landing-download__button" href="${escapeHtml(url)}" download>
-        <svg class="landing-download__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${download.iconPath}" /></svg>
-        <span>
-          <span class="landing-download__label">${escapeHtml(download.label)}</span>
-          <span class="landing-download__meta">${escapeHtml(download.requirements)}</span>
-        </span>
-      </a>
-      <p class="landing-download__soon">${escapeHtml(download.comingSoon)}</p>
+      <div class="landing-download__platforms">${buttons.join("")}</div>
+      <p class="landing-download__soon">${escapeHtml(comingSoon)}</p>
     </div>`;
 };
 
@@ -101,7 +105,7 @@ export function mountLanding(root: HTMLElement) {
             <span data-demo-entry class="landing-entry__card landing-entry__card--pending" aria-hidden="true"></span>
             ${entryCard(cta.secondary, returningTitle(), "data-returning")}
           </nav>
-          ${macDownload()}
+          ${downloads()}
           <section class="landing-videos" aria-label="Hey Hey product videos">
             <div class="landing-video-phase">
               <div class="landing-media"></div>

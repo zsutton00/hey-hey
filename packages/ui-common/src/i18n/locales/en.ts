@@ -313,7 +313,7 @@ export const en = {
   "localSetup.pairing.purpose":
     "A passkey adds a bit of extra security to Hey Hey on this computer. Your browser will ask you to approve it once.",
   "localSetup.pairing.purposeDesktop":
-    "A passkey adds a bit of extra security to Hey Hey on this computer. Your Mac will ask you to approve it once.",
+    "A passkey adds a bit of extra security to Hey Hey on this computer. Your computer will ask you to approve it once.",
   "localSetup.pairing.privacy":
     "Hey Hey runs locally, no data leaves this computer.",
   "localSetup.pairing.computer": "This computer",
@@ -346,7 +346,7 @@ export const en = {
   "localSetup.pairing.returning.purpose":
     "You've set up Hey Hey on this computer before. Use the passkey you created then to reconnect it. Your projects and work are still here.",
   "localSetup.pairing.returning.note":
-    "This computer was set up before. Your browser will ask for the passkey you created then.",
+    "This computer was set up before. You'll be asked for the passkey you created then.",
   "localSetup.pairing.returning.usePasskey": "Use your passkey",
   "localSetup.pairing.terminalConfirmation":
     "After the passkey step, confirm once in the terminal where heyhey local is running.",
@@ -359,22 +359,22 @@ export const en = {
     "The repair was cancelled in the terminal. Nothing was changed.",
   "localSetup.repair.completed":
     "The repair is done. Create a new passkey for this computer; your projects and work are still here.",
-  "desktopBridge.connect": "Connect this Mac",
+  "desktopBridge.connect": "Connect this computer",
   "desktopBridge.openBrowser": "Continue in your browser",
   "desktopBridge.actionFailed":
-    "Hey Hey could not connect this Mac. Try again.",
+    "Hey Hey could not connect this computer. Try again.",
   "desktopBridge.confirm": "Confirm pairing in the Hey Hey app.",
   "desktopBridge.confirmRepair": "Confirm repair in the Hey Hey app.",
-  "desktopBridge.connecting": "Waiting for the Agent Bridge on this Mac.",
+  "desktopBridge.connecting": "Waiting for the Agent Bridge on this computer.",
   "desktopBridge.statusUnavailable":
-    "Hey Hey can't tell whether this Mac is connected.",
-  "desktopBridge.title": "Agent Bridge on this Mac",
+    "Hey Hey can't tell whether this computer is connected.",
+  "desktopBridge.title": "Agent Bridge on this computer",
   "desktopBridge.reopen": "Reopen Hey Hey and try again.",
   "desktopBridge.connectionFailed":
-    "This Mac did not connect. Try connecting again.",
+    "This computer did not connect. Try connecting again.",
   "desktopBridge.repairCancelled": "Repair was cancelled. Your data was kept.",
   "desktopBridge.agentsNoneFound":
-    "No supported coding agents were found on this Mac.",
+    "No supported coding agents were found on this computer.",
   "desktopBridge.agentsUnavailable":
     "The list of coding agents is unavailable.",
   "localSetup.progress.confirmInTerminal":
@@ -383,7 +383,7 @@ export const en = {
   "localSetup.progress.explanation":
     "Hey Hey is getting set up on this computer.",
   "localSetup.progress.explanationDesktop":
-    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge on this Mac.",
+    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge.",
   "localSetup.progress.terminalHint":
     "If your terminal asks you to confirm, confirm it there. Keep it open.",
   "localSetup.progress.failed":

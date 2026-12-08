@@ -40,15 +40,19 @@ export function LocalPairingProgress({
           : "localSetup.progress.failed";
 
   return (
-    <div data-testid="local-pairing-progress" aria-live="polite">
+    <Box
+      data-testid="local-pairing-progress"
+      aria-live="polite"
+      sx={{ textAlign: "center" }}
+    >
       {!unavailable && !failed && (
-        <Box component="p" sx={{ textAlign: "center" }}>
+        <p>
           {t(
             desktop && !confirmAtTerminal
               ? "localSetup.progress.explanationDesktop"
               : "localSetup.progress.explanation",
           )}
-        </Box>
+        </p>
       )}
       {!unavailable &&
         !failed &&
@@ -83,6 +87,6 @@ export function LocalPairingProgress({
       ) : (
         <ThinkingText text="" sx={{ marginTop: 2 }} />
       )}
-    </div>
+    </Box>
   );
 }

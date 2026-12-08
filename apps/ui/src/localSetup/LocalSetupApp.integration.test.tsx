@@ -381,7 +381,7 @@ describe("local setup app", () => {
     await user.click(createPasskey);
 
     expect(await screen.findByTestId("local-pairing-retry")).toHaveTextContent(
-      "This Mac could not open passkey approval",
+      "This computer could not open passkey approval",
     );
     expect(createPasskey).toBeEnabled();
     expect(create).not.toHaveBeenCalled();
