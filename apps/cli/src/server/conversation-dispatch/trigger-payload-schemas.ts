@@ -115,7 +115,7 @@ const featureSyncDiscrepancyShape = {
   proposal: z.string().optional(),
 } satisfies Record<keyof FeatureSyncDiscrepancy, z.ZodTypeAny>;
 
-const featureSyncDiscrepancySchema = z.object(featureSyncDiscrepancyShape);
+export const featureSyncDiscrepancySchema = z.object(featureSyncDiscrepancyShape);
 
 const planShapingFeatureSyncItemDecisionShape = {
   itemId: z.string(),
@@ -540,6 +540,10 @@ export const USER_MESSAGE_TRIGGER_SENTINEL = 'user_message' as const;
 // `StartRunPromptPayload`; the real handler routing key lives on
 // `payload.handlerPromptType`, mirroring the user-message sentinel pattern.
 export const START_RUN_TRIGGER_SENTINEL = 'start_run' as const;
+
+// Sentinel `promptType` for an accepted user input addressed to the CLI
+// workflow bound to the conversation. It never selects a handler.
+export const WORKFLOW_INPUT_TRIGGER_SENTINEL = 'workflow_input' as const;
 
 const taskMonitorJudgmentResponseShape = {
   requestMessageId: z.string().uuid().transform(toOpenApiMessageId),

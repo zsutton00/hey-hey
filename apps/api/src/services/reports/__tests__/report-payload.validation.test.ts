@@ -87,31 +87,33 @@ describe('shared report payload validation', () => {
     ).not.toThrow();
   });
 
-  it.each(Object.keys(VALID_PAYLOAD_BY_TYPE))(
-    'names the missing required field for %s',
-    (reportType) => {
-      const { summary: _summary, ...withoutSummary } = VALID_PAYLOAD_BY_TYPE[
-        reportType as keyof typeof VALID_PAYLOAD_BY_TYPE
-      ] as Record<string, unknown>;
+  // Inline visuals are never handed to a later phase, so they have no summary.
+  it.each(
+    Object.keys(VALID_PAYLOAD_BY_TYPE).filter(
+      (type) => type !== 'INLINE_VISUAL',
+    ),
+  )('names the missing required field for %s', (reportType) => {
+    const { summary: _summary, ...withoutSummary } = VALID_PAYLOAD_BY_TYPE[
+      reportType as keyof typeof VALID_PAYLOAD_BY_TYPE
+    ] as Record<string, unknown>;
 
-      const failure = failureOf({
-        reportType,
-        payload: withoutSummary,
-        schemaVersion: 1,
-      });
+    const failure = failureOf({
+      reportType,
+      payload: withoutSummary,
+      schemaVersion: 1,
+    });
 
-      expect(failure.reportType).toBe(reportType);
-      expect(failure.issues).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            path: '/summary',
-            keyword: 'required',
-            missingProperty: 'summary',
-          }),
-        ]),
-      );
-    },
-  );
+    expect(failure.reportType).toBe(reportType);
+    expect(failure.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/summary',
+          keyword: 'required',
+          missingProperty: 'summary',
+        }),
+      ]),
+    );
+  });
 
   it('reports nested field paths for malformed nested fields', () => {
     const failure = failureOf({

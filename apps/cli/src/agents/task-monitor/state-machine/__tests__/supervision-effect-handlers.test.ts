@@ -842,12 +842,20 @@ describe('Task Monitor Review delivery', () => {
     projectId: effect.projectId,
   };
 
-  const deliveryDependencies = (targetPromptType: string | null) => {
+  const deliveryDependencies = (
+    targetPromptType: string | null,
+    terminalSupervision: object = { mode: 'AGENT_DECIDES' },
+  ) => {
     const base = dependencies(createTestPlatformAuthContext(auth));
     const sendMessage = vi.fn().mockResolvedValue({});
     const createOutOfBand = vi.fn().mockResolvedValue({});
     const input: TaskMonitorSettledRunEvaluationEffectHandlerDependencies = {
       ...base,
+      taskMonitorStartRuntime: {
+        readMonitor: vi
+          .fn()
+          .mockResolvedValue({ definition: { launchPolicy: { terminalSupervision } } }),
+      } as never,
       agentService: { sendSystemMessage: sendMessage } as never,
       messagePoster: { createOutOfBand } as never,
       runStore: {
@@ -980,6 +988,21 @@ describe('Task Monitor Review delivery', () => {
 
     expect(sendMessage.mock.calls[0]?.[1]).not.toHaveProperty('turnRuntime');
   });
+
+  it.each([true, false, undefined])(
+    'tells every monitored Review that a Task Monitor requested it, whatever retired full-verification value was saved (%s)',
+    async (requireFullVerification) => {
+      const { input, sendMessage } = deliveryDependencies('implement', {
+        mode: 'REQUIRE_REVIEW',
+        requireFullVerification,
+      });
+
+      await new TaskMonitorReviewDeliveryEffectHandler(input).execute(reviewEffect, execution);
+
+      const message: string = sendMessage.mock.calls[0]?.[1].payload.userMessage;
+      expect(message).toContain('A Task Monitor requested this Review.');
+    },
+  );
 
   it('uses human judgment only when claimed delivery cannot be reconciled', async () => {
     const { input, createOutOfBand } = deliveryDependencies(null);

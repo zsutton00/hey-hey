@@ -75,6 +75,11 @@ export interface InitiativeEditParams {
   conversationId?: string;
 }
 
+export interface ExternalRecordParams {
+  projectId: string;
+  externalRecordId: string;
+}
+
 export interface TaskParams {
   projectId: string;
   initiativeId?: string;
@@ -351,6 +356,8 @@ export interface PathService {
   projectDocumentEdit(params: ProjectDocumentEditParams): string;
   scratchpad(projectId: string): string;
   recentlyViewed(params: ProjectLandingParams): string;
+  externalRecords(params: ProjectLandingParams): string;
+  externalRecord(params: ExternalRecordParams): string;
   extractProjectId(pathname: string): string | null;
   isOnboardingPath(pathname: string): boolean;
   isInitiativeEditPath(pathname: string): boolean;
@@ -764,6 +771,14 @@ const defaultPathService: PathService = {
     return `/projects/${params.projectId}/recently-viewed`;
   },
 
+  externalRecords(params: ProjectLandingParams): string {
+    return `/projects/${params.projectId}/external-records`;
+  },
+
+  externalRecord(params: ExternalRecordParams): string {
+    return `/projects/${params.projectId}/external-records/${params.externalRecordId}`;
+  },
+
   extractProjectId(pathname: string): string | null {
     const match = pathname.match(/\/projects\/([^/]+)/);
     return match ? match[1] : null;
@@ -1114,6 +1129,16 @@ export class WebPathService {
    */
   static recentlyViewed(params: ProjectLandingParams): string {
     return getPathService().recentlyViewed(params);
+  }
+
+  /** Project External Record discovery list. */
+  static externalRecords(params: ProjectLandingParams): string {
+    return getPathService().externalRecords(params);
+  }
+
+  /** Canonical record-scoped detail route, keyed by External Record identity. */
+  static externalRecord(params: ExternalRecordParams): string {
+    return getPathService().externalRecord(params);
   }
 
   static extractProjectId(pathname: string): string | null {

@@ -89,12 +89,14 @@ export class TaskMonitorHandler implements PromptTypeHandler<TaskMonitorPromptIn
   public readonly builtinTools: readonly string[] = [];
   public readonly omitServiceContextNote = true;
   public readonly submissionTools: SubmissionToolDeclaration[];
+  private readonly eventTool: TaskMonitorEventTool;
 
   public constructor(
     eventTool: TaskMonitorEventTool,
     private readonly decisionStore: TaskMonitorDecisionStore,
   ) {
     this.submissionTools = [eventTool];
+    this.eventTool = eventTool;
   }
 
   public async prepare(
@@ -190,6 +192,17 @@ export class TaskMonitorHandler implements PromptTypeHandler<TaskMonitorPromptIn
         accessToken,
         ...(payload.settledTurn ? { settledTurn: payload.settledTurn } : {}),
         ...(coordination ? { coordination } : {}),
+        onSavedFollowUps: (followUps) =>
+          this.eventTool.publishFollowUpActivity(
+            {
+              organizationId,
+              projectId,
+              conversationId: run.conversationId,
+              monitorId: payload.monitorId,
+              logger: deps.logger,
+            },
+            followUps,
+          ),
       });
     } catch (error) {
       deps.logger.error('task_monitor.coordinator.evidence.load_failed', {

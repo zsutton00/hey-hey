@@ -190,6 +190,12 @@
   gap: 0.6rem;
   margin-top: 2rem;
 }
+.landing-download__platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: center;
+}
 .landing-download .landing-download__button {
   align-items: center;
   border: 1px solid var(--landing-hero-teal);

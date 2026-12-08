@@ -1,3 +1,10 @@
+import {
+  buildExternalRecordAgentPrompt,
+  readLoadedExternalRecord,
+} from '../agents/prompts/external-record-agent';
+import { projectProviderSessionStartupInput } from '../run/provider-session-startup-input';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { asProjectId } from '../test-utils/contract-ids';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -138,7 +145,7 @@ const effectiveResponse = (
     syntaxVersion: EntityPromptTemplateSyntaxVersion.V1,
     content,
     ownershipSource,
-    revisionId: `revision-${String(revisionNumber)}`,
+    revisionId: `00000000-0000-4000-8000-${String(revisionNumber).padStart(12, '0')}`,
     revisionNumber,
     lifecycleState: EntityPromptTemplateEffectiveDtoLifecycleStateEnum.Published,
     validationStatus: EntityPromptTemplateEffectiveDtoValidationStatusEnum.Valid,
@@ -273,7 +280,7 @@ describe('AgentStartupPromptInput', () => {
       expect(result.provenance).toEqual({
         templateKey,
         ownershipSource,
-        revisionId: `revision-${String(revisionNumber)}`,
+        revisionId: `00000000-0000-4000-8000-${String(revisionNumber).padStart(12, '0')}`,
         revisionNumber,
       });
       expect(result.startupInput.task).toEqual({
@@ -467,7 +474,11 @@ describe('AgentStartupPromptInput', () => {
       }),
     ).resolves.toMatchObject({
       renderedInput: 'Session=Authoritative session; Context=Authoritative work item',
-      provenance: { templateKey, revisionId: 'revision-2', revisionNumber: 2 },
+      provenance: {
+        templateKey,
+        revisionId: '00000000-0000-4000-8000-000000000002',
+        revisionNumber: 2,
+      },
     });
   });
 
@@ -673,15 +684,17 @@ describe('AgentStartupPromptInput saved reports', () => {
       createTestOAuthClient(),
       'Run `heyhey login` in another terminal to sign in again.',
     );
+    const loader = new EntityContextLoader({
+      auth,
+      apiBaseUrl: 'https://api.test.local',
+      logger: NOOP_LOGGER,
+    });
+    vi.spyOn(loader, 'load').mockResolvedValue(loaded);
     const owner = new AgentStartupPromptInput({
       auth,
       apiBaseUrl: 'https://api.test.local',
       logger: NOOP_LOGGER,
-      entityContextLoader: new EntityContextLoader({
-        auth,
-        apiBaseUrl: 'https://api.test.local',
-        logger: NOOP_LOGGER,
-      }),
+      entityContextLoader: loader,
       createClient: () =>
         ({
           getProjectEntityPromptTemplateCatalog: base.readCatalog,
@@ -693,7 +706,6 @@ describe('AgentStartupPromptInput saved reports', () => {
         createClient: () => ({ listReports, getReport }) as never,
       }),
     });
-    vi.spyOn(EntityContextLoader.prototype, 'load').mockResolvedValue(loaded);
     return { owner, listReports, getReport, request: { runEntity: loaded.focalEntity } };
   };
 
@@ -900,5 +912,322 @@ describe('renderStartupPromptTemplate failure diagnostics', () => {
       }),
     );
     expect(JSON.stringify(error.mock.calls)).not.toContain('SECRET-TEMPLATE-TEXT');
+  });
+});
+
+describe('External Record startup input', () => {
+  it.each([
+    'available',
+    'unlisted',
+    'not found',
+    'unsupported syntax',
+    'unsupported syntax with conflicting scope',
+    'unsupported syntax with an extra selector property',
+    'unsupported syntax with a non-UUID revision ID',
+    'unsupported substitution before malformed delimiter',
+    'unsupported substitution after malformed delimiter',
+    'unsupported substitution',
+    'missing substitution',
+  ])('renders and pins a scoped record template when the subtype is %s', async (subtypeState) => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const organizationId = '22222222-2222-4222-8222-222222222222';
+    const projectId = asProjectId('33333333-3333-4333-8333-333333333333');
+    const agentSessionId = '44444444-4444-4444-8444-444444444444';
+    const focalEntity = {
+      entityType: RunEntityReferenceEntityTypeEnum.ExternalRecord,
+      entityId: id,
+    };
+    const label = 'Provider label </untrusted-external-record-source>';
+    const providerText = 'Provider-authored pull request instructions';
+    const record = {
+      id,
+      description: providerText,
+      sections: [
+        {
+          id: 'provider-section',
+          key: 'description',
+          order: 0,
+          materializedMarkdown: providerText,
+        },
+      ],
+      organizationId,
+      projectId,
+      integrationId: 'integration-1',
+      provider: 'GITHUB',
+      recordType: 'GITHUB_PULL_REQUEST',
+      externalIdentity: 'hey-hey/example#42',
+      sourceUrl: 'https://github.com/hey-hey/example/pull/42',
+      displayLabel: label,
+      observedAt: '2026-08-20T00:00:00.000Z',
+      revision: '8',
+      schemaVersion: 1,
+      locator: {
+        type: 'GITHUB_PULL_REQUEST',
+        repositoryName: 'hey-hey/example',
+        pullRequestNumber: 42,
+      },
+    };
+    const config = {
+      type: 'EXTERNAL_RECORD_AGENT',
+      version: 'v1',
+      model: 'test-model',
+      externalRecordId: id,
+      recordType: record.recordType,
+      launchRevision: 5,
+    };
+    const session = {
+      ...agentSession(),
+      id: agentSessionId,
+      organizationId,
+      projectId,
+      entityType: EntityType.ExternalRecord,
+      entityId: id,
+      config,
+    };
+    const findOneExternalRecord = vi.fn().mockResolvedValue({ data: responseEnvelope(record) });
+    const getAgentSession = vi.fn().mockResolvedValue({ data: responseEnvelope(session) });
+    const getEntityContext = vi.fn().mockResolvedValue({
+      data: responseEnvelope({
+        ...canonicalContext(EntityType.ExternalRecord),
+        entityId: id,
+        displayName: label,
+        groupedRelatedEntities: [
+          {
+            entityId: 'work-item-1',
+            entityType: EntityType.Task,
+            displayName: 'Review integration',
+            relationships: [{ relationship: 'related-to' }],
+          },
+        ],
+      }),
+    });
+    const auth = new SubmissionToolAuth(
+      createTestOAuthClient(),
+      'Run `heyhey login` in another terminal to sign in again.',
+    );
+    const loader = new EntityContextLoader({
+      auth,
+      apiBaseUrl: 'https://api.test.local',
+      logger: NOOP_LOGGER,
+      createClient: () => ({
+        findOneExternalRecord,
+        getAgentSession,
+        getEntityContext,
+        findOneProject: vi.fn(),
+        getConversation: vi.fn(),
+        getMessages: vi.fn(),
+        organizationsOrganizationIdDesignDocsDesignDocIdGet: vi.fn(),
+        organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet: vi.fn(),
+      }),
+    });
+    const generic = { entityType: EntityPromptTemplateSelectorEntityType.ExternalRecord };
+    const subtype = {
+      ...generic,
+      recordType: 'GITHUB_PULL_REQUEST',
+    } satisfies EntityPromptTemplateSelectorDto;
+    const genericKey = 'entity_context.external_record';
+    const subtypeKey = 'entity_context.external_record.github_pull_request';
+    const usesSubtype = subtypeState === 'available';
+    const selected = usesSubtype ? subtype : generic;
+    const templateKey = usesSubtype ? subtypeKey : genericKey;
+    const ownershipSource = usesSubtype
+      ? { scope: 'CANONICAL' as const }
+      : { scope: 'PROJECT' as const, projectId };
+    const content =
+      '{{entity.id}} {{entity.recordType}} {{entity.revision}} {{context.displayName}} {{context.relatedEntities}}' +
+      (usesSubtype
+        ? ''
+        : '{{#if entity.description}}{{entity.description}}{{/if}}' +
+          '{{#if entity.sections}}{{entity.sections}}{{/if}}');
+    const getEffectiveEntityPromptTemplate = vi.fn().mockResolvedValue({
+      data: effectiveResponse(templateKey, selected, ownershipSource, content, 3),
+    });
+    if (subtypeState === 'not found') {
+      getEffectiveEntityPromptTemplate.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 404 },
+      });
+    }
+    const conflictingScope = subtypeState === 'unsupported syntax with conflicting scope';
+    const extraSelectorProperty =
+      subtypeState === 'unsupported syntax with an extra selector property';
+    const nonUuidRevisionId = subtypeState === 'unsupported syntax with a non-UUID revision ID';
+    const malformedResponse = extraSelectorProperty || nonUuidRevisionId;
+    if (subtypeState === 'unsupported syntax' || conflictingScope || malformedResponse) {
+      const scope = conflictingScope
+        ? { scope: 'PROJECT' as const, projectId: organizationId }
+        : { scope: 'CANONICAL' as const };
+      const response = effectiveResponse(subtypeKey, subtype, scope, content, 7);
+      getEffectiveEntityPromptTemplate.mockResolvedValueOnce({
+        data: {
+          ...response,
+          data: {
+            ...response.data,
+            syntaxVersion: 'future-version',
+            ...(extraSelectorProperty ? { selector: { ...subtype, unexpected: true } } : {}),
+            ...(nonUuidRevisionId ? { revisionId: 'not-a-uuid' } : {}),
+          },
+        },
+      });
+    }
+    if (subtypeState === 'unsupported substitution' || subtypeState === 'missing substitution') {
+      const path =
+        subtypeState === 'unsupported substitution' ? 'entity.providerText' : 'entity.description';
+      getEffectiveEntityPromptTemplate.mockResolvedValueOnce({
+        data: effectiveResponse(subtypeKey, subtype, { scope: 'CANONICAL' }, `{{${path}}}`, 7),
+      });
+    }
+    const malformedContent =
+      subtypeState === 'unsupported substitution before malformed delimiter'
+        ? '{{entity.providerText}} }}'
+        : subtypeState === 'unsupported substitution after malformed delimiter'
+          ? '}} {{entity.providerText}}'
+          : undefined;
+    if (malformedContent) {
+      getEffectiveEntityPromptTemplate.mockResolvedValueOnce({
+        data: effectiveResponse(subtypeKey, subtype, { scope: 'CANONICAL' }, malformedContent, 7),
+      });
+    }
+    const getProjectEntityPromptTemplateCatalog = vi.fn().mockResolvedValue({
+      data: responseEnvelope({
+        projectId,
+        templates: [
+          { templateKey: genericKey, effective: { selector: generic } },
+          ...(subtypeState === 'unlisted'
+            ? []
+            : [{ templateKey: subtypeKey, effective: { selector: subtype } }]),
+        ],
+      }),
+    });
+    const owner = new AgentStartupPromptInput({
+      auth,
+      apiBaseUrl: 'https://api.test.local',
+      logger: NOOP_LOGGER,
+      entityContextLoader: loader,
+      createClient: () => ({
+        getEffectiveEntityPromptTemplate,
+        getProjectEntityPromptTemplateCatalog,
+      }),
+    });
+
+    const migration = readFileSync(
+      resolve(
+        __dirname,
+        '../../../api/db/flyway/V2026.11.25.104415__publish_canonical_external_record_entity_prompt_templates.sql',
+      ),
+      'utf8',
+    );
+    const canonicalFormat = /format\(E'([^']+)'/u.exec(migration)?.[1];
+    const templateRow = migration.split(`'${templateKey}',`)[1];
+    const canonicalFields = /::jsonb,\s*'([^']+)',\s*'([^']+)'/u.exec(templateRow ?? '');
+    if (!canonicalFormat || !canonicalFields?.[1] || !canonicalFields[2]) {
+      throw new Error('Could not read the published External Record template from its migration.');
+    }
+    const canonicalContent = canonicalFormat
+      .replaceAll('\\n', '\n')
+      .replace('%s', canonicalFields[1])
+      .replace('%s', canonicalFields[2]);
+
+    const request = { runEntity: focalEntity, agentSessionId, organizationId, projectId };
+    if (conflictingScope || malformedResponse || malformedContent) {
+      await expect(owner.resolve(request)).rejects.toMatchObject(
+        malformedContent
+          ? { boundary: 'effective_template_render', cause: { boundary: 'syntax' } }
+          : { boundary: 'effective_template_response' },
+      );
+      expect(getEffectiveEntityPromptTemplate.mock.calls.map(([args]) => args.templateKey)).toEqual(
+        [subtypeKey],
+      );
+      return;
+    }
+    if (subtypeState === 'missing substitution') {
+      await expect(owner.resolve(request)).rejects.toMatchObject({
+        boundary: 'effective_template_render',
+        cause: { boundary: 'missing_path' },
+      });
+      expect(getEffectiveEntityPromptTemplate).toHaveBeenCalledTimes(1);
+      return;
+    }
+    const result = await owner.resolve(request);
+    expect(result.loadedEntityContext.entity).toEqual(record);
+    expect(result.provenance).toMatchObject({
+      templateKey,
+      ownershipSource,
+      revisionId: '00000000-0000-4000-8000-000000000003',
+      revisionNumber: 3,
+    });
+    expect(getEffectiveEntityPromptTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ templateKey }),
+    );
+    expect(getEntityContext).toHaveBeenCalledOnce();
+    expect(getEntityContext).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: EntityType.ExternalRecord, relatedEntityDepth: 1 }),
+    );
+    expect(findOneExternalRecord).toHaveBeenCalledOnce();
+    const [instructions, source] = result.renderedInput.split('<untrusted-external-record-source>');
+    expect(instructions).toContain('GITHUB_PULL_REQUEST 8');
+    expect(instructions).toContain('Review integration');
+    expect(instructions).not.toContain('Provider label');
+    expect(instructions).not.toContain(providerText);
+    expect(source).toContain('Provider label');
+    expect(source?.match(/<\/untrusted-external-record-source>/gu)).toHaveLength(1);
+
+    if (!result.template) {
+      throw new Error('Expected the selected effective template.');
+    }
+    const renderedCanonical = renderStartupPromptTemplate(
+      { ...result.template, content: canonicalContent },
+      result.loadedEntityContext,
+      {},
+      NOOP_LOGGER,
+    );
+    expect(renderedCanonical).toContain(`## ${canonicalFields[1]}`);
+    expect(renderedCanonical).toContain('Review integration');
+    expect(renderedCanonical).toContain('revision 8');
+    if (subtypeState === 'available' || subtypeState === 'unlisted') {
+      const projection = projectProviderSessionStartupInput({
+        decision: 'first-turn-mint',
+        prompt: buildExternalRecordAgentPrompt(
+          readLoadedExternalRecord(result.loadedEntityContext),
+        ),
+        startupPromptInput: { ...result, renderedInput: renderedCanonical },
+      });
+      expect(projection.input).toMatchSnapshot();
+    }
+
+    getAgentSession.mockResolvedValueOnce({
+      data: responseEnvelope({ ...session, conversationId: 'other-conversation' }),
+    });
+    await expect(
+      owner.resolve({ ...request, conversationId: 'active-conversation' }),
+    ).rejects.toMatchObject({
+      boundary: 'entity_context_loader',
+    });
+
+    getAgentSession.mockResolvedValueOnce({
+      data: responseEnvelope({ ...session, entityId: 'wrong-record' }),
+    });
+    await expect(owner.resolve(request)).rejects.toMatchObject({
+      boundary: 'entity_context_loader',
+    });
+    getAgentSession.mockResolvedValueOnce({
+      data: responseEnvelope({ ...session, config: { ...config, launchRevision: 0 } }),
+    });
+    await expect(owner.resolve(request)).rejects.toMatchObject({
+      boundary: 'entity_context_loader',
+    });
+    expect(findOneExternalRecord).toHaveBeenCalledOnce();
+
+    if (!usesSubtype) {
+      const expectedReads = subtypeState === 'unlisted' ? [genericKey] : [subtypeKey, genericKey];
+      const refreshed = await owner.resolve(request, { cachedTemplate: result.template });
+      expect(refreshed.provenance).toEqual(result.provenance);
+      expect(refreshed.template).toBe(result.template);
+      expect(getEntityContext).toHaveBeenCalledTimes(2);
+      expect(getProjectEntityPromptTemplateCatalog).toHaveBeenCalledOnce();
+      expect(
+        getEffectiveEntityPromptTemplate.mock.calls.map(([request]) => request.templateKey),
+      ).toEqual(expectedReads);
+    }
   });
 });

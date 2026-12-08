@@ -1,3 +1,5 @@
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
@@ -16,6 +18,7 @@ import {
 } from "../../../../api";
 import type { AgentSessionLaunchBinding } from "../launchAgentSession";
 import { useLaunchAgentSession } from "../useLaunchAgentSession";
+import { useLaunchRunOrchestration } from "../../useLaunchRunOrchestration";
 
 const MACHINE_ID = "machine-launch";
 
@@ -38,6 +41,7 @@ const platform = vi.hoisted(() => {
     sessions: new Map<string, Session>(),
     events: [] as string[],
     starts: [] as Array<Record<string, unknown>>,
+    approvals: [] as unknown[],
     pingAcknowledged: true,
     failBinding: false,
     startState: "SUCCEEDED" as string,
@@ -153,7 +157,7 @@ vi.mock("../../../../clients/serviceClients", () => ({
       async (request: {
         resolveControllerAuthorizationRequestDto: {
           machineId: string;
-          action: { targetId: string };
+          action: { targetId: string; inputs: unknown };
         };
       }) => {
         platform.state.events.push("authorize");
@@ -163,6 +167,7 @@ vi.mock("../../../../clients/serviceClients", () => ({
         if (!session || session.machineId !== machineId) {
           throw platform.forbidden();
         }
+        platform.state.approvals.push(action.inputs);
         return {
           data: {
             data: {
@@ -265,6 +270,7 @@ describe("useLaunchAgentSession through real controller authorization", () => {
     platform.state.sessions.clear();
     platform.state.events.length = 0;
     platform.state.starts.length = 0;
+    platform.state.approvals.length = 0;
   });
 
   it("starts a new-Conversation launch only after the machine is saved on the exact session", async () => {

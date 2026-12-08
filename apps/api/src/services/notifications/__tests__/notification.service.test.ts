@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import {
   NotificationDeliveryOutcome,
   NotificationStatus as PrismaNotificationStatus,
@@ -19,7 +20,7 @@ const USER_ID = '22222222-2222-4222-8222-222222222222' as UserId;
 const REPORT_ID = '33333333-3333-4333-8333-333333333333';
 const ARTIFACT_ID = '55555555-5555-4555-8555-555555555555';
 const PROJECT_ID = '66666666-6666-4666-8666-666666666666';
-const TASK_ID = '77777777-7777-4777-8777-777777777777';
+const EXTERNAL_RECORD_ID = '99999999-9999-4999-8999-999999999999';
 
 const createNotificationRecord = (overrides?: Record<string, unknown>) => ({
   id: '44444444-4444-4444-8444-444444444444',
@@ -237,22 +238,21 @@ describe('NotificationService', () => {
     const notification = {
       id: notificationId,
       eventType: NotificationEventType.PullRequestMerged,
-      entityId: ARTIFACT_ID,
-      entityType: EntityType.Artifact,
-      entityTitle: 'PR #12: Preserve accepted merge facts',
+      entityId: EXTERNAL_RECORD_ID,
+      entityType: EntityType.ExternalRecord,
+      entityTitle: 'hey-hey/api #12: Preserve accepted merge facts',
       affectedEntities: [
-        { id: ARTIFACT_ID, type: EntityType.Artifact },
+        { id: EXTERNAL_RECORD_ID, type: EntityType.ExternalRecord },
         { id: PROJECT_ID, type: EntityType.Project },
-        { id: TASK_ID, type: EntityType.Task },
       ],
       payload: {
+        externalRecordId: EXTERNAL_RECORD_ID,
         repositoryName: 'hey-hey/api',
         pullRequestNumber: 12,
         pullRequestTitle: 'Preserve accepted merge facts',
         pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
         mergedAt: '2026-08-18T18:00:00.000Z',
         actorLogin: 'octocat',
-        taskId: TASK_ID,
       },
       createdAt: '2026-08-18T18:00:00.000Z',
       status: NotificationStatus.Unread,
@@ -261,8 +261,8 @@ describe('NotificationService', () => {
       id: notificationId,
       eventType: NotificationEventType.PullRequestMerged,
       projectId: PROJECT_ID,
-      entityId: ARTIFACT_ID,
-      entityType: EntityType.Artifact,
+      entityId: EXTERNAL_RECORD_ID,
+      entityType: EntityType.ExternalRecord,
       entityTitle: notification.entityTitle,
       affectedEntities: notification.affectedEntities,
       payload: notification.payload,
@@ -272,9 +272,8 @@ describe('NotificationService', () => {
     notificationCreate.mockResolvedValue(persisted);
     notificationUpdate.mockResolvedValue(persisted);
     (prisma.db.entityRegistry.findMany as jest.Mock).mockResolvedValue([
-      { entityId: ARTIFACT_ID, entityType: EntityType.Artifact },
+      { entityId: EXTERNAL_RECORD_ID, entityType: EntityType.ExternalRecord },
       { entityId: PROJECT_ID, entityType: EntityType.Project },
-      { entityId: TASK_ID, entityType: EntityType.Task },
     ]);
 
     await service.handleSystemNotificationEvent({
@@ -478,56 +477,108 @@ describe('NotificationService', () => {
     });
   });
 
-  it('round-trips a persisted pull_request.merged record with optional task context', async () => {
-    const { service, prisma } = createService();
-    const persistedRecord = createNotificationRecord({
-      eventType: NotificationEventType.PullRequestMerged,
-      projectId: PROJECT_ID,
-      entityId: ARTIFACT_ID,
-      entityType: EntityType.Artifact,
-      entityTitle: 'PR #12: Preserve accepted merge facts',
-      affectedEntities: [
-        { id: ARTIFACT_ID, type: EntityType.Artifact },
-        { id: PROJECT_ID, type: EntityType.Project },
-        { id: TASK_ID, type: EntityType.Task },
+  describe('reading persisted pull_request.merged notifications', () => {
+    const mergePayload = {
+      repositoryName: 'hey-hey/api',
+      pullRequestNumber: 12,
+      pullRequestTitle: 'Preserve accepted merge facts',
+      pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
+      mergedAt: '2026-08-18T18:00:00.000Z',
+      actorLogin: 'octocat',
+    };
+    const mergeRecord = (id: string, payload: Record<string, unknown>) =>
+      createNotificationRecord({
+        id,
+        eventType: NotificationEventType.PullRequestMerged,
+        projectId: PROJECT_ID,
+        entityId: EXTERNAL_RECORD_ID,
+        entityType: EntityType.ExternalRecord,
+        entityTitle: 'hey-hey/api #12: Preserve accepted merge facts',
+        affectedEntities: [
+          { id: EXTERNAL_RECORD_ID, type: EntityType.ExternalRecord },
+        ],
+        payload,
+      });
+    const read = async (
+      records: unknown[],
+      service: NotificationService,
+      prisma: ReturnType<typeof createService>['prisma'],
+    ) => {
+      (prisma.db.notification.count as jest.Mock).mockResolvedValue(
+        records.length,
+      );
+      (prisma.db.notification.findMany as jest.Mock).mockResolvedValue(records);
+      return service.listNotifications({
+        organizationId: ORG_ID,
+        actorUserId: USER_ID,
+        limit: 10,
+        offset: 0,
+      });
+    };
+
+    it('returns the stored External Record ID without task context', async () => {
+      const { service, prisma } = createService();
+      const result = await read(
+        [
+          mergeRecord('aaaaaaaa-0000-4000-8000-000000000001', {
+            ...mergePayload,
+            externalRecordId: EXTERNAL_RECORD_ID,
+          }),
+        ],
+        service,
+        prisma,
+      );
+
+      expect(result.data[0]).toMatchObject({
+        entityId: EXTERNAL_RECORD_ID,
+        payload: { externalRecordId: EXTERNAL_RECORD_ID },
+      });
+      expect(prisma.db.notification.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a JSON array payload', [mergePayload]],
+      ['no External Record ID', mergePayload],
+      [
+        'a missing actorLogin',
+        {
+          ...mergePayload,
+          externalRecordId: EXTERNAL_RECORD_ID,
+          actorLogin: undefined,
+        },
       ],
-      payload: {
-        repositoryName: 'hey-hey/api',
-        pullRequestNumber: 12,
-        pullRequestTitle: 'Preserve accepted merge facts',
-        pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
-        mergedAt: '2026-08-18T18:00:00.000Z',
-        actorLogin: 'octocat',
-        taskId: TASK_ID,
+    ])(
+      'logs and skips a row with %s, and still returns the next notification',
+      async (_name, payload) => {
+        const { service, prisma } = createService();
+        const unreadableId = 'aaaaaaaa-0000-4000-8000-000000000009';
+        const errorLog = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => undefined);
+
+        const result = await read(
+          [
+            mergeRecord(unreadableId, payload as Record<string, unknown>),
+            createNotificationRecord(),
+          ],
+          service,
+          prisma,
+        );
+
+        expect(result.data.map((entry) => entry.id)).toEqual([
+          '44444444-4444-4444-8444-444444444444',
+        ]);
+        expect(prisma.db.notification.update).not.toHaveBeenCalled();
+        expect(errorLog).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            notificationId: unreadableId,
+            cause: expect.any(String),
+          }),
+        );
+        errorLog.mockRestore();
       },
-    });
-
-    (prisma.db.notification.count as jest.Mock).mockResolvedValue(1);
-    (prisma.db.notification.findMany as jest.Mock).mockResolvedValue([
-      persistedRecord,
-    ]);
-
-    const result = await service.listNotifications({
-      organizationId: ORG_ID,
-      actorUserId: USER_ID,
-      limit: 10,
-      offset: 0,
-    });
-
-    expect(result.data[0]).toMatchObject({
-      eventType: NotificationEventType.PullRequestMerged,
-      entityId: ARTIFACT_ID,
-      entityType: EntityType.Artifact,
-      payload: {
-        repositoryName: 'hey-hey/api',
-        pullRequestNumber: 12,
-        pullRequestTitle: 'Preserve accepted merge facts',
-        pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
-        mergedAt: '2026-08-18T18:00:00.000Z',
-        actorLogin: 'octocat',
-        taskId: TASK_ID,
-      },
-    });
+    );
   });
 
   it('returns unwrapped preferences payload when reading preferences', async () => {

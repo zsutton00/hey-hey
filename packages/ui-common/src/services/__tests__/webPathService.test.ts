@@ -186,6 +186,18 @@ describe("webPathService", () => {
     );
   });
 
+  it("builds External Record list and canonical detail paths", () => {
+    expect(WebPathService.externalRecords({ projectId: "project-1" })).toBe(
+      "/projects/project-1/external-records",
+    );
+    expect(
+      WebPathService.externalRecord({
+        projectId: "project-1",
+        externalRecordId: "record-1",
+      }),
+    ).toBe("/projects/project-1/external-records/record-1");
+  });
+
   it("builds Goal detail paths through the canonical task route", () => {
     expect(
       WebPathService.goal({ projectId: "project-1", taskId: "goal-1" }),

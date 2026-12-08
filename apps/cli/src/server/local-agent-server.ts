@@ -2,6 +2,8 @@ import type { CliState } from '../credentials/cli-state';
 import { join } from 'node:path';
 import { MachineOptionsStore } from '../options/machine-options-store';
 import { AgentApplicationRuntime } from '../agents/agent-application-runtime';
+import { codingPlanWorkflow, ConversationWorkflowRuntime } from '../conversation-workflow';
+import { loadTaskMonitorReviewReport } from '../agents/task-monitor/task-monitor-evidence';
 import type { TaskMonitorMachineContext } from '../agents/task-monitor/state-machine/context';
 import {
   createTaskMonitorDefinition,
@@ -53,6 +55,7 @@ import { RunRetentionMaintenance } from '../run-store/run-retention-maintenance'
 import { RunRetentionSettingsStore } from '../run-store/run-retention-settings';
 import { RuntimeCapabilityCatalogLifecycle } from './runtime-capability-catalog';
 import { OperationTimelineRegistry } from './input-admission/operation-timeline';
+import { TaskMonitorStartRuntime } from './task-monitor-start';
 
 export interface StartLocalAgentServerOptions {
   state?: CliState;
@@ -160,6 +163,14 @@ export class LocalAgentServerBootstrap {
       ),
     });
     infrastructure.logger.debug('local.bootstrap.run_runtime.constructed');
+    const conversationWorkflows = new ConversationWorkflowRuntime({
+      dataDirectory,
+      definitions: [codingPlanWorkflow],
+      runRegistry: runRuntime.runRegistry,
+      runStore: infrastructure.runStore,
+      logger: infrastructure.logger.child({ component: 'conversation-workflow' }),
+    });
+    runRuntime.agentService.bindConversationWorkflows(conversationWorkflows);
     const monitorEventSources = new MonitorEventSourceRuntime(
       runRuntime.runRegistry,
       agentOutputEvents,
@@ -218,6 +229,24 @@ export class LocalAgentServerBootstrap {
     );
     machineRegistry.register(createTaskMonitorDefinition());
     agentRuntime.taskMonitorEventTool.bindMachine(machineRegistry, machineStore);
+    agentRuntime.taskMonitorEventTool.bindFollowUps({
+      monitors: new TaskMonitorStartRuntime({
+        apiBaseUrl: infrastructure.normalizedApiBaseUrl,
+        fetchImpl: fetch,
+        authContext: infrastructure.platformAuthContext,
+        logger: infrastructure.logger.child({ component: 'task-monitor.follow-ups' }),
+      }),
+      messagePoster: runRuntime.messagePoster,
+      readReview: async (input) =>
+        loadTaskMonitorReviewReport(
+          {
+            apiBaseUrl: infrastructure.normalizedApiBaseUrl,
+            fetchImpl: fetch,
+            logger: infrastructure.logger.child({ component: 'task-monitor.follow-ups' }),
+          },
+          { ...input, accessToken: await infrastructure.platformAuthContext.getAccessToken() },
+        ),
+    });
     const effectRunner = new EffectRunner<
       string,
       TaskMonitorMachineState,
@@ -302,6 +331,7 @@ export class LocalAgentServerBootstrap {
       monitorRuntime,
       monitorEventSources,
       runRuntime,
+      conversationWorkflows,
       infrastructure,
       logger: infrastructure.logger,
       runRetentionMaintenance,

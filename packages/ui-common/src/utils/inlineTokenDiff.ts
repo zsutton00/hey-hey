@@ -15,6 +15,7 @@
  * output of `applyDiffOperations` are identical to diffing the raw strings.
  */
 import { type Change, diffWords, diffWordsWithSpace } from "diff";
+import { DISPLAY_MATH_SOURCE, INLINE_MATH_SOURCE } from "./mathNotation";
 import { MENTION_TOKEN_REGEX } from "./mentionFormatting";
 
 // Each protected token is replaced by a single Unicode Private Use Area
@@ -44,12 +45,15 @@ const STRONG_UNDERSCORE_SOURCE = "__(?=\\S)[\\s\\S]*?\\S__"; // __bold__
 const STRIKETHROUGH_SOURCE = "~~(?=\\S)[\\s\\S]*?\\S~~"; // ~~struck~~
 
 // Match the first inline construct at a position. Mentions and code spans come
-// first so their literal contents are never re-interpreted as emphasis. Only
-// the full match is needed (restoration is verbatim), so capture groups inside
-// each alternative are ignored.
+// first so their literal contents are never re-interpreted as math or emphasis.
+// A formula stays whole because half of one cannot be typeset. Only the full
+// match is needed (restoration is verbatim), so capture groups inside each
+// alternative are ignored.
 const ATOMIC_TOKEN_SOURCE = [
   MENTION_TOKEN_REGEX.source,
   INLINE_CODE_SPAN_SOURCE,
+  DISPLAY_MATH_SOURCE,
+  INLINE_MATH_SOURCE,
   STRONG_STAR_SOURCE,
   STRONG_UNDERSCORE_SOURCE,
   STRIKETHROUGH_SOURCE,
@@ -95,7 +99,7 @@ const createInlineTokenRegistry = (): InlineTokenRegistry => {
 const diffWithProtectedTokens = (
   oldStr: string,
   newStr: string,
-  diffFn: (oldStr: string, newStr: string) => Change[]
+  diffFn: (oldStr: string, newStr: string) => Change[],
 ): Change[] => {
   const registry = createInlineTokenRegistry();
   const changes = diffFn(registry.protect(oldStr), registry.protect(newStr));
@@ -108,11 +112,11 @@ const diffWithProtectedTokens = (
 /** `diffWords` that keeps mention tokens and inline code spans atomic. */
 export const diffWordsInlineAware = (
   oldStr: string,
-  newStr: string
+  newStr: string,
 ): Change[] => diffWithProtectedTokens(oldStr, newStr, diffWords);
 
 /** `diffWordsWithSpace` that keeps mention tokens and inline code spans atomic. */
 export const diffWordsWithSpaceInlineAware = (
   oldStr: string,
-  newStr: string
+  newStr: string,
 ): Change[] => diffWithProtectedTokens(oldStr, newStr, diffWordsWithSpace);

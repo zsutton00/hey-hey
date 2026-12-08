@@ -1,5 +1,6 @@
 import {
   EntityPromptTemplateFixedEntitySelectorDto,
+  ExternalRecordType,
   EntityPromptTemplateSyntaxVersion,
   EntityPromptTemplateWorkItemSelectorDto,
 } from '@hey-hey/contracts/api/models';
@@ -45,6 +46,12 @@ export const entityPromptTemplateSelectorSchema = z.discriminatedUnion(
   [
     entityPromptTemplateFixedEntitySelectorSchema,
     entityPromptTemplateWorkItemSelectorSchema,
+    z
+      .object({
+        entityType: z.literal('EXTERNAL_RECORD'),
+        recordType: z.nativeEnum(ExternalRecordType).optional(),
+      })
+      .strict(),
   ],
 );
 

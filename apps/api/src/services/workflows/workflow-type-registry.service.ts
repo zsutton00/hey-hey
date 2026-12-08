@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { onboardingExecutionOwner } from './onboarding-execution-owner';
+import { isCliSequencedWorkflow } from './conversation-workflow-ownership';
 import { Client } from '@temporalio/client';
 import {
   ConversationId,
@@ -290,15 +291,6 @@ export class WorkflowTypeRegistryService {
       isSupported: false,
     });
 
-    this.workflowConfigs.set(WorkflowName.FeatureSync, {
-      workflowAboutType: 'agent-session',
-      flowId: WorkflowName.FeatureSync,
-      displayName: 'Feature Sync',
-      description:
-        'Initial feature-sync stage run at the start of a coding session',
-      isSupported: true,
-    });
-
     this.workflowConfigs.set(WorkflowName.PlanFromDesignDoc, {
       workflowAboutType: 'task',
       flowId: WorkflowName.PlanFromDesignDoc,
@@ -331,8 +323,10 @@ export class WorkflowTypeRegistryService {
     return config?.isSupported === true;
   }
 
+  /** True when no workflow-service run backs the workflow, including every workflow the CLI sequences. */
   isNonTemporalBackedWorkflow(workflowName?: string | null): boolean {
     return (
+      isCliSequencedWorkflow(workflowName) ||
       workflowName === WorkflowName.AgentSession ||
       workflowName === WorkflowName.DailySession ||
       workflowName === WorkflowName.AgentTaskRefining ||

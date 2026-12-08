@@ -1,4 +1,8 @@
 {
+  "externalRecords": {
+    "startDiscussion": "ディスカッションを開始",
+    "searching": "検索中…"
+  },
   "common": {
     "thinking": "考え中...",
     "processing": "レスポンスを処理中...",

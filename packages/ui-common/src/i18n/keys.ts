@@ -21,6 +21,11 @@ export const KEYS = {
     checking: "futureRevisionRow.checking" as const,
     unavailable: "futureRevisionRow.unavailable" as const,
   },
+  externalRecords: {
+    startDiscussion: "externalRecords.startDiscussion" as const,
+    searching: "externalRecords.searching" as const,
+  },
+
   triage: {
     waitingCollection: "triage.waitingCollection" as const,
     recoverPromotion: "triage.recoverPromotion" as const,

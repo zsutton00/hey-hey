@@ -95,6 +95,7 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
     );
     const registry = new AgentOperationRegistryService(prisma);
     const messageService = {
+      publishMessageUpdatedEvent: jest.fn(async () => undefined),
       addMessageInTransaction: async (
         tx: Parameters<Parameters<PrismaService['db']['$transaction']>[0]>[0],
         input: CreateMessageInput,
@@ -495,7 +496,12 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
           ),
         };
       };
-      return { submit, emitConversationTriggerWithAck, fixture };
+      return {
+        submit,
+        emitConversationTriggerWithAck,
+        fixture,
+        dispatchService,
+      };
     };
     const accepted =
       (
@@ -546,6 +552,70 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
         executionAdmissionDisposition: 'QUEUED',
         executionQueueConfirmed: true,
       });
+    });
+
+    // A CLI workflow consumed the reply: no input queue will ever report `started` for it.
+    it('enters the conversation when a CLI workflow accepts the reply and is never left queued', async () => {
+      const { submit, emitConversationTriggerWithAck } = await submitWith(
+        accepted('NONE'),
+      );
+      const before = Date.now();
+      const first = await submit();
+
+      expect(first.message.createdAt).not.toBeNull();
+      expect(
+        new Date(first.message.createdAt!).getTime(),
+      ).toBeGreaterThanOrEqual(before);
+      expect(first.message).not.toHaveProperty('executionStatus');
+      expect(
+        await prisma.db.message.count({
+          where: {
+            conversationId: first.message.conversationId,
+            executionStatus: 'queued',
+          },
+        }),
+      ).toBe(0);
+
+      const replay = await submit(first.input);
+      expect(replay.message).toEqual(first.message);
+      expect(emitConversationTriggerWithAck).toHaveBeenCalledTimes(1);
+    });
+
+    it('dates a consumed reply once when the CLI replays its acceptance after a lost acknowledgement', async () => {
+      let call = 0;
+      const { submit, dispatchService } = await submitWith(
+        async (operationId) =>
+          call++ === 0
+            ? { acknowledged: false, reason: 'timeout' }
+            : {
+                acknowledged: true,
+                machineId: 'machine',
+                acknowledgement: {
+                  status: 'ACCEPTED',
+                  operationId,
+                  operationFingerprint: '2'.repeat(64),
+                  replayed: true,
+                  inputDisposition: 'NONE',
+                },
+              },
+      );
+      const first = await submit();
+      expect(first.message).toMatchObject({
+        executionStatus: 'queued',
+        createdAt: null,
+      });
+
+      await prisma.db.agentOperationDispatch.update({
+        where: { operationId: first.input.operationId },
+        data: { nextAttemptAt: new Date() },
+      });
+      await dispatchService.nudgeForOperation(first.input.operationId);
+      const delivered = await submit(first.input);
+      expect(delivered.message.createdAt).not.toBeNull();
+      expect(delivered.message).not.toHaveProperty('executionStatus');
+
+      const again = await submit(first.input);
+      expect(again.message).toEqual(delivered.message);
     });
 
     it.each(['no_recipient', 'timeout'])(

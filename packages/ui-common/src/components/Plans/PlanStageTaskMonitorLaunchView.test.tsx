@@ -14,7 +14,6 @@ const createDraft = (): PlanStageTaskMonitorSetupDraft => {
       projectId: "project-1",
       planId: "plan-1",
       planWorktreeBranch: null,
-      planParentTaskId: "feature-1",
       planLabel: "Feature delivery",
       stageId: "stage-1",
       stageLabel: "Build the feature",
@@ -39,20 +38,20 @@ describe("PlanStageTaskMonitorLaunchView", () => {
       <PlanStageTaskMonitorLaunchView
         state={{ status: "read-error", message: "Read failed" }}
         onContinue={onContinue}
-      />
+      />,
     );
     expect(
-      screen.getByTestId("plan-stage-task-monitor-read-error")
+      screen.getByTestId("plan-stage-task-monitor-read-error"),
     ).toHaveTextContent("Read failed");
 
     rerender(
       <PlanStageTaskMonitorLaunchView
         state={{ status: "invalid-source", messages: ["Stage mismatch"] }}
         onContinue={onContinue}
-      />
+      />,
     );
     expect(
-      screen.getByTestId("plan-stage-task-monitor-invalid-source")
+      screen.getByTestId("plan-stage-task-monitor-invalid-source"),
     ).toHaveTextContent("Stage mismatch");
 
     rerender(
@@ -62,10 +61,10 @@ describe("PlanStageTaskMonitorLaunchView", () => {
           messages: ["No executable work"],
         }}
         onContinue={onContinue}
-      />
+      />,
     );
     expect(
-      screen.getByTestId("plan-stage-task-monitor-no-executable-work")
+      screen.getByTestId("plan-stage-task-monitor-no-executable-work"),
     ).toHaveTextContent("No executable work");
   });
 
@@ -80,22 +79,22 @@ describe("PlanStageTaskMonitorLaunchView", () => {
           state={{ status: "ready", draft }}
           onContinue={onContinue}
         />
-      </PreviewHostProvider>
+      </PreviewHostProvider>,
     );
 
     expect(
-      screen.getByTestId("plan-stage-task-monitor-provenance")
+      screen.getByTestId("plan-stage-task-monitor-provenance"),
     ).toHaveTextContent("Feature delivery · Build the feature");
     expect(
-      screen.getByTestId("plan-stage-task-monitor-execution-visualization")
+      screen.getByTestId("plan-stage-task-monitor-execution-visualization"),
     ).toHaveTextContent("Implement the feature");
     expect(
-      screen.getByTestId("plan-stage-task-monitor-execution-visualization")
+      screen.getByTestId("plan-stage-task-monitor-execution-visualization"),
     ).toHaveTextContent("Build the feature.");
     expect(screen.getByText("Tasks to execute")).toBeInTheDocument();
     expect(screen.queryByText("Guidance references")).not.toBeInTheDocument();
     expect(
-      screen.queryByTestId("plan-stage-task-monitor-supporting-evidence")
+      screen.queryByTestId("plan-stage-task-monitor-supporting-evidence"),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("plan-stage-task-monitor-task-preview"));

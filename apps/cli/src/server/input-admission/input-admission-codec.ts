@@ -1,19 +1,19 @@
 import { z } from 'zod/v4';
 import type { JsonValue } from '../../durable-data';
 import {
-  INPUT_QUEUE_SCHEMA_VERSION_V19,
-  decodeStoredRecordV19,
-  type FinishedInputRecordV19,
-  type OpenInputRecordV19,
-  type ReadableInputRecordV19,
-  type RecordDecodeV19,
-  type StoredInputKindV19,
-  type StoredPayloadV19,
-  storedPayloadV19Schemas,
-} from './storage-schema/v19';
+  INPUT_QUEUE_SCHEMA_VERSION_V20,
+  decodeStoredRecordV20,
+  type FinishedInputRecordV20,
+  type OpenInputRecordV20,
+  type ReadableInputRecordV20,
+  type RecordDecodeV20,
+  type StoredInputKindV20,
+  type StoredPayloadV20,
+  storedPayloadV20Schemas,
+} from './storage-schema/v20';
 
-// The frozen v19 `Exact<T>` helper recursively expands string-brand intersections as objects.
-// Restore their nominal string shape at the active codec boundary without changing v19 data.
+// The frozen v20 `Exact<T>` helper recursively expands string-brand intersections as objects.
+// Restore their nominal string shape at the active codec boundary without changing v20 data.
 type RestoreBrandedStrings<T> = T extends { __brand: infer Brand extends string }
   ? string & { readonly __brand: Brand }
   : T extends ReadonlySet<unknown> | ReadonlyMap<unknown, unknown>
@@ -27,13 +27,13 @@ const restoreBrandedStrings = <T>(value: T): RestoreBrandedStrings<T> =>
   value as RestoreBrandedStrings<T>;
 
 /** The storage version this build writes; older files migrate to it when opened. */
-export const INPUT_QUEUE_SCHEMA_VERSION = INPUT_QUEUE_SCHEMA_VERSION_V19;
+export const INPUT_QUEUE_SCHEMA_VERSION = INPUT_QUEUE_SCHEMA_VERSION_V20;
 
-export type ReadableInputRecord = RestoreBrandedStrings<ReadableInputRecordV19>;
-export type OpenInputRecord = RestoreBrandedStrings<OpenInputRecordV19>;
-type FinishedInputRecord = FinishedInputRecordV19;
-export type StoredInputKind = StoredInputKindV19;
-type StoredPayload = StoredPayloadV19;
+export type ReadableInputRecord = RestoreBrandedStrings<ReadableInputRecordV20>;
+export type OpenInputRecord = RestoreBrandedStrings<OpenInputRecordV20>;
+type FinishedInputRecord = FinishedInputRecordV20;
+export type StoredInputKind = StoredInputKindV20;
+type StoredPayload = StoredPayloadV20;
 export type InputIdentity = Pick<
   ReadableInputRecord,
   | 'key'
@@ -48,22 +48,22 @@ export type InputIdentity = Pick<
 >;
 
 /** A new input in its storage shape, classified once by whoever admitted it. */
-type StoredInputV19 = {
+type StoredInputV20 = {
   [K in StoredInputKind]: {
     kind: K;
     keyKind: ReadableInputRecord['keyKind'];
     payload: StoredPayload[K];
   };
 }[StoredInputKind];
-export type StoredInput = RestoreBrandedStrings<StoredInputV19>;
+export type StoredInput = RestoreBrandedStrings<StoredInputV20>;
 
 type RestoredRecordDecode =
-  | Exclude<RecordDecodeV19, { status: 'readable' }>
+  | Exclude<RecordDecodeV20, { status: 'readable' }>
   | { status: 'readable'; record: ReadableInputRecord };
 
 /** Decode with the frozen schema, then undo only its type-level expansion of branded strings. */
 export const decodeStoredRecord = (value: JsonValue): RestoredRecordDecode => {
-  const decoded = decodeStoredRecordV19(value);
+  const decoded = decodeStoredRecordV20(value);
   if (decoded.status !== 'readable') return decoded;
   return { status: 'readable', record: restoreBrandedStrings(decoded.record) };
 };
@@ -77,7 +77,7 @@ export const storedInput = (
   restoreBrandedStrings({
     kind,
     keyKind,
-    payload: storedPayloadV19Schemas[kind].parse(payload),
+    payload: storedPayloadV20Schemas[kind].parse(payload),
   }) as StoredInput;
 
 /** Any record about to be committed; `save` decodes it back into a readable record. */

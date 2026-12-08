@@ -13,25 +13,76 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const manifestName = "runtime-manifest.json";
-const platform = "darwin-arm64";
 const workerNames = ["api", "ui", "cli"];
 const nativeRoots = ["postgres", "valkey", "graph-search", "licenses"];
-const requiredNative = [
-  "postgres/bin/initdb",
-  "postgres/bin/postgres",
-  "postgres/bin/pg_ctl",
-  "postgres/bin/pg_isready",
-  "postgres/bin/psql",
-  "postgres/lib/pg_trgm.dylib",
-  "postgres/lib/vector.dylib",
-  "postgres/lib/libpq.5.dylib",
-  "postgres/share/extension/pg_trgm.control",
-  "postgres/share/extension/vector.control",
-  "valkey/bin/valkey-server",
-  "valkey/bin/valkey-cli",
-  "graph-search/bin/hey-hey-graph-search",
-  "graph-search/lib/libonnxruntime.1.31.0.dylib",
-];
+const sharedVersions = {
+  postgresql: "17.10",
+  pgvector: "0.8.7",
+  valkey: "7.2.16",
+  onnxRuntime: "1.31.0",
+};
+
+/**
+ * Each platform's app accepts only a runtime staged for its own platform.
+ * Windows has no runpaths, so DLLs sit beside the executables that load them.
+ */
+const platforms = {
+  "darwin-arm64": {
+    architecture: "arm64",
+    versions: sharedVersions,
+    native: /\.(dylib|so|node)$/,
+    requiredNative: [
+      "postgres/bin/initdb",
+      "postgres/bin/postgres",
+      "postgres/bin/pg_ctl",
+      "postgres/bin/pg_isready",
+      "postgres/bin/psql",
+      "postgres/lib/pg_trgm.dylib",
+      "postgres/lib/vector.dylib",
+      "postgres/lib/libpq.5.dylib",
+      "postgres/share/extension/pg_trgm.control",
+      "postgres/share/extension/vector.control",
+      "valkey/bin/valkey-server",
+      "valkey/bin/valkey-cli",
+      "graph-search/bin/hey-hey-graph-search",
+      "graph-search/lib/libonnxruntime.1.31.0.dylib",
+    ],
+  },
+  "win32-x64": {
+    architecture: "x64",
+    // Valkey has no native Windows port. The same Valkey source runs on the
+    // MSYS2 POSIX layer, whose DLL ships beside the Valkey executables.
+    versions: { ...sharedVersions, msys2Runtime: "3.6.12-1" },
+    native: /\.(dll|exe|node)$/,
+    requiredNative: [
+      "postgres/bin/initdb.exe",
+      "postgres/bin/postgres.exe",
+      "postgres/bin/pg_ctl.exe",
+      "postgres/bin/pg_isready.exe",
+      "postgres/bin/psql.exe",
+      "postgres/bin/libpq.dll",
+      "postgres/lib/pg_trgm.dll",
+      "postgres/lib/vector.dll",
+      "postgres/share/extension/pg_trgm.control",
+      "postgres/share/extension/vector.control",
+      "valkey/bin/valkey-server.exe",
+      "valkey/bin/valkey-cli.exe",
+      "valkey/bin/msys-2.0.dll",
+      "graph-search/bin/hey-hey-graph-search.exe",
+      "graph-search/bin/onnxruntime.dll",
+    ],
+  },
+};
+const platform = `${process.platform}-${process.arch}`;
+
+function target() {
+  const definition = platforms[platform];
+  if (!definition) {
+    fail("UNSUPPORTED_PLATFORM", `no desktop runtime for ${platform}`);
+  }
+  return definition;
+}
+
 const model = {
   name: "snowflake-arctic-embed-s",
   repository: "Snowflake/snowflake-arctic-embed-s",
@@ -51,12 +102,6 @@ const model = {
         "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
     },
   ],
-};
-const versions = {
-  postgresql: "17.10",
-  pgvector: "0.8.7",
-  valkey: "7.2.16",
-  onnxRuntime: "1.31.0",
 };
 const shaPattern = /^[a-f0-9]{64}$/;
 
@@ -83,34 +128,62 @@ async function digest(path) {
   return hash.digest("hex");
 }
 
-async function architecture(path, required, allowWasm) {
+const machOMagics = [
+  0xcafebabe, 0xcafebabf, 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe,
+];
+const peMachines = { 0x8664: "x64", 0xaa64: "arm64", 0x014c: "x86" };
+
+async function readAt(file, length, position) {
+  const buffer = Buffer.alloc(length);
+  const { bytesRead } = await file.read(buffer, 0, length, position);
+  return buffer.subarray(0, bytesRead);
+}
+
+/** Returns "arm64" for thin arm64 Mach-O, the PE machine for PE, else null. */
+async function binaryArchitecture(path) {
   const file = await open(path, "r");
-  const header = Buffer.alloc(8);
-  let bytesRead;
   try {
-    ({ bytesRead } = await file.read(header));
+    const header = await readAt(file, 64, 0);
+    if (header.length < 8) {
+      return { format: null };
+    }
+    if (machOMagics.includes(header.readUInt32BE(0))) {
+      const arm64 =
+        header.readUInt32LE(0) === 0xfeedfacf &&
+        header.readUInt32LE(4) === 0x0100000c;
+      return { format: "mach-o", architecture: arm64 ? "arm64" : "other" };
+    }
+    if (header.length === 64 && header.toString("latin1", 0, 2) === "MZ") {
+      const pe = await readAt(file, 6, header.readUInt32LE(0x3c));
+      if (pe.length === 6 && pe.toString("latin1", 0, 4) === "PE\0\0") {
+        const machine = peMachines[pe.readUInt16LE(4)] ?? "other";
+        return { format: "pe", architecture: machine };
+      }
+    }
+    if (header.readUInt32BE(0) === 0x0061736d) {
+      return { format: "wasm" };
+    }
+    return { format: null };
   } finally {
     await file.close();
   }
+}
 
-  if (
-    bytesRead === 8 &&
-    header.readUInt32LE(0) === 0xfeedfacf &&
-    header.readUInt32LE(4) === 0x0100000c
-  ) {
-    return "arm64";
+async function architecture(path, required, allowWasm) {
+  const expected = target();
+  const format = expected.architecture === "arm64" ? "mach-o" : "pe";
+  const found = await binaryArchitecture(path);
+  if (found.format === format && found.architecture === expected.architecture) {
+    return expected.architecture;
   }
-  if (allowWasm && bytesRead === 8 && header.readUInt32BE(0) === 0x0061736d) {
+  if (allowWasm && found.format === "wasm") {
     return null;
   }
-  const magic = header.readUInt32BE(0);
-  if (
-    required ||
-    [
-      0xcafebabe, 0xcafebabf, 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe,
-    ].includes(magic)
-  ) {
-    fail("WRONG_ARCHITECTURE", `${path} must be a thin arm64 Mach-O file`);
+  if (required || found.format === "mach-o" || found.format === "pe") {
+    fail(
+      "WRONG_ARCHITECTURE",
+      `${path} must be a ${expected.architecture} ${format === "pe" ? "PE" : "thin Mach-O"} file`,
+    );
   }
   return null;
 }
@@ -144,11 +217,17 @@ async function inventory(root, roots) {
 
 async function describe(root, relative) {
   const path = join(root, relative);
-  const executable = /^(postgres|valkey|graph-search)\/bin\//.test(relative);
-  const native = executable || /\.(dylib|so|node)$/.test(relative);
+  const { native: nativeName } = target();
+  const binary = /^(postgres|valkey|graph-search)\/bin\//.test(relative);
+  const native = binary || nativeName.test(relative);
   const allowWasm = relative.startsWith("workers/") && relative.endsWith(".so");
   const arch = await architecture(path, native, allowWasm);
-  if (executable && !((await inspect(path, relative)).mode & 0o111)) {
+  // Windows has no execute bit; a PE header is what makes a file runnable.
+  if (
+    binary &&
+    process.platform !== "win32" &&
+    !((await inspect(path, relative)).mode & 0o111)
+  ) {
     fail("ARTIFACT_NOT_EXECUTABLE", relative);
   }
   return { architecture: arch, sha256: await digest(path) };
@@ -188,7 +267,7 @@ async function collect(root, workers, release, expected) {
   const paths = await inventory(root, [...nativeRoots, ...workerRoots]);
   const pathSet = new Set(paths);
   for (const path of [
-    ...requiredNative,
+    ...target().requiredNative,
     ...workerNames.flatMap((name) => workers[name]?.entrypoint ?? []),
     ...Object.keys(expected ?? {}),
   ]) {
@@ -245,10 +324,16 @@ async function writeManifest(root, manifest) {
 }
 
 async function readManifest(root) {
+  const { architecture: expectedArchitecture, versions } = target();
   const manifest = await readJson(join(root, manifestName));
+  if (manifest?.schemaVersion === 1 && manifest.platform !== platform) {
+    fail(
+      "RUNTIME_PLATFORM_MISMATCH",
+      `expected a ${platform} runtime, got ${String(manifest.platform)}`,
+    );
+  }
   if (
     manifest?.schemaVersion !== 1 ||
-    manifest.platform !== platform ||
     !manifest.artifacts ||
     Object.getPrototypeOf(manifest.artifacts) !== Object.prototype ||
     !shaPattern.test(manifest.components?.graphSearch?.cargoLockSha256) ||
@@ -257,7 +342,7 @@ async function readManifest(root) {
   ) {
     fail(
       "INVALID_MANIFEST",
-      "expected a version 1 darwin-arm64 runtime manifest",
+      `expected a version 1 ${platform} runtime manifest`,
     );
   }
   if (
@@ -274,7 +359,7 @@ async function readManifest(root) {
   for (const [path, record] of Object.entries(manifest.artifacts)) {
     if (
       !shaPattern.test(record?.sha256) ||
-      ![null, "arm64"].includes(record.architecture)
+      ![null, expectedArchitecture].includes(record.architecture)
     ) {
       fail("INVALID_MANIFEST", `${path} has invalid artifact metadata`);
     }
@@ -330,6 +415,7 @@ async function main([command, root, arg, descriptor]) {
   }
 
   if (command === "stage") {
+    const { versions } = target();
     const workers = Object.fromEntries(workerNames.map((name) => [name, null]));
     const artifacts = await collect(root, workers, null);
     const cargoLockSha256 = await digest(
@@ -361,8 +447,8 @@ async function main([command, root, arg, descriptor]) {
     if (!after) {
       fail("MISSING_ARTIFACT", path);
     }
-    // Packaging verifies the staged bytes before signing. Only Mach-O files
-    // can get new bytes from signing.
+    // Packaging verifies the staged bytes before signing. Only native files
+    // (Mach-O code signatures, PE Authenticode) can get new bytes from signing.
     if (
       before.architecture !== after.architecture ||
       (before.architecture === null && before.sha256 !== after.sha256)

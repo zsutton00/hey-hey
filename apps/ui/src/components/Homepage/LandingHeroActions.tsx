@@ -2,7 +2,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { landingPageCopy } from "./landingPageCopy";
 import { landingCtaByState } from "./landingPageCta";
-import { getMacDownloadUrl } from "./landingRuntimeConfig";
+import { getLandingDownloads } from "./landingDownloads";
 
 export const LandingEntryCards = ({
   demoAvailable,
@@ -81,31 +81,38 @@ export const LandingEntryCards = ({
   );
 };
 
-export const LandingMacDownload = () => {
-  const url = getMacDownloadUrl();
-  const { download } = landingPageCopy.hero;
-  if (!url) {
+export const LandingDownloads = () => {
+  const { platforms, comingSoon } = getLandingDownloads();
+  const { iconPath } = landingPageCopy.hero.download;
+  if (platforms.length === 0) {
     return null;
   }
 
   return (
     <div className="landing-download">
-      <a className="landing-download__button" href={url} download>
-        <svg
-          className="landing-download__icon"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path d={download.iconPath} />
-        </svg>
-        <span>
-          <span className="landing-download__label">{download.label}</span>
-          <span className="landing-download__meta">
-            {download.requirements}
-          </span>
-        </span>
-      </a>
-      <p className="landing-download__soon">{download.comingSoon}</p>
+      <div className="landing-download__platforms">
+        {platforms.map(({ url, label, requirements }) => (
+          <a
+            key={label}
+            className="landing-download__button"
+            href={url}
+            download
+          >
+            <svg
+              className="landing-download__icon"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path d={iconPath} />
+            </svg>
+            <span>
+              <span className="landing-download__label">{label}</span>
+              <span className="landing-download__meta">{requirements}</span>
+            </span>
+          </a>
+        ))}
+      </div>
+      <p className="landing-download__soon">{comingSoon}</p>
     </div>
   );
 };

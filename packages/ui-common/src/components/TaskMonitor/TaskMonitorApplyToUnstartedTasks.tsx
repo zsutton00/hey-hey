@@ -1,4 +1,5 @@
 import { Alert, Box, Button } from "@mui/material";
+import isEqual from "lodash/isEqual.js";
 import { useState } from "react";
 import type {
   ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
@@ -33,14 +34,15 @@ const resultMessage = (
  */
 export function TaskMonitorApplyToUnstartedTasks({
   seed,
-  unstartedTaskCount,
+  unstartedConfigurations,
   allowedLaunchMethods,
   catalogSource,
   onApply,
 }: {
   /** The starting draft, taken from a task that has not started. */
   seed: TaskMonitorExecutionNodeLaunchConfiguration;
-  unstartedTaskCount: number;
+  /** The saved setup of each task that has not started. */
+  unstartedConfigurations: readonly TaskMonitorExecutionNodeLaunchConfiguration[];
   allowedLaunchMethods: readonly TaskMonitorLaunchMethod[];
   catalogSource: RuntimeModelCatalogSource | null;
   onApply: (
@@ -53,6 +55,10 @@ export function TaskMonitorApplyToUnstartedTasks({
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
   const catalogReady = catalog.status === "ready";
+  const selected = normalizeFastMode(draft);
+  const wouldChangeATask = unstartedConfigurations.some(
+    (saved) => !isEqual(normalizeFastMode(saved), selected),
+  );
 
   const apply = async (): Promise<void> => {
     setError(null);
@@ -120,10 +126,10 @@ export function TaskMonitorApplyToUnstartedTasks({
           size="small"
           sx={{ alignSelf: "flex-end" }}
           data-testid="task-monitor-apply-unstarted-submit"
-          disabled={!catalogReady || isApplying}
+          disabled={!catalogReady || isApplying || !wouldChangeATask}
           onClick={() => void apply()}
         >
-          Apply to {tasksLabel(unstartedTaskCount)}
+          Apply to {tasksLabel(unstartedConfigurations.length)}
         </Button>
         {error ? (
           <Alert

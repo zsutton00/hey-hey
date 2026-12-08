@@ -1,4 +1,5 @@
 import { isLocalRepositoryImportExecutionOwner } from './repository-import-execution-owner';
+import { getCliWorkflowFollowUpPrompt } from './conversation-workflow-ownership';
 import { isLocalApplication } from '../../deployment-environment';
 import { resolveRepositoryImportFlowIdentity } from '../../workflows/repository-import-legacy-compatibility';
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
@@ -1036,6 +1037,16 @@ export class FlowExecutionService {
       };
     }
 
+    const cliFollowUpPrompt = getCliWorkflowFollowUpPrompt(workflowName);
+    if (cliFollowUpPrompt !== undefined) {
+      return {
+        workflowState: WorkflowState.Terminal,
+        promptType: cliFollowUpPrompt,
+        nodeId: null,
+        triggerMessageId: null,
+      };
+    }
+
     const flow = workflowName
       ? this.nodeExecutionService.getFlow(workflowName)
       : undefined;
@@ -1111,7 +1122,7 @@ export class FlowExecutionService {
 
     if (!workflowId) {
       this.logger.debug(
-        `Conversation ${conversationId} has no workflowId; returning workflowState=terminal terminalPromptType=${flow.terminalPromptType}`,
+        `Conversation ${conversationId} has no workflow-service run (workflowId=${workflowId ?? 'null'}, workflowName=${flow.id}); returning workflowState=terminal terminalPromptType=${flow.terminalPromptType}`,
       );
       return {
         workflowState: WorkflowState.Terminal,

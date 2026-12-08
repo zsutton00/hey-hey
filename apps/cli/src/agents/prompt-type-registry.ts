@@ -1,4 +1,5 @@
 import { repositoryOutlineRefinementHandler } from './repository-outline-refinement.handler';
+import type { ExternalRecordAgentHandler } from './external-record-agent/external-record-agent.handler';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import { localOnboardingHandler } from './local-onboarding/local-onboarding.handler';
 import { agentSearchHandler } from './agent-search/agent-search.handler';
@@ -11,10 +12,7 @@ import { debugHandler } from './debug';
 import { systemDesignHandler } from './system-design/system-design.handler';
 import { quickHandler } from './quick/quick.handler';
 import { designDocRefinerHandler } from './design-doc-refiner/design-doc-refiner.handler';
-import {
-  EntityConversationHandler,
-  type EntityConversationHandlerDependencies,
-} from './entity-conversation/entity-conversation.handler';
+import type { EntityConversationHandler } from './entity-conversation/entity-conversation.handler';
 import { featureRefinerHandler } from './feature-refiner/feature-refiner.handler';
 import { featureSyncAnalyzeHandler } from './feature-sync/analyze.handler';
 import { featureSyncIterateHandler } from './feature-sync/iterate.handler';
@@ -77,7 +75,8 @@ import type { PlanSubmissionAdmissionClient } from './plan-shaping/plan-submissi
 
 export interface PromptTypeRegistryDependencies {
   createReportProxy: CreateReportProxy;
-  entityConversation: EntityConversationHandlerDependencies;
+  entityConversation: EntityConversationHandler;
+  externalRecordAgent: ExternalRecordAgentHandler;
   planSubmissionAdmissionClient: PlanSubmissionAdmissionClient;
   /** The monitor agent's one tool and the decision handoff it shares with the coordinator handler. */
   taskMonitor: {
@@ -108,12 +107,17 @@ const staticHandler = (promptType: string, handler: PromptTypeHandler<unknown>):
 const createHandlerBuilders = (
   createReportProxy: CreateReportProxy,
   entityConversationHandler: EntityConversationHandler,
+  externalRecordAgentHandler: ExternalRecordAgentHandler,
   admissionClient: PlanSubmissionAdmissionClient,
   runSubagentsTool: RunSubagentsTool | null | undefined,
   parentRequirements: ParentRequirementsFilter | undefined,
   isJevEnabled: (() => Promise<boolean>) | undefined,
   taskMonitor: PromptTypeRegistryDependencies['taskMonitor'],
 ): readonly BuilderSpec[] => [
+  {
+    promptType: LocalPromptType.ExternalRecordAgent,
+    build: () => externalRecordAgentHandler,
+  },
   staticHandler(LocalPromptType.LocalOnboarding, localOnboardingHandler),
   staticHandler(LocalPromptType.StartupSession, codingPlanHandler),
   staticHandler(LocalPromptType.PlanExecution, planExecutionHandler),
@@ -245,7 +249,8 @@ export class PromptTypeRegistry {
     const registeredPromptTypes = new Set<string>();
     const handlerBuilders = createHandlerBuilders(
       dependencies.createReportProxy,
-      new EntityConversationHandler(dependencies.entityConversation),
+      dependencies.entityConversation,
+      dependencies.externalRecordAgent,
       dependencies.planSubmissionAdmissionClient,
       dependencies.runSubagentsTool,
       dependencies.parentRequirements,

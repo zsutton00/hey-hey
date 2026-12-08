@@ -12,4 +12,5 @@ runs:
         path: ${{ runner.temp }}/generated-contracts
     - shell: bash
       working-directory: ${{ github.workspace }}
-      run: tar -xzf "$RUNNER_TEMP/generated-contracts/generated-contracts.tar.gz"
+      # Stdin, because Windows tar reads a "D:" path as a remote host.
+      run: tar -xzf - < "$RUNNER_TEMP/generated-contracts/generated-contracts.tar.gz"

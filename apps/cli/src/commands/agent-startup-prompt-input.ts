@@ -1,8 +1,10 @@
 import type { ReadRestriction, ReportDto } from '@hey-hey/contracts/api/models';
+import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import { EntityPromptTemplatesApiFactory } from '@hey-hey/contracts/api';
 import {
   EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum,
+  ExternalRecordType,
   EntityPromptTemplateSelectorEntityType,
   EntityPromptTemplateSyntaxVersion,
   EntityPromptTemplateWorkItemSelectorDtoEntityTypeEnum,
@@ -22,7 +24,10 @@ import {
 } from '@hey-hey/contracts/agent-bridge';
 import type { ServerLogger } from '../server/logger';
 import type { SubmissionToolAuth } from '../agents/submission-tools/submission-tool-auth';
-import { EntityContextLoader } from '../agents/entity-context/entity-context-loader';
+import {
+  EntityContextLoader,
+  type EntityContextLoaderInput,
+} from '../agents/entity-context/entity-context-loader';
 import type { LoadedEntityPromptContext } from '../agents/entity-context/types';
 import {
   entityPromptTemplateLanguageFor,
@@ -68,6 +73,8 @@ export interface AgentStartupPromptInputOptions {
 
 export interface AgentStartupPromptInputRequest {
   runEntity: RunEntityReference;
+  agentSessionId?: string;
+  conversationId?: string;
   organizationId: string;
   projectId: string;
   /** The Run's read restriction, carried into the startup context's platform reads. */
@@ -165,27 +172,41 @@ const projectOwnershipSourceSchema = z
 const effectiveTemplateSchema = z
   .object({
     templateKey: z.string().min(1),
-    selector: z.discriminatedUnion('entityType', [
-      z.object({
-        entityType: z.literal(EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum.Project),
+    selector: z
+      .discriminatedUnion('entityType', [
+        z
+          .object({
+            entityType: z.literal(EntityPromptTemplateSelectorEntityType.ExternalRecord),
+            recordType: z.nativeEnum(ExternalRecordType).optional(),
+          })
+          .strict(),
+        z.object({
+          entityType: z.literal(EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum.Project),
+        }),
+        z.object({
+          entityType: z.literal(EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum.DesignDoc),
+        }),
+        z.object({
+          entityType: z.literal(
+            EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum.AgentSession,
+          ),
+        }),
+        z.object({
+          entityType: z.literal(EntityPromptTemplateWorkItemSelectorDtoEntityTypeEnum.WorkItem),
+          workItemTypeKey: z.string().min(1),
+        }),
+      ])
+      .transform((selector): EntityPromptTemplateSelectorDto => {
+        if (selector.entityType === EntityPromptTemplateSelectorEntityType.ExternalRecord) {
+          const { entityType, recordType } = selector;
+          return recordType === undefined ? { entityType } : { entityType, recordType };
+        }
+        return selector;
       }),
-      z.object({
-        entityType: z.literal(EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum.DesignDoc),
-      }),
-      z.object({
-        entityType: z.literal(
-          EntityPromptTemplateFixedEntitySelectorDtoEntityTypeEnum.AgentSession,
-        ),
-      }),
-      z.object({
-        entityType: z.literal(EntityPromptTemplateWorkItemSelectorDtoEntityTypeEnum.WorkItem),
-        workItemTypeKey: z.string().min(1),
-      }),
-    ]),
-    syntaxVersion: z.nativeEnum(EntityPromptTemplateSyntaxVersion),
+    syntaxVersion: z.string().min(1),
     content: z.string().min(1),
     ownershipSource: z.union([canonicalOwnershipSourceSchema, projectOwnershipSourceSchema]),
-    revisionId: z.string().min(1),
+    revisionId: z.string().uuid(),
     revisionNumber: z.number().int().positive(),
     lifecycleState: z.literal(EntityPromptTemplateEffectiveDtoLifecycleStateEnum.Published),
     validationStatus: z.literal(EntityPromptTemplateEffectiveDtoValidationStatusEnum.Valid),
@@ -209,6 +230,7 @@ const catalogResponseSchema = z
                 selector: z.object({
                   entityType: z.string().min(1),
                   workItemTypeKey: z.string().optional(),
+                  recordType: z.string().optional(),
                 }),
               })
               .passthrough(),
@@ -234,6 +256,17 @@ export const entityPromptTemplateSelectorFor = (
   loaded: LoadedEntityPromptContext,
 ): EntityPromptTemplateSelectorDto => {
   switch (loaded.focalEntity.entityType) {
+    case RunEntityType.ExternalRecord:
+      if ('recordType' in loaded.entity) {
+        return {
+          entityType: EntityPromptTemplateSelectorEntityType.ExternalRecord,
+          recordType: loaded.entity.recordType,
+        };
+      }
+      throw new AgentStartupPromptInputError(
+        'Agent startup prompt input requires an authoritative External Record type.',
+        'focal_type_mapping',
+      );
     case RunEntityType.Project:
       return { entityType: EntityPromptTemplateSelectorEntityType.Project };
     case RunEntityType.DesignDoc:
@@ -261,7 +294,8 @@ export const isEntityPromptTemplateFocalType = (
   entityType === RunEntityType.Project ||
   entityType === RunEntityType.DesignDoc ||
   entityType === RunEntityType.AgentSession ||
-  entityType === RunEntityType.Task;
+  entityType === RunEntityType.Task ||
+  entityType === RunEntityType.ExternalRecord;
 
 const sameSelector = (
   left: EntityPromptTemplateSelectorDto,
@@ -270,7 +304,10 @@ const sameSelector = (
   left.entityType === right.entityType &&
   (left.entityType !== EntityPromptTemplateSelectorEntityType.WorkItem ||
     (right.entityType === EntityPromptTemplateSelectorEntityType.WorkItem &&
-      left.workItemTypeKey === right.workItemTypeKey));
+      left.workItemTypeKey === right.workItemTypeKey)) &&
+  (left.entityType !== EntityPromptTemplateSelectorEntityType.ExternalRecord ||
+    (right.entityType === EntityPromptTemplateSelectorEntityType.ExternalRecord &&
+      left.recordType === right.recordType));
 
 const MAX_LOGGED_CATALOG_ENTRIES = 50;
 const MAX_LOGGED_CATALOG_VALUE_LENGTH = 128;
@@ -406,6 +443,10 @@ export class AgentStartupPromptInput {
         ));
   }
 
+  public validateExternalRecordSessionBinding(input: EntityContextLoaderInput): Promise<void> {
+    return this.entityContextLoader.validateExternalRecordSessionBinding(input);
+  }
+
   public async resolve(
     request: AgentStartupPromptInputRequest,
     options: AgentStartupPromptInputResolveOptions = {},
@@ -417,6 +458,8 @@ export class AgentStartupPromptInput {
     try {
       loadedContext = await this.entityContextLoader.load({
         runEntity: request.runEntity,
+        ...(request.agentSessionId ? { agentSessionId: request.agentSessionId } : {}),
+        ...(request.conversationId ? { conversationId: request.conversationId } : {}),
         organizationId: request.organizationId,
         projectId: request.projectId,
         readRestriction: request.readRestriction,
@@ -441,18 +484,31 @@ export class AgentStartupPromptInput {
       boundary: 'entity_context_loader',
     });
 
-    const selector = entityPromptTemplateSelectorFor(loadedContext);
+    let selector = entityPromptTemplateSelectorFor(loadedContext);
+
+    const fallback =
+      selector.entityType === EntityPromptTemplateSelectorEntityType.ExternalRecord &&
+      selector.recordType !== undefined
+        ? { entityType: EntityPromptTemplateSelectorEntityType.ExternalRecord }
+        : undefined;
 
     const cachedTemplate = options.cachedTemplate ?? null;
     const cachedTemplateIsValid =
       cachedTemplate !== null &&
-      sameSelector(cachedTemplate.selector, selector) &&
+      (sameSelector(cachedTemplate.selector, selector) ||
+        (fallback !== undefined && sameSelector(cachedTemplate.selector, fallback))) &&
       (cachedTemplate.provenance.ownershipSource.scope ===
         EntityPromptTemplateCanonicalOwnershipScopeDtoScopeEnum.Canonical ||
         (cachedTemplate.provenance.ownershipSource.scope ===
           EntityPromptTemplateProjectOwnershipScopeDtoScopeEnum.Project &&
           cachedTemplate.provenance.ownershipSource.projectId === request.projectId));
 
+    const render = async (template: AgentStartupPromptTemplate): Promise<string> => {
+      const reports = await this.loadReports(request, template);
+      return renderStartupPromptTemplate(template, loadedContext, reports, this.logger);
+    };
+
+    let renderedInput: string;
     let template: AgentStartupPromptTemplate;
     if (cachedTemplateIsValid) {
       template = cachedTemplate;
@@ -464,6 +520,7 @@ export class AgentStartupPromptInput {
         revisionNumber: template.provenance.revisionNumber,
         boundary: 'effective_template_read',
       });
+      renderedInput = await render(template);
     } else {
       if (cachedTemplate !== null) {
         this.logger.debug('agent_startup_prompt_input.template_cache_invalid', {
@@ -531,12 +588,22 @@ export class AgentStartupPromptInput {
         entry,
         parsedSelector: effectiveTemplateSchema.shape.selector.safeParse(entry.effective.selector),
       }));
-      const matchingCatalogEntries = catalogEntriesWithParsedSelectors
-        .filter(
-          ({ parsedSelector }) =>
-            parsedSelector.success && sameSelector(parsedSelector.data, selector),
-        )
-        .map(({ entry }) => entry);
+      const entriesFor = (candidate: EntityPromptTemplateSelectorDto) =>
+        catalogEntriesWithParsedSelectors
+          .filter(
+            ({ parsedSelector }) =>
+              parsedSelector.success && sameSelector(parsedSelector.data, candidate),
+          )
+          .map(({ entry }) => entry);
+      let matchingCatalogEntries = entriesFor(selector);
+      if (fallback && matchingCatalogEntries.length === 0) {
+        this.logger.debug('agent_startup_prompt_input.external_record_template_fallback', {
+          selector,
+          reason: 'subtype_missing_from_catalog',
+        });
+        selector = fallback;
+        matchingCatalogEntries = entriesFor(selector);
+      }
       if (
         parsedCatalog.data.data.projectId !== request.projectId ||
         matchingCatalogEntries.length !== 1
@@ -601,130 +668,185 @@ export class AgentStartupPromptInput {
           UNUSABLE_DATA_RECOVERY,
         );
       }
-      const templateKey = matchingCatalogEntry.templateKey;
+      let templateKey = matchingCatalogEntry.templateKey;
 
-      let response: Awaited<
-        ReturnType<EntityPromptTemplatesApiClient['getEffectiveEntityPromptTemplate']>
-      >;
-      this.logger.debug('agent_startup_prompt_input.template_read_started', {
-        templateKey,
-        boundary: 'effective_template_read',
-      });
-      try {
-        response = await client.getEffectiveEntityPromptTemplate({
-          organizationId: request.organizationId,
-          projectId: request.projectId,
+      const [fallbackEntry, duplicateFallback] = fallback ? entriesFor(fallback) : [];
+      const selectFallback = (reason: string): boolean => {
+        if (!fallback || sameSelector(selector, fallback) || !fallbackEntry || duplicateFallback) {
+          return false;
+        }
+
+        this.logger.debug('agent_startup_prompt_input.external_record_template_fallback', {
           templateKey,
+          reason,
         });
-      } catch (error) {
-        this.logger.error('agent_startup_prompt_input.template_read_failed', {
+        selector = fallback;
+        templateKey = fallbackEntry.templateKey;
+        return true;
+      };
+
+      const resolveEffectiveTemplate = async (): Promise<AgentStartupPromptTemplate> => {
+        let response: Awaited<
+          ReturnType<EntityPromptTemplatesApiClient['getEffectiveEntityPromptTemplate']>
+        >;
+        this.logger.debug('agent_startup_prompt_input.template_read_started', {
           templateKey,
-          ...describeCause(error),
           boundary: 'effective_template_read',
         });
-        throw AgentStartupPromptInputError.from(
-          readFailure(error, 'the prompt template', this.auth.signInInstruction),
-          'effective_template_read',
-        );
-      }
+        try {
+          response = await client.getEffectiveEntityPromptTemplate({
+            organizationId: request.organizationId,
+            projectId: request.projectId,
+            templateKey,
+          });
+        } catch (error) {
+          if (
+            isAxiosError(error) &&
+            error.response?.status === 404 &&
+            selectFallback('subtype_not_found')
+          ) {
+            return resolveEffectiveTemplate();
+          }
 
-      const parsedResponse = effectiveTemplateResponseSchema.safeParse(response.data);
-      if (!parsedResponse.success) {
-        this.logger.error('agent_startup_prompt_input.template_response_malformed', {
-          ...describeSchemaIssues(parsedResponse.error),
-          templateKey,
-          boundary: 'effective_template_response',
-        });
-        throw new AgentStartupPromptInputError(
-          'The platform returned prompt template data this CLI cannot use.',
-          'effective_template_response',
-          UNUSABLE_DATA_RECOVERY,
-        );
-      }
+          this.logger.error('agent_startup_prompt_input.template_read_failed', {
+            templateKey,
+            ...describeCause(error),
+            boundary: 'effective_template_read',
+          });
+          throw AgentStartupPromptInputError.from(
+            readFailure(error, 'the prompt template', this.auth.signInInstruction),
+            'effective_template_read',
+          );
+        }
 
-      const effectiveTemplate = parsedResponse.data.data;
-      this.logger.debug('agent_startup_prompt_input.template_response_validated', {
-        templateKey: effectiveTemplate.templateKey,
-        ownershipSource: effectiveTemplate.ownershipSource.scope,
-        revisionId: effectiveTemplate.revisionId,
-        revisionNumber: effectiveTemplate.revisionNumber,
-        boundary: 'effective_template_response',
-      });
-      if (effectiveTemplate.templateKey !== templateKey) {
-        this.logger.error('agent_startup_prompt_input.template_key_mismatch', {
-          templateKey,
+        const parsedResponse = effectiveTemplateResponseSchema.safeParse(response.data);
+        if (!parsedResponse.success) {
+          this.logger.error('agent_startup_prompt_input.template_response_malformed', {
+            ...describeSchemaIssues(parsedResponse.error),
+            templateKey,
+            boundary: 'effective_template_response',
+          });
+          throw new AgentStartupPromptInputError(
+            'The platform returned prompt template data this CLI cannot use.',
+            'effective_template_response',
+            UNUSABLE_DATA_RECOVERY,
+          );
+        }
+
+        const effectiveTemplate = parsedResponse.data.data;
+        this.logger.debug('agent_startup_prompt_input.template_response_validated', {
+          templateKey: effectiveTemplate.templateKey,
           ownershipSource: effectiveTemplate.ownershipSource.scope,
           revisionId: effectiveTemplate.revisionId,
           revisionNumber: effectiveTemplate.revisionNumber,
           boundary: 'effective_template_response',
         });
-        throw new AgentStartupPromptInputError(
-          'The platform returned prompt template data this CLI cannot use.',
-          'effective_template_response',
-          UNUSABLE_DATA_RECOVERY,
-        );
-      }
-      if (!sameSelector(effectiveTemplate.selector, selector)) {
-        this.logger.error('agent_startup_prompt_input.template_selector_mismatch', {
-          templateKey,
-          requestedSelector: selector,
-          receivedSelector: effectiveTemplate.selector,
-          boundary: 'effective_template_response',
-        });
-        throw new AgentStartupPromptInputError(
-          'The platform returned prompt template data this CLI cannot use.',
-          'effective_template_response',
-          UNUSABLE_DATA_RECOVERY,
-        );
-      }
-      if (
-        effectiveTemplate.ownershipSource.scope ===
-          EntityPromptTemplateProjectOwnershipScopeDtoScopeEnum.Project &&
-        effectiveTemplate.ownershipSource.projectId !== request.projectId
-      ) {
-        this.logger.error('agent_startup_prompt_input.template_scope_mismatch', {
-          templateKey,
-          ownershipSource: effectiveTemplate.ownershipSource.scope,
-          revisionId: effectiveTemplate.revisionId,
-          revisionNumber: effectiveTemplate.revisionNumber,
-          boundary: 'effective_template_response',
-        });
-        throw new AgentStartupPromptInputError(
-          'The platform returned prompt template data this CLI cannot use.',
-          'effective_template_response',
-          UNUSABLE_DATA_RECOVERY,
-        );
-      }
-
-      const provenance: AgentStartupPromptTemplateProvenance = {
-        templateKey,
-        ownershipSource:
+        if (effectiveTemplate.templateKey !== templateKey) {
+          this.logger.error('agent_startup_prompt_input.template_key_mismatch', {
+            templateKey,
+            ownershipSource: effectiveTemplate.ownershipSource.scope,
+            revisionId: effectiveTemplate.revisionId,
+            revisionNumber: effectiveTemplate.revisionNumber,
+            boundary: 'effective_template_response',
+          });
+          throw new AgentStartupPromptInputError(
+            'The platform returned prompt template data this CLI cannot use.',
+            'effective_template_response',
+            UNUSABLE_DATA_RECOVERY,
+          );
+        }
+        if (!sameSelector(effectiveTemplate.selector, selector)) {
+          this.logger.error('agent_startup_prompt_input.template_selector_mismatch', {
+            templateKey,
+            requestedSelector: selector,
+            receivedSelector: effectiveTemplate.selector,
+            boundary: 'effective_template_response',
+          });
+          throw new AgentStartupPromptInputError(
+            'The platform returned prompt template data this CLI cannot use.',
+            'effective_template_response',
+            UNUSABLE_DATA_RECOVERY,
+          );
+        }
+        if (
           effectiveTemplate.ownershipSource.scope ===
-          EntityPromptTemplateProjectOwnershipScopeDtoScopeEnum.Project
-            ? {
-                ...effectiveTemplate.ownershipSource,
-                projectId: toOpenApiProjectId(effectiveTemplate.ownershipSource.projectId),
-              }
-            : effectiveTemplate.ownershipSource,
-        revisionId: effectiveTemplate.revisionId,
-        revisionNumber: effectiveTemplate.revisionNumber,
+            EntityPromptTemplateProjectOwnershipScopeDtoScopeEnum.Project &&
+          effectiveTemplate.ownershipSource.projectId !== request.projectId
+        ) {
+          this.logger.error('agent_startup_prompt_input.template_scope_mismatch', {
+            templateKey,
+            ownershipSource: effectiveTemplate.ownershipSource.scope,
+            revisionId: effectiveTemplate.revisionId,
+            revisionNumber: effectiveTemplate.revisionNumber,
+            boundary: 'effective_template_response',
+          });
+          throw new AgentStartupPromptInputError(
+            'The platform returned prompt template data this CLI cannot use.',
+            'effective_template_response',
+            UNUSABLE_DATA_RECOVERY,
+          );
+        }
+
+        const syntaxVersion = z
+          .nativeEnum(EntityPromptTemplateSyntaxVersion)
+          .safeParse(effectiveTemplate.syntaxVersion);
+        if (!syntaxVersion.success) {
+          if (selectFallback('subtype_syntax_unsupported')) {
+            return resolveEffectiveTemplate();
+          }
+
+          this.logger.error('agent_startup_prompt_input.template_syntax_unsupported', {
+            templateKey,
+            ...describeSchemaIssues(syntaxVersion.error),
+            boundary: 'effective_template_response',
+          });
+          throw new AgentStartupPromptInputError(
+            'The platform returned prompt template data this CLI cannot use.',
+            'effective_template_response',
+            UNUSABLE_DATA_RECOVERY,
+          );
+        }
+
+        const provenance: AgentStartupPromptTemplateProvenance = {
+          templateKey,
+          ownershipSource:
+            effectiveTemplate.ownershipSource.scope ===
+            EntityPromptTemplateProjectOwnershipScopeDtoScopeEnum.Project
+              ? {
+                  ...effectiveTemplate.ownershipSource,
+                  projectId: toOpenApiProjectId(effectiveTemplate.ownershipSource.projectId),
+                }
+              : effectiveTemplate.ownershipSource,
+          revisionId: effectiveTemplate.revisionId,
+          revisionNumber: effectiveTemplate.revisionNumber,
+        };
+        return {
+          templateKey,
+          selector: effectiveTemplate.selector,
+          syntaxVersion: syntaxVersion.data,
+          content: effectiveTemplate.content,
+          provenance,
+        };
       };
-      template = {
-        templateKey,
-        selector: effectiveTemplate.selector,
-        syntaxVersion: effectiveTemplate.syntaxVersion,
-        content: effectiveTemplate.content,
-        provenance,
-      };
+
+      template = await resolveEffectiveTemplate();
+      try {
+        renderedInput = await render(template);
+      } catch (error) {
+        if (
+          !(error instanceof AgentStartupPromptInputError) ||
+          !(error.cause instanceof EntityPromptTemplateRenderError) ||
+          error.cause.boundary !== 'unsupported_path' ||
+          !selectFallback('subtype_substitution_unsupported')
+        ) {
+          throw error;
+        }
+
+        template = await resolveEffectiveTemplate();
+        renderedInput = await render(template);
+      }
     }
 
-    const reports = await this.loadReports(request, template);
-    const renderedInput = renderStartupPromptTemplate(
-      template,
-      loadedContext,
-      reports,
-      this.logger,
-    );
     this.logger.info('agent_startup_prompt_input.resolved', {
       templateKey: template.templateKey,
       ownershipSource: template.provenance.ownershipSource.scope,

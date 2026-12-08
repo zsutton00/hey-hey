@@ -802,6 +802,28 @@ components:
             $ref: "#/components/schemas/LocalStagedBrowserTabOpenErrorResponse"
 
   schemas:
+    RunCreatePayloadExternalRecordAgent:
+      type: object
+      additionalProperties: false
+      required: [promptType, entity, userMessage]
+      properties:
+        promptType:
+          type: string
+          enum: [external_record_agent]
+        entity:
+          type: object
+          additionalProperties: false
+          required: [entityType, entityId]
+          properties:
+            entityType:
+              type: string
+              enum: [EXTERNAL_RECORD]
+            entityId:
+              $ref: "../schemas/run-entity.yaml#/RunEntityReference/properties/entityId"
+        userMessage:
+          type: string
+          minLength: 1
+
     LocalRunToolCallsLatestTurnRequest:
       type: object
       additionalProperties: false

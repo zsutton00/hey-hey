@@ -15,6 +15,7 @@ import {
   listSessionMethods,
 } from "../../agents/coordination/sessionMethodRegistry";
 import { useProjectModeCatalog } from "../../data/hooks/useProjectModeCatalog";
+import { useDesignCoverage } from "../../data/hooks/useDesignCoverage";
 import { useFocalFeatureIds } from "../../data/hooks/useFocalFeatureIds";
 import { ProjectModePlace } from "../../api";
 import { useModalService } from "../../contexts/ModalService";
@@ -86,7 +87,7 @@ export const AgenticSetupSection = ({
       ? methods.filter((method) => method !== "plan")
       : methods;
   }, [taskData, workItemTypeDefinition]);
-  const focalFeatureIds = useFocalFeatureIds({
+  const focalFeatures = useFocalFeatureIds({
     organizationId,
     projectId,
     workItem: taskData ?? null,
@@ -96,7 +97,14 @@ export const AgenticSetupSection = ({
     projectId,
     place: ProjectModePlace.CodingSession,
     effectiveWorkItemTypeKey: workItemTypeDefinition?.key ?? null,
-    focalFeatureIds,
+    focalFeatureIds: focalFeatures.featureIds,
+  });
+  const offersDesign = compatibleSessionMethods.includes("design");
+  const designCoverage = useDesignCoverage({
+    organizationId,
+    projectId,
+    workItem: offersDesign ? taskData : null,
+    focalFeatures,
   });
   const {
     setup,
@@ -235,6 +243,9 @@ export const AgenticSetupSection = ({
         onPromptReasoningEffortChange={setup.selectReasoningEffort}
         onPromptFastModeChange={setup.selectFastMode}
         taskData={taskData}
+        designCoverage={
+          designCoverage.status === "ready" ? designCoverage : null
+        }
         machines={machines}
         machineMode={mode}
         selectedMachineId={selectedMachine?.machineId ?? null}

@@ -1,0 +1,408 @@
+name: Windows x64 desktop runtime
+
+# Run manually before a Windows desktop release or after changing
+# scripts/desktop-runtime. A run with an installer version also builds a release
+# candidate signed through Azure Artifact Signing. Pushing a windows-test/** branch
+# builds a private test installer signed with a throwaway self-signed certificate.
+#
+# The Valkey-compatible server is accepted only when the API's Lua and pub/sub
+# suite passes against it on Windows. The same suite runs against upstream
+# Valkey 7.2.16 on Linux as the reference.
+on:
+  push:
+    branches: ["windows-test/**"]
+  workflow_dispatch:
+    inputs:
+      installer_version:
+        description: Optional three-part version for a signed release candidate
+        type: string
+      update_channel:
+        description: Release channel the candidate checks for updates (staging builds a test baseline)
+        type: choice
+        options: [production, staging]
+        default: production
+
+permissions:
+  contents: read
+
+env:
+  # Build files of a public repository can be downloaded by any GitHub user, so
+  # installers leave the runner encrypted to this certificate. Only the owner
+  # holds its private key.
+  ARTIFACT_CERTIFICATE: |
+    -----BEGIN CERTIFICATE-----
+    MIIDujCCAiICCQCAf1he532OrzANBgkqhkiG9w0BAQsFADAfMR0wGwYDVQQDDBRo
+    ZXloZXktdGVzdC1hcnRpZmFjdDAeFw0yNjEyMDUxMzMzMTZaFw0yNzAxMDQxMzMz
+    MTZaMB8xHTAbBgNVBAMMFGhleWhleS10ZXN0LWFydGlmYWN0MIIBojANBgkqhkiG
+    9w0BAQEFAAOCAY8AMIIBigKCAYEAo3L3cmmvFlDj4Hd71NeGKMaM5X5qOronEXjX
+    6cwvcYQEU/o+vjd1fqxXiQjn3AKFMZBZD0taVOGT0vWyWdQXQP7H1US8YFYcOr2w
+    ZGBGRuAdabbAxLWfD0EExq/5KYtJX8xW1KbxRfAsaFc5BXPKMA4u4kayQfQ1aW2T
+    86to+k5/pFRdxcfP3wfG0RWwBAh8gdyNaKans0UWEDPywMi6VtnjLXwbIJ4Jwf9l
+    O1YrdgSif/vf8crcxk8Xv+mhFmJrNV1+lBiIk+6IyoR8ljMcytwy9BSoGveRLNbj
+    +SRcaKYCSSWc0xmLNdGN2wBVDNK/Y6KZs/C/bhifilUZ1OPZgChQmRoMdlxARKUm
+    EpYqvF3QIKioVHiDZ0Gax9AW75611KDFj2JPw36W3MRiSjPCMLEkcExVC1FSt9ir
+    /qPjx1NnB+dt89DF8o1EDIVG3/VPbgQJlg89Dze5oendDq8SfdRF0pB+O7mCeMiQ
+    m1HHGJG9Mhtf5/Kprvc3mL7W936HAgMBAAEwDQYJKoZIhvcNAQELBQADggGBAJV2
+    cHSgfPMVbSddVfOroroDDXdmEi6mFMHuNYNmKkpJjU8LmVMcFHQTMo5Z23nGYTwh
+    ciYdSF3hYW0fZ1EC/SX6fbJd4v37Q9UzIGU56wxVDmePGafg2sgTyCjGllK37dex
+    fSLr6MpnxVogn9zXJj4PfYH86TiU6Iis2E0z5kNudYoSlUgwcV2PlDTwxOx0jMSx
+    TouQQCyG6FqeS7kJOe4rTJcsyLwonYh6WdGliELCbwG3K5u+muhE0X1hIlchRkQz
+    4I2MUUc4Dl920QzOrVKEXxZPmuHh/wOdA1P/+qwjJ8u4JzVvwXCY48u4U9IeWMgl
+    cm0kgEGwa9j3Z/SpIG7iBjGSKRcjOdJnEITbJ4HT2vdI7u7lewUx4zr8xHtBzOzm
+    /YXaIDHd4fWRagMzj3MlKTir4QBZgB6YJssZry3NW3yOny/eD/2NKZL/GdyTM80A
+    D4exaQiR+94cKptW7cAmnEA41hY6bToegfwa/nqo9uyEAt+xOsRfUNJ7+PFOAg==
+    -----END CERTIFICATE-----
+  CONFORMANCE_TESTS: >-
+    src/core/redis/__tests__/valkey-compatibility.redis.integration.test.ts
+    src/core/websockets/__tests__/browser-session-eviction.redis.integration.test.ts
+    src/core/websockets/__tests__/websocket-bridge.redis.integration.test.ts
+
+jobs:
+  contracts:
+    uses: ./.github/workflows/generate-contracts.yml
+
+  reference-valkey:
+    needs: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      valkey:
+        image: valkey/valkey:7.2.16
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter hey-hey-api exec prisma generate
+      - run: pnpm --filter @hey-hey/contracts build:unlocked
+      - name: API Lua and pub/sub against upstream Valkey 7.2.16
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6379
+          REDIS_URL: redis://127.0.0.1:6379
+        run: pnpm exec jest --runInBand --runTestsByPath $CONFORMANCE_TESTS
+
+  windows-runtime:
+    needs: contracts
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      # Workspace lifecycle scripts include POSIX shell syntax.
+      npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: |
+          python -m pip install meson==1.6.1 ninja==1.11.1.3
+          $zip = Join-Path $env:RUNNER_TEMP 'winflexbison.zip'
+          Invoke-WebRequest -OutFile $zip -MaximumRetryCount 3 -TimeoutSec 120 `
+            https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip
+          if ((Get-FileHash $zip).Hash -ne '8d324b62be33604b2c45ad1dd34ab93d722534448f55a16ca7292de32b6ac135') {
+            throw 'CHECKSUM_MISMATCH: winflexbison'
+          }
+          Expand-Archive $zip "$env:RUNNER_TEMP\winflexbison"
+          "$env:RUNNER_TEMP\winflexbison" >> $env:GITHUB_PATH
+          $toolchain = (Select-String -Path apps/graph-search/rust-toolchain.toml -Pattern '^channel = "(.+)"').Matches[0].Groups[1].Value
+          rustup toolchain install $toolchain --profile minimal --target x86_64-pc-windows-msvc
+      - name: Build the runtime
+        timeout-minutes: 60
+        run: pwsh scripts/desktop-runtime/build-win32.ps1 "$env:RUNNER_TEMP\runtime"
+      - name: Fetch the pinned model
+        shell: bash
+        run: bash apps/graph-search/scripts/fetch-model.sh "$RUNNER_TEMP/model"
+      - name: Smoke-test the relocated runtime
+        env:
+          # Keeps retained smoke evidence where the log upload finds it.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: node scripts/desktop-runtime/smoke.mjs "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\model"
+      - name: Desktop process containment on Windows
+        run: node --test apps/desktop/test/platform.test.ts
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter hey-hey-api exec prisma generate
+      - run: pnpm --filter @hey-hey/contracts build:unlocked
+      # Started in the same step: a server started in an earlier step did not survive it.
+      - name: API Lua and pub/sub against the bundled server
+        timeout-minutes: 10
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          VALKEY_COMPATIBILITY_URL: redis://127.0.0.1:6390
+          REDIS_URL: redis://127.0.0.1:6390
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'valkey data'
+          New-Item -ItemType Directory $data | Out-Null
+          # Its own hidden console, so the server outlives this step's console.
+          $server = Start-Process -PassThru -WindowStyle Hidden `
+            -FilePath "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-server.exe" `
+            -ArgumentList '--bind', '127.0.0.1', '--port', '6390', '--save', '""', '--appendonly', 'no', '--dir', "`"$data`"" `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'valkey.log')
+          "VALKEY_PID=$($server.Id)" >> $env:GITHUB_ENV
+          for ($i = 0; $i -lt 50; $i++) {
+            if ((& "$env:RUNNER_TEMP\runtime\valkey\bin\valkey-cli.exe" -p 6390 PING) -eq 'PONG') { break }
+            Start-Sleep -Milliseconds 200
+          }
+          if ($server.HasExited) {
+            Get-Content "$env:RUNNER_TEMP\valkey.log"
+            throw "The bundled Valkey server $($server.Id) exited before the tests"
+          }
+          pnpm exec jest --runInBand --forceExit --runTestsByPath $env:CONFORMANCE_TESTS.Split(' ')
+      - name: Accept a bundled Valkey server that has already exited
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
+          $early = Start-Process -PassThru -NoNewWindow `
+            -FilePath "$runtime\valkey\bin\valkey-server.exe" `
+            -ArgumentList '--bind', '127.0.0.1', '--port', '6391', '--save', '""', '--appendonly', 'no'
+          for ($i = 0; $i -lt 50 -and (& "$runtime\valkey\bin\valkey-cli.exe" -p 6391 PING) -ne 'PONG'; $i++) {
+            Start-Sleep -Milliseconds 200
+          }
+          & "$runtime\valkey\bin\valkey-cli.exe" -p 6391 SHUTDOWN NOSAVE
+          if (-not $early.WaitForExit(10000)) { throw 'The early-exit Valkey server did not stop' }
+          & scripts/desktop-runtime/stop-valkey.ps1 -ProcessId $early.Id -Runtime $runtime -Port 6391
+      - name: Stop the bundled Valkey server with its shutdown command
+        if: always() && env.VALKEY_PID != ''
+        run: scripts/desktop-runtime/stop-valkey.ps1 -ProcessId $env:VALKEY_PID -Runtime "$env:RUNNER_TEMP\runtime" -Port 6390
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-runtime-win32-x64
+          path: ${{ runner.temp }}/runtime
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure() || cancelled()
+        with:
+          name: windows-runtime-logs
+          path: |
+            ${{ runner.temp }}/valkey.log
+            ${{ runner.temp }}/Hey Hey smoke*/*.log
+
+  private-installer:
+    if: inputs.installer_version != ''
+    needs: [contracts, reference-valkey, windows-runtime]
+    # The Azure federated credential trusts only tokens issued to this environment.
+    environment: windows-signing
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DESKTOP_VERSION: ${{ inputs.installer_version }}
+      CANDIDATE: heyhey-windows-candidate-${{ inputs.installer_version }}-win32-x64
+      # Built into the app; recorded in build.json and candidate.json as updateChannel.
+      HEYHEY_DESKTOP_UPDATE_URL: ${{ inputs.update_channel == 'staging' && 'https://staging.heyhey.dev/desktop/windows/releases.json' || 'https://heyhey.dev/desktop/windows/releases.json' }}
+      HEYHEY_WINDOWS_TIMESTAMP_URL: ${{ vars.HEYHEY_WINDOWS_TIMESTAMP_URL }}
+      # Read by the Artifact Signing dlib; the signing hook refreshes the token file per SignTool run.
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      NODE_OPTIONS: --max-old-space-size=4096
+      npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+    steps:
+      # Fails in seconds when the federated credential or environment variables are wrong,
+      # before the build spends most of an hour.
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: actions/download-artifact@v4
+        with:
+          name: heyhey-runtime-win32-x64
+          path: ${{ runner.temp }}/runtime
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The Artifact Signing dlib runs on .NET 10.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the installer compiler and Artifact Signing client
+        env:
+          SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          $missing = @('AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'HEYHEY_WINDOWS_TIMESTAMP_URL',
+            'SIGNING_ENDPOINT', 'SIGNING_ACCOUNT', 'SIGNING_PROFILE') |
+            Where-Object { !(Get-Item "env:$_" -ErrorAction SilentlyContinue).Value }
+          if ($missing) {
+            throw "Set these variables in the windows-signing environment: $($missing -join ', ')"
+          }
+          choco install nsis --version 3.10 --no-progress -y
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+
+          $package = Join-Path $env:RUNNER_TEMP 'artifact-signing-client.zip'
+          Invoke-WebRequest -OutFile $package -MaximumRetryCount 3 -TimeoutSec 120 `
+            https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg
+          if ((Get-FileHash $package).Hash -ne '35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a') {
+            throw 'CHECKSUM_MISMATCH: Microsoft.ArtifactSigning.Client 1.0.151'
+          }
+          $client = Join-Path $env:RUNNER_TEMP 'artifact-signing-client'
+          Expand-Archive $package $client
+          $metadata = Join-Path $env:RUNNER_TEMP 'artifact-signing.json'
+          # Only workload identity, so a wrong federated credential fails instead of trying other sign-ins.
+          ConvertTo-Json @{
+            Endpoint = $env:SIGNING_ENDPOINT
+            CodeSigningAccountName = $env:SIGNING_ACCOUNT
+            CertificateProfileName = $env:SIGNING_PROFILE
+            ExcludeCredentials = @(
+              'EnvironmentCredential', 'ManagedIdentityCredential', 'SharedTokenCacheCredential',
+              'VisualStudioCredential', 'VisualStudioCodeCredential', 'AzureCliCredential',
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential'
+            )
+          } | Set-Content -LiteralPath $metadata
+
+          "HEYHEY_WINDOWS_SIGNTOOL=$($signTool.FullName)" >> $env:GITHUB_ENV
+          "HEYHEY_WINDOWS_SIGNING_DLIB=$client\bin\x64\Azure.CodeSigning.Dlib.dll" >> $env:GITHUB_ENV
+          "HEYHEY_WINDOWS_SIGNING_METADATA=$metadata" >> $env:GITHUB_ENV
+          "AZURE_FEDERATED_TOKEN_FILE=$env:RUNNER_TEMP\azure-federated-token" >> $env:GITHUB_ENV
+      - run: pnpm install --frozen-lockfile
+      - name: Build the signed installer
+        run: |
+          pnpm --dir apps/desktop run package:windows $env:DESKTOP_VERSION "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\$env:CANDIDATE"
+      - name: Verify the signed setup executable
+        run: pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\$env:CANDIDATE" -InstallerOnly
+      - name: Encrypt the candidate and record its evidence
+        shell: bash
+        env:
+          REVISION: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          printf '%s' "$ARTIFACT_CERTIFICATE" > artifact.crt
+          tar -cf "$CANDIDATE.tar" -C "$CANDIDATE" .
+          openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER \
+            -in "$CANDIDATE.tar" -out "$CANDIDATE.tar.cms" artifact.crt
+          mkdir upload
+          mv "$CANDIDATE.tar.cms" upload/
+          # Readable without the key, so promotion can match the retained bytes before decrypting.
+          jq -n \
+            --slurpfile build "$CANDIDATE/build.json" \
+            --slurpfile signatures "$CANDIDATE/signatures.json" \
+            --arg revision "$REVISION" \
+            --arg run "$RUN_URL" \
+            --arg archive "$CANDIDATE.tar.cms" \
+            --arg tarSha256 "$(sha256sum "$CANDIDATE.tar" | cut -d' ' -f1)" \
+            --arg archiveSha256 "$(sha256sum "upload/$CANDIDATE.tar.cms" | cut -d' ' -f1)" \
+            '$build[0] + {
+              workflowRevision: $revision,
+              workflowRun: $run,
+              archive: $archive,
+              tarSha256: $tarSha256,
+              archiveSha256: $archiveSha256,
+              publisher: $signatures[0].publisher,
+              signedFiles: ($signatures[0].files | length)
+            }' > upload/candidate.json
+          # Compare inside jq: native Windows jq ends -r output with CRLF, which bash would keep.
+          if ! jq -e --arg revision "$REVISION" '.revision == $revision' upload/candidate.json > /dev/null; then
+            echo "Built revision $(jq -c .revision upload/candidate.json) differs from the run revision $REVISION" >&2
+            exit 1
+          fi
+          cat upload/candidate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/upload/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  test-installer:
+    if: startsWith(github.ref, 'refs/heads/windows-test/')
+    needs: [contracts, reference-valkey, windows-runtime]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DESKTOP_VERSION: 0.0.${{ github.run_number }}
+      HEYHEY_DESKTOP_UPDATE_URL: https://staging.heyhey.dev/desktop/windows/releases.json
+      HEYHEY_WINDOWS_TIMESTAMP_URL: http://timestamp.digicert.com
+      NODE_OPTIONS: --max-old-space-size=4096
+      npm_config_script_shell: C:\Program Files\Git\bin\bash.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/restore-contracts
+      - uses: actions/download-artifact@v4
+        with:
+          name: heyhey-runtime-win32-x64
+          path: ${{ runner.temp }}/runtime
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install the installer compiler and create a test certificate
+        run: |
+          choco install nsis --version 3.10 --no-progress -y
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert `
+            -Subject 'CN=Hey Hey Test (not for release)' -CertStoreLocation Cert:\CurrentUser\My
+          $public = Join-Path $env:RUNNER_TEMP 'heyhey-test-signing.cer'
+          Export-Certificate -Cert $certificate -FilePath $public | Out-Null
+          Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          "HEYHEY_WINDOWS_SIGNTOOL=$($signTool.FullName)" >> $env:GITHUB_ENV
+          "HEYHEY_WINDOWS_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+      - run: pnpm install --frozen-lockfile
+      - name: Build the test-signed installer
+        run: |
+          pnpm --dir apps/desktop run package:windows $env:DESKTOP_VERSION "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\heyhey-windows-test"
+      - name: Verify the installer and the installed release
+        run: |
+          pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\heyhey-windows-test"
+          Copy-Item "$env:RUNNER_TEMP\heyhey-test-signing.cer" "$env:RUNNER_TEMP\heyhey-windows-test"
+      - name: Encrypt the test installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          printf '%s' "$ARTIFACT_CERTIFICATE" > artifact.crt
+          tar -cf heyhey-windows-test.tar -C heyhey-windows-test .
+          openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER \
+            -in heyhey-windows-test.tar -out heyhey-windows-test.tar.cms artifact.crt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heyhey-windows-TEST-SIGNED-ENCRYPTED-win32-x64
+          path: ${{ runner.temp }}/heyhey-windows-test.tar.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

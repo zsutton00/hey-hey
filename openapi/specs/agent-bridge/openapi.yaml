@@ -256,6 +256,8 @@ components:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayload
     RunCreatePayloadStartupSession:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadStartupSession
+    RunCreatePayloadExternalRecordAgent:
+      $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadExternalRecordAgent
     RunCreatePayloadEntityConversation:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadEntityConversation
     RunCreatePayloadGoalPm:
@@ -402,6 +404,10 @@ components:
       $ref: ../schemas/trigger-payloads.yaml#/TaskMonitorPromptPayload
     UserMessagePromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/UserMessagePromptPayload
+    WorkflowInputPromptPayload:
+      $ref: ../schemas/trigger-payloads.yaml#/WorkflowInputPromptPayload
+    ReviewedCodingPlan:
+      $ref: ../schemas/trigger-payloads.yaml#/ReviewedCodingPlan
     RepositoryFeatureEnrichmentPromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/RepositoryFeatureEnrichmentPromptPayload
     RepositoryFeatureEnrichmentRequest:
@@ -476,6 +482,18 @@ components:
       $ref: ../schemas/tasks.yaml#/TrackedEntitySnapshot
     TaskMonitorExecutionDefinition:
       $ref: ../schemas/work-items.yaml#/TaskMonitorExecutionDefinition
+    TaskMonitorFollowUp:
+      $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUp
+    TaskMonitorFollowUpKind:
+      $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpKind
+    TaskMonitorFollowUpState:
+      $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpState
+    TaskMonitorFollowUpEvidence:
+      $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpEvidence
+    TaskMonitorFollowUpRejectionCode:
+      $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpRejectionCode
+    WorkItemSectionRevisionConflictCode:
+      $ref: ../schemas/work-items.yaml#/WorkItemSectionRevisionConflictCode
     TaskMonitorExecutionNodeLaunchConfiguration:
       $ref: ../schemas/work-items.yaml#/TaskMonitorExecutionNodeLaunchConfiguration
     TaskMonitorRuntimeSelection:
@@ -518,6 +536,8 @@ components:
       $ref: ../schemas/conversations.yaml#/AgentTriggerStartRun
     AgentTriggerUserMessage:
       $ref: ../schemas/conversations.yaml#/AgentTriggerUserMessage
+    AgentTriggerWorkflowInput:
+      $ref: ../schemas/conversations.yaml#/AgentTriggerWorkflowInput
     ExternalAgentActionSchemas:
       $ref: ../schemas/conversations.yaml#/ExternalAgentActionSchemas
     PlanShapingProposedStagesCompletionPayload:
@@ -2190,6 +2210,48 @@ components:
           APPROVE_PERMISSION: "#/components/schemas/LocalTaskMonitorApprovePermissionDecision"
           DENY_PERMISSION: "#/components/schemas/LocalTaskMonitorDenyPermissionDecision"
           ESCALATE_PERMISSION: "#/components/schemas/LocalTaskMonitorEscalatePermissionDecision"
+    LocalTaskMonitorRecordFollowUpEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - kind
+        - key
+        - summary
+        - whyNotBlocking
+        - settledBy
+        - evidence
+      properties:
+        action:
+          type: string
+          enum: [RECORD_FOLLOW_UP]
+        kind:
+          $ref: "#/components/schemas/TaskMonitorFollowUpKind"
+        key:
+          type: string
+          maxLength: 64
+          pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+          description: >-
+            Short stable name of the check or problem. The same source Task, kind and key is the same follow-up,
+            however it is worded.
+        summary:
+          type: string
+          minLength: 1
+          description: What the follow-up is.
+        whyNotBlocking:
+          type: string
+          minLength: 1
+        settledBy:
+          type: string
+          minLength: 1
+          description: What would settle it.
+        evidence:
+          type: string
+          minLength: 1
+          description: What showed it.
+      description: >-
+        Saves a follow-up for the user on the monitor. It is not a decision: it may be sent several times before the
+        decision and leaves the machine state unchanged.
     LocalTaskMonitorEventActor:
       type: string
       enum:
@@ -2212,7 +2274,9 @@ components:
             - SEND
           description: LIST returns the events the monitor accepts now. SEND submits one agent event.
         event:
-          $ref: "#/components/schemas/LocalTaskMonitorCoordinatorDecision"
+          oneOf:
+            - $ref: "#/components/schemas/LocalTaskMonitorCoordinatorDecision"
+            - $ref: "#/components/schemas/LocalTaskMonitorRecordFollowUpEvent"
       description: Input of the monitor agent's one tool for acting on the Task Monitor state machine.
     LocalTaskMonitorLegalEvent:
       type: object
@@ -2976,6 +3040,14 @@ components:
         rationale:
           type: string
           minLength: 1
+        followUpIds:
+          type: array
+          description: >-
+            Saved follow-ups for the checks this acceptance leaves unperformed. The Task is completed only once each
+            one is saved on the monitor.
+          items:
+            type: string
+            minLength: 1
     LocalTaskMonitorWaitDecision:
       type: object
       additionalProperties: false

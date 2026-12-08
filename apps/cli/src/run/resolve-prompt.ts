@@ -34,6 +34,7 @@ import type { SessionRoleGuidance } from '../agents/session-role-guidance/sessio
 import type { WorkItemTypeDefinitionDto } from '@hey-hey/contracts/api/models';
 import type { FullEntityContextDto } from '@hey-hey/contracts/api/models';
 import type { ReportChainEntry } from './types';
+import type { RunEntityReference } from '@hey-hey/contracts/agent-bridge';
 import type { RecoverableTurnCheckpoint, ServiceScopeContinuation } from '../session/types';
 import type {
   CachedProviderSessionStartupSegments,
@@ -228,6 +229,8 @@ export interface ResolvePromptResult {
   consumedPreviousProviderSession: boolean;
   /** Authoritative startup projection to retain on the Run and pass to runners. */
   startupPromptInput?: AgentStartupPromptInputResult;
+  /** True when a resumed Turn could not reload the Run's lost copy of that projection. */
+  startupContextRestoreFailed?: true;
   /** Stable effective template retained independently from the rendered projection. */
   startupPromptTemplate?: AgentStartupPromptTemplate;
   /** Cache-aware semantic parts for a fresh provider session. */
@@ -287,6 +290,43 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
   let requestStartupPromptInputRefresh = false;
   let loadedStartupPromptInputThisTurn = false;
 
+  const entity = run.entity;
+  const hasStartupFocalEntity =
+    entity !== null && isEntityPromptTemplateFocalType(entity.entityType);
+
+  const allowedWorkItemTypeKeys = handler.eligibleWorkItemTypeKeys;
+
+  const loadStartupPromptInput = async (
+    focalEntity: RunEntityReference,
+  ): Promise<AgentStartupPromptInputResult> => {
+    const organizationId = run.contextMetadata?.organizationId;
+    const projectId = run.contextMetadata?.projectId;
+    if (!organizationId || !projectId) {
+      throw new AgentStartupPromptInputError(
+        'This session is missing its organization or project.',
+        'entity_context_loader',
+      );
+    }
+    const request: AgentStartupPromptInputRequest = {
+      runEntity: focalEntity,
+      ...(focalEntity.entityType === 'EXTERNAL_RECORD' && run.contextMetadata?.agentSessionId
+        ? {
+            agentSessionId: run.contextMetadata.agentSessionId,
+            ...(run.conversationId ? { conversationId: run.conversationId } : {}),
+          }
+        : {}),
+      organizationId,
+      projectId,
+      readRestriction: handlerDeps.readRestriction,
+      ...(runState.reportHistory?.length ? { reportChain: runState.reportHistory } : {}),
+    };
+    return runState.startupPromptTemplate
+      ? handlerDeps.startupPromptInput.resolve(request, {
+          cachedTemplate: runState.startupPromptTemplate,
+        })
+      : handlerDeps.startupPromptInput.resolve(request);
+  };
+
   const resolveStartupPromptInput = async (
     payload: LocalAnyPromptPayload | undefined,
     forceRefresh = false,
@@ -298,34 +338,38 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
       forceRefresh ||
       args.refreshStartupPromptInput === true ||
       (args.providerSessionDecision !== undefined && args.providerSessionDecision !== 'resume');
+    const ordinaryResume = args.providerSessionDecision === 'resume' && !shouldRefresh;
+    // A matching provider owner could only mint after its work-item eligibility check.
+    const reuseProviderAdmission =
+      ordinaryResume &&
+      entity?.entityType === 'TASK' &&
+      run.provider_session_agent_id === handler.id;
     let startupPromptInput = shouldRefresh ? null : (runState.startupPromptInput ?? null);
-    const entity = run.entity;
-    if (
-      startupPromptInput === null &&
-      entity !== null &&
-      isEntityPromptTemplateFocalType(entity.entityType)
-    ) {
-      const organizationId = run.contextMetadata?.organizationId;
-      const projectId = run.contextMetadata?.projectId;
-      if (!organizationId || !projectId) {
-        throw new AgentStartupPromptInputError(
-          'This session is missing its organization or project.',
-          'entity_context_loader',
+    if (startupPromptInput === null && !ordinaryResume && hasStartupFocalEntity) {
+      loadedStartupPromptInputThisTurn = true;
+      startupPromptInput = await loadStartupPromptInput(entity);
+    }
+
+    if (allowedWorkItemTypeKeys !== undefined && !reuseProviderAdmission) {
+      const loadedEntity = startupPromptInput?.loadedEntityContext?.entity;
+      const resolvedWorkItemTypeKey =
+        loadedEntity && 'type' in loadedEntity && typeof loadedEntity.type === 'string'
+          ? loadedEntity.type
+          : null;
+      if (resolvedWorkItemTypeKey === null) {
+        throw new LocalAgentApiError(
+          'INVALID_REQUEST',
+          `Handler "${handler.id}" requires an authoritative work-item type key.`,
+          400,
         );
       }
-      const request: AgentStartupPromptInputRequest = {
-        runEntity: entity,
-        organizationId,
-        projectId,
-        readRestriction: handlerDeps.readRestriction,
-        ...(runState.reportHistory?.length ? { reportChain: runState.reportHistory } : {}),
-      };
-      loadedStartupPromptInputThisTurn = true;
-      startupPromptInput = runState.startupPromptTemplate
-        ? await handlerDeps.startupPromptInput.resolve(request, {
-            cachedTemplate: runState.startupPromptTemplate,
-          })
-        : await handlerDeps.startupPromptInput.resolve(request);
+      if (!allowedWorkItemTypeKeys.includes(resolvedWorkItemTypeKey)) {
+        throw new LocalAgentApiError(
+          'INVALID_REQUEST',
+          `Handler "${handler.id}" does not accept work-item type "${resolvedWorkItemTypeKey}".`,
+          400,
+        );
+      }
     }
 
     return {
@@ -338,9 +382,37 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
 
   let startupPromptInputResult: AgentStartupPromptInputResult | null =
     runState.startupPromptInput ?? null;
+  let startupContextRestoreFailed = false;
   const payloadForPrompt = input.payload;
   const startup = await resolveStartupPromptInput(input.payload);
   startupPromptInputResult = startup.startupPromptInput;
+  // A resumed provider session already holds the focal context, but a Run reloaded after a
+  // CLI restart or idle eviction has lost the copy its tools and checks read. Reload that
+  // copy without making the message depend on it. External Record conversations never reload.
+  if (
+    startupPromptInputResult === null &&
+    args.providerSessionDecision === 'resume' &&
+    hasStartupFocalEntity &&
+    entity.entityType !== 'EXTERNAL_RECORD'
+  ) {
+    const logFields = {
+      runId: run.agentic_session_id,
+      promptType: handler.promptType,
+      entityType: entity.entityType,
+      entityId: entity.entityId,
+    };
+    try {
+      startupPromptInputResult = await loadStartupPromptInput(entity);
+      handlerDeps.logger.debug('local.run.prompt.resume_context_restored', logFields);
+    } catch (error) {
+      startupContextRestoreFailed = true;
+      handlerDeps.logger.warn('local.run.prompt.resume_context_restore_failed', {
+        ...logFields,
+        ...(error instanceof AgentStartupPromptInputError ? { boundary: error.boundary } : {}),
+        error,
+      });
+    }
+  }
   if (startupPromptInputResult?.loadedEntityContext) {
     handlerCtx.loadedEntityContext = startupPromptInputResult.loadedEntityContext;
   }
@@ -353,29 +425,6 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
     : null;
   if (args.onStartupPromptInputResolved) {
     await args.onStartupPromptInputResolved(startupPromptInputResult);
-  }
-
-  const allowedWorkItemTypeKeys = handler.eligibleWorkItemTypeKeys;
-  if (allowedWorkItemTypeKeys !== undefined) {
-    const loadedEntity = startupPromptInputResult?.loadedEntityContext?.entity;
-    const resolvedWorkItemTypeKey =
-      loadedEntity && 'type' in loadedEntity && typeof loadedEntity.type === 'string'
-        ? loadedEntity.type
-        : null;
-    if (resolvedWorkItemTypeKey === null) {
-      throw new LocalAgentApiError(
-        'INVALID_REQUEST',
-        `Handler "${handler.id}" requires an authoritative work-item type key.`,
-        400,
-      );
-    }
-    if (!allowedWorkItemTypeKeys.includes(resolvedWorkItemTypeKey)) {
-      throw new LocalAgentApiError(
-        'INVALID_REQUEST',
-        `Handler "${handler.id}" does not accept work-item type "${resolvedWorkItemTypeKey}".`,
-        400,
-      );
-    }
   }
 
   const prepareForPrompt = async (): Promise<unknown> => {
@@ -399,7 +448,7 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
       : prepareResult.payload;
     if (
       requestStartupPromptInputRefresh &&
-      startupPromptInputResult !== null &&
+      hasStartupFocalEntity &&
       !loadedStartupPromptInputThisTurn
     ) {
       providerSessionWillMint = true;
@@ -463,6 +512,10 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
       (injection ?? '')
     );
   };
+
+  if (args.providerSessionDecision === 'resume') {
+    await handler.validateProviderSessionResume?.(run, handlerDeps);
+  }
 
   if (deferChildPrompt) {
     promptTypeChanged = !runState.isFirstTurn && runState.currentPromptType !== input.promptType;
@@ -682,6 +735,7 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
     isSubagentOwned,
     consumedPreviousProviderSession,
     ...(startupPromptInputResult ? { startupPromptInput: startupPromptInputResult } : {}),
+    ...(startupContextRestoreFailed ? { startupContextRestoreFailed } : {}),
     ...(startupPromptInputResult?.template
       ? { startupPromptTemplate: startupPromptInputResult.template }
       : {}),

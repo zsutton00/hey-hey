@@ -269,6 +269,7 @@ export class ReportService {
     EVAL_RUN: 'Eval Run',
     EVAL_ATTEMPT: 'Eval Attempt',
     EVAL_HUMAN_REVIEW: 'Eval Human Review',
+    INLINE_VISUAL: 'Visual',
   } as const satisfies Record<ReportType, string>;
   private readonly allowedReportTypes = new Set<string>(
     Object.values(ReportType),
@@ -377,6 +378,17 @@ export class ReportService {
     @Optional()
     _evalOutputAdmission: EvalOutputAdmissionService = new EvalOutputAdmissionService(),
   ) {}
+
+  /**
+   * Inline visuals are throwaway illustrations: whatever the caller asks, they
+   * are never reused as project knowledge and so raise no notification.
+   */
+  private resolveRagEnabled<TRequested extends boolean | undefined>(
+    reportType: string,
+    requested: TRequested,
+  ): TRequested | false {
+    return reportType === ReportType.InlineVisual ? false : requested;
+  }
 
   getReportTitle(reportType: ReportType): string {
     const title = this.reportTitleByType[reportType];
@@ -496,7 +508,10 @@ export class ReportService {
           data: {
             organizationId,
             projectId: dto.projectId ?? null,
-            ragEnabled: dto.ragEnabled ?? true,
+            ragEnabled: this.resolveRagEnabled(
+              dto.reportType,
+              dto.ragEnabled ?? true,
+            ),
             reportType: dto.reportType as PrismaReportType,
             audience: audience as PrismaReportAudience,
             payload: this.toPersistedReportPayload(dto.payload, dto.agent),
@@ -606,7 +621,10 @@ export class ReportService {
         id,
         organizationId,
         projectId: dto.projectId ?? null,
-        ragEnabled: dto.ragEnabled ?? true,
+        ragEnabled: this.resolveRagEnabled(
+          dto.reportType,
+          dto.ragEnabled ?? true,
+        ),
         reportType: dto.reportType as PrismaReportType,
         audience: dto.audience as PrismaReportAudience,
         payload: this.toPersistedReportPayload(dto.payload, dto.agent),
@@ -2376,7 +2394,10 @@ export class ReportService {
             dto.agent,
             existing.payload,
           ),
-          ragEnabled: dto.ragEnabled,
+          ragEnabled: this.resolveRagEnabled(
+            existing.reportType,
+            dto.ragEnabled,
+          ),
           version: { increment: 1 },
           ...(audience !== undefined
             ? { audience: audience as PrismaReportAudience }

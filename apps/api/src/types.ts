@@ -9,6 +9,7 @@ export type {
   DesignDocLinkId,
   EntitySubfacetId,
   EntitySummaryId,
+  ExternalRecordId,
   FeatureFlagId,
   FlowExecutionId,
   ImplementationHintId,

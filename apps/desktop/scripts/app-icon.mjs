@@ -1,13 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as ResEdit from 'resedit';
 
 // Hattie on the splash background, as one 1024 px square. Every size below is cut from it.
 export const appIconMaster = fileURLToPath(
   new URL('../assets/icon/hey-hey-icon-1024.png', import.meta.url),
 );
 export const appIconFile = 'HeyHey.icns';
+// The same master at 16 to 256 px, for the Windows executable, installer and uninstaller.
+export const windowsIcon = fileURLToPath(new URL('../assets/icon/hey-hey.ico', import.meta.url));
 
 // File name and pixel size of each entry in a macOS .iconset folder.
 export const iconSetEntries = [
@@ -56,4 +59,40 @@ export async function installAppIcon({ contents, staging }) {
   await rm(join(resources, stockIcon), { force: true });
   await buildIcns(join(staging, 'HeyHey.iconset'), join(resources, appIconFile));
   run('/usr/bin/plutil', ['-replace', 'CFBundleIconFile', '-string', appIconFile, plist]);
+}
+
+/**
+ * Replaces the stock Electron icon and file details inside the Windows executable, which Explorer,
+ * the taskbar and Task Manager show. Call before the executable is signed, because rewriting its
+ * resources invalidates a signature.
+ */
+export async function brandExecutable(executable, version) {
+  const binary = ResEdit.NtExecutable.from(await readFile(executable), { ignoreCert: true });
+  const resources = ResEdit.NtExecutableResource.from(binary);
+
+  const [group] = ResEdit.Resource.IconGroupEntry.fromEntries(resources.entries);
+  const icon = ResEdit.Data.IconFile.from(await readFile(windowsIcon));
+  ResEdit.Resource.IconGroupEntry.replaceIconsForResource(
+    resources.entries,
+    group.id,
+    group.lang,
+    icon.icons.map((item) => item.data),
+  );
+
+  const [details] = ResEdit.Resource.VersionInfo.fromEntries(resources.entries);
+  const [language] = details.getAllLanguagesForStringValues();
+  details.setFileVersion(version, language.lang);
+  details.setProductVersion(version, language.lang);
+  details.setStringValues(language, {
+    CompanyName: 'Hey Hey',
+    FileDescription: 'Hey Hey',
+    InternalName: 'Hey Hey',
+    LegalCopyright: 'Copyright Hey Hey',
+    OriginalFilename: 'Hey Hey.exe',
+    ProductName: 'Hey Hey',
+  });
+  details.outputToResourceEntries(resources.entries);
+
+  resources.outputResource(binary);
+  await writeFile(executable, Buffer.from(binary.generate()));
 }

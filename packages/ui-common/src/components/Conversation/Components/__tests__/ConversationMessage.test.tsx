@@ -507,6 +507,22 @@ describe("ConversationMessage", () => {
     expect(screen.getByText(reason)).toBeVisible();
   });
 
+  it("names a follow-up the Task Monitor recorded", () => {
+    renderSupervisionDecision({
+      type: SystemMessageDataTypeEnum.TaskMonitorSupervision,
+      response: "Run the migration test.",
+      agentIdentity: "task-monitor-coordinator",
+      outcome: "FOLLOW_UP_RECORDED",
+      followUpId: "follow-up-1",
+      followUpKind: "CHECK_TO_RUN",
+      summary: "Run the migration test.",
+      settledBy: "Run it against a database.",
+    });
+
+    expect(screen.getByText("Run the migration test.")).toBeVisible();
+    expect(screen.getByText("Run it against a database.")).toBeVisible();
+  });
+
   it("renders a Task Monitor request-changes decision with guidance", () => {
     const data: TaskMonitorSupervisionSystemMessageData = {
       type: SystemMessageDataTypeEnum.TaskMonitorSupervision,

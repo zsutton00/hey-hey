@@ -338,7 +338,7 @@ export function useLocalPairingClaim({
         );
       } else if (error instanceof WebAuthnAuthenticatorUnavailableError) {
         setRetryMessage(
-          "This Mac could not open passkey approval. Check that Touch ID or a login password is set up in System Settings, then try again.",
+          "This computer could not open passkey approval. Check that Windows Hello, Touch ID or a login password is set up in your system settings, then try again.",
         );
       } else if (error instanceof WebAuthnTimedOutError) {
         setRetryMessage(

@@ -53,7 +53,6 @@ export const PlanStageTaskMonitorCreateOrReopen = ({
         draft.provenance.organizationId,
         draft.provenance.projectId,
         draft.provenance.planId,
-        draft.provenance.planParentTaskId,
         draft.provenance.stageId,
       ].join(":")
     : null;
@@ -78,7 +77,6 @@ export const PlanStageTaskMonitorCreateOrReopen = ({
   const lifecycle = usePlanStageTaskMonitorCreateOrReopen({
     ...setupOptions,
     planLabel: draft?.provenance.planLabel ?? "",
-    planParentTaskId: draft?.provenance.planParentTaskId ?? "",
     stageLabel: draft?.provenance.stageLabel ?? "",
     definition,
     enabled: draft !== null,

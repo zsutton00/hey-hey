@@ -434,11 +434,36 @@ SessionMonitorTerminalPolicy:
     reviewDone:
       $ref: "#/SessionMonitorReviewTerminalPolicy"
       description: Optional policy arm applied to canonical REVIEW evidence.
+AgentSessionConfigExternalRecordAgentV1:
+  type: object
+  additionalProperties: false
+  required: [type, version, model, externalRecordId, recordType, launchRevision]
+  properties:
+    type:
+      type: string
+      enum: [EXTERNAL_RECORD_AGENT]
+    version:
+      type: string
+      enum: [v1]
+    model:
+      $ref: "#/AgentSessionConfigEntityConversationV1/properties/model"
+    effort:
+      $ref: "#/AgentSessionConfigEntityConversationV1/properties/effort"
+    externalRecordId:
+      $ref: "./run-entity.yaml#/RunEntityReference/properties/entityId"
+    recordType:
+      $ref: "./external-records.yaml#/ExternalRecordType"
+    launchRevision:
+      type: integer
+      minimum: 1
+  description: Launch-time External Record context for the ENTITY_CONVERSATION runtime.
+
 AgentSessionConfig:
   oneOf:
     - $ref: "#/AgentSessionConfigV1"
     - $ref: "#/AgentSessionConfigV2"
     - $ref: "#/AgentSessionConfigEntityConversationV1"
+    - $ref: "#/AgentSessionConfigExternalRecordAgentV1"
     - $ref: "./project-reports.yaml#/AgentSessionConfigProjectReportV1"
   discriminator:
     propertyName: type
@@ -446,6 +471,7 @@ AgentSessionConfig:
       CODING_SESSION_V1: "#/AgentSessionConfigV1"
       CODING_SESSION: "#/AgentSessionConfigV2"
       ENTITY_CONVERSATION: "#/AgentSessionConfigEntityConversationV1"
+      EXTERNAL_RECORD_AGENT: "#/AgentSessionConfigExternalRecordAgentV1"
       PROJECT_REPORT: "./project-reports.yaml#/AgentSessionConfigProjectReportV1"
   description: |
     Discriminated union of all `AgentSessionConfig` variants. The server selects the

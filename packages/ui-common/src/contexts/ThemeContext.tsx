@@ -159,6 +159,7 @@ declare module "@mui/material/styles" {
     ready: Palette["primary"];
     warning: Palette["primary"];
     active: Palette["primary"];
+    sessionPurple: Palette["primary"];
     conversationCard: ConversationCardPalette;
     conversationAlert: ConversationAlertPalette;
     monitorMessage: MonitorMessageTone;
@@ -185,6 +186,7 @@ declare module "@mui/material/styles" {
     ready?: PaletteOptions["primary"];
     warning?: PaletteOptions["primary"];
     active?: PaletteOptions["primary"];
+    sessionPurple?: PaletteOptions["primary"];
     conversationCard?: ConversationCardPalette;
     conversationAlert?: ConversationAlertPalette;
     monitorMessage?: MonitorMessageTone;
@@ -442,6 +444,13 @@ export const createHeyTheme = (mode: ThemeMode) => {
         light: "#FFF5D9",
         dark: "#C18A1F",
         contrastText: "#000000",
+      },
+      // Design and debug session cards: the same purple in light and dark.
+      sessionPurple: {
+        main: "#7B4DBF",
+        light: "#8E6FD8",
+        dark: "#7B4DBF",
+        contrastText: "#ffffff",
       },
       active: {
         main: "#FFB74D",

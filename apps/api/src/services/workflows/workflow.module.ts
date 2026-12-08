@@ -51,7 +51,6 @@ import { SuggestedTaskNodesModule } from '../../flows/nodes/suggested-task/sugge
 import { SuggestedDesignDocNodesModule } from '../../flows/nodes/suggested-design-doc/suggested-design-doc-nodes.module';
 import { TaskDependencyInferenceNodesModule } from '../../flows/nodes/task-dependency-inference/task-dependency-inference-nodes.module';
 import { DailySessionNodesModule } from '../../flows/nodes/daily-session/daily-session-nodes.module';
-import { FeatureSyncNodesModule } from '../../flows/nodes/feature-sync/feature-sync-nodes.module';
 import { PlanShapingNodesModule } from '../../flows/nodes/plan-shaping/plan-shaping-nodes.module';
 import { PlanModule } from '../plan/plan.module';
 
@@ -95,7 +94,6 @@ import { PlanModule } from '../plan/plan.module';
     SuggestedDesignDocNodesModule,
     TaskDependencyInferenceNodesModule,
     DailySessionNodesModule,
-    FeatureSyncNodesModule,
     PlanShapingNodesModule,
   ],
   providers: [
@@ -177,7 +175,6 @@ import { PlanModule } from '../plan/plan.module';
     SuggestedDesignDocNodesModule,
     TaskDependencyInferenceNodesModule,
     DailySessionNodesModule,
-    FeatureSyncNodesModule,
     PlanShapingNodesModule,
   ],
 })

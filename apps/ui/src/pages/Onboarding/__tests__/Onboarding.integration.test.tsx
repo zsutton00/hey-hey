@@ -104,6 +104,9 @@ vi.mock("@hey-hey/ui-common/components", async () => {
       <h1>{children}</h1>
     ),
     useBrandedAppearance: () => true,
+    BRANDED_COLORS: {},
+    BRANDED_FOCUS_SX: {},
+    brandedLightVariables: () => ({}),
     Conversation: ({
       conversation,
       onSubmitOnboardingReply,

@@ -272,26 +272,6 @@ export const DAILY_SESSION_NODES = {
   END: 'daily-session-end',
 } as const;
 
-// Feature Sync Node IDs — initial feature-sync stage that runs at the
-// start of a coding session. Consumes EXTERNAL_AGENT nodes for the analyze
-// and iterate phases, with a QUESTIONS node in between for user review.
-//
-// `OPENER` is a hidden gate that pauses the workflow until the user
-// submits the first message from the agent setup page. Its text is
-// captured onto flow context and folded into the subsequent `analyze`
-// trigger. The node renders no visible conversation message — its
-// SYSTEM message is filtered out on the UI side.
-export const FEATURE_SYNC_NODES = {
-  OPENER: 'feature-sync-opener',
-  ANALYZE: 'feature-sync-analyze',
-  ITERATE: 'feature-sync-iterate',
-  IMPLEMENTATION_READINESS_REVIEW:
-    'feature-sync-implementation-readiness-review',
-  CODING_PLAN: 'feature-sync-coding-plan',
-  IMPLEMENT: 'feature-sync-implement',
-  END: 'feature-sync-end',
-} as const;
-
 // Plan Shaping Node IDs — post-design-doc plan-shaping nodes used by the
 // plan-from-design-doc workflow. Each node reads and writes platform
 // proposals directly (plan stages, plan steps) rather than stashing

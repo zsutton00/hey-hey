@@ -309,6 +309,7 @@ type WorkItemReferencePagination {
 }
 
 type WorkItemSection {
+  contentRevision: String!
   crdtSnapshotSeq: Int
   id: ID!
   key: String!

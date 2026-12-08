@@ -11,7 +11,8 @@ import {
 } from "@mui/material";
 import {
   BRANDED_QUESTION_CARD_SX,
-  BRANDED_TEAL,
+  BRANDED_COLORS,
+  BRANDED_FOCUS_SX,
   BrandedQuestionHeader,
   useBrandedAppearance,
 } from "../../BrandedFrame";
@@ -62,15 +63,17 @@ const BrandedChoiceQuestion: React.FC<
               <Radio
                 size="small"
                 sx={{
-                  color: "rgb(255 255 255 / 55%)",
-                  "&.Mui-checked": { color: BRANDED_TEAL },
+                  color: BRANDED_COLORS.control,
+                  "&.Mui-disabled": { color: BRANDED_COLORS.disabledControl },
+                  "&.Mui-checked": { color: BRANDED_COLORS.teal },
+                  ...BRANDED_FOCUS_SX,
                 }}
               />
             }
             sx={{
-              color: "#fff",
+              color: BRANDED_COLORS.text,
               "& .MuiFormControlLabel-label.Mui-disabled": {
-                color: "rgb(255 255 255 / 70%)",
+                color: BRANDED_COLORS.mutedText,
               },
             }}
           />

@@ -2952,7 +2952,7 @@ export class UnifiedSearchService {
     if ('topologySummary' in copy) {
       delete copy.topologySummary;
     }
-    if ('title' in copy) {
+    if ('title' in copy && metadata.type !== 'external_record') {
       delete copy.title;
     }
     return copy as UnifiedEmbeddingsSearchResult['metadata'];

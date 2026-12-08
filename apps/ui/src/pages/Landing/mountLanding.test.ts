@@ -265,11 +265,14 @@ describe("standalone landing", () => {
     expect(requests).toEqual([]);
   });
 
-  it("offers the configured Mac download, with other platforms as text only", () => {
+  it("offers the configured Mac and Windows downloads, with Linux as text only", () => {
     stubAvailability(false);
     stubReducedMotion();
     (window as unknown as Record<string, unknown>).__HEY_HEY_RUNTIME_CONFIG__ =
-      { macDownloadUrl: "https://downloads.example.test/Hey-Hey-arm64.dmg" };
+      {
+        macDownloadUrl: "https://downloads.example.test/Hey-Hey-arm64.dmg",
+        windowsDownloadUrl: "https://downloads.example.test/HeyHey-Setup.exe",
+      };
     const root = document.createElement("div");
     document.body.append(root);
     cleanup = mountLanding(root);
@@ -282,8 +285,12 @@ describe("standalone landing", () => {
       "https://downloads.example.test/Hey-Hey-arm64.dmg",
     );
     expect(
-      page.getByText("Windows and Linux coming soon").closest("a, button"),
-    ).toBeNull();
+      page.getByRole("link", { name: /Download for Windows.*Windows 11/ }),
+    ).toHaveAttribute(
+      "href",
+      "https://downloads.example.test/HeyHey-Setup.exe",
+    );
+    expect(page.getByText("Linux coming soon").closest("a, button")).toBeNull();
   });
 
   it.each([undefined, "http://downloads.example.test/Hey-Hey-arm64.dmg"])(

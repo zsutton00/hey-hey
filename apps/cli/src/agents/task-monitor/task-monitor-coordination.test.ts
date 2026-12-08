@@ -24,6 +24,7 @@ const evidence = (
       reasoningEffort: 'high',
     },
   },
+  followUps: [],
   planGuidance: null,
   selectedTask: {
     executionIndex: 0,
