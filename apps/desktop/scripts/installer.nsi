@@ -13,6 +13,9 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Hey Hey"
 VIAddVersionKey "FileDescription" "Hey Hey Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "Hey Hey"
+VIAddVersionKey "LegalCopyright" "Copyright Hey Hey"
 
 ; An update installs beside the current app and swaps the folders, so a failed update leaves the
 ; installed version untouched. Both names are as long as "Hey Hey", keeping the path budget in
@@ -23,6 +26,8 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Hey Hey.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Hey Hey"
 !define MUI_ABORTWARNING
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
 
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -147,6 +152,7 @@ Section
   CreateShortCut "$SMPROGRAMS\Hey Hey.lnk" "$INSTDIR\Hey Hey.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Hey Hey"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Hey Hey"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Hey Hey.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall Hey Hey.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1

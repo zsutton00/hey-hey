@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyRuntime } from '../../../scripts/desktop-runtime/manifest.mjs';
 import { channelPointerUrl } from '../src/release-channel.ts';
+import { brandExecutable, windowsIcon } from './app-icon.mjs';
 import { copy, copyWorkers, runPnpm } from './package-workers.mjs';
 import { signWindows } from './windows-sign.mjs';
 
@@ -34,7 +35,9 @@ async function assemble(appDirectory, runtimeSource, release, channel, staging) 
     stdio: 'inherit',
   });
   await copy(join(electron, 'dist'), appDirectory);
-  await rename(join(appDirectory, 'electron.exe'), join(appDirectory, 'Hey Hey.exe'));
+  const executable = join(appDirectory, 'Hey Hey.exe');
+  await rename(join(appDirectory, 'electron.exe'), executable);
+  await brandExecutable(executable, release);
 
   const resources = join(appDirectory, 'resources');
   await rm(join(resources, 'default_app.asar'));
@@ -150,6 +153,7 @@ async function main([version, runtime, destination]) {
         `/DVERSION=${version}`,
         `/DPAYLOAD=${appDirectory}`,
         `/DINSTALLER=${installer}`,
+        `/DICON=${windowsIcon}`,
         `/DNODE=${process.execPath}`,
         `/DSIGN_SCRIPT=${join(desktop, 'scripts/windows-sign.mjs')}`,
         join(desktop, 'scripts/installer.nsi'),

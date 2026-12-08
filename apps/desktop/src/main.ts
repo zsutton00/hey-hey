@@ -948,6 +948,28 @@ class DesktopShell {
   }
 }
 
+/**
+ * Windows groups taskbar windows and pins by this ID. Without it Electron picks one of its own that
+ * the installer's Start menu shortcut does not carry, so a pinned Hey Hey opens a second button.
+ */
+function claimTaskbarIdentity(): void {
+  const appUserModelId = 'dev.heyhey.desktop';
+  app.setAppUserModelId(appUserModelId);
+
+  const shortcut = join(
+    app.getPath('appData'),
+    'Microsoft/Windows/Start Menu/Programs/Hey Hey.lnk',
+  );
+  const options = { target: process.execPath, appUserModelId };
+  try {
+    if (!shell.writeShortcutLink(shortcut, 'update', options)) {
+      logger.warn('local.native.shortcut_identity_failed', { cause: 'SHORTCUT_NOT_WRITTEN' });
+    }
+  } catch (error) {
+    logger.warn('local.native.shortcut_identity_failed', { cause: safeStartupCause(error) });
+  }
+}
+
 // Chromium's own data stays in the profile, beside the workspace data it serves.
 app.setPath('userData', join(profileDirectory, 'browser'));
 
@@ -955,6 +977,9 @@ if (!app.requestSingleInstanceLock()) {
   // A second copy only brings the running one to the front.
   app.quit();
 } else {
+  if (platform.id === 'win32-x64' && app.isPackaged) {
+    claimTaskbarIdentity();
+  }
   const desktop = new DesktopShell(LOCAL_BUNDLED);
   app.on('second-instance', () => desktop.focusExisting());
   app.on('before-quit', (event) => desktop.handleBeforeQuit(event));
