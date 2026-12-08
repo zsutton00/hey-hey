@@ -31,7 +31,6 @@ fragment WorkItemSectionFields on WorkItemSection {
   key
   order
   materializedMarkdown
-  contentRevision
   materializedProposalId
   crdtSnapshotSeq
 }

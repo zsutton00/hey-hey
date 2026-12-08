@@ -69,13 +69,6 @@ describe('AgentApplicationRuntime', () => {
     });
 
     expect(runtime.promptTypeRegistry.get(LocalPromptType.TaskMonitor)).toBeDefined();
-    const discussions = runtime.promptTypeRegistry
-      .list()
-      .filter((handler) => handler.id === LocalPromptType.ExternalRecordAgent);
-    expect(discussions).toEqual([
-      runtime.promptTypeRegistry.get(LocalPromptType.ExternalRecordAgent),
-    ]);
-    expect(discussions[0]?.additionalAllowedTools).toContain('get_external_record_current_source');
     expect(
       runtime.promptTypeRegistry
         .get(LocalPromptType.EntityConversation)

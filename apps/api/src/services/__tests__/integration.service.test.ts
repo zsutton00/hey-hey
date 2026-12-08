@@ -1,7 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException, BadRequestException } from '@nestjs/common';
 import { IntegrationService } from '../integrations/integration.service';
-import { IntegrationUnavailableException } from '../integrations/integration-unavailable.exception';
 import { ConfigEncryptionService } from '../config-encryption.service';
 import { GitHubWebhookService } from '../integrations/github-webhook.service';
 import { GitHubOAuthService } from '../integrations/github-oauth.service';
@@ -354,131 +353,6 @@ describe('IntegrationService', () => {
         await service.refreshGitHubAccessTokenIfNeeded(mockIntegration);
 
       expect(result).toBe(mockIntegration);
-    });
-  });
-
-  describe('findActiveGitHubIntegrationForRead', () => {
-    const SENTINEL = 'SENTINEL-oauth-body-91c2';
-    const nearExpiryConfig = {
-      token: 'old-token',
-      refreshToken: 'refresh-token',
-      tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
-    };
-    const read = () =>
-      service.findActiveGitHubIntegrationForRead(
-        'org-1' as OrganizationId,
-        'project-1' as ProjectId,
-        'integration-1' as IntegrationId,
-      );
-    const expectNoCredentialActivity = () => {
-      expect(githubOAuthService.refreshAccessToken).not.toHaveBeenCalled();
-      expect(configEncryptionService.encryptConfig).not.toHaveBeenCalled();
-      expect(prismaService.integration.update).not.toHaveBeenCalled();
-    };
-
-    it.each([
-      ['missing', null, 404],
-      [
-        'wrong_provider_type',
-        { ...mockIntegration, type: IntegrationType.Jira },
-        400,
-      ],
-      [
-        'inactive',
-        { ...mockIntegration, state: IntegrationState.Inactive },
-        400,
-      ],
-    ])(
-      'rejects with the fixed reason %s before any token exchange or credential write',
-      async (reason, row, status) => {
-        jest
-          .spyOn(prismaService.integration, 'findFirst')
-          .mockResolvedValue(row);
-        jest
-          .spyOn(configEncryptionService, 'decryptConfig')
-          .mockResolvedValue(nearExpiryConfig);
-
-        const failure = await read().catch((e: unknown) => e);
-
-        expect(failure).toBeInstanceOf(IntegrationUnavailableException);
-        expect(failure).toMatchObject({ reason });
-        expect((failure as IntegrationUnavailableException).getStatus()).toBe(
-          status,
-        );
-        expectNoCredentialActivity();
-      },
-    );
-
-    it('names a missing refresh token without retaining any raw error', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest.spyOn(configEncryptionService, 'decryptConfig').mockResolvedValue({
-        token: 'old-token',
-        tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
-      });
-
-      const failure = await read().catch((e: unknown) => e);
-
-      expect(failure).toMatchObject({ reason: 'missing_refresh_token' });
-      expectNoCredentialActivity();
-    });
-
-    it('names a failed token refresh and drops the provider error text', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(nearExpiryConfig);
-      jest
-        .spyOn(githubOAuthService, 'refreshAccessToken')
-        .mockRejectedValue(new Error(`provider said ${SENTINEL}`));
-      jest
-        .spyOn(prismaService.integration, 'update')
-        .mockResolvedValue(mockIntegration);
-
-      const failure = await read().catch((e: unknown) => e);
-
-      expect(failure).toMatchObject({ reason: 'token_refresh_failed' });
-      expect(JSON.stringify(failure)).not.toContain(SENTINEL);
-      expect((failure as Error).message).not.toContain(SENTINEL);
-    });
-
-    it('scopes the lookup and refreshes an expiring token for an active integration', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(nearExpiryConfig);
-      jest.spyOn(githubOAuthService, 'refreshAccessToken').mockResolvedValue({
-        accessToken: 'new-token',
-        refreshToken: 'refresh-token',
-        expiresIn: 3600,
-      });
-      jest
-        .spyOn(configEncryptionService, 'encryptConfig')
-        .mockResolvedValue({ token: { _encrypted: true, data: 'enc' } });
-      jest
-        .spyOn(prismaService.integration, 'update')
-        .mockResolvedValue(mockIntegration);
-
-      await read();
-
-      expect(prismaService.integration.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            id: 'integration-1',
-            projectId: 'project-1',
-            organizationId: 'org-1',
-            deletedAt: null,
-          },
-        }),
-      );
-      expect(githubOAuthService.refreshAccessToken).toHaveBeenCalledWith(
-        'refresh-token',
-      );
     });
   });
 

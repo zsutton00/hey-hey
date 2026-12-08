@@ -7,5 +7,4 @@ export type WorkflowAboutType =
   | "proposal"
   | "agent-session"
   | "conversation"
-  | "project"
-  | "external-record";
+  | "project";

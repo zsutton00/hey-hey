@@ -189,12 +189,6 @@ describe('menuViewModel', () => {
 
   const STATUS = 'Account signed in   Machine connected   Execution ready';
 
-  it('shows an unsupported Node warning above the status', () => {
-    const nodeWarning = 'Hey Hey needs Node 22.13 or newer. You have 20.19.0.';
-
-    expect(texts(menuViewModel(state({ nodeWarning })).body)[0]).toBe(nodeWarning);
-  });
-
   it('keeps the status line unchanged on the default profile and production', () => {
     expect(texts(menuViewModel(state()).body)[0]).toBe(STATUS);
   });

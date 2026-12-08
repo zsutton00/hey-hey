@@ -1,7 +1,3 @@
-Engineering is trade-offs.
-
-Before adding a step, dependency, check, or artifact, ask why it needs to exist, when it will actually be useful, and for how long. Weigh that benefit against the time it adds, the maintenance it requires, and the ways it can fail. Leave additions out when their benefit does not justify their cost.
-
 # Hey Hey
 
 pnpm monorepo: `apps/api`, `apps/cli`, `apps/ui`, `packages/ui-common`, and the `openapi` source of truth. Cross-project rules (cleanliness, commits, git safety) live in `~/CLAUDE.md`. Package-specific rules live in each package's `AGENTS.md`.
@@ -19,7 +15,6 @@ Get explicit user approval before adding or tightening any rule that blocks an o
 - If asked only to commit, commit without running checks.
 - In a linked worktree, OpenAPI generation resolves the matching `openapi/.worktrees/<worktree>` first, then the main checkout. Set `HEY_HEY_OPENAPI_ROOT` only to pin a source deliberately.
 - After editing, run `pnpm exec prettier --write <changed files>`. Claude Code does this via a hook; other agents do it by hand. Pass file paths, never a directory: formatting a directory rewrites unrelated files.
-- Don't prefix commands with `cd`; pass paths instead (`git -C <dir>`). `cd` with `git` triggers a permission prompt.
 
 ## Command cost
 

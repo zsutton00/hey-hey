@@ -207,7 +207,6 @@ EntityPromptTemplateSelectorEntityType:
     - DESIGN_DOC
     - AGENT_SESSION
     - WORK_ITEM
-    - EXTERNAL_RECORD
   description: >-
     Authoritative focal-entity family selected by an entity prompt template.
     WORK_ITEM is refined by the work item's authoritative type key.
@@ -244,23 +243,10 @@ EntityPromptTemplateWorkItemSelectorDto:
         Work Item types. Clients must not derive or normalize this key.
   description: Selector for one authoritative Work Item type.
 
-EntityPromptTemplateExternalRecordSelectorDto:
-  type: object
-  additionalProperties: false
-  required: [entityType]
-  properties:
-    entityType:
-      type: string
-      enum: [EXTERNAL_RECORD]
-    recordType:
-      $ref: "./external-records.yaml#/ExternalRecordType"
-  description: Selects an External Record subtype when recordType is present and the generic fallback when omitted.
-
 EntityPromptTemplateSelectorDto:
   oneOf:
     - $ref: "#/EntityPromptTemplateFixedEntitySelectorDto"
     - $ref: "#/EntityPromptTemplateWorkItemSelectorDto"
-    - $ref: "#/EntityPromptTemplateExternalRecordSelectorDto"
   discriminator:
     propertyName: entityType
     mapping:
@@ -268,7 +254,6 @@ EntityPromptTemplateSelectorDto:
       DESIGN_DOC: "#/EntityPromptTemplateFixedEntitySelectorDto"
       AGENT_SESSION: "#/EntityPromptTemplateFixedEntitySelectorDto"
       WORK_ITEM: "#/EntityPromptTemplateWorkItemSelectorDto"
-      EXTERNAL_RECORD: "#/EntityPromptTemplateExternalRecordSelectorDto"
   description: >-
     Complete entity-specific selector for a prompt template. The selector is
     shared by effective-template consumers and proposal-backed mutations so

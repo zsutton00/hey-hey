@@ -25,7 +25,7 @@ import type { SessionMethod, SessionMethodSelection } from "./types";
  */
 
 export type SessionMethodGroup = "work" | "design" | "debug" | "split";
-export type SessionMethodTone = "primary" | "sessionPurple" | "info";
+export type SessionMethodTone = "primary" | "secondary" | "info";
 
 /**
  * Symbolic icon identifier the registry stores instead of the MUI component
@@ -213,15 +213,12 @@ export const SESSION_METHOD_REGISTRY: Readonly<
   },
   design: {
     group: "design",
-    tone: "sessionPurple",
+    tone: "secondary",
     iconKey: "Architecture",
     label: "System Design",
     description:
-      "Works out the design with you and records it in this item's Diagrams and Mockups as proposals.",
-    steps: [
-      { name: "System Design" },
-      { name: "Add system diagrams or design mockups" },
-    ],
+      "Works out the design with you and records it in this item's Diagrams and Mockups as proposals. No code changes.",
+    steps: [{ name: "System Design" }],
     compatibleWorkItemTypeKeys: DESIGN_WORK_ITEM_TYPES,
     offeredInDiscuss: true,
     dispatch: {
@@ -236,7 +233,7 @@ export const SESSION_METHOD_REGISTRY: Readonly<
   },
   debug: {
     group: "debug",
-    tone: "sessionPurple",
+    tone: "secondary",
     iconKey: "BugReport",
     label: "Debug",
     description:
@@ -365,8 +362,8 @@ const groupOrder: readonly SessionMethodGroup[] = [
 ];
 const toneByGroup: Record<SessionMethodGroup, SessionMethodTone> = {
   work: "primary",
-  design: "sessionPurple",
-  debug: "sessionPurple",
+  design: "secondary",
+  debug: "secondary",
   split: "info",
 };
 

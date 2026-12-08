@@ -1,12 +1,5 @@
-import {
-  StructuredServerLogger,
-  type BundleInstallation,
-  type DisclosedOwner,
-  type LocalLifecycleOwners,
-} from '@hey-hey/cli/local-supervisor';
-import { SHUTDOWN_BUDGET_MS } from './native-supervisor.ts';
-import { ChildStopError } from './process-identity.ts';
-import type { NativeService } from './profile.ts';
+import { StructuredServerLogger, type DisclosedOwner } from '@hey-hey/cli/local-supervisor';
+import type { NativeSupervisor } from './native-supervisor.ts';
 
 export type QuitReason = 'quit' | 'update';
 
@@ -18,20 +11,8 @@ export interface QuitConversation {
   leaving?(reason: QuitReason): void;
 }
 
-/** What the checkpoint stops: the supervisor in the app, a fake in tests. */
-export interface StoppableWorkspace {
-  readonly holdsLock: boolean;
-  readonly owners: Pick<LocalLifecycleOwners<BundleInstallation>, 'inspect' | 'stop'>;
-  /** The service whose stop is in progress, if any. */
-  readonly stopping: NativeService | undefined;
-  /** Cancels a startup in progress and waits, within its own bound, for it to settle. */
-  settleStartup(): Promise<void>;
-  /**
-   * Stops every service in order and releases the lock after confirmed exit. `ownersStopped`:
-   * every lifecycle owner confirmed it stopped its agent work.
-   */
-  shutdown(ownersStopped: boolean): Promise<void>;
-}
+/** Longest the app keeps itself alive stopping services; the next launch recovers leftovers. */
+const SHUTDOWN_DEADLINE_MS = 20_000;
 
 export type QuitOutcome = 'stopped' | 'cancelled' | 'stop-failed';
 
@@ -47,40 +28,22 @@ function activeRuns(owners: DisclosedOwner[]): number {
  * and never shown to the person or used as a reason to keep the app open.
  */
 export class QuitCheckpoint {
-  private readonly supervisor: StoppableWorkspace;
+  private readonly supervisor: NativeSupervisor;
   private readonly conversation: QuitConversation;
   private readonly logger = new StructuredServerLogger({}, { component: 'desktop-quit' });
   private shutdownAuthorized = false;
-  /** True only after the lifecycle owners confirmed they stopped agent work. */
-  private ownersStopped = false;
   private running: Promise<QuitOutcome> | undefined;
 
   private readonly deadlineMs: number;
 
-  /**
-   * `deadlineMs` defaults to the supervisor's shutdown budget, which every service's own stop
-   * deadlines fit inside. Past it the app leaves anyway; the next launch recovers leftovers.
-   */
   constructor(
-    supervisor: StoppableWorkspace,
+    supervisor: NativeSupervisor,
     conversation: QuitConversation,
-    deadlineMs = SHUTDOWN_BUDGET_MS,
+    deadlineMs = SHUTDOWN_DEADLINE_MS,
   ) {
     this.supervisor = supervisor;
     this.conversation = conversation;
     this.deadlineMs = deadlineMs;
-  }
-
-  /**
-   * An explicit quit: runs the checkpoint and calls `exit` once shutdown is confirmed or its
-   * deadline has passed. Quit always completes unless the person keeps their runs going.
-   */
-  async quit(exit: () => void): Promise<QuitOutcome> {
-    const outcome = await this.run('quit');
-    if (outcome !== 'cancelled') {
-      exit();
-    }
-    return outcome;
   }
 
   /** Resolves 'stopped' only when every service has stopped and the lock is released. */
@@ -111,9 +74,6 @@ export class QuitCheckpoint {
       try {
         stopped = await this.supervisor.owners.stop(disclosed);
       } catch (error) {
-        // Unconfirmed (failed or timed out): the bridge may still be finishing its runs, so it
-        // gets its full stop rather than the short exit wait.
-        this.ownersStopped = false;
         this.logger.error('local.native.quit', { reason, outcome: 'owner_stop_failed', error });
         return this.stop(reason);
       }
@@ -123,7 +83,6 @@ export class QuitCheckpoint {
         continue;
       }
 
-      this.ownersStopped = true;
       this.logger.info('local.native.quit', {
         reason,
         outcome: 'authorized',
@@ -136,25 +95,17 @@ export class QuitCheckpoint {
   private async stop(reason: QuitReason): Promise<QuitOutcome> {
     this.shutdownAuthorized = true;
     this.conversation.leaving?.(reason);
-    // Startup settles first, within its own share of the budget; the service-stop timer starts
-    // only after that, with whatever the budget has left.
-    const began = Date.now();
-    await this.supervisor.settleStartup();
-    const remainingMs = Math.max(0, this.deadlineMs - (Date.now() - began));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<'timed-out'>((resolve) => {
-      timer = setTimeout(() => resolve('timed-out'), remainingMs);
+      timer = setTimeout(() => resolve('timed-out'), this.deadlineMs);
     });
     try {
-      const result = await Promise.race([this.supervisor.shutdown(this.ownersStopped), deadline]);
+      const result = await Promise.race([this.supervisor.shutdown(), deadline]);
       if (result === 'timed-out') {
-        const service = this.supervisor.stopping;
         this.logger.error('local.native.quit', {
           reason,
-          outcome: 'stop_unconfirmed',
+          outcome: 'shutdown_timed_out',
           deadlineMs: this.deadlineMs,
-          ...(service ? { service } : {}),
-          error: new ChildStopError(service ?? 'the workspace'),
         });
         return 'stop-failed';
       }

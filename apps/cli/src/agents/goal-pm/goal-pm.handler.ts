@@ -282,7 +282,6 @@ export class GoalPmHandler implements UserLaunchablePromptTypeHandler<LocalGoalP
   public readonly launchEntity = 'required_goal';
   public readonly implementationReadiness = 'none';
   public readonly graphResearchGuidance = true;
-  public readonly inlineVisualGuidance = true;
   public readonly epistemicCalibration = true;
   public readonly expectedResponseTypes = ['goal_pm_routing_v1'] as const;
   public readonly runnerKind = 'provider_session' as const;

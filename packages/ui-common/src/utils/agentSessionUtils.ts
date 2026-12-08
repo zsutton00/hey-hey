@@ -21,7 +21,6 @@ const ENTITY_TYPE_TO_WORKFLOW_ABOUT_TYPE: Partial<
   [EntityType.AgentSession]: "agent-session",
   [EntityType.Conversation]: "conversation",
   [EntityType.Project]: "project",
-  [EntityType.ExternalRecord]: "external-record",
 };
 
 /**

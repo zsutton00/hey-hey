@@ -1,6 +1,6 @@
 import { planFromDesignDocFlow } from '../plan-from-design-doc.flow';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
-import { FEATURE_SYNC_ACTIONS } from '../../nodes/plan-shaping/schemas';
+import { FEATURE_SYNC_ACTIONS } from '../../nodes/feature-sync/schemas';
 import { PLAN_SHAPING_ACTIONS } from '../../nodes/plan-shaping/schemas';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge/models';
 import { WorkflowReviewAction } from '@hey-hey/contracts/api/models';
@@ -158,7 +158,7 @@ describe('planFromDesignDocFlow', () => {
   it('FEATURE_SYNC_ITERATE does not declare a RESOLVED transition — RESOLVED is not a valid action', () => {
     expect(
       getNodeConfig(PLAN_SHAPING_NODES.FEATURE_SYNC_ITERATE).transitions?.[
-        'RESOLVED'
+        FEATURE_SYNC_ACTIONS.RESOLVED
       ],
     ).toBeUndefined();
   });
@@ -396,7 +396,9 @@ describe('planFromDesignDocFlow', () => {
       );
       // RESOLVED is not a transition key on iterate — a claimed-resolved
       // completion has no edge to ride out of the loop.
-      expect(iterateConfig.transitions?.['RESOLVED']).toBeUndefined();
+      expect(
+        iterateConfig.transitions?.[FEATURE_SYNC_ACTIONS.RESOLVED],
+      ).toBeUndefined();
 
       // Enumerate every edge out of iterate that reaches stage proposal and
       // assert the single one is keyed by the user's Done — never by anything

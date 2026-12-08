@@ -31,8 +31,6 @@ import { ListGoalsToolsProvider } from './tools/list-goals-tools.provider';
 import { GoalTracksToolsProvider } from './tools/goal-tracks-tools.provider';
 import { EdgeToolsProvider } from './tools/edge-tools.provider';
 import { GetFullEntityToolsProvider } from './tools/get-full-entity-tools.provider';
-import { ExternalRecordsApiModule } from '../modules/external-records/external-records-api.module';
-import { ExternalRecordCurrentSourceToolsProvider } from './tools/external-record-current-source-tools.provider';
 import { GetEntityIdentitiesToolsProvider } from './tools/get-entity-identities-tools.provider';
 import { GetReportSchemaToolsProvider } from './tools/get-report-schema-tools.provider';
 import { GetToolGuidanceToolsProvider } from './tools/get-tool-guidance-tools.provider';
@@ -58,7 +56,6 @@ import {
     }),
     ServiceModule,
     AuthModule,
-    ExternalRecordsApiModule,
   ],
   controllers: [McpHealthController, McpCatalogController],
   providers: [
@@ -83,7 +80,6 @@ import {
     EdgeToolsProvider,
     GetFullEntityToolsProvider,
     GetEntityIdentitiesToolsProvider,
-    ExternalRecordCurrentSourceToolsProvider,
     GetReportSchemaToolsProvider,
     GetToolGuidanceToolsProvider,
     GetReportBodyToolsProvider,

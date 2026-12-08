@@ -5,24 +5,14 @@ import {
   isSerializableWorkflowState,
   WorkflowStep,
 } from '../../workflows/conversation-workflow-state';
-import {
-  PLAN_SHAPING_NODES,
-  REPOSITORY_IMPORT_NODES,
-} from '../../flows/constants';
-import {
-  WorkflowName,
-  WorkflowReviewAction,
-} from '@hey-hey/contracts/api/models';
-import {
-  CodingPlanWorkflowAnswerSchema,
-  PlanShapingFeatureSyncReviewDismissedWorkflowAnswerSchema,
-  PlanShapingFeatureSyncReviewRefineWorkflowAnswerSchema,
-} from '../../generated/workflow-review.schemas';
+import { REPOSITORY_IMPORT_NODES } from '../../flows/constants';
+import { WorkflowName } from '@hey-hey/contracts/api/models';
+import { CodingPlanWorkflowAnswerSchema } from '../../generated/workflow-review.schemas';
 import {
   codingPlanMessagesQuery,
   hasCodingPlanVersion,
   resolveReviewedCodingPlan,
-} from './coding-plan-context';
+} from '../../flows/nodes/feature-sync/coding-plan-context';
 import {
   BadRequestException,
   ConflictException,
@@ -40,12 +30,8 @@ import {
   Prisma,
 } from '@prisma/client';
 import * as crypto from 'node:crypto';
-import type { ZodType } from 'zod';
 import {
   AgentOperationSnapshot,
-  AgentTriggerWorkflowInput,
-  ConversationWorkflowOwner,
-  ReviewedCodingPlan,
   SubmitWorkflowAnswerRequestDto,
   SubmitWorkflowAnswerResponseDto,
   SystemMessageData,
@@ -71,7 +57,6 @@ import {
 } from '../controller-authorization/execution-grant.service';
 import { CreateMessageInput, MessageService } from '../message.service';
 import { AgentOperationRegistryService } from './agent-operation-registry.service';
-import { ConversationWorkflowOwnership } from '../workflows/conversation-workflow-ownership';
 
 export interface WorkflowAnswerPrincipal {
   organizationId: OrganizationId;
@@ -127,20 +112,6 @@ function responseFromSnapshot(
 }
 
 const EXECUTABLE_USER_MESSAGE_FIELDS = new Set(['agentInput', 'triggersAgent']);
-const DESIGN_DOC_REVIEW_NODES = new Set<string>([
-  PLAN_SHAPING_NODES.FEATURE_SYNC_REVIEW,
-  PLAN_SHAPING_NODES.FEATURE_SYNC_ITERATE,
-]);
-const DESIGN_DOC_REVIEW_ANSWER_SCHEMAS = new Map<string, ZodType<unknown>>([
-  [
-    WorkflowReviewAction.Refine,
-    PlanShapingFeatureSyncReviewRefineWorkflowAnswerSchema,
-  ],
-  [
-    WorkflowReviewAction.Dismissed,
-    PlanShapingFeatureSyncReviewDismissedWorkflowAnswerSchema,
-  ],
-]);
 const WORKFLOW_DISPATCH_BOUND_STATES = new Set<AgentOperationState>([
   AgentOperationState.DISPATCH_PENDING,
   AgentOperationState.SUCCEEDED,
@@ -180,43 +151,6 @@ export function buildWorkflowAnswerEvidenceData(
   } satisfies UserMessageData;
 }
 
-/** The signed input that carries an accepted answer to the CLI workflow. */
-function buildCliWorkflowAnswerTrigger({
-  operation,
-  request,
-  triggerMessageId,
-  answerMessageId,
-  reviewedCodingPlan,
-}: {
-  operation: AgentOperation;
-  request: SubmitWorkflowAnswerRequestDto;
-  triggerMessageId: MessageId;
-  answerMessageId: MessageId;
-  /** The plan an approval names, as resolved from the persisted conversation. */
-  reviewedCodingPlan: ReviewedCodingPlan | null;
-}): AgentTriggerWorkflowInput {
-  const { nodeId, action, payload } = request.input;
-  return {
-    operationId: operation.operationId,
-    operationFingerprint: operation.fingerprint,
-    promptType: AgentTriggerWorkflowInput.PromptTypeEnum.WorkflowInput,
-    nodeId,
-    triggerMessageId,
-    sourceUserMessageId: answerMessageId,
-    payload: {
-      agentSessionId: request.agentSessionId,
-      workflowName: request.input.workflowName,
-      input: {
-        kind: 'review_answer',
-        nodeId,
-        action,
-        ...(payload !== undefined ? { payload } : {}),
-        ...(reviewedCodingPlan ? { reviewedCodingPlan } : {}),
-      },
-    },
-  };
-}
-
 @Injectable()
 export class AgentOperationWorkflowAnswerService {
   private readonly logger = new Logger(
@@ -231,7 +165,6 @@ export class AgentOperationWorkflowAnswerService {
     private readonly executionGrantService: ExecutionGrantService,
     @Inject(forwardRef(() => AgentOperationDispatchService))
     private readonly dispatchService: AgentOperationDispatchService,
-    private readonly workflowOwnership: ConversationWorkflowOwnership,
   ) {}
 
   fingerprint(
@@ -264,7 +197,7 @@ export class AgentOperationWorkflowAnswerService {
     admission,
     executionOwner,
   }: AdmitWorkflowAnswerInput): Promise<SubmitWorkflowAnswerResponseDto> {
-    const admitted = await this.prisma.db.$transaction(async (tx) => {
+    const snapshot = await this.prisma.db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${request.operationId}, 0))`;
       const operation = await tx.agentOperation.findUnique({
         where: { operationId: request.operationId },
@@ -295,11 +228,7 @@ export class AgentOperationWorkflowAnswerService {
         },
         select: { id: true, workflowId: true, workflowName: true },
       });
-      // A CLI-sequenced conversation has no workflow service run to address.
-      const cliSequenced =
-        this.workflowOwnership.ownerOf(conversation?.workflowName) ===
-        ConversationWorkflowOwner.Cli;
-      if (!conversation || (!cliSequenced && !conversation.workflowId)) {
+      if (!conversation?.workflowId) {
         throw new UnprocessableEntityException({
           code: 'WORKFLOW_ANSWER_BINDING_MISMATCH',
           message: 'The answer does not match an active workflow conversation.',
@@ -373,7 +302,7 @@ export class AgentOperationWorkflowAnswerService {
           projectId: principal.projectId,
           type: 'SYSTEM',
         },
-        select: { id: true, data: true },
+        select: { id: true },
       });
       if (!parentMessage) {
         throw new ConflictException({
@@ -383,55 +312,6 @@ export class AgentOperationWorkflowAnswerService {
         });
       }
 
-      if (conversation.workflowName === WorkflowName.PlanFromDesignDoc) {
-        const { nodeId, action, payload } = request.input;
-        const data = parentMessage.data;
-        const parentNodeId =
-          data &&
-          typeof data === 'object' &&
-          !Array.isArray(data) &&
-          typeof data.nodeId === 'string'
-            ? data.nodeId
-            : undefined;
-        if (
-          DESIGN_DOC_REVIEW_NODES.has(nodeId) ||
-          (parentNodeId && DESIGN_DOC_REVIEW_NODES.has(parentNodeId))
-        ) {
-          if (parentNodeId && parentNodeId !== nodeId) {
-            this.logger.warn('Design Doc workflow answer rejected', {
-              code: 'WORKFLOW_ANSWER_REVIEW_STEP_MISMATCH',
-              conversationId: request.conversationId,
-              nodeId,
-              parentNodeId,
-            });
-            throw new ConflictException({
-              code: 'WORKFLOW_ANSWER_REVIEW_STEP_MISMATCH',
-              message:
-                'The answer does not match the Design Doc review step on its parent message.',
-            });
-          }
-          const parsed = DESIGN_DOC_REVIEW_ANSWER_SCHEMAS.get(
-            action,
-          )?.safeParse({ action, payload });
-          if (!parsed?.success) {
-            this.logger.warn('Design Doc workflow answer rejected', {
-              code: 'DESIGN_DOC_REVIEW_ANSWER_INVALID',
-              conversationId: request.conversationId,
-              nodeId,
-              issues: parsed?.error.issues.map(({ code, path }) => ({
-                code,
-                path,
-              })),
-            });
-            throw new BadRequestException({
-              code: 'DESIGN_DOC_REVIEW_ANSWER_INVALID',
-              message: 'Invalid Design Doc review action or payload.',
-            });
-          }
-        }
-      }
-
-      let reviewedCodingPlan: ReviewedCodingPlan | null = null;
       if (request.input.nodeId === 'feature-sync-coding-plan') {
         const parsedAnswer = CodingPlanWorkflowAnswerSchema.safeParse({
           action: request.input.action,
@@ -450,10 +330,7 @@ export class AgentOperationWorkflowAnswerService {
           ),
         );
         if (answer.payload.responseType === 'coding_plan_version_approval_v1') {
-          reviewedCodingPlan = resolveReviewedCodingPlan(
-            rows,
-            answer.payload.versionMessageId,
-          ) satisfies ReviewedCodingPlan;
+          resolveReviewedCodingPlan(rows, answer.payload.versionMessageId);
           this.logger.debug('Coding Plan approval context validated', {
             conversationId: request.conversationId,
             agentSessionId: request.agentSessionId,
@@ -494,48 +371,6 @@ export class AgentOperationWorkflowAnswerService {
         grant.grant.id,
         admission.envelopeAuthorization.kind,
       );
-      if (cliSequenced) {
-        // The CLI holds the workflow, so the accepted answer itself is the
-        // signed input; its acknowledgement settles the operation.
-        const routed = await this.registry.markRoutingPendingInTransaction(
-          tx,
-          request.operationId,
-          executionOwner,
-          evidence.id as MessageId,
-        );
-        await this.bindTriggerInTransaction(tx, routed, {
-          id: reserved.triggerMessageId,
-          type: 'SYSTEM',
-          projectId: principal.projectId,
-          conversationId: request.conversationId as ConversationId,
-          parentMessageId: evidence.id as MessageId,
-          data: {
-            type: SystemMessageData.TypeEnum.Carrier,
-            triggersAgent: buildCliWorkflowAnswerTrigger({
-              operation: routed,
-              request,
-              triggerMessageId: reserved.triggerMessageId,
-              answerMessageId: evidence.id as MessageId,
-              reviewedCodingPlan,
-            }),
-          },
-        });
-        this.logger.log('Workflow answer routed to its CLI workflow', {
-          operationId: request.operationId,
-          conversationId: request.conversationId,
-          agentSessionId: request.agentSessionId,
-          workflowName: conversation.workflowName,
-          nodeId: request.input.nodeId,
-          action: request.input.action,
-        });
-        const dispatched = await tx.agentOperation.findUnique({
-          where: { operationId: request.operationId },
-        });
-        if (!dispatched)
-          throw new NotFoundException('Agent operation not found');
-        return { snapshot: this.registry.toSnapshot(dispatched), cliSequenced };
-      }
-
       await tx.agentOperationWorkflowInputDelivery.create({
         data: {
           operationId: request.operationId,
@@ -564,15 +399,9 @@ export class AgentOperationWorkflowAnswerService {
           },
         },
       });
-      return {
-        snapshot: this.registry.toSnapshot(admittedOperation),
-        cliSequenced,
-      };
+      return this.registry.toSnapshot(admittedOperation);
     });
-    if (admitted.cliSequenced) {
-      this.dispatchService.nudge();
-    }
-    return responseFromSnapshot(admitted.snapshot);
+    return responseFromSnapshot(snapshot);
   }
 
   responseForOperation(
@@ -680,106 +509,91 @@ export class AgentOperationWorkflowAnswerService {
         if (!existing) throw new NotFoundException('Trigger message not found');
         return { ...existing, messageCreatedEventId: null };
       }
-      return this.bindTriggerInTransaction(
+      if (!operation.authorizationKind) {
+        throw new ConflictException({
+          code: 'WORKFLOW_ANSWER_AUTHORIZATION_KIND_MISSING',
+          message:
+            'The workflow answer is missing its admitted authority kind.',
+        });
+      }
+      if (
+        operation.kind !== 'WORKFLOW_ANSWER' ||
+        (operation.state !== AgentOperationState.ROUTING_PENDING &&
+          operation.state !==
+            AgentOperationState.AWAITING_WORKFLOW_RESOLUTION) ||
+        !operation.authorizationId ||
+        !operation.grantId ||
+        !operation.messageId
+      ) {
+        throw new ConflictException({
+          code: 'WORKFLOW_ANSWER_NOT_AWAITING_RESOLUTION',
+          message: 'The workflow answer is not awaiting executable resolution.',
+        });
+      }
+      const grant = await tx.executionGrant.findUnique({
+        where: { id: operation.grantId },
+        select: { machineId: true },
+      });
+      if (!grant) throw new NotFoundException('Execution grant not found');
+      const triggerMessageId = params.triggerMessage.id;
+      if (!triggerMessageId) {
+        throw new ConflictException('Workflow trigger message id is required');
+      }
+      const trigger = params.triggerMessage.data.triggersAgent;
+      if (!trigger) {
+        throw new ConflictException('Workflow trigger is required');
+      }
+      if (trigger.triggerMessageId !== triggerMessageId) {
+        throw new ConflictException(
+          'Workflow trigger identity does not match its message',
+        );
+      }
+      const stampedData: SystemMessageData = {
+        ...params.triggerMessage.data,
+        triggersAgent: {
+          ...trigger,
+          inputExecution: {
+            operationId: operation.operationId,
+            operationFingerprint: operation.fingerprint,
+            messageId: triggerMessageId,
+          },
+        },
+      };
+      const written = await this.messageService.addMessageInTransaction(
         tx,
-        operation,
-        params.triggerMessage,
+        { ...params.triggerMessage, data: stampedData },
+        operation.organizationId as OrganizationId,
+        'workflowAnswer:trigger',
+        { executableOperationId: operation.operationId },
       );
+      await tx.agentOperation.update({
+        where: { operationId: operation.operationId },
+        data: {
+          triggerMessageId,
+          state: AgentOperationState.DISPATCH_PENDING,
+          result: {
+            messageId: operation.messageId,
+            triggerMessageId,
+            resolution: 'DISPATCH',
+          },
+          version: { increment: 1 },
+        },
+      });
+      await tx.agentOperationDispatch.create({
+        data: {
+          operationId: operation.operationId,
+          authorizationId: operation.authorizationId,
+          authorizationKind: operation.authorizationKind,
+          grantId: operation.grantId,
+          machineId: grant.machineId,
+          triggerMessageId,
+          state: 'PENDING',
+        },
+      });
+      return written;
     });
     this.dispatchService.nudge();
     return message;
-  }
-
-  /**
-   * Binds the executable trigger for an admitted answer: writes the SYSTEM
-   * trigger stamped with the operation identity and records one pending CLI
-   * dispatch, in the caller's transaction.
-   */
-  private async bindTriggerInTransaction(
-    tx: AnyTransactionClient,
-    operation: AgentOperation,
-    triggerMessage: CreateMessageInput & { type: 'SYSTEM' },
-  ): Promise<Awaited<ReturnType<MessageService['addMessageInTransaction']>>> {
-    if (!operation.authorizationKind) {
-      throw new ConflictException({
-        code: 'WORKFLOW_ANSWER_AUTHORIZATION_KIND_MISSING',
-        message: 'The workflow answer is missing its admitted authority kind.',
-      });
-    }
-    if (
-      operation.kind !== 'WORKFLOW_ANSWER' ||
-      (operation.state !== AgentOperationState.ROUTING_PENDING &&
-        operation.state !== AgentOperationState.AWAITING_WORKFLOW_RESOLUTION) ||
-      !operation.authorizationId ||
-      !operation.grantId ||
-      !operation.messageId
-    ) {
-      throw new ConflictException({
-        code: 'WORKFLOW_ANSWER_NOT_AWAITING_RESOLUTION',
-        message: 'The workflow answer is not awaiting executable resolution.',
-      });
-    }
-    const grant = await tx.executionGrant.findUnique({
-      where: { id: operation.grantId },
-      select: { machineId: true },
-    });
-    if (!grant) throw new NotFoundException('Execution grant not found');
-    const triggerMessageId = triggerMessage.id;
-    if (!triggerMessageId) {
-      throw new ConflictException('Workflow trigger message id is required');
-    }
-    const trigger = triggerMessage.data.triggersAgent;
-    if (!trigger) {
-      throw new ConflictException('Workflow trigger is required');
-    }
-    if (trigger.triggerMessageId !== triggerMessageId) {
-      throw new ConflictException(
-        'Workflow trigger identity does not match its message',
-      );
-    }
-    const stampedData: SystemMessageData = {
-      ...triggerMessage.data,
-      triggersAgent: {
-        ...trigger,
-        inputExecution: {
-          operationId: operation.operationId,
-          operationFingerprint: operation.fingerprint,
-          messageId: triggerMessageId,
-        },
-      },
-    };
-    const written = await this.messageService.addMessageInTransaction(
-      tx,
-      { ...triggerMessage, data: stampedData },
-      operation.organizationId as OrganizationId,
-      'workflowAnswer:trigger',
-      { executableOperationId: operation.operationId },
-    );
-    await tx.agentOperation.update({
-      where: { operationId: operation.operationId },
-      data: {
-        triggerMessageId,
-        state: AgentOperationState.DISPATCH_PENDING,
-        result: {
-          messageId: operation.messageId,
-          triggerMessageId,
-          resolution: 'DISPATCH',
-        },
-        version: { increment: 1 },
-      },
-    });
-    await tx.agentOperationDispatch.create({
-      data: {
-        operationId: operation.operationId,
-        authorizationId: operation.authorizationId,
-        authorizationKind: operation.authorizationKind,
-        grantId: operation.grantId,
-        machineId: grant.machineId,
-        triggerMessageId,
-        state: 'PENDING',
-      },
-    });
-    return written;
   }
 
   async markDelivered(operationId: string): Promise<void> {

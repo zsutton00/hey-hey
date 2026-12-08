@@ -1,43 +1,44 @@
-import { createHash } from 'node:crypto';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { AutoUpdater } from 'electron';
-import { powerShellFailureCode, powerShellLiteral, type PowerShellRunner } from './platform.ts';
 import type { QuitOutcome } from './quit-checkpoint.ts';
-import {
-  channelPointerUrl,
-  compareReleaseVersions,
-  pinnedMetadataUrl,
-  pinnedReleaseFor,
-  pointerVersion,
-  windowsInstallerName,
-} from './release-channel.ts';
+
+function versionParts(value: string): number[] {
+  if (!/^(0|[1-9]\d{0,7})(\.(0|[1-9]\d{0,7})){2}$/.test(value)) {
+    throw new Error('Expected a desktop release version with three numeric components.');
+  }
+  return value.split('.').map(Number);
+}
 
 export function desktopUpdateUrl(value: string): URL {
-  return channelPointerUrl(value);
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Expected a public HTTPS desktop update feed URL.');
+  }
+  return url;
 }
 
-export interface OfferedUpdate {
-  version: string;
-  /** The version-pinned metadata beside the channel pointer. */
-  feed: URL;
-}
-
-/** The newer version a channel pointer names, or null when the installed app is current. */
 export function offeredDesktopUpdate(
   channel: URL,
   current: string,
-  pointer: unknown,
-): OfferedUpdate | null {
-  const version = pointerVersion(pointer);
-  if (compareReleaseVersions(version, current) <= 0) {
+  manifest: unknown,
+): { version: string; feed: URL } | null {
+  if (
+    typeof manifest !== 'object' ||
+    manifest === null ||
+    !('currentRelease' in manifest) ||
+    typeof manifest.currentRelease !== 'string'
+  ) {
+    throw new Error('The desktop update feed is missing its release version.');
+  }
+
+  const version = manifest.currentRelease;
+  const installed = versionParts(current);
+  const available = versionParts(version);
+  const firstDifference = available.findIndex((part, i) => part !== installed[i]);
+  if (firstDifference === -1 || available[firstDifference]! < installed[firstDifference]!) {
     return null;
   }
-  return { version, feed: pinnedMetadataUrl(channel, version) };
-}
 
-function failure(code: string, message: string, extra: Record<string, unknown> = {}): Error {
-  return Object.assign(new Error(message), { code, ...extra });
+  return { version, feed: new URL(`releases-${version}.json`, channel) };
 }
 
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
@@ -59,13 +60,21 @@ export function downloadDesktopUpdate(
       reject(error);
     };
     const unavailable = () =>
-      failed(failure('RELEASE_MISMATCH', 'The offered update is no longer available.'));
+      failed(
+        Object.assign(new Error('The offered update is no longer available.'), {
+          code: 'RELEASE_MISMATCH',
+        }),
+      );
     const downloaded = () => {
       cleanup();
       resolve();
     };
     const timeout = setTimeout(() => {
-      failed(failure('ETIMEDOUT', 'The desktop update download timed out.'));
+      failed(
+        Object.assign(new Error('The desktop update download timed out.'), {
+          code: 'ETIMEDOUT',
+        }),
+      );
     }, timeoutMs);
 
     updater.once('update-downloaded', downloaded);
@@ -80,165 +89,20 @@ export function downloadDesktopUpdate(
   });
 }
 
-export interface WindowsInstallerStaging {
-  /** Where the verified installer is kept until it runs; replaced on every attempt. */
-  directory: string;
-  /** Rejects unless the installer is validly signed by the same publisher as the running app. */
-  verifyPublisher(installer: string): Promise<void>;
-  fetch?: typeof fetch;
-  timeoutMs?: number;
-}
-
-/**
- * Writes the download to a new file, hashing it as it goes. Stops before writing a byte beyond the
- * size the metadata promised. Resolves with the byte count and SHA-256.
- */
-async function writeMeasured(
-  body: ReadableStream<Uint8Array>,
-  path: string,
-  limit: number,
-): Promise<{ size: number; sha256: string }> {
-  const hash = createHash('sha256');
-  const file = await open(path, 'wx');
-  const reader = body.getReader();
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      size += value.byteLength;
-      if (size > limit) {
-        throw failure('UPDATE_SIZE_MISMATCH', 'The update is larger than its release metadata.');
-      }
-      hash.update(value);
-      await file.write(value);
-    }
-  } finally {
-    reader.releaseLock();
-    await file.close();
-  }
-  return { size, sha256: hash.digest('hex') };
-}
-
-function timedOut(error: unknown): boolean {
-  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-}
-
-async function fetchOk(
-  fetcher: typeof fetch,
-  url: URL,
-  signal: AbortSignal,
-  what: string,
-): Promise<{ response: Response; body: ReadableStream<Uint8Array> }> {
-  // Release files are served directly by the channel; a redirect could leave its origin.
-  const response = await fetcher(url, { cache: 'no-store', redirect: 'error', signal });
-  const body = response.body;
-  if (!response.ok || !body) {
-    throw failure('UPDATE_UNAVAILABLE', `The ${what} could not be downloaded.`, {
-      status: response.status,
-    });
-  }
-  return { response, body };
-}
-
-/**
- * The Windows adapter's download step. Reads the version-pinned metadata, refuses anything but
- * the offered Windows x64 release on the channel's origin, then downloads the installer and keeps
- * it only when its size, SHA-256 and publisher all match. Resolves with the installer's path.
- */
-export async function stageWindowsInstaller(
-  update: OfferedUpdate,
-  options: WindowsInstallerStaging,
-): Promise<string> {
-  const fetcher = options.fetch ?? fetch;
-  const signal = AbortSignal.timeout(options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
-  try {
-    const metadata = await fetchOk(fetcher, update.feed, signal, 'release metadata');
-    const target = pinnedReleaseFor(
-      await metadata.response.json(),
-      update.feed,
-      'win32-x64',
-      update.version,
-    );
-
-    await rm(options.directory, { recursive: true, force: true });
-    await mkdir(options.directory, { recursive: true });
-    const installer = join(options.directory, windowsInstallerName(target.version));
-    const partial = `${installer}.partial`;
-
-    const download = await fetchOk(fetcher, new URL(target.url), signal, 'installer');
-    const written = await writeMeasured(download.body, partial, target.size);
-    if (written.size !== target.size) {
-      throw failure('UPDATE_SIZE_MISMATCH', 'The update is smaller than its release metadata.');
-    }
-    if (written.sha256 !== target.sha256) {
-      throw failure('UPDATE_DIGEST_MISMATCH', 'The update does not match its release metadata.');
-    }
-    await rename(partial, installer);
-    await options.verifyPublisher(installer);
-    return installer;
-  } catch (error) {
-    await rm(options.directory, { recursive: true, force: true }).catch(() => undefined);
-    if (timedOut(error)) {
-      throw failure('ETIMEDOUT', 'The desktop update download timed out.');
-    }
-    throw error;
-  }
-}
-
-/**
- * Accepts an installer only when Windows reports both its Authenticode signature and the running
- * app's as valid and from the same signer. Signing certificates are short-lived, so the publisher
- * is matched by subject rather than by a pinned thumbprint.
- */
-export function windowsPublisherCheck(
-  run: PowerShellRunner,
-  appExecutable: string,
-): (installer: string) => Promise<void> {
-  return async (installer) => {
-    const script = [
-      `$i = Get-AuthenticodeSignature -LiteralPath ${powerShellLiteral(installer)}`,
-      `$a = Get-AuthenticodeSignature -LiteralPath ${powerShellLiteral(appExecutable)}`,
-      '$same = $i.SignerCertificate -and $a.SignerCertificate -and ($i.SignerCertificate.Subject -ceq $a.SignerCertificate.Subject)',
-      '"$($i.Status)|$($a.Status)|$same"',
-    ].join('; ');
-    let output: string;
-    try {
-      output = (
-        await run(['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], 60_000)
-      ).trim();
-    } catch (error) {
-      throw failure('UPDATE_PUBLISHER_UNVERIFIED', 'Windows did not report the update signature.', {
-        cause: powerShellFailureCode(error),
-      });
-    }
-    const [installerStatus, appStatus, samePublisher] = output.split('|');
-    if (installerStatus !== 'Valid' || appStatus !== 'Valid' || samePublisher !== 'True') {
-      throw failure(
-        'UPDATE_PUBLISHER_UNTRUSTED',
-        'The update is not signed by the publisher of this app.',
-        { installerStatus, appStatus, samePublisher },
-      );
-    }
-  };
-}
-
-interface DesktopUpdateActions<Staged> {
-  check(): Promise<OfferedUpdate | null>;
+interface DesktopUpdateActions {
+  check(): Promise<{ version: string; feed: URL } | null>;
   offer(version: string): Promise<boolean>;
   checkpoint(): Promise<QuitOutcome>;
-  download(update: OfferedUpdate): Promise<Staged>;
-  install(staged: Staged): Promise<void> | void;
+  download(feed: URL): Promise<void>;
+  install(): void;
   failed(error: unknown, workspaceStopped: boolean): void;
 }
 
-export class DesktopUpdate<Staged = void> {
-  private readonly actions: DesktopUpdateActions<Staged>;
+export class DesktopUpdate {
+  private readonly actions: DesktopUpdateActions;
   private running: Promise<void> | undefined;
 
-  constructor(actions: DesktopUpdateActions<Staged>) {
+  constructor(actions: DesktopUpdateActions) {
     this.actions = actions;
   }
 
@@ -265,10 +129,10 @@ export class DesktopUpdate<Staged = void> {
       }
 
       workspaceStopped = true;
-      // Nothing is downloaded or staged before consent and confirmed shutdown, and only this
-      // sequence installs, so a late download event cannot start an installation.
-      const staged = await this.actions.download(update);
-      await this.actions.install(staged);
+      // Electron can stage an update as soon as download succeeds. Start it only
+      // after consent and confirmed shutdown, even if the user quits separately.
+      await this.actions.download(update.feed);
+      this.actions.install();
     } catch (error) {
       this.actions.failed(error, workspaceStopped);
     }

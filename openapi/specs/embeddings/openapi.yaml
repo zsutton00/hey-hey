@@ -821,7 +821,6 @@ components:
         - $ref: "#/components/schemas/CanonicalInitiativeMetadata"
         - $ref: "#/components/schemas/CanonicalTaskMetadata"
         - $ref: "#/components/schemas/CanonicalDesignDocMetadata"
-        - $ref: "#/components/schemas/CanonicalExternalRecordMetadata"
         - $ref: "#/components/schemas/ArtifactMetadata"
 
     CanonicalMetadataBase:
@@ -849,7 +848,6 @@ components:
             - initiative
             - task
             - design_doc
-            - external_record
         sourceType:
           type: string
           description: Source system that produced the record.
@@ -1022,21 +1020,6 @@ components:
             sourceConversationId:
               type: string
               description: Conversation reference for provenance.
-
-    CanonicalExternalRecordMetadata:
-      allOf:
-        - $ref: "#/components/schemas/CanonicalMetadataBase"
-        - type: object
-          additionalProperties: false
-          required: [type, projectId, title, provider, recordType]
-          properties:
-            type:
-              type: string
-              enum: [external_record]
-            provider:
-              $ref: "../schemas/external-records.yaml#/ExternalRecordProvider"
-            recordType:
-              $ref: "../schemas/external-records.yaml#/ExternalRecordType"
 
     CanonicalDesignDocMetadata:
       allOf:

@@ -85,7 +85,6 @@ export const UNIFIED_SEARCH_ENTITY_TYPES = [
   'TASK',
   'DESIGN_DOC',
   'MESSAGE',
-  'EXTERNAL_RECORD',
 ] as const;
 
 const WORK_ITEM_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
@@ -594,10 +593,6 @@ function mapResult(item: UnifiedSearchResult) {
   const designDocMeta = item.embeddings?.metadata as
     | CanonicalDesignDocMetadata
     | undefined;
-  const externalRecord =
-    item.embeddings?.metadata?.type === 'external_record'
-      ? item.embeddings.metadata
-      : undefined;
 
   return {
     id: item.entityId ?? '',
@@ -614,10 +609,6 @@ function mapResult(item: UnifiedSearchResult) {
       // Features have no meaningful work status; omit it so search results
       // mirror the get_context invariant (FEATURE entries never carry status).
       ...(isFeature ? {} : { status: item.status ?? null }),
-      ...(externalRecord && {
-        provider: externalRecord.provider,
-        recordType: externalRecord.recordType,
-      }),
       sources: item.sources ?? [],
       graphScore: item.graphScore ?? null,
       semanticScore: item.semanticScore ?? null,
@@ -641,7 +632,6 @@ const DEFAULT_TYPES: EntityType[] = [
   EntityType.Task,
   EntityType.DesignDoc,
   EntityType.Message,
-  EntityType.ExternalRecord,
 ];
 
 // Simplified MCP-facing status → internal design doc workflow statuses.

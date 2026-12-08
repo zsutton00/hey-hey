@@ -24,6 +24,4 @@ const runtime = {
 const owners = new LocalLifecycleOwners(new BundleInstallation(profile));
 await owners.register(runtime);
 process.on('SIGTERM', () => process.exit(0));
-// The supervisor's stop message, as for the production bridge.
-process.on('disconnect', () => process.exit(0));
 setInterval(() => undefined, 60_000);

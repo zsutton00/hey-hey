@@ -58,7 +58,6 @@ const WORKFLOW_ABOUT_ENTITY_TYPES: Record<WorkflowAboutType, EntityType> = {
   conversation: EntityType.Conversation,
   project: EntityType.Project,
   service: EntityType.Service,
-  "external-record": EntityType.ExternalRecord,
 };
 
 const sortByUpdatedAt = (

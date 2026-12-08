@@ -23,7 +23,6 @@ import { FlowNodeProcessor } from './flow-node-processor.service';
 import { LlmProcessor } from './llm-processor.service';
 import { MessageProcessor } from './message-processor.service';
 import { NonInteractiveFlowNodeProcessor } from './non-interactive-flow-node-processor.service';
-import { ExternalRecordsModule } from '../../modules/external-records/external-records.module';
 import { NotificationGenerationProcessor } from './notification-generation-processor.service';
 
 @Global()
@@ -34,7 +33,6 @@ import { NotificationGenerationProcessor } from './notification-generation-proce
     ContextModule,
     PlanModule,
     WebsocketsModule,
-    ExternalRecordsModule,
   ],
   providers: [
     AgentCostTrackingService,

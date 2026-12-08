@@ -6,15 +6,6 @@ import type {
   CliReadWorkspaceSkillsListEnvelopeBody,
   CliReadResponseDto,
 } from '@hey-hey/contracts/agent-bridge';
-import {
-  routeConversationWorkflowInput,
-  type ConversationWorkflowInput,
-  type ConversationWorkflowInputConsumer,
-  type ConversationWorkflowInputRouting,
-  type ConversationWorkflowRuntime,
-  type CreateConversationWorkflowInput,
-  type CreateConversationWorkflowResult,
-} from '../conversation-workflow';
 import type { PromptTypeRegistry } from '../agents/prompt-type-registry';
 import type { RepoMappingStore } from '../repo/index';
 import type { RunRegistry } from '../run/run-registry';
@@ -103,11 +94,6 @@ export interface LocalAgentServiceDependencies {
 /** Owns the internal Run, message, and monitor services. */
 export class LocalAgentService {
   private inputAdmissionLifecycle: InputAdmissionLifecycle | null = null;
-  private conversationWorkflows: ConversationWorkflowRuntime | null = null;
-  public bindConversationWorkflows(workflows: ConversationWorkflowRuntime): void {
-    this.conversationWorkflows = workflows;
-    this.runService.bindConversationWorkflows(workflows);
-  }
   public bindInputAdmission(owner: InputAdmissionLifecycle): void {
     if (this.inputAdmissionLifecycle) throw new Error('Input admission is already bound.');
     this.inputAdmissionLifecycle = owner;
@@ -223,46 +209,6 @@ export class LocalAgentService {
   ): Promise<LocalCreateRunResponse> {
     this.assertCapability(capability, 'CONVERSATION_TRIGGER');
     return this.runCreationCoordinator.createRunFromTrigger(input);
-  }
-
-  /** Creates the CLI workflow a verified start names, once its Run is bound. */
-  public createConversationWorkflow(
-    capability: AdmittedHostAction,
-    input: CreateConversationWorkflowInput,
-  ): Promise<CreateConversationWorkflowResult> {
-    this.assertCapability(capability, 'CONVERSATION_TRIGGER');
-    if (!this.conversationWorkflows) {
-      throw new Error('Conversation workflows are not ready.');
-    }
-
-    return this.conversationWorkflows.create(input);
-  }
-
-  /** Gives an accepted user input to the workflow bound to its conversation. */
-  public routeConversationWorkflowInput(
-    capability: AdmittedHostAction,
-    input: ConversationWorkflowInput,
-  ): Promise<ConversationWorkflowInputRouting> {
-    this.assertCapability(capability, 'CONVERSATION_TRIGGER');
-    if (!this.conversationWorkflows) {
-      throw new Error('Conversation workflows are not ready.');
-    }
-
-    return routeConversationWorkflowInput(this.conversationWorkflows, input, this.logger);
-  }
-
-  /**
-   * Evidence that this session's workflow already applied an input, for a re-signed
-   * retry whose original authority expired. It reads only; nothing is delivered.
-   */
-  public findConsumedWorkflowInput(
-    conversationId: string,
-    agentSessionId: string,
-    inputId: string,
-  ): ConversationWorkflowInputConsumer | null {
-    return (
-      this.conversationWorkflows?.findConsumer(conversationId, agentSessionId, inputId) ?? null
-    );
   }
 
   public stopRun(runId: string): Promise<void> {

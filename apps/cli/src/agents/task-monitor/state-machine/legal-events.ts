@@ -58,15 +58,14 @@ const definition = createTaskMonitorDefinition();
 
 const PROBE_TEXT = 'probe';
 
-/**
- * One representative body per supervision decision the agent is offered; guards read only the
- * action. The monitor never holds the run for the user about the work, so the agent is not offered
- * WAIT, REQUEST_JUDGMENT or HALT. The machine still admits them for decisions it already accepted.
- */
+/** One representative body per supervision decision; guards read only the action. */
 const supervisionDecisions: readonly TaskMonitorCoordinationDecision[] = [
   { action: 'REQUEST_REVIEW', rationale: PROBE_TEXT },
   { action: 'REQUEST_CHANGES', rationale: PROBE_TEXT, guidance: PROBE_TEXT },
   { action: 'ACCEPT_TASK', rationale: PROBE_TEXT },
+  { action: 'WAIT', rationale: PROBE_TEXT },
+  { action: 'REQUEST_JUDGMENT', rationale: PROBE_TEXT, guidance: PROBE_TEXT },
+  { action: 'HALT', rationale: PROBE_TEXT, failureContext: PROBE_TEXT },
 ];
 
 const permissionDecisions: readonly TaskMonitorPermissionDecision[] = [

@@ -1,12 +1,9 @@
-import {
-  buildHtmlCssHeightScript,
-  HTML_CSS_CONTENT_SIZED_CSS,
-} from "../../shared/htmlCssHeightRuntime";
 import type { HtmlCssHostRuntime } from "../../shared/htmlCssSketchTheme";
 import type { EntityMention } from "../../SmarterTextAreaCard/types";
 import { isProjectReportMentionTarget } from "./projectReportMentions";
 
 const PROJECT_REPORT_CITATION_MESSAGE = "hey-hey-project-report-citation";
+const PROJECT_REPORT_HEIGHT_MESSAGE = "hey-hey-project-report-height";
 const PROJECT_REPORT_MENTION_MESSAGE = "hey-hey-project-report-mention";
 
 const serializeScriptData = (value: unknown): string =>
@@ -28,7 +25,7 @@ export const createProjectReportCitationRuntime = (
   hostTitle: string,
 ): HtmlCssHostRuntime => ({
   nonce,
-  css: `[data-evidence-key][role="button"] { cursor: pointer; } ${HTML_CSS_CONTENT_SIZED_CSS} [data-host-duplicate-title] { display: none !important; } a.hh-mention[data-entity-type][data-entity-id] { cursor: pointer; }`,
+  css: '[data-evidence-key][role="button"] { cursor: pointer; } html, body { height: auto !important; max-height: none !important; overflow-y: hidden !important; } [data-host-duplicate-title] { display: none !important; } a.hh-mention[data-entity-type][data-entity-id] { cursor: pointer; }',
   script: `(() => {
     const keys = new Set(${serializeScriptData(evidenceKeys)});
     const token = ${serializeScriptData(channelToken)};
@@ -76,7 +73,26 @@ export const createProjectReportCitationRuntime = (
     document.addEventListener('keydown', event => {
       if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) activate(event);
     });
-    ${buildHtmlCssHeightScript("token").trim()}
+    let lastHeight = -1;
+    const reportHeight = () => {
+      const root = document.documentElement;
+      // root.scrollHeight is clamped up to the frame's own height, so it would
+      // never let the frame shrink; measure the content instead.
+      const height = Math.ceil(Math.max(root.getBoundingClientRect().height, document.body ? document.body.scrollHeight : 0));
+      if (height === lastHeight) return;
+      lastHeight = height;
+      parent.postMessage({ type: '${PROJECT_REPORT_HEIGHT_MESSAGE}', channelToken: token, height }, '*');
+    };
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(reportHeight);
+      observer.observe(document.documentElement);
+      if (document.body) observer.observe(document.body);
+    }
+    if (typeof addEventListener === 'function') {
+      addEventListener('load', reportHeight);
+      addEventListener('resize', reportHeight);
+    }
+    reportHeight();
   })();`,
 });
 
@@ -124,4 +140,19 @@ export const readProjectReportMention = (
     entityId: message.entityId as string,
     entityName: message.entityName,
   };
+};
+
+export const readProjectReportHeight = (
+  value: unknown,
+  channelToken: string,
+): number | null => {
+  const message = readChannelMessage(
+    value,
+    PROJECT_REPORT_HEIGHT_MESSAGE,
+    channelToken,
+  );
+  if (!message || typeof message.height !== "number") return null;
+  return Number.isFinite(message.height) && message.height > 0
+    ? message.height
+    : null;
 };

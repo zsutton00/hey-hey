@@ -13,7 +13,6 @@ import { AgentOperationRegistryService } from './agent-operation-registry.servic
 import { AgentOperationSubmissionService } from './agent-operation-submission.service';
 import { AgentOperationWorkflowAnswerService } from './agent-operation-workflow-answer.service';
 import { AgentOperationWorkflowInputDeliveryService } from './agent-operation-workflow-input-delivery.service';
-import { ConversationWorkflowOwnership } from '../workflows/conversation-workflow-ownership';
 
 @Module({
   imports: [
@@ -33,13 +32,11 @@ import { ConversationWorkflowOwnership } from '../workflows/conversation-workflo
     AgentOperationSubmissionService,
     AgentOperationWorkflowAnswerService,
     AgentOperationWorkflowInputDeliveryService,
-    ConversationWorkflowOwnership,
   ],
   exports: [
     AgentOperationRegistryService,
     AgentOperationSubmissionService,
     AgentOperationWorkflowAnswerService,
-    ConversationWorkflowOwnership,
   ],
 })
 export class AgentOperationModule {}

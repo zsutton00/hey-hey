@@ -44,7 +44,6 @@ type CodingConversationDeclaration<TPayload extends CodingConversationPreparedPa
   | 'launchEntity'
   | 'implementationReadiness'
   | 'graphResearchGuidance'
-  | 'inlineVisualGuidance'
   | 'epistemicCalibration'
   | 'submissionTools'
   | 'projectAssistant'
@@ -220,7 +219,6 @@ export const freeFormHandler = createCodingConversationHandler<
   launchEntity: 'required',
   implementationReadiness: 'gated_and_clarifiable',
   graphResearchGuidance: true,
-  inlineVisualGuidance: true,
   epistemicCalibration: true,
   projectAssistant: {
     allowEdgeUpdates: false,
@@ -253,7 +251,6 @@ export const codingFreeformHandler =
     launchEntity: 'none',
     implementationReadiness: 'gated_and_clarifiable',
     graphResearchGuidance: true,
-    inlineVisualGuidance: true,
     epistemicCalibration: true,
     mcpToolUseCase: 'general',
     submissionTools: [

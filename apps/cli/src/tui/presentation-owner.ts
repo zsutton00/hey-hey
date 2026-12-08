@@ -113,7 +113,6 @@ export interface PresentationOwnerDependencies {
   diagnostics: Pick<DiagnosticFeed, 'observe' | 'snapshot'>;
   webOrigin: string;
   localApplication?: LocalApplicationNavigation;
-  nodeWarning?: string;
   target: RuntimeTarget;
   pairingUrl: (userCode: string, route: PairingWebRoute) => string;
   openUrl: (url: string) => Promise<void>;
@@ -951,7 +950,6 @@ export class PresentationOwner {
       ...(this.dependencies.localApplication
         ? { localApplication: this.dependencies.localApplication }
         : {}),
-      ...(this.dependencies.nodeWarning ? { nodeWarning: this.dependencies.nodeWarning } : {}),
       target: this.dependencies.target,
       color: this.dependencies.color,
     });

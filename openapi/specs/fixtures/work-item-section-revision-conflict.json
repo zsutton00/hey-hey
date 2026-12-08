@@ -1,9 +1,0 @@
-{
-  "success": false,
-  "message": "Section \"executionDefinition\" of work item 30000000-0000-4000-8000-000000000003 changed since it was read. Read it again and reapply the change.",
-  "data": null,
-  "timestamp": "2026-12-05T00:00:00.000Z",
-  "statusCode": 409,
-  "path": "/api/v1/organizations/10000000-0000-4000-8000-000000000001/projects/20000000-0000-4000-8000-000000000002/work-items/30000000-0000-4000-8000-000000000003",
-  "code": "WORK_ITEM_SECTION_REVISION_CONFLICT"
-}

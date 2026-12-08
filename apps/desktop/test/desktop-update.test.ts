@@ -29,8 +29,8 @@ test('cancelling with active runs never stages an update, and a later confirmati
       events.push('checkpoint');
       return shutdownConfirmed ? 'stopped' : 'cancelled';
     },
-    download: async (offered) => {
-      events.push(offered.feed.href);
+    download: async (feed) => {
+      events.push(feed.href);
     },
     install: () => {
       events.push('install');
@@ -80,7 +80,7 @@ test('a stalled native download releases the update and ignores a late completio
     check: async () => update,
     offer: async () => true,
     checkpoint: async () => 'stopped',
-    download: (offered) => downloadDesktopUpdate(nativeUpdater, offered.feed, 100),
+    download: (feed) => downloadDesktopUpdate(nativeUpdater, feed, 100),
     install,
     failed: recover,
   });

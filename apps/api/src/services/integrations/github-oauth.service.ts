@@ -18,34 +18,6 @@ export interface GitHubOAuthStatePayload {
   issuedAt: number;
 }
 
-const OAUTH_ERROR_IDENTIFIER = /^[a-z_]{1,64}$/;
-
-/** GitHub refused a token refresh. The message is GitHub's text; the other fields are safe to log. */
-export class GitHubTokenRefreshRejectedError extends Error {
-  readonly oauthError?: string;
-
-  constructor(
-    message: string,
-    readonly status: number,
-    oauthError?: string,
-  ) {
-    super(message);
-    this.name = 'GitHubTokenRefreshRejectedError';
-    this.oauthError =
-      oauthError && OAUTH_ERROR_IDENTIFIER.test(oauthError)
-        ? oauthError
-        : undefined;
-  }
-}
-
-/** This deployment has not set a value the GitHub OAuth app needs. */
-export class GitHubOAuthSettingMissingError extends Error {
-  constructor(readonly setting: 'GITHUB_CLIENT_ID' | 'GITHUB_CLIENT_SECRET') {
-    super(`${setting} is required`);
-    this.name = 'GitHubOAuthSettingMissingError';
-  }
-}
-
 @Injectable()
 export class GitHubOAuthService {
   private readonly authorizeUrl = 'https://github.com/login/oauth/authorize';
@@ -197,11 +169,7 @@ export class GitHubOAuthService {
         payload?.error_description ||
         payload?.error ||
         `GitHub token refresh failed with status ${response.status}`;
-      throw new GitHubTokenRefreshRejectedError(
-        message,
-        response.status,
-        payload?.error,
-      );
+      throw new Error(message);
     }
 
     return {
@@ -224,7 +192,7 @@ export class GitHubOAuthService {
   private getClientId(): string {
     const clientId = process.env.GITHUB_CLIENT_ID;
     if (!clientId) {
-      throw new GitHubOAuthSettingMissingError('GITHUB_CLIENT_ID');
+      throw new Error('GITHUB_CLIENT_ID is required');
     }
     return clientId;
   }
@@ -232,7 +200,7 @@ export class GitHubOAuthService {
   private getClientSecret(): string {
     const clientSecret = process.env.GITHUB_CLIENT_SECRET;
     if (!clientSecret) {
-      throw new GitHubOAuthSettingMissingError('GITHUB_CLIENT_SECRET');
+      throw new Error('GITHUB_CLIENT_SECRET is required');
     }
     return clientSecret;
   }

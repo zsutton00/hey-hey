@@ -51,8 +51,6 @@ export const ENTITY_PROMPT_TEMPLATE_KEYS = [
   'entity_context.work_item.plan_stage',
   'entity_context.design_doc',
   'entity_context.agent_session',
-  'entity_context.external_record',
-  'entity_context.external_record.github_pull_request',
   'entity_context.work_item.standard',
   'entity_context.work_item.feature',
   'entity_context.work_item.goal',
@@ -87,11 +85,6 @@ export const ENTITY_PROMPT_TEMPLATE_SELECTOR_BY_KEY: Readonly<
   },
   'entity_context.design_doc': { entityType: 'DESIGN_DOC' },
   'entity_context.agent_session': { entityType: 'AGENT_SESSION' },
-  'entity_context.external_record': { entityType: 'EXTERNAL_RECORD' },
-  'entity_context.external_record.github_pull_request': {
-    entityType: 'EXTERNAL_RECORD',
-    recordType: 'GITHUB_PULL_REQUEST',
-  },
   'entity_context.work_item.standard': {
     entityType: 'WORK_ITEM',
     workItemTypeKey: 'STANDARD',

@@ -1,4 +1,3 @@
-import type { ConversationWorkflowRuntime } from '../conversation-workflow';
 import type { RunApplicationRuntime } from './run-application-runtime';
 import type { MonitorApplicationRuntime } from './monitor-application-runtime';
 import type { MonitorEventSourceRuntime } from './monitor-event-source-runtime';
@@ -31,7 +30,6 @@ export interface LocalAgentApplicationLifecycleDependencies {
   monitorRuntime: MonitorApplicationRuntime;
   monitorEventSources: MonitorEventSourceRuntime;
   runRuntime: RunApplicationRuntime;
-  conversationWorkflows: ConversationWorkflowRuntime;
   infrastructure: LocalAgentInfrastructure;
   logger: ServerLogger;
   runRetentionMaintenance: RunRetentionMaintenance;
@@ -47,7 +45,6 @@ export class LocalAgentApplicationLifecycle {
 
   public startAfterReadiness(): void {
     this.dependencies.runRuntime.startAfterReadiness();
-    this.dependencies.conversationWorkflows.startAfterReadiness();
     this.dependencies.runRetentionMaintenance.startAfterReadiness();
   }
 
@@ -79,8 +76,6 @@ export class LocalAgentApplicationLifecycle {
       () => this.dependencies.monitorRuntime.dispose(),
       () => this.dependencies.monitorEventSources.dispose(),
       () => this.dependencies.runRuntime.dispose(),
-      // After the Runs, whose last settled Turns may still be saved.
-      () => this.dependencies.conversationWorkflows.close(),
       () => this.dependencies.infrastructure.dispose(),
     ];
     this.disposal ??= this.finishDisposal().catch((error: unknown) => {

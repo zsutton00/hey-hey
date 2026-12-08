@@ -265,9 +265,6 @@ export { useWorkflowTimeline } from "./useWorkflowTimeline";
 // Artifacts hooks
 export { useArtifact } from "./useArtifact";
 export { useArtifacts } from "./useArtifacts";
-export { useExternalRecord } from "./useExternalRecord";
-export { useExternalRecordCurrentSource } from "./useExternalRecordCurrentSource";
-export { useExternalRecords } from "./useExternalRecords";
 
 // Proposals hooks
 export { useProposal } from "./useProposal";
@@ -647,16 +644,6 @@ export type {
 // Artifact types
 export type { UseArtifactOptions } from "./useArtifact";
 export type { UseArtifactsOptions } from "./useArtifacts";
-export type { UseExternalRecordOptions } from "./useExternalRecord";
-export type {
-  ExternalRecordCurrentSourceScope,
-  ExternalRecordCurrentSourceStatus,
-  UseExternalRecordCurrentSourceReturn,
-} from "./useExternalRecordCurrentSource";
-export type {
-  UseExternalRecordsOptions,
-  UseExternalRecordsReturn,
-} from "./useExternalRecords";
 
 // Proposals types
 export type { UseProposalReturn } from "./useProposal";

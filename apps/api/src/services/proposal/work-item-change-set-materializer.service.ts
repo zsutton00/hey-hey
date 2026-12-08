@@ -113,10 +113,6 @@ import {
   type ProjectModeSettings,
 } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeSectionDefinition } from '@hey-hey/contracts/api/models';
-import {
-  assertWorkItemSectionRevision,
-  isWorkItemSectionRevisionConflict,
-} from '../tasks/work-item-section-revision';
 import { validateFeatureRequirementsSection } from '../tasks/feature-requirements-section.validator';
 import { FeatureRequirementsReadError } from '../tasks/feature-requirements-reader';
 import {
@@ -412,10 +408,6 @@ export class WorkItemChangeSetMaterializerService {
             error,
             failure,
           );
-          // Writers recognise this conflict by its code, so keep its own body.
-          if (isWorkItemSectionRevisionConflict(error)) {
-            throw error;
-          }
           if (error instanceof HttpException && error.getStatus() === 409) {
             // A conflict that already explains itself (reconciliation) keeps
             // its own typed body; otherwise attach the checkpoint diagnostic
@@ -950,9 +942,6 @@ export class WorkItemChangeSetMaterializerService {
         ref,
         key: section.key,
         content: section.content,
-        ...(section.expectedContentRevision === undefined
-          ? {}
-          : { expectedContentRevision: section.expectedContentRevision }),
       });
     }
   }
@@ -2712,7 +2701,6 @@ export class WorkItemChangeSetMaterializerService {
     operationIndex: number,
     claimToken: string,
     write: (tx: AnyTransactionClient) => Promise<T>,
-    precondition?: (tx: AnyTransactionClient) => Promise<void>,
   ): Promise<T | undefined> {
     const ref = 'ref' in operation ? operation.ref : operation.root;
     const taskId = this.resolveWorkItemId(ref, mappings.workItems);
@@ -2732,9 +2720,6 @@ export class WorkItemChangeSetMaterializerService {
           'The application claim expired before the guarded write.',
         );
       }
-      // Before reconciliation, so a stale writer gets the revision conflict
-      // it knows how to retry.
-      await precondition?.(tx);
       const result = await this.reconciliation.guardTaskEffect(
         tx,
         intent.proposal,
@@ -3266,41 +3251,7 @@ export class WorkItemChangeSetMaterializerService {
           materializationId,
         );
       },
-      operation.op === 'section.replace' &&
-        operation.expectedContentRevision !== undefined
-        ? (tx) =>
-            this.assertSectionUnchanged(tx, {
-              organizationId: params.organizationId,
-              taskId: targetId,
-              key,
-              expectedContentRevision: operation.expectedContentRevision!,
-            })
-        : undefined,
     );
-  }
-
-  /** Holds the task row so the checked content stays current until commit. */
-  private async assertSectionUnchanged(
-    tx: AnyTransactionClient,
-    params: {
-      organizationId: OrganizationId;
-      taskId: string;
-      key: string;
-      expectedContentRevision: string;
-    },
-  ): Promise<void> {
-    const { organizationId, taskId, key, expectedContentRevision } = params;
-    await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId} FOR UPDATE`;
-    const stored = await tx.taskSection.findUnique({
-      where: { taskId_key: { taskId, key } },
-      select: { materializedMarkdown: true },
-    });
-    assertWorkItemSectionRevision({
-      taskId,
-      key,
-      expectedContentRevision,
-      storedContent: stored?.materializedMarkdown,
-    });
   }
 
   private async assertFeatureRequirementBaselineBeforeSectionWrite(

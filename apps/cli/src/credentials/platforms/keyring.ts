@@ -12,7 +12,6 @@ import {
 import { openSessionSecretServiceBus } from './dbus-native-bus';
 import { SecretServiceDefaultCollection } from './secret-service';
 import type { PlatformStore } from './types';
-import { chunkedEntryFactory } from './chunked-entry';
 
 const SERVICE = 'heyhey-cli';
 
@@ -24,10 +23,7 @@ export interface KeyringEntry {
 
 export type KeyringEntryFactory = (service: string, account: string) => KeyringEntry;
 
-const nativeEntryFactory: KeyringEntryFactory = (service, account) => new Entry(service, account);
-
-const defaultEntryFactory: KeyringEntryFactory =
-  process.platform === 'win32' ? chunkedEntryFactory(nativeEntryFactory) : nativeEntryFactory;
+const defaultEntryFactory: KeyringEntryFactory = (service, account) => new Entry(service, account);
 
 /**
  * Only the binding's own "entry absent" answer counts as ordinary absence. Generic

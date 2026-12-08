@@ -36,7 +36,7 @@ export class WebAuthnTimedOutError extends Error {
 /** The Hey Hey desktop app has no Touch ID authenticator to answer the request. */
 export class WebAuthnAuthenticatorUnavailableError extends Error {
   constructor() {
-    super("This computer could not open passkey approval.");
+    super("This Mac could not open passkey approval.");
     this.name = "NotSupportedError";
   }
 }

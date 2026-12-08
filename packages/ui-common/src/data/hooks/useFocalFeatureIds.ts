@@ -1,4 +1,3 @@
-import sortBy from "lodash/sortBy.js";
 import { useMemo } from "react";
 import { EntityType } from "../../api";
 import { useFeatureLookup } from "./useFeatureHierarchy";
@@ -10,18 +9,11 @@ export interface FocalFeatureWorkItem {
   parentTaskId?: string | null;
 }
 
-export interface FocalFeatures {
-  /**
-   * The Features the item sits under, itself included when it is a Feature.
-   * Agent Modes limited to Features are offered only when one of these matches.
-   * Null while the ancestry is still unknown.
-   */
-  featureIds: ReadonlySet<string> | null;
-  /** The closest Feature above the item; null when none or still unknown. */
-  nearestFeature: { id: string; name: string } | null;
-  /** Why the ancestry could not be read. */
-  error: string | null;
-}
+/**
+ * The Features a work item sits under, itself included when it is a Feature.
+ * Agent Modes limited to Features are offered only when one of these matches.
+ * Returns null while the ancestry is still unknown.
+ */
 export const useFocalFeatureIds = ({
   organizationId,
   projectId,
@@ -30,7 +22,7 @@ export const useFocalFeatureIds = ({
   organizationId: string;
   projectId: string;
   workItem: FocalFeatureWorkItem | null;
-}): FocalFeatures => {
+}): ReadonlySet<string> | null => {
   const featureLookup = useFeatureLookup(organizationId, projectId);
   const cachedAncestry =
     workItem && featureLookup.isReady
@@ -56,45 +48,23 @@ export const useFocalFeatureIds = ({
   const cachedAncestorKey = cachedAncestry?.complete
     ? cachedAncestry.ancestors.map((ancestor) => ancestor.id).join(",")
     : null;
-  const cachedNearest = cachedAncestry?.complete
-    ? cachedAncestry.ancestors.at(-1)
-    : undefined;
-  const cachedNearestId = cachedNearest?.id;
-  const cachedNearestName = cachedNearest?.name;
-  const error = needsContextFallback ? taskContext.error : null;
   return useMemo(() => {
-    const unknown = { featureIds: null, nearestFeature: null, error };
-    if (!workItem) return unknown;
+    if (!workItem) return null;
     const ids = new Set<string>();
     if (workItem.type === "FEATURE") ids.add(workItem.id);
     if (cachedAncestorKey !== null) {
       for (const id of cachedAncestorKey.split(",")) if (id) ids.add(id);
-      const nearestFeature =
-        cachedNearestId && cachedNearestName !== undefined
-          ? { id: cachedNearestId, name: cachedNearestName }
-          : null;
-      return { featureIds: ids, nearestFeature, error };
+      return ids;
     }
-    if (!needsContextFallback || !taskContext.data) return unknown;
-    const ancestors = (taskContext.data.featureHierarchy ?? []).filter(
-      (entry) =>
+    if (!needsContextFallback || !taskContext.data) return null;
+    for (const entry of taskContext.data.featureHierarchy ?? []) {
+      if (
         entry.relationshipType === "structural" &&
-        entry.relationship === "ancestor",
-    );
-    for (const entry of ancestors) ids.add(entry.id);
-    // Distance counts hops from the item, so the nearest Feature is smallest.
-    const [closest] = sortBy(ancestors, (entry) => entry.distance);
-    const nearestFeature = closest
-      ? { id: closest.id, name: closest.name }
-      : null;
-    return { featureIds: ids, nearestFeature, error };
-  }, [
-    cachedAncestorKey,
-    cachedNearestId,
-    cachedNearestName,
-    error,
-    needsContextFallback,
-    taskContext.data,
-    workItem,
-  ]);
+        entry.relationship === "ancestor"
+      ) {
+        ids.add(entry.id);
+      }
+    }
+    return ids;
+  }, [cachedAncestorKey, needsContextFallback, taskContext.data, workItem]);
 };

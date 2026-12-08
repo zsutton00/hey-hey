@@ -117,13 +117,13 @@ describe("ReportMentionInlineRenderer", () => {
 
     expect(screen.queryByTestId("mention-badge")).not.toBeInTheDocument();
     expect(screen.getByTestId("mock-report-viewer")).toHaveTextContent(
-      "Snapshot report:false",
+      "Snapshot report:false"
     );
     const titleLink = screen.getByTestId("mock-report-viewer-title-link");
     expect(titleLink).toHaveTextContent("Snapshot report");
     expect(titleLink).toHaveAttribute(
       "href",
-      "/projects/project-1/reports/report-1",
+      "/projects/project-1/reports/report-1"
     );
     expect(hookMocks.useReport).toHaveBeenCalledWith("org-1", "report-1", {
       enabled: true,
@@ -143,7 +143,7 @@ describe("ReportMentionInlineRenderer", () => {
     });
 
     expect(screen.getByTestId("mention-badge")).toHaveTextContent(
-      "FEATURE_SYNC_DECISION",
+      "FEATURE_SYNC_DECISION"
     );
     expect(screen.queryByTestId("mock-report-viewer")).not.toBeInTheDocument();
   });
@@ -165,21 +165,8 @@ describe("ReportMentionInlineRenderer", () => {
 
       expect(screen.getByTestId("mention-badge")).toHaveTextContent("SNAPSHOT");
       expect(
-        screen.queryByTestId("mock-report-viewer"),
+        screen.queryByTestId("mock-report-viewer")
       ).not.toBeInTheDocument();
-    },
+    }
   );
-
-  it("keeps a loaded visual on screen while it is refetched", () => {
-    hookMocks.useReport.mockReturnValue({
-      data: { ...report, reportType: "INLINE_VISUAL", title: "Visual" },
-      isLoading: false,
-      isFetching: true,
-      error: null,
-    });
-
-    render(<ReportMentionInlineRenderer mention={mention} />, { wrapper });
-
-    expect(screen.getByTestId("mock-report-viewer")).toBeInTheDocument();
-  });
 });

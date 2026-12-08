@@ -66,4 +66,3 @@ export {
 
 export { ChangeWalkthroughReport } from "./ChangeWalkthroughReport";
 export { ChangeWalkthroughFlowReport } from "./ChangeWalkthroughFlowReport";
-export { InlineVisualReport } from "./InlineVisualReport";

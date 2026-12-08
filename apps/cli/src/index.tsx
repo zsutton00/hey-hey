@@ -4,7 +4,6 @@ import { installLocalhostResolution } from './network/localhost-resolution';
 import { version } from '../package.json';
 import type { ServerCommandOptions } from './commands/server';
 import { StorageFailureError, validateKey } from './credentials/store';
-import { unsupportedNodeWarning } from './shared/node-requirement';
 import { setTerminalTitle } from './shared/terminal-title';
 import {
   applyHostedPlatformEnvironment,
@@ -267,11 +266,6 @@ const run = async (): Promise<void> => {
   }
 
   installConsoleLogFilter();
-
-  const nodeWarning = unsupportedNodeWarning();
-  if (nodeWarning) {
-    console.warn(nodeWarning);
-  }
 
   if (command === 'machine-history') {
     const { runMachineHistoryCommand } = await import('./commands/machine-history');

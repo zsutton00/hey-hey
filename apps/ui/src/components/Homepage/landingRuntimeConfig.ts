@@ -5,7 +5,6 @@ interface LandingRuntimeConfig {
   deployment?: string;
   goatCounterEndpoint?: string;
   macDownloadUrl?: string;
-  windowsDownloadUrl?: string;
 }
 
 export const readLandingRuntimeConfig = (): LandingRuntimeConfig =>
@@ -20,43 +19,25 @@ export const isLocalDeployment = (): boolean =>
   (readLandingRuntimeConfig().deployment || import.meta.env.VITE_DEPLOYMENT) ===
   "local";
 
-const publishedFileUrl = (
-  value: string | undefined,
-  setting: string,
-): string | null => {
-  const url = value?.trim();
-  if (!url) {
-    return null;
-  }
-
-  if (!/^https:\/\/[^/\s]+\/\S*$/i.test(url)) {
-    console.warn(
-      `Download hidden: ${setting} is not an absolute https URL to a file.`,
-    );
-    return null;
-  }
-
-  return url;
-};
-
 /**
  * Where the signed Apple Silicon `.dmg` is published, set per deployment with
  * `VITE_MAC_DOWNLOAD_URL`. `null` until then, which hides the download.
  */
-export const getMacDownloadUrl = (): string | null =>
-  publishedFileUrl(
+export function getMacDownloadUrl(): string | null {
+  const value = (
     readLandingRuntimeConfig().macDownloadUrl ||
-      import.meta.env.VITE_MAC_DOWNLOAD_URL,
-    "VITE_MAC_DOWNLOAD_URL",
-  );
+    import.meta.env.VITE_MAC_DOWNLOAD_URL
+  )?.trim();
+  if (!value) {
+    return null;
+  }
 
-/**
- * Where the signed Windows 11 x64 `.exe` is published, set per deployment with
- * `VITE_WINDOWS_DOWNLOAD_URL`. `null` until then, which hides the download.
- */
-export const getWindowsDownloadUrl = (): string | null =>
-  publishedFileUrl(
-    readLandingRuntimeConfig().windowsDownloadUrl ||
-      import.meta.env.VITE_WINDOWS_DOWNLOAD_URL,
-    "VITE_WINDOWS_DOWNLOAD_URL",
-  );
+  if (!/^https:\/\/[^/\s]+\/\S*$/i.test(value)) {
+    console.warn(
+      "Mac download hidden: VITE_MAC_DOWNLOAD_URL is not an absolute https URL to a file.",
+    );
+    return null;
+  }
+
+  return value;
+}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssistantCompleteEvent, AssistantDeltaEvent } from '../../../run/types';
 import { implementHandler } from '../../implement/implement.handler';
 import { codingFreeformHandler, freeFormHandler } from '../../coding-conversation';
+import { EntityConversationHandler } from '../../entity-conversation/entity-conversation.handler';
 import { PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES } from '../../prompt-type-registry.test-support';
 import { resolveMcpToolNames } from '../../mcp-server-config';
 
@@ -9,7 +10,7 @@ const handlers = [
   implementHandler,
   freeFormHandler,
   codingFreeformHandler,
-  PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES.entityConversation,
+  new EntityConversationHandler(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES.entityConversation),
 ];
 function event(summary: string): AssistantCompleteEvent {
   return {

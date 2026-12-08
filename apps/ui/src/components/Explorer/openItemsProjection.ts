@@ -1,4 +1,3 @@
-import { openItemsApiKey } from "@hey-hey/ui-common/data";
 import {
   openItemKey,
   openItemTitle,
@@ -26,16 +25,15 @@ export interface ProjectOpenItemsInstrumentation {
 
 const visibleLineageParentKeys = (
   item: OpenItem,
-  rowKeyByApiKey: ReadonlyMap<string, string>,
+  itemByKey: ReadonlyMap<string, OpenItem>,
 ): string[] => {
   const key = openItemKey(item);
-  return (item.lineage ?? [])
+  const candidates = (item.lineage ?? [])
     .slice()
     .reverse()
-    .flatMap((entry) => {
-      const parentKey = rowKeyByApiKey.get(openItemsApiKey(entry));
-      return parentKey && parentKey !== key ? [parentKey] : [];
-    });
+    .map((entry) => `${entry.entityType}:${entry.entityId}`)
+    .filter((candidate) => candidate !== key && itemByKey.has(candidate));
+  return candidates;
 };
 
 const wouldCreateCycle = (
@@ -62,9 +60,6 @@ const projectOpenItemGroup = (
   instrumentation?: ProjectOpenItemsInstrumentation,
 ): ProjectedOpenItem[] => {
   const items = entries.map(({ item }) => item);
-  const rowKeyByApiKey = new Map(
-    items.map((item) => [openItemsApiKey(item), openItemKey(item)]),
-  );
   const itemByKey = new Map(items.map((item) => [openItemKey(item), item]));
   const sourceIndexByKey = new Map(
     entries.map(({ item, sourceIndex }) => [openItemKey(item), sourceIndex]),
@@ -79,7 +74,7 @@ const projectOpenItemGroup = (
 
   for (const item of items) {
     const key = openItemKey(item);
-    const candidates = visibleLineageParentKeys(item, rowKeyByApiKey);
+    const candidates = visibleLineageParentKeys(item, itemByKey);
     const parentKey = candidates.find(
       (candidate) => !wouldCreateCycle(key, candidate, parentByKey),
     );
@@ -263,11 +258,8 @@ export const filterProjectedOpenItems = (
   const normalizedQuery = query.trim().toLocaleLowerCase();
   if (!normalizedQuery) return projectedItems;
 
-  const rowKeyByApiKey = new Map(
-    projectedItems.map(({ item }) => [
-      openItemsApiKey(item),
-      openItemKey(item),
-    ]),
+  const itemByKey = new Map(
+    projectedItems.map(({ item }) => [openItemKey(item), item]),
   );
   const visibleKeys = new Set<string>();
 
@@ -277,8 +269,9 @@ export const filterProjectedOpenItems = (
     }
 
     visibleKeys.add(openItemKey(item));
-    for (const ancestorKey of visibleLineageParentKeys(item, rowKeyByApiKey)) {
-      visibleKeys.add(ancestorKey);
+    for (const lineageEntry of (item.lineage ?? []).slice().reverse()) {
+      const ancestorKey = `${lineageEntry.entityType}:${lineageEntry.entityId}`;
+      if (itemByKey.has(ancestorKey)) visibleKeys.add(ancestorKey);
     }
   }
 

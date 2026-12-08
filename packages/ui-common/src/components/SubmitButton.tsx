@@ -6,13 +6,8 @@ import {
   type IconButtonProps,
   type SxProps,
   type Theme,
-  useTheme,
 } from "@mui/material";
-import {
-  BRANDED_FOCUS_SX,
-  BRANDED_TEAL,
-  useBrandedAppearance,
-} from "./BrandedFrame";
+import { BRANDED_TEAL, useBrandedAppearance } from "./BrandedFrame";
 
 type ArrayElement<T> = T extends ReadonlyArray<infer Element> ? Element : never;
 type SubmitButtonSxArrayElement = ArrayElement<SxProps<Theme>>;
@@ -31,7 +26,7 @@ const sharedSubmitButtonSx: SubmitButtonSxArrayElement = {
   },
 };
 
-// On the dark branded frame the primary action is a white fill with teal text.
+// On the branded frame the primary action is a white fill with teal text.
 const brandedSubmitButtonSx: SubmitButtonSxArrayElement = {
   backgroundColor: "#fff",
   color: BRANDED_TEAL,
@@ -78,10 +73,7 @@ export const SubmitButton = ({
   ...iconButtonProps
 }: SubmitButtonProps) => {
   const isBranded = useBrandedAppearance();
-  const isDark = useTheme().palette.mode === "dark";
-  const brandedSx = isBranded
-    ? [BRANDED_FOCUS_SX, ...(isDark ? [brandedSubmitButtonSx] : [])]
-    : [];
+  const brandedSx = isBranded ? [brandedSubmitButtonSx] : [];
   const content = loading ? (
     <CircularProgress size={16} color="inherit" />
   ) : (

@@ -13,13 +13,7 @@ import {
   safeStartupCause,
   type ClipboardWriter,
 } from '@hey-hey/cli/local-supervisor';
-import {
-  NativeSupervisor,
-  stopInShutdownOrder,
-  type SupervisorState,
-} from '../src/native-supervisor.ts';
-import { ContainmentError } from '../src/platform.ts';
-import type { NativeService } from '../src/profile.ts';
+import { NativeSupervisor, type SupervisorState } from '../src/native-supervisor.ts';
 import { QuitCheckpoint, type QuitConversation } from '../src/quit-checkpoint.ts';
 import { childEnvironment, childMarker, inspectChild } from '../src/process-identity.ts';
 import { startupView } from '../src/startup-view.ts';
@@ -34,7 +28,6 @@ function supervisor(
   runtimeDirectory: string,
   profileDirectory: string,
   release: string | null = null,
-  containChildren?: () => Promise<void>,
 ) {
   return new NativeSupervisor({
     profileDirectory,
@@ -43,7 +36,6 @@ function supervisor(
     nodeExecutable: process.execPath,
     clipboard,
     readinessTimeoutMs: 5_000,
-    ...(containChildren ? { containChildren } : {}),
   });
 }
 
@@ -320,7 +312,7 @@ test('recovery leaves live processes alone when their start time, marker or prof
     const pid = child.pid;
     assert.ok(pid);
     const record = { service: 'ui', pid, marker } as const;
-    const startedAt = await inspectChild(record);
+    const startedAt = inspectChild(record);
     assert.ok(startedAt);
     for (const stale of [
       { ...record, startedAt: 'a different start time' },
@@ -388,93 +380,4 @@ test('quit leaves at once and does not wait on a shutdown that never finishes', 
   assert.equal(await checkpoint.run('quit'), 'stop-failed');
   assert.deepEqual(left, ['quit']);
   stuck.mock.restore();
-});
-
-test('startup stops before any service when child containment cannot be set up', async (t) => {
-  const runtime = await fakeRuntime();
-  const profile = await temporaryDirectory('heyhey-profile-');
-  let attempts = 0;
-  const app = supervisor(runtime, profile, null, async () => {
-    attempts += 1;
-    throw new ContainmentError('ASSIGN_APP', 5);
-  });
-  t.after(() => app.shutdown());
-
-  assert.equal(await app.start(), false);
-  // One retry, then startup fails with the specific cause.
-  assert.equal(attempts, 2);
-  const failed = failure(app.state);
-  assert.equal(failed.code, 'CHILD_CONTAINMENT_UNAVAILABLE');
-  assert.match(failed.message, /ASSIGN_APP:5/);
-  assert.equal(startupView(app.state).failure?.code, 'CHILD_CONTAINMENT_UNAVAILABLE');
-
-  // Nothing after containment ran: no ports chosen, no database, no service started.
-  assert.equal(await exists(join(profile, 'ports.json')), false);
-  assert.equal(await exists(join(profile, 'postgres')), false);
-  assert.equal(await exists(join(profile, 'children.json')), false);
-  assert.ok(app.state.kind === 'failed');
-  assert.ok(Object.values(app.state.steps).every((step) => step.phase === 'waiting'));
-
-  // The failed step and Windows error code are in the offline diagnostics.
-  const containment = (await journal(failed.journalPath)).filter(
-    (entry) => entry['event'] === 'local.native.containment',
-  );
-  assert.deepEqual(
-    containment.map(({ outcome, attempt, step, windowsError }) => ({
-      outcome,
-      attempt,
-      step,
-      windowsError,
-    })),
-    [
-      { outcome: 'failed', attempt: 1, step: 'ASSIGN_APP', windowsError: 5 },
-      { outcome: 'failed', attempt: 2, step: 'ASSIGN_APP', windowsError: 5 },
-    ],
-  );
-
-  // A failure is never remembered: Retry tries again from the start.
-  assert.equal(await app.retry(), false);
-  assert.equal(attempts, 4);
-});
-
-test('a later launch tries containment again, and a retry that succeeds lets startup go on', async (t) => {
-  const runtime = await fakeRuntime();
-  const profile = await temporaryDirectory('heyhey-profile-');
-  const failing = supervisor(runtime, profile, null, async () => {
-    throw new ContainmentError('CREATE_JOB', 1450);
-  });
-  assert.equal(await failing.start(), false);
-  await failing.shutdown();
-
-  let attempts = 0;
-  const next = supervisor(runtime, profile, null, async () => {
-    attempts += 1;
-    if (attempts === 1) {
-      throw new ContainmentError('CREATE_JOB', 1450);
-    }
-  });
-  t.after(() => next.shutdown());
-  assert.equal(await next.start(), false);
-  assert.equal(attempts, 2);
-  // Past containment, the fake runtime fails at its first native step as usual.
-  assert.equal(failure(next.state).code, 'INITDB_FAILED');
-
-  // Success is remembered for this launch: the app is already contained.
-  assert.equal(await next.retry(), false);
-  assert.equal(attempts, 2);
-});
-
-test('services stop one at a time, the bridge first and PostgreSQL last', async () => {
-  const startup: NativeService[] = ['postgres', 'valkey', 'api', 'graph-search', 'bridge', 'ui'];
-  const running = new Map(startup.map((service, index) => [service, index]));
-  const completed: NativeService[] = [];
-
-  await stopInShutdownOrder(running, async (service, index) => {
-    // Later-started services take longer to stop, so stops that overlapped or ran out of order
-    // would finish in a different order.
-    await delay(10 * (index + 1));
-    completed.push(service);
-  });
-
-  assert.deepEqual(completed, ['bridge', 'ui', 'graph-search', 'api', 'valkey', 'postgres']);
 });

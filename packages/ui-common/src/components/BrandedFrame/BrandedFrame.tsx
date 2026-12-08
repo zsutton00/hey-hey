@@ -1,7 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { Box, ButtonBase, keyframes, styled } from "@mui/material";
-import type { Theme } from "@mui/material/styles";
 
 export const BRANDED_PAGE_BACKGROUND = "#333";
 export const BRANDED_TEAL = "#3fa7b5";
@@ -15,59 +14,6 @@ export const BRANDED_NESTED_RULE_COLOR = "rgb(255 255 255 / 16%)";
 const PAGE_BACKGROUND = BRANDED_PAGE_BACKGROUND;
 const LIGHT_BRANDED_TEAL = "#2f7f8c";
 const RULE_COLOR = BRANDED_RULE_COLOR;
-
-/**
- * Colors of the pieces onboarding shares. Each falls back to the dark branded
- * value, so a frame only sets the variables when it is light.
- */
-export const BRANDED_COLORS = {
-  teal: `var(--branded-teal, ${BRANDED_TEAL})`,
-  text: "var(--branded-text, #fff)",
-  mutedText: "var(--branded-muted-text, rgb(255 255 255 / 70%))",
-  placeholder: "var(--branded-placeholder, rgb(255 255 255 / 55%))",
-  control: "var(--branded-control, rgb(255 255 255 / 55%))",
-  cardRule: `var(--branded-card-rule, ${BRANDED_RULE_COLOR})`,
-  cardFill: `var(--branded-card-fill, ${BRANDED_CARD_FILL})`,
-  nestedRule: `var(--branded-nested-rule, ${BRANDED_NESTED_RULE_COLOR})`,
-  nestedFill: `var(--branded-nested-fill, ${BRANDED_NESTED_FILL})`,
-  disabledControl: "var(--branded-disabled-control, rgb(255 255 255 / 30%))",
-  fieldRule: "var(--branded-field-rule, rgb(255 255 255 / 35%))",
-  activeRule: "var(--branded-active-rule, #fff)",
-  activeFill: `var(--branded-active-fill, ${BRANDED_NESTED_HEADER_FILL})`,
-  disabledStepText: "var(--branded-disabled-step-text, #fff)",
-  disabledStepOpacity: "var(--branded-disabled-step-opacity, 0.6)",
-  focus: "var(--branded-focus, #fff)",
-} as const;
-
-/** Light values of the branded variables, all solid palette colors. */
-export const brandedLightVariables = ({ palette }: Theme) => ({
-  "--branded-wordmark": palette.heyhey.main,
-  "--branded-teal": palette.heyhey.main,
-  "--branded-text": palette.text.primary,
-  "--branded-line": palette.text.secondary,
-  "--branded-muted-text": palette.text.secondary,
-  "--branded-placeholder": palette.text.secondary,
-  "--branded-control": palette.text.secondary,
-  "--branded-disabled-control": palette.text.disabled,
-  "--branded-card-rule": palette.divider,
-  "--branded-card-fill": palette.background.paper,
-  "--branded-nested-rule": palette.divider,
-  "--branded-nested-fill": palette.background.paper,
-  "--branded-field-rule": palette.inputBorder.default,
-  "--branded-active-rule": palette.text.primary,
-  "--branded-active-fill": palette.conversationSurface.reply,
-  "--branded-disabled-step-text": palette.text.secondary,
-  "--branded-disabled-step-opacity": "1",
-  "--branded-focus": palette.primary.main,
-});
-
-/** Keyboard focus ring for controls on the branded frame. */
-export const BRANDED_FOCUS_SX = {
-  "&.Mui-focusVisible": {
-    outline: `2px solid ${BRANDED_COLORS.focus}`,
-    outlineOffset: "2px",
-  },
-} as const;
 
 const fadeIn = keyframes`
   from {
@@ -105,7 +51,7 @@ export const useBrandedAppearance = (): boolean =>
 /** Uppercase teal title inside a branded card. */
 export const BrandedCardTitle = styled("h2")({
   margin: "0 0 1rem",
-  color: BRANDED_COLORS.teal,
+  color: BRANDED_TEAL,
   fontSize: "0.85rem",
   fontWeight: 700,
   letterSpacing: "0.1em",
@@ -203,9 +149,9 @@ export const BrandedCard = styled("section")({
 
 /** Question card nested in a branded card: one look for text and choice questions. */
 export const BRANDED_QUESTION_CARD_SX = {
-  border: `1px solid ${BRANDED_COLORS.nestedRule}`,
+  border: `1px solid ${BRANDED_NESTED_RULE_COLOR}`,
   borderRadius: "10px",
-  bgcolor: BRANDED_COLORS.nestedFill,
+  bgcolor: BRANDED_NESTED_FILL,
   backgroundImage: "none",
   mb: 2,
 } as const;
@@ -240,7 +186,7 @@ export function BrandedQuestionHeader({
         sx={{
           fontSize: "1.5rem",
           fontWeight: 700,
-          color: BRANDED_COLORS.teal,
+          color: BRANDED_TEAL,
           flexShrink: 0,
         }}
       >
@@ -248,11 +194,11 @@ export function BrandedQuestionHeader({
       </Box>
       <Box
         component="span"
-        sx={{ flex: 1, fontSize: "0.875rem", color: BRANDED_COLORS.text }}
+        sx={{ flex: 1, fontSize: "0.875rem", color: "#fff" }}
       >
         {title}
         {required && (
-          <Box component="span" sx={{ ml: 0.5, color: BRANDED_COLORS.teal }}>
+          <Box component="span" sx={{ ml: 0.5, color: BRANDED_TEAL }}>
             *
           </Box>
         )}

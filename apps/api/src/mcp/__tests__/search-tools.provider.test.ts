@@ -356,59 +356,6 @@ describe('SearchToolsProvider', () => {
       expect(validation.success).toBe(true);
     });
 
-    it('filters for External Records and returns their discovery identity', async () => {
-      const hit = makeResult({
-        entityType: 'EXTERNAL_RECORD',
-        title: 'Update background job retries',
-        status: undefined,
-        embeddings: {
-          metadata: {
-            id: ENTITY_ID,
-            organizationId: ORG_ID,
-            projectId: PROJECT_ID,
-            title: 'Update background job retries',
-            type: 'external_record',
-            provider: 'GITHUB',
-            recordType: 'GITHUB_PULL_REQUEST',
-          },
-        },
-      });
-      (mockSearchService.search as jest.Mock).mockResolvedValue(
-        makeSearchResponse([hit], { query: 'example/worker #42' }),
-      );
-
-      const input = unifiedSearchParameters.parse({
-        query: 'example/worker #42',
-        entityTypes: ['EXTERNAL_RECORD'],
-      });
-      const result = (await provider.unifiedSearch(
-        input,
-        dummyContext as any,
-        makeRequest({ orgId: ORG_ID, token: 'tok123' }) as any,
-      )) as SearchResult;
-
-      expect(mockSearchService.search).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.objectContaining({
-          common: expect.objectContaining({ types: ['EXTERNAL_RECORD'] }),
-        }),
-        expect.anything(),
-        expect.anything(),
-      );
-      expect(result.results).toEqual([
-        expect.objectContaining({
-          id: ENTITY_ID,
-          type: 'EXTERNAL_RECORD',
-          title: 'Update background job retries',
-          metadata: expect.objectContaining({
-            provider: 'GITHUB',
-            recordType: 'GITHUB_PULL_REQUEST',
-          }),
-        }),
-      ]);
-    });
-
     it('omits status for FEATURE-typed results while retaining it for others', async () => {
       const featureHit = makeResult({
         entityId: 'feature-1',
@@ -677,7 +624,6 @@ describe('SearchToolsProvider', () => {
         'TASK',
         'DESIGN_DOC',
         'MESSAGE',
-        'EXTERNAL_RECORD',
       ]);
       expect(searchRequest.embeddings.queryMode).toBe('default');
     });
@@ -801,7 +747,6 @@ describe('SearchToolsProvider', () => {
         'TASK',
         'DESIGN_DOC',
         'MESSAGE',
-        'EXTERNAL_RECORD',
       ]);
     });
 

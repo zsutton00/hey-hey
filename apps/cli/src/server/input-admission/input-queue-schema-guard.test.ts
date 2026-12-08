@@ -150,9 +150,6 @@ describe('input queue storage versions', () => {
         let records = 0;
         for (const sessionId of Object.keys(sessions)) {
           const read = await store.readSession(sessionId);
-          if (schemaVersion === 16) {
-            expect(read.records).toEqual(sessions[sessionId]?.records);
-          }
           records += read.records.length;
           quarantined.push(...read.quarantined.map((record) => record.key));
           const written = JSON.parse(

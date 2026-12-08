@@ -163,7 +163,6 @@ export interface AgenticSessionEvent {
 }
 
 interface AgenticSessionBase {
-  approvalOperationId?: string;
   /** Immutable execution isolation, retained across restoration. */
   readonly inert?: boolean;
   /** Immutable. What an inert eval attempt's `unified_search` may not reveal about its own case. */

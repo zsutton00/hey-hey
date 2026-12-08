@@ -114,8 +114,7 @@ const FROZEN_SEED_REPORT_TYPES = ALL_REPORT_TYPES.filter(
     type !== ReportType.ChangeWalkthrough &&
     type !== ReportType.EvalRun &&
     type !== ReportType.EvalAttempt &&
-    type !== ReportType.EvalHumanReview &&
-    type !== ReportType.InlineVisual,
+    type !== ReportType.EvalHumanReview,
 );
 
 const BASE_STATUSES: TaskResponseDto['status'][] = [

@@ -82,18 +82,4 @@ describe('model download progress', () => {
     );
     expect(await readdir(directory)).toEqual([]);
   });
-
-  it('stops a download in progress when cancelled and leaves no partial file', async () => {
-    const cancel = new AbortController();
-    const download = downloader(digest).ensure(
-      directory,
-      () => undefined,
-      // The first bytes have arrived; the rest is 20 ms away.
-      () => cancel.abort(),
-      cancel.signal,
-    );
-
-    await expect(download).rejects.toThrow();
-    expect(await readdir(directory)).toEqual([]);
-  });
 });

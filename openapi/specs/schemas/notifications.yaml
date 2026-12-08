@@ -207,7 +207,6 @@ PullRequestMergedPayload:
   type: object
   additionalProperties: false
   required:
-    - externalRecordId
     - repositoryName
     - pullRequestNumber
     - pullRequestTitle
@@ -215,8 +214,6 @@ PullRequestMergedPayload:
     - mergedAt
     - actorLogin
   properties:
-    externalRecordId:
-      $ref: "./common.yaml#/ExternalRecordId"
     repositoryName:
       type: string
       description: Full GitHub repository name in owner/repository form.
@@ -238,7 +235,11 @@ PullRequestMergedPayload:
     actorLogin:
       type: string
       description: GitHub login of the actor who merged the pull request.
-  description: Payload for pull_request.merged notifications carrying the accepted GitHub merge facts and the required External Record that is the navigation target.
+    taskId:
+      type: string
+      format: uuid
+      description: Optional Hey Hey task linked to the pull-request artifact.
+  description: Payload for pull_request.merged notifications carrying the accepted GitHub merge facts and optional task navigation context.
 
 ChildUnblockedPayload:
   type: object

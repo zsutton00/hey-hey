@@ -325,23 +325,6 @@ describe("application routes", () => {
     expect(create).toBeDefined();
     expect(detail).toBeDefined();
   });
-  it("registers protected External Record list and detail routes", () => {
-    const children = router.routes.flatMap((route) => route.children ?? []);
-    for (const path of [
-      "projects/:projectId/external-records",
-      "projects/:projectId/external-records/:externalRecordId",
-    ]) {
-      const route = children.find((candidate) => candidate.path === path);
-      if (!isValidElement<{ children: ReactNode }>(route?.element)) {
-        throw new Error(`Missing route element for ${path}`);
-      }
-      const protectedElement = route.element.props.children;
-      expect(isValidElement(protectedElement) && protectedElement.type).toBe(
-        AppProtectedRoute,
-      );
-    }
-  });
-
   it("registers the admin area tabs without replacing the selected-organization route", () => {
     const children = router.routes.flatMap((route) => route.children ?? []);
     const admin = children.find((route) => route.path === "admin");

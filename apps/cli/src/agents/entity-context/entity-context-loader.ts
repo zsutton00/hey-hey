@@ -1,21 +1,16 @@
 import { restrictedConfiguration } from '../../shared/api/read-restriction';
 import type { ReadRestriction } from '@hey-hey/contracts/api/models';
-import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import {
   AgentSessionsApi,
   ConversationsApi,
   DesignDocsApi,
   EntityContextApi,
-  IntegrationsApi,
   ProjectsApi,
   TasksApi,
 } from '@hey-hey/contracts/api';
 import {
   DesignDocTemplate,
-  ExternalRecordDto,
-  GitHubPullRequestLocator,
-  AgentSessionConfigExternalRecordAgentV1,
   EntityType as CanonicalEntityType,
   ProjectStatus,
   TaskSource,
@@ -43,35 +38,6 @@ import {
   UNSUPPORTED_ITEM_RECOVERY,
   unusableData,
 } from '../../run/preparation-failure';
-
-const externalRecordSchema = z.custom<ExternalRecordDto>(
-  (value) =>
-    z
-      .object({
-        id: z.string().uuid(),
-        organizationId: z.string().uuid(),
-        projectId: z.string().uuid(),
-        provider: z.nativeEnum(ExternalRecordDto.ProviderEnum),
-        recordType: z.nativeEnum(ExternalRecordDto.RecordTypeEnum),
-        revision: z.string().regex(/^[1-9][0-9]*$/u),
-        displayLabel: z.string(),
-        integrationId: z.string().min(1),
-        externalIdentity: z.string().min(1),
-        sourceUrl: z.string().url(),
-        observedAt: z.string().datetime({ offset: true }),
-        sourceUpdatedAt: z.string().datetime({ offset: true }).optional(),
-        schemaVersion: z.number().int().positive(),
-        locator: z.object({
-          type: z.nativeEnum(GitHubPullRequestLocator.TypeEnum),
-          repositoryName: z.string().min(1),
-          pullRequestNumber: z.number().int().positive(),
-        }),
-      })
-      .safeParse(value).success,
-);
-
-type StartupContextClient = EntityContextApiClient &
-  Partial<Pick<IntegrationsApi, 'findOneExternalRecord'>>;
 
 const agentSessionIdentitySchema = z.object({
   id: z.string().min(1),
@@ -171,13 +137,11 @@ export interface EntityContextLoaderOptions {
   auth: SubmissionToolAuth;
   apiBaseUrl: string;
   logger: ServerLogger;
-  createClient?: (accessToken: string, readRestriction?: ReadRestriction) => StartupContextClient;
+  createClient?: (accessToken: string, readRestriction?: ReadRestriction) => EntityContextApiClient;
 }
 
 export interface EntityContextLoaderInput {
   runEntity: RunEntityReference;
-  agentSessionId?: string;
-  conversationId?: string;
   organizationId: string;
   projectId: string;
   /** The Run's read restriction; every platform read this load makes carries it. */
@@ -195,7 +159,6 @@ const isWorkItemEntity = (
 const isSupportedFocalEntity = (entityType: RunEntityReference['entityType']): boolean =>
   entityType === RunEntityType.Project ||
   entityType === RunEntityType.DesignDoc ||
-  entityType === RunEntityType.ExternalRecord ||
   isWorkItemEntity(entityType);
 
 const canonicalEntityTypeFor = (
@@ -204,9 +167,7 @@ const canonicalEntityTypeFor = (
   | typeof CanonicalEntityType.Project
   | typeof CanonicalEntityType.DesignDoc
   | typeof CanonicalEntityType.AgentSession
-  | typeof CanonicalEntityType.ExternalRecord
   | typeof CanonicalEntityType.Task => {
-  if (entityType === RunEntityType.ExternalRecord) return CanonicalEntityType.ExternalRecord;
   if (entityType === RunEntityType.Project) return CanonicalEntityType.Project;
   if (entityType === RunEntityType.DesignDoc) return CanonicalEntityType.DesignDoc;
   if (entityType === RunEntityType.AgentSession) return CanonicalEntityType.AgentSession;
@@ -219,8 +180,6 @@ const SUBJECTS = {
   design_doc: 'design doc',
   work_item: 'task',
   canonical_context: 'context',
-  external_record: 'External Record',
-  external_record_agent_session: 'Agent Session',
 } as const;
 
 export class EntityContextLoader {
@@ -229,14 +188,14 @@ export class EntityContextLoader {
   private readonly createClient: (
     accessToken: string,
     readRestriction?: ReadRestriction,
-  ) => StartupContextClient;
+  ) => EntityContextApiClient;
 
   public constructor(options: EntityContextLoaderOptions) {
     this.auth = options.auth;
     this.logger = options.logger;
     this.createClient =
       options.createClient ??
-      ((accessToken: string, readRestriction?: ReadRestriction): StartupContextClient => {
+      ((accessToken: string, readRestriction?: ReadRestriction): EntityContextApiClient => {
         const configuration = restrictedConfiguration(
           {
             accessToken,
@@ -250,9 +209,7 @@ export class EntityContextLoader {
         const entityContextClient = new EntityContextApi(configuration);
         const projectsClient = new ProjectsApi(configuration);
         const tasksClient = new TasksApi(configuration);
-        const integrationsClient = new IntegrationsApi(configuration);
         return {
-          findOneExternalRecord: (request) => integrationsClient.findOneExternalRecord(request),
           getConversation: (request) => conversationsClient.getConversation(request),
           getMessages: (request) => conversationsClient.getMessages(request),
           findOneProject: (request) => projectsClient.findOneProject(request),
@@ -483,9 +440,7 @@ export class EntityContextLoader {
 
     const client = this.createClient(accessToken, input.readRestriction);
     const entity = await this.readCurrentEntity(client, input);
-    if (input.runEntity.entityType !== RunEntityType.ExternalRecord) {
-      this.assertCurrentEntityIdentity(entity, input);
-    }
+    this.assertCurrentEntityIdentity(entity, input);
 
     const canonicalEntityType = canonicalEntityTypeFor(input.runEntity.entityType);
     const context = await this.readCanonicalContext(client, input, canonicalEntityType);
@@ -505,129 +460,14 @@ export class EntityContextLoader {
     };
   }
 
-  public async validateExternalRecordSessionBinding(
-    input: EntityContextLoaderInput,
-  ): Promise<void> {
-    const token = await this.auth.getAccessToken();
-    const client = this.createClient(token, input.readRestriction);
-    await this.readExternalRecordSessionBinding(client, input);
-  }
-
-  private async readExternalRecordSessionBinding(
-    client: StartupContextClient,
-    input: EntityContextLoaderInput,
-  ): Promise<AgentSessionConfigExternalRecordAgentV1> {
-    const { agentSessionId, organizationId, projectId, runEntity } = input;
-    const scope = { organizationId, projectId };
-    if (!agentSessionId) {
-      throw new Error('External Record binding requires a persisted Agent Session.');
-    }
-
-    const sessionResponse = await client.getAgentSession({ ...scope, agentSessionId });
-    const session = this.parseAuthoritativeResponse(
-      sessionResponse,
-      z.custom<AgentSessionDto>((value) => agentSessionIdentitySchema.safeParse(value).success),
-      'external_record_agent_session',
-    );
-    const config =
-      session.config?.type === AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent
-        ? session.config
-        : undefined;
-    const mismatches = {
-      id: session.id !== agentSessionId,
-      organizationId: session.organizationId !== organizationId,
-      projectId: session.projectId !== projectId,
-      conversationId:
-        input.conversationId !== undefined && session.conversationId !== input.conversationId,
-      entityType: session.entityType !== CanonicalEntityType.ExternalRecord,
-      entityId: session.entityId !== runEntity.entityId,
-      ...(config
-        ? {
-            'config.version':
-              config.version !== AgentSessionConfigExternalRecordAgentV1.VersionEnum.V1,
-            'config.externalRecordId': config.externalRecordId !== runEntity.entityId,
-            'config.launchRevision':
-              !Number.isSafeInteger(config.launchRevision) || config.launchRevision <= 0,
-          }
-        : { 'config.type': true }),
-    };
-    const mismatchedFields = Object.entries(mismatches)
-      .filter(([, mismatched]) => mismatched)
-      .map(([field]) => field);
-
-    if (!config || mismatchedFields.length > 0) {
-      throw new Error(
-        `External Record Agent Session binding mismatch (${mismatchedFields.join(', ')}).`,
-      );
-    }
-
-    return config;
-  }
-
-  private async readExternalRecord(
-    client: StartupContextClient,
-    input: EntityContextLoaderInput,
-  ): Promise<ExternalRecordDto> {
-    const { agentSessionId, organizationId, projectId, runEntity } = input;
-    const scope = { organizationId, projectId };
-    if (!client.findOneExternalRecord) {
-      throw new Error('External Record context requires a record client.');
-    }
-
-    const config = await this.readExternalRecordSessionBinding(client, input);
-    const response = await client.findOneExternalRecord({
-      ...scope,
-      externalRecordId: runEntity.entityId,
-    });
-    const record = this.parseAuthoritativeResponse(
-      response,
-      externalRecordSchema,
-      'external_record',
-    );
-    if (
-      record.id !== runEntity.entityId ||
-      record.organizationId !== organizationId ||
-      record.projectId !== projectId ||
-      record.recordType !== config.recordType
-    ) {
-      throw new Error(
-        'External Record envelope conflicts with the persisted launch identity, scope or type.',
-      );
-    }
-    if (BigInt(record.revision) < BigInt(config.launchRevision)) {
-      throw new Error('External Record revision precedes the persisted launch revision.');
-    }
-
-    this.logger.debug('entity_context.load.external_record_validated', {
-      agentSessionId,
-      externalRecordId: record.id,
-      launchRevision: config.launchRevision,
-      currentRevision: record.revision,
-    });
-    return record;
-  }
-
   private async readCurrentEntity(
-    client: StartupContextClient,
+    client: EntityContextApiClient,
     input: EntityContextLoaderInput,
   ): Promise<CurrentEntityDto> {
     this.logger.debug('entity_context.load.entity_dispatch', {
       entityType: input.runEntity.entityType,
       entityId: input.runEntity.entityId,
     });
-
-    if (input.runEntity.entityType === RunEntityType.ExternalRecord) {
-      try {
-        return await this.readExternalRecord(client, input);
-      } catch (error) {
-        if (isAxiosError(error)) {
-          throw new Error(
-            `External Record startup platform read failed (${error.response?.status ?? error.code ?? error.name}).`,
-          );
-        }
-        throw error;
-      }
-    }
 
     if (input.runEntity.entityType === RunEntityType.Project) {
       this.logger.debug('entity_context.load.project_read_started', {
@@ -739,7 +579,6 @@ export class EntityContextLoader {
       | typeof CanonicalEntityType.Project
       | typeof CanonicalEntityType.DesignDoc
       | typeof CanonicalEntityType.AgentSession
-      | typeof CanonicalEntityType.ExternalRecord
       | typeof CanonicalEntityType.Task,
   ): Promise<FullEntityContextDto> {
     this.logger.debug('entity_context.load.canonical_context_read_started', {
@@ -757,16 +596,6 @@ export class EntityContextLoader {
         entityType,
         entityId: input.runEntity.entityId,
         groupRelationships: true,
-        ...(entityType === CanonicalEntityType.ExternalRecord
-          ? {
-              includeRelatedEntities: true,
-              relatedEntityDepth: 1,
-              includeFeatureHierarchy: false,
-              includePlan: false,
-              includeProposals: false,
-              includeAvailableMcpTools: false,
-            }
-          : {}),
       });
     } catch (error) {
       this.logger.error('entity_context.load.canonical_context_read_failed', {
@@ -886,7 +715,6 @@ export class EntityContextLoader {
       | typeof CanonicalEntityType.Project
       | typeof CanonicalEntityType.DesignDoc
       | typeof CanonicalEntityType.AgentSession
-      | typeof CanonicalEntityType.ExternalRecord
       | typeof CanonicalEntityType.Task,
   ): void {
     if (

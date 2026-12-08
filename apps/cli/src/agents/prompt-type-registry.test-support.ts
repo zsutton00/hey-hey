@@ -1,5 +1,3 @@
-import { EntityConversationHandler } from './entity-conversation/entity-conversation.handler';
-import { ExternalRecordAgentHandler } from './external-record-agent/external-record-agent.handler';
 import { CreateReportProxy } from './submission-tools/create-report-proxy';
 import { ReportEmissionEvents } from './submission-tools/report-emission-events';
 import { SubmissionToolAuth } from './submission-tools/submission-tool-auth';
@@ -29,23 +27,18 @@ const unusedFetch = (() =>
     new Error('Prompt-type registry test fetch was called unexpectedly.'),
   )) as typeof fetch;
 
-const entityConversation = new EntityConversationHandler({
-  auth: unusedAuth,
-  apiBaseUrl,
-  fetchImpl: unusedFetch,
-  logger: NOOP_LOGGER,
-});
 export const PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES = {
   createReportProxy: new CreateReportProxy({
     auth: unusedAuth,
     apiBaseUrl,
     reportEmissionEvents: new ReportEmissionEvents(),
   }),
-  entityConversation,
-  externalRecordAgent: new ExternalRecordAgentHandler(
-    entityConversation.workflowAboutReader,
-    entityConversation.submissionTools,
-  ),
+  entityConversation: {
+    auth: unusedAuth,
+    apiBaseUrl,
+    fetchImpl: unusedFetch,
+    logger: NOOP_LOGGER,
+  },
   planSubmissionAdmissionClient: new PlanSubmissionAdmissionClient({
     auth: unusedAuth,
     apiBaseUrl,

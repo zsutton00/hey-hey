@@ -31,14 +31,8 @@ const explanations = {
   MODEL_CAPACITY: 'The provider is temporarily at capacity for the selected model. Please retry.',
   CLAUDE_USAGE_LIMIT:
     "Claude's usage limit has been reached. Review your Claude usage settings or choose another provider before retrying.",
-  CLAUDE_NOT_SIGNED_IN:
-    "Claude Code isn't signed in on this computer. Run `claude` in a terminal and sign in, then send your message again.",
   ATTACHMENT_NOT_FOUND:
     'An attachment is no longer available. Attach the file again, then send your message again.',
-  WORKFLOW_NOT_BOUND:
-    'Your answer was saved, but this CLI has no workflow for this session to give it to. Reopen the session from the machine that started it.',
-  WORKFLOW_STEP_MISMATCH:
-    'Your answer was saved, but the workflow has moved past the step it answered. Refresh the conversation and answer the current step.',
 } as const;
 
 export type FailureReason = keyof typeof explanations;

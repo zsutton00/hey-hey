@@ -24,7 +24,6 @@ RunEntityReference:
         - REPORT
         - IMPLEMENTATION_HINT
         - PROPOSAL
-        - EXTERNAL_RECORD
       description: >-
         Canonical platform entity family that scopes the Run. Every work item
         uses TASK here; its registry-authoritative subtype is carried separately

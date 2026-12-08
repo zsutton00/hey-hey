@@ -1,5 +1,4 @@
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
-import { readWorkflowTurnBoundary } from '../conversation-workflow/turn-boundary';
 import {
   resolvePromptText,
   type InternalRunPromptRequest,
@@ -12,7 +11,6 @@ import type { PromptTypeHandler } from './prompt-type-handler';
  * provider session keeps the conversation, so the reply goes back to it and the
  * session is resumed instead of rotated. Only these hand the reply on:
  * - a workflow parked on a user review, which routes its own reply;
- * - a CLI conversation workflow, which names the handler it requests;
  * - an owner that declares `handsOffOrdinaryReplies`.
  */
 export function resolveOwnerFollowup(
@@ -22,7 +20,6 @@ export function resolveOwnerFollowup(
   if (
     input.promptType !== LocalPromptType.CodingFreeform ||
     input.awaitingUserReview ||
-    readWorkflowTurnBoundary(input) !== undefined ||
     !owner ||
     owner.handsOffOrdinaryReplies ||
     owner.promptType === LocalPromptType.CodingFreeform

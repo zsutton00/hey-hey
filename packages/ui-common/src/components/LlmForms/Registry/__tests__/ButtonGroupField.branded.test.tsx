@@ -2,8 +2,6 @@ import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { createHeyTheme } from "../../../../contexts/ThemeContext";
 import { BrandedAppearanceProvider } from "../../../BrandedFrame";
 import { SubmitButton } from "../../../SubmitButton";
 import { ButtonGroupField } from "../ButtonGroupField";
@@ -91,22 +89,16 @@ describe("onboarding answer chips on the branded frame", () => {
     expect(onChange).toHaveBeenCalledWith("Legacy");
   });
 
-  it.each([
-    ["dark", "rgb(255, 255, 255)"],
-    ["light", "rgb(60, 114, 160)"],
-  ] as const)("fills Send for the %s frame", (mode, fill) => {
-    const { palette } = createHeyTheme(mode);
+  it("renders Send as the white primary button", () => {
     render(
-      <ThemeProvider theme={createTheme({ palette })}>
-        <BrandedAppearanceProvider value>
-          <SubmitButton>Send</SubmitButton>
-        </BrandedAppearanceProvider>
-      </ThemeProvider>,
+      <BrandedAppearanceProvider value>
+        <SubmitButton>Send</SubmitButton>
+      </BrandedAppearanceProvider>,
     );
 
     expect(
       getComputedStyle(screen.getByRole("button", { name: "Send" }))
         .backgroundColor,
-    ).toBe(fill);
+    ).toBe("rgb(255, 255, 255)");
   });
 });

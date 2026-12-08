@@ -46,6 +46,7 @@ describe("PlanStageTaskMonitorCreateOrReopen", () => {
             organizationId: props.organizationId,
             projectId: props.projectId,
             planId: props.planId,
+            planParentTaskId: "55555555-5555-4555-8555-555555555555",
             stageId: props.stageId,
             planLabel: "Release plan",
             stageLabel: "Ship stage",
@@ -148,7 +149,9 @@ describe("PlanStageTaskMonitorCreateOrReopen", () => {
     render(<PlanStageTaskMonitorCreateOrReopen {...props} />);
 
     expect(mocks.usePlanStageTaskMonitorCreateOrReopen).toHaveBeenCalledWith(
-      expect.objectContaining({}),
+      expect.objectContaining({
+        planParentTaskId: "55555555-5555-4555-8555-555555555555",
+      }),
     );
   });
 });

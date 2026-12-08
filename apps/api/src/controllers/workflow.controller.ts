@@ -37,7 +37,6 @@ import {
   WorkflowId,
 } from '../types';
 import { getWorkflowStatus } from '../workflows/conversation-flow.workflow';
-import { isCliSequencedWorkflow } from '../services/workflows/conversation-workflow-ownership';
 import {
   PromptTypeResponseDto as PromptTypeResponseModel,
   WorkflowName,
@@ -260,8 +259,7 @@ export class WorkflowController {
     const workflowName = (conversation.workflowName ??
       null) as WorkflowName | null;
 
-    // A workflow the CLI sequences keeps its step on the CLI, never on the workflow service.
-    if (!conversation.workflowId || isCliSequencedWorkflow(workflowName)) {
+    if (!conversation.workflowId) {
       return { currentNodeId: null, workflowName };
     }
 

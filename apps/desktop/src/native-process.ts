@@ -3,44 +3,24 @@ import { closeSync, openSync } from 'node:fs';
 import { mkdir, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { safeStartupCause, StructuredServerLogger } from '@hey-hey/cli/local-supervisor';
-import { desktopPlatform } from './platform.ts';
+import { StructuredServerLogger } from '@hey-hey/cli/local-supervisor';
 import type { ChildRecord, NativeService } from './profile.ts';
 import {
-  ChildOwnershipError,
   ChildStopError,
   childEnvironment,
   childMarker,
   inspectChild,
-  killVerifiedProcess,
-  processAlive,
-  signalVerifiedChild,
   verifyChild,
-  waitForRecordedExit,
 } from './process-identity.ts';
 
 /** Each service log is rotated once it passes this size, keeping one previous file. */
 const LOG_LIMIT_BYTES = 5 * 1024 * 1024;
 const logger = new StructuredServerLogger({}, { component: 'desktop-native' });
-const platform = desktopPlatform();
-
-/**
- * How a service is asked to stop by its own means, so its data is never left mid-write. Windows
- * has no POSIX signals, so every long-lived service has one; forced termination is the last resort.
- */
-export type GracefulStop =
-  /** Node workers: closing the private IPC channel is their stop message. */
-  | { kind: 'disconnect' }
-  /** graph/search: the end of its standard input, a pipe only the supervisor holds. */
-  | { kind: 'close-stdin' }
-  /** The service's own shutdown command, such as Valkey's SHUTDOWN through its client. */
-  | { kind: 'command'; run: (timeoutMs: number) => Promise<void> };
 
 export interface ProcessOptions {
   cwd: string;
   env: Record<string, string>;
   onMessage?: (message: unknown) => void;
-  stop?: GracefulStop;
 }
 
 /** A child could not be started at all (missing binary, wrong format, no permission). */
@@ -84,7 +64,7 @@ export class ToolFailedError extends Error {
 }
 
 /** Keeps each service log bounded: the current file plus one rotated predecessor. */
-export async function rotateLog(path: string): Promise<void> {
+async function openLog(path: string): Promise<number> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   try {
     if ((await stat(path)).size > LOG_LIMIT_BYTES) {
@@ -95,10 +75,6 @@ export async function rotateLog(path: string): Promise<void> {
       throw error;
     }
   }
-}
-
-async function openLog(path: string): Promise<number> {
-  await rotateLog(path);
   return openSync(path, 'a', 0o600);
 }
 
@@ -121,8 +97,6 @@ export async function runTool(
           cwd: options.cwd,
           env: options.env,
           stdio: [options.input === undefined ? 'ignore' : 'pipe', fd, fd],
-          // pg_ctl starts the server through cmd.exe, which inherits this hidden console.
-          windowsHide: true,
         });
       } catch (error) {
         // An unrunnable binary (wrong format, no permission) throws here instead of emitting.
@@ -160,150 +134,8 @@ export async function runTool(
 
 export type StopOutcome = 'stopped' | 'escalated' | 'not_running';
 
-/**
- * How long one service may take to stop. The supervisor owns these numbers; their sum over every
- * service is the shutdown budget that quit and update wait for.
- */
-export interface StopDeadline {
-  /** Longest the service's own stop request may run, such as a shutdown command. */
-  request: number;
-  /** Wait for exit after the stop request. */
-  graceful: number;
-  /** Wait for exit after forced termination, the last resort. */
-  forced: number;
-}
-
-/** A long-running service the supervisor starts, watches and stops. */
-export interface SupervisedChild {
-  readonly service: NativeService;
-  readonly record: ChildRecord | undefined;
-  readonly pid: number | undefined;
-  readonly running: boolean;
-  readonly exitStatus: { exitCode: number | null; signal: string | null } | undefined;
-  start(profile: string): Promise<void>;
-  send(message: string): boolean;
-  assertRunning(): void;
-  assertLive(): Promise<void>;
-  waitForExit(timeoutMs: number): Promise<boolean>;
-  stop(deadline: StopDeadline): Promise<StopOutcome>;
-  expectExit(): void;
-}
-
-/** What a detached server's launcher reports: the server it left running, and why it failed. */
-export interface DetachedLaunch {
-  pid: number | undefined;
-  failure?: unknown;
-}
-
-/**
- * A server another tool starts detached from the supervisor (PostgreSQL through `pg_ctl start` on
- * Windows). The supervisor adopts it by PID and start time; its exit is found by asking the system.
- */
-export class DetachedServer implements SupervisedChild {
-  readonly service: NativeService;
-  private readonly launcher: (environment: Record<string, string>) => Promise<DetachedLaunch>;
-  record: ChildRecord | undefined;
-  private ended = false;
-
-  constructor(
-    service: NativeService,
-    launcher: (environment: Record<string, string>) => Promise<DetachedLaunch>,
-  ) {
-    this.service = service;
-    this.launcher = launcher;
-  }
-
-  get pid(): number | undefined {
-    return this.record?.pid;
-  }
-
-  get running(): boolean {
-    if (!this.record || this.ended) {
-      return false;
-    }
-    this.ended = !processAlive(this.record.pid);
-    return !this.ended;
-  }
-
-  get exitStatus(): { exitCode: number | null; signal: string | null } | undefined {
-    return this.record && !this.running ? { exitCode: null, signal: null } : undefined;
-  }
-
-  async start(profile: string): Promise<void> {
-    const marker = childMarker(profile);
-    const { pid, failure } = await this.launcher(childEnvironment(marker));
-    if (pid !== undefined) {
-      const record = { service: this.service, pid, marker };
-      const startedAt = await inspectChild(record);
-      if (startedAt !== undefined) {
-        this.record = { ...record, startedAt };
-      }
-    }
-    if (failure !== undefined) {
-      throw failure;
-    }
-    if (!this.record) {
-      throw new ChildExitedError(this.service, null, null);
-    }
-    logger.info('local.native.child_started', { service: this.service, detached: true });
-  }
-
-  send(): boolean {
-    return false;
-  }
-
-  assertRunning(): void {
-    if (!this.running) {
-      throw new ChildExitedError(this.service, null, null);
-    }
-  }
-
-  async assertLive(): Promise<void> {
-    this.assertRunning();
-    if (!this.record || !(await verifyChild(this.record))) {
-      throw new ChildExitedError(this.service, null, null);
-    }
-  }
-
-  async waitForExit(timeoutMs: number): Promise<boolean> {
-    if (!this.record || !this.running) {
-      return true;
-    }
-    return waitForRecordedExit(this.record, timeoutMs);
-  }
-
-  /**
-   * Last resort only: ends the verified server process without its own shutdown. Its launcher
-   * detached it, so no child handle exists; the identity check and the kill act on one process.
-   */
-  async stop(deadline: StopDeadline): Promise<StopOutcome> {
-    const record = this.record;
-    if (!record) {
-      return 'not_running';
-    }
-    try {
-      if (!(await killVerifiedProcess(record, 'SIGTERM'))) {
-        return 'not_running';
-      }
-    } catch (error) {
-      if (error instanceof ChildOwnershipError) {
-        throw error;
-      }
-      throw new ChildStopError(this.service, { cause: error });
-    }
-    if (!(await this.waitForExit(deadline.forced))) {
-      throw new ChildStopError(this.service);
-    }
-    return 'escalated';
-  }
-
-  expectExit(): void {
-    // Nothing to mark: a detached server's exit is always learned by asking the system.
-  }
-}
-
 /** One long-running native service: started, watched, and stopped by the supervisor alone. */
-export class NativeChild implements SupervisedChild {
+export class NativeChild {
   readonly service: NativeService;
   private readonly command: string;
   private readonly args: string[];
@@ -361,14 +193,10 @@ export class NativeChild implements SupervisedChild {
     try {
       let child: ChildProcess;
       try {
-        const stop = this.options.stop?.kind;
-        const stdin = stop === 'close-stdin' ? 'pipe' : 'ignore';
-        const ipc = this.options.onMessage !== undefined || stop === 'disconnect';
         child = spawn(this.command, this.args, {
           cwd: this.options.cwd,
           env: { ...this.options.env, ...childEnvironment(marker) },
-          stdio: ipc ? [stdin, fd, fd, 'ipc'] : [stdin, fd, fd],
-          windowsHide: true,
+          stdio: this.options.onMessage ? ['ignore', fd, fd, 'ipc'] : ['ignore', fd, fd],
         });
       } catch (error) {
         logger.error('local.native.child_start_failed', { service: this.service, error });
@@ -399,9 +227,11 @@ export class NativeChild implements SupervisedChild {
               : denied
                 ? 'PERMISSION_DENIED'
                 : 'PLATFORM_UNAVAILABLE';
-            const reason = platform.credentialStorageFailure(
-              locked ? 'locked' : denied ? 'denied' : 'unavailable',
-            );
+            const reason = locked
+              ? 'Mac credential storage is locked.'
+              : denied
+                ? 'macOS denied Hey Hey access to its protected credentials.'
+                : 'Hey Hey could not open or use protected credential storage on this Mac.';
             this.storageFailure = Object.assign(
               new Error(status === undefined ? reason : reason + ' (OSStatus ' + status + ')'),
               { code, osStatus: status },
@@ -411,13 +241,6 @@ export class NativeChild implements SupervisedChild {
           this.options.onMessage?.(message);
         });
       }
-      // Ending stdin after the service has gone fails with EPIPE; that is not the app's crash.
-      child.stdin?.on('error', (error) => {
-        logger.warn('local.native.child_stdin_failed', {
-          service: this.service,
-          cause: safeStartupCause(error),
-        });
-      });
       this.process = child;
       this.exited = new Promise((resolve) => {
         child.once('exit', (exitCode, signal) => {
@@ -445,7 +268,7 @@ export class NativeChild implements SupervisedChild {
     }
     if (this.pid !== undefined) {
       const record = { service: this.service, pid: this.pid, marker };
-      const startedAt = await inspectChild(record);
+      const startedAt = inspectChild(record);
       this.record = startedAt === undefined ? record : { ...record, startedAt };
     }
     logger.info('local.native.child_started', { service: this.service });
@@ -466,9 +289,9 @@ export class NativeChild implements SupervisedChild {
     }
   }
 
-  async assertLive(): Promise<void> {
+  assertLive(): void {
     this.assertRunning();
-    if (!this.record || !(await verifyChild(this.record))) {
+    if (!this.record || !verifyChild(this.record)) {
       throw new ChildExitedError(this.service, null, null);
     }
   }
@@ -483,76 +306,30 @@ export class NativeChild implements SupervisedChild {
     return winner !== timedOut;
   }
 
-  /** The service's own stop message, a bounded wait, then forced termination as a last resort. */
-  async stop(deadline: StopDeadline): Promise<StopOutcome> {
+  /** SIGTERM, a bounded wait, then SIGKILL as a last resort. */
+  async stop(timeoutMs = 15_000): Promise<StopOutcome> {
     if (!this.running || !this.process) {
       return 'not_running';
     }
     this.stopping = true;
-    await this.requestStop(this.process, deadline.request);
-    if (await this.waitForExit(deadline.graceful)) {
+    this.signal('SIGTERM');
+    if (await this.waitForExit(timeoutMs)) {
       return 'stopped';
     }
     logger.warn('local.native.child_stopped', { service: this.service, outcome: 'escalated' });
-    await this.signal('SIGKILL');
-    if (!(await this.waitForExit(deadline.forced))) {
+    this.signal('SIGKILL');
+    if (!(await this.waitForExit(5_000))) {
       throw new ChildStopError(this.service);
     }
     return 'escalated';
   }
 
-  /** A failed request is logged and left to the bounded wait and forced termination. */
-  private async requestStop(child: ChildProcess, timeoutMs: number): Promise<void> {
-    const stop = this.options.stop;
-    if (stop === undefined) {
-      await this.signal('SIGTERM');
-      return;
-    }
+  private signal(signal: NodeJS.Signals): void {
+    // Node owns this child handle and clears it on exit. Persisted PIDs use OS identity checks.
     try {
-      if (stop.kind === 'disconnect') {
-        if (!child.connected) {
-          throw Object.assign(new Error('The IPC channel is already closed.'), {
-            code: 'IPC_CLOSED',
-          });
-        }
-        child.disconnect();
-        return;
+      if (this.running && (!this.record?.startedAt || verifyChild(this.record))) {
+        this.process?.kill(signal);
       }
-      if (stop.kind === 'close-stdin') {
-        if (!child.stdin || child.stdin.destroyed) {
-          throw Object.assign(new Error('Standard input is already closed.'), {
-            code: 'STDIN_CLOSED',
-          });
-        }
-        child.stdin.end();
-        return;
-      }
-      await stop.run(timeoutMs);
-    } catch (error) {
-      logger.warn('local.native.graceful_stop_failed', {
-        service: this.service,
-        stop: stop.kind,
-        cause: safeStartupCause(error),
-      });
-    }
-  }
-
-  /**
-   * Signals through the child's own handle, only after its identity is confirmed: on the Mac in the
-   * same synchronous call as the check, on Windows after the time-limited lookup.
-   */
-  private async signal(signal: NodeJS.Signals): Promise<void> {
-    const child = this.process;
-    const record = this.record;
-    if (!child || !record) {
-      return;
-    }
-    try {
-      await signalVerifiedChild(record, () => {
-        if (this.running) {
-          child.kill(signal);
-        }
-      });
     } catch (error) {
       throw new ChildStopError(this.service, { cause: error });
     }

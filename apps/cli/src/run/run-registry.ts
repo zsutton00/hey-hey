@@ -74,7 +74,6 @@ export interface RunRegistryDependencies {
 }
 
 export class RunRegistry {
-  public approvalPending?: (runId: string) => boolean;
   private readonly runs = new Map<string, Run>();
   private readonly antigravityPermissionDeliveries = new Set<string>();
   private disposed = false;
@@ -123,7 +122,6 @@ export class RunRegistry {
       ...this.dependencies.runCollaborators,
       ...(this.inactivityTimeoutMs ? { idleRunReaper: this } : {}),
       taskMonitorServiceScopeAdmission: () => this.taskMonitorServiceScopeAdmission,
-      approvalPending: () => this.approvalPending?.(args.runId) ?? false,
       durableInputReady: () => this.notifyDurableInputReady(args.runId),
       readStateChanged: () => this.publishRunUpdated(args.runId),
     };

@@ -5,7 +5,6 @@ import {
   HttpException,
   Logger,
 } from '@nestjs/common';
-import { ExternalRecordRetrievalException } from '../exceptions/external-record-retrieval.exception';
 import { ServerStateException } from '../exceptions/server-state.exceptions';
 import type { ProposalApprovalFailureErrorResponse } from '@hey-hey/contracts/api/models';
 import { toProposalApprovalFailureDiagnostic } from 'src/services/proposal/proposal-approval-failure-diagnostic';
@@ -24,12 +23,6 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const status = exception.getStatus();
 
     const exceptionResponse = exception.getResponse();
-
-    if (exception instanceof ExternalRecordRetrievalException) {
-      // The generated error contract forbids the standard envelope's extra fields.
-      response.status(status).json(exceptionResponse);
-      return;
-    }
 
     if (exception instanceof ServerStateException) {
       this.logger.error({

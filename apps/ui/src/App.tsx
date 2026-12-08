@@ -321,14 +321,6 @@ const ChangesRedirect = lazyNamed(
   () => import("./pages/Changes/ChangesRedirect"),
   "ChangesRedirect",
 );
-const ExternalRecordsPage = lazyNamed(
-  () => import("./pages/ExternalRecords/ExternalRecordsPage"),
-  "ExternalRecordsPage",
-);
-const ExternalRecordPage = lazyNamed(
-  () => import("./pages/ExternalRecords/ExternalRecordPage"),
-  "ExternalRecordPage",
-);
 const ProjectReportHistoryPage = lazyNamed(
   () => import("./pages/Reports/ProjectReportHistoryPage"),
   "ProjectReportHistoryPage",
@@ -602,14 +594,6 @@ export const router = createBrowserRouter(
         <Route
           path="projects/:projectId/reports/:reportId"
           element={withProtectedRoute(<ProjectReportPage />)}
-        />
-        <Route
-          path="projects/:projectId/external-records"
-          element={withProtectedRoute(<ExternalRecordsPage />)}
-        />
-        <Route
-          path="projects/:projectId/external-records/:externalRecordId"
-          element={withProtectedRoute(<ExternalRecordPage />)}
         />
         {/* legacy */}
         <Route
