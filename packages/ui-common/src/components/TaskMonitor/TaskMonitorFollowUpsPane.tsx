@@ -34,6 +34,7 @@ import { useUsers } from "../../data/hooks/useUsers";
 import { extractErrorCode, getErrorMessage } from "../../utils/errorUtils";
 import { isCreateTaskUpdates } from "../ProposalDispatchers/types";
 import { SelectionBar, type SelectionAction } from "../SelectionBar";
+import { FOLLOW_UP_KIND_LABELS } from "./followUpWorkItemDraft";
 import {
   isSelectableFollowUp,
   type TaskMonitorFollowUpResolutionRequest,
@@ -58,11 +59,6 @@ export interface TaskMonitorFollowUpsPaneProps {
   >;
   onResolve: (resolution: FollowUpResolutionInput) => Promise<void>;
 }
-
-const KIND_LABELS: Record<TaskMonitorFollowUpKind, string> = {
-  [TaskMonitorFollowUpKind.ProblemFound]: "Problem found",
-  [TaskMonitorFollowUpKind.CheckToRun]: "Check to run",
-};
 
 const KIND_COLORS = {
   [TaskMonitorFollowUpKind.ProblemFound]: "error",
@@ -250,7 +246,7 @@ function FollowUpCard({
         <Chip
           size="small"
           color={KIND_COLORS[followUp.kind]}
-          label={KIND_LABELS[followUp.kind]}
+          label={FOLLOW_UP_KIND_LABELS[followUp.kind]}
           data-testid="task-monitor-follow-up-kind"
         />
         <Typography

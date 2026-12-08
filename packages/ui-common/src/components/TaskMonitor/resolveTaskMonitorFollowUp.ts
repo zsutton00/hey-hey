@@ -64,6 +64,23 @@ export const resolveTaskMonitorFollowUp = (
   };
 };
 
+/** Points the follow-ups that are still open and unclaimed at a proposal. */
+export function linkTaskMonitorFollowUps(
+  definition: TaskMonitorExecutionDefinition,
+  ids: readonly string[],
+  proposalId: string,
+): TaskMonitorExecutionDefinition {
+  let changed = false;
+  const followUps = definition.followUps?.map((followUp) => {
+    if (!ids.includes(followUp.id) || !isSelectableFollowUp(followUp)) {
+      return followUp;
+    }
+    changed = true;
+    return { ...followUp, proposalId };
+  });
+  return changed ? { ...definition, followUps } : definition;
+}
+
 export function isSelectableFollowUp(followUp: TaskMonitorFollowUp): boolean {
   return (
     followUp.state === TaskMonitorFollowUpState.Open && !followUp.proposalId

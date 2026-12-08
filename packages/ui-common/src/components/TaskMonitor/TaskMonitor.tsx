@@ -231,6 +231,7 @@ export const TaskMonitor = ({
                 setUserMessage(message);
               }}
               taskServices={taskServices}
+              onLinkFollowUps={projection.linkFollowUps}
               onResolveFollowUp={async (resolution) => {
                 if (!user) {
                   throw new Error("Sign in to resolve follow-ups.");

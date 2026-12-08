@@ -16,6 +16,7 @@ import {
   ProposalAction,
   ProposalType,
   TargetEntityType,
+  type CreateProposalRequestDto,
   TaskMonitorFollowUpState,
   WorkItemSectionRevisionConflictCode,
   WorkStatus,
@@ -68,6 +69,7 @@ const MONITOR_ID = "66666666-6666-4666-8666-666666666666";
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
 const PROPOSAL_ID = "99999999-9999-4999-8999-999999999999";
 const SESSION_ID = "44444444-4444-4444-8444-444444444444";
+const FEATURE_ID = "55555555-5555-4555-8555-555555555555";
 
 const machine: MachineDto = {
   machineId: "machine-1",
@@ -146,8 +148,15 @@ const items = (): FakeWorkItem[] => [
     id: TASK_ID,
     name: "Add a notifications bell",
     type: "STANDARD",
+    parentTaskId: FEATURE_ID,
     status: WorkStatus.Active,
     serviceRelations: [],
+  },
+  {
+    id: FEATURE_ID,
+    name: "Notifications",
+    type: "FEATURE",
+    status: WorkStatus.Active,
   },
 ];
 
@@ -658,4 +667,132 @@ describe("Task Monitor Follow-ups pane", () => {
       );
     },
   );
+
+  const openCreateForm = async (
+    user: ReturnType<typeof userEvent.setup>,
+    label: "Create Bug" | "Create Task",
+  ) => {
+    stored.definition = definitionWith([followUp("one"), followUp("two")]);
+    renderMonitor();
+    const pane = await showFollowUps(user);
+    for (const checkbox of within(pane).getAllByRole("checkbox")) {
+      await user.click(checkbox);
+    }
+    await user.click(
+      within(within(pane).getByTestId("selection-bar")).getByRole("button", {
+        name: label,
+      }),
+    );
+    // The source Task's Feature is read before proposing is possible.
+    await waitFor(() =>
+      expect(screen.getByTestId("follow-up-work-item-propose")).toBeEnabled(),
+    );
+    return pane;
+  };
+
+  const handleProposals = (respond: () => Response) => {
+    const requests: CreateProposalRequestDto[] = [];
+    globalThis.mswServer.use(
+      http.post(
+        "*/organizations/:organizationId/projects/:projectId/proposals",
+        async ({ request }) => {
+          requests.push((await request.json()) as CreateProposalRequestDto);
+          return respond();
+        },
+      ),
+    );
+    return requests;
+  };
+
+  it("proposes one Bug pre-filled from the selection and links every follow-up", async () => {
+    const user = userEvent.setup();
+    const requests = handleProposals(() => ok({ id: PROPOSAL_ID }));
+    const pane = await openCreateForm(user, "Create Bug");
+
+    const name = screen.getByTestId("follow-up-work-item-name");
+    expect(name).toHaveValue(followUp("one").summary);
+    const description = screen.getByTestId<HTMLTextAreaElement>(
+      "follow-up-work-item-description",
+    ).value;
+    for (const expected of [
+      "Found by Task Monitor",
+      followUp("two").summary,
+      followUp("one").whyNotBlocking,
+      followUp("one").settledBy,
+      `@[task:${TASK_ID}|Add a notifications bell]`,
+      `@[message:${followUp("one").evidence.messageId ?? ""}|`,
+    ]) {
+      expect(description).toContain(expected);
+    }
+    await user.clear(name);
+    await user.type(name, "Unread counts don't refresh");
+    // Another writer saves between the read and the link.
+    concurrentWrites.push(() => {
+      stored.revision += 1;
+    });
+    await user.click(screen.getByTestId("follow-up-work-item-propose"));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("follow-up-work-item-dialog"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      action: ProposalAction.Create,
+      targetEntityType: TargetEntityType.Task,
+      updates: {
+        type: "BUG",
+        name: "Unread counts don't refresh",
+        parentTaskId: FEATURE_ID,
+      },
+      influences: [{ entityId: MONITOR_ID, entityType: "TASK" }],
+    });
+    expect(saves).toHaveLength(2);
+    expect(stored.definition.followUps).toEqual([
+      { ...followUp("one"), proposalId: PROPOSAL_ID },
+      { ...followUp("two"), proposalId: PROPOSAL_ID },
+    ]);
+    expect(stored.definition.cursor).toBe(0);
+    expect(await within(pane).findAllByText("Bug proposed")).toHaveLength(2);
+  });
+
+  it("keeps the form on failure and never proposes twice", async () => {
+    const user = userEvent.setup();
+    let refuse = true;
+    const requests = handleProposals(() =>
+      refuse
+        ? HttpResponse.json(
+            { success: false, message: "Parent not allowed.", statusCode: 400 },
+            { status: 400 },
+          )
+        : ok({ id: PROPOSAL_ID }),
+    );
+    await openCreateForm(user, "Create Task");
+    const propose = screen.getByTestId("follow-up-work-item-propose");
+
+    await user.click(propose);
+    expect(
+      await screen.findByTestId("follow-up-work-item-error"),
+    ).toBeVisible();
+    expect(screen.getByTestId("follow-up-work-item-name")).toHaveValue(
+      followUp("one").summary,
+    );
+    expect(saves).toHaveLength(0);
+
+    // The proposal succeeds but linking fails, then the link is retried.
+    refuse = false;
+    saveFailure = 500;
+    await user.click(propose);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await waitFor(() => expect(propose).toBeEnabled());
+    saveFailure = undefined;
+    await user.click(propose);
+
+    await waitFor(() =>
+      expect(stored.definition.followUps?.[1].proposalId).toBe(PROPOSAL_ID),
+    );
+    expect(requests).toHaveLength(2);
+    expect(requests[1].updates).toMatchObject({ type: "STANDARD" });
+  });
 });

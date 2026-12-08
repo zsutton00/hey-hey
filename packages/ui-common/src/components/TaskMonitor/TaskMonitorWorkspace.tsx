@@ -49,6 +49,10 @@ import {
   TaskMonitorFollowUpsPane,
   type FollowUpResolutionInput,
 } from "./TaskMonitorFollowUpsPane";
+import {
+  FollowUpWorkItemDialog,
+  type FollowUpWorkItemRequest,
+} from "./FollowUpWorkItemDialog";
 import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
 import {
   TaskMonitorGuidanceSetting,
@@ -130,6 +134,10 @@ export interface TaskMonitorWorkspaceProps {
   onChangeStartMessage: (message: string) => void;
   taskServices: TaskMonitorTaskServicesControl;
   onResolveFollowUp: (resolution: FollowUpResolutionInput) => Promise<void>;
+  onLinkFollowUps: (
+    ids: readonly string[],
+    proposalId: string,
+  ) => Promise<void>;
 }
 
 const startBlockedReasonOf = ({
@@ -332,6 +340,7 @@ export const TaskMonitorWorkspace = ({
   onChangeStartMessage,
   taskServices,
   onResolveFollowUp,
+  onLinkFollowUps,
 }: TaskMonitorWorkspaceProps) => {
   const theme = useTheme();
   const compactLayout = useMediaQuery(
@@ -344,6 +353,8 @@ export const TaskMonitorWorkspace = ({
   );
   const [bindingCommand, setBindingCommand] =
     useState<TaskMonitorLifecycleCommand | null>(null);
+  const [workItemRequest, setWorkItemRequest] =
+    useState<FollowUpWorkItemRequest | null>(null);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const [isStoppingCoordinator, setIsStoppingCoordinator] = useState(false);
   const [coordinatorError, setCoordinatorError] = useState<string | null>(null);
@@ -1133,11 +1144,28 @@ export const TaskMonitorWorkspace = ({
               key={monitorId}
               organizationId={organizationId}
               monitorId={monitorId}
-              windowActions={{}}
+              windowActions={{
+                "Create Bug": (items) =>
+                  setWorkItemRequest({ type: "BUG", followUps: items }),
+                "Create Task": (items) =>
+                  setWorkItemRequest({ type: "STANDARD", followUps: items }),
+              }}
               onResolve={onResolveFollowUp}
             />
           </Paper>
         </Box>
+        {workItemRequest && (
+          <FollowUpWorkItemDialog
+            organizationId={organizationId}
+            projectId={projectId}
+            monitorId={monitorId}
+            request={workItemRequest}
+            followUps={followUps}
+            nodes={nodes}
+            onLink={onLinkFollowUps}
+            onClose={() => setWorkItemRequest(null)}
+          />
+        )}
       </Stack>
     </TaskMonitorResponsePresentationContext.Provider>
   );

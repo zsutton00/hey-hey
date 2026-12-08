@@ -15,6 +15,7 @@ import {
 import { tasksClient, unifiedApiClient } from "../../clients/serviceClients";
 import { extractErrorCode, getErrorMessage } from "../../utils/errorUtils";
 import {
+  linkTaskMonitorFollowUps,
   resolveTaskMonitorFollowUp,
   type TaskMonitorFollowUpResolutionRequest,
 } from "./resolveTaskMonitorFollowUp";
@@ -86,6 +87,8 @@ export interface UseTaskMonitorProjectionResult {
   ) => Promise<void>;
   /** Saves monitor-wide launch policy (Review mode, shared worktree) before Start. */
   saveLaunchPolicy: (launchPolicy: TaskMonitorLaunchPolicy) => Promise<void>;
+  /** Points open follow-ups at the proposal made from them. */
+  linkFollowUps: (ids: readonly string[], proposalId: string) => Promise<void>;
   /** Marks one open follow-up Done or Dismissed; nothing else on the monitor changes. */
   resolveFollowUp: (
     resolution: TaskMonitorFollowUpResolutionRequest,
@@ -483,6 +486,13 @@ export const useTaskMonitorProjection = ({
       ),
     [saveDefinition],
   );
+  const linkFollowUps = useCallback(
+    (ids: readonly string[], proposalId: string): Promise<void> =>
+      saveDefinition((current) =>
+        linkTaskMonitorFollowUps(current, ids, proposalId),
+      ),
+    [saveDefinition],
+  );
   const applyToUnstartedTasks = useCallback(
     async (
       configuration: TaskMonitorExecutionNodeLaunchConfiguration,
@@ -538,6 +548,7 @@ export const useTaskMonitorProjection = ({
     saveReviewRuntime,
     saveLaunchPolicy,
     resolveFollowUp,
+    linkFollowUps,
     applyToUnstartedTasks,
   };
 };
