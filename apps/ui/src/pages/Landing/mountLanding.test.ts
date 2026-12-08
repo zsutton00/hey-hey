@@ -265,33 +265,55 @@ describe("standalone landing", () => {
     expect(requests).toEqual([]);
   });
 
-  it("offers the configured Mac and Windows downloads, with Linux as text only", () => {
-    stubAvailability(false);
-    stubReducedMotion();
-    (window as unknown as Record<string, unknown>).__HEY_HEY_RUNTIME_CONFIG__ =
-      {
+  it.each([
+    { platform: "MacIntel", maxTouchPoints: 0, preferred: "Mac" },
+    { platform: "Win32", maxTouchPoints: 0, preferred: "Windows" },
+    { platform: "Linux x86_64", maxTouchPoints: 0, preferred: null },
+    { platform: "MacIntel", maxTouchPoints: 5, preferred: null },
+  ])(
+    "offers both downloads and emphasizes the matching desktop OS ($platform, $maxTouchPoints touch points)",
+    ({ platform, maxTouchPoints, preferred }) => {
+      vi.stubGlobal("navigator", { platform, maxTouchPoints });
+      stubAvailability(false);
+      stubReducedMotion();
+      (
+        window as unknown as Record<string, unknown>
+      ).__HEY_HEY_RUNTIME_CONFIG__ = {
         macDownloadUrl: "https://downloads.example.test/Hey-Hey-arm64.dmg",
         windowsDownloadUrl: "https://downloads.example.test/HeyHey-Setup.exe",
       };
-    const root = document.createElement("div");
-    document.body.append(root);
-    cleanup = mountLanding(root);
-    const page = within(root);
+      const root = document.createElement("div");
+      document.body.append(root);
+      cleanup = mountLanding(root);
+      const page = within(root);
 
-    expect(
-      page.getByRole("link", { name: /Download for Mac/ }),
-    ).toHaveAttribute(
-      "href",
-      "https://downloads.example.test/Hey-Hey-arm64.dmg",
-    );
-    expect(
-      page.getByRole("link", { name: /Download for Windows.*Windows 11/ }),
-    ).toHaveAttribute(
-      "href",
-      "https://downloads.example.test/HeyHey-Setup.exe",
-    );
-    expect(page.getByText("Linux coming soon").closest("a, button")).toBeNull();
-  });
+      expect(
+        page.getByRole("link", { name: /Download for Mac/ }),
+      ).toHaveAttribute(
+        "href",
+        "https://downloads.example.test/Hey-Hey-arm64.dmg",
+      );
+      expect(
+        page.getByRole("link", { name: /Download for Windows.*Windows 11/ }),
+      ).toHaveAttribute(
+        "href",
+        "https://downloads.example.test/HeyHey-Setup.exe",
+      );
+      expect(
+        page.getByText("Linux coming soon").closest("a, button"),
+      ).toBeNull();
+      const preferredLinks = root.querySelectorAll("a[data-preferred]");
+      expect([...preferredLinks]).toEqual(
+        preferred
+          ? [
+              page.getByRole("link", {
+                name: new RegExp(`Download for ${preferred}`),
+              }),
+            ]
+          : [],
+      );
+    },
+  );
 
   it.each([undefined, "http://downloads.example.test/Hey-Hey-arm64.dmg"])(
     "shows no Mac download without a published https URL (%s)",

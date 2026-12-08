@@ -91,10 +91,11 @@ export const LandingDownloads = () => {
   return (
     <div className="landing-download">
       <div className="landing-download__platforms">
-        {platforms.map(({ url, label, requirements }) => (
+        {platforms.map(({ url, label, requirements, preferred }) => (
           <a
             key={label}
             className="landing-download__button"
+            data-preferred={preferred || undefined}
             href={url}
             download
           >

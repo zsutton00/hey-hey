@@ -229,6 +229,19 @@
   display: block;
   font-size: 0.78rem;
 }
+.landing-download .landing-download__button[data-preferred] {
+  background: var(--landing-hero-teal);
+  color: #102629;
+}
+.landing-download .landing-download__button[data-preferred]:hover {
+  background: #69bdc8;
+}
+.landing-download__button[data-preferred] .landing-download__icon {
+  stroke: currentColor;
+}
+.landing-download__button[data-preferred] .landing-download__meta {
+  color: inherit;
+}
 .landing-download .landing-download__soon {
   color: #ffffff8c;
   font-size: 0.82rem;
