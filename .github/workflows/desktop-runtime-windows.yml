@@ -2,8 +2,9 @@ name: Windows x64 desktop runtime
 
 # Run manually before a Windows desktop release or after changing
 # scripts/desktop-runtime. A run with an installer version also builds a release
-# candidate signed through Azure Artifact Signing. Pushing a windows-test/** branch
-# builds a private test installer signed with a throwaway self-signed certificate.
+# candidate signed through Azure Artifact Signing. Promote publishes a candidate
+# from main to the windows-v<version> and windows-latest GitHub releases. A candidate
+# can be built from any branch. Pushing a windows-test/** branch builds a private test installer signed with a throwaway self-signed certificate.
 #
 # The Valkey-compatible server is accepted only when the API's Lua and pub/sub
 # suite passes against it on Windows. The same suite runs against upstream
@@ -13,6 +14,11 @@ on:
     branches: ["windows-test/**"]
   workflow_dispatch:
     inputs:
+      operation:
+        description: Build and check (with an installer version, a signed candidate), or publish a candidate
+        type: choice
+        options: [candidate, promote]
+        default: candidate
       installer_version:
         description: Optional three-part version for a signed release candidate
         type: string
@@ -21,6 +27,9 @@ on:
         type: choice
         options: [production, staging]
         default: production
+      candidate_run_id:
+        description: Successful candidate run ID (promote). The version comes from its candidate.
+        type: string
 
 permissions:
   contents: read
@@ -59,6 +68,7 @@ env:
 
 jobs:
   contracts:
+    if: inputs.operation != 'promote'
     uses: ./.github/workflows/generate-contracts.yml
 
   reference-valkey:
@@ -214,8 +224,8 @@ jobs:
     env:
       DESKTOP_VERSION: ${{ inputs.installer_version }}
       CANDIDATE: heyhey-windows-candidate-${{ inputs.installer_version }}-win32-x64
-      # Built into the app; recorded in build.json and candidate.json as updateChannel.
-      HEYHEY_DESKTOP_UPDATE_URL: ${{ inputs.update_channel == 'staging' && 'https://staging.heyhey.dev/desktop/windows/releases.json' || 'https://heyhey.dev/desktop/windows/releases.json' }}
+      # Built into the app; recorded in build.json as updateChannel.
+      HEYHEY_DESKTOP_UPDATE_URL: ${{ inputs.update_channel == 'staging' && 'https://staging.heyhey.dev/desktop/windows/releases.json' || format('https://github.com/{0}/releases/download/windows-latest/releases.json', github.repository) }}
       HEYHEY_WINDOWS_TIMESTAMP_URL: ${{ vars.HEYHEY_WINDOWS_TIMESTAMP_URL }}
       # Read by the Artifact Signing dlib; the signing hook refreshes the token file per SignTool run.
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
@@ -295,48 +305,22 @@ jobs:
           pnpm --dir apps/desktop run package:windows $env:DESKTOP_VERSION "$env:RUNNER_TEMP\runtime" "$env:RUNNER_TEMP\$env:CANDIDATE"
       - name: Verify the signed setup executable
         run: pwsh apps/desktop/scripts/verify-windows-installer.ps1 "$env:RUNNER_TEMP\$env:CANDIDATE" -InstallerOnly
-      - name: Encrypt the candidate and record its evidence
+      - name: Require the built revision
         shell: bash
         env:
           REVISION: ${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          printf '%s' "$ARTIFACT_CERTIFICATE" > artifact.crt
-          tar -cf "$CANDIDATE.tar" -C "$CANDIDATE" .
-          openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER \
-            -in "$CANDIDATE.tar" -out "$CANDIDATE.tar.cms" artifact.crt
-          mkdir upload
-          mv "$CANDIDATE.tar.cms" upload/
-          # Readable without the key, so promotion can match the retained bytes before decrypting.
-          jq -n \
-            --slurpfile build "$CANDIDATE/build.json" \
-            --slurpfile signatures "$CANDIDATE/signatures.json" \
-            --arg revision "$REVISION" \
-            --arg run "$RUN_URL" \
-            --arg archive "$CANDIDATE.tar.cms" \
-            --arg tarSha256 "$(sha256sum "$CANDIDATE.tar" | cut -d' ' -f1)" \
-            --arg archiveSha256 "$(sha256sum "upload/$CANDIDATE.tar.cms" | cut -d' ' -f1)" \
-            '$build[0] + {
-              workflowRevision: $revision,
-              workflowRun: $run,
-              archive: $archive,
-              tarSha256: $tarSha256,
-              archiveSha256: $archiveSha256,
-              publisher: $signatures[0].publisher,
-              signedFiles: ($signatures[0].files | length)
-            }' > upload/candidate.json
           # Compare inside jq: native Windows jq ends -r output with CRLF, which bash would keep.
-          if ! jq -e --arg revision "$REVISION" '.revision == $revision' upload/candidate.json > /dev/null; then
-            echo "Built revision $(jq -c .revision upload/candidate.json) differs from the run revision $REVISION" >&2
+          if ! jq -e --arg revision "$REVISION" '.revision == $revision' "$RUNNER_TEMP/$CANDIDATE/build.json" > /dev/null; then
+            echo "Built revision differs from the run revision $REVISION" >&2
             exit 1
           fi
-          cat upload/candidate.json
+          cat "$RUNNER_TEMP/$CANDIDATE/build.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.CANDIDATE }}
-          path: ${{ runner.temp }}/upload/
+          path: ${{ runner.temp }}/${{ env.CANDIDATE }}/
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
@@ -406,3 +390,92 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  review-candidate:
+    if: inputs.operation == 'promote'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.artifact.outputs.version }}
+      artifact-id: ${{ steps.artifact.outputs.id }}
+      digest: ${{ steps.artifact.outputs.digest }}
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require a successful candidate whose commit is on main
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Run promote from main, not $GITHUB_REF."
+          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || fail "Provide the numeric candidate run ID."
+
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-runtime-windows.yml" --jq '.id')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID")
+          jq -e --argjson workflow "$workflow" '
+            .workflow_id == $workflow and .event == "workflow_dispatch" and .conclusion == "success"
+          ' <<< "$run" >/dev/null || fail "Run $CANDIDATE_RUN_ID is not a successful Windows candidate run."
+
+          revision=$(jq -r '.head_sha' <<< "$run")
+          position=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq '.status')
+          [[ "$position" == ahead || "$position" == identical ]] ||
+            fail "Candidate commit $revision is not on main (comparison: $position)."
+      - name: Identify the candidate artifact and its version
+        id: artifact
+        run: |
+          set -euo pipefail
+          artifact=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID/artifacts" |
+            jq -ec --arg run "$CANDIDATE_RUN_ID" '
+              [.artifacts[]
+               | select(.expired == false and (.name | test("^heyhey-windows-candidate-[0-9]+\\.[0-9]+\\.[0-9]+-win32-x64$")))]
+              | if length == 1 then .[0]
+                else error("Run \($run) must have exactly one unexpired Windows candidate artifact") end
+            ')
+          version=$(jq -r '.name | capture("^heyhey-windows-candidate-(?<v>.+)-win32-x64$").v' <<< "$artifact")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "id=$(jq -r '.id' <<< "$artifact")" >> "$GITHUB_OUTPUT"
+          echo "digest=$(jq -r '.digest | ltrimstr("sha256:")' <<< "$artifact")" >> "$GITHUB_OUTPUT"
+
+  promote:
+    needs: review-candidate
+    runs-on: ubuntu-latest
+    # The release environment is shared with the CLI, Mac and product releases.
+    environment: release
+    concurrency:
+      group: windows-release
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      DESKTOP_VERSION: ${{ needs.review-candidate.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Verify and extract the candidate
+        env:
+          ARTIFACT_ID: ${{ needs.review-candidate.outputs.artifact-id }}
+          EXPECTED_SHA256: ${{ needs.review-candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > candidate.zip
+          echo "$EXPECTED_SHA256  candidate.zip" | sha256sum --check --strict
+          unzip -q candidate.zip -d candidate
+      - name: Require a production build for this version
+        run: |
+          set -euo pipefail
+          expected="https://github.com/$GITHUB_REPOSITORY/releases/download/windows-latest/releases.json"
+          jq -e --arg version "$DESKTOP_VERSION" --arg channel "$expected" '
+            .platform == "win32-x64" and .version == $version and .updateChannel == $channel
+          ' "$RUNNER_TEMP/candidate/build.json" > /dev/null || {
+            echo "The candidate is not a production win32-x64 build of $DESKTOP_VERSION for $expected. Build a new candidate." >&2
+            exit 1
+          }
+      - name: Publish the Windows release and update channel
+        run: node apps/desktop/scripts/windows-channel.mjs publish-github "$RUNNER_TEMP/candidate" "$GITHUB_REPOSITORY"

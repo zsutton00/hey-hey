@@ -122,7 +122,8 @@ export function pointerVersion(document: unknown): string {
 
 /**
  * Reads a feed document and its single release. A Mac feed without a platform is a Mac release;
- * any other platform must be stated. The release's file must be HTTPS on the channel's own origin.
+ * any other platform must be stated. The release's file must be HTTPS in the same directory as the
+ * channel pointer: the same origin and path, which for GitHub is the same release.
  */
 export function parseReleaseFeed(document: unknown, channel: URL): ReleaseFeed {
   const currentRelease = pointerVersion(document);
@@ -153,10 +154,10 @@ export function parseReleaseFeed(document: unknown, channel: URL): ReleaseFeed {
     throw invalid('has no download location');
   }
   const location = publicHttpsUrl(url);
-  if (location.origin !== channel.origin) {
+  if (new URL('.', location).href !== new URL('.', channel).href) {
     throw new ChannelError(
       'UPDATE_LOCATION_UNTRUSTED',
-      'The release file is not served from the update channel.',
+      'The release file is not in the update channel’s own location.',
     );
   }
 
