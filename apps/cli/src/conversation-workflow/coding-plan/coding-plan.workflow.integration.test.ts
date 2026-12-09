@@ -19,6 +19,7 @@ import type { Request, Response } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { featureSyncAnalyzeHandler } from '../../agents/feature-sync/analyze.handler';
+import { implementHandler } from '../../agents/implement/implement.handler';
 import {
   FEATURE_SYNC_ACTIONS,
   submitDiscrepanciesTool,
@@ -46,6 +47,7 @@ import {
   createTestSessionRunnerFacade,
 } from '../../run/run.test-support';
 import { RunRegistry } from '../../run/run-registry';
+import type { InternalRunPromptRequest } from '../../shared/agent-bridge-contract/contract';
 import type { RunnerContext } from '../../run/runners/types';
 import type { RunStore } from '../../run-store/run-store';
 import type { HostActionAdmission } from '../../server/controller-authorization/host-action-admission';
@@ -190,13 +192,18 @@ const handler = (promptType: LocalPromptType): PromptTypeHandler<unknown> => ({
   ...(promptType === LocalPromptType.FeatureSyncAnalyze
     ? { projectAssistant: featureSyncAnalyzeHandler.projectAssistant }
     : {}),
-  // Implement carries the approval-time runtime, as the shipped handler does.
+  // Implement carries the approval-time runtime and prepares its prompt as shipped.
   ...(promptType === LocalPromptType.Implement
     ? {
         resolveRuntime: (payload: unknown) =>
           (payload as { runtime?: { provider: 'codex'; model: string } }).runtime,
+        prepare: implementHandler.prepare,
+        buildPrompt: implementHandler.buildPrompt,
+        addUserMessage: implementHandler.addUserMessage,
       }
     : {}),
+  // Code review runs beside the provider session, as the shipped handler does.
+  ...(promptType === LocalPromptType.CodeReview ? { runnerKind: 'subagent' as const } : {}),
 });
 
 const approvedVersion = {
@@ -296,6 +303,8 @@ const startCli = async (
       handlerDeps: createPromptTypeHandlerTestDeps({
         runStore,
         startupPromptInput: { resolve: vi.fn().mockResolvedValue(startupPromptInput) } as never,
+        // The platform has nothing to add to a reply.
+        fetchImpl: vi.fn(async () => Response.json({ success: true, data: [] })),
       }),
       promptTypeRegistry: ownership.promptTypeRegistry,
       submissionToolRegistry: ownership.submissionToolRegistry,
@@ -473,6 +482,7 @@ const startCli = async (
   return {
     workflows,
     runRegistry,
+    poster,
     turns,
     callTool,
     finishTurn,
@@ -589,8 +599,32 @@ describe('Coding Plan on the CLI workflow', () => {
     });
     expect(saved?.services.map(({ id }) => id)).toEqual([LAUNCH_SERVICE_ID, REQUIRED_SERVICE_ID]);
 
+    implement.run.setHasProviderSession(true, 'test-session-mint');
     await cli.finishTurn();
     expect(await cli.step()).toBe('not_found');
+
+    // A review, then an ordinary reply: it reaches Implement without a plan being looked up.
+    const run = cli.runRegistry.get(RUN_ID)!;
+    const message = (promptType: LocalPromptType, userMessage: string) =>
+      ({
+        promptType,
+        payload: { promptType, userMessage },
+        references: { resolved: [], unresolved: [] },
+        triggerContext: null,
+      }) as InternalRunPromptRequest;
+    await run.handleMessage(message(LocalPromptType.CodeReview, 'Review it'));
+    await cli.finishTurn();
+    await run.handleMessage(message(LocalPromptType.CodingFreeform, 'Also log the count'));
+    await vi.waitFor(() => expect(cli.turns).toHaveLength(6));
+
+    const reply = cli.turns[5]!;
+    expect(reply.handler.promptType).toBe(LocalPromptType.Implement);
+    expect(reply.input.payload).toMatchObject({ userMessage: 'Also log the count' });
+    expect(cli.poster.postFailureMessage).not.toHaveBeenCalled();
+    const afterReply = await runStore.getRun(RUN_ID);
+    expect(afterReply?.launchServiceId).toBe(LAUNCH_SERVICE_ID);
+    expect(afterReply?.services).toEqual(saved?.services);
+    await cli.finishTurn();
   });
 
   const operation = () => ({

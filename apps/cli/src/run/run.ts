@@ -113,10 +113,6 @@ import type {
 } from './provider-session-startup-input';
 import { classifyProviderSessionDecision } from './provider-session-startup-input';
 import {
-  readPreparedImplementRequiredServiceIds,
-  withPreparedImplementSessionScope,
-} from '../agents/implement/implement.handler';
-import {
   isPassThroughTool,
   type PassThroughSubmissionToolDeclaration,
   type SubmissionToolAction,
@@ -1878,43 +1874,6 @@ export class Run {
       return;
     }
     await this.reconcileApprovedPlanServiceScope(handoff.requiredServiceIds, 'implement', handoff);
-  }
-
-  private async reconcilePreparedPromptServiceScope(
-    handler: PromptTypeHandler<unknown>,
-    payload: unknown,
-  ): Promise<{ payload: unknown; workspaceBoundaryChanged: boolean }> {
-    if (handler.promptType !== LocalPromptType.Implement) {
-      return { payload, workspaceBoundaryChanged: false };
-    }
-
-    const requiredServiceIds = readPreparedImplementRequiredServiceIds(payload);
-    if (!requiredServiceIds) {
-      this.logger.warn('local.run.implement.scope_reconcile_failed', {
-        runId: this.runId,
-        reason: 'approved_plan_missing_or_invalid',
-      });
-      throw new LocalAgentApiError(
-        'INVALID_REQUEST',
-        'Implement requires a valid approved Coding Plan with requiredServiceIds.',
-        400,
-      );
-    }
-
-    const reconciledScope = await this.reconcileApprovedPlanServiceScope(
-      requiredServiceIds,
-      'implement',
-    );
-    return {
-      payload: withPreparedImplementSessionScope(
-        payload,
-        reconciledScope.services,
-        reconciledScope.launchServiceId,
-        this.session.worktreeState,
-        this.session.mainFolderBranches,
-      ),
-      workspaceBoundaryChanged: reconciledScope.workspaceBoundaryChanged,
-    };
   }
 
   setRunner(runner: AgentSessionRunner): void {
@@ -5937,8 +5896,6 @@ export class Run {
   }> {
     await this.attachmentContentReader.validate(this.runId, input.attachments ?? [], this.logger);
     let session = this.session;
-    let preparedApprovedPlanWorkspaceChanged = false;
-    let preparedImplementWorkspaceReconciled = false;
     const isFirstTurn = !this.hasProviderSession;
 
     if (isFirstTurn) {
@@ -6073,7 +6030,7 @@ export class Run {
     const runEvidenceDirectory = handler.runEvidenceDirectory
       ? await this.resolveRunEvidenceDirectory()
       : null;
-    let turnWorkspace = await this.resolveTurnWorkspace(session, input.promptType, isFirstTurn, [
+    const turnWorkspace = await this.resolveTurnWorkspace(session, input.promptType, isFirstTurn, [
       ...(projectModeBundleDirectory ? [projectModeBundleDirectory] : []),
       ...(runEvidenceDirectory ? [runEvidenceDirectory] : []),
     ]);
@@ -6147,21 +6104,6 @@ export class Run {
         ? { providerSessionDecision: providerSessionDecisionPreview }
         : {}),
       refreshStartupPromptInput,
-      onPreparedPayload: async ({
-        handler: preparedHandler,
-        payload,
-        requestStartupPromptInputRefresh,
-      }) => {
-        const reconciled = await this.reconcilePreparedPromptServiceScope(preparedHandler, payload);
-        preparedApprovedPlanWorkspaceChanged ||= reconciled.workspaceBoundaryChanged;
-        preparedImplementWorkspaceReconciled =
-          preparedHandler.promptType === LocalPromptType.Implement;
-        if (reconciled.workspaceBoundaryChanged) {
-          requestStartupPromptInputRefresh();
-        }
-        session = this.session;
-        return reconciled.payload;
-      },
       ...(readinessGatedInput
         ? {
             onStartupPromptInputResolved: async (resolvedStartupPromptInput) =>
@@ -6363,10 +6305,7 @@ export class Run {
       const isAgentTransition =
         hadProviderSession && outgoingAgentId !== null && outgoingAgentId !== incomingAgentId;
       const requiresExplicitFresh =
-        hadProviderSession &&
-        (providerSessionStart === 'fresh' ||
-          preparedApprovedPlanWorkspaceChanged ||
-          providerSwitched);
+        hadProviderSession && (providerSessionStart === 'fresh' || providerSwitched);
       if (hasUnownedProviderSession || isAgentTransition || requiresExplicitFresh) {
         const rotationReason = hasUnownedProviderSession
           ? 'unowned-session'
@@ -6425,18 +6364,6 @@ export class Run {
         stageIdx: phaseBreakdownCursor.stageIdx,
         phaseIdx: phaseBreakdownCursor.phaseIdx,
       });
-    }
-
-    if (preparedApprovedPlanWorkspaceChanged) {
-      await this.resetWorkspaceWriteBoundaryForScopeChange();
-    }
-
-    // Implement preparation can widen the selected Service set from the
-    // approved plan. Refresh the launch workspace after that reconciliation;
-    // all other handlers reuse the workspace resolved before prompt building.
-    if (preparedImplementWorkspaceReconciled) {
-      turnWorkspace = await this.resolveTurnWorkspace(session, input.promptType, isFirstTurn);
-      session = this.session;
     }
 
     // Pending annotations ride only the user's own message, and only into a

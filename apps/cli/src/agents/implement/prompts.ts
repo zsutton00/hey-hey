@@ -17,7 +17,6 @@ import { buildCompletionReconciliationPromptFor } from '../completion-reconcilia
  */
 
 import type { LocalImplementPromptPayload } from '../../shared/agent-bridge-contract/runtime-types';
-import type { LocalStartupSessionPlanResponse } from '../../shared/agent-bridge-contract/index';
 import type {
   LocalWorktreeStateByService,
   ResolvedServiceBinding,
@@ -58,7 +57,6 @@ export type EnrichedImplementPromptPayload = LocalImplementPromptPayload & {
   _approvedPlan?: string;
   /** Exact approved scope, excluding discussion and approval feedback. */
   _approvedPlanMarkdown?: string;
-  _approvedPlanPayload?: LocalStartupSessionPlanResponse;
   _services?: ResolvedServiceBinding[];
   _launchServiceId?: string;
   _worktreeState?: LocalWorktreeStateByService;
@@ -78,7 +76,7 @@ Everything the user sees must sound like a helpful collaborator, not a machine n
 
 ## How to work
 
-- The exact approved Markdown plan above sets the scope and approach. Use its supporting planning discussion and approval feedback to understand the agreed choices and governing project references. Preserve the approved version; do not reconstruct a new plan from the latest reply or synthesize a replacement after approval. Historical sessions may supply a structured plan instead.
+- The exact approved Markdown plan above sets the scope and approach. Use its supporting planning discussion and approval feedback to understand the agreed choices and governing project references. Preserve the approved version; do not reconstruct a new plan from the latest reply or synthesize a replacement after approval.
 - Do not expand its scope or substitute a different approach.
 - **Execute the complete approved work in a single turn.** Work through everything still needed without stopping. Do not stop after one step, do not ask the user "should I continue", do not treat finishing a step as finishing the turn. The turn ends only when (a) the entire plan is complete, (b) you hit a genuinely blocking decision you cannot resolve from the code, or (c) you would need to perform a destructive operation that requires user approval.
 - You are strictly one-shot: never interact with the user mid-turn. Do not ask questions, request confirmation, or pause for input between steps. Before deciding a step is genuinely under-specified, ground yourself in the repo using Read, Grep, Glob, and any available MCP search tools — most "under-specified" steps are answerable from the code.
@@ -106,8 +104,14 @@ Before your task-complete message, persist your handoff for this turn as an \`IM
 2. If \`create_report\` returns a validation error, fix the payload and retry — do not skip the report. Calling it again in the same turn replaces your earlier summary and decisions.
 3. After the report is submitted, emit your task-complete message to the user. The report is submitted in addition to that message, not instead of it.`;
 
+const MISSING_PLAN_GUIDANCE = `## Finding the approved plan
+The approved plan should be earlier in this session. If you cannot find it, tell the user plainly and ask where it is or how they want to proceed. Do not guess a plan or reconstruct one from their latest message.`;
+
 const appendApprovedPlan = (prompt: string, approvedPlan: string | null | undefined): string => {
-  if (!approvedPlan || !approvedPlan.trim()) return prompt;
+  if (!approvedPlan || !approvedPlan.trim()) {
+    return `${prompt}\n\n${MISSING_PLAN_GUIDANCE}`;
+  }
+
   return `${prompt}\n\n## Approved plan\nThe user approved this plan with its discrepancies in view, so carry it out. Do not stop to wait on other tasks, re-check readiness, or treat a listed discrepancy as a blocker. Stop only if what you find in the code contradicts what the plan assumed, for example the work lives in a different Service or file than the plan says; then raise a \`DECISION_NEEDED\` report explaining the difference.\n\n${approvedPlan}`;
 };
 

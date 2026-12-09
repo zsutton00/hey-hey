@@ -154,22 +154,9 @@ export interface ResolvePromptArgs {
   /** True when this Turn will mint a provider session and needs fresh Context. */
   refreshStartupPromptInput?: boolean;
   /**
-   * Optional Run-only hook for Service-scope reconciliation. Omit when
-   * resolving without a Run; the prepared payload is then used unchanged.
-   * Run-owned pre-build transition for state declared by a prepared handler
-   * payload. The returned payload is what the handler renders and what the
-   * Turn receives, so prompt context cannot lag behind the reconciled Run.
-   */
-  onPreparedPayload?(args: {
-    handler: PromptTypeHandler<unknown>;
-    payload: unknown;
-    requestStartupPromptInputRefresh: () => void;
-  }): Promise<unknown>;
-  /**
    * Optional Run-only hook for readiness admission. No admission runs when
    * omitted. Run admission must happen after authoritative startup Context is
-   * loaded but before handler preparation or prompt construction. The
-   * resolver invokes it again if preparation requests a fresh Context.
+   * loaded but before handler preparation or prompt construction.
    */
   onStartupPromptInputResolved?(
     startupPromptInput: AgentStartupPromptInputResult | null,
@@ -276,7 +263,7 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
   const launchable = isUserLaunchable(handler) ? handler : null;
   const canonicalUserMessage = resolvePromptText(input);
   const launchableUserMessage = launchable ? canonicalUserMessage : null;
-  let providerSessionWillMint =
+  const providerSessionWillMint =
     args.providerSessionDecision !== undefined && args.providerSessionDecision !== 'resume';
 
   let resolvedPrompt: string | null = null;
@@ -287,8 +274,6 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
   const providerPromptState: { segments: ProviderSessionStartupSegments | null } = {
     segments: null,
   };
-  let requestStartupPromptInputRefresh = false;
-  let loadedStartupPromptInputThisTurn = false;
 
   const entity = run.entity;
   const hasStartupFocalEntity =
@@ -329,13 +314,11 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
 
   const resolveStartupPromptInput = async (
     payload: LocalAnyPromptPayload | undefined,
-    forceRefresh = false,
   ): Promise<{
     payload: LocalAnyPromptPayload | undefined;
     startupPromptInput: AgentStartupPromptInputResult | null;
   }> => {
     const shouldRefresh =
-      forceRefresh ||
       args.refreshStartupPromptInput === true ||
       (args.providerSessionDecision !== undefined && args.providerSessionDecision !== 'resume');
     const ordinaryResume = args.providerSessionDecision === 'resume' && !shouldRefresh;
@@ -346,7 +329,6 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
       run.provider_session_agent_id === handler.id;
     let startupPromptInput = shouldRefresh ? null : (runState.startupPromptInput ?? null);
     if (startupPromptInput === null && !ordinaryResume && hasStartupFocalEntity) {
-      loadedStartupPromptInputThisTurn = true;
       startupPromptInput = await loadStartupPromptInput(entity);
     }
 
@@ -437,44 +419,10 @@ export const resolvePrompt = async (args: ResolvePromptArgs): Promise<ResolvePro
       sessionContext = prepareResult.sessionContext;
     }
 
-    const reconciledPayload = args.onPreparedPayload
-      ? await args.onPreparedPayload({
-          handler,
-          payload: prepareResult.payload,
-          requestStartupPromptInputRefresh: () => {
-            requestStartupPromptInputRefresh = true;
-          },
-        })
-      : prepareResult.payload;
-    if (
-      requestStartupPromptInputRefresh &&
-      hasStartupFocalEntity &&
-      !loadedStartupPromptInputThisTurn
-    ) {
-      providerSessionWillMint = true;
-      const startup = await resolveStartupPromptInput(
-        payloadForPrompt,
-        requestStartupPromptInputRefresh,
-      );
-      startupPromptInputResult = startup.startupPromptInput;
-      if (startupPromptInputResult?.loadedEntityContext) {
-        handlerCtx.loadedEntityContext = startupPromptInputResult.loadedEntityContext;
-      }
-      if (args.onStartupPromptInputResolved) {
-        await args.onStartupPromptInputResolved(startupPromptInputResult);
-      }
-      handlerDeps.logger.debug('local.run.prompt.prepare_after_context_refresh', {
-        runId: run.agentic_session_id,
-        promptType: handler.promptType,
-      });
-      // Workspace reconciliation changed a resume into a new projection cycle.
-      // Prepare again with that cycle's fresh context before rendering it.
-      return prepareForPrompt();
-    }
     const effectivePayload =
-      child && reconciledPayload !== null && typeof reconciledPayload === 'object'
-        ? { ...reconciledPayload, _touchedFiles: child.touchedFiles }
-        : reconciledPayload;
+      child && prepareResult.payload !== null && typeof prepareResult.payload === 'object'
+        ? { ...prepareResult.payload, _touchedFiles: child.touchedFiles }
+        : prepareResult.payload;
     if (handler.prepare || child) {
       preparedPayload = effectivePayload;
     }
