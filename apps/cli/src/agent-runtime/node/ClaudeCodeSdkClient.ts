@@ -249,24 +249,41 @@ export class ControlRequestSchemaError extends ControlRequestError {
   }
 }
 
-/** Pending request was rejected because disconnect() was called. */
+/**
+ * Pending request was rejected because the child process went away: a
+ * deliberate disconnect(), the process exiting on its own, or a spawn error.
+ * `reason` says which, so the failure is diagnosable from the error alone.
+ */
 export class ControlRequestDisconnectedError extends ControlRequestError {
-  constructor(subtype: string) {
-    super(`Control request "${subtype}" aborted: client disconnected`, subtype);
+  constructor(
+    subtype: string,
+    readonly reason?: string,
+  ) {
+    super(
+      `Control request "${subtype}" aborted: client disconnected${reason ? ` (${reason})` : ''}`,
+      subtype,
+    );
     this.name = 'ControlRequestDisconnectedError';
   }
 }
 
 /** Pending request was rejected because the abort signal fired. */
 export class ControlRequestAbortedError extends ControlRequestError {
-  constructor(subtype: string) {
-    super(`Control request "${subtype}" aborted`, subtype);
+  constructor(
+    subtype: string,
+    readonly reason?: string,
+  ) {
+    super(`Control request "${subtype}" aborted${reason ? ` (${reason})` : ''}`, subtype);
     this.name = 'ControlRequestAbortedError';
   }
 }
 
+// How much recent stderr each child keeps for diagnosing an unexpected exit.
+const STDERR_TAIL_CHARS = 2_000;
+
 interface PendingControlRequest {
   subtype: string;
+  sentAt: number;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
@@ -295,6 +312,8 @@ export class ClaudeCodeSdkClient {
   private launchFilesDir: string | null = null;
   private pendingControlRequests = new Map<string, PendingControlRequest>();
   private pendingCompactRequests: Array<PendingCompactRequest> = [];
+  private processStartedAt = 0;
+  private stderrTail = '';
 
   setCommand(command: string): void {
     this.commandOverride = command;
@@ -321,7 +340,7 @@ export class ClaudeCodeSdkClient {
     }
 
     this.sessionId = null;
-    this.spawnProcess(config);
+    this.spawnProcess(config, 'turn');
     this.setupReadline();
     this.setupSignalHandler(options?.signal);
 
@@ -359,7 +378,7 @@ export class ClaudeCodeSdkClient {
     }
 
     this.sessionId = null;
-    this.spawnProcess(config);
+    this.spawnProcess(config, 'control');
     this.setupReadline();
     this.setupSignalHandler(options?.signal);
   }
@@ -484,9 +503,26 @@ export class ClaudeCodeSdkClient {
     const proc = this.process;
     if (!proc) return;
 
+    // Name the caller when a disconnect cuts off an in-flight control request,
+    // so a log line shows which teardown (Turn-end discard, abort, resume
+    // cleanup) ended it.
+    const pendingControl = this.describePendingControlRequests();
+    console.log(
+      `[ClaudeCodeSdkClient] disconnect called: pid=${String(proc.pid)} uptimeMs=${this.uptimeMs()} pendingControlRequests=${pendingControl} hasPendingTurn=${Boolean(this.pendingReject)}`,
+    );
+    if (this.pendingControlRequests.size > 0) {
+      console.warn(
+        `[ClaudeCodeSdkClient] disconnect is cutting off pending control requests: pid=${String(proc.pid)} pending=${pendingControl} caller=${callerStack()}`,
+      );
+    }
+
+    const reason = `disconnect() called, pid=${String(proc.pid)}`;
     this.rejectPending(new Error('Disconnected'));
-    this.rejectPendingControlRequests((subtype) => new ControlRequestDisconnectedError(subtype));
-    this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact'));
+    this.rejectPendingControlRequests(
+      (subtype) => new ControlRequestDisconnectedError(subtype, reason),
+      reason,
+    );
+    this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact', reason));
 
     proc.kill('SIGTERM');
 
@@ -502,6 +538,9 @@ export class ClaudeCodeSdkClient {
     });
 
     if (!killed) {
+      console.warn(
+        `[ClaudeCodeSdkClient] process ignored SIGTERM for ${String(SIGTERM_GRACE_MS)}ms, sending SIGKILL: pid=${String(proc.pid)}`,
+      );
       proc.kill('SIGKILL');
     }
 
@@ -617,7 +656,7 @@ export class ClaudeCodeSdkClient {
     return path;
   }
 
-  private spawnProcess(config: ClaudeCodeSessionConfig): void {
+  private spawnProcess(config: ClaudeCodeSessionConfig, mode: 'turn' | 'control'): void {
     // Claude is spawned directly: its native sandbox (configured through
     // --settings) is the process-tree containment, and it keeps sessions in
     // the user's normal Claude config directory so resumes outlive the CLI.
@@ -642,33 +681,78 @@ export class ClaudeCodeSdkClient {
       env,
     });
     this.process = proc;
+    this.processStartedAt = Date.now();
+    this.stderrTail = '';
+    const startedAt = this.processStartedAt;
+    console.log(
+      `[ClaudeCodeSdkClient] process spawned: pid=${String(proc.pid)} mode=${mode} resumeSessionId=${config.resumeSessionId ?? 'none'} cwd=${config.cwd}`,
+    );
 
+    // Every stderr chunk is logged and the tail kept: when the child exits on
+    // its own, its last words are the only record of why.
     proc.stderr?.on('data', (chunk: Buffer) => {
       const text = chunk.toString();
-      if (text.includes('Error') || text.includes('error')) {
-        console.error('[ClaudeCodeSdkClient] stderr:', text.trim());
-      }
+      this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_CHARS);
+      console.error(`[ClaudeCodeSdkClient] stderr: pid=${String(proc.pid)}`, text.trim());
     });
 
     // `close` (not `exit`) fires only after stdout has drained, so a final
     // error `result` written just before the process exits is classified by
     // handleLine instead of being replaced by "Process exited unexpectedly".
     // The identity guard keeps a late close from tearing down a newer process.
-    proc.on('close', (code) => {
-      if (this.process !== proc) return;
+    proc.on('close', (code, signal) => {
+      const current = this.process === proc;
+      const uptimeMs = Date.now() - startedAt;
+      console.log(
+        `[ClaudeCodeSdkClient] process closed: pid=${String(proc.pid)} mode=${mode} code=${String(code)} signal=${String(signal)} uptimeMs=${String(uptimeMs)} deliberate=${String(!current)} pendingControlRequests=${current ? this.describePendingControlRequests() : 'n/a'} hasPendingTurn=${current && Boolean(this.pendingReject)}`,
+      );
+      if (!current) return;
+
+      console.warn(
+        `[ClaudeCodeSdkClient] process exited without disconnect(): pid=${String(proc.pid)} mode=${mode} code=${String(code)} signal=${String(signal)} uptimeMs=${String(uptimeMs)} stderrTail=${JSON.stringify(this.stderrTail.trim() || '<empty>')}`,
+      );
+      const reason = `process exited on its own, pid=${String(proc.pid)} code=${String(code)} signal=${String(signal)} after ${String(uptimeMs)}ms`;
       this.rejectPending(new Error(`Process exited unexpectedly (code=${String(code)})`));
-      this.rejectPendingControlRequests((subtype) => new ControlRequestDisconnectedError(subtype));
-      this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact'));
+      this.rejectPendingControlRequests(
+        (subtype) => new ControlRequestDisconnectedError(subtype, reason),
+        reason,
+      );
+      this.rejectPendingCompactRequests(
+        () => new ControlRequestDisconnectedError('compact', reason),
+      );
       this.cleanup();
     });
 
     proc.on('error', (err) => {
+      console.error(
+        `[ClaudeCodeSdkClient] process error: pid=${String(proc.pid)} mode=${mode} current=${String(this.process === proc)} error=${err.message}`,
+      );
       if (this.process !== proc) return;
+      const reason = `process error, pid=${String(proc.pid)}: ${err.message}`;
       this.rejectPending(new Error(`Process error: ${err.message}`));
-      this.rejectPendingControlRequests((subtype) => new ControlRequestDisconnectedError(subtype));
-      this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact'));
+      this.rejectPendingControlRequests(
+        (subtype) => new ControlRequestDisconnectedError(subtype, reason),
+        reason,
+      );
+      this.rejectPendingCompactRequests(
+        () => new ControlRequestDisconnectedError('compact', reason),
+      );
       this.cleanup();
     });
+  }
+
+  private uptimeMs(): string {
+    return this.processStartedAt ? String(Date.now() - this.processStartedAt) : 'n/a';
+  }
+
+  private describePendingControlRequests(): string {
+    if (this.pendingControlRequests.size === 0) {
+      return 'none';
+    }
+    const now = Date.now();
+    return Array.from(this.pendingControlRequests.entries())
+      .map(([id, entry]) => `${entry.subtype}:${id}:${String(now - entry.sentAt)}ms`)
+      .join(',');
   }
 
   // -- Private: reading -----------------------------------------------------
@@ -694,6 +778,11 @@ export class ClaudeCodeSdkClient {
     try {
       parsed = JSON.parse(trimmed) as ClaudeCodeSdkEvent;
     } catch {
+      // A non-JSON stdout line is usually the CLI explaining why it is about to
+      // exit (for example a resume it cannot perform), so keep it.
+      console.warn(
+        `[ClaudeCodeSdkClient] non-JSON stdout line: pid=${String(this.process?.pid)} line=${JSON.stringify(trimmed.slice(0, 500))}`,
+      );
       return;
     }
 
@@ -720,7 +809,7 @@ export class ClaudeCodeSdkClient {
       console.log(
         `[ClaudeCodeSdkClient] result event received: hasPendingPermissionAbort=${Boolean(
           this.pendingPermissionAbort,
-        )}`,
+        )} pid=${String(this.process?.pid)} sessionId=${this.sessionId ?? 'none'} pendingControlRequests=${this.describePendingControlRequests()}`,
       );
       this.resolvePending(classifyClaudeCodeResult(parsed));
     }
@@ -836,6 +925,9 @@ export class ClaudeCodeSdkClient {
   ): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
       if (!this.process?.stdin?.writable) {
+        console.warn(
+          `[ClaudeCodeSdkClient] control_request not sent, stdin not writable: subtype=${subtype} hasProcess=${Boolean(this.process)} pid=${String(this.process?.pid)}`,
+        );
         reject(
           new ControlRequestError(
             `Cannot send control_request "${subtype}": child stdin not writable`,
@@ -848,6 +940,7 @@ export class ClaudeCodeSdkClient {
       const requestId = randomUUID();
       this.pendingControlRequests.set(requestId, {
         subtype,
+        sentAt: Date.now(),
         resolve,
         reject,
       });
@@ -859,7 +952,7 @@ export class ClaudeCodeSdkClient {
       });
 
       console.log(
-        `[ClaudeCodeSdkClient] control_request sent: requestId=${requestId} subtype=${subtype}`,
+        `[ClaudeCodeSdkClient] control_request sent: requestId=${requestId} subtype=${subtype} pid=${String(this.process.pid)} processUptimeMs=${this.uptimeMs()} sessionId=${this.sessionId ?? 'none'}`,
       );
       this.process.stdin.write(line + '\n');
     });
@@ -889,10 +982,11 @@ export class ClaudeCodeSdkClient {
     }
 
     this.pendingControlRequests.delete(requestId);
+    const waitedMs = Date.now() - pending.sentAt;
 
     if (response.subtype === 'success') {
       console.log(
-        `[ClaudeCodeSdkClient] control_response resolved: requestId=${requestId} subtype=${pending.subtype}`,
+        `[ClaudeCodeSdkClient] control_response resolved: requestId=${requestId} subtype=${pending.subtype} waitedMs=${String(waitedMs)}`,
       );
       pending.resolve(response.response);
       return;
@@ -903,17 +997,24 @@ export class ClaudeCodeSdkClient {
         ? response.error
         : `Control request "${pending.subtype}" failed`;
     console.error(
-      `[ClaudeCodeSdkClient] control_response rejected: requestId=${requestId} subtype=${pending.subtype} error=${message}`,
+      `[ClaudeCodeSdkClient] control_response rejected: requestId=${requestId} subtype=${pending.subtype} waitedMs=${String(waitedMs)} error=${message}`,
     );
     pending.reject(new ControlRequestRemoteError(message, pending.subtype));
   }
 
-  private rejectPendingControlRequests(makeError: (subtype: string) => Error): void {
+  private rejectPendingControlRequests(
+    makeError: (subtype: string) => Error,
+    reason: string,
+  ): void {
     if (this.pendingControlRequests.size === 0) return;
 
-    const entries = Array.from(this.pendingControlRequests.values());
+    const entries = Array.from(this.pendingControlRequests.entries());
     this.pendingControlRequests.clear();
-    for (const entry of entries) {
+    const now = Date.now();
+    for (const [requestId, entry] of entries) {
+      console.warn(
+        `[ClaudeCodeSdkClient] control_request failed without a reply: requestId=${requestId} subtype=${entry.subtype} waitedMs=${String(now - entry.sentAt)} reason=${reason}`,
+      );
       entry.reject(makeError(entry.subtype));
     }
   }
@@ -976,9 +1077,16 @@ export class ClaudeCodeSdkClient {
     if (!signal) return;
 
     const onAbort = () => {
+      const reason = `abort signal fired, pid=${String(this.process?.pid)}`;
+      console.log(
+        `[ClaudeCodeSdkClient] abort signal fired: pid=${String(this.process?.pid)} uptimeMs=${this.uptimeMs()} pendingControlRequests=${this.describePendingControlRequests()} hasPendingTurn=${Boolean(this.pendingReject)}`,
+      );
       this.rejectPending(new Error('Aborted'));
-      this.rejectPendingControlRequests((subtype) => new ControlRequestAbortedError(subtype));
-      this.rejectPendingCompactRequests(() => new ControlRequestAbortedError('compact'));
+      this.rejectPendingControlRequests(
+        (subtype) => new ControlRequestAbortedError(subtype, reason),
+        reason,
+      );
+      this.rejectPendingCompactRequests(() => new ControlRequestAbortedError('compact', reason));
       // Rejecting the pending promise only makes the runner stop listening; the
       // spawned claude subprocess keeps running (tools, edits, bash) until it is
       // killed. Tear it down so an aborted Turn actually halts the agent.
@@ -997,18 +1105,31 @@ export class ClaudeCodeSdkClient {
     this.process = null;
     this.pendingPermissionAbort?.abort();
     this.pendingPermissionAbort = null;
-    this.rejectPendingControlRequests((subtype) => new ControlRequestDisconnectedError(subtype));
-    this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact'));
+    const reason = 'client cleanup';
+    this.rejectPendingControlRequests(
+      (subtype) => new ControlRequestDisconnectedError(subtype, reason),
+      reason,
+    );
+    this.rejectPendingCompactRequests(() => new ControlRequestDisconnectedError('compact', reason));
 
     if (this.launchFilesDir) {
       try {
         rmSync(this.launchFilesDir, { recursive: true, force: true });
-      } catch {
-        // best-effort
+      } catch (err: unknown) {
+        // Best-effort: a leftover temp dir must not fail teardown.
+        console.warn(
+          `[ClaudeCodeSdkClient] launch files cleanup failed: dir=${this.launchFilesDir} error=${err instanceof Error ? err.message : String(err)}`,
+        );
       }
       this.launchFilesDir = null;
     }
   }
+}
+
+// The frames that called into the client, for logging who tore it down.
+function callerStack(): string {
+  const frames = new Error().stack?.split('\n').slice(3, 9) ?? [];
+  return frames.map((frame) => frame.trim()).join(' <- ') || 'unknown';
 }
 
 function parseControlResponse<T>(subtype: string, schema: z.ZodType<T>, raw: unknown): T {

@@ -2805,17 +2805,29 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
   public async getContextUsage(providerSessionId?: string): Promise<LocalContextData> {
     const activeSessionId = readTrimmed(this.client.getSessionId());
     const requestedSessionId = readTrimmed(providerSessionId ?? null);
-    requestContext.log(this.logger, 'debug', 'local.runner.claude.context_usage.started', {
+    requestContext.log(this.logger, 'info', 'local.runner.claude.context_usage.started', {
       activeSessionId,
       requestedSessionId,
+      connected: this.connected,
+      runnerActiveProviderSessionId: this.activeProviderSessionId,
     });
     if (!activeSessionId) {
+      requestContext.log(this.logger, 'info', 'local.runner.claude.context_usage.no_live_session', {
+        requestedSessionId,
+        connected: this.connected,
+      });
       throw new AgentSessionRunnerError(
         'NO_ACTIVE_SESSION',
         'No active Claude SDK session is available to report context usage.',
       );
     }
     if (requestedSessionId && requestedSessionId !== activeSessionId) {
+      requestContext.log(
+        this.logger,
+        'info',
+        'local.runner.claude.context_usage.requested_session_not_live',
+        { requestedSessionId, activeSessionId },
+      );
       throw new AgentSessionRunnerError(
         'NO_ACTIVE_SESSION',
         `Requested provider session ${requestedSessionId} is not the active Claude SDK session ${activeSessionId}.`,
@@ -2827,6 +2839,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
     // fields to `T | undefined`, which `exactOptionalPropertyTypes` rejects
     // against the DTO's bare-optional props. Reconcile at this single, already
     // schema-validated boundary.
+    const startedAt = Date.now();
     let contextData: LocalContextData;
     try {
       contextData = (await this.client.getContextUsage()) as LocalContextData;
@@ -2834,6 +2847,19 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       const sessionEnded =
         error instanceof ControlRequestDisconnectedError ||
         error instanceof ControlRequestAbortedError;
+      requestContext.log(
+        this.logger,
+        'warn',
+        'local.runner.claude.context_usage.live_read_failed',
+        {
+          activeSessionId,
+          durationMs: Date.now() - startedAt,
+          sessionEnded,
+          errorName: error instanceof Error ? error.name : typeof error,
+          errorMessage: error instanceof Error ? error.message : String(error),
+          connectedAfterFailure: this.connected,
+        },
+      );
       if (!sessionEnded) {
         throw error;
       }
@@ -2841,7 +2867,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       // The live session ended (the Turn finished and Run discarded the provider
       // session, or the Turn was cancelled and the client was torn down) while the read was pending. Report it as "no active
       // session" so the caller falls back to reading by resuming the persisted one.
-      requestContext.log(this.logger, 'debug', 'local.runner.claude.context_usage.disconnected', {
+      requestContext.log(this.logger, 'info', 'local.runner.claude.context_usage.disconnected', {
         activeSessionId,
       });
       throw new AgentSessionRunnerError(
@@ -2849,8 +2875,9 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         'The Claude SDK session ended while context usage was being read.',
       );
     }
-    requestContext.log(this.logger, 'debug', 'local.runner.claude.context_usage.succeeded', {
+    requestContext.log(this.logger, 'info', 'local.runner.claude.context_usage.succeeded', {
       activeSessionId,
+      durationMs: Date.now() - startedAt,
       totalTokens: contextData.totalTokens,
       percentage: contextData.percentage,
     });
@@ -2932,7 +2959,21 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       ? readTrimmed(requestedProviderSessionId)
       : readTrimmed(session.provider_session_id);
     const persistedProviderSessionId = nativeProviderSessionId(rawPersistedId);
+    requestContext.log(this.logger, 'info', 'local.runner.claude.context_usage_resume.resolving', {
+      sessionId: session.agentic_session_id,
+      requestedProviderSessionId: requestedProviderSessionId ?? null,
+      sessionProviderSessionId: session.provider_session_id ?? null,
+      rawPersistedId,
+      persistedProviderSessionId,
+      serviceCount: session.services?.length ?? 0,
+    });
     if (!persistedProviderSessionId) {
+      requestContext.log(
+        this.logger,
+        'warn',
+        'local.runner.claude.context_usage_resume.no_resumable_id',
+        { sessionId: session.agentic_session_id, rawPersistedId },
+      );
       throw new AgentSessionRunnerError(
         'PROVIDER_SESSION_ID_MISSING',
         `Session ${session.agentic_session_id} has no resumable provider session id.`,
@@ -2948,9 +2989,30 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         })
       : null;
     if (workspace !== null && !workspace.ok) {
-      throw workspaceResolutionError(workspace);
+      const error = workspaceResolutionError(workspace);
+      requestContext.log(
+        this.logger,
+        'warn',
+        'local.runner.claude.context_usage_resume.workspace_failed',
+        {
+          sessionId: session.agentic_session_id,
+          errorName: error.name,
+          errorMessage: error.message,
+        },
+      );
+      throw error;
     }
     const runCwd = workspace?.ok ? workspace.cwd : process.cwd();
+    requestContext.log(
+      this.logger,
+      'info',
+      'local.runner.claude.context_usage_resume.workspace_resolved',
+      {
+        sessionId: session.agentic_session_id,
+        cwd: runCwd,
+        fromWorkspace: workspace?.ok === true,
+      },
+    );
 
     let mcpServers: Record<string, unknown> | undefined;
     let allowedTools: string[] | undefined;
@@ -3018,7 +3080,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
 
     const resolvedModel = (model ?? session.model) as string | undefined;
     const resumeClient = new ClaudeCodeSdkClient();
-    requestContext.log(this.logger, 'debug', 'local.runner.claude.context_usage_resume.started', {
+    requestContext.log(this.logger, 'info', 'local.runner.claude.context_usage_resume.started', {
       sessionId: session.agentic_session_id,
       resumeSessionId: persistedProviderSessionId,
       cwd: runCwd,
@@ -3031,7 +3093,20 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
     // CLI receives, which drives it to reply — we don't wait for `init`. On
     // timeout the abort signal rejects the in-flight control request.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CONTEXT_USAGE_RESUME_TIMEOUT_MS);
+    const resumeStartedAt = Date.now();
+    const timer = setTimeout(() => {
+      requestContext.log(
+        this.logger,
+        'warn',
+        'local.runner.claude.context_usage_resume.timed_out',
+        {
+          sessionId: session.agentic_session_id,
+          resumeSessionId: persistedProviderSessionId,
+          timeoutMs: CONTEXT_USAGE_RESUME_TIMEOUT_MS,
+        },
+      );
+      controller.abort();
+    }, CONTEXT_USAGE_RESUME_TIMEOUT_MS);
     try {
       await resumeClient.connectForControl(
         {
@@ -3055,15 +3130,32 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       const contextData = (await resumeClient.getContextUsage()) as LocalContextData;
       requestContext.log(
         this.logger,
-        'debug',
+        'info',
         'local.runner.claude.context_usage_resume.succeeded',
         {
           sessionId: session.agentic_session_id,
+          resumeSessionId: persistedProviderSessionId,
+          durationMs: Date.now() - resumeStartedAt,
           totalTokens: contextData.totalTokens,
           percentage: contextData.percentage,
         },
       );
       return contextData;
+    } catch (error) {
+      // The resume process is the last resort for a Context read, so its
+      // failure must say exactly what happened. The client's own log lines
+      // (process spawned/closed, stderr tail) carry the matching pid.
+      requestContext.log(this.logger, 'warn', 'local.runner.claude.context_usage_resume.failed', {
+        sessionId: session.agentic_session_id,
+        resumeSessionId: persistedProviderSessionId,
+        cwd: runCwd,
+        model: resolvedModel ?? null,
+        durationMs: Date.now() - resumeStartedAt,
+        timedOut: controller.signal.aborted,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
     } finally {
       clearTimeout(timer);
       await resumeClient.disconnect();

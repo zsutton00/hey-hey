@@ -915,6 +915,36 @@ setInterval(() => {}, 60_000);
     await expect(pending).rejects.toBeInstanceOf(ControlRequestDisconnectedError);
   });
 
+  it('names the exit code when a control-only child exits before replying', async () => {
+    // A resumed child that cannot serve the read exits without answering.
+    const scriptPath = createMockScript(`
+import { createInterface } from "node:readline";
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", () => {
+  process.stderr.write("Error: cannot resume session\\n");
+  process.exit(3);
+});
+`);
+
+    const client = new ClaudeCodeSdkClient();
+    client.setCommand(scriptPath);
+    await client.connectForControl({
+      fastMode: false,
+      prompt: '',
+      cwd: process.cwd(),
+      resumeSessionId: 'sess-exits',
+    });
+
+    const pending = client.getContextUsage();
+
+    await expect(pending).rejects.toBeInstanceOf(ControlRequestDisconnectedError);
+    await expect(pending).rejects.toMatchObject({
+      reason: expect.stringMatching(/exited on its own.*code=3/),
+    });
+    await client.disconnect();
+  });
+
   // -- Outbound control_request: getUsage -----------------------------------
 
   const readUsageFixture = (name: string): string =>
