@@ -339,3 +339,25 @@ test('an interrupted pointer replacement is never mistaken for a first publish',
   // The pointer comes back at the newest durable release, never an older one.
   assert.equal(JSON.parse(latest(hub).get('releases.json')!.toString()).currentRelease, '1.5.0');
 });
+
+test('a GitHub publish waits for fresh uploads to become downloadable', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+  const pending = new Map<string, number>();
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('releases-1.4.0.json') && (pending.get(url) ?? 0) < 2) {
+      pending.set(url, (pending.get(url) ?? 0) + 1);
+      return new Response('not found', { status: 404 });
+    }
+    return hub.fetch(input, init);
+  };
+
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, {
+    ...hub,
+    fetch: fetcher,
+    delayMs: 0,
+  });
+
+  assert.equal(JSON.parse(latest(hub).get('releases.json')!.toString()).currentRelease, '1.4.0');
+});

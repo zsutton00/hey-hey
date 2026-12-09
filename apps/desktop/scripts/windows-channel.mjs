@@ -200,6 +200,26 @@ async function confirmRetrievable(fetcher, url, size, sha256, redirect = 'error'
 }
 
 /**
+ * GitHub can answer 404 for a few seconds after an asset upload while its download address
+ * spreads, so confirm on the GitHub channel keeps checking before it gives up.
+ */
+async function confirmPublished(fetcher, url, size, sha256, options) {
+  const attempts = options.attempts ?? 12;
+  const delayMs = options.delayMs ?? 5000;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await confirmRetrievable(fetcher, url, size, sha256, 'follow');
+      return;
+    } catch (error) {
+      if (error.code !== 'RELEASE_NOT_RETRIEVABLE' || attempt >= attempts) {
+        throw error;
+      }
+      await new Promise((done) => setTimeout(done, delayMs));
+    }
+  }
+}
+
+/**
  * Replaces the pointer unless it already serves a newer version. An exclusive SQLite transaction
  * serializes publishers of one channel and is released by the OS if a publisher dies. Everything
  * under it is synchronous, so publishers sharing a process cannot interleave either.
@@ -431,7 +451,10 @@ export async function publishGitHubRelease(candidateDirectory, repository, optio
       for (const [tag, assets] of [[versionTag, versionAssets], [LATEST_TAG, latestAssets]]) {
         if (assets?.includes(name)) {
           const bytes = await publicBytes(fetcher, `${base}/${tag}/${name}`);
-          if (!bytes || sha256Bytes(bytes) !== local) {
+          if (!bytes) {
+            throw refusal('RELEASE_NOT_RETRIEVABLE', `${name} is listed in ${tag} but its download returned 404; try again shortly.`);
+          }
+          if (sha256Bytes(bytes) !== local) {
             throw refusal('RELEASE_CONFLICT', `${name} in ${tag} is already published with different content.`);
           }
         }
@@ -457,19 +480,19 @@ export async function publishGitHubRelease(candidateDirectory, repository, optio
         await gh(['release', 'upload', LATEST_TAG, path, '--repo', repository]);
       }
     }
-    await confirmRetrievable(fetcher, new URL(installerName, channel), target.size, target.sha256, 'follow');
+    await confirmPublished(fetcher, new URL(installerName, channel), target.size, target.sha256, options);
     const metadataBytes = await readFile(metadataPath);
-    await confirmRetrievable(fetcher, new URL(metadataName, channel), metadataBytes.length, sha256Bytes(metadataBytes), 'follow');
+    await confirmPublished(fetcher, new URL(metadataName, channel), metadataBytes.length, sha256Bytes(metadataBytes), options);
 
     // The fixed-name installer is the website's download; it always holds the newest release.
     await replaceLive(context, genericPath, LATEST_INSTALLER);
-    await confirmRetrievable(fetcher, new URL(LATEST_INSTALLER, channel), target.size, target.sha256, 'follow');
+    await confirmPublished(fetcher, new URL(LATEST_INSTALLER, channel), target.size, target.sha256, options);
 
     await refuseDowngrade(context, version);
     const pointerPath = join(work, CHANNEL_POINTER);
     await copyFile(metadataPath, pointerPath);
     await replaceLive(context, pointerPath, CHANNEL_POINTER);
-    await confirmRetrievable(fetcher, channel, metadataBytes.length, sha256Bytes(metadataBytes), 'follow');
+    await confirmPublished(fetcher, channel, metadataBytes.length, sha256Bytes(metadataBytes), options);
     return version;
   } finally {
     await rm(work, { recursive: true, force: true });
