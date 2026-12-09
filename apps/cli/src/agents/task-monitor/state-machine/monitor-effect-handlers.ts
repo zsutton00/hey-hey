@@ -113,20 +113,24 @@ export const toExecutionPlan = (
   monitor: TaskMonitorStartMonitor,
 ): readonly TaskMonitorExecutionNode[] =>
   monitor.definition.executionPlan.map((entry) => {
-    const fastMode = normalizeFastMode(
-      entry.launchConfiguration.provider,
-      entry.launchConfiguration.model,
-      entry.launchConfiguration.fastMode,
-    );
+    const {
+      testFreshnessAction,
+      acceptedFreshnessRevision,
+      method,
+      provider,
+      model,
+      reasoningEffort,
+    } = entry.launchConfiguration;
+    const fastMode = normalizeFastMode(provider, model, entry.launchConfiguration.fastMode);
     return {
       taskId: entry.taskId,
       dependsOnTaskIds: entry.dependsOnTaskIds,
-      testFreshnessAction: entry.launchConfiguration.testFreshnessAction,
-      acceptedFreshnessRevision: entry.launchConfiguration.acceptedFreshnessRevision,
-      method: entry.launchConfiguration.method,
-      provider: entry.launchConfiguration.provider,
-      model: entry.launchConfiguration.model,
-      reasoningEffort: entry.launchConfiguration.reasoningEffort,
+      ...(testFreshnessAction === undefined ? {} : { testFreshnessAction }),
+      ...(acceptedFreshnessRevision === undefined ? {} : { acceptedFreshnessRevision }),
+      ...(method === undefined ? {} : { method }),
+      provider,
+      model,
+      reasoningEffort,
       ...(fastMode === undefined ? {} : { fastMode }),
       agentSessionId: entry.agentSessionId ?? null,
       ...(entry.outcome ? { outcome: entry.outcome } : {}),
@@ -1063,13 +1067,17 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
       taskId: effect.taskId,
       taskTitle: task.name,
       taskType: task.type,
-      testFreshnessAction: entry.testFreshnessAction,
-      acceptedFreshnessRevision: entry.acceptedFreshnessRevision,
+      ...(entry.testFreshnessAction === undefined
+        ? {}
+        : { testFreshnessAction: entry.testFreshnessAction }),
+      ...(entry.acceptedFreshnessRevision === undefined
+        ? {}
+        : { acceptedFreshnessRevision: entry.acceptedFreshnessRevision }),
       taskDescription: task.description,
       taskAcceptanceCriteria: task.acceptanceCriteria,
       ...(kind.fixedAgentMode === undefined ? {} : { fixedAgentMode: kind.fixedAgentMode }),
       cursor: effect.cursor,
-      method: entry.method,
+      ...(entry.method === undefined ? {} : { method: entry.method }),
       provider: entry.provider,
       model: entry.model,
       reasoningEffort: entry.reasoningEffort,
