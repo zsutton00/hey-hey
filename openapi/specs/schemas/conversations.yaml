@@ -4057,6 +4057,14 @@ TaskMonitorSupervisionSystemMessageData:
       FOLLOW_UP_RECORDED: "#/TaskMonitorFollowUpRecordedSystemMessageData"
   x-discriminator-value: TASK_MONITOR_SUPERVISION
 
+TaskMonitorSupervisionMessageType:
+  type: string
+  enum: [TASK_MONITOR_SUPERVISION]
+  description: >-
+    Message type of a supervision activity. A closed variant declares it locally
+    through this named schema; Java generators map it to the base message type
+    so the inherited accessor is not redeclared with a second enum.
+
 TaskMonitorFollowUpRecordedSystemMessageData:
   allOf:
     - $ref: "#/SystemMessageData"
@@ -4078,8 +4086,7 @@ TaskMonitorFollowUpRecordedSystemMessageData:
         ]
       properties:
         type:
-          type: string
-          enum: [TASK_MONITOR_SUPERVISION]
+          $ref: "#/TaskMonitorSupervisionMessageType"
         response:
           type: string
         agentIdentity:
@@ -4191,8 +4198,7 @@ TaskMonitorPermissionAnswerResultSystemMessageData:
               enum: [PERSON]
       properties:
         type:
-          type: string
-          enum: [TASK_MONITOR_SUPERVISION]
+          $ref: "#/TaskMonitorSupervisionMessageType"
         response:
           type: string
         agentIdentity:
