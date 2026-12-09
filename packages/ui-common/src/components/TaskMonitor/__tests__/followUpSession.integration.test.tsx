@@ -424,7 +424,7 @@ describe("Starting one session about selected follow-ups", () => {
     const { server, onClose } = open({ followUps: [bellProblem, inboxCheck] });
 
     const dialog = await screen.findByTestId("follow-up-session-dialog");
-    expect(dialog).toHaveTextContent("Start a session about 2 follow-ups");
+    expect(dialog).toHaveTextContent("Discuss 2 follow-ups");
     const shown = within(dialog).getAllByTestId("follow-up-session-follow-up");
     expect(shown.map((item) => item.dataset.followUpId)).toEqual([
       "bell",

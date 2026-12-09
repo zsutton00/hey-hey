@@ -513,21 +513,15 @@ describe("Task Monitor Follow-ups pane", () => {
     await select("problem-1");
     await select("check-2");
     const bar = within(pane).getByTestId("selection-bar");
-    expect(bar).toHaveTextContent("2 selected");
-    for (const name of [
-      "Start session",
-      "Create Bug",
-      "Create Task",
-      "Dismiss",
-      "Clear",
-    ]) {
-      expect(within(bar).getByRole("button", { name })).toBeInTheDocument();
+    // M counts only selectable follow-ups: the pending-proposal one is out.
+    expect(bar).toHaveTextContent("2 of 2 selected");
+    for (const name of ["Discuss", "Create Bug", "Create Task", "Dismiss"]) {
+      expect(within(bar).getByRole("button", { name })).toBeEnabled();
     }
+    expect(
+      within(bar).queryByRole("button", { name: "Clear" }),
+    ).not.toBeInTheDocument();
     expect(saves).toHaveLength(0);
-    await user.click(within(bar).getByRole("button", { name: "Clear" }));
-    expect(within(pane).queryByTestId("selection-bar")).not.toBeInTheDocument();
-    await select("problem-1");
-    await select("check-2");
     await user.click(
       within(within(pane).getByTestId("selection-bar")).getByRole("button", {
         name: "Dismiss",
@@ -542,7 +536,9 @@ describe("Task Monitor Follow-ups pane", () => {
     expect(
       await screen.findByRole("button", { name: "Follow-ups (1)" }),
     ).toBeInTheDocument();
-    expect(within(pane).queryByTestId("selection-bar")).not.toBeInTheDocument();
+    expect(within(pane).getByTestId("selection-count")).toHaveTextContent(
+      "Select all",
+    );
     expect(saves).toHaveLength(1);
     expect(saves[0].expectedContentRevision).toBe("rev-1");
     expect(stored.definition.followUps).toEqual([
@@ -675,7 +671,9 @@ describe("Task Monitor Follow-ups pane", () => {
     stored.definition = definitionWith([followUp("one"), followUp("two")]);
     renderMonitor();
     const pane = await showFollowUps(user);
-    for (const checkbox of within(pane).getAllByRole("checkbox")) {
+    for (const checkbox of within(pane).getAllByRole("checkbox", {
+      name: /^Select (?!all$)/,
+    })) {
       await user.click(checkbox);
     }
     await user.click(
@@ -807,12 +805,14 @@ describe("Task Monitor Follow-ups pane", () => {
     stored.definition = definitionWith([followUp("one"), followUp("two")]);
     renderMonitor();
     const pane = await showFollowUps(user);
-    for (const checkbox of within(pane).getAllByRole("checkbox")) {
+    for (const checkbox of within(pane).getAllByRole("checkbox", {
+      name: /^Select (?!all$)/,
+    })) {
       await user.click(checkbox);
     }
     await user.click(
       within(within(pane).getByTestId("selection-bar")).getByRole("button", {
-        name: "Start session",
+        name: "Discuss",
       }),
     );
 
@@ -835,7 +835,74 @@ describe("Task Monitor Follow-ups pane", () => {
     );
     expect(saves).toHaveLength(0);
     expect(within(pane).getByTestId("selection-bar")).toHaveTextContent(
-      "2 selected",
+      "2 of 2 selected",
     );
+  });
+
+  it("keeps the bar visible with Select all, and Discuss on a card leaves the selection alone", async () => {
+    const user = userEvent.setup();
+    globalThis.mswServer.use(
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId",
+        () => ok({ ...createSession(), id: SESSION_ID }),
+      ),
+    );
+    stored.definition = definitionWith([
+      followUp("one"),
+      followUp("two"),
+      followUp("pending", { proposalId: PROPOSAL_ID }),
+      { ...followUp("done"), state: TaskMonitorFollowUpState.Done },
+    ]);
+    renderMonitor();
+    const pane = await showFollowUps(user);
+    const bar = within(pane).getByTestId("selection-bar");
+    const selectAll = within(bar).getByRole("checkbox", { name: "Select all" });
+    expect(selectAll).not.toBeChecked();
+    for (const name of ["Discuss", "Create Bug", "Create Task", "Dismiss"]) {
+      expect(within(bar).getByRole("button", { name })).toBeDisabled();
+    }
+
+    await user.click(selectAll);
+    expect(bar).toHaveTextContent("2 of 2 selected");
+    expect(selectAll).toBeChecked();
+    await user.click(selectAll);
+    expect(bar).toHaveTextContent("Select all");
+
+    await user.click(within(cardFor(pane, "one")).getByRole("checkbox"));
+    expect(bar).toHaveTextContent("1 of 2 selected");
+    expect(selectAll).toBePartiallyChecked();
+
+    expect(
+      within(cardFor(pane, "pending")).queryByTestId(
+        "task-monitor-follow-up-discuss",
+      ),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(cardFor(pane, "two")).getByTestId(
+        "task-monitor-follow-up-discuss",
+      ),
+    );
+    const dialog = await screen.findByTestId("follow-up-session-dialog");
+    expect(
+      within(dialog)
+        .getAllByTestId("follow-up-session-follow-up")
+        .map((item) => item.dataset.followUpId),
+    ).toEqual(["two"]);
+    await user.click(screen.getByTestId("follow-up-session-cancel"));
+    expect(bar).toHaveTextContent("1 of 2 selected");
+  });
+
+  it("shows a disabled bar when no follow-up can be selected", async () => {
+    const user = userEvent.setup();
+    stored.definition = definitionWith([
+      followUp("pending", { proposalId: PROPOSAL_ID }),
+    ]);
+    renderMonitor();
+    const pane = await showFollowUps(user);
+    const bar = within(pane).getByTestId("selection-bar");
+    expect(within(bar).getByRole("checkbox")).toBeDisabled();
+    for (const button of within(bar).getAllByRole("button")) {
+      expect(button).toBeDisabled();
+    }
   });
 });
