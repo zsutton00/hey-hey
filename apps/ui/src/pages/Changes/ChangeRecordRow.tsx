@@ -15,44 +15,45 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { memo, useId, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
-import { distinctPlaces, placeIdentity, placeLabel } from "./changePlaces";
+import { placeIdentity, placeLabel } from "./changePlaces";
+import { summarizeChangeRecord } from "./changeRecordSummary";
 
 const SHORT_HASH_LENGTH = 8;
 const FILE_LIST_MAX_HEIGHT = 360;
-const NON_FOCAL_ENTITY_TYPES = new Set(["AGENT_SESSION", "SERVICE"]);
 
 export const ChangeRecordRow = memo(function ChangeRecordRow({
   projectId,
   record,
+  linked,
   onSelect,
 }: {
   projectId: string;
   record: ProjectChangeRecord;
+  /** The record a link points at: it opens expanded and scrolled into view. */
+  linked?: boolean;
   onSelect: (record: ProjectChangeRecord, edit: ImplementReportEdit) => void;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const filesId = useId();
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (linked) {
+      setExpanded(true);
+      rowRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [linked]);
   const { report, commits } = record;
   const payload = report.payload;
   if (payload.reportType !== "IMPLEMENT") {
     return null;
   }
 
-  const session = report.entities.find(
-    (entity) => entity.entityType === "AGENT_SESSION",
-  );
-  const service = report.entities.find(
-    (entity) => entity.entityType === "SERVICE",
-  );
-  const focal =
-    report.entities.find((entity) => entity.entityType === "TASK") ??
-    report.entities.find(
-      (entity) => !NON_FOCAL_ENTITY_TYPES.has(entity.entityType),
-    );
+  const { session, service, focal, edits, fileCount, places, committed } =
+    summarizeChangeRecord(record, payload);
   const focalHref = (): string => {
     if (focal?.entityType === "TASK") {
       return WebPathService.task({ projectId, taskId: focal.entityId });
@@ -63,11 +64,6 @@ export const ChangeRecordRow = memo(function ChangeRecordRow({
     });
   };
 
-  const edits = payload.edits ?? [];
-  const fileCount = edits.length
-    ? new Set(edits.map((edit) => edit.path)).size
-    : payload.filesChanged.length;
-  const places = distinctPlaces(edits);
   const filesLabel = t("changes.fileCount", { count: fileCount });
   const summaryLabel = edits.length
     ? t("changes.fileEditSummary", {
@@ -78,6 +74,7 @@ export const ChangeRecordRow = memo(function ChangeRecordRow({
 
   return (
     <Paper
+      ref={rowRef}
       variant="outlined"
       sx={{ p: 2 }}
       data-testid="change-record"
@@ -186,9 +183,9 @@ export const ChangeRecordRow = memo(function ChangeRecordRow({
           </Typography>
           <Chip
             size="small"
-            color={commits.length ? "success" : "warning"}
+            color={committed ? "success" : "warning"}
             label={
-              commits.length ? t("changes.committed") : t("changes.uncommitted")
+              committed ? t("changes.committed") : t("changes.uncommitted")
             }
           />
         </Stack>

@@ -8,6 +8,7 @@ import {
   isBuiltInTestType,
 } from "@hey-hey/ui-common/utils";
 import { compareExplorerSiblings } from "./explorerSiblingOrder";
+import { getWorkItemSectionPath } from "../../utils/workItemSectionPath";
 import {
   ProjectStatus,
   type ProjectResponseDto,
@@ -146,19 +147,6 @@ function serviceToNode(service: ServiceDto): ExplorerNode {
     updatedAt: service.updatedAt ? new Date(service.updatedAt) : undefined,
     createdAt: service.createdAt ? new Date(service.createdAt) : undefined,
   };
-}
-
-function getWorkItemSectionPath(typeKey: string, projectId: string): string {
-  switch (typeKey) {
-    case WORK_ITEM_TYPE_KEYS.Feature:
-      return `/projects/${projectId}/features`;
-    case WORK_ITEM_TYPE_KEYS.Goal:
-      return `/projects/${projectId}/goals`;
-    case "PLAN":
-      return `/projects/${projectId}/plans`;
-    default:
-      return `/projects/${projectId}/collections/${typeKey}`;
-  }
 }
 
 function getProjectPath(

@@ -18,6 +18,8 @@ export interface ExplorerSections {
   isLoading: boolean;
   /** Registry-defined sections, in Explorer order. Empty until ready. */
   workItemSections: ExplorerWorkItemSection[];
+  /** Every active type, whether or not it has a sidebar section. */
+  activeTypes: ExplorerWorkItemSection[];
 }
 
 /**
@@ -39,15 +41,13 @@ export function useExplorerSections(
     },
   );
 
-  const workItemSections = useMemo<ExplorerWorkItemSection[]>(
+  const activeTypes = useMemo<ExplorerWorkItemSection[]>(
     () =>
       isReady
         ? workItemTypes
             .filter(
               (summary) =>
-                summary.status === WorkItemTypeLifecycleStatus.Active &&
-                summary.definition.capabilities?.showsInExplorerSidebar ===
-                  true,
+                summary.status === WorkItemTypeLifecycleStatus.Active,
             )
             .map((summary) => ({
               key: summary.definition.key,
@@ -60,5 +60,14 @@ export function useExplorerSections(
     [isReady, workItemTypes],
   );
 
-  return { isReady, isLoading, workItemSections };
+  const workItemSections = useMemo(
+    () =>
+      activeTypes.filter(
+        ({ summary }) =>
+          summary.definition.capabilities?.showsInExplorerSidebar === true,
+      ),
+    [activeTypes],
+  );
+
+  return { isReady, isLoading, workItemSections, activeTypes };
 }

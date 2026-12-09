@@ -266,7 +266,6 @@ export const en = {
   "quickAccess.sessionsLoadFailed": "Unable to load sessions.",
   "quickAccess.conversation": "Conversation",
   "quickAccess.running": "Running",
-  "quickAccess.open": "Open",
   "changes.committed": "Committed",
   "changes.uncommitted": "Uncommitted",
   "changes.approximate": "Approximate",
