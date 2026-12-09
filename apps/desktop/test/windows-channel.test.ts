@@ -361,3 +361,22 @@ test('a GitHub publish waits for fresh uploads to become downloadable', async (t
 
   assert.equal(JSON.parse(latest(hub).get('releases.json')!.toString()).currentRelease, '1.4.0');
 });
+
+test('a first GitHub publish never asks for a download address before its file exists', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+  const early: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const [tag, name] = String(input)
+      .replace(`https://github.com/${REPO}/releases/download/`, '')
+      .split('/');
+    if (!hub.releases.get(tag!)?.has(name!)) {
+      early.push(`${tag}/${name}`);
+    }
+    return hub.fetch(input, init);
+  };
+
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, { ...hub, fetch: fetcher });
+
+  assert.deepEqual(early, []);
+});
