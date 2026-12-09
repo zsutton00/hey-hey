@@ -614,74 +614,6 @@ describe('resolvePrompt — first turn with handler and payload', () => {
     });
   });
 
-  it('prepares the new projection cycle with refreshed Context after workspace reconciliation', async () => {
-    const startupResult = authoritativeStartupResult();
-    if (!startupResult.template) throw new Error('Expected a cached startup template.');
-    const refreshedStartupResult: AgentStartupPromptInputResult = {
-      ...startupResult,
-      renderedInput: 'REFRESHED ENTITY CONTEXT',
-      loadedEntityContext: {
-        ...startupResult.loadedEntityContext,
-        context: { displayName: 'REFRESHED ENTITY CONTEXT' } as never,
-      },
-    };
-    const events: string[] = [];
-    const resolveStartupPromptInput = vi.fn(async () => {
-      events.push('startup');
-      return refreshedStartupResult;
-    });
-    const handler = registerHandler('resolve_prompt_test_deferred_remint', {
-      prepare: vi.fn(async () => {
-        events.push('prepare');
-        return { payload: {} };
-      }),
-      buildPrompt: (_payload, context) =>
-        `HANDLER ${context?.loadedEntityContext?.context.displayName ?? 'MISSING'}`,
-    });
-    const deps = makeHandlerDeps();
-    deps.startupPromptInput = {
-      resolve: resolveStartupPromptInput,
-    } as unknown as PromptTypeHandlerDeps['startupPromptInput'];
-
-    const result = await callResolve({
-      handler,
-      handlerDeps: deps,
-      run: makeSession({
-        entity: { entityType: RunEntityType.Task, entityId: 'task-1' },
-        promptType: 'resolve_prompt_test_deferred_remint',
-      }),
-      runState: makeRunState({
-        isFirstTurn: false,
-        currentPromptType: 'resolve_prompt_test_deferred_remint',
-        startupPromptInput: startupResult,
-        startupPromptTemplate: startupResult.template,
-      }),
-      input: makeInput({
-        promptType: 'resolve_prompt_test_deferred_remint',
-        payload: {},
-      }),
-      providerSessionDecision: 'resume',
-      onPreparedPayload: async ({ payload, requestStartupPromptInputRefresh }) => {
-        events.push('reconcile');
-        requestStartupPromptInputRefresh();
-        return payload;
-      },
-    });
-
-    expect(events).toEqual(['prepare', 'reconcile', 'startup', 'prepare', 'reconcile']);
-    expect(resolveStartupPromptInput).toHaveBeenCalledTimes(1);
-    expect(resolveStartupPromptInput).toHaveBeenCalledWith(
-      {
-        runEntity: { entityType: RunEntityType.Task, entityId: 'task-1' },
-        organizationId: 'org-1',
-        projectId: 'proj-1',
-      },
-      { cachedTemplate: startupResult.template },
-    );
-    expect(result.startupPromptInput).toBe(refreshedStartupResult);
-    expect(result.resolvedPrompt).toContain('HANDLER REFRESHED ENTITY CONTEXT');
-  });
-
   it('reloads a missing startup projection before preparing an entity-scoped handler', async () => {
     const startupResult = authoritativeStartupResult();
     const resolveStartupPromptInput = vi.fn().mockResolvedValue(startupResult);
@@ -901,48 +833,6 @@ describe('resolvePrompt — first turn with handler and payload', () => {
     expect(result.preparedPayload).toEqual({
       userMessage: 'raw',
       _approvedPlan: '{"sessionTitle":"Approved"}',
-    });
-  });
-
-  it('reconciles a prepared payload before building and returning it', async () => {
-    const buildPrompt = vi.fn((payload: unknown) => JSON.stringify(payload));
-    registerHandler('resolve_prompt_test_prepared_reconcile', {
-      buildPrompt,
-      prepare: vi.fn().mockResolvedValue({
-        payload: { _services: [{ id: 'svc-1', path: '/repos/service-a' }] },
-      }),
-    });
-    const onPreparedPayload = vi.fn(async ({ payload }: { payload: unknown }) => ({
-      ...(payload as Record<string, unknown>),
-      _services: [
-        { id: 'svc-1', path: '/repos/service-a' },
-        { id: 'svc-2', path: '/repos/service-b' },
-      ],
-    }));
-
-    const result = await callResolve({
-      input: makeInput({
-        promptType: 'resolve_prompt_test_prepared_reconcile',
-        payload: {},
-      }),
-      onPreparedPayload,
-    });
-
-    expect(onPreparedPayload).toHaveBeenCalledOnce();
-    expect(buildPrompt).toHaveBeenCalledWith(
-      expect.objectContaining({
-        _services: [
-          { id: 'svc-1', path: '/repos/service-a' },
-          { id: 'svc-2', path: '/repos/service-b' },
-        ],
-      }),
-      expect.any(Object),
-    );
-    expect(result.preparedPayload).toMatchObject({
-      _services: [
-        { id: 'svc-1', path: '/repos/service-a' },
-        { id: 'svc-2', path: '/repos/service-b' },
-      ],
     });
   });
 

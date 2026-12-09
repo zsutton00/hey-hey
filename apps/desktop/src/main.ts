@@ -23,10 +23,11 @@ import {
   DesktopUpdate,
   desktopUpdateUrl,
   downloadDesktopUpdate,
-  offeredDesktopUpdate,
+  newestDesktopUpdate,
   stageWindowsInstaller,
   windowsPublisherCheck,
   type OfferedUpdate,
+  type PrereleaseRead,
 } from './desktop-update.ts';
 import { NativeSupervisor, type NativeSupervisorOptions } from './native-supervisor.ts';
 import {
@@ -75,6 +76,34 @@ const UPDATE_FAILURE_DETAIL: Record<string, string> = {
 };
 /** Holds a verified Windows update installer until it runs; cleared on the next launch. */
 const WINDOWS_UPDATE_DIRECTORY = join(profileDirectory, 'updates');
+
+/** The pre-release channel built into this app, or undefined when the build has none. */
+async function prereleaseChannelAddress(): Promise<string | undefined> {
+  try {
+    const path = join(process.resourcesPath, 'desktop-prerelease-update-url');
+    return (await readFile(path, 'utf8')).trim();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** A channel's pointer, revalidated on every check so a newly published release is seen at once. */
+async function fetchChannelPointer(channel: URL): Promise<unknown> {
+  const response = await fetch(channel, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error('The desktop update feed could not be fetched.'), {
+      code: 'UPDATE_UNAVAILABLE',
+      status: response.status,
+    });
+  }
+  return response.json();
+}
 
 /** Electron's own clipboard; success is confirmed by reading the text back. */
 const electronClipboard: ClipboardWriter = {
@@ -242,7 +271,7 @@ class DesktopShell {
       new DialogConversation(() => this.focusedWindow()),
     );
     if (app.isPackaged) {
-      this.installApplicationMenu();
+      await this.installApplicationMenu();
     }
     if (platform.updater === 'windows-installer') {
       // A previous update's installer has run by now; its copy is no longer needed.
@@ -413,22 +442,80 @@ class DesktopShell {
     const channel = desktopUpdateUrl(
       (await readFile(join(process.resourcesPath, 'desktop-update-url'), 'utf8')).trim(),
     );
-    // The pointer is revalidated on every check so a newly published release is seen at once.
-    const response = await fetch(channel, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) {
-      throw Object.assign(new Error('The desktop update feed could not be fetched.'), {
-        code: 'UPDATE_UNAVAILABLE',
-        status: response.status,
-      });
-    }
-    const update = offeredDesktopUpdate(channel, app.getVersion(), await response.json());
+    const [pointer, prerelease] = await Promise.all([
+      fetchChannelPointer(channel),
+      this.readPrereleaseChannel(),
+    ]);
+    const update = newestDesktopUpdate(
+      app.getVersion(),
+      { channel, pointer },
+      prerelease,
+      (error) => {
+        logger.warn('local.native.prerelease_feed_unavailable', { cause: safeStartupCause(error) });
+      },
+    );
     if (!update) {
       await dialog.showMessageBox({ message: 'Hey Hey is up to date.' });
     }
     return update;
+  }
+
+  /** Undefined unless this install opted in and its build has a pre-release channel. */
+  private async readPrereleaseChannel(): Promise<PrereleaseRead | undefined> {
+    if (!(await this.includesPrereleaseUpdates())) {
+      return undefined;
+    }
+    try {
+      const address = await prereleaseChannelAddress();
+      if (!address) {
+        return undefined;
+      }
+      const channel = desktopUpdateUrl(address);
+      return { channel, pointer: await fetchChannelPointer(channel) };
+    } catch (error) {
+      return { error };
+    }
+  }
+
+  private async includesPrereleaseUpdates(): Promise<boolean> {
+    try {
+      return await this.profile.includesPrereleaseUpdates();
+    } catch (error) {
+      logger.warn('local.native.update_preferences_read_failed', {
+        cause: safeStartupCause(error),
+      });
+      return false;
+    }
+  }
+
+  /** The opt-in checkbox, present only in builds that have a pre-release channel. */
+  private async prereleaseMenuItems(): Promise<Electron.MenuItemConstructorOptions[]> {
+    try {
+      if (!(await prereleaseChannelAddress())) {
+        return [];
+      }
+    } catch (error) {
+      logger.warn('local.native.prerelease_channel_read_failed', {
+        cause: safeStartupCause(error),
+      });
+      return [];
+    }
+    return [
+      {
+        label: 'Include Pre-release Updates',
+        type: 'checkbox',
+        checked: await this.includesPrereleaseUpdates(),
+        click: (item) => {
+          void this.profile.setIncludesPrereleaseUpdates(item.checked).catch((error: unknown) => {
+            logger.warn('local.native.update_preferences_write_failed', {
+              cause: safeStartupCause(error),
+            });
+            // Show what is actually saved.
+            item.checked = !item.checked;
+          });
+        },
+      },
+    ];
   }
 
   private async offerUpdate(version: string): Promise<boolean> {
@@ -505,7 +592,7 @@ class DesktopShell {
     }
   }
 
-  private installApplicationMenu(): void {
+  private async installApplicationMenu(): Promise<void> {
     const checkForUpdates: Electron.MenuItemConstructorOptions = {
       label: 'Check for Updates…',
       click: () => {
@@ -533,6 +620,7 @@ class DesktopShell {
       }
       logger.warn('local.native.updater_error', { cause: safeStartupCause(error) });
     });
+    const prereleaseItems = await this.prereleaseMenuItems();
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         {
@@ -540,6 +628,7 @@ class DesktopShell {
           submenu: [
             { role: 'about' },
             checkForUpdates,
+            ...prereleaseItems,
             { type: 'separator' },
             { role: 'services' },
             { type: 'separator' },

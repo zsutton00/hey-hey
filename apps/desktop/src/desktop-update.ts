@@ -36,6 +36,38 @@ export function offeredDesktopUpdate(
   return { version, feed: pinnedMetadataUrl(channel, version) };
 }
 
+/** What reading the pre-release channel produced: its pointer, or why it could not be read. */
+export type PrereleaseRead = { channel: URL; pointer: unknown } | { error: unknown };
+
+/**
+ * The newest version either channel offers; the public one when both name the same version. The
+ * pre-release channel is optional, so a failure there is reported and the public result stands.
+ */
+export function newestDesktopUpdate(
+  current: string,
+  release: { channel: URL; pointer: unknown },
+  prerelease: PrereleaseRead | undefined,
+  prereleaseUnavailable: (error: unknown) => void,
+): OfferedUpdate | null {
+  const released = offeredDesktopUpdate(release.channel, current, release.pointer);
+  if (!prerelease) {
+    return released;
+  }
+
+  try {
+    if ('error' in prerelease) {
+      throw prerelease.error;
+    }
+    const candidate = offeredDesktopUpdate(prerelease.channel, current, prerelease.pointer);
+    if (candidate && compareReleaseVersions(candidate.version, released?.version ?? current) > 0) {
+      return candidate;
+    }
+  } catch (error) {
+    prereleaseUnavailable(error);
+  }
+  return released;
+}
+
 function failure(code: string, message: string, extra: Record<string, unknown> = {}): Error {
   return Object.assign(new Error(message), { code, ...extra });
 }
