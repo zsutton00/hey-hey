@@ -50,12 +50,9 @@ import {
   useProposals,
   useWorkItemStatusVocabularies,
 } from "@hey-hey/ui-common/data";
-import {
-  createNavigationLineageEntry,
-  testOffersSection,
-  type Stable,
-} from "@hey-hey/ui-common";
+import { createNavigationLineageEntry, type Stable } from "@hey-hey/ui-common";
 import { WebPathService } from "@hey-hey/ui-common/services";
+import { testOffersSection } from "@hey-hey/ui-common/utils";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
@@ -729,7 +726,8 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                               }
                               sections={
                                 task.sections as
-                                  MaterializedWorkItemSection[] | undefined
+                                  | MaterializedWorkItemSection[]
+                                  | undefined
                               }
                               sectionSelection={workItemSectionSelection}
                               renderSection={(section, value) =>

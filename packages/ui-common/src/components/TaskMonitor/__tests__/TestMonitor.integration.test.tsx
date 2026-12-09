@@ -15,6 +15,7 @@ import {
   type MachineDto,
   type TaskMonitorExecutionDefinition,
   type TaskMonitorStateProjection,
+  type TestRunFreshness,
   type WorkItemTypeMonitorKind,
 } from "../../../api";
 import { createApiRuntime, registerApiRuntime } from "../../../clients";
@@ -307,6 +308,16 @@ describe("Test monitor", () => {
     createdEdges = [];
     globalThis.mswServer.use(
       ...workItemHandlers(items),
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/work-items/:itemId/test-run-freshness",
+        () =>
+          ok({
+            revision: "current-comparison",
+            wordingFingerprint: "current-wording",
+            changedItems: [],
+            scriptState: "NONE",
+          } satisfies TestRunFreshness),
+      ),
       http.get("*/organizations/:organizationId/reports", ({ request }) => {
         const query = new URL(request.url).searchParams;
         const entityId = query.get("entityId");

@@ -899,6 +899,7 @@ export const TaskMonitorWorkspace = ({
         {editableSetup && settings.has(setting.Guidance) ? (
           <TaskMonitorSettingsSection
             title="Guidance"
+            optional
             explanation="Instructions the Task Monitor follows for the whole run."
             testId="task-monitor-guidance-section"
           >

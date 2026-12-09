@@ -404,7 +404,8 @@ vi.mock("@hey-hey/ui-common/services", () => ({
   },
 }));
 
-vi.mock("@hey-hey/ui-common/utils", () => ({
+vi.mock("@hey-hey/ui-common/utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@hey-hey/ui-common/utils")>()),
   taskContentToSectionInputs: (
     content: Record<string, string>,
     { selection }: { selection: { sections: Array<{ key: string }> } },

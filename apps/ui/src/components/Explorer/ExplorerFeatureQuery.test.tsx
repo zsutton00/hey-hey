@@ -139,6 +139,7 @@ it("renders cached children before status hydration and never treats non-feature
       onToggleNode={vi.fn()}
       onSelectNode={vi.fn()}
       parentDepth={0}
+      testChildrenByParent={new Map()}
     />
   );
   const { rerender } = render(children);
