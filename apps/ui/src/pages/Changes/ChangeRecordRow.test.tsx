@@ -1,5 +1,7 @@
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
-import { MemoryRouter } from "react-router-dom";
+import { NuqsAdapter } from "nuqs/adapters/react-router";
+import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router-dom";
+import { ChangesTab } from "../../components/QuickAccess/ChangesTab";
 import { ChangesView } from "./ChangesView";
 import { FullFileSplitView } from "@hey-hey/ui-common/components/AgentSession/CollatedFileDiffModal/FullFileSplitView";
 import { installDiffViewerLayoutShims } from "@hey-hey/ui-common/components/AgentSession/CollatedFileDiffModal/__tests__/diffViewerLayoutShims";
@@ -589,5 +591,44 @@ describe("change record rendering cost", () => {
       "aria-expanded",
       "true",
     );
+  });
+});
+
+describe("opening a change from Quick access", () => {
+  it("expands the selected record among others from the same session", () => {
+    const older = { ...record, report: { ...record.report, id: "older" } };
+    changes.mockReturnValue({
+      page: { records: [record, older], hasMore: false },
+      isLoading: false,
+    });
+    window.history.replaceState(null, "", "/");
+    render(
+      <BrowserRouter>
+        <NuqsAdapter>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <ChangesTab
+                  organizationId="org"
+                  projectId="project"
+                  onNavigated={() => {}}
+                />
+              }
+            />
+            <Route
+              path="/projects/project"
+              element={<ChangesView organizationId="org" projectId="project" />}
+            />
+          </Routes>
+        </NuqsAdapter>
+      </BrowserRouter>,
+    );
+
+    fireEvent.click(screen.getAllByTestId("quick-access-change-row")[1]);
+
+    const toggles = screen.getAllByTestId("change-files-toggle");
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(toggles[1]).toHaveAttribute("aria-expanded", "true");
   });
 });
