@@ -204,7 +204,7 @@ async function confirmRetrievable(fetcher, url, size, sha256, redirect = 'error'
  * spreads, so confirm on the GitHub channel keeps checking before it gives up.
  */
 async function confirmPublished(fetcher, url, size, sha256, options) {
-  const attempts = options.attempts ?? 12;
+  const attempts = options.attempts ?? 24;
   const delayMs = options.delayMs ?? 5000;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -323,7 +323,11 @@ async function releaseAssets(gh, repository, tag) {
   }
 }
 
-/** The bytes GitHub serves publicly at a name, or undefined when there is none. */
+/**
+ * The bytes GitHub serves publicly at a name, or undefined when there is none. Only ask for a name
+ * its release lists: GitHub caches a 404 for a download address, so asking before an upload can
+ * keep the new file looking missing for minutes afterwards.
+ */
 async function publicBytes(fetcher, url) {
   const response = await fetcher(url, { cache: 'no-store', redirect: 'follow' });
   if (response.status === 404) {
@@ -361,8 +365,8 @@ async function versionFloor(gh, repository) {
  * A missing pointer under a higher floor is restored from that release's pinned metadata first.
  */
 async function refuseDowngrade(context, version) {
-  const { fetcher, gh, repository, base, channel, work } = context;
-  const bytes = await publicBytes(fetcher, channel);
+  const { fetcher, gh, repository, base, channel, work, latestAssets } = context;
+  const bytes = latestAssets?.includes(CHANNEL_POINTER) ? await publicBytes(fetcher, channel) : undefined;
   const floor = await versionFloor(gh, repository);
   const served = bytes ? pointerVersion(JSON.parse(bytes.toString('utf8'))) : undefined;
   const highest = [served, floor].reduce((a, b) =>
@@ -384,9 +388,11 @@ async function refuseDowngrade(context, version) {
 
 /** Replaces a live asset only when its public bytes differ: replacement deletes before it uploads. */
 async function replaceLive(context, path, name) {
-  const { fetcher, gh, repository, base } = context;
+  const { fetcher, gh, repository, base, latestAssets } = context;
   const local = await readFile(path);
-  const live = await publicBytes(fetcher, `${base}/${LATEST_TAG}/${name}`);
+  const live = latestAssets?.includes(name)
+    ? await publicBytes(fetcher, `${base}/${LATEST_TAG}/${name}`)
+    : undefined;
   if (live && live.equals(local)) {
     return;
   }
@@ -418,15 +424,17 @@ export async function publishGitHubRelease(candidateDirectory, repository, optio
     const metadataName = pinnedMetadataName(version);
     const versionTag = `windows-v${version}`;
 
-    const context = { fetcher, gh, repository, base, channel, work };
-    await refuseDowngrade(context, version);
-
     const versionAssets = await releaseAssets(gh, repository, versionTag);
     const latestAssets = await releaseAssets(gh, repository, LATEST_TAG);
+    const context = { fetcher, gh, repository, base, channel, work, latestAssets };
+    await refuseDowngrade(context, version);
 
     // A retry reuses the published metadata, whose publication date is the first attempt's.
-    const publishedMetadata = await publicBytes(fetcher, `${base}/${LATEST_TAG}/${metadataName}`) ??
-      (await publicBytes(fetcher, `${base}/${versionTag}/${metadataName}`));
+    const publishedMetadata = latestAssets?.includes(metadataName)
+      ? await publicBytes(fetcher, `${base}/${LATEST_TAG}/${metadataName}`)
+      : versionAssets?.includes(metadataName)
+        ? await publicBytes(fetcher, `${base}/${versionTag}/${metadataName}`)
+        : undefined;
     if (publishedMetadata) {
       const published = parseReleaseFeed(JSON.parse(publishedMetadata.toString('utf8')), channel)
         .releases[0].updateTo;
