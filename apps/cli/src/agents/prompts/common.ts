@@ -20,6 +20,7 @@ import {
 import type { AgentProviderId } from '../providers/provider-config';
 import { selectGpt56EpistemicCalibration } from './epistemic-calibration';
 import { selectGraphResearchGuidance } from './graph-research';
+import { selectInlineVisualGuidance } from './inline-visual';
 import type { PlatformPromptContext } from './platform-prompt-context';
 
 type AgentWorkflowContext = LocalFinalAssessmentPromptPayload['context'];
@@ -589,6 +590,7 @@ export function buildPlatformSystemPrompt(
 
   const calibration = context ? selectGpt56EpistemicCalibration(context) : null;
   const graphResearch = context ? selectGraphResearchGuidance(context) : null;
+  const inlineVisual = context ? selectInlineVisualGuidance(context) : null;
 
   return [
     primer,
@@ -610,6 +612,7 @@ export function buildPlatformSystemPrompt(
     providerDefersMcpTools(options?.provider) ? deferredMcpTools : null,
     consultGraphBeforeAsking,
     graphResearch,
+    inlineVisual,
     options?.maturity === ProjectMaturity.TakingShape ? takingShapeGuidance : null,
     topologyIsImplementationWork,
     options?.intentFirst ? intentFirstGuidance : null,

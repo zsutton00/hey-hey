@@ -103,6 +103,17 @@ const resolveAdditionalAllowedTools = (
   });
 
 describe('buildEntityConversationHandler', () => {
+  it('offers live source retrieval to External Record conversations', () => {
+    const handler = buildEntityConversationHandler(makeDeps());
+    const session = makeRun({
+      entity: { entityId: 'external-record-1', entityType: EntityType.ExternalRecord },
+    });
+
+    expect(
+      resolveAdditionalAllowedTools(handler, session, makePayload(EntityType.ExternalRecord)),
+    ).toContain('get_external_record_current_source');
+  });
+
   it('offers the Service-access request alongside changed-file reporting', () => {
     const handler = buildEntityConversationHandler(makeDeps());
 

@@ -334,15 +334,10 @@ function buildCreateConversationDtoForFlow(params: {
         context: contextRecord ?? {},
       };
     }
-    case 'feature-sync': {
-      // TODO: drop cast once OpenAPI emits a CreateFeatureSyncConversationDto
-      // (same gap as the agent-session / agent-* branches below).
-      return {
-        ...base,
-        workflowName: 'feature-sync' as unknown as 'adr',
-        context: contextRecord ?? {},
-      } as CreateConversationDto;
-    }
+    case 'feature-sync':
+      throw new Error(
+        'Plan Mode conversations are created by signed CLI launch',
+      );
     case 'feature-tree-conversation': {
       return {
         ...base,
@@ -1374,8 +1369,8 @@ async function resolveExternalAgentRouting(params: {
   }
 
   // Free-text reply self-loop: when a node opts into free-text replies via
-  // `acceptsUserMessages: true` (review surfaces — feature-sync,
-  // plan-from-design-doc, refine-stage), an actionless completion-candidate
+  // `acceptsUserMessages: true` (for example, plan-from-design-doc or
+  // refine-stage), an actionless completion-candidate
   // USER message reaching it is a legitimate completion shape, not a
   // validation failure. The node's `processUserResponse` already stashed the
   // reply onto context for the next `buildTriggerMessage` to consume. Skip

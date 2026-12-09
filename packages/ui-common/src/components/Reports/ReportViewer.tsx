@@ -14,6 +14,7 @@ import {
   type FeatureTreeAnalysisReportPayload,
   type GoalProgressReportPayload,
   type ImplementReportPayload,
+  type InlineVisualReportPayload,
   type PhaseGroundingReportPayload,
   type PlanReportPayload,
   type ReportDto,
@@ -47,6 +48,7 @@ import {
   HistoricalReviewReport,
   ReachabilityReviewReport,
   ImplementReport,
+  InlineVisualReport,
   InteractivePlanReport,
   PhaseGroundingReport,
   PlanReport,
@@ -142,6 +144,24 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
     !renderHeader;
   const frameSx = ownsFrame ? withUnframedReportSx(sx) : sx;
 
+  // A visual placed in a reply takes no report card, only its label and link.
+  if (
+    report.reportType === ReportType.InlineVisual &&
+    titleLink &&
+    !renderHeader
+  ) {
+    return (
+      <Box data-testid={testId}>
+        <InlineVisualReport
+          payload={report.payload as InlineVisualReportPayload}
+          report={report}
+          reportTestId={testId}
+          titleLink={titleLink}
+        />
+      </Box>
+    );
+  }
+
   return (
     <ReportViewerFrame
       report={report}
@@ -233,6 +253,14 @@ const renderReportBody = (
   const payload = narrowReportPayload(report);
 
   switch (report.reportType) {
+    case ReportType.InlineVisual:
+      return (
+        <InlineVisualReport
+          payload={payload as InlineVisualReportPayload}
+          report={report}
+          reportTestId={reportTestId}
+        />
+      );
     case ReportType.ChangeWalkthrough:
       return renderChangeWalkthroughReport(report, reportTestId);
     case ReportType.Review:

@@ -29,6 +29,7 @@ import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { LocalPromptType } from "../../api";
 import type {
   RunCreatePayloadEntityConversation,
+  RunCreatePayloadExternalRecordAgent,
   RunCreatePayloadVerifyFeature,
 } from "../../api";
 import { getErrorMessage } from "../../utils/errorUtils";
@@ -336,6 +337,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
   const modeDispatch = sessionMethod ? getHandlerDispatch(sessionMethod) : null;
   const modeUnavailable = sessionMethod !== undefined && modeDispatch === null;
   const payload = useMemo<
+    | RunCreatePayloadExternalRecordAgent
     | RunCreatePayloadEntityConversation
     | RunCreatePayloadGoalPm
     | RunCreatePayloadVerifyFeature
@@ -344,53 +346,60 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
   >(
     () =>
       entityId
-        ? modeDispatch
-          ? modeDispatch.buildPayload({
-              launch: { taskId: entityId },
+        ? agentSession.config?.type === "EXTERNAL_RECORD_AGENT"
+          ? {
+              entity: { entityType: EntityType.ExternalRecord, entityId },
+              promptType: "external_record_agent",
               userMessage: "",
-            })
-          : verifyFeature
-            ? {
-                entity: buildRunEntityReference(EntityType.Task, entityId),
-                promptType: "verify_feature",
-                concern: verifyFeature.concern,
-                parentAgentSessionId: verifyFeature.parentAgentSessionId,
-                impactedEntities: verifyFeature.impactedEntities,
+            }
+          : modeDispatch
+            ? modeDispatch.buildPayload({
+                launch: { taskId: entityId },
                 userMessage: "",
-              }
-            : goalPm
+              })
+            : verifyFeature
               ? {
-                  entity: {
-                    entityType: EntityType.Task,
-                    entityId,
-                    taskType: "GOAL" as const,
-                    ...(effectiveGoalSnapshot
-                      ? buildGoalEntityFields(effectiveGoalSnapshot)
-                      : {}),
-                  },
-                  promptType: "goal_pm" as const,
+                  entity: buildRunEntityReference(EntityType.Task, entityId),
+                  promptType: "verify_feature",
+                  concern: verifyFeature.concern,
+                  parentAgentSessionId: verifyFeature.parentAgentSessionId,
+                  impactedEntities: verifyFeature.impactedEntities,
                   userMessage: "",
-                  activeConversationId: conversationId ?? "",
-                  conversationInventory: goalPm.conversationInventory,
                 }
-              : {
-                  entity: {
-                    ...buildRunEntityReference(
-                      legacyRunWorkItemType ? EntityType.Task : entityType,
+              : goalPm
+                ? {
+                    entity: {
+                      entityType: EntityType.Task,
                       entityId,
-                    ),
-                    ...(effectiveWorkItemType
-                      ? { taskType: effectiveWorkItemType }
-                      : {}),
-                    ...(effectiveGoalSnapshot
-                      ? buildGoalEntityFields(effectiveGoalSnapshot)
-                      : {}),
-                  },
-                  promptType: "entity_conversation",
-                  userMessage: "",
-                }
+                      taskType: "GOAL" as const,
+                      ...(effectiveGoalSnapshot
+                        ? buildGoalEntityFields(effectiveGoalSnapshot)
+                        : {}),
+                    },
+                    promptType: "goal_pm" as const,
+                    userMessage: "",
+                    activeConversationId: conversationId ?? "",
+                    conversationInventory: goalPm.conversationInventory,
+                  }
+                : {
+                    entity: {
+                      ...buildRunEntityReference(
+                        legacyRunWorkItemType ? EntityType.Task : entityType,
+                        entityId,
+                      ),
+                      ...(effectiveWorkItemType
+                        ? { taskType: effectiveWorkItemType }
+                        : {}),
+                      ...(effectiveGoalSnapshot
+                        ? buildGoalEntityFields(effectiveGoalSnapshot)
+                        : {}),
+                    },
+                    promptType: "entity_conversation",
+                    userMessage: "",
+                  }
         : null,
     [
+      agentSession.config?.type,
       conversationId,
       effectiveGoalSnapshot,
       entityId,
@@ -451,11 +460,13 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
             kind: "handler" as const,
             promptType: modeDispatch
               ? modeDispatch.handlerPromptType
-              : verifyFeature
-                ? LocalPromptType.VerifyFeature
-                : goalPm
-                  ? LocalPromptType.GoalPm
-                  : LocalPromptType.EntityConversation,
+              : agentSession.config?.type === "EXTERNAL_RECORD_AGENT"
+                ? LocalPromptType.ExternalRecordAgent
+                : verifyFeature
+                  ? LocalPromptType.VerifyFeature
+                  : goalPm
+                    ? LocalPromptType.GoalPm
+                    : LocalPromptType.EntityConversation,
             payload,
           },
         }

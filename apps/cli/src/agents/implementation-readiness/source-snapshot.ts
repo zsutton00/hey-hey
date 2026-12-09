@@ -68,8 +68,8 @@ const optionalString = (value: string | number | null | undefined): string | nul
   value === undefined || value === null ? null : String(value);
 
 const entityLabel = (loadedContext: LoadedEntityPromptContext): string => {
-  const label =
-    'name' in loadedContext.entity ? loadedContext.entity.name : loadedContext.entity.title;
+  const { entity } = loadedContext;
+  const label = 'name' in entity ? entity.name : 'title' in entity ? entity.title : null;
   return optionalString(label) ?? '';
 };
 

@@ -12,12 +12,13 @@ pub const TASK_UPDATED: &str = "task.updated";
 pub const TASK_CONTENT_CHANGED: &str = "task.content_changed";
 pub const TASK_STATUS_CHANGED: &str = "task.status_changed";
 pub const TASK_ARCHIVED: &str = "task.archived";
+pub const PROJECT_DELETED: &str = "project.deleted";
 pub const ORGANIZATION_CLOSED: &str = "organization.closed";
 pub const HELP_CONTENT_CHANGED: &str = "help.content_changed";
 
 /// The event types the consumer subscribes to: the ones the deployed
 /// Embeddings service handles that this store can represent.
-pub const SUBSCRIBED: [&str; 28] = [
+pub const SUBSCRIBED: [&str; 31] = [
     "message.created",
     "message.updated",
     "message.deleted",
@@ -31,6 +32,9 @@ pub const SUBSCRIBED: [&str; 28] = [
     TASK_STATUS_CHANGED,
     TASK_ARCHIVED,
     ORGANIZATION_CLOSED,
+    PROJECT_DELETED,
+    "external_record.created",
+    "external_record.updated",
     "design_doc.created",
     "design_doc.updated",
     "design_doc.content_changed",
@@ -84,6 +88,42 @@ impl<P: for<'de> Deserialize<'de>> Event<P> {
     pub fn parse(event: &Value) -> Result<Self, IngestError> {
         Self::deserialize(event).map_err(|error| IngestError::rejected(error.to_string()))
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectDeletion {
+    pub organization_id: String,
+    pub project_id: String,
+    payload_type: String,
+    deleted_at: String,
+}
+
+pub(crate) fn project_deletion(event: &Value) -> Result<ProjectDeletion, IngestError> {
+    let event = Event::<ProjectDeletion>::parse(event)?;
+    let scope = event.payload;
+    if scope.payload_type != PROJECT_DELETED {
+        return Err(IngestError::rejected(
+            "invalid project deletion payload type",
+        ));
+    }
+    if time::OffsetDateTime::parse(
+        &scope.deleted_at,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .is_err()
+    {
+        return Err(IngestError::rejected("invalid project deletion timestamp"));
+    }
+    if scope.organization_id.trim().is_empty()
+        || scope.project_id.trim().is_empty()
+        || scope.project_id != event.aggregate_id
+    {
+        return Err(IngestError::rejected(
+            "Project deletion scope does not match its aggregate",
+        ));
+    }
+    Ok(scope)
 }
 
 /// A section of the complete current section snapshot.

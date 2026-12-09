@@ -1,10 +1,6 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  TaskSource,
-  WorkStatus,
-  type TaskResponseDto,
-} from "../../api";
+import { TaskSource, WorkStatus, type TaskResponseDto } from "../../api";
 import { unifiedApiClient } from "../../clients/serviceClients";
 import { useWorkItems } from "../../data/hooks/useWorkItems";
 import { usePlanStageTaskMonitorCreateOrReopen } from "./usePlanStageTaskMonitorCreateOrReopen";
@@ -20,7 +16,6 @@ const context = {
   organizationId: "org-1",
   projectId: "project-1",
   planId: "11111111-1111-4111-8111-111111111111",
-  planParentTaskId: "55555555-5555-4555-8555-555555555555",
   stageId: "22222222-2222-4222-8222-222222222222",
   planLabel: "Release plan",
   stageLabel: "Ship stage",
@@ -70,14 +65,14 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
         ...context,
         definition,
         userMessage: "Focus on the contract",
-      })
+      }),
     );
 
     await waitFor(() =>
       expect(result.current.state).toEqual({
         status: "created",
         monitorId: createdMonitor.id,
-      })
+      }),
     );
 
     expect(mockUseWorkItems).toHaveBeenCalledWith(
@@ -85,11 +80,11 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
       "task",
       context.projectId,
       undefined,
-      { enabled: false }
+      { enabled: false },
     );
     expect(createTask).toHaveBeenCalledTimes(1);
     expect(createTask).toHaveBeenCalledWith(
-      expect.objectContaining({ parentTaskId: context.planParentTaskId })
+      expect.objectContaining({ parentTaskId: context.planId }),
     );
     expect(mockCreateAgentEdge).toHaveBeenCalledTimes(3);
     expect(mockCreateAgentEdge).toHaveBeenCalledWith(
@@ -99,7 +94,7 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
           targetNodeId: definition.executionPlan[0].taskId,
           targetEntityType: "TASK",
         }),
-      })
+      }),
     );
     expect(mockCreateAgentEdge).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -107,7 +102,7 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
           targetNodeId: context.planId,
           targetEntityType: "TASK",
         }),
-      })
+      }),
     );
     expect(mockCreateAgentEdge).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -115,12 +110,12 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
           targetNodeId: context.stageId,
           targetEntityType: "TASK",
         }),
-      })
+      }),
     );
     expect(
       localStorage.getItem(
-        `task-monitor-start-message:${context.organizationId}:${context.projectId}:${createdMonitor.id}`
-      )
+        `task-monitor-start-message:${context.organizationId}:${context.projectId}:${createdMonitor.id}`,
+      ),
     ).toBe("Focus on the contract");
   });
 
@@ -138,7 +133,7 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
         usePlanStageTaskMonitorCreateOrReopen({
           ...context,
           definition: selectedDefinition,
-        })
+        }),
       );
 
       await waitFor(() => expect(createTask).toHaveBeenCalledTimes(1));
@@ -150,24 +145,10 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
               content: selectedDefinition,
             }),
           ]),
-        })
+        }),
       );
-    }
+    },
   );
-
-  it("refuses creation before the request when the Plan parent is missing", async () => {
-    const { result } = renderHook(() =>
-      usePlanStageTaskMonitorCreateOrReopen({
-        ...context,
-        planParentTaskId: "",
-        definition,
-      })
-    );
-
-    await waitFor(() => expect(result.current.state.status).toBe("blocked"));
-    expect(createTask).not.toHaveBeenCalled();
-    expect(mockCreateAgentEdge).not.toHaveBeenCalled();
-  });
 
   it("does not publish the created identity until all relationships finish", async () => {
     let resolveRelationship: (() => void) | undefined;
@@ -175,10 +156,10 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
       resolveRelationship = resolve;
     });
     mockCreateAgentEdge.mockImplementation(() =>
-      relationshipPending.then(() => ({} as never))
+      relationshipPending.then(() => ({}) as never),
     );
     const { result } = renderHook(() =>
-      usePlanStageTaskMonitorCreateOrReopen({ ...context, definition })
+      usePlanStageTaskMonitorCreateOrReopen({ ...context, definition }),
     );
 
     await waitFor(() => expect(result.current.state.status).toBe("linking"));
@@ -190,7 +171,7 @@ describe("usePlanStageTaskMonitorCreateOrReopen", () => {
       expect(result.current.state).toEqual({
         status: "created",
         monitorId: createdMonitor.id,
-      })
+      }),
     );
   });
 });

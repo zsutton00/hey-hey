@@ -1,5 +1,4 @@
 import { Alert, LinearProgress, Stack, Typography } from "@mui/material";
-import type { ReactNode } from "react";
 import type { TaskResponseDto } from "../../api";
 import { usePathService } from "../../contexts";
 import { MonitorHeldPermissions } from "../AgentSession/MonitorHeldPermissions";
@@ -9,19 +8,6 @@ import { TaskMonitorSessionActivityIndicator } from "./TaskMonitorSessionActivit
 import { resolveTaskMonitorInspectorPresentation } from "./taskMonitorInspectorState";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 import { useTaskMonitorConversation } from "./useTaskMonitorSessionReports";
-
-export const ActiveSessionHeading = () => (
-  <Typography variant="h6" sx={{ px: 2, pt: 1 }}>
-    Active Session
-  </Typography>
-);
-
-const underHeading = (content: ReactNode) => (
-  <>
-    <ActiveSessionHeading />
-    {content}
-  </>
-);
 
 export interface TaskMonitorInspectorViewProps {
   organizationId: string;
@@ -47,15 +33,19 @@ export const TaskMonitorInspectorView = ({
     session,
   });
   if (node.task.kind === "missing") {
-    return underHeading(
-      <Alert severity="error" data-testid="task-monitor-inspector-missing-task">
+    return (
+      <Alert
+        severity="error"
+        data-testid="task-monitor-inspector-missing-task"
+        sx={{ m: 2 }}
+      >
         The canonical task could not be loaded.
-      </Alert>,
+      </Alert>
     );
   }
 
   if (node.session.kind === "loading") {
-    return underHeading(
+    return (
       <Stack
         spacing={2}
         data-testid="task-monitor-inspector-loading-session"
@@ -63,30 +53,32 @@ export const TaskMonitorInspectorView = ({
       >
         <LinearProgress aria-label="Loading linked session" />
         <Typography color="text.secondary">Loading linked session…</Typography>
-      </Stack>,
+      </Stack>
     );
   }
 
   if (node.session.kind === "failed") {
-    return underHeading(
+    return (
       <Alert
         severity="error"
         data-testid="task-monitor-inspector-session-read-failed"
+        sx={{ m: 2 }}
       >
         The linked session could not be read. It will be read again on the next
         update.
-      </Alert>,
+      </Alert>
     );
   }
 
   if (node.session.kind === "missing") {
-    return underHeading(
+    return (
       <Alert
         severity="error"
         data-testid="task-monitor-inspector-missing-session"
+        sx={{ m: 2 }}
       >
         The canonical linked session could not be loaded.
-      </Alert>,
+      </Alert>
     );
   }
 
@@ -95,7 +87,7 @@ export const TaskMonitorInspectorView = ({
     node,
   });
   if (presentation.kind === "waiting-for-session") {
-    return underHeading(
+    return (
       <Stack
         spacing={2}
         data-testid="task-monitor-waiting-for-session"
@@ -105,14 +97,13 @@ export const TaskMonitorInspectorView = ({
         <Typography color="text.secondary">
           Waiting for session to start
         </Typography>
-      </Stack>,
+      </Stack>
     );
   }
 
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
       <TaskMonitorConversationPane
-        heading="Active Session"
         title={session?.title ?? "Current session"}
         conversation={conversation.conversation}
         project={conversation.project}

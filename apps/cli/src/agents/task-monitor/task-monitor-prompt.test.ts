@@ -37,6 +37,7 @@ const evidence: TaskMonitorCanonicalEvidence = {
       reasoningEffort: 'high',
     },
   },
+  followUps: [],
   planGuidance: {
     plan: {
       id: '99999999-9999-4999-8999-999999999999',
@@ -130,22 +131,30 @@ describe('buildTaskMonitorPrompt', () => {
   });
 });
 
-it('snapshots the complete validation correction prompt', () => {
-  expect(
-    buildTaskMonitorPrompt(
-      {
-        ...payload,
-        coordinatorAttemptId: '88888888-8888-4888-8888-888888888888',
-        correction: {
-          attempt: 2,
-          validationFailure: {
-            code: 'SCHEMA_VALIDATION_FAILED',
-            message: 'The selected action requires shorter guidance.',
-            issues: ['/guidance must NOT have more than 5000 characters'],
-          },
+it('offers no decision that waits for the user about the work', () => {
+  const prompt = buildTaskMonitorPrompt(payload, evidence);
+
+  for (const action of ['WAIT', 'REQUEST_JUDGMENT', 'HALT']) {
+    expect(prompt).not.toContain(`\`${action}\``);
+  }
+});
+
+it('asks for a corrected decision after a validation failure', () => {
+  const prompt = buildTaskMonitorPrompt(
+    {
+      ...payload,
+      coordinatorAttemptId: '88888888-8888-4888-8888-888888888888',
+      correction: {
+        attempt: 2,
+        validationFailure: {
+          code: 'SCHEMA_VALIDATION_FAILED',
+          message: 'The selected action requires shorter guidance.',
+          issues: ['/guidance must NOT have more than 5000 characters'],
         },
       },
-      evidence,
-    ),
-  ).toMatchSnapshot();
+    },
+    evidence,
+  );
+  expect(prompt).toContain('## Correction required');
+  expect(prompt).toContain('/guidance must NOT have more than 5000 characters');
 });

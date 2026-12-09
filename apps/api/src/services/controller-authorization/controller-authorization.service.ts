@@ -1060,11 +1060,47 @@ export class ControllerAuthorizationService {
         await this.agentSessionService.resolveStartRunConfiguration({
           organizationId: params.organizationId,
           agentSessionId: action.targetId,
+          projectId: params.projectId,
           taskMonitorId: inputs.payload.contextMetadata.taskMonitorId,
           config: inputs.payload.config,
         });
-      if (config !== undefined)
+      if (
+        inputs.payload.payload?.promptType === 'external_record_agent' &&
+        config?.type !== 'EXTERNAL_RECORD_AGENT'
+      ) {
+        this.rejectPreparation(
+          ControllerAuthorizationDenialReason.TargetMismatch,
+          params,
+        );
+      }
+      if (config?.type === 'EXTERNAL_RECORD_AGENT') {
+        const prompt = inputs.payload.payload;
+        if (
+          inputs.payload.workflowName ||
+          prompt?.promptType !== 'external_record_agent'
+        ) {
+          this.rejectPreparation(
+            ControllerAuthorizationDenialReason.TargetMismatch,
+            params,
+          );
+        }
+        inputs = {
+          ...inputs,
+          payload: {
+            ...inputs.payload,
+            config,
+            payload: {
+              ...prompt,
+              entity: {
+                entityType: 'EXTERNAL_RECORD',
+                entityId: config.externalRecordId,
+              },
+            },
+          },
+        };
+      } else if (config !== undefined) {
         inputs = { ...inputs, payload: { ...inputs.payload, config } };
+      }
     }
     if (inputs.kind === 'START_RUN' || inputs.kind === 'USER_MESSAGE') {
       const userText =

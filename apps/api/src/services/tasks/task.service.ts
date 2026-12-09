@@ -11,6 +11,10 @@ import {
   validateDiagramSections,
 } from './diagram-metadata';
 import { assertTaskMonitorMatchesKind } from './task-monitor-kind';
+import {
+  assertWorkItemSectionRevision,
+  workItemSectionContentRevision,
+} from './work-item-section-revision';
 import { TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY } from './task-monitor-execution-definition.validator';
 import {
   diagramGroupMemberKey,
@@ -296,6 +300,12 @@ interface GraphAggregateRoot {
 
 export type TaskSectionField = string;
 
+interface TaskSectionUpdate {
+  key: TaskSectionField;
+  content: string;
+  expectedContentRevision?: string;
+}
+
 type TaskSectionRecord = WorkItemSectionRecord & { taskId: string };
 
 type TaskSectionCreatePayload = {
@@ -456,12 +466,12 @@ export class TaskService {
     projectId: string,
     sections?: WorkItemSectionInput[],
     taskType: WorkItemTypeKey = WORK_ITEM_TYPE_KEYS.Standard,
-  ): Array<{ key: TaskSectionField; content: string }> {
+  ): TaskSectionUpdate[] {
     if (!sections || sections.length === 0) {
       return [];
     }
 
-    const updates: Array<{ key: TaskSectionField; content: string }> = [];
+    const updates: TaskSectionUpdate[] = [];
     for (const section of sections) {
       const key = section.key as TaskSectionField;
       if (!this.isAllowedTaskSectionKey(key, taskType, projectId)) {
@@ -482,6 +492,9 @@ export class TaskService {
           section.content,
           projectId,
         ),
+        ...(section.expectedContentRevision === undefined
+          ? {}
+          : { expectedContentRevision: section.expectedContentRevision }),
       });
     }
 
@@ -1216,7 +1229,11 @@ export class TaskService {
     tx: Prisma.TransactionClient,
     organizationId: OrganizationId,
     taskId: TaskId,
-    updates: Array<{ key: TaskSectionField; content: string | null }>,
+    updates: Array<{
+      key: TaskSectionField;
+      content: string | null;
+      expectedContentRevision?: string;
+    }>,
     options?: {
       updateOriginalArtifact?: boolean;
       taskTypeOverride?: WorkItemTypeKey;
@@ -1355,6 +1372,17 @@ export class TaskService {
     }
 
     const updateKeys = updates.map((update) => update.key);
+    const revisionChecks = updates.filter(
+      (update) => update.expectedContentRevision !== undefined,
+    );
+    const writesMonitorDefinition =
+      effectiveTaskType === WORK_ITEM_TYPE_KEYS.TaskMonitor &&
+      updateKeys.includes(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY);
+    // Holding the row keeps the stored content read below current until this
+    // write commits, for the revision check and the monitor's own rules.
+    if (revisionChecks.length > 0 || writesMonitorDefinition) {
+      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId} FOR UPDATE`;
+    }
     const sections = await tx.taskSection.findMany({
       where: {
         taskId,
@@ -1370,6 +1398,14 @@ export class TaskService {
     const sectionMap = new Map(
       sections.map((section) => [section.key, section]),
     );
+    for (const { key, expectedContentRevision } of revisionChecks) {
+      assertWorkItemSectionRevision({
+        taskId,
+        key,
+        expectedContentRevision: expectedContentRevision!,
+        storedContent: sectionMap.get(key)?.materializedMarkdown,
+      });
+    }
     await this.assertMonitorNodesMatchKind(tx, {
       organizationId,
       projectId,
@@ -2448,6 +2484,9 @@ export class TaskService {
         key: section.key,
         order: section.order,
         materializedMarkdown: section.materializedMarkdown ?? '',
+        contentRevision: workItemSectionContentRevision(
+          section.materializedMarkdown,
+        ),
         materializedProposalId:
           provenanceByTaskAndSection.get(section.taskId)?.get(section.key) ??
           '',

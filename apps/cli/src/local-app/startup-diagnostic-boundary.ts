@@ -7,6 +7,8 @@ const safeCode = z.enum([
   'EACCES',
   'EPERM',
   'ENOSPC',
+  'EBUSY',
+  'EPIPE',
   'EDQUOT',
   'EIO',
   'EFBIG',
@@ -58,9 +60,12 @@ const safeCode = z.enum([
   'CHILD_START_FAILED',
   'CHILD_OWNERSHIP_UNVERIFIED',
   'CHILD_STOP_UNCONFIRMED',
+  'CHILD_CONTAINMENT_UNAVAILABLE',
   'PROFILE_RELEASE_NEWER',
   'INITDB_FAILED',
   'PROVISIONING_FAILED',
+  'POSTGRES_START_FAILED',
+  'POSTGRES_STATUS_FAILED',
   'MISSING_ARTIFACT',
   'WRONG_ARCHITECTURE',
   'ARTIFACT_MISMATCH',
@@ -80,6 +85,15 @@ const safeCode = z.enum([
   'MIGRATION_CHECKSUM_MISMATCH',
   'MIGRATION_HISTORY_MISSING',
   'MIGRATION_OPTIONS_MISSING',
+  'UPDATE_UNAVAILABLE',
+  'UPDATE_METADATA_INVALID',
+  'UPDATE_PLATFORM_MISMATCH',
+  'UPDATE_LOCATION_UNTRUSTED',
+  'UPDATE_SIZE_MISMATCH',
+  'UPDATE_DIGEST_MISMATCH',
+  'UPDATE_PUBLISHER_UNTRUSTED',
+  'UPDATE_PUBLISHER_UNVERIFIED',
+  'UPDATE_INSTALLER_NOT_STARTED',
   ...Object.values(MachineEnrollmentClaimFailureCode),
 ]);
 /** The closed vocabulary of cause codes; also used to recognise codes in unstructured output. */
@@ -367,14 +381,46 @@ const schemas: Record<string, z.ZodType<Record<string, unknown>>> = {
     outcome: z.enum(['stopped', 'escalated', 'not_running']),
   }),
   'local.native.readiness_timeout': z.object({ service: nativeService }),
+  // Windows child containment: the failed step and its Windows error code, never helper output.
+  'local.native.containment': z.object({
+    outcome: z.enum(['contained', 'failed']),
+    attempt: z.number().int().min(1).max(2),
+    step: z
+      .enum([
+        'CREATE_JOB',
+        'SET_LIMITS',
+        'OPEN_APP',
+        'SHARE_JOB',
+        'ASSIGN_APP',
+        'POWERSHELL',
+        'LAUNCH',
+        'TIMEOUT',
+        'UNREADABLE',
+      ])
+      .optional(),
+    windowsError: z.number().int().optional(),
+    error: z.unknown().optional(),
+  }),
   'local.native.ready': z.object({
     webPort: z.number().int().min(1).max(65535),
     modelDownloaded: z.boolean(),
   }),
   'local.native.quit': z.object({
     reason: z.enum(['quit', 'update']),
-    outcome: z.enum(['cancelled', 'interrupted', 'stopped', 'inspection_failed', 'rechecked']),
+    outcome: z.enum([
+      'cancelled',
+      'interrupted',
+      'stopped',
+      'inspection_failed',
+      'rechecked',
+      'stop_unconfirmed',
+      'owner_stop_failed',
+    ]),
     activeCount: z.number().int().nonnegative().optional(),
+    // stop_unconfirmed: the service still stopping when the shutdown budget ran out.
+    service: nativeService.optional(),
+    deadlineMs: z.number().int().positive().optional(),
+    error: z.unknown().optional(),
   }),
 };
 

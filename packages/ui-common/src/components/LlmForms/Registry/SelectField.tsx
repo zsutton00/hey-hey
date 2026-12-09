@@ -19,7 +19,8 @@ import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../i18n/keys";
 import {
   BRANDED_QUESTION_CARD_SX,
-  BRANDED_TEAL,
+  BRANDED_COLORS,
+  BRANDED_FOCUS_SX,
   BrandedQuestionHeader,
   useBrandedAppearance,
 } from "../../BrandedFrame";
@@ -31,14 +32,16 @@ interface SelectOption {
 }
 
 const BRANDED_CONTROL_SX = {
-  color: "rgb(255 255 255 / 55%)",
-  "&.Mui-checked": { color: BRANDED_TEAL },
+  color: BRANDED_COLORS.control,
+  "&.Mui-disabled": { color: BRANDED_COLORS.disabledControl },
+  "&.Mui-checked": { color: BRANDED_COLORS.teal },
+  ...BRANDED_FOCUS_SX,
 } as const;
 
 const BRANDED_OPTION_LABEL_SX = {
-  color: "#fff",
+  color: BRANDED_COLORS.text,
   "& .MuiFormControlLabel-label.Mui-disabled": {
-    color: "rgb(255 255 255 / 70%)",
+    color: BRANDED_COLORS.mutedText,
   },
 } as const;
 

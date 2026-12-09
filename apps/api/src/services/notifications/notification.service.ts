@@ -51,7 +51,13 @@ import { DOMAIN_EVENT_PUBLISHER_TOKEN } from 'src/core/events/tokens';
 import { EVENT_TYPES } from 'src/core/events/types/event.types';
 import { WebsocketGateway } from 'src/core/websockets/websocket.gateway';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { ConversationId, OrganizationId, ProjectId, UserId } from 'src/types';
+import {
+  ConversationId,
+  ExternalRecordId,
+  OrganizationId,
+  ProjectId,
+  UserId,
+} from 'src/types';
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -284,7 +290,7 @@ export class NotificationService {
       }),
     ]);
 
-    const data = notifications.map((entry) => this.toNotificationDto(entry));
+    const data = this.toReadableNotificationDtos(notifications);
 
     const nextOffset =
       offset + notifications.length < totalCount
@@ -1131,6 +1137,35 @@ export class NotificationService {
     }
   }
 
+  /**
+   * Maps stored rows to DTOs. A merge notification that cannot be converted is logged
+   * with its ID and left out; it never fails the rest of the page.
+   */
+  private toReadableNotificationDtos(
+    records: NotificationRecord[],
+  ): NotificationDto[] {
+    return records.flatMap((record) => {
+      try {
+        return [this.toNotificationDto(record)];
+      } catch (error) {
+        if (record.eventType !== NotificationEventType.PullRequestMerged) {
+          throw error;
+        }
+
+        this.logger.error(
+          'Skipping unreadable pull_request.merged notification',
+          {
+            notificationId: record.id,
+            organizationId: record.organizationId,
+            projectId: record.projectId,
+            cause: error instanceof Error ? error.message : String(error),
+          },
+        );
+        return [];
+      }
+    });
+  }
+
   private toNotificationDto(record: NotificationRecord): NotificationDto {
     const affectedEntities = this.parseAffectedEntities(
       record.affectedEntities,
@@ -1342,23 +1377,25 @@ export class NotificationService {
     raw: unknown,
   ): PullRequestMergedPayload {
     const record = this.parseRawPayload(raw);
+    const externalRecordId = record.externalRecordId;
+
     if (
+      typeof externalRecordId === 'string' &&
       typeof record.repositoryName === 'string' &&
       Number.isInteger(record.pullRequestNumber) &&
       typeof record.pullRequestTitle === 'string' &&
       typeof record.pullRequestUrl === 'string' &&
       typeof record.mergedAt === 'string' &&
-      typeof record.actorLogin === 'string' &&
-      (record.taskId === undefined || typeof record.taskId === 'string')
+      typeof record.actorLogin === 'string'
     ) {
       return {
+        externalRecordId: externalRecordId as ExternalRecordId,
         repositoryName: record.repositoryName,
         pullRequestNumber: record.pullRequestNumber as number,
         pullRequestTitle: record.pullRequestTitle,
         pullRequestUrl: record.pullRequestUrl,
         mergedAt: record.mergedAt,
         actorLogin: record.actorLogin,
-        ...(record.taskId ? { taskId: record.taskId } : {}),
       };
     }
     throw new Error(

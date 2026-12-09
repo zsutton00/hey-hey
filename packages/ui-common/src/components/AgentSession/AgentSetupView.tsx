@@ -9,6 +9,7 @@ import {
   Button,
   Card,
   CardActionArea,
+  cardActionAreaClasses,
   CardContent,
   Checkbox,
   FormControlLabel,
@@ -18,7 +19,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import Paper from "@mui/material/Paper";
 import { type ReactNode, useMemo, useState } from "react";
 import type {
@@ -46,6 +46,8 @@ import type { RuntimeModelCatalogSource } from "./useRuntimeModelCatalog";
 import { RuntimeModelSelector } from "./RuntimeModelSelector";
 import { PromptEditor } from "./PromptEditor";
 import { TaskPreviewCard } from "./TaskPreviewCard";
+import { DesignCoverageSummary } from "./DesignCoverageSummary";
+import type { DesignCoverage } from "../../data/hooks/useDesignCoverage";
 import { WorkInSelect } from "./WorkInSelect";
 import { placeFor } from "./launchPlaceChoices";
 import type {
@@ -153,8 +155,10 @@ interface SelectionCardProps {
   onClick: () => void;
   recordId?: string;
   leading?: ReactNode;
-  tone?: SessionMethodTone;
+  tone: SessionMethodTone;
   steps?: readonly SessionMethodStep[];
+  /** Existing design artifacts; shown only on the System Design method. */
+  coverage?: DesignCoverage | null;
 }
 
 const SelectionCard = ({
@@ -168,94 +172,138 @@ const SelectionCard = ({
   leading = null,
   tone,
   steps,
-}: SelectionCardProps) => (
-  <Card
-    variant="outlined"
-    sx={(theme) => ({
-      borderColor: selected
-        ? theme.palette.primary.main
-        : tone
-          ? alpha(theme.palette[tone].main, 0.35)
-          : undefined,
-      bgcolor: selected
-        ? tone
-          ? alpha(theme.palette[tone].main, 0.6)
-          : theme.palette.action.selected
-        : tone
-          ? alpha(theme.palette[tone].main, 0.08)
-          : undefined,
-      transition: theme.transitions.create([
-        "border-color",
-        "background-color",
-      ]),
-      ...(tone
-        ? {
-            "&:hover": {
-              bgcolor: alpha(theme.palette[tone].main, 0.22),
-              borderColor: alpha(theme.palette[tone].main, 0.5),
-            },
-          }
-        : {}),
-    })}
-  >
-    <CardActionArea
-      onClick={onClick}
-      disabled={disabled}
-      data-testid={testId}
-      {...(recordId ? { "data-mode-id": recordId } : {})}
-      sx={{ height: "100%", alignItems: "stretch" }}
+  coverage = null,
+}: SelectionCardProps) => {
+  // A suggestion only, so selection styling takes precedence over it.
+  const emphasized =
+    !selected && coverage !== null && !coverage.diagram && !coverage.mockup;
+  // A selected card is one solid tone fill. Its `dark` shade keeps the white
+  // contrast text at 4.5:1 or better in both light and dark mode, which holds
+  // only with no paper overlay: dark-mode Paper adds a 5% white gradient.
+  const filledTextColor = `${tone}.contrastText`;
+  const titleColor = selected ? filledTextColor : undefined;
+  const bodyColor = selected ? filledTextColor : "text.secondary";
+
+  return (
+    <Card
+      variant="outlined"
+      data-testid={emphasized ? "coding-design-coverage-emphasis" : undefined}
+      sx={(theme) => {
+        const toneColor = theme.palette[tone];
+        return {
+          borderColor: selected ? toneColor.dark : toneColor.main,
+          bgcolor: selected ? toneColor.dark : theme.palette.background.paper,
+          backgroundImage: selected ? "none" : undefined,
+          transition: theme.transitions.create([
+            "border-color",
+            "background-color",
+          ]),
+          "&:hover": {
+            bgcolor: selected
+              ? toneColor.dark
+              : theme.palette.background.default,
+            borderColor: toneColor.dark,
+          },
+          ...(emphasized
+            ? {
+                borderColor: theme.palette.warning.main,
+                borderWidth: 1.5,
+                boxShadow: `0 0 0 3px ${theme.palette.warning.light}`,
+                "&:hover": {
+                  bgcolor: theme.palette.background.default,
+                  borderColor: theme.palette.warning.main,
+                },
+              }
+            : {}),
+        };
+      }}
     >
-      <CardContent sx={{ height: "100%" }}>
-        <Stack spacing={1.25} sx={{ height: "100%" }}>
-          <Stack direction="row" spacing={1} alignItems="center">
-            {leading ? (
-              <Box aria-hidden="true" sx={{ display: "flex" }}>
-                {leading}
+      <CardActionArea
+        onClick={onClick}
+        disabled={disabled}
+        data-testid={testId}
+        aria-pressed={selected}
+        {...(recordId ? { "data-mode-id": recordId } : {})}
+        sx={(theme) => ({
+          height: "100%",
+          alignItems: "stretch",
+          // MUI paints a translucent layer over the whole action area on hover
+          // and focus. On a solid fill it muddies the colour, and it also
+          // covers the chips. The card's own colour shows hover instead, and
+          // keyboard focus gets a solid outline.
+          [`& .${cardActionAreaClasses.focusHighlight}`]: { display: "none" },
+          // The app's global `button:focus` style would leave the browser's blue
+          // ring on a clicked card. Keyboard focus is outlined below.
+          "&:focus, &:focus-visible": { outline: "none" },
+          [`&.${cardActionAreaClasses.focusVisible}`]: {
+            // On a filled card the outline sits on the tone itself.
+            outline: `2px solid ${
+              selected
+                ? theme.palette[tone].contrastText
+                : theme.palette[tone].main
+            }`,
+            outlineOffset: -2,
+          },
+        })}
+      >
+        <CardContent sx={{ height: "100%" }}>
+          <Stack spacing={1.25} sx={{ height: "100%" }}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              {leading ? (
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    display: "flex",
+                    color: selected ? filledTextColor : "action.active",
+                  }}
+                >
+                  {leading}
+                </Box>
+              ) : null}
+              <Typography
+                variant="subtitle1"
+                fontWeight={600}
+                color={titleColor}
+              >
+                {title}
+              </Typography>
+            </Stack>
+            <Typography variant="body2" color={bodyColor}>
+              {description}
+            </Typography>
+            {coverage ? <DesignCoverageSummary coverage={coverage} /> : null}
+            {steps && steps.length > 0 ? (
+              <Box
+                component="ul"
+                sx={{
+                  m: 0,
+                  pl: 2.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 0.25,
+                }}
+              >
+                {steps.map((step) => (
+                  <Typography
+                    key={step.name}
+                    component="li"
+                    variant="body2"
+                    color={bodyColor}
+                  >
+                    <Box component="span" sx={{ fontWeight: 600 }}>
+                      {step.name}
+                    </Box>
+                    {step.gloss ? ` — ${step.gloss}` : null}
+                  </Typography>
+                ))}
               </Box>
             ) : null}
-            <Typography variant="subtitle1" fontWeight={600}>
-              {title}
-            </Typography>
           </Stack>
-          <Typography variant="body2" color="text.secondary">
-            {description}
-          </Typography>
-          {steps && steps.length > 0 ? (
-            <Box
-              component="ul"
-              sx={{
-                m: 0,
-                pl: 2.5,
-                display: "flex",
-                flexDirection: "column",
-                gap: 0.25,
-              }}
-            >
-              {steps.map((step) => (
-                <Typography
-                  key={step.name}
-                  component="li"
-                  variant="body2"
-                  color="text.secondary"
-                >
-                  <Box component="span" sx={{ fontWeight: 600 }}>
-                    {step.name}
-                  </Box>
-                  {step.gloss ? ` — ${step.gloss}` : null}
-                </Typography>
-              ))}
-            </Box>
-          ) : null}
-          {selected ? (
-            <Typography variant="caption" color="primary.main" fontWeight={700}>
-              Selected
-            </Typography>
-          ) : null}
-        </Stack>
-      </CardContent>
-    </CardActionArea>
-  </Card>
-);
+        </CardContent>
+      </CardActionArea>
+    </Card>
+  );
+};
 
 interface ServiceSelectionRowProps {
   service: CodingServiceOption;
@@ -625,6 +673,8 @@ export interface AgentSetupViewProps {
   ) => void;
   onPromptFastModeChange: (fastMode: boolean) => void;
   taskData?: WorkItemResponseDto | null;
+  /** Null while unknown, unreadable, or System Design is not offered. */
+  designCoverage: DesignCoverage | null;
   machines: MachineDto[];
   machineMode: MachineResolutionMode;
   selectedMachineId: string | null;
@@ -689,6 +739,7 @@ export const AgentSetupView = ({
   onPromptReasoningEffortChange,
   onPromptFastModeChange,
   taskData = null,
+  designCoverage,
   machines,
   machineMode,
   selectedMachineId,
@@ -805,9 +856,10 @@ export const AgentSetupView = ({
                           disabled={false}
                           testId={`coding-method-card-${value}`}
                           onClick={() => onSelectSessionMethod(value)}
-                          leading={<Icon color="action" />}
+                          leading={<Icon color="inherit" />}
                           tone={group.tone}
                           steps={steps}
+                          coverage={value === "design" ? designCoverage : null}
                         />
                       ),
                     )}

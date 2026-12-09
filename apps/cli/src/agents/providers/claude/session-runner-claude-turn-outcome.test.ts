@@ -367,17 +367,25 @@ describe('Claude turn outcome', () => {
   });
 
   it.each([
-    { status: 'rejected', usageLimit: true },
-    { status: 'allowed_warning', usageLimit: false },
-    { status: null, usageLimit: false },
+    { status: 'rejected', usageLimit: true, authError: false },
+    { status: 'allowed_warning', usageLimit: false, authError: false },
+    { status: null, usageLimit: false, authError: false },
+    { status: null, usageLimit: false, authError: true },
   ])(
-    'uses the Claude limit event status $status and accepts the next input',
-    async ({ status, usageLimit }) => {
+    'uses the Claude limit event status $status (auth error: $authError) and accepts the next input',
+    async ({ status, usageLimit, authError }) => {
       const providerText =
         "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage?from=cc_cli_limit_message · your session limit resets 12:20pm (America/Los_Angeles). SECRET_TOKEN private prompt stack trace";
       startSessionMock.mockImplementationOnce(async () => {
         if (status) {
           emitClaudeEvent({ type: 'rate_limit_event', rate_limit_info: { status } });
+        }
+        if (authError) {
+          emitClaudeEvent({
+            type: 'assistant',
+            error: 'authentication_failed',
+            message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] },
+          });
         }
         emitClaudeEvent(resultEvent({ subtype: 'error_during_execution', is_error: true }));
         return {
@@ -436,6 +444,8 @@ describe('Claude turn outcome', () => {
       if (usageLimit) {
         expect(published).toMatch(/Claude.*usage limit/i);
         expect(published).toMatch(/usage settings|another provider/i);
+      } else if (authError) {
+        expect(published).toMatch(/isn't signed in.*run `claude`.*send your message again/i);
       } else {
         expect(published).toMatch(/session failed/i);
       }

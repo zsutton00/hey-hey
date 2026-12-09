@@ -3,6 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CurrentControllerMachineEligibilityState } from "../../api";
+import { nodeOf } from "../../test/workItemGraphQLAnswers";
+import { workItemHandlers } from "../../test/workItemGraphQLHandlers";
+import { log } from "../../utils/logger";
 import type {
   AgentProvider,
   ReasoningEffort,
@@ -16,6 +19,9 @@ const startWalkthroughMock = vi.fn();
 const exitWalkthroughMock = vi.fn();
 const useWorkItemTypeByKeyMock = vi.fn();
 const useProjectModeCatalogMock = vi.fn();
+const useFullEntityContextMock = vi.fn(
+  (): { data: unknown; error: string | null } => ({ data: null, error: null }),
+);
 
 const mockEmptyProjectModeCatalog = () => {
   useProjectModeCatalogMock.mockReturnValue({
@@ -78,14 +84,9 @@ vi.mock("../../data/hooks/useProjectModeCatalog", () => ({
     useProjectModeCatalogMock(...args),
 }));
 
+// The ancestry fallback is a REST read; coverage reads stay on the network mock.
 vi.mock("../../data/hooks/useFullEntityContext", () => ({
-  useFullEntityContext: () => ({
-    data: null,
-    isLoading: false,
-    isFetched: true,
-    error: null,
-    refetch: vi.fn(),
-  }),
+  useFullEntityContext: () => useFullEntityContextMock(),
 }));
 
 const submitMachinePingViaPlatformMock = vi.fn();
@@ -117,7 +118,9 @@ vi.mock("../AgentSessions", () => ({
     lockedWorktreeBranch,
     compatibleSessionMethods,
     launchErrorMessages = [],
+    designCoverage,
   }: {
+    designCoverage: unknown;
     onAddService: (() => void) | null;
     onSubmitPrompt: () => void;
     lockedWorktreeBranch: string | null;
@@ -136,6 +139,9 @@ vi.mock("../AgentSessions", () => ({
       >
         add service
       </button>
+      <div data-testid="stub-design-coverage">
+        {JSON.stringify(designCoverage)}
+      </div>
       <div data-testid="stub-compatible-methods">
         {compatibleSessionMethods.join(",")}
       </div>
@@ -656,5 +662,210 @@ describe("AgenticSetupSection Add a service", () => {
     showCreateServiceMock.mock.calls[0][0].onClose();
 
     expect(exitWalkthroughMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("AgenticSetupSection design coverage", () => {
+  type ReadVariables = {
+    type?: string;
+    parentTaskId?: string;
+    relatedTo?: { entityId: string };
+  };
+
+  const feature = (id: string, name: string, parentTaskId: string | null) => ({
+    id,
+    name,
+    type: "FEATURE",
+    status: "ACTIVE",
+    parentTaskId,
+  });
+  const features = [
+    feature("outer", "Outer", null),
+    feature("near", "Near", "outer"),
+  ];
+  const artifact = (type: string, owner: string, linked = false) => ({
+    id: `${owner}-${type}`,
+    name: `${owner} ${type}`,
+    type,
+    status: "ACTIVE",
+    parentTaskId: linked ? null : owner,
+    owner,
+    linked,
+  });
+
+  const serve = (
+    artifacts: ReturnType<typeof artifact>[],
+    { fail = false } = {},
+  ) => {
+    const reads: ReadVariables[] = [];
+    globalThis.mswServer.use(
+      http.post("*/graphql", async ({ request }) => {
+        const body = (await request.clone().json()) as {
+          operationName: string;
+          variables: ReadVariables;
+        };
+        if (body.operationName !== "GetWorkItems") {
+          return;
+        }
+        reads.push(body.variables);
+        if (fail) {
+          return HttpResponse.json({ errors: [{ message: "read refused" }] });
+        }
+        const { type, parentTaskId, relatedTo } = body.variables;
+        const found = artifacts.filter(
+          (entry) =>
+            entry.type === type &&
+            entry.linked === Boolean(relatedTo) &&
+            entry.owner === (relatedTo?.entityId ?? parentTaskId),
+        );
+        return HttpResponse.json({
+          data: {
+            workItems: found.map(({ owner, linked, ...entry }) =>
+              nodeOf(entry, body.variables),
+            ),
+          },
+        });
+      }),
+      ...workItemHandlers(features),
+    );
+    return reads;
+  };
+
+  const renderFor = (type: string, id = "task-1", parentTaskId = "near") => {
+    useWorkItemTypeByKeyMock.mockReturnValue({
+      workItemTypeDefinition: { key: type },
+      isFetched: true,
+    });
+    renderSection(vi.fn(), {
+      taskData: {
+        id,
+        name: id === "near" ? "Near" : "Task 1",
+        type,
+        parentTaskId,
+      } as WorkItemResponseDto,
+    });
+  };
+  const coverage = () =>
+    JSON.parse(screen.getByTestId("stub-design-coverage").textContent ?? "");
+
+  beforeEach(() => {
+    useAgentSetupMock.mockReset();
+    useAgentSetupMock.mockReturnValue(
+      buildSetup({
+        selectedProvider: "claude",
+        selectedModel: "claude-opus-4-7",
+        selectedReasoningEffort: "medium",
+      }),
+    );
+    useProjectModeCatalogMock.mockReset();
+    mockEmptyProjectModeCatalog();
+    globalThis.mswServer.use(
+      http.get("*/api/local/repos", () =>
+        HttpResponse.json({ machineId: "machine-1", bindings: [] }),
+      ),
+    );
+  });
+
+  it.each(["STANDARD", "BUG"])(
+    "combines a %s item with its nearest Feature",
+    async (type) => {
+      const reads = serve([
+        artifact("DIAGRAM", "task-1"),
+        artifact("mockup", "near", true),
+        artifact("mockup", "outer"),
+      ]);
+
+      renderFor(type);
+
+      await waitFor(() =>
+        expect(coverage()).toMatchObject({
+          diagram: { on: "item" },
+          mockup: { on: "feature", featureName: "Near" },
+        }),
+      );
+      expect(
+        reads.some(
+          (read) => (read.parentTaskId ?? read.relatedTo?.entityId) === "outer",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("reports both missing when only a farther Feature has them", async () => {
+    serve([artifact("DIAGRAM", "outer"), artifact("mockup", "outer")]);
+
+    renderFor("STANDARD");
+
+    await waitFor(() =>
+      expect(coverage()).toMatchObject({ diagram: null, mockup: null }),
+    );
+  });
+
+  it("checks only the Feature itself when a Feature is selected", async () => {
+    serve([artifact("DIAGRAM", "near"), artifact("mockup", "outer")]);
+
+    renderFor("FEATURE", "near", "outer");
+
+    await waitFor(() =>
+      expect(coverage()).toMatchObject({
+        diagram: { on: "feature", featureName: "Near" },
+        mockup: null,
+      }),
+    );
+  });
+
+  it("takes the closest Feature when the parent is not a Feature", async () => {
+    useFullEntityContextMock.mockReturnValue({
+      data: {
+        featureHierarchy: [
+          { id: "outer", name: "Outer", distance: 3 },
+          { id: "near", name: "Near", distance: 2 },
+        ].map((entry) => ({
+          ...entry,
+          relationshipType: "structural",
+          relationship: "ancestor",
+        })),
+      },
+      error: null,
+    });
+    serve([artifact("mockup", "near"), artifact("DIAGRAM", "outer")]);
+
+    renderFor("STANDARD", "task-1", "parent-task");
+
+    await waitFor(() =>
+      expect(coverage()).toMatchObject({
+        diagram: null,
+        mockup: { on: "feature", featureName: "Near" },
+      }),
+    );
+  });
+
+  it("shows nothing, logs the cause and keeps launch available when a read fails", async () => {
+    const logged = vi.spyOn(log, "error");
+    serve([], { fail: true });
+
+    renderFor("STANDARD");
+
+    await waitFor(() =>
+      expect(logged).toHaveBeenCalledWith(
+        "data_hooks",
+        "Design coverage read failed",
+        expect.objectContaining({
+          cause: expect.stringContaining("read refused"),
+        }),
+      ),
+    );
+    expect(coverage()).toBeNull();
+    expect(screen.getByTestId("stub-submit-prompt")).toBeEnabled();
+    logged.mockRestore();
+  });
+
+  it("reads no coverage when System Design is not offered", () => {
+    const reads = serve([]);
+
+    renderFor("MARKETING");
+
+    expect(coverage()).toBeNull();
+    expect(reads).toHaveLength(0);
   });
 });

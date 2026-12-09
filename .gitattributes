@@ -1,0 +1,3 @@
+# Check out LF everywhere. CRLF on Windows changes the digests of SQL queries,
+# migrations and staged runtime files.
+* text=auto eol=lf

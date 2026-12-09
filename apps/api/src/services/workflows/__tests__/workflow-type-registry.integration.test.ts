@@ -213,6 +213,38 @@ describe('WorkflowTypeRegistryService Integration', () => {
       (temporalClient.workflow.start as jest.Mock).mockResolvedValue(undefined);
     });
 
+    it('keeps the CLI Plan Mode identity without exposing a runnable server workflow', async () => {
+      expect(service.validateWorkflowName(WorkflowName.FeatureSync)).toBe(
+        WorkflowName.FeatureSync,
+      );
+      expect(
+        service.isNonTemporalBackedWorkflow(WorkflowName.FeatureSync),
+      ).toBe(true);
+      expect(service.isWorkflowTypeSupported(WorkflowName.FeatureSync)).toBe(
+        false,
+      );
+      expect(service.getAllSupportedWorkflowTypes()).not.toContain(
+        WorkflowName.FeatureSync,
+      );
+      expect(
+        service.getSupportedWorkflowConfigs().map(({ flowId }) => flowId),
+      ).not.toContain(WorkflowName.FeatureSync);
+
+      await expect(
+        service.startWorkflowByType(
+          WorkflowName.FeatureSync,
+          mockConversationId,
+          mockProjectId,
+          mockOrganizationId,
+          undefined,
+          undefined,
+          'agent-session',
+          mockAgentSessionId,
+        ),
+      ).rejects.toThrow(UnsupportedWorkflowTypeError);
+      expect(temporalClient.workflow.start).not.toHaveBeenCalled();
+    });
+
     it('should start workflow for supported types', async () => {
       // Test task generation workflow
       const result = await service.startWorkflowByType(

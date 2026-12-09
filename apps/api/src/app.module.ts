@@ -136,6 +136,7 @@ import { ProcessingModule } from './core/processing/processing.module';
 import { WebsocketsModule } from './core/websockets/websockets.module';
 import { CoreDomainModule } from './domain/core-domain.module';
 import { IntegrationModule } from './integration/integration.module';
+import { ExternalRecordsApiModule } from './modules/external-records/external-records-api.module';
 import { StagedContentModule } from './modules/staged-content.module';
 import { OpenItemsModule } from './services/open-items/open-items.module';
 import { WorkflowTimelineModule } from './modules/workflow-timeline.module';
@@ -252,6 +253,7 @@ import { isLocalApplication } from './deployment-environment';
     ServiceModule,
     PlanModule,
     IntegrationModule,
+    ExternalRecordsApiModule,
     StagedContentModule,
     OpenItemsModule,
     WorkflowTimelineModule,

@@ -14,12 +14,14 @@ import {
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PlanFromDesignDocSeedService } from 'src/services/plan/plan-from-design-doc-seed.service';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
-import { FEATURE_SYNC_ACTIONS } from '../feature-sync/schemas';
 import {
   assignDiscrepancyIds,
   parseDiscrepancyPayload,
 } from '../shared/feature-sync-discrepancy';
-import { planShapingFeatureSyncAnalyzeActions } from './schemas';
+import {
+  FEATURE_SYNC_ACTIONS,
+  planShapingFeatureSyncAnalyzeActions,
+} from './schemas';
 
 /**
  * `feature-sync-analyze` EXTERNAL_AGENT node — the head of the

@@ -20,6 +20,7 @@ import type { LocalAgentServerRuntime } from '../server/local-agent-server-runti
 import { StructuredServerLogger, type ServerLogger } from '../server/logger';
 import type { PlatformUnavailableStartupError } from '../server/startup-readiness';
 import { resolveActiveProfile, resolveEnvironmentHost } from '../session/paths';
+import { unsupportedNodeWarning } from '../shared/node-requirement';
 import { MachineOptionsStore } from '../options/machine-options-store';
 import { SharedBrowserSource } from './browser-source';
 import { fork, spawnSync } from 'node:child_process';
@@ -191,7 +192,10 @@ export const runInteractiveServer = async (options: ServerCommandOptions): Promi
     writeLine: () => undefined,
   }).child({ component: 'terminal' });
 
+  // The menu redraws over earlier output, so the startup warning is repeated inside it.
+  const nodeWarning = unsupportedNodeWarning();
   const owner = new PresentationOwner({
+    ...(nodeWarning ? { nodeWarning } : {}),
     diagnostics: diagnosticFeed,
     webOrigin: resolvePairingWebOrigin(),
     ...(options.localApplicationNavigation

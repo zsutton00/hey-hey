@@ -329,6 +329,14 @@ fn route(
         event["payload"]["organizationId"]
             .as_str()
             .unwrap_or(&aggregate_id)
+    } else if matches!(
+        event_type.as_str(),
+        "external_record.created" | "external_record.updated"
+    ) {
+        // A project deletion must wait for preceding record writes in the project.
+        event["payload"]["projectId"]
+            .as_str()
+            .unwrap_or(&aggregate_id)
     } else {
         &aggregate_id
     };

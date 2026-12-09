@@ -48,7 +48,6 @@ const CONVERSATION_ID =
   '99999999-9999-4999-8999-999999999999' as ConversationId;
 const REPORT_ID = '88888888-8888-4888-8888-888888888888';
 const MESSAGE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' as MessageId;
-const ARTIFACT_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 const buildTaskStatusChangedEvent = (
   overrides?: Partial<TaskStatusChangedEvent>,
@@ -297,116 +296,71 @@ describe('NotificationGenerationProcessor', () => {
   });
 
   describe('pull_request.merged emission', () => {
-    it('maps accepted merge facts, project context, and linked task with replay-stable identity', async () => {
+    const EXTERNAL_RECORD_ID = '99999999-9999-4999-8999-999999999999';
+    const projected = {
+      record: {
+        id: EXTERNAL_RECORD_ID,
+        displayLabel: 'hey-hey/api #12: Preserve accepted merge facts',
+      },
+      merge: {
+        repositoryName: 'hey-hey/api',
+        pullRequestNumber: 12,
+        pullRequestTitle: 'Preserve accepted merge facts',
+        pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
+        mergedAt: '2026-08-18T18:00:00.000Z',
+        actorLogin: 'octocat',
+      },
+    } as any;
+
+    it('routes by External Record identity with replay-stable notification identity', async () => {
       const { prisma, eventPublisher, service } = createService();
       (prisma.db as any).integration = {
         findFirst: jest.fn().mockResolvedValue({ createdBy: USER_ID }),
       };
       prisma.db.project.findFirst.mockResolvedValue({
         id: PROJECT_ID,
-        name: 'Hey Hey Project',
         createdBy: USER_ID_2,
       });
-      prisma.db.artifact.findFirst.mockResolvedValue({
-        id: ARTIFACT_ID,
-        title: 'PR #12: Preserve accepted merge facts',
-        taskRelations: [{ task: { id: TASK_ID, name: 'Consume merge event' } }],
-      } as any);
       const event = buildGitHubMergeEvent();
 
-      await service.handleGitHubWebhookAcceptedEvent(event);
-      await service.handleGitHubWebhookAcceptedEvent(event);
+      await service.handleGitHubPullRequestMerged(event, projected);
+      await service.handleGitHubPullRequestMerged(event, projected);
 
       expect(eventPublisher.publish).toHaveBeenCalledTimes(1);
       const published = eventPublisher.publish.mock.calls[0]?.[0] as any;
       expect(published.payload.projectId).toBe(PROJECT_ID);
       expect(published.payload.notification).toMatchObject({
         eventType: NotificationEventType.PullRequestMerged,
-        entityId: ARTIFACT_ID,
-        entityType: EntityType.Artifact,
-        affectedEntities: [
-          { id: ARTIFACT_ID, type: EntityType.Artifact },
-          { id: PROJECT_ID, type: EntityType.Project },
-          { id: TASK_ID, type: EntityType.Task },
-        ],
+        entityId: EXTERNAL_RECORD_ID,
+        entityType: EntityType.ExternalRecord,
         payload: {
+          externalRecordId: EXTERNAL_RECORD_ID,
           repositoryName: 'hey-hey/api',
           pullRequestNumber: 12,
-          pullRequestTitle: 'Preserve accepted merge facts',
-          pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
-          mergedAt: '2026-08-18T18:00:00.000Z',
           actorLogin: 'octocat',
-          taskId: TASK_ID,
         },
       });
+      expect(published.payload.notification.payload.taskId).toBeUndefined();
       expect(published.aggregateId).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       );
     });
 
-    it('emits a project notification when the pull-request artifact is not available yet', async () => {
+    it('falls back to the project creator when the integration has none', async () => {
       const { prisma, eventPublisher, service } = createService();
       (prisma.db as any).integration = {
-        findFirst: jest.fn().mockResolvedValue({ createdBy: USER_ID }),
+        findFirst: jest.fn().mockResolvedValue({ createdBy: null }),
       };
       prisma.db.project.findFirst.mockResolvedValue({
         id: PROJECT_ID,
-        name: 'Hey Hey Project',
         createdBy: USER_ID_2,
       });
-      prisma.db.artifact.findFirst.mockResolvedValue(null);
 
-      await service.handleGitHubWebhookAcceptedEvent(buildGitHubMergeEvent());
-
-      expect(eventPublisher.publish).toHaveBeenCalledTimes(1);
-      const published = eventPublisher.publish.mock.calls[0]?.[0] as any;
-      expect(published.payload.notification).toMatchObject({
-        eventType: NotificationEventType.PullRequestMerged,
-        entityId: PROJECT_ID,
-        entityType: EntityType.Project,
-        affectedEntities: [{ id: PROJECT_ID, type: EntityType.Project }],
-        payload: {
-          repositoryName: 'hey-hey/api',
-          pullRequestNumber: 12,
-          pullRequestTitle: 'Preserve accepted merge facts',
-          pullRequestUrl: 'https://github.com/hey-hey/api/pull/12',
-          mergedAt: '2026-08-18T18:00:00.000Z',
-          actorLogin: 'octocat',
-        },
-      });
-      expect(published.payload.notification.payload.taskId).toBeUndefined();
-    });
-
-    it('falls back to the project creator and filters non-merge deliveries', async () => {
-      const { prisma, eventPublisher, service } = createService();
-      const integrationFindFirst = jest.fn().mockResolvedValue({
-        createdBy: null,
-      });
-      (prisma.db as any).integration = { findFirst: integrationFindFirst };
-      prisma.db.project.findFirst.mockResolvedValue({
-        id: PROJECT_ID,
-        name: 'Hey Hey Project',
-        createdBy: USER_ID_2,
-      });
-      prisma.db.artifact.findFirst.mockResolvedValue({
-        id: ARTIFACT_ID,
-        title: 'PR #12: Preserve accepted merge facts',
-        taskRelations: [],
-      } as any);
-
-      await service.handleGitHubWebhookAcceptedEvent(
-        buildGitHubMergeEvent({
-          payload: {
-            ...buildGitHubMergeEvent().payload,
-            action: 'opened',
-          },
-        }),
+      await service.handleGitHubPullRequestMerged(
+        buildGitHubMergeEvent(),
+        projected,
       );
-      expect(eventPublisher.publish).not.toHaveBeenCalled();
-      expect(integrationFindFirst).not.toHaveBeenCalled();
 
-      await service.handleGitHubWebhookAcceptedEvent(buildGitHubMergeEvent());
-      expect(eventPublisher.publish).toHaveBeenCalledTimes(1);
       expect(
         (eventPublisher.publish.mock.calls[0]?.[0] as any)?.payload.userId,
       ).toBe(USER_ID_2);

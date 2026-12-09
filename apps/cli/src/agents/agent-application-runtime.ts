@@ -1,3 +1,5 @@
+import { EntityConversationHandler } from './entity-conversation/entity-conversation.handler';
+import { ExternalRecordAgentHandler } from './external-record-agent/external-record-agent.handler';
 import type { RunStore } from '../run-store/run-store';
 import path from 'node:path';
 import { resolveJevLogsDir } from '../session/paths';
@@ -106,7 +108,18 @@ export class AgentApplicationRuntime {
       entityContextLoader: this.entityContextLoader,
     });
     const jevLogsDir = resolveJevLogsDir();
+    const entityConversation = new EntityConversationHandler({
+      auth: this.auth,
+      apiBaseUrl: dependencies.apiBaseUrl,
+      fetchImpl,
+      logger: dependencies.logger.child({ component: 'entity-conversation' }),
+    });
     this.promptTypeRegistry = new PromptTypeRegistry({
+      entityConversation,
+      externalRecordAgent: new ExternalRecordAgentHandler(
+        entityConversation.workflowAboutReader,
+        entityConversation.submissionTools,
+      ),
       createReportProxy: this.createReportProxy,
       runSubagentsTool: this.runSubagentsTool,
       taskMonitor: {
@@ -128,12 +141,6 @@ export class AgentApplicationRuntime {
         auth: this.auth,
         apiBaseUrl: dependencies.apiBaseUrl,
       }),
-      entityConversation: {
-        auth: this.auth,
-        apiBaseUrl: dependencies.apiBaseUrl,
-        fetchImpl,
-        logger: dependencies.logger.child({ component: 'entity-conversation' }),
-      },
     });
     this.baseSubmissionTools = [
       new CreateReportTool(this.createReportProxy, undefined, dependencies.logger),

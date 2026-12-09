@@ -373,6 +373,56 @@ describe('StateMachineApplicationRuntime', () => {
     await owners.applicationLifecycle.dispose();
   });
 
+  it('runs a monitor saved with the retired full-verification choice and keeps it out of saved state', async () => {
+    const owners = createTestLocalAgentServerRuntimeOwners();
+    temporaryDirectories.push(owners.dataDir);
+    const monitorId = '40000000-0000-4000-8000-000000000004';
+    const monitor = emptyLoadedMonitor(monitorId);
+    monitor.definition.launchPolicy.terminalSupervision.requireFullVerification = true;
+    vi.spyOn(TaskMonitorStartRuntime.prototype, 'readMonitor').mockResolvedValue(monitor);
+    await owners.stateMachineRuntime.start();
+
+    await owners.taskMonitorStateMachineInputAdapter.admit({
+      version: 1,
+      kind: 'task_monitor_command',
+      commandId: '10000000-0000-4000-8000-000000000001',
+      createdAt: '2026-08-07T00:00:00.000Z',
+      expiresAt: '2026-08-07T00:15:00.000Z',
+      organizationId: monitor.organizationId,
+      projectId: monitor.projectId,
+      target: { workItemType: 'TASK_MONITOR', workItemId: monitorId },
+      command: {
+        cause: 'START',
+        launchConfig: {
+          taskId: '70000000-0000-4000-8000-000000000007',
+          method: 'quick',
+          provider: 'codex',
+          model: 'gpt-5.6',
+          reasoningEffort: 'high',
+        },
+      },
+    });
+
+    // The store's strict decoder has the field set released CLIs have: mode and reviewRuntime.
+    await vi.waitFor(async () => {
+      await expect(owners.machineStore.findByInstanceId(monitorId)).resolves.toMatchObject({
+        snapshot: {
+          state: 'COMPLETED',
+          context: { terminalPolicy: { mode: 'AGENT_DECIDES' } },
+        },
+      });
+    });
+    const saved = await fs.readdir(owners.dataDir, { recursive: true, withFileTypes: true });
+    const contents = await Promise.all(
+      saved
+        .filter((entry) => entry.isFile())
+        .map((entry) => fs.readFile(path.join(entry.parentPath, entry.name), 'utf8')),
+    );
+    expect(contents.join('')).toContain('terminalPolicy');
+    expect(contents.join('')).not.toContain('requireFullVerification');
+    await owners.applicationLifecycle.dispose();
+  });
+
   it('awaits restoration and performs repeated starts only once', async () => {
     const owners = await createOwners();
     let release = (): void => undefined;

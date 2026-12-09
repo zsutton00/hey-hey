@@ -58,6 +58,7 @@ import { ConversationStatus } from '@hey-hey/contracts/api/models';
 import { OrganizationId, PlanId } from 'src/types';
 import { errorToLoggable } from 'src/utils/logging.util';
 import { DomainEventPublisher } from '../events/domain-event-publisher';
+import { GitHubMergeProjector } from '../../modules/external-records/github-merge-projector.service';
 import { EventRouter } from '../events/event-router';
 import {
   EventContextManager,
@@ -127,6 +128,7 @@ export class CoreProcessor implements OnModuleInit {
     @Optional() private notificationService?: NotificationService,
     @Optional()
     private projectReportSessionOutcome?: ProjectReportSessionOutcomeListener,
+    @Optional() private gitHubMergeProjector?: GitHubMergeProjector,
   ) {
     if (process.env.NODE_ENV !== 'test') {
       CoreProcessorSet.add(this);
@@ -767,8 +769,20 @@ export class CoreProcessor implements OnModuleInit {
           if (!isGitHubWebhookEvents(env.event)) {
             return;
           }
-          await this.notificationGenerationProcessor.handleGitHubWebhookAcceptedEvent(
-            env.event as GitHubWebhookAcceptedEvent,
+          const event = env.event as GitHubWebhookAcceptedEvent;
+          if (!this.gitHubMergeProjector) {
+            throw new Error(
+              'GitHubMergeProjector is not available; accepted GitHub merges cannot be projected',
+            );
+          }
+          const projected =
+            await this.gitHubMergeProjector.projectAcceptedMerge(event);
+          if (!projected) {
+            return;
+          }
+          await this.notificationGenerationProcessor.handleGitHubPullRequestMerged(
+            event,
+            projected,
           );
         },
       ],

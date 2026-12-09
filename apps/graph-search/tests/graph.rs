@@ -1152,6 +1152,71 @@ async fn hints_keep_weighted_connections_separate_from_origin_and_retire() -> an
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
+async fn external_record_endpoints_keep_their_type_across_the_edge_lifecycle() -> anyhow::Result<()>
+{
+    let f = Fixture::new(9400).await?;
+    let token = f.token(&f.scope.organization, vec![]);
+    let base = format!(
+        "/api/organizations/{}/projects/{}/agent-edges",
+        f.scope.organization, f.scope.project
+    );
+    let edge = json!({"id":id(9401),"sourceNodeId":id(9402),"sourceEntityType":"EXTERNAL_RECORD","targetNodeId":id(9403),"targetEntityType":"TASK","type":"RELATED_TO","reasoning":"Merged pull request implements the task"});
+    let (status, first) = f.call("POST", &base, &token, edge.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    assert_eq!(first["sourceEntityType"], "EXTERNAL_RECORD");
+    assert_eq!(first["targetEntityType"], "TASK");
+
+    let (status, replay) = f.call("POST", &base, &token, edge.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    assert_eq!(first, replay);
+
+    let (status, read) = f
+        .call("GET", &format!("{base}/{}", id(9401)), &token, Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["sourceEntityType"], "EXTERNAL_RECORD");
+    assert_eq!(read["targetEntityType"], "TASK");
+
+    let (status, list) = f.call("GET", &base, &token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["page"]["totalElements"], 1, "{list}");
+    let listed = list["content"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{list}");
+    assert_eq!(listed[0]["sourceEntityType"], "EXTERNAL_RECORD");
+    assert_eq!(listed[0]["targetEntityType"], "TASK");
+
+    for node in [9402, 9403] {
+        let (status, incident) = f
+            .call(
+                "POST",
+                &format!("{base}/incident-query"),
+                &token,
+                json!({"nodeIds":[id(node)],"types":["RELATED_TO"]}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{incident}");
+        let found = incident.as_array().unwrap();
+        assert_eq!(found.len(), 1, "{incident}");
+        assert_eq!(found[0]["sourceEntityType"], "EXTERNAL_RECORD");
+        assert_eq!(found[0]["targetEntityType"], "TASK");
+    }
+
+    let stored: (String, Vec<String>, bool) = sqlx::query_as(
+        "SELECT entity_type,labels,stub FROM graph.node WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+    )
+    .bind(&f.scope.organization)
+    .bind(&f.scope.project)
+    .bind(id(9402))
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(stored.0, "EXTERNAL_RECORD");
+    assert_eq!(stored.1, vec!["ExternalRecord".to_owned()]);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
 async fn incident_cleanup_preserves_system_provenance_in_both_directions() -> anyhow::Result<()> {
     let f = Fixture::new(9500).await?;
     let token = f.token(&f.scope.organization, vec![]);

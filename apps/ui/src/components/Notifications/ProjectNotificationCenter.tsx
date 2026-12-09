@@ -12,7 +12,7 @@ import {
   useTheme,
 } from "@mui/material";
 import React, { useState } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink } from "react-router-dom";
 import {
   usePreviewHost,
   type EntityPreviewRequest,
@@ -36,7 +36,6 @@ export const ProjectNotificationCenter: React.FC<
     null,
   );
   const previewHost = usePreviewHost();
-  const navigate = useNavigate();
 
   const {
     currentPullRequestMergedToast,
@@ -90,14 +89,6 @@ export const ProjectNotificationCenter: React.FC<
     if (currentPullRequestMergedToast) {
       popCurrentPullRequestMergedToast();
     }
-  };
-
-  const handleOpenPullRequest = (url: string): void => {
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
-
-  const handleOpenTask = (taskId: string): void => {
-    navigate(`/projects/${projectId}/tasks/${taskId}`);
   };
 
   const handlePreview = (sessionId: string): void => {
@@ -169,8 +160,6 @@ export const ProjectNotificationCenter: React.FC<
                   <NotificationItem
                     notification={currentPullRequestMergedToast.notification}
                     onAcknowledge={handlePullRequestMergedToastAcknowledge}
-                    onOpenPullRequest={handleOpenPullRequest}
-                    onOpenTask={handleOpenTask}
                   />
                 </Paper>
               ) : null}

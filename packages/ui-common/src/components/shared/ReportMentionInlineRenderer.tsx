@@ -1,5 +1,6 @@
 import { Stack } from "@mui/material";
 import React, { useContext } from "react";
+import { ReportType } from "../../api";
 import { ReportViewer } from "../Reports/ReportViewer";
 import { getReportPresentation } from "../Reports/reportConfig";
 import { useReport } from "../../data/hooks/useReport";
@@ -31,10 +32,19 @@ export const ReportMentionInlineRenderer: React.FC<
   const reportQuery = useReport(
     canLoadReport ? context?.organizationId : undefined,
     canLoadReport ? mention.entityId : undefined,
-    { enabled: canLoadReport }
+    { enabled: canLoadReport },
   );
 
-  if (!canLoadReport || reportQuery.isLoading || reportQuery.isFetching) {
+  // Reloading a visual's frame would shift the reply, so a loaded one stays on
+  // screen while it is refetched.
+  const keepsLoadedReport =
+    reportQuery.data?.reportType === ReportType.InlineVisual;
+
+  if (
+    !canLoadReport ||
+    reportQuery.isLoading ||
+    (reportQuery.isFetching && !keepsLoadedReport)
+  ) {
     return <MentionBadgeInner mention={mention} mode={mode} />;
   }
 

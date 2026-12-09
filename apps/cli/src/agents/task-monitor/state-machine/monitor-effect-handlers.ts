@@ -279,6 +279,9 @@ export class TaskMonitorLoadEffectHandler implements EffectHandler<
         cursor: loaded.definition.cursor,
         executionPlanLength: executionPlan.length,
       });
+      // Saved machine state takes only what the machine acts on. Prompt-only policy is read from
+      // the execution definition each time, so older CLIs can still decode this state.
+      const { mode, reviewRuntime } = loaded.definition.launchPolicy.terminalSupervision;
       return {
         status: 'succeeded',
         outcome: {
@@ -289,7 +292,7 @@ export class TaskMonitorLoadEffectHandler implements EffectHandler<
           executionPlan,
           cursor: loaded.definition.cursor,
           worktree: loaded.definition.launchPolicy.worktree ?? null,
-          terminalPolicy: loaded.definition.launchPolicy.terminalSupervision,
+          terminalPolicy: { mode, ...(reviewRuntime ? { reviewRuntime } : {}) },
           kindKey: loaded.definition.kind,
         },
       };
@@ -713,6 +716,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       evidence.monitor.reviewMode,
       decisionEffect,
       validation.value,
+      evidence.followUps,
     );
     if (refusal) {
       return refuse(refusal);

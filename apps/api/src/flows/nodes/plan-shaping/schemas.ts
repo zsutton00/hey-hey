@@ -11,7 +11,6 @@ import {
   QuestionsFeedbackPayloadSchema,
 } from 'src/generated/workflow-review.schemas';
 import { ExternalAgentActionSchemas } from 'src/types/flow-internal.types';
-import { FEATURE_SYNC_ACTIONS } from '../feature-sync/schemas';
 import {
   discrepancyListPayloadSchema,
   featureSyncDiscrepancySchema,
@@ -522,13 +521,14 @@ export const planShapingStepReviewActions: ExternalAgentActionSchemas = {
   },
 };
 
+export const FEATURE_SYNC_ACTIONS = {
+  NO_DISCREPANCY: 'NO_DISCREPANCY',
+  DISCREPANCY: 'DISCREPANCY',
+  REVISED: 'REVISED',
+} as const;
+
 /**
- * Zod schemas for the plan-shaping `feature-sync-analyze` EXTERNAL_AGENT
- * node — the head of the plan-from-design-doc graph. Mirrors
- * `featureSyncAnalyzeActions` from the task-anchored feature-sync flow,
- * reusing the shared `FEATURE_SYNC_ACTIONS` discriminators and the shared
- * `discrepancyListPayloadSchema` so the two flows speak the same wire
- * contract.
+ * Completion actions for the From Design Doc feature-sync analysis.
  *
  * - NO_DISCREPANCY: payload is optional/empty; the plan's declared
  *   structure matches the design doc, so the flow advances straight to

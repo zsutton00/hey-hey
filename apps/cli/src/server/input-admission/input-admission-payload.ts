@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { z as durable } from 'zod/v4';
 import { LocalPromptType, type AgentTrigger } from '@hey-hey/contracts/agent-bridge';
 import {
-  storedReviewEntryV19Schema,
-  storedTriggerFrameV19Schema,
-  type StoredDirectPromptTypeV19,
-  type StoredTriggerFrameV19,
-} from './storage-schema/v19';
+  storedReviewEntryV20Schema,
+  storedTriggerFrameV20Schema,
+  type StoredDirectPromptTypeV20,
+  type StoredTriggerFrameV20,
+} from './storage-schema/v20';
 import type { ReadableInputRecord } from './input-admission-codec';
 const id = z.string().uuid();
 export const collaborationPayloadSchema = z.object({
@@ -90,13 +90,14 @@ export interface RunFollowUpAdmission {
  * holds nothing else. When codegen adds a trigger type this fails typecheck until a new storage
  * version carries it, instead of rejecting the new input at runtime.
  */
+// A `workflow_input` is not a Run input: the conversation workflow store records it.
 type AdmittedDirectPromptType = Exclude<
   AgentTrigger['promptType'],
-  'start_run' | 'user_message' | 'session_monitor'
+  'start_run' | 'user_message' | 'session_monitor' | 'workflow_input'
 >;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const admittedPromptTypesAreStorable: Same<AdmittedDirectPromptType, StoredDirectPromptTypeV19> =
+const admittedPromptTypesAreStorable: Same<AdmittedDirectPromptType, StoredDirectPromptTypeV20> =
   true;
 
 /** Maps an already-verified, already-validated wire trigger into its stored v2 shape. */
@@ -104,22 +105,22 @@ export const toStoredTriggerFrame = (
   conversationId: string | null,
   signedEvent: AgentTrigger,
   validatedPayload: unknown,
-): StoredTriggerFrameV19 =>
-  storedTriggerFrameV19Schema.parse({
+): StoredTriggerFrameV20 =>
+  storedTriggerFrameV20Schema.parse({
     conversationId,
     signedEvent: durable.json().parse(signedEvent),
     event: {
       ...signedEvent,
       ...(validatedPayload !== undefined ? { payload: validatedPayload } : {}),
     },
-  }) as StoredTriggerFrameV19;
+  }) as StoredTriggerFrameV20;
 
 /** The replay check reads only the stored conversation and signed bytes, never the event. */
-export const storedSignedTriggerSchema = storedTriggerFrameV19Schema.pick({
+export const storedSignedTriggerSchema = storedTriggerFrameV20Schema.pick({
   conversationId: true,
   signedEvent: true,
 });
 
 /** Recognize the canonical shared Review entry point from the stored record, in any state. */
 export const isReviewAdmission = (record: ReadableInputRecord): boolean =>
-  record.kind === 'trigger_frame' && storedReviewEntryV19Schema.safeParse(record.payload).success;
+  record.kind === 'trigger_frame' && storedReviewEntryV20Schema.safeParse(record.payload).success;

@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider } from "@mui/material/styles";
 import i18n from "@hey-hey/ui-common/i18n";
+import { createHeyTheme } from "@hey-hey/ui-common/context";
 import type { AgentSessionDto } from "@hey-hey/ui-common/api";
 import LocalOnboardingPage from "./LocalOnboardingPage";
 
@@ -119,7 +120,7 @@ const renderPage = () => render(<Page />);
 const Page = () => (
   <QueryClientProvider client={new QueryClient()}>
     <I18nextProvider i18n={i18n}>
-      <ThemeProvider theme={createTheme()}>
+      <ThemeProvider theme={createHeyTheme("light")}>
         <MemoryRouter initialEntries={[`/projects/${projectId}/onboarding`]}>
           <Routes>
             <Route

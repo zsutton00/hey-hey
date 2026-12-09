@@ -1621,6 +1621,12 @@ WorkItemSectionReplaceOperation:
       minLength: 1
     content:
       $ref: "#/WorkItemChangeSetSectionValue"
+    expectedContentRevision:
+      type: string
+      description: >
+        Optional version check: the `contentRevision` the writer read. When the
+        stored section no longer has that revision, the write is refused with
+        409 `WORK_ITEM_SECTION_REVISION_CONFLICT`.
 
 WorkItemSectionClearOperation:
   type: object

@@ -21,7 +21,6 @@ import {
 import {
   createProjectReportCitationRuntime,
   readProjectReportCitationKey,
-  readProjectReportHeight,
   readProjectReportMention,
 } from "./projectReportCitationRuntime";
 import { readAuthoredBody } from "./projectReportBody";
@@ -34,6 +33,7 @@ import {
   type ProjectReportEvidenceReference,
   type ProjectReportPayload,
 } from "../../../api";
+import { readHtmlCssHeight } from "../../shared/htmlCssHeightRuntime";
 import { IsolatedHtmlCssDocument } from "../../shared/IsolatedHtmlCssDocument";
 import {
   ReportEntityMention,
@@ -138,7 +138,7 @@ export const ProjectReport: FC<ProjectReportProps> = ({
         event.source !== iframeRef.current.contentWindow
       )
         return;
-      const height = readProjectReportHeight(event.data, channelToken);
+      const height = readHtmlCssHeight(event.data, channelToken);
       if (height !== null) {
         setBodyHeight(height);
         return;

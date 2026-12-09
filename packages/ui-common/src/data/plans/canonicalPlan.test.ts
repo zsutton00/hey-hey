@@ -111,6 +111,27 @@ describe("composeCanonicalPlanAggregate", () => {
     },
   );
 
+  it("excludes direct Task Monitors from the Plan's stages", () => {
+    const descendants = [
+      stage("stage-1"),
+      { ...task("monitor-1", plan.id), type: "TASK_MONITOR" },
+    ];
+    const result = composeCanonicalPlanAggregate({ plan, descendants });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.aggregate.stages.map(({ stage }) => stage.id)).toEqual([
+        "stage-1",
+      ]);
+    }
+
+    expect(
+      composeCanonicalPlanAggregate({
+        plan,
+        descendants: [...descendants, task("invalid-child", plan.id)],
+      }).ok,
+    ).toBe(false);
+  });
+
   it("orders the Stage chain and preserves parallel Task eligibility", () => {
     const firstStage = stage("stage-1");
     const secondStage = stage("stage-2", [firstStage.id]);

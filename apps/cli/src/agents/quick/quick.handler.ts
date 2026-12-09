@@ -33,6 +33,7 @@ export const quickHandler: UserLaunchablePromptTypeHandler<LocalQuickPromptPaylo
   launchEntity: 'required',
   implementationReadiness: 'gated_and_clarifiable',
   graphResearchGuidance: true,
+  inlineVisualGuidance: true,
   epistemicCalibration: true,
   runnerKind: 'provider_session',
   providerSessionCountsForContext: true,

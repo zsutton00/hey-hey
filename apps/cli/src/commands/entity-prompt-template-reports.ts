@@ -25,13 +25,14 @@ export interface SelectableReport {
 }
 
 /**
- * Evaluation artifacts are retained but are not ordinary project knowledge, so a
- * template can never pull them in as saved context.
+ * Evaluation artifacts and inline visuals are retained but are not ordinary
+ * project knowledge, so a template can never pull them in as saved context.
  */
 export const TEMPLATE_EXCLUDED_REPORT_TYPES: ReadonlySet<string> = new Set([
   'EVAL_RUN',
   'EVAL_ATTEMPT',
   'EVAL_HUMAN_REVIEW',
+  'INLINE_VISUAL',
 ]);
 
 const REPORT_PATH_PATTERN = /^reports\.([A-Z][A-Z0-9_]*)\.latest(\.summary)?$/u;
@@ -139,7 +140,7 @@ export const buildReportValue = (
   report: SelectableReport,
   payload: ReportPayload,
 ): EntityPromptTemplateReportValue => {
-  const summary = payload.summary ?? '';
+  const summary = 'summary' in payload ? (payload.summary ?? '') : '';
   const body = formatReportBody(payload) ?? summary;
 
   return {

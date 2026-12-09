@@ -114,9 +114,11 @@ describe('ClaudeCodeSdkClient', () => {
       tempDirs.push(directory);
       const recordPath = join(directory, 'args.json');
       const script = createMockScript(`
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify(process.argv.slice(2)));
+const args = process.argv.slice(2);
+const promptFile = args[args.indexOf("--system-prompt-file") + 1];
+writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({ args, prompt: readFileSync(promptFile, "utf8") }));
 const rl = createInterface({ input: process.stdin });
 rl.on("line", () => {
   process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "replacement-session" }) + "\\n");
@@ -137,10 +139,12 @@ rl.on("line", () => {
         if (mode === 'control') await client.connectForControl(config);
         else await client.startSession(config);
         await vi.waitFor(() => {
-          const args = JSON.parse(readFileSync(recordPath, 'utf8')) as string[];
-          expect(args).toContain('--system-prompt');
-          expect(args[args.indexOf('--system-prompt') + 1]).toBe('platform prompt only');
-          expect(args).not.toContain('--append-system-prompt');
+          const { args, prompt } = JSON.parse(readFileSync(recordPath, 'utf8')) as {
+            args: string[];
+            prompt: string;
+          };
+          expect(prompt).toBe('platform prompt only');
+          expect(args).not.toContain('--append-system-prompt-file');
           expect(args).not.toContain('must not append');
           if (mode === 'control') expect(args).toContain('--resume');
         });
@@ -268,10 +272,12 @@ createInterface({ input: process.stdin }).on("line", () => {
       const recordPath = join(recordDirectory, 'launch.json');
       const providerPath = createMockScript(`
 import { createInterface } from "node:readline";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
 writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({
   execPath: process.execPath,
-  args: process.argv.slice(2),
+  args,
+  appendedPrompt: readFileSync(args[args.indexOf("--append-system-prompt-file") + 1], "utf8"),
   captureUrl: process.env.HEY_HEY_CAPTURE_URL,
   claudeConfigDir: process.env.CLAUDE_CONFIG_DIR ?? null,
   claudeCodeTmpdir: process.env.CLAUDE_CODE_TMPDIR ?? null,
@@ -286,6 +292,9 @@ rl.on("line", (line) => {
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, session_id: "contained-session" }) + "\\n");
 });
 `);
+      // A populated project's platform prompt is longer than Windows' 32,767-character
+      // command line, so it must reach Claude whole without riding on argv.
+      const platformPrompt = '## Platform "context"\n- item `with` quotes\n'.repeat(1000);
       const client = new ClaudeCodeSdkClient();
       client.setCommand(providerPath);
       client.onPermissionRequest(async () => ({
@@ -312,7 +321,7 @@ rl.on("line", (line) => {
         },
         allowedTools: ['Read'],
         builtinTools: ['Read'],
-        appendSystemPrompt: 'platform context',
+        appendSystemPrompt: platformPrompt,
         ...(resumeSessionId ? { resumeSessionId } : {}),
         workspaceContainment: {
           additionalDirectories: ['/allowed/other'],
@@ -332,6 +341,7 @@ rl.on("line", (line) => {
       const launch = JSON.parse(readFileSync(recordPath, 'utf8')) as {
         execPath: string;
         args: string[];
+        appendedPrompt: string;
         captureUrl: string;
         claudeConfigDir: string | null;
         claudeCodeTmpdir: string | null;
@@ -381,8 +391,8 @@ rl.on("line", (line) => {
       expect(launch.args).toContain('--allowedTools');
       expect(launch.args).toContain('Read');
       expect(launch.args).toContain('--tools');
-      expect(launch.args).toContain('--append-system-prompt');
-      expect(launch.args).toContain('platform context');
+      expect(launch.appendedPrompt).toBe(platformPrompt);
+      expect(launch.args.join(' ').length).toBeLessThan(8_000);
       if (resumeSessionId) {
         expect(launch.args).toContain('--resume');
         expect(launch.args).toContain(resumeSessionId);
