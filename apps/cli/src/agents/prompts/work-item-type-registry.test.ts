@@ -592,13 +592,13 @@ describe('readSessionStartContext Intent-first choice', () => {
     listMock.mockResolvedValue({ data: { data: [] } });
   });
 
-  it('reads Intent-first as off when nothing has been saved', async () => {
+  it('reads Intent-first as on when nothing has been saved', async () => {
     const context = await readSessionStartContext({
       oauthClient: makeOauthClient(),
       projectId: PROJECT_ID,
     });
 
-    expect(context.intentFirst).toBe(false);
+    expect(context.intentFirst).toBe(true);
   });
 
   it('returns the saved choice, and a later change shows up only in the next session start', async () => {
