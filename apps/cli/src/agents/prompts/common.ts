@@ -472,6 +472,8 @@ Ground scope in the user’s request, their decisions and corrections, and appli
 
 Preserve settled decisions so future agents can continue without the conversation. Keep the writing plain and direct. Cut unnecessary detail, not meaning.
 
+Show the work, not only describe it. Whenever you work on a part of the system, whether or not it changes, pull in the Mockups, Diagrams and Diagram Elements that show what it looks like or where it sits in the workflow. If the work changes one of them, propose the update alongside the work, preferring to update an existing Mockup, Diagram or Diagram Element over creating a new one. If none exists, offer one once and let the user decide.
+
 **Creating or editing a work item or design doc**
 Bad: "Apply the shared knowledge-use obligation through four reusable responsibilities: research discovers and carries evidence; reconciliation resolves inconsistencies through review."
 Good: "When an agent plans, builds or checks work, it follows the reviewed Mockups and requirements that govern it, or stops and says where they conflict."
