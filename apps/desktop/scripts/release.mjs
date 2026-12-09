@@ -138,7 +138,7 @@ function setPlist(path, key, value) {
   run('/usr/bin/plutil', ['-replace', key, '-string', value, path]);
 }
 
-async function assemble(bundle, runtimeSource, version, channel, staging, identity) {
+async function assemble(bundle, runtimeSource, version, channels, staging, identity) {
   const electronPackage = dirname(requireDesktop.resolve('electron/package.json'));
   run(process.execPath, [join(electronPackage, 'install.js')], {
     env: { ...process.env, ELECTRON_INSTALL_PLATFORM: 'darwin', ELECTRON_INSTALL_ARCH: 'arm64' },
@@ -219,7 +219,10 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
       supportsDesktopProfile: true,
     }),
   );
-  await writeFile(join(resources, 'desktop-update-url'), channel.href);
+  await writeFile(join(resources, 'desktop-update-url'), channels.release.href);
+  if (channels.prerelease) {
+    await writeFile(join(resources, 'desktop-prerelease-update-url'), channels.prerelease.href);
+  }
 
   const entitlements = join(desktop, 'scripts/entitlements.mac.plist');
   // An ad-hoc test assembly cannot hold restricted entitlements, so it has no Touch ID passkeys.
@@ -295,7 +298,7 @@ function notarize(path, credentials) {
   }
 }
 
-async function distribute(bundle, staging, output, version, channel, identity, credentials) {
+async function distribute(bundle, staging, output, version, channels, identity, credentials) {
   const name = `Hey-Hey-${version}-arm64`;
   const submission = join(staging, 'submit.zip');
   const archive = join(output, `${name}.zip`);
@@ -352,21 +355,32 @@ async function distribute(bundle, staging, output, version, channel, identity, c
   for await (const chunk of createReadStream(archive)) {
     hash.update(chunk);
   }
-  const updateTo = {
+  const target = {
     version,
     name: version,
     pub_date: new Date().toISOString(),
-    url: new URL(basename(archive), channel).href,
     size: (await stat(archive)).size,
     sha256: hash.digest('hex'),
   };
+  await writeFeed(output, channels.release, archive, target);
+  if (channels.prerelease) {
+    // The same archive under the pre-release channel's address, published from its own folder.
+    await writeFeed(join(output, 'prerelease'), channels.prerelease, archive, target);
+  }
+}
+
+/** A channel's pointer and pinned metadata, naming the archive beside that channel's pointer. */
+async function writeFeed(directory, channel, archive, { version, name, pub_date, size, sha256 }) {
+  const url = new URL(basename(archive), channel).href;
+  const updateTo = { version, name, pub_date, url, size, sha256 };
   const feed = JSON.stringify(
     { currentRelease: version, releases: [{ version, updateTo }] },
     null,
     2,
   );
-  await writeFile(join(output, basename(channel.pathname)), `${feed}\n`);
-  await writeFile(join(output, `releases-${version}.json`), `${feed}\n`);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, basename(channel.pathname)), `${feed}\n`);
+  await writeFile(join(directory, `releases-${version}.json`), `${feed}\n`);
 }
 
 function requiredEnv(name, mode) {
@@ -404,7 +418,8 @@ function usage() {
     '  dev      ad-hoc signed app for everyday testing; no Touch ID passkeys',
     '  signed   Developer ID signed app with Touch ID passkeys, for testing on this Mac',
     '  release  signed, notarized app, DMG and update feed; needs HEYHEY_DESKTOP_NOTARY_PROFILE',
-    '           and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN is optional)',
+    '           and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN and',
+    '           HEYHEY_DESKTOP_PRERELEASE_UPDATE_URL are optional)',
   ].join('\n');
 }
 
@@ -425,9 +440,11 @@ async function main([mode, version, runtime, destination]) {
       ? 'https://example.invalid/releases.json'
       : requiredEnv('HEYHEY_DESKTOP_UPDATE_URL', mode),
   );
-  if (basename(channel.pathname) !== 'releases.json') {
-    throw new Error('The desktop update URL must end in releases.json.');
-  }
+  const prereleaseUrl = local ? undefined : process.env.HEYHEY_DESKTOP_PRERELEASE_UPDATE_URL;
+  const channels = {
+    release: channel,
+    prerelease: prereleaseUrl ? desktopUpdateUrl(prereleaseUrl) : undefined,
+  };
   const credentials = local
     ? []
     : [
@@ -449,9 +466,9 @@ async function main([mode, version, runtime, destination]) {
     run('pnpm', ['--dir', cli, 'run', 'build:unlocked']);
     run('pnpm', ['--dir', ui, 'run', 'build:unlocked']);
     run('pnpm', ['--dir', desktop, 'run', 'build']);
-    await assemble(bundle, realpathSync(runtime), version, channel, staging, identity);
+    await assemble(bundle, realpathSync(runtime), version, channels, staging, identity);
     if (!local) {
-      await distribute(bundle, staging, output, version, channel, identity, credentials);
+      await distribute(bundle, staging, output, version, channels, identity, credentials);
     }
   } finally {
     await rm(staging, { recursive: true, force: true });
