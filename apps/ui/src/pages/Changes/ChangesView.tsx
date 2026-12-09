@@ -48,6 +48,7 @@ export function ChangesView({
     committed: parseAsString,
     placeKey: parseAsString,
     groupBy: parseAsString,
+    reportId: parseAsString,
     offset: parseAsInteger.withDefault(0),
   });
   const [selection, setSelection] = useState<{
@@ -100,6 +101,7 @@ export function ChangesView({
       key={record.report.id}
       projectId={projectId}
       record={record}
+      linked={record.report.id === filters.reportId}
       onSelect={handleSelect}
     />
   );
