@@ -169,30 +169,12 @@ describe('Task Monitor persisted execution definition boundary', () => {
       { status: 200 },
     );
 
-  it('persists transitive blockers, selects independent work, and unlocks the chain on retry', async () => {
-    const [a, b, c] = TASK_IDS;
-    const d = '91000000-0000-4000-8000-000000000010';
-    const e = '92000000-0000-4000-8000-000000000011';
-    const reason = 'The test process exited before writing its output.';
-    const source = definition(1);
-    const executionPlan = [
-      { ...source.executionPlan[0]!, taskId: a },
-      {
-        ...source.executionPlan[1]!,
-        taskId: b,
-        dependsOnTaskIds: [],
-        agentSessionId: AGENT_SESSION_ID,
-      },
-      { ...source.executionPlan[2]!, taskId: c, dependsOnTaskIds: [b] },
-      { ...source.executionPlan[2]!, taskId: d, dependsOnTaskIds: [c] },
-      { ...source.executionPlan[0]!, taskId: e, dependsOnTaskIds: [] },
-    ];
-    let stored: TaskMonitorExecutionDefinition = { ...source, executionPlan };
-    const statusById = new Map<string, string>([
-      [a, 'COMPLETED'],
-      [b, 'ACTIVE'],
-      [e, 'ACTIVE'],
-    ]);
+  /** A monitor served over the platform API, recording each definition the runtime writes. */
+  const servedMonitor = (
+    initial: TaskMonitorExecutionDefinition,
+    statusById: ReadonlyMap<string, string>,
+  ) => {
+    let stored = initial;
     const fetchImpl = fetchServingMonitorKinds({}, async (url, init) => {
       if (init?.method === 'PATCH') {
         const body: { sections: [{ content: TaskMonitorExecutionDefinition }] } = JSON.parse(
@@ -223,6 +205,35 @@ describe('Task Monitor persisted execution definition boundary', () => {
       authContext: createTestPlatformAuthContext(null, 'token'),
       logger: NOOP_LOGGER,
     });
+
+    return { runtime, stored: () => stored };
+  };
+
+  it('persists transitive blockers, selects independent work, and unlocks the chain on retry', async () => {
+    const [a, b, c] = TASK_IDS;
+    const d = '91000000-0000-4000-8000-000000000010';
+    const e = '92000000-0000-4000-8000-000000000011';
+    const reason = 'The test process exited before writing its output.';
+    const source = definition(1);
+    const executionPlan = [
+      { ...source.executionPlan[0]!, taskId: a },
+      {
+        ...source.executionPlan[1]!,
+        taskId: b,
+        dependsOnTaskIds: [],
+        agentSessionId: AGENT_SESSION_ID,
+      },
+      { ...source.executionPlan[2]!, taskId: c, dependsOnTaskIds: [b] },
+      { ...source.executionPlan[2]!, taskId: d, dependsOnTaskIds: [c] },
+      { ...source.executionPlan[0]!, taskId: e, dependsOnTaskIds: [] },
+    ];
+    const statusById = new Map<string, string>([
+      [a, 'COMPLETED'],
+      [b, 'ACTIVE'],
+      [e, 'ACTIVE'],
+    ]);
+    const served = servedMonitor({ ...source, executionPlan }, statusById);
+    const { runtime } = served;
     const coordinate = new TaskMonitorCoordinationEffectHandler(runtime, NOOP_LOGGER);
     const coordinateFrom = (from: TaskMonitorStartMonitor, cursor: number) =>
       ({
@@ -246,7 +257,7 @@ describe('Task Monitor persisted execution definition boundary', () => {
       status: 'succeeded',
       outcome: { type: 'WORK_SELECTED', taskId: e, cursor: 4 },
     });
-    expect(stored.executionPlan.map((node) => node.outcome)).toEqual([
+    expect(served.stored().executionPlan.map((node) => node.outcome)).toEqual([
       undefined,
       { status: 'FAILED', reason },
       { status: 'BLOCKED', failedTaskId: b, reason },
@@ -270,8 +281,8 @@ describe('Task Monitor persisted execution definition boundary', () => {
       status: 'succeeded',
       outcome: { type: 'WORK_SELECTED', taskId: b, cursor: 1 },
     });
-    expect(stored.executionPlan.some((node) => node.outcome)).toBe(false);
-    expect(stored.executionPlan[1]?.agentSessionId).toBeNull();
+    expect(served.stored().executionPlan.some((node) => node.outcome)).toBe(false);
+    expect(served.stored().executionPlan[1]?.agentSessionId).toBeNull();
 
     statusById.set(b, 'COMPLETED');
     statusById.set(c, 'ACTIVE');

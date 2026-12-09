@@ -5424,7 +5424,7 @@ export class Run {
           completedAssistantMessageId: turn.completedAssistantMessageId,
           reports: finalizedReports.map(({ reportId, reportType }) => ({ reportId, reportType })),
           settledAt: new Date().toISOString(),
-          failureReason: turn.failureReason ?? failureReason,
+          failureReason: turn.failureReason ?? failureReason ?? null,
         });
       }
       if (this.activeTurnInput)
