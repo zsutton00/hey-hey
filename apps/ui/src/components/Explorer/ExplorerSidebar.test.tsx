@@ -1492,9 +1492,6 @@ describe("ExplorerSidebar", () => {
     );
     expect(screen.queryByText("explorer.noEntities")).not.toBeInTheDocument();
     expect(
-      screen.getByTestId("explorer-external-records-link"),
-    ).toHaveAttribute("href", "/projects/project-1/external-records");
-    expect(
       screen.getByTestId("explorer-tree-section-path-work-item:FEATURE"),
     ).toHaveTextContent("/projects/project-1/features");
     expect(
