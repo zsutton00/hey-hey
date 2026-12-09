@@ -1,12 +1,16 @@
 import { SPLASH_DURATION_MS, SPLASH_TIMEOUT_MS } from '../splash-gate.ts';
 import type { StartupApi, StartupDetails } from '../startup-bridge.ts';
-import { formatElapsed, type StartupStep, type StartupView } from '../startup-view.ts';
+import type { StartupStep, StartupView, StepId } from '../startup-view.ts';
 
 declare global {
   interface Window {
     heyheyStartup: StartupApi;
   }
 }
+
+/** Time for the bar to cover about 60% of a step that reports no amount. */
+const STEP_PACE_MS = 15_000;
+const BAR_TICK_MS = 200;
 
 const STATUS_TEXT: Record<StartupStep['status'], string> = {
   complete: 'Complete',
@@ -48,43 +52,20 @@ function byId<T extends HTMLElement>(id: string, type: new () => T): T {
 const api = window.heyheyStartup;
 const heading = byId('heading', HTMLHeadingElement);
 const stepList = byId('steps', HTMLOListElement);
+const bar = byId('bar', HTMLProgressElement);
 const details = byId('details', HTMLElement);
+const actions = byId('actions', HTMLElement);
 const retry = byId('retry', HTMLButtonElement);
 const cleanUp = byId('clean-up', HTMLButtonElement);
-const showDetails = byId('startup-details', HTMLButtonElement);
 const splash = byId('splash', HTMLElement);
 const progress = byId('progress', HTMLElement);
 const windowTitle = byId('window-title', HTMLElement);
 let playback: ReturnType<typeof setTimeout> | undefined;
 let watchdog: ReturnType<typeof setTimeout> | undefined;
-let detailsOpen = false;
 let latest: StartupView | null = null;
 let detailsRequest = 0;
-let runningSince: number | undefined;
-let elapsedTimer: ReturnType<typeof setInterval> | undefined;
-
-function elapsedText(startedAt: number): string {
-  return `Elapsed ${formatElapsed(Date.now() - startedAt)}`;
-}
-
-/** Moves only the running row's elapsed text, so the live list is not rebuilt every second. */
-function tickElapsed(): void {
-  const node = stepList.querySelector<HTMLElement>('.step-elapsed');
-  if (node && runningSince !== undefined) {
-    node.textContent = elapsedText(runningSince);
-  }
-}
-
-function followRunningStep(startedAt: number | undefined): void {
-  runningSince = startedAt;
-  if (startedAt === undefined) {
-    clearInterval(elapsedTimer);
-    elapsedTimer = undefined;
-    return;
-  }
-  elapsedTimer ??= setInterval(tickElapsed, 1_000);
-}
-
+let runningStep: StepId | null = null;
+let runningSince = 0;
 function renderSteps(view: StartupView): void {
   stepList.replaceChildren(
     ...view.steps.map((step) => {
@@ -105,15 +86,40 @@ function renderSteps(view: StartupView): void {
       if (note) {
         item.append(element('span', 'step-note', note));
       }
-      if (step.startedAt !== undefined) {
-        const elapsed = element('span', 'step-elapsed', elapsedText(step.startedAt));
-        // Hidden from assistive technology: announcing every tick would drown the step changes.
-        elapsed.setAttribute('aria-hidden', 'true');
-        item.append(elapsed);
-      }
       return item;
     }),
   );
+}
+
+/** How far into its own share of the bar the running step has got, from 0 to 1. */
+function stepFraction(view: StartupView, stepId: StepId): number {
+  if (stepId === 'model' && view.downloadFraction !== null) {
+    return Math.min(view.downloadFraction, 1);
+  }
+  // No step but the download reports an amount, so keep moving, ever slower, short of the end.
+  const elapsed = Date.now() - runningSince;
+  return 0.95 * (1 - Math.exp(-elapsed / STEP_PACE_MS));
+}
+
+/** Completed steps plus the running step's share. It never moves backwards within an attempt. */
+function renderBar(view: StartupView): void {
+  const completed = view.steps.filter((step) => step.status === 'complete').length;
+  const current = view.steps.find((step) => step.status === 'current');
+  if (current && current.id !== runningStep) {
+    runningStep = current.id;
+    runningSince = Date.now();
+  }
+  const fraction = current ? stepFraction(view, current.id) : 0;
+  bar.value = Math.max(bar.value, (completed + fraction) / view.steps.length);
+  bar.setAttribute(
+    'aria-valuetext',
+    `${String(completed)} of ${String(view.steps.length)} steps complete`,
+  );
+}
+
+function resetBar(): void {
+  bar.value = 0;
+  runningStep = null;
 }
 
 function row(list: HTMLDListElement, term: string, value: string): void {
@@ -127,14 +133,6 @@ async function copyPrompt(status: HTMLElement): Promise<void> {
 function renderDetails(shown: StartupDetails): void {
   const failure = shown.view.failure;
   if (!failure) {
-    const facts = element('dl');
-    if (shown.view.stage) {
-      row(facts, 'Current activity', shown.view.stage);
-    }
-    if (shown.view.progress) {
-      row(facts, 'Download', shown.view.progress);
-    }
-    details.replaceChildren(facts);
     return;
   }
 
@@ -182,45 +180,44 @@ function showProgress(): void {
   windowTitle.hidden = false;
 }
 
-function setDetailsOpen(open: boolean): void {
-  detailsOpen = open;
-  details.hidden = !open;
-  showDetails.setAttribute('aria-expanded', String(open));
-  showDetails.textContent = open ? 'Hide startup details' : 'View startup details';
-}
-
 function render(view: StartupView): void {
   const newFailure = view.failure && latest?.failure?.attemptId !== view.failure.attemptId;
+  if (latest?.failure && !view.failure) {
+    resetBar();
+  }
   latest = view;
   if (newFailure || (view.failure && !splash.hidden)) {
     showProgress();
-    setDetailsOpen(true);
     renderDetails({ view, prompt: null });
   }
   heading.textContent = view.heading;
   renderSteps(view);
-  followRunningStep(view.steps.find((step) => step.startedAt !== undefined)?.startedAt);
-  retry.hidden = view.failure === null;
+  renderBar(view);
+  bar.toggleAttribute('data-running', !view.failure && !view.ready);
+  details.hidden = view.failure === null;
+  actions.hidden = view.failure === null;
   cleanUp.hidden = !view.failure?.canCleanUp;
-  if (detailsOpen) {
-    if (view.failure) {
-      void refreshDetails();
-    } else {
-      detailsRequest++;
-      renderDetails({ view, prompt: null });
-    }
+  if (view.failure) {
+    void refreshDetails();
+  } else {
+    detailsRequest++;
   }
 }
 
 async function refreshDetails(): Promise<void> {
   const request = ++detailsRequest;
   const shown = await api.showDetails();
-  if (detailsOpen && request === detailsRequest) {
+  if (request === detailsRequest) {
     renderDetails(shown);
   }
 }
 
 api.onView(render);
+setInterval(() => {
+  if (latest && !latest.failure && !latest.ready) {
+    renderBar(latest);
+  }
+}, BAR_TICK_MS);
 if (new URLSearchParams(location.search).has('splash')) {
   const coffee = byId('coffee', HTMLImageElement);
   splash.hidden = false;
@@ -252,15 +249,3 @@ if (new URLSearchParams(location.search).has('splash')) {
 }
 retry.addEventListener('click', () => void api.retry());
 cleanUp.addEventListener('click', () => void api.cleanUpAndRetry());
-showDetails.addEventListener('click', async () => {
-  setDetailsOpen(!detailsOpen);
-  if (detailsOpen) {
-    if (latest && !latest.failure) {
-      renderDetails({ view: latest, prompt: null });
-    } else {
-      await refreshDetails();
-    }
-  } else {
-    detailsRequest++;
-  }
-});

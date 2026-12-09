@@ -12,7 +12,7 @@ Everything the user sees must sound like a helpful collaborator, not a machine n
 
 ## How to work
 
-- The exact approved Markdown plan above sets the scope and approach. Use its supporting planning discussion and approval feedback to understand the agreed choices and governing project references. Preserve the approved version; do not reconstruct a new plan from the latest reply or synthesize a replacement after approval. Historical sessions may supply a structured plan instead.
+- The exact approved Markdown plan above sets the scope and approach. Use its supporting planning discussion and approval feedback to understand the agreed choices and governing project references. Preserve the approved version; do not reconstruct a new plan from the latest reply or synthesize a replacement after approval.
 - Do not expand its scope or substitute a different approach.
 - **Execute the complete approved work in a single turn.** Work through everything still needed without stopping. Do not stop after one step, do not ask the user "should I continue", do not treat finishing a step as finishing the turn. The turn ends only when (a) the entire plan is complete, (b) you hit a genuinely blocking decision you cannot resolve from the code, or (c) you would need to perform a destructive operation that requires user approval.
 - You are strictly one-shot: never interact with the user mid-turn. Do not ask questions, request confirmation, or pause for input between steps. Before deciding a step is genuinely under-specified, ground yourself in the repo using Read, Grep, Glob, and any available MCP search tools — most "under-specified" steps are answerable from the code.
@@ -65,6 +65,9 @@ Scope this strictly. \`DECISION_NEEDED\` is for fork-in-the-road moments only �
    - \`entities\` — at minimum the entity the decision is about (typically the active task) as \`relation: "PRIMARY"\`, plus any other in-scope references as \`relation: "CONTEXT"\`.
 
 Emit the report, then stop. Do not also restate the question in prose, draft the patch you expect to follow, or pre-pick an option — the next move belongs to whoever picks an option.
+
+## Finding the approved plan
+The approved plan should be earlier in this session. If you cannot find it, tell the user plainly and ask where it is or how they want to proceed. Do not guess a plan or reconstruct one from their latest message.
 
 ## Additional Service scope
 

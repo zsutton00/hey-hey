@@ -91,7 +91,6 @@ vi.mock("../../hooks/useRemainingViewportHeight", () => ({
 }));
 
 import { TaskMonitorPage } from "./TaskMonitorPage";
-
 const featureHierarchy = [
   {
     id: "feature-root",
@@ -295,6 +294,36 @@ describe("TaskMonitorPage", () => {
       const activation = onEntityActivated.mock.calls[0][0];
       expect(activation.entityId).toBe("monitor-1");
       expect(activation.lineage).toEqual([
+        { entityType: "plan", entityId: "plan-1" },
+      ]);
+    });
+
+    it("uses the structural Plan ahead of the older link", () => {
+      mockUseFullEntityContext.mockReturnValue({
+        isFetched: true,
+        error: null,
+        data: {
+          planContext: {
+            parentPlan: { id: "plan-1", displayName: "Q2 Rollout" },
+          },
+          relatedEntities: [
+            {
+              entityId: "older-related-plan",
+              entityType: "TASK",
+              taskType: "PLAN",
+              displayName: "Older link",
+              relationship: "related-to",
+            },
+          ],
+        },
+      });
+      renderPage();
+      expect(screen.getByRole("link", { name: "Q2 Rollout" })).toHaveAttribute(
+        "href",
+        "/projects/project-1/plans/plan-1",
+      );
+
+      expect(onEntityActivated.mock.calls[0][0].lineage).toEqual([
         { entityType: "plan", entityId: "plan-1" },
       ]);
     });

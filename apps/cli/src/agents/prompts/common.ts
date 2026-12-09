@@ -20,6 +20,7 @@ import {
 import type { AgentProviderId } from '../providers/provider-config';
 import { selectGpt56EpistemicCalibration } from './epistemic-calibration';
 import { selectGraphResearchGuidance } from './graph-research';
+import { selectInlineVisualGuidance } from './inline-visual';
 import type { PlatformPromptContext } from './platform-prompt-context';
 
 type AgentWorkflowContext = LocalFinalAssessmentPromptPayload['context'];
@@ -589,6 +590,7 @@ export function buildPlatformSystemPrompt(
 
   const calibration = context ? selectGpt56EpistemicCalibration(context) : null;
   const graphResearch = context ? selectGraphResearchGuidance(context) : null;
+  const inlineVisual = context ? selectInlineVisualGuidance(context) : null;
 
   return [
     primer,
@@ -610,6 +612,7 @@ export function buildPlatformSystemPrompt(
     providerDefersMcpTools(options?.provider) ? deferredMcpTools : null,
     consultGraphBeforeAsking,
     graphResearch,
+    inlineVisual,
     options?.maturity === ProjectMaturity.TakingShape ? takingShapeGuidance : null,
     topologyIsImplementationWork,
     options?.intentFirst ? intentFirstGuidance : null,
@@ -672,3 +675,7 @@ export const topologyContext = `## Entity topology
 When a change at one level has consequences at another — a task completion that satisfies a feature requirement, an implementation decision that constrains sibling tasks, a pattern that should propagate to a parent feature — propose updates at every level where the change is genuinely meaningful. Travel outward from the point of change: start with the entity itself, then its direct feature, then upward and laterally through the hierarchy. Stop when further propagation adds no new information.
 
 If the topology returned by \`get_context\` does not reveal features or tasks you believe are relevant (features can be interdependent without sharing a root), use \`unified_search\` to find them before finalizing your proposals.`;
+
+/** Shared by Review and the Task Monitor so both draw the same line. */
+export const MINOR_PROBLEM_DEFINITION =
+  'A problem is minor when it would almost never happen or would cost little when it does; a rare problem with a serious cost, such as lost data or exposed information, is not minor, nor is a miss of a limit or case the task or a requirement asks for by name.';

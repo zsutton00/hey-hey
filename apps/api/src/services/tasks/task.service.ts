@@ -11,7 +11,15 @@ import {
   validateDiagramSections,
 } from './diagram-metadata';
 import { assertTaskMonitorMatchesKind } from './task-monitor-kind';
-import { TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY } from './task-monitor-execution-definition.validator';
+import {
+  assertWorkItemSectionRevision,
+  workItemSectionContentRevision,
+} from './work-item-section-revision';
+import {
+  TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+  validateTaskMonitorExecutionDefinitionContent,
+} from './task-monitor-execution-definition.validator';
+import { settleProposedTaskMonitorFollowUps } from './task-monitor-follow-up-outcomes';
 import {
   diagramGroupMemberKey,
   formatDiagramGroupsIssues,
@@ -296,6 +304,12 @@ interface GraphAggregateRoot {
 
 export type TaskSectionField = string;
 
+interface TaskSectionUpdate {
+  key: TaskSectionField;
+  content: string;
+  expectedContentRevision?: string;
+}
+
 type TaskSectionRecord = WorkItemSectionRecord & { taskId: string };
 
 type TaskSectionCreatePayload = {
@@ -456,12 +470,12 @@ export class TaskService {
     projectId: string,
     sections?: WorkItemSectionInput[],
     taskType: WorkItemTypeKey = WORK_ITEM_TYPE_KEYS.Standard,
-  ): Array<{ key: TaskSectionField; content: string }> {
+  ): TaskSectionUpdate[] {
     if (!sections || sections.length === 0) {
       return [];
     }
 
-    const updates: Array<{ key: TaskSectionField; content: string }> = [];
+    const updates: TaskSectionUpdate[] = [];
     for (const section of sections) {
       const key = section.key as TaskSectionField;
       if (!this.isAllowedTaskSectionKey(key, taskType, projectId)) {
@@ -482,6 +496,9 @@ export class TaskService {
           section.content,
           projectId,
         ),
+        ...(section.expectedContentRevision === undefined
+          ? {}
+          : { expectedContentRevision: section.expectedContentRevision }),
       });
     }
 
@@ -1216,7 +1233,11 @@ export class TaskService {
     tx: Prisma.TransactionClient,
     organizationId: OrganizationId,
     taskId: TaskId,
-    updates: Array<{ key: TaskSectionField; content: string | null }>,
+    updates: Array<{
+      key: TaskSectionField;
+      content: string | null;
+      expectedContentRevision?: string;
+    }>,
     options?: {
       updateOriginalArtifact?: boolean;
       taskTypeOverride?: WorkItemTypeKey;
@@ -1355,6 +1376,17 @@ export class TaskService {
     }
 
     const updateKeys = updates.map((update) => update.key);
+    const revisionChecks = updates.filter(
+      (update) => update.expectedContentRevision !== undefined,
+    );
+    const writesMonitorDefinition =
+      effectiveTaskType === WORK_ITEM_TYPE_KEYS.TaskMonitor &&
+      updateKeys.includes(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY);
+    // Holding the row keeps the stored content read below current until this
+    // write commits, for the revision check and the monitor's own rules.
+    if (revisionChecks.length > 0 || writesMonitorDefinition) {
+      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId} FOR UPDATE`;
+    }
     const sections = await tx.taskSection.findMany({
       where: {
         taskId,
@@ -1370,6 +1402,24 @@ export class TaskService {
     const sectionMap = new Map(
       sections.map((section) => [section.key, section]),
     );
+    for (const { key, expectedContentRevision } of revisionChecks) {
+      assertWorkItemSectionRevision({
+        taskId,
+        key,
+        expectedContentRevision: expectedContentRevision!,
+        storedContent: sectionMap.get(key)?.materializedMarkdown,
+      });
+    }
+    if (writesMonitorDefinition) {
+      updates = await this.settleNewlyProposedFollowUps(
+        tx,
+        organizationId,
+        taskId,
+        updates,
+        sectionMap.get(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY)
+          ?.materializedMarkdown,
+      );
+    }
     await this.assertMonitorNodesMatchKind(tx, {
       organizationId,
       projectId,
@@ -2448,6 +2498,9 @@ export class TaskService {
         key: section.key,
         order: section.order,
         materializedMarkdown: section.materializedMarkdown ?? '',
+        contentRevision: workItemSectionContentRevision(
+          section.materializedMarkdown,
+        ),
         materializedProposalId:
           provenanceByTaskAndSection.get(section.taskId)?.get(section.key) ??
           '',
@@ -5770,6 +5823,61 @@ export class TaskService {
       executionDefinitionContent: params.executionDefinitionContent,
       storedExecutionDefinitionContent: params.storedExecutionDefinitionContent,
     });
+  }
+
+  /**
+   * A save that points follow-ups at a Bug or Task proposal that has already
+   * been decided (a user's own proposal is often approved as it is created)
+   * settles them in the same write: CONVERTED when approved, plain OPEN when
+   * rejected. The monitor row is held, so a decision recorded afterwards sees
+   * this save and one recorded before is seen by it.
+   */
+  private async settleNewlyProposedFollowUps<
+    Update extends { key: TaskSectionField; content: string | null },
+  >(
+    tx: Prisma.TransactionClient,
+    organizationId: OrganizationId,
+    monitorId: TaskId,
+    updates: Update[],
+    storedContent: string | null | undefined,
+  ): Promise<Update[]> {
+    const index = updates.findLastIndex(
+      (update) => update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+    );
+    const content = updates[index]?.content;
+    if (content === null || content === undefined) {
+      return updates;
+    }
+    // Structural problems are reported by the section validator.
+    const next = validateTaskMonitorExecutionDefinitionContent(content);
+    if (!next.success || next.value.followUps === undefined) {
+      return updates;
+    }
+    const stored = storedContent
+      ? validateTaskMonitorExecutionDefinitionContent(storedContent)
+      : undefined;
+
+    const settled = await settleProposedTaskMonitorFollowUps({
+      tx,
+      organizationId,
+      stored: stored?.success ? (stored.value.followUps ?? []) : [],
+      next: next.value.followUps,
+    });
+    if (settled.settledIds.length === 0) {
+      return updates;
+    }
+
+    this.logger.log('Settled follow-ups pointed at a decided proposal', {
+      monitorId,
+      followUpIds: settled.settledIds,
+    });
+    const settledContent = JSON.stringify({
+      ...next.value,
+      followUps: settled.followUps,
+    });
+    return updates.map((update, position) =>
+      position === index ? { ...update, content: settledContent } : update,
+    );
   }
 
   private async reconcileDiagramGroupsUpdate(

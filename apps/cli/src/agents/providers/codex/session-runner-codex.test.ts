@@ -2186,6 +2186,42 @@ describe('session-runner-codex', () => {
     }
   });
 
+  it('starts a record discussion with the default Codex system prompt', async () => {
+    const runner = new CodexAgentSessionRunner({
+      localAgentEndpoint,
+      submissionToolRegistry,
+      runStore: makeRunStore(),
+      repoStore: makeRepoStore(),
+      oauthClient: createProviderTestOAuthClient(),
+    });
+
+    await runner.runPrompt({
+      session: makeSession({
+        config: {
+          type: 'EXTERNAL_RECORD_AGENT',
+          version: 'v1',
+          model: 'gpt-5.4',
+          externalRecordId: 'record-1',
+          recordType: 'GITHUB_PULL_REQUEST',
+          launchRevision: 1,
+        },
+      }),
+      prompt: 'What changed in this pull request?',
+      mcpToolUseCase: 'general',
+      additionalAllowedTools: ['get_external_record_current_source'],
+    });
+
+    expect(buildMcpServerConfigMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ conversationId: 'conv-1' }),
+      { useCase: 'general', additionalTools: ['get_external_record_current_source'] },
+    );
+    expect(sdkStartSessionMock).toHaveBeenCalledTimes(1);
+    const launch = sdkStartSessionMock.mock.calls[0]?.[0];
+    expect(launch).not.toHaveProperty('baseInstructions');
+    expect(launch.prompt).toContain('## Platform Primer');
+  });
+
   it('resolves the persisted Entity Conversation pilot selection once', () => {
     expect(resolveCodexPlatformPromptDeliveryMode(undefined)).toBe('initial-prefix');
     expect(

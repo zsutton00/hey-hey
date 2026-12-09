@@ -31,6 +31,7 @@ fragment WorkItemSectionFields on WorkItemSection {
   key
   order
   materializedMarkdown
+  contentRevision
   materializedProposalId
   crdtSnapshotSeq
 }
@@ -54,6 +55,7 @@ fragment WorkItemEdgeFields on WorkItemEdge {
   predicate
   actionLabel
   transitionRole
+  messageOrder
   reasoning
   origin
   createdBySessionId

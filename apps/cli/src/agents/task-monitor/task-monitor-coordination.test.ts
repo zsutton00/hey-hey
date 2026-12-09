@@ -24,6 +24,7 @@ const evidence = (
       reasoningEffort: 'high',
     },
   },
+  followUps: [],
   planGuidance: null,
   selectedTask: {
     executionIndex: 0,
@@ -45,6 +46,7 @@ const evidence = (
   selectedSession: null,
   releasedTurn: null,
   reports: [],
+  earlierReportsOmitted: false,
   ...overrides,
 });
 

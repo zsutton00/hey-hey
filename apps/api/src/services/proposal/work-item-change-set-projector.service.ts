@@ -1634,6 +1634,7 @@ export class WorkItemChangeSetProjectorService {
       predicate: edge.predicate ?? null,
       actionLabel: edge.actionLabel ?? null,
       transitionRole: edge.transitionRole ?? null,
+      messageOrder: edge.messageOrder ?? null,
       reasoning: edge.reasoning,
       metadata: edge.metadata ?? null,
       deleted: false,
@@ -1759,7 +1760,7 @@ export class WorkItemChangeSetProjectorService {
             break;
           }
           case 'workItem.create':
-            this.applyCreate(operation, state);
+            this.applyCreate(operation, index, state);
             break;
           case 'workItem.update':
             this.applyUpdate(operation, state, outcomes);
@@ -1828,6 +1829,7 @@ export class WorkItemChangeSetProjectorService {
 
   private applyCreate(
     operation: WorkItemCreateOperation,
+    operationIndex: number,
     state: ProjectionState,
   ): void {
     const key = this.identityKey(operation.ref);
@@ -1846,6 +1848,7 @@ export class WorkItemChangeSetProjectorService {
       sections: withDiagramDefaults(operation.type ?? 'STANDARD').map(
         (section) => ({ key: section.key, content: section.content }),
       ),
+      creationIndex: operationIndex,
       deleted: false,
     };
     state.nodes.set(key, node);
@@ -1998,6 +2001,8 @@ export class WorkItemChangeSetProjectorService {
         'transitionRole' in operation
           ? (operation.transitionRole ?? null)
           : null,
+      messageOrder:
+        'messageOrder' in operation ? (operation.messageOrder ?? null) : null,
       reasoning: operation.reasoning ?? null,
       metadata: operation.metadata ?? null,
       deleted: false,
@@ -2047,6 +2052,13 @@ export class WorkItemChangeSetProjectorService {
     ) {
       edge.transitionRole = null;
     }
+    if (
+      operation.category !== undefined &&
+      operation.category !== 'flow' &&
+      !Object.prototype.hasOwnProperty.call(operation, 'messageOrder')
+    ) {
+      edge.messageOrder = null;
+    }
     if (operation.category !== undefined) edge.category = operation.category;
     if (Object.prototype.hasOwnProperty.call(operation, 'direction')) {
       edge.direction = operation.direction ?? undefined;
@@ -2059,6 +2071,9 @@ export class WorkItemChangeSetProjectorService {
     }
     if (Object.prototype.hasOwnProperty.call(operation, 'transitionRole')) {
       edge.transitionRole = operation.transitionRole ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(operation, 'messageOrder')) {
+      edge.messageOrder = operation.messageOrder ?? null;
     }
     if (Object.prototype.hasOwnProperty.call(operation, 'reasoning')) {
       edge.reasoning = operation.reasoning ?? null;

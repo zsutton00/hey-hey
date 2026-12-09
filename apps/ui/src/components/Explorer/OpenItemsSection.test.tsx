@@ -2580,6 +2580,74 @@ describe("OpenItemsSection", () => {
     expect(getEntityColorsMock).toHaveBeenCalledWith("CONTRACT");
   });
 
+  it.each([
+    ["plan", 1, "/plans/PLAN_ID/task-monitor/"],
+    ["stage", 1, "/plans/PLAN_ID/stages/STAGE_ID/task-monitor/"],
+    ["unresolved", 0, "/tasks/"],
+  ] as const)(
+    "opens a monitor from its saved %s context",
+    async (source, depth, path) => {
+      const planId = "8013eea4-4c54-5f6a-ae42-d9188e822bf7";
+      const stageId = "2f04f098-401f-5a69-9a62-0a25b49092cd";
+      const monitorId = "e8a970e8-3ee8-5d4f-a62e-d273e23779ab";
+      const lineage = [
+        ...(source !== "unresolved"
+          ? [{ entityType: "plan", entityId: planId }]
+          : []),
+        ...(source === "stage"
+          ? [{ entityType: "plan_stage", entityId: stageId }]
+          : []),
+      ];
+      localStorage.setItem(
+        "open-items:v1:project-1",
+        JSON.stringify({
+          version: 1,
+          items: [
+            {
+              entityType: "task",
+              entityId: planId,
+              presentation: {
+                kind: "task",
+                taskType: "PLAN",
+                label: "Release Plan",
+              },
+            },
+            {
+              entityType: "task",
+              entityId: monitorId,
+              lineage,
+              presentation: {
+                kind: "task",
+                taskType: "TASK_MONITOR",
+                label: "Release Monitor",
+              },
+            },
+          ],
+        }),
+      );
+      render(
+        <MemoryRouter>
+          <OpenItemsProvider
+            organizationId="org-1"
+            userId={openItemsTestUserId()}
+            projectId="project-1"
+          >
+            <OpenItemsSection organizationId="org-1" projectId="project-1" />
+          </OpenItemsProvider>
+        </MemoryRouter>,
+      );
+
+      const row = await screen.findByTestId(`open-item-task-${monitorId}`);
+      expect(row).toHaveAttribute("data-depth", String(depth));
+      expect(within(row).getByRole("link")).toHaveAttribute(
+        "href",
+        "/projects/project-1" +
+          path.replace("PLAN_ID", planId).replace("STAGE_ID", stageId) +
+          monitorId,
+      );
+    },
+  );
+
   describe("Task Monitor row status", () => {
     const monitorId = "e8a970e8-3ee8-5d4f-a62e-d273e23779ab";
 

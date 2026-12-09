@@ -120,6 +120,7 @@ import { buildEntityConversationPath } from "../../pages/AgentSession/entityConv
 import {
   buildPlanAgentSessionPath,
   buildPlanStepPath,
+  buildPlanTaskMonitorPath,
 } from "../../pages/Plan/planSessionRoutes";
 import { buildTaskAgentSessionPath } from "../../pages/Task/taskSessionRoutes";
 import { indexWorkItemTypeDefinitions } from "../../types/workItemTypes";
@@ -206,6 +207,18 @@ const pathFor = (item: OpenItem, projectId: string): string | null => {
         initiativeId: item.entityId,
       });
     case "task":
+      if (
+        planId &&
+        item.presentation?.kind === "task" &&
+        item.presentation.taskType === "TASK_MONITOR"
+      ) {
+        return buildPlanTaskMonitorPath(
+          projectId,
+          planId,
+          stageId,
+          item.entityId,
+        );
+      }
       if (planId && stageId && stepId) {
         return buildPlanStepPath(projectId, planId, stageId, stepId);
       }

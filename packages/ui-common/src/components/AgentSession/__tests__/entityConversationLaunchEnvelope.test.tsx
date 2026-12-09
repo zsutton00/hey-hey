@@ -713,59 +713,65 @@ describe("EntityConversationChat in a Discuss mode", () => {
     });
   });
 
-  it("sends every reply to the Design agent, including after the conversation is reopened", async () => {
-    const view = render(
-      <EntityConversationChat
-        organizationId="org-1"
-        projectId="proj-1"
-        agentSession={designSession}
-        entityId="feature-1"
-        entityType="TASK"
-      />,
-    );
-    await screen.findByTestId("agent-conversation-view");
-    await reply("Add the empty state");
-    view.unmount();
+  it.each([
+    ["TASK", "feature-1"],
+    ["project", "proj-1"],
+  ])(
+    "sends every reply on a %s to the Design agent, including after reopening",
+    async (entityType, entityId) => {
+      const view = render(
+        <EntityConversationChat
+          organizationId="org-1"
+          projectId="proj-1"
+          agentSession={designSession}
+          entityId={entityId}
+          entityType={entityType}
+        />,
+      );
+      await screen.findByTestId("agent-conversation-view");
+      await reply("Add the empty state");
+      view.unmount();
 
-    render(
-      <EntityConversationChat
-        organizationId="org-1"
-        projectId="proj-1"
-        agentSession={designSession}
-        entityId="feature-1"
-        entityType="TASK"
-      />,
-    );
-    await screen.findByTestId("agent-conversation-view");
-    await reply("Now the error state");
+      render(
+        <EntityConversationChat
+          organizationId="org-1"
+          projectId="proj-1"
+          agentSession={designSession}
+          entityId={entityId}
+          entityType={entityType}
+        />,
+      );
+      await screen.findByTestId("agent-conversation-view");
+      await reply("Now the error state");
 
-    expect(startSessionMock).not.toHaveBeenCalled();
-    expect(createAgentSessionConversationMock).not.toHaveBeenCalled();
-    expect(submitMessageMock).toHaveBeenCalledTimes(2);
-    const sent = submitMessageMock.mock.calls.map(([input]) => ({
-      agentSessionId: input.agentSessionId,
-      conversationId: input.conversationId,
-      agentInput: input.intent.data.agentInput,
-    }));
-    expect(sent).toEqual([
-      {
-        agentSessionId: "agent-session-1",
-        conversationId: "design-conversation",
-        agentInput: {
-          promptType: "system_design",
-          userMessage: "Add the empty state",
+      expect(startSessionMock).not.toHaveBeenCalled();
+      expect(createAgentSessionConversationMock).not.toHaveBeenCalled();
+      expect(submitMessageMock).toHaveBeenCalledTimes(2);
+      const sent = submitMessageMock.mock.calls.map(([input]) => ({
+        agentSessionId: input.agentSessionId,
+        conversationId: input.conversationId,
+        agentInput: input.intent.data.agentInput,
+      }));
+      expect(sent).toEqual([
+        {
+          agentSessionId: "agent-session-1",
+          conversationId: "design-conversation",
+          agentInput: {
+            promptType: "system_design",
+            userMessage: "Add the empty state",
+          },
         },
-      },
-      {
-        agentSessionId: "agent-session-1",
-        conversationId: "design-conversation",
-        agentInput: {
-          promptType: "system_design",
-          userMessage: "Now the error state",
+        {
+          agentSessionId: "agent-session-1",
+          conversationId: "design-conversation",
+          agentInput: {
+            promptType: "system_design",
+            userMessage: "Now the error state",
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   it("keeps a legacy conversation without a mode on the Conversation agent", async () => {
     render(

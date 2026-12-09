@@ -1896,6 +1896,101 @@ describe('WorkItemChangeSetMaterializerService', () => {
     expect(toUpdate({ reasoning: 'Reworded' }).transitionRole).toBeUndefined();
   });
 
+  it('carries a Sequence message order into Graph and matches it on retry', async () => {
+    const { service } = createService();
+    const agentEdgeClient = (service as any).agentEdgeClient;
+    const mappings = {
+      workItems: {
+        'existing:normalizer': 'normalizer',
+        'existing:dispatcher': 'dispatcher',
+      },
+      relationships: { 'temporary:dispatch': 'dispatch' },
+    };
+    const create = {
+      op: 'relationship.create',
+      ref: { refType: 'temporary', tempId: 'dispatch' },
+      source: { refType: 'existing', id: 'normalizer' },
+      target: { refType: 'existing', id: 'dispatcher' },
+      edgeType: 'STANDARD',
+      category: 'flow',
+      direction: 'forward',
+      actionLabel: 'dispatch event',
+      messageOrder: 2,
+    };
+    agentEdgeClient.create.mockResolvedValue({ id: 'dispatch' });
+
+    await (service as any).applyOperation(
+      {
+        proposalId: 'proposal-1',
+        organizationId: 'organization-1',
+        projectId: 'project-1',
+      },
+      'materialization-1',
+      create,
+      mappings,
+      0,
+      'claim-1',
+    );
+    expect(agentEdgeClient.create).toHaveBeenCalledWith(
+      'organization-1',
+      'project-1',
+      expect.objectContaining({ id: 'dispatch', messageOrder: 2 }),
+      undefined,
+      'materialization-1',
+    );
+
+    const stored = (messageOrder: number | undefined) => ({
+      sourceNodeId: 'normalizer',
+      sourceEntityType: 'TASK',
+      targetNodeId: 'dispatcher',
+      targetEntityType: 'TASK',
+      type: 'STANDARD',
+      category: 'flow',
+      direction: 'forward',
+      actionLabel: 'dispatch event',
+      ...(messageOrder === undefined ? {} : { messageOrder }),
+      reasoning: 'Generic work-item change-set relationship.',
+      metadata: null,
+    });
+    const matchesCreate = (messageOrder: number | undefined) =>
+      (service as any).relationshipMatchesCreate(
+        stored(messageOrder),
+        create,
+        mappings,
+      );
+    expect(matchesCreate(2)).toBe(true);
+    expect(matchesCreate(1)).toBe(false);
+    expect(matchesCreate(undefined)).toBe(false);
+
+    const update = (messageOrder: number | null) => ({
+      op: 'relationship.update',
+      ref: { refType: 'existing', id: 'dispatch' },
+      messageOrder,
+    });
+    const toUpdate = (operation: Record<string, unknown>) =>
+      (service as any).toUpdateAgentEdgeDto(
+        { op: 'relationship.update', ...operation },
+        mappings,
+        'proposal-1',
+      );
+    expect(toUpdate(update(1))).toMatchObject({ messageOrder: 1 });
+    expect(toUpdate(update(null))).toHaveProperty('messageOrder', null);
+    expect(toUpdate({ reasoning: 'Reworded' }).messageOrder).toBeUndefined();
+
+    const matchesUpdate = (
+      storedOrder: number | undefined,
+      wanted: number | null,
+    ) =>
+      (service as any).relationshipMatchesUpdate(
+        stored(storedOrder),
+        update(wanted),
+        mappings,
+      );
+    expect(matchesUpdate(1, 1)).toBe(true);
+    expect(matchesUpdate(2, 1)).toBe(false);
+    expect(matchesUpdate(undefined, null)).toBe(true);
+  });
+
   it('runs task update post-commit effects after applying a durable update', async () => {
     const { service, taskService } = createService();
     const postCommit = {

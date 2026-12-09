@@ -16,6 +16,7 @@ import {
   nodeKey,
   type IssueLayer,
   type NodeKey,
+  type ProjectedEdge,
   type ProjectionState,
 } from '../projection-state';
 import type { RequestFacts } from '../request-facts';
@@ -373,88 +374,102 @@ export const diagramProcessMarkersRule: ProjectionRule<ProcessMarkersScope> = {
   },
 };
 
-type UxFlowScope = { diagrams: NodeKey[] };
+type KindScope = { diagrams: NodeKey[] };
+
+/**
+ * Diagrams whose projected kind is `kind` and whose graph the request may
+ * change: the Diagrams it names, writes, reparents into or out of, and the
+ * Diagrams containing the elements and relationships it touches.
+ */
+function touchedDiagramsOfKind(
+  facts: RequestFacts,
+  kind: DiagramKind,
+): KindScope | null {
+  const diagrams = new Set<NodeKey>();
+  const isOfKind = (node: NodeKey | null | undefined) => {
+    if (!node || !isDiagramType(facts.typeOf(node))) return false;
+    const metadataWrite = facts.request.operations.find(
+      (operation) =>
+        operation.op === 'section.replace' &&
+        nodeKey(operation.ref) === node &&
+        operation.key === DIAGRAM_METADATA_KEY,
+    );
+    const metadataCleared = facts.request.operations.some(
+      (operation) =>
+        operation.op === 'section.clear' &&
+        nodeKey(operation.ref) === node &&
+        operation.key === DIAGRAM_METADATA_KEY,
+    );
+    if (metadataCleared) return false;
+    try {
+      const metadata = diagramMetadataSchema.safeParse(
+        parseDiagramJson(
+          metadataWrite?.op === 'section.replace'
+            ? metadataWrite.content
+            : facts.sectionContentOf(node, DIAGRAM_METADATA_KEY),
+        ),
+      );
+      return metadata.success && metadata.data.kind === kind;
+    } catch {
+      return false;
+    }
+  };
+  const addDiagram = (node: NodeKey | null | undefined) => {
+    if (node && isOfKind(node)) diagrams.add(node);
+  };
+  const addContainingDiagram = (node: NodeKey | null | undefined) => {
+    if (!node) return;
+    const parent = facts.parentOf(node);
+    if (
+      parent &&
+      canonicalDiagramType(
+        facts.parentTypeOf(node) ?? facts.typeOf(parent) ?? '',
+      ) === 'DIAGRAM'
+    ) {
+      diagrams.add(parent);
+    }
+  };
+
+  for (const create of facts.creates) {
+    addDiagram(create.node);
+    addDiagram(create.parent);
+    addContainingDiagram(create.node);
+  }
+  for (const update of facts.updates) {
+    addDiagram(update.node);
+    addContainingDiagram(update.node);
+    addDiagram(update.parentChange?.from);
+    addDiagram(update.parentChange?.to);
+    addContainingDiagram(update.parentChange?.to);
+  }
+  for (const deletion of facts.deletes) {
+    addDiagram(deletion.parent);
+    addContainingDiagram(deletion.node);
+  }
+  for (const write of facts.sectionWrites) {
+    addDiagram(write.node);
+    addContainingDiagram(write.node);
+  }
+  for (const operation of facts.relationshipOps) {
+    addDiagram(operation.source);
+    addDiagram(operation.target);
+    addContainingDiagram(operation.source);
+    addContainingDiagram(operation.target);
+  }
+  addDiagram(facts.root);
+  addContainingDiagram(facts.root);
+
+  return diagrams.size > 0 ? { diagrams: [...diagrams] } : null;
+}
+
+/** The persisted id or temporary id that names a relationship in issue paths. */
+const relationshipField = (relationship: ProjectedEdge): string =>
+  `relationships.${relationship.identity.refType === 'existing' ? relationship.identity.id : relationship.identity.tempId}`;
 
 /** UX_FLOW is valid only when every screen and transition is explicit. */
-export const diagramUxFlowRule: ProjectionRule<UxFlowScope> = {
+export const diagramUxFlowRule: ProjectionRule<KindScope> = {
   id: 'diagram.uxFlow',
-  appliesTo(facts) {
-    const diagrams = new Set<NodeKey>();
-    const isUxFlow = (node: NodeKey | null | undefined) => {
-      if (!node || !isDiagramType(facts.typeOf(node))) return false;
-      const metadataWrite = facts.request.operations.find(
-        (operation) =>
-          operation.op === 'section.replace' &&
-          nodeKey(operation.ref) === node &&
-          operation.key === DIAGRAM_METADATA_KEY,
-      );
-      const metadataCleared = facts.request.operations.some(
-        (operation) =>
-          operation.op === 'section.clear' &&
-          nodeKey(operation.ref) === node &&
-          operation.key === DIAGRAM_METADATA_KEY,
-      );
-      if (metadataCleared) return false;
-      try {
-        const metadata = diagramMetadataSchema.safeParse(
-          parseDiagramJson(
-            metadataWrite?.op === 'section.replace'
-              ? metadataWrite.content
-              : facts.sectionContentOf(node, DIAGRAM_METADATA_KEY),
-          ),
-        );
-        return metadata.success && metadata.data.kind === DiagramKind.UxFlow;
-      } catch {
-        return false;
-      }
-    };
-    const addDiagram = (node: NodeKey | null | undefined) => {
-      if (node && isUxFlow(node)) diagrams.add(node);
-    };
-    const addContainingDiagram = (node: NodeKey | null | undefined) => {
-      if (!node) return;
-      const parent = facts.parentOf(node);
-      if (
-        parent &&
-        canonicalDiagramType(
-          facts.parentTypeOf(node) ?? facts.typeOf(parent) ?? '',
-        ) === 'DIAGRAM'
-      ) {
-        diagrams.add(parent);
-      }
-    };
-
-    for (const create of facts.creates) {
-      addDiagram(create.node);
-      addDiagram(create.parent);
-      addContainingDiagram(create.node);
-    }
-    for (const update of facts.updates) {
-      addDiagram(update.node);
-      addContainingDiagram(update.node);
-      addDiagram(update.parentChange?.from);
-      addDiagram(update.parentChange?.to);
-      addContainingDiagram(update.parentChange?.to);
-    }
-    for (const deletion of facts.deletes) {
-      addDiagram(deletion.parent);
-      addContainingDiagram(deletion.node);
-    }
-    for (const write of facts.sectionWrites) {
-      addDiagram(write.node);
-      addContainingDiagram(write.node);
-    }
-    for (const operation of facts.relationshipOps) {
-      addDiagram(operation.source);
-      addDiagram(operation.target);
-      addContainingDiagram(operation.source);
-      addContainingDiagram(operation.target);
-    }
-    addDiagram(facts.root);
-    addContainingDiagram(facts.root);
-
-    return diagrams.size > 0 ? { diagrams: [...diagrams] } : null;
-  },
+  appliesTo: (facts) => touchedDiagramsOfKind(facts, DiagramKind.UxFlow),
   loads: (scope) => scope.diagrams.map((of) => ({ kind: 'diagramGraph', of })),
   check(state, scope, ctx) {
     for (const diagramKey of scope.diagrams) {
@@ -569,7 +584,7 @@ export const diagramUxFlowRule: ProjectionRule<UxFlowScope> = {
         const source = nodeKey(relationship.source);
         const target = nodeKey(relationship.target);
         if (!children.has(source) && !children.has(target)) continue;
-        const field = `relationships.${relationship.identity.refType === 'existing' ? relationship.identity.id : relationship.identity.tempId}.actionLabel`;
+        const field = `${relationshipField(relationship)}.actionLabel`;
         if (!children.has(source) || !children.has(target)) {
           ctx.addIssue(
             field,
@@ -592,6 +607,101 @@ export const diagramUxFlowRule: ProjectionRule<UxFlowScope> = {
             field.replace(/\.actionLabel$/, '.transitionRole'),
             'missing_ux_flow_transition_role',
             'Every UX flow transition must declare a transition role: PRIMARY_PROGRESSION, ERROR_PATH or RECOVERY.',
+            STRUCTURAL,
+          );
+        }
+      }
+    }
+  },
+};
+
+const FLOW_EDGE_TYPES = new Set(['STANDARD', 'CONDITIONAL', 'LOOP']);
+
+/**
+ * A SEQUENCE Diagram's messages are its STANDARD flow links between its own
+ * participants, including self-messages. Each carries a unique positive
+ * message order. CONDITIONAL and LOOP have no Sequence meaning, so they are
+ * rejected. The whole projected graph is checked, so one change set may swap
+ * positions. Overview-only is enforced by the Diagram metadata schema.
+ */
+export const diagramSequenceRule: ProjectionRule<KindScope> = {
+  id: 'diagram.sequence',
+  appliesTo: (facts) => touchedDiagramsOfKind(facts, DiagramKind.Sequence),
+  loads: (scope) => scope.diagrams.map((of) => ({ kind: 'diagramGraph', of })),
+  check(state, scope, ctx) {
+    for (const diagramKey of scope.diagrams) {
+      const diagram = state.nodes.get(diagramKey);
+      if (!diagram || diagram.deleted) {
+        continue;
+      }
+      const metadata = diagram.sections.find(
+        (section) => section.key === DIAGRAM_METADATA_KEY,
+      );
+      if (diagramKindOf(metadata?.content) !== DiagramKind.Sequence) {
+        continue;
+      }
+
+      const participants = projectedDiagramChildren(state, diagramKey, ctx);
+      const messagesByOrder = new Map<number, ProjectedEdge[]>();
+
+      for (const relationship of state.relationships.values()) {
+        if (
+          relationship.deleted ||
+          !FLOW_EDGE_TYPES.has(relationship.edgeType)
+        ) {
+          continue;
+        }
+        const source = nodeKey(relationship.source);
+        const target = nodeKey(relationship.target);
+        if (!participants.has(source) && !participants.has(target)) {
+          continue;
+        }
+
+        const field = relationshipField(relationship);
+        if (relationship.edgeType !== 'STANDARD') {
+          ctx.addIssue(
+            `${field}.edgeType`,
+            'invalid_sequence_message_variant',
+            `A Sequence Diagram message must be a STANDARD link; ${relationship.edgeType} is not allowed.`,
+            STRUCTURAL,
+            'Change the link to STANDARD and give it a messageOrder, or remove it.',
+          );
+          continue;
+        }
+        if (!participants.has(source) || !participants.has(target)) {
+          ctx.addIssue(
+            field,
+            'invalid_sequence_message_endpoint',
+            'A Sequence Diagram message must connect two participants in the same Diagram.',
+            REFERENTIAL,
+          );
+          continue;
+        }
+        const order = relationship.messageOrder;
+        if (order === null || order === undefined) {
+          ctx.addIssue(
+            `${field}.messageOrder`,
+            'missing_sequence_message_order',
+            'Every Sequence Diagram message needs a messageOrder, a positive integer giving its position.',
+            STRUCTURAL,
+          );
+          continue;
+        }
+        messagesByOrder.set(order, [
+          ...(messagesByOrder.get(order) ?? []),
+          relationship,
+        ]);
+      }
+
+      for (const [order, messages] of messagesByOrder) {
+        if (messages.length < 2) {
+          continue;
+        }
+        for (const message of messages) {
+          ctx.addIssue(
+            `${relationshipField(message)}.messageOrder`,
+            'duplicate_sequence_message_order',
+            `messageOrder ${order} is used by ${messages.length} messages in this Sequence Diagram; each message needs its own position.`,
             STRUCTURAL,
           );
         }

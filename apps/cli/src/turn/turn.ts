@@ -144,6 +144,7 @@ export class Turn {
   private _phase: TurnPhase = 'created';
   private _terminalOutcome: ManagedTurnTerminalOutcome = 'ABORTED';
   private _completedAssistantMessageId: string | null = null;
+  private _failureReason: string | null = null;
   private _completionPublicationFailed = false;
   private _featureVerificationSuggestion: FeatureVerificationSuggestion | null = null;
   private readonly createdProposalIds: string[] = [];
@@ -199,6 +200,11 @@ export class Turn {
 
   get completedAssistantMessageId(): string | null {
     return this._completedAssistantMessageId;
+  }
+
+  /** Why the runner failed, when it did; a FAILED outcome alone does not say. */
+  get failureReason(): string | null {
+    return this._failureReason;
   }
 
   /** The Verify Feature concern the agent raised during this Turn, if any. */
@@ -405,6 +411,7 @@ export class Turn {
       await this.owner.onTurnRunnerCompleted(this);
     } catch (error) {
       this._terminalOutcome = this.abortSignal.aborted ? 'ABORTED' : 'FAILED';
+      this._failureReason = error instanceof Error ? error.message : String(error);
       const appendLockPath =
         error instanceof Error ? getExistingRunEventAppendLockPath(error) : null;
       if (appendLockPath !== null) {

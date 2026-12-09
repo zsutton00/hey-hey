@@ -21,6 +21,10 @@ export interface RepositoryImportReplyDelivery {
 }
 
 export const EVENT_TYPES = {
+  EXTERNAL_RECORD: {
+    CREATED: 'external_record.created',
+    UPDATED: 'external_record.updated',
+  },
   MESSAGE: {
     CREATED: 'message.created',
     UPDATED: 'message.updated',
@@ -278,6 +282,7 @@ export type MachineEventType =
   (typeof EVENT_TYPES.MACHINE)[keyof typeof EVENT_TYPES.MACHINE];
 
 export type ServiceEventType =
+  | (typeof EVENT_TYPES.EXTERNAL_RECORD)[keyof typeof EVENT_TYPES.EXTERNAL_RECORD]
   | MessageEventType
   | MentionEventType
   | ConversationEventType

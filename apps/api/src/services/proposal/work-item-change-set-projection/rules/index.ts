@@ -3,6 +3,7 @@ import {
   diagramGroupsRule,
   diagramMetadataRule,
   diagramProcessMarkersRule,
+  diagramSequenceRule,
   diagramUxFlowRule,
 } from './diagram-rules';
 import {
@@ -27,6 +28,7 @@ import {
   planDependenciesChainRule,
   relationshipEndpointsRule,
   relationshipExistenceRule,
+  relationshipMessageOrderRule,
   relationshipTransitionRoleRule,
 } from './relationship-rules';
 import {
@@ -44,6 +46,7 @@ import {
 export const PROJECTION_RULES: readonly AnyProjectionRule[] = [
   diagramMetadataRule,
   diagramUxFlowRule,
+  diagramSequenceRule,
   diagramProcessMarkersRule,
   diagramGroupsRule,
   requestTempRefsRule,
@@ -68,6 +71,7 @@ export const PROJECTION_RULES: readonly AnyProjectionRule[] = [
   featureRequirementsRule,
   relationshipEndpointsRule,
   relationshipTransitionRoleRule,
+  relationshipMessageOrderRule,
   dependencyTopologyRule,
   planDependenciesBoundaryRule,
   planDependenciesChainRule,

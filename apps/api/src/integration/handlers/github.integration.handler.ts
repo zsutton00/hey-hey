@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { graphql } from '@octokit/graphql';
 import { Integration, IntegrationTargetType, Prisma } from '@prisma/client';
 import {
@@ -46,6 +47,17 @@ import {
   GitHubWebhookAcceptanceInput,
   GitHubWebhookAcceptanceResult,
 } from '../../types/webhook.types';
+
+/** The fields of a GitHub `issues` delivery that projection needs. */
+const gitHubWebhookIssueSchema = z.object({
+  id: z.number().int().positive().safe(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  state: z.string(),
+  html_url: z.string().url().startsWith('https://'),
+  user: z.object({ login: z.string().min(1) }),
+  created_at: z.string().datetime({ offset: true }),
+});
 
 @Injectable()
 export class GitHubIntegrationHandler extends BaseIntegrationHandler<
@@ -701,7 +713,14 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     input: GitHubWebhookAcceptanceInput,
     integration: Integration,
   ): Promise<GitHubWebhookAcceptanceResult> {
-    const normalized = this.normalizeWebhookPayload(input.payload);
+    const issue =
+      input.eventName === 'issues'
+        ? this.normalizeIssue(input, integration.id)
+        : undefined;
+    const normalized = {
+      ...this.normalizeWebhookPayload(input.payload),
+      ...(issue ? { issue } : {}),
+    };
     const payloadHash = createHash('sha256')
       .update(input.rawBody)
       .digest('hex');
@@ -871,6 +890,43 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
       htmlUrl: pullRequest.html_url as string,
       headSha: (head as Record<string, unknown>).sha as string,
       baseSha: (base as Record<string, unknown>).sha as string,
+    } satisfies Prisma.InputJsonObject;
+  }
+
+  /**
+   * Issue facts feed External Record projection and are not an acceptance condition: a
+   * malformed issue is logged and left off the event, and the delivery is still accepted.
+   */
+  private normalizeIssue(
+    input: GitHubWebhookAcceptanceInput,
+    integrationId: string,
+  ) {
+    const parsed = gitHubWebhookIssueSchema.safeParse(input.payload.issue);
+    if (!parsed.success) {
+      this.logger.warn('GitHub webhook issue facts are unusable', {
+        integrationId,
+        deliveryId: input.deliveryId,
+        reason: [
+          ...new Set(
+            parsed.error.issues.map(
+              (problem) =>
+                `invalid_issue_${problem.path.join('_') || 'object'}`,
+            ),
+          ),
+        ].join(','),
+      });
+      return undefined;
+    }
+
+    const issue = parsed.data;
+    return {
+      id: issue.id,
+      number: issue.number,
+      title: issue.title,
+      state: issue.state,
+      htmlUrl: issue.html_url,
+      authorLogin: issue.user.login,
+      createdAt: issue.created_at,
     } satisfies Prisma.InputJsonObject;
   }
 

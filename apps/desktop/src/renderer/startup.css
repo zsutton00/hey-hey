@@ -19,8 +19,10 @@
   line-height: 28px;
   app-region: drag;
 }
+/* Fixed, so the fade-in's downward offset cannot make the page scroll. */
 .splash {
-  min-height: 100vh;
+  position: fixed;
+  inset: 0;
   display: grid;
   place-content: center;
   justify-items: center;
@@ -137,9 +139,9 @@ h1 {
   max-width: 440px;
   margin: 0 auto;
   padding: 1.5rem;
-  border: 1px solid rgb(255 255 255 / 22%);
+  border: 1px solid #606060;
   border-radius: 10px;
-  background: rgb(255 255 255 / 8%);
+  background: #3d3d3d;
   text-align: left;
 }
 .steps {
@@ -156,14 +158,14 @@ h1 {
   font-size: 0.9rem;
 }
 .step + .step {
-  border-top: 1px solid rgb(255 255 255 / 16%);
+  border-top: 1px solid #555;
 }
 .step-marker {
   display: grid;
   place-items: center;
   width: 1.2rem;
   height: 1.2rem;
-  border: 1px solid rgb(255 255 255 / 55%);
+  border: 1px solid #999;
   border-radius: 50%;
   font-size: 0.75rem;
 }
@@ -189,13 +191,11 @@ h1 {
   font-weight: 700;
 }
 .step-status,
-.step-note,
-.step-elapsed {
-  color: rgb(255 255 255 / 75%);
+.step-note {
+  color: #ccc;
   font-size: 0.77rem;
 }
-.step-note,
-.step-elapsed {
+.step-note {
   grid-column: 2 / -1;
 }
 .step[data-status='current'] .step-status {
@@ -204,13 +204,45 @@ h1 {
 .step[data-status='failed'] .step-status {
   color: #ff9d90;
 }
+.progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 0.5rem;
+  margin-top: 1rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress::-webkit-progress-bar {
+  background: #575757;
+}
+.progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: #3fa7b5;
+}
+/* A highlight keeps travelling along the fill while startup runs, even when the fill is slow. */
+.progress[data-running]::-webkit-progress-value {
+  background: linear-gradient(90deg, #3fa7b5 35%, #80d5de 50%, #3fa7b5 65%) 0 0 / 200% 100%;
+  animation: bar-sheen 1.4s linear infinite;
+}
+@keyframes bar-sheen {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress[data-running]::-webkit-progress-value {
+    animation: none;
+  }
+}
 .details {
   margin-top: 1rem;
   font-size: 0.82rem;
   user-select: text;
-}
-.details[hidden] {
-  display: none;
 }
 .details dl {
   display: grid;
@@ -219,7 +251,7 @@ h1 {
   margin: 0;
 }
 .details dt {
-  color: rgb(255 255 255 / 75%);
+  color: #ccc;
 }
 .details dd {
   margin: 0;
@@ -229,7 +261,7 @@ h1 {
   max-height: 220px;
   overflow: auto;
   padding: 0.5rem;
-  border: 1px solid rgb(255 255 255 / 22%);
+  border: 1px solid #606060;
   border-radius: 6px;
   white-space: pre-wrap;
   font:
@@ -247,20 +279,12 @@ h1 {
 }
 button {
   padding: 0.4rem 0.8rem;
-  border: 1px solid rgb(255 255 255 / 55%);
+  border: 1px solid #999;
   border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
-}
-.details-toggle {
-  padding: 0.25rem 0;
-  border: 0;
-  color: rgb(255 255 255 / 80%);
-  font-size: 0.82rem;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 button:focus-visible {
   outline: 2px solid #fff;

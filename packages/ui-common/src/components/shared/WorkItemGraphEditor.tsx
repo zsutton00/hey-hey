@@ -17,6 +17,7 @@ import {
 } from "@mui/material";
 import {
   DiagramKind,
+  type DiagramMetadata,
   AgentEdgeCategory,
   AgentEdgeEndpointEntityType,
   AgentEdgeType,
@@ -57,8 +58,16 @@ import {
   WorkItemGraphRelationshipDialog,
   type WorkItemGraphRelationshipDialogValue,
 } from "./WorkItemGraphRelationshipDialog";
+import { DiagramMetadataFields } from "./DiagramFields";
 import {
+  relationshipKey,
+  SequenceDiagramEditor,
+} from "./SequenceDiagramEditor";
+import {
+  buildProjectionSequenceModel,
+  type SequenceSavedElement,
   getDiagramMetadata,
+  surfaceWorkItemId,
   WorkflowGraphSurface,
   type WorkItemGraphConnectionGesture,
   type WorkItemGraphEmptyCanvasDrop,
@@ -77,6 +86,11 @@ export interface WorkItemGraphEditorProps {
   projectId: string | null;
   disabled?: boolean;
   participation: WorkItemGraphParticipationResponseDto | null;
+  /**
+   * The saved Diagram's elements. A Sequence places saved participants that
+   * have no position in their creation order; drafts carry no creation time.
+   */
+  savedElements: readonly SequenceSavedElement[];
 }
 
 type NodeDialogState =
@@ -482,6 +496,7 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
   projectId,
   disabled = false,
   participation,
+  savedElements,
 }) => {
   const capability = draft.draft.context.graphCapability;
   const supportedActions = useMemo(
@@ -755,7 +770,7 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
 
   const deleteContextNode = useCallback(() => {
     if (contextMenu?.kind !== "node" || !canDeleteNode) return;
-    draft.delete(contextMenu.child);
+    deleteChild(contextMenu.child);
     closeContextMenu();
   }, [canDeleteNode, closeContextMenu, contextMenu, draft]);
 
@@ -786,9 +801,87 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
       .map((relationship) => relationship.target);
   }, [activeRelationships, metaDeclaration, selectedChild]);
 
-  const isUxFlow =
-    getDiagramMetadata(draft.projected.projectedRoot)?.kind ===
-    DiagramKind.UxFlow;
+  const diagramMetadata = getDiagramMetadata(draft.projected.projectedRoot);
+  const isUxFlow = diagramMetadata?.kind === DiagramKind.UxFlow;
+  const isSequence = diagramMetadata?.kind === DiagramKind.Sequence;
+  const diagramMetadataSectionKey =
+    draft.draft.context.typeDefinition.sections.find((section) =>
+      section.schemaRef?.endsWith("/DiagramMetadata"),
+    )?.key ?? null;
+  const sequenceModel = useMemo(
+    () => buildProjectionSequenceModel(draft.projected, savedElements),
+    [draft.projected, savedElements],
+  );
+  // Sequence messages are STANDARD flow links; fragments are out of scope.
+  const relationshipDeclarations = isSequence
+    ? flowDeclarations.filter(
+        (declaration) => declaration.edgeType === AgentEdgeType.Standard,
+      )
+    : flowDeclarations;
+  const relationshipByKey = new Map(
+    activeRelationships.map((relationship) => [
+      relationshipKey(relationship.identity),
+      relationship,
+    ]),
+  );
+  const messageIdentities = (keys: readonly string[]) =>
+    keys.flatMap((key) => {
+      const relationship = relationshipByKey.get(key);
+      return relationship ? [relationship.identity] : [];
+    });
+  const messageKeys = sequenceModel.messages.map(({ id }) => id);
+
+  const changeDiagramMetadata = (next: DiagramMetadata) => {
+    if (!diagramMetadataSectionKey) return;
+    const revise = {
+      ref: draft.projected.projectedRoot.identity,
+      sections: { [diagramMetadataSectionKey]: next },
+    };
+    if (next.kind === DiagramKind.Sequence && !isSequence) {
+      // Becoming a Sequence gives every existing message a complete order.
+      draft.writeMessageOrder({
+        revise,
+        order: () => messageIdentities(messageKeys),
+      });
+      return;
+    }
+    draft.revise(revise);
+  };
+
+  const removeRelationship = (
+    identity: WorkItemChangeSetRelationshipIdentity,
+  ) => {
+    if (!isSequence) {
+      draft.remove(identity);
+      return;
+    }
+    const removedKey = relationshipKey(identity);
+    draft.writeMessageOrder({
+      remove: identity,
+      order: () =>
+        messageIdentities(messageKeys.filter((key) => key !== removedKey)),
+    });
+  };
+
+  const deleteChild = (identity: WorkItemChangeSetIdentity) => {
+    if (!isSequence) {
+      draft.delete(identity);
+      return;
+    }
+    const childKey = surfaceWorkItemId(identity);
+    draft.writeMessageOrder({
+      deleteChild: identity,
+      order: () =>
+        messageIdentities(
+          sequenceModel.messages
+            .filter(
+              ({ sourceId, targetId }) =>
+                sourceId !== childKey && targetId !== childKey,
+            )
+            .map(({ id }) => id),
+        ),
+    });
+  };
 
   const commitRelationship = (value: WorkItemGraphRelationshipDialogValue) => {
     if (relationshipDialog.kind === "closed") return;
@@ -803,6 +896,9 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
       category: value.category,
       ...(value.direction ? { direction: value.direction } : {}),
       ...(value.predicate !== undefined ? { predicate: value.predicate } : {}),
+      ...(value.actionLabel !== undefined
+        ? { actionLabel: value.actionLabel }
+        : {}),
       ...(value.transitionRole !== undefined
         ? { transitionRole: value.transitionRole }
         : {}),
@@ -810,7 +906,19 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
       ...(value.metadata !== undefined ? { metadata: value.metadata } : {}),
     };
 
-    if (relationshipDialog.kind === "connect") {
+    if (relationshipDialog.kind === "connect" && isSequence) {
+      // A new message goes last; the author moves it from the panel.
+      const created = draft.writeMessageOrder({
+        connect: { ...relationshipDialog.gesture, ...fields },
+        order: (added) => [
+          ...messageIdentities(messageKeys),
+          ...(added ? [added] : []),
+        ],
+      });
+      if (created) {
+        setSelection({ children: [], relationships: [created] });
+      }
+    } else if (relationshipDialog.kind === "connect") {
       draft.connect({ ...relationshipDialog.gesture, ...fields });
     } else if (relationshipDialog.kind === "reconnect") {
       const previous = activeRelationships.find((relationship) =>
@@ -997,18 +1105,27 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
         canDeleteSelectedRelationship={
           canDeleteRelationship && selectedFlowIsEditable
         }
-        canClearLayout={canClearLayout}
-        canEditPreferredLayout={canEditPreferredLayout}
+        // A Sequence is arranged only by participant and message order, so the
+        // Flow arrangement controls, which rewrite positions, do not apply.
+        canClearLayout={canClearLayout && !isSequence}
+        canEditPreferredLayout={canEditPreferredLayout && !isSequence}
         canApplyPreferredLayout={canApplyPreferredLayout}
         preferredRows={preferredRows}
         preferredColumns={preferredColumns}
         canEditMetaLinks={canEditMetaLinks}
         metaDeclarations={metaDeclarations}
         onAddChild={() =>
-          setNodeDialog({ kind: "create", position: visibleCanvasPosition })
+          // A new Sequence participant takes no position: it joins after the
+          // placed and saved participants, in the order it was added, and
+          // leaves the authored coordinates of the others untouched.
+          setNodeDialog(
+            isSequence
+              ? { kind: "create" }
+              : { kind: "create", position: visibleCanvasPosition },
+          )
         }
         onEditChild={(node) => setNodeDialog({ kind: "edit", node })}
-        onDeleteChild={(node) => draft.delete(node.identity)}
+        onDeleteChild={(node) => deleteChild(node.identity)}
         onEditRelationship={(relationship) => {
           if (selectedMetaDeclaration) {
             setMetaDeclaration(selectedMetaDeclaration);
@@ -1025,7 +1142,7 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
           });
         }}
         onDeleteRelationship={(relationship) =>
-          draft.remove(relationship.identity)
+          removeRelationship(relationship.identity)
         }
         onReflow={draft.reflow}
         onPreferredRowsChange={changePreferredRows}
@@ -1049,6 +1166,15 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
             .
           </Alert>
         )}
+      {diagramMetadataSectionKey && diagramMetadata && canView && (
+        <DiagramMetadataFields
+          direction="row"
+          value={diagramMetadata}
+          onChange={(next) => {
+            if (canUpdateNode) changeDiagramMetadata(next);
+          }}
+        />
+      )}
       {groupsSectionKey && canView && (
         <DiagramGroupsPanel
           groups={diagramGroups}
@@ -1074,7 +1200,30 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
           This work-item type does not allow graph viewing.
         </Alert>
       )}
-      {canView && (
+      {canView && isSequence && (
+        <SequenceDiagramEditor
+          draft={draft}
+          model={sequenceModel}
+          participants={activeChildren}
+          relationships={activeRelationships}
+          selectedRelationship={selectedRelationship}
+          canCreateRelationship={canCreateRelationship}
+          canUpdateRelationship={canUpdateRelationship}
+          canReorderParticipants={canReplaceLayout}
+          onSelectMessage={(relationship) =>
+            setSelection({ children: [], relationships: [relationship] })
+          }
+          onAddMessage={(source, target) => {
+            if (canCreateRelationship) {
+              setRelationshipDialog({
+                kind: "connect",
+                gesture: { source, target },
+              });
+            }
+          }}
+        />
+      )}
+      {canView && !isSequence && (
         <WorkflowGraphSurface
           mode="edit"
           organizationId={organizationId ?? undefined}
@@ -1184,7 +1333,7 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
       />
       <WorkItemGraphRelationshipDialog
         open={relationshipDialog.kind !== "closed"}
-        declarations={flowDeclarations}
+        declarations={relationshipDeclarations}
         actionLabelRequired={isUxFlow}
         transitionRoleRequired={isUxFlow}
         relationship={

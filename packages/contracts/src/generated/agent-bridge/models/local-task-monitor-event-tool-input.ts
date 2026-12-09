@@ -16,7 +16,7 @@
 
 // May contain unused imports in some cases
 // @ts-ignore
-import type { LocalTaskMonitorCoordinatorDecision } from './local-task-monitor-coordinator-decision.js';
+import type { LocalTaskMonitorEventToolInputEvent } from './local-task-monitor-event-tool-input-event.js';
 
 /**
  * Input of the monitor agent\'s one tool for acting on the Task Monitor state machine.
@@ -32,10 +32,10 @@ export interface LocalTaskMonitorEventToolInput {
     'operation': LocalTaskMonitorEventToolInputOperationEnum;
     /**
      *
-     * @type {LocalTaskMonitorCoordinatorDecision}
+     * @type {LocalTaskMonitorEventToolInputEvent}
      * @memberof LocalTaskMonitorEventToolInput
      */
-    'event'?: LocalTaskMonitorCoordinatorDecision;
+    'event'?: LocalTaskMonitorEventToolInputEvent;
 }
 
 

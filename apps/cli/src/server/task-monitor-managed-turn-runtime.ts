@@ -19,6 +19,8 @@ export interface SettledTurnMonitorEvent {
   readonly completedAssistantMessageId: string | null;
   readonly reports: readonly SettledTurnReportReference[];
   readonly settledAt: string;
+  /** The runner's failure cause when the Turn failed before finishing. */
+  readonly failureReason?: string;
 }
 
 type SettledTurnListener = (event: SettledTurnMonitorEvent) => void | Promise<void>;
@@ -41,6 +43,7 @@ export class TaskMonitorManagedTurnRuntime {
     completedAssistantMessageId: string | null;
     reports: readonly SettledTurnReportReference[];
     settledAt: string;
+    failureReason?: string | null;
   }): Promise<SettledTurnMonitorEvent> {
     const prior = this.publishedByTurn.get(input.turnId);
     if (prior) {
@@ -68,6 +71,7 @@ export class TaskMonitorManagedTurnRuntime {
       completedAssistantMessageId: input.completedAssistantMessageId,
       reports: Object.freeze(input.reports.map((report) => Object.freeze({ ...report }))),
       settledAt: input.settledAt,
+      ...(input.failureReason ? { failureReason: input.failureReason } : {}),
     }) satisfies SettledTurnMonitorEvent;
     const publication = (async (): Promise<SettledTurnMonitorEvent> => {
       try {
@@ -94,6 +98,7 @@ export class TaskMonitorManagedTurnRuntime {
         terminalOutcome: event.terminalOutcome,
         completedAssistantMessageId: event.completedAssistantMessageId,
         reportCount: event.reports.length,
+        failureReason: event.failureReason ?? null,
       });
       return event;
     })();

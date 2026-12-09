@@ -1,7 +1,7 @@
 import { Alert, Stack } from "@mui/material";
 import { useCallback, useState } from "react";
 import { useWorkItemExecutionState } from "../../data/hooks/useWorkItemExecutionState";
-import { TrackingProvider } from "../../contexts";
+import { TrackingProvider, useAuth } from "../../contexts";
 import { DataStateBoundary } from "../shared/DataStateBoundary";
 import { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
 import type { TaskMonitorLifecycleCommand } from "./taskMonitorWorkspaceState";
@@ -34,6 +34,7 @@ export const TaskMonitor = ({
   monitorId,
 }: TaskMonitorProps) => {
   const executionState = useWorkItemExecutionState(monitorId);
+  const { user } = useAuth();
   const [userMessage, setUserMessage] = useState<string | null>(() =>
     readTaskMonitorStartMessage(organizationId, projectId, monitorId),
   );
@@ -230,6 +231,17 @@ export const TaskMonitor = ({
                 setUserMessage(message);
               }}
               taskServices={taskServices}
+              onLinkFollowUps={projection.linkFollowUps}
+              onResolveFollowUp={async (resolution) => {
+                if (!user) {
+                  throw new Error("Sign in to resolve follow-ups.");
+                }
+                await projection.resolveFollowUp({
+                  ...resolution,
+                  resolvedAt: new Date().toISOString(),
+                  resolvedBy: user.id,
+                });
+              }}
             />
           )}
         </DataStateBoundary>

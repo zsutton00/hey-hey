@@ -104,8 +104,10 @@ import {
 import { workflowProposalLinkInputSchema } from './workflow-proposal-link.schema';
 import {
   workItemChangeSetIdentitySchema,
+  workItemChangeSetRelationshipIdentitySchema,
   workItemChangeSetValidationRequestSchema,
 } from './work-item-change-set.schema';
+import { relKey } from './work-item-change-set-projection/projection-state';
 import {
   sourceRefView,
   WorkItemChangeSetProjectorService,
@@ -248,6 +250,7 @@ const taskSectionSchema: z.ZodType<TaskSectionInput> = z.object({
   key: z.string().min(1),
   content: jsonSectionContentSchema,
   order: z.number().int().optional(),
+  expectedContentRevision: z.string().optional(),
 });
 
 // Work-item `type` recognition is enforced at the referential layer against
@@ -759,13 +762,9 @@ export function assertWorkItemChangeSetStructurallyValid(
 
   throw new BadRequestException({
     message: 'Proposal graph operations violate the OpenAPI contract',
-    errors: result.error.issues.map((issue) => ({
-      field: fieldPath('updates', issue.path),
-      code: issueCode(issue),
-      reason: issue.message,
-      layer: 'structural' as const,
-      suggestion: suggestForStructuralIssue(issue),
-    })),
+    errors: result.error.issues.map((issue) =>
+      updatesStructuralIssue('updates', dto.updates, issue),
+    ),
   });
 }
 
@@ -777,6 +776,59 @@ function fieldPath(prefix: string, path: (string | number)[]): string {
     return acc.length === 0 ? seg : `${acc}.${seg}`;
   }, '');
   return suffix ? `${prefix}.${suffix}` : prefix;
+}
+
+/**
+ * A contract violation inside `updates`. An invalid message order also names
+ * its operation's submitted relationship, because the operation index alone
+ * does not tell the author which Sequence message to renumber.
+ */
+function updatesStructuralIssue(
+  prefix: string,
+  updates: unknown,
+  issue: z.ZodIssue,
+): ProposalValidationIssue {
+  const relationship = submittedRelationshipLabel(updates, issue.path);
+
+  return {
+    field: fieldPath(prefix, issue.path),
+    code: issueCode(issue),
+    reason: relationship
+      ? `Relationship ${relationship}: ${issue.message}`
+      : issue.message,
+    layer: 'structural',
+    suggestion: suggestForStructuralIssue(issue),
+    ...(relationship ? { metadata: { relationship } } : {}),
+  };
+}
+
+const submittedOperationSchema = z.object({
+  op: z.string().startsWith('relationship.'),
+  ref: workItemChangeSetRelationshipIdentitySchema,
+});
+
+/** The `existing:`/`temporary:` label of the relationship whose `messageOrder` an issue path points at. */
+function submittedRelationshipLabel(
+  updates: unknown,
+  path: (string | number)[],
+): string | undefined {
+  const [collection, index, field] = path;
+  if (
+    collection !== 'operations' ||
+    typeof index !== 'number' ||
+    field !== 'messageOrder' ||
+    path.length !== 3
+  ) {
+    return undefined;
+  }
+
+  const operations = z
+    .object({ operations: z.array(z.unknown()) })
+    .safeParse(updates);
+  const operation = submittedOperationSchema.safeParse(
+    operations.success ? operations.data.operations[index] : undefined,
+  );
+  return operation.success ? relKey(operation.data.ref) : undefined;
 }
 
 const STRUCTURED_MOCKUP_VALIDATION_SUGGESTION =
@@ -1073,13 +1125,9 @@ export function validateProposalStructure(
   const updatesResult = updatesSchema.safeParse(dto.updates);
   if (!updatesResult.success) {
     for (const zodIssue of updatesResult.error.issues) {
-      issues.push({
-        field: fieldPath(`${prefix}.updates`, zodIssue.path),
-        code: issueCode(zodIssue),
-        reason: zodIssue.message,
-        layer: 'structural',
-        suggestion: suggestForStructuralIssue(zodIssue),
-      });
+      issues.push(
+        updatesStructuralIssue(`${prefix}.updates`, dto.updates, zodIssue),
+      );
     }
   } else if (
     dto.action === 'UPDATE' &&
@@ -1766,13 +1814,9 @@ export class ProposalValidationEngine {
       if (!parsed.success) {
         throw new BadRequestException({
           message: 'Proposal graph operations violate the OpenAPI contract',
-          errors: parsed.error.issues.map((issue) => ({
-            field: fieldPath('updates', issue.path),
-            code: issueCode(issue),
-            reason: issue.message,
-            layer: 'structural' as const,
-            suggestion: suggestForStructuralIssue(issue),
-          })),
+          errors: parsed.error.issues.map((issue) =>
+            updatesStructuralIssue('updates', dto.updates, issue),
+          ),
         });
       }
       const projection = await this.workItemChangeSetProjector.project({

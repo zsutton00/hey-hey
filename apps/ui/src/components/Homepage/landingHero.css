@@ -190,6 +190,12 @@
   gap: 0.6rem;
   margin-top: 2rem;
 }
+.landing-download__platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: center;
+}
 .landing-download .landing-download__button {
   align-items: center;
   border: 1px solid var(--landing-hero-teal);
@@ -222,6 +228,19 @@
   color: #ffffffa6;
   display: block;
   font-size: 0.78rem;
+}
+.landing-download .landing-download__button[data-preferred] {
+  background: var(--landing-hero-teal);
+  color: #102629;
+}
+.landing-download .landing-download__button[data-preferred]:hover {
+  background: #69bdc8;
+}
+.landing-download__button[data-preferred] .landing-download__icon {
+  stroke: currentColor;
+}
+.landing-download__button[data-preferred] .landing-download__meta {
+  color: inherit;
 }
 .landing-download .landing-download__soon {
   color: #ffffff8c;

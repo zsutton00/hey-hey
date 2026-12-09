@@ -1,4 +1,8 @@
-import { buildServicesContextBlock, type ServicesContextInput } from './common';
+import {
+  buildServicesContextBlock,
+  MINOR_PROBLEM_DEFINITION,
+  type ServicesContextInput,
+} from './common';
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
 import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
@@ -40,7 +44,7 @@ This context informs the assessment. It does not permit edits or expand approved
 
 /** How a cited requirement is judged. */
 const REQUIREMENT_ROW_RULES = [
-  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong, No evidence when you could not verify it.",
+  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong in more than a minor way, No evidence when you could not verify it.",
   '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies; on a Not met row, put this after what is missing or wrong and its cause.',
   '- The citation says what to check. It is not evidence.',
   '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
@@ -110,7 +114,7 @@ const buildChangeWalkthroughSection = (): string =>
   [
     '## Guided change explanation',
     '',
-    "Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. They can follow logic but cannot decode an unexplained noun. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.",
+    "Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.",
     '',
     'Keep the report `summary` to one sentence stating what the Run set out to do.',
     '',
@@ -120,12 +124,12 @@ const buildChangeWalkthroughSection = (): string =>
     '',
     'For each step:',
     '- `name`: the part as it appears in the code.',
-    '- `role`: what it does in the product. Do not assume the reviewer knows any part, however obvious its name seems; "transition service" alone is vague, while "Moves a message from one delivery state to the next, such as queued to sent or sent to bounced" is clear.',
-    '- `whatChanged`: in plain language, what changed in this part and why. Explain reasons supported by the task, latest applicable user intent, or available implementation evidence; identify unsupported rationale as an assumption.',
-    '- `walkthrough`: ordered literal code excerpts that follow the change through this part, each with its explanation.',
+    '- `role`: the job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.',
+    '- `whatChanged`: only the difference from before and the reason for it. Identify a reason unsupported by the task, latest user intent or implementation evidence as an assumption.',
+    '- `walkthrough`: ordered literal code excerpts that follow the change through this part. Each explanation says how the shown code works, naming what it relies on by the job it does, without repeating `whatChanged`.',
     "- `behavioralConsequence`: the observable behavior this step's change produces.",
     '',
-    'Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave `steps` empty.',
+    'Write in ordinary software engineering language, using specialist terms only where the detail calls for them. Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave `steps` empty.',
     '',
     '### Diagram Elements',
     '',
@@ -217,6 +221,8 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       '',
       'Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
       '',
+      `${MINOR_PROBLEM_DEFINITION} Still file a minor problem as a rated finding, but it does not make a row (task outcome, acceptance criterion or Feature requirement) Not met: judge the row on everything else, lead with that result and name the finding at the end.`,
+      '',
       'The evidence on every Not met row (task outcome, acceptance criterion or Feature requirement) must explain the result on its own. Begin with what is missing or wrong. State the concrete condition that causes it, including any limit or value involved, so the reader does not have to open a finding to understand it. When a finding covers the failure, name it by the exact title it has in this report, not by number. A row with no finding explains the gap by itself; do not file a finding just to have one to name. Put anything that passed afterwards, only as far as it helps the reader, and leave out checks that did not affect the result.',
     ].join('\n'),
   );
@@ -232,7 +238,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       '',
       'When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.',
       '',
-      'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Report missing, skipped and failed checks in the reply. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says full verification is off for a monitored Review, name each check this environment cannot perform in the reply as left for the user, with what they can do to verify it.',
+      'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user: name it in the reply with what they can do to verify it, and list it in the report\'s `checksLeftForUser`. A failed check, or a runnable check the session skipped, is instead a finding that needs correction.',
     ].join('\n'),
   );
 

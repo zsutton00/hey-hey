@@ -10,15 +10,17 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   MessageType,
+  TaskMonitorFollowUpState,
   TaskMonitorReviewMode,
   type MachineDto,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
   type SubmitTaskMonitorCommandResponseDto,
   type TaskMonitorExecutionDefinition,
   type TaskMonitorExecutionNodeLaunchConfiguration,
+  type TaskMonitorFollowUp,
   type TaskMonitorLaunchPolicy,
   type TaskMonitorRuntimeSelection,
   type UserMessageDataTaskMonitor,
@@ -45,9 +47,15 @@ import {
 import { TaskMonitorApplyToUnstartedTasks } from "./TaskMonitorApplyToUnstartedTasks";
 import { TaskMonitorCommandOutcomeAlert } from "./TaskMonitorCommandOutcomeAlert";
 import {
-  ActiveSessionHeading,
-  TaskMonitorInspectorView,
-} from "./TaskMonitorInspectorView";
+  TaskMonitorFollowUpsPane,
+  type FollowUpResolutionInput,
+} from "./TaskMonitorFollowUpsPane";
+import {
+  FollowUpWorkItemDialog,
+  type FollowUpWorkItemRequest,
+} from "./FollowUpWorkItemDialog";
+import { FollowUpSessionDialog } from "./FollowUpSessionDialog";
+import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
 import {
   TaskMonitorGuidanceSetting,
   TaskMonitorSettingsSection,
@@ -127,6 +135,11 @@ export interface TaskMonitorWorkspaceProps {
   startMessage: string;
   onChangeStartMessage: (message: string) => void;
   taskServices: TaskMonitorTaskServicesControl;
+  onResolveFollowUp: (resolution: FollowUpResolutionInput) => Promise<void>;
+  onLinkFollowUps: (
+    ids: readonly string[],
+    proposalId: string,
+  ) => Promise<void>;
 }
 
 const startBlockedReasonOf = ({
@@ -328,6 +341,8 @@ export const TaskMonitorWorkspace = ({
   startMessage,
   onChangeStartMessage,
   taskServices,
+  onResolveFollowUp,
+  onLinkFollowUps,
 }: TaskMonitorWorkspaceProps) => {
   const theme = useTheme();
   const compactLayout = useMediaQuery(
@@ -340,6 +355,11 @@ export const TaskMonitorWorkspace = ({
   );
   const [bindingCommand, setBindingCommand] =
     useState<TaskMonitorLifecycleCommand | null>(null);
+  const [workItemRequest, setWorkItemRequest] =
+    useState<FollowUpWorkItemRequest | null>(null);
+  const [sessionFollowUps, setSessionFollowUps] = useState<
+    readonly TaskMonitorFollowUp[] | null
+  >(null);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const [isStoppingCoordinator, setIsStoppingCoordinator] = useState(false);
   const [coordinatorError, setCoordinatorError] = useState<string | null>(null);
@@ -347,6 +367,19 @@ export const TaskMonitorWorkspace = ({
     null,
   );
   const [worktreeBranchPending, setWorktreeBranchPending] = useState(false);
+  const followUps = definition.followUps ?? [];
+  const linkedSessionIds = useMemo(
+    () =>
+      new Map(
+        definition.executionPlan.flatMap((node) =>
+          node.agentSessionId ? [[node.taskId, node.agentSessionId]] : [],
+        ),
+      ),
+    [definition.executionPlan],
+  );
+  const openFollowUpCount = followUps.filter(
+    (followUp) => followUp.state === TaskMonitorFollowUpState.Open,
+  ).length;
 
   const monitorKind = useMonitorKind(
     organizationId,
@@ -389,6 +422,7 @@ export const TaskMonitorWorkspace = ({
     }),
     layout: compactLayout ? "compact" : "wide",
     choices,
+    openFollowUpCount,
   });
   const { status, layoutKey } = state;
   const setup = status.kind === "setup";
@@ -399,6 +433,7 @@ export const TaskMonitorWorkspace = ({
   const tasksOpen = isOpen("tasks");
   const monitorOpen = isOpen("monitor");
   const sessionOpen = isOpen("session");
+  const followUpsOpen = isOpen("followUps");
 
   /** Records a pane choice for the situation the user made it in. */
   const choosePanes = useCallback(
@@ -682,14 +717,15 @@ export const TaskMonitorWorkspace = ({
             value={definition.launchPolicy.terminalSupervision.mode}
             disabled={!editableSetup || isSavingLaunchConfiguration}
             onChange={(mode) => {
-              const { terminalSupervision } = definition.launchPolicy;
+              const { reviewRuntime, ...terminalSupervision } =
+                definition.launchPolicy.terminalSupervision;
               saveLaunchPolicy({
                 ...definition.launchPolicy,
                 // A Review runtime applies only to required Review, so leaving it drops the choice.
                 terminalSupervision:
-                  mode === TaskMonitorReviewMode.RequireReview
-                    ? { ...terminalSupervision, mode }
-                    : { mode },
+                  mode === TaskMonitorReviewMode.RequireReview && reviewRuntime
+                    ? { ...terminalSupervision, mode, reviewRuntime }
+                    : { ...terminalSupervision, mode },
               });
             }}
           />
@@ -831,7 +867,7 @@ export const TaskMonitorWorkspace = ({
     ) : null;
 
   const stepsColumn = tasksOpen
-    ? !sessionOpen && !monitorOpen
+    ? !sessionOpen && !monitorOpen && !followUpsOpen
       ? "minmax(0, 1fr)"
       : setup
         ? "minmax(0, 1fr)"
@@ -867,6 +903,8 @@ export const TaskMonitorWorkspace = ({
               segments={state.panes.map((button) => ({
                 value: button.pane,
                 label: button.label,
+                count:
+                  button.pane === "followUps" ? openFollowUpCount : undefined,
                 disabledReason: button.disabledReason,
               }))}
               visibleValues={state.panes
@@ -902,7 +940,7 @@ export const TaskMonitorWorkspace = ({
           sx={{
             display: { xs: "block", lg: "grid" },
             gridTemplateColumns: {
-              lg: `${stepsColumn} ${monitorOpen ? "minmax(0, 1fr)" : "0px"} ${sessionOpen ? "minmax(0, 1fr)" : "0px"}`,
+              lg: `${stepsColumn} ${monitorOpen ? "minmax(0, 1fr)" : "0px"} ${sessionOpen ? "minmax(0, 1fr)" : "0px"} ${followUpsOpen ? "minmax(0, 1fr)" : "0px"}`,
             },
             flex: 1,
             height: "100%",
@@ -926,17 +964,6 @@ export const TaskMonitorWorkspace = ({
               overflow: "hidden",
             }}
           >
-            <Typography
-              variant="h6"
-              data-testid="task-monitor-steps-heading"
-              sx={{
-                display: { xs: "block", lg: tasksOpen ? "block" : "none" },
-                px: 2,
-                pt: 1,
-              }}
-            >
-              {results ? "Results" : "Tasks"}
-            </Typography>
             <Stack
               data-testid="task-monitor-steps-rail"
               alignItems="center"
@@ -1011,7 +1038,9 @@ export const TaskMonitorWorkspace = ({
                           ) ?? unstartedNodes[0]
                         ).launchConfiguration
                       }
-                      unstartedTaskCount={unstartedNodes.length}
+                      unstartedConfigurations={unstartedNodes.map(
+                        (node) => node.launchConfiguration,
+                      )}
                       allowedLaunchMethods={
                         monitorKind?.allowedLaunchMethods ?? []
                       }
@@ -1092,7 +1121,6 @@ export const TaskMonitorWorkspace = ({
               </Box>
             ) : (
               <>
-                <ActiveSessionHeading />
                 <Alert
                   severity="info"
                   data-testid="task-monitor-inspector-empty-selection"
@@ -1103,7 +1131,67 @@ export const TaskMonitorWorkspace = ({
               </>
             )}
           </Paper>
+
+          <Paper
+            variant="outlined"
+            data-testid="task-monitor-follow-ups-pane"
+            data-open={followUpsOpen || undefined}
+            inert={!followUpsOpen}
+            sx={{
+              display: {
+                xs: followUpsOpen ? "flex" : "none",
+                lg: "flex",
+              },
+              visibility: { lg: followUpsOpen ? "visible" : "hidden" },
+              ml: { lg: followUpsOpen ? PANE_GAP : 0 },
+              flexDirection: "column",
+              minWidth: 0,
+              minHeight: 0,
+              height: "100%",
+              overflowY: "auto",
+            }}
+          >
+            <TaskMonitorFollowUpsPane
+              projectId={projectId}
+              followUps={followUps}
+              nodes={nodes}
+              key={monitorId}
+              organizationId={organizationId}
+              monitorId={monitorId}
+              windowActions={{
+                "Start session": setSessionFollowUps,
+                "Create Bug": (items) =>
+                  setWorkItemRequest({ type: "BUG", followUps: items }),
+                "Create Task": (items) =>
+                  setWorkItemRequest({ type: "STANDARD", followUps: items }),
+              }}
+              onResolve={onResolveFollowUp}
+            />
+          </Paper>
         </Box>
+        {sessionFollowUps && (
+          <FollowUpSessionDialog
+            organizationId={organizationId}
+            projectId={projectId}
+            monitorId={monitorId}
+            followUps={sessionFollowUps}
+            linkedSessionIds={linkedSessionIds}
+            monitorMachineId={selectedMachineId}
+            onClose={() => setSessionFollowUps(null)}
+          />
+        )}
+        {workItemRequest && (
+          <FollowUpWorkItemDialog
+            organizationId={organizationId}
+            projectId={projectId}
+            monitorId={monitorId}
+            request={workItemRequest}
+            followUps={followUps}
+            nodes={nodes}
+            onLink={onLinkFollowUps}
+            onClose={() => setWorkItemRequest(null)}
+          />
+        )}
       </Stack>
     </TaskMonitorResponsePresentationContext.Provider>
   );

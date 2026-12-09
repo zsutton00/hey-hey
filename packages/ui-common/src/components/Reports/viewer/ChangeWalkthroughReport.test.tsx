@@ -981,7 +981,7 @@ describe("flow-led change walkthrough (schemaVersion 2)", () => {
       isBefore(screen.getByText(flowPayload.summary), steps[0]!),
     ).toBeTruthy();
     expect(steps[0]).toHaveTextContent(
-      /Decides which input.*oldest waiting input.*const next.*Takes from the front.*order they arrived/,
+      /Decides which input.*oldest waiting input.*Takes from the front.*const next.*order they arrived/,
     );
 
     // Only the step that skips unchanged parts is bridged, ahead of its card.
@@ -994,7 +994,7 @@ describe("flow-led change walkthrough (schemaVersion 2)", () => {
     const supporting = screen.getByTestId("walkthrough-supporting-changes");
     expect(isBefore(steps[2]!, supporting)).toBe(true);
     expect(supporting).toHaveTextContent(
-      /Supporting changes.*Admission tests.*Cover ordering.*goes first.*admission\.test\.ts.*Asserts the order.*Update fixtures.*Adds waiting inputs/,
+      /Supporting changes.*Admission tests.*Cover ordering.*goes first.*Asserts the order.*admission\.test\.ts.*Update fixtures.*Adds waiting inputs/,
     );
     expect(screen.queryByTestId("walkthrough-parts")).not.toBeInTheDocument();
   });
@@ -1113,6 +1113,61 @@ describe("flow-led change walkthrough (schemaVersion 2)", () => {
       `${RUN_ID} src/step.test.ts`,
       `${RUN_ID} src/step.ts`,
     ]);
+  });
+
+  it("puts each excerpt's explanation and source link inside its own code box", () => {
+    renderSaved(
+      {
+        ...flowPayload,
+        steps: [
+          {
+            ...flowPayload.steps[0]!,
+            walkthrough: [
+              excerptStep("src/a.ts", "const a = 1;", "Explains A."),
+              excerptStep("src/b.ts", "const b = 2;", "Explains B."),
+            ],
+          },
+          flowPayload.steps[1]!,
+        ],
+        supportingChanges: undefined,
+      },
+      2,
+    );
+    const [twoExcerpts, oneExcerpt] = screen.getAllByTestId(
+      "walkthrough-flow-step",
+    );
+
+    const boxes = within(twoExcerpts!).getAllByTestId("walkthrough-step");
+    expect(boxes).toHaveLength(2);
+    [
+      ["Explains A.", "src/a.ts:4–6"],
+      ["Explains B.", "src/b.ts:4–6"],
+    ].forEach(([comment, link], index) => {
+      const box = boxes[index]!;
+      expect(
+        within(box).getByTestId("walkthrough-code-comment"),
+      ).toHaveTextContent(comment!);
+      expect(within(box).getByTestId("walkthrough-source")).toHaveTextContent(
+        link!,
+      );
+      expect(
+        isBefore(
+          within(box).getByTestId("walkthrough-code-comment"),
+          within(box).getByTestId("walkthrough-code"),
+        ),
+      ).toBe(true);
+      expect(
+        isBefore(
+          within(box).getByTestId("walkthrough-code"),
+          within(box).getByTestId("walkthrough-source"),
+        ),
+      ).toBe(true);
+    });
+
+    expect(within(oneExcerpt!).getAllByTestId("walkthrough-step")).toHaveLength(
+      1,
+    );
+    expect(screen.queryByText("Explanation")).not.toBeInTheDocument();
   });
 
   it("marks historical and unresolved sources", () => {

@@ -52,7 +52,8 @@ export const WalkthroughPartPreviews: React.FC<{
             component="h4"
             variant="caption"
             color="text.secondary"
-            sx={{ fontWeight: 650 }}
+            data-testid="walkthrough-part-previews-label"
+            sx={{ fontWeight: 650, "&&&": { fontSize: "0.75rem" } }}
           >
             {t("changeWalkthrough.inTheDesign")}
           </Typography>

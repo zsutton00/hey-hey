@@ -58,6 +58,7 @@ const handlerDefinition: UserLaunchablePromptTypeHandler<RunCreatePayloadProject
   providerSessionCountsForContext: true,
   reports: [],
   mcpToolUseCase: 'coding',
+  inlineVisualGuidance: true,
   ...changedFileReportingDuty,
   submissionTools: [
     reportChangedFilesTool,

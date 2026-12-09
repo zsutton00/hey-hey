@@ -99,6 +99,7 @@ import {
   ResolvedMention,
 } from 'src/services/mentions/mention-processing.service';
 import { PlanFromDesignDocLauncherService } from 'src/services/plan/plan-from-design-doc-launcher.service';
+import { TaskMonitorFollowUpOutcomes } from '../tasks/task-monitor-follow-up-outcomes';
 import { TaskService } from 'src/services/tasks/task.service';
 import type { TaskUpdatePostCommit } from 'src/services/tasks/task.service';
 import { WORK_ITEM_TYPE_KEYS } from 'src/services/tasks/work-item-type-keys';
@@ -1035,7 +1036,15 @@ export class ProposalApprovalService {
     @Optional()
     @Inject(forwardRef(() => ProposalGroupDecisionService))
     private readonly proposalGroupDecisionService?: ProposalGroupDecisionService,
-  ) {}
+  ) {
+    this.followUpOutcomes = new TaskMonitorFollowUpOutcomes(
+      this.prisma,
+      this.taskService,
+    );
+  }
+
+  /** Records what Task Monitor follow-ups became once their proposal is decided. */
+  private readonly followUpOutcomes: TaskMonitorFollowUpOutcomes;
 
   isGenericWorkItemChangeSet(
     value: unknown,
@@ -1112,6 +1121,7 @@ export class ProposalApprovalService {
         error,
       );
     }
+    await this.followUpOutcomes.settleAfterDecision(materialized.proposal);
     return {
       proposal: await this.toResponseDto(materialized.proposal, projectPolicy),
       resultingEntityId:
@@ -1707,6 +1717,9 @@ export class ProposalApprovalService {
       }
 
       await result.runPostCommit();
+      if (!result.genericChangeSetReady) {
+        await this.followUpOutcomes.settleAfterDecision(result.proposal);
+      }
     }
 
     if (result.genericChangeSetReady) {
@@ -1728,6 +1741,7 @@ export class ProposalApprovalService {
           error,
         );
       }
+      await this.followUpOutcomes.settleAfterDecision(materialized.proposal);
       return {
         proposal: await this.toResponseDto(
           materialized.proposal,
@@ -3403,6 +3417,7 @@ export class ProposalApprovalService {
       projectId,
       rejectedBy: userId,
     });
+    await this.followUpOutcomes.settleAfterDecision(updated);
 
     return {
       proposal: await this.toResponseDto(updated, projectPolicy),
@@ -3899,6 +3914,9 @@ export class ProposalApprovalService {
               ...(link.transitionRole !== undefined
                 ? { transitionRole: link.transitionRole }
                 : {}),
+              ...(link.messageOrder !== undefined
+                ? { messageOrder: link.messageOrder }
+                : {}),
             }
           : link.type === 'STANDARD'
             ? {
@@ -3908,6 +3926,9 @@ export class ProposalApprovalService {
                   : {}),
                 ...(link.transitionRole !== undefined
                   ? { transitionRole: link.transitionRole }
+                  : {}),
+                ...(link.messageOrder !== undefined
+                  ? { messageOrder: link.messageOrder }
                   : {}),
               }
             : {
@@ -3919,6 +3940,9 @@ export class ProposalApprovalService {
                   : {}),
                 ...(link.transitionRole !== undefined
                   ? { transitionRole: link.transitionRole }
+                  : {}),
+                ...(link.messageOrder !== undefined
+                  ? { messageOrder: link.messageOrder }
                   : {}),
               };
 

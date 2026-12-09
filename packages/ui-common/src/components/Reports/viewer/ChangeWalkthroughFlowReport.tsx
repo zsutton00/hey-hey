@@ -53,24 +53,30 @@ const FlowStepCard: React.FC<{
   return (
     <ReportItemCard
       title={
-        <Typography component="h2" variant="h5" sx={{ fontWeight: 650 }}>
+        <Typography
+          component="h2"
+          variant="h5"
+          sx={{ fontWeight: 650, fontSize: "1.35rem" }}
+        >
           {position}. {step.name}
         </Typography>
       }
       testId="walkthrough-flow-step"
     >
       <Stack spacing={2} sx={{ minWidth: 0 }}>
-        <WalkthroughMarkdown text={step.role} />
+        <WalkthroughMarkdown text={step.role} lead />
         {scope && elementIds.length > 0 ? (
           <WalkthroughPartPreviews {...scope} elementIds={elementIds} />
         ) : null}
         <ReportLabeledText
           label={t("changeWalkthrough.whatChanged")}
+          labelFontSize="0.75rem"
           value={<WalkthroughMarkdown text={step.whatChanged} />}
         />
         <WalkthroughExcerpts steps={step.walkthrough} runId={runId} />
         <ReportLabeledText
           label={t("changeWalkthrough.behavioralConsequence")}
+          labelFontSize="0.75rem"
           value={<WalkthroughMarkdown text={step.behavioralConsequence} />}
         />
       </Stack>

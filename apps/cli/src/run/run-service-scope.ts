@@ -1,3 +1,4 @@
+import { readWorkflowTurnBoundary } from '../conversation-workflow/turn-boundary';
 import type { RunStore } from '../run-store/run-store';
 import type { ServerLogger } from '../server/logger';
 import type {
@@ -510,6 +511,7 @@ export class RunServiceScope {
       this.deps.patchSession({ serviceScopeContinuation: continuation });
       if (this.deps.hasInputAdmission(activeInput))
         this.pausedTurn = { turnId: activeTurn.turnId, approved: false };
+      readWorkflowTurnBoundary(activeInput)?.pause(activeTurn.turnId);
     } catch (error) {
       this.deps.logger.error('local.run.service_scope.continuation.persist_failed', {
         runId: this.deps.runId,
@@ -627,9 +629,11 @@ export class RunServiceScope {
 
   /** Abandons the continuation; the input it would have re-run settles with the paused Turn's outcome. */
   public async clearServiceScopeContinuation(): Promise<void> {
+    const abandonedInput = this.continuation?.input;
     await this.forgetServiceScopeContinuation();
     // A paused Turn that has not ended yet settles its own input when it does.
     this.pausedTurn = null;
+    await readWorkflowTurnBoundary(abandonedInput)?.settleAbandonedPause();
     const held = this.heldAdmission;
     if (!held) return;
     this.heldAdmission = null;
@@ -671,6 +675,8 @@ export class RunServiceScope {
    */
   public async resumeAfterServiceScopeApproval(placeChangeNotice?: string): Promise<void> {
     const continuation = this.continuation;
+    // A stop discarded the paused work, so an approval that arrives now leaves the Run idle.
+    if (!continuation) this.deps.observeProviderPhase('idle');
     if (!continuation || continuation.delivery !== 'pending') return;
     if (this.deps.hasProviderSession()) {
       await this.forgetServiceScopeContinuation();
@@ -687,6 +693,7 @@ export class RunServiceScope {
     // the continuation's own end settles it.
     this.heldAdmission = null;
     if (this.pausedTurn) this.pausedTurn.approved = true;
+    readWorkflowTurnBoundary(continuation.input)?.continuePaused();
     this.deps.resumeInput(continuation.input);
   }
 

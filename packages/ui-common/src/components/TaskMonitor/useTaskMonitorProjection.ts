@@ -10,15 +10,23 @@ import {
   type TaskMonitorExecutionDefinition,
   type TaskMonitorExecutionNodeLaunchConfiguration,
   type TaskMonitorRuntimeSelection,
+  WorkItemSectionRevisionConflictCode,
 } from "../../api";
 import { tasksClient, unifiedApiClient } from "../../clients/serviceClients";
-import { getErrorMessage } from "../../utils/errorUtils";
+import { extractErrorCode, getErrorMessage } from "../../utils/errorUtils";
+import {
+  linkTaskMonitorFollowUps,
+  resolveTaskMonitorFollowUp,
+  type TaskMonitorFollowUpResolutionRequest,
+} from "./resolveTaskMonitorFollowUp";
 import { agentSessionListQueryOptions } from "../../data/collections/agentSessions";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useAgentSessions, useWorkItem, useWorkItems } from "../../data/hooks";
 import { parseTaskMonitorExecutionDefinition } from "./taskMonitorSchema";
 
 const TASK_MONITOR_TYPE = "TASK_MONITOR";
+/** How often a save is reapplied when another writer saved first. */
+const MAX_DEFINITION_SAVE_ATTEMPTS = 3;
 const EXECUTION_DEFINITION_SECTION = "executionDefinition";
 
 export type TaskMonitorProjectedTask =
@@ -79,6 +87,12 @@ export interface UseTaskMonitorProjectionResult {
   ) => Promise<void>;
   /** Saves monitor-wide launch policy (Review mode, shared worktree) before Start. */
   saveLaunchPolicy: (launchPolicy: TaskMonitorLaunchPolicy) => Promise<void>;
+  /** Points open follow-ups at the proposal made from them. */
+  linkFollowUps: (ids: readonly string[], proposalId: string) => Promise<void>;
+  /** Marks one open follow-up Done or Dismissed; nothing else on the monitor changes. */
+  resolveFollowUp: (
+    resolution: TaskMonitorFollowUpResolutionRequest,
+  ) => Promise<void>;
   /**
    * Replaces the launch configuration on every task without a session. The
    * server decides which tasks are unstarted and changes all of them or none.
@@ -90,12 +104,15 @@ export interface UseTaskMonitorProjectionResult {
 
 const unique = (values: readonly string[]): string[] => [...new Set(values)];
 
+const executionDefinitionSection = (monitor: WorkItemResponseDto) =>
+  monitor.sections?.find(
+    (section) => section.key === EXECUTION_DEFINITION_SECTION,
+  );
+
 const executionDefinitionContent = (
   monitor: WorkItemResponseDto,
 ): string | null =>
-  monitor.sections?.find(
-    (section) => section.key === EXECUTION_DEFINITION_SECTION,
-  )?.materializedMarkdown ?? null;
+  executionDefinitionSection(monitor)?.materializedMarkdown ?? null;
 
 const parseMonitorDefinition = (
   monitor: WorkItemResponseDto,
@@ -331,37 +348,67 @@ export const useTaskMonitorProjection = ({
     });
   }, [monitorQuery, organizationId, projectId, queryClient]);
   /**
-   * Every writer saves the whole execution definition and the server keeps the
-   * last one, so saving from the cached copy would put back changes made since
-   * it was read (a launch the monitor runner recorded, or an apply to unstarted
-   * tasks). Reading again right before the save and applying only this
-   * change narrows that window to one round trip; it does not close it.
+   * Every writer saves the whole execution definition, so each save names the
+   * revision it was read at. When another writer saved first (the monitor
+   * recording a follow-up, a launch it recorded, or an apply to unstarted
+   * tasks), the API refuses the save and the change is reapplied to a fresh
+   * read.
    */
   const saveDefinition = useCallback(
     async (
       change: (
         current: TaskMonitorExecutionDefinition,
       ) => TaskMonitorExecutionDefinition,
+      maxAttempts = MAX_DEFINITION_SAVE_ATTEMPTS,
     ): Promise<void> => {
       if (!parsed.definition || isSavingLaunchConfiguration) {
         throw new Error("The Task Monitor setup is unavailable.");
       }
       setIsSavingLaunchConfiguration(true);
       try {
-        const latestMonitor = await monitorQuery.refetch();
-        if (!latestMonitor) {
-          throw new Error("The Task Monitor could not be read before saving.");
-        }
-        const content = change(parseMonitorDefinition(latestMonitor));
+        for (let attempt = 1; ; attempt += 1) {
+          const latestMonitor = await monitorQuery.refetch();
+          if (!latestMonitor) {
+            throw new Error(
+              "The Task Monitor could not be read before saving.",
+            );
+          }
+          const current = parseMonitorDefinition(latestMonitor);
+          const content = change(current);
+          if (content === current) {
+            return;
+          }
+          const expectedContentRevision =
+            executionDefinitionSection(latestMonitor)?.contentRevision;
 
-        await unifiedApiClient.updateTask({
-          organizationId,
-          projectId,
-          taskId: monitorId,
-          updateTaskDto: {
-            sections: [{ key: EXECUTION_DEFINITION_SECTION, content }],
-          },
-        });
+          try {
+            await unifiedApiClient.updateTask({
+              organizationId,
+              projectId,
+              taskId: monitorId,
+              updateTaskDto: {
+                sections: [
+                  {
+                    key: EXECUTION_DEFINITION_SECTION,
+                    content,
+                    expectedContentRevision,
+                  },
+                ],
+              },
+            });
+            break;
+          } catch (error) {
+            const conflict =
+              extractErrorCode(error) ===
+              WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict;
+            if (!conflict || attempt >= maxAttempts) {
+              throw error;
+            }
+            console.warn(
+              `Task Monitor ${monitorId}: saving the execution definition hit ${WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict} on attempt ${String(attempt)}; reapplying to a fresh read.`,
+            );
+          }
+        }
         await monitorQuery.refetch();
       } finally {
         setIsSavingLaunchConfiguration(false);
@@ -431,6 +478,21 @@ export const useTaskMonitorProjection = ({
       saveDefinition((current) => ({ ...current, launchPolicy })),
     [saveDefinition],
   );
+  const resolveFollowUp = useCallback(
+    (resolution: TaskMonitorFollowUpResolutionRequest): Promise<void> =>
+      saveDefinition(
+        (current) => resolveTaskMonitorFollowUp(current, resolution),
+        2,
+      ),
+    [saveDefinition],
+  );
+  const linkFollowUps = useCallback(
+    (ids: readonly string[], proposalId: string): Promise<void> =>
+      saveDefinition((current) =>
+        linkTaskMonitorFollowUps(current, ids, proposalId),
+      ),
+    [saveDefinition],
+  );
   const applyToUnstartedTasks = useCallback(
     async (
       configuration: TaskMonitorExecutionNodeLaunchConfiguration,
@@ -485,6 +547,8 @@ export const useTaskMonitorProjection = ({
     saveCoordinatorRuntime,
     saveReviewRuntime,
     saveLaunchPolicy,
+    resolveFollowUp,
+    linkFollowUps,
     applyToUnstartedTasks,
   };
 };

@@ -58,6 +58,7 @@ import { ConversationStatus } from '@hey-hey/contracts/api/models';
 import { OrganizationId, PlanId } from 'src/types';
 import { errorToLoggable } from 'src/utils/logging.util';
 import { DomainEventPublisher } from '../events/domain-event-publisher';
+import { GitHubRecordProjector } from '../../modules/external-records/github-record-projector.service';
 import { EventRouter } from '../events/event-router';
 import {
   EventContextManager,
@@ -127,6 +128,7 @@ export class CoreProcessor implements OnModuleInit {
     @Optional() private notificationService?: NotificationService,
     @Optional()
     private projectReportSessionOutcome?: ProjectReportSessionOutcomeListener,
+    @Optional() private gitHubRecordProjector?: GitHubRecordProjector,
   ) {
     if (process.env.NODE_ENV !== 'test') {
       CoreProcessorSet.add(this);
@@ -767,8 +769,21 @@ export class CoreProcessor implements OnModuleInit {
           if (!isGitHubWebhookEvents(env.event)) {
             return;
           }
-          await this.notificationGenerationProcessor.handleGitHubWebhookAcceptedEvent(
-            env.event as GitHubWebhookAcceptedEvent,
+          const event = env.event as GitHubWebhookAcceptedEvent;
+          if (!this.gitHubRecordProjector) {
+            throw new Error(
+              'GitHubRecordProjector is not available; accepted GitHub activity cannot be projected',
+            );
+          }
+          const projected =
+            await this.gitHubRecordProjector.projectAcceptedActivity(event);
+          // Opened issues are persisted only; merges are the sole notifying activity.
+          if (projected?.kind !== 'pull_request_merged') {
+            return;
+          }
+          await this.notificationGenerationProcessor.handleGitHubPullRequestMerged(
+            event,
+            projected,
           );
         },
       ],

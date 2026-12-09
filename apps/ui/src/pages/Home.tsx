@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 import {
   LandingEntryCards,
   LandingHeroVideos,
-  LandingMacDownload,
+  LandingDownloads,
   LandingWhyHeyHey,
 } from "../components/Homepage";
 import { landingMoleculeMarkup } from "../components/Homepage/landingHeroMolecule";
@@ -125,7 +125,7 @@ const Home = () => {
               </FadeIn>
             )}
             <FadeIn delay={0.8}>
-              <LandingMacDownload />
+              <LandingDownloads />
             </FadeIn>
             {!isWelcomeFlow && (
               <FadeIn delay={0.9}>

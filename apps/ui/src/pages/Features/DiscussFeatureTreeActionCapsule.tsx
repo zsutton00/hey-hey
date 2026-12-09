@@ -3,6 +3,7 @@ import {
   DiscussModal,
   discussColor,
   type GraphConversationLaunchInput,
+  useEntityConversationLauncher,
   useFeatureTreeConversationLauncher,
 } from "@hey-hey/ui-common/components";
 import { EntityType } from "@hey-hey/contracts/api";
@@ -24,13 +25,20 @@ export const DiscussFeatureTreeActionCapsule: React.FC<
     organizationId: organizationId ?? "",
     projectId: projectId ?? "",
   });
+  // A chosen mode is a conversation about the project that its own agent runs.
+  const modeLauncher = useEntityConversationLauncher({
+    organizationId: organizationId ?? "",
+    projectId: projectId ?? "",
+  });
+  const isLoading = launcher.isLoading || modeLauncher.isLoading;
 
   const handleClick = useCallback(() => {
     setIsLaunchErrorDismissed(false);
+    modeLauncher.clearError();
     setDiscussOpen(true);
-  }, []);
+  }, [modeLauncher]);
 
-  const submitError = useMemo(
+  const conversationError = useMemo(
     () =>
       launcher.error && !isLaunchErrorDismissed
         ? { code: null, message: launcher.error }
@@ -40,23 +48,35 @@ export const DiscussFeatureTreeActionCapsule: React.FC<
 
   const handleClearSubmitError = useCallback(() => {
     setIsLaunchErrorDismissed(true);
-  }, []);
+    modeLauncher.clearError();
+  }, [modeLauncher]);
 
   const handleClose = useCallback(() => {
-    if (launcher.isLoading) return;
+    if (isLoading) return;
     setDiscussOpen(false);
-  }, [launcher.isLoading]);
+  }, [isLoading]);
 
   const handleSubmit = useCallback(
     async (submission: GraphConversationLaunchInput): Promise<boolean> => {
-      setIsLaunchErrorDismissed(false);
-      const ok = await launcher.launch(submission);
+      // Only the latest attempt's failure is shown.
+      setIsLaunchErrorDismissed(!!submission.sessionMethod);
+      modeLauncher.clearError();
+      const ok =
+        submission.sessionMethod && projectId
+          ? await modeLauncher.launch({
+              ...submission,
+              context: {
+                entityId: projectId,
+                entityType: EntityType.Project,
+              },
+            })
+          : await launcher.launch(submission);
       if (ok) {
         setDiscussOpen(false);
       }
       return ok;
     },
-    [launcher],
+    [launcher, modeLauncher, projectId],
   );
 
   return (
@@ -71,8 +91,8 @@ export const DiscussFeatureTreeActionCapsule: React.FC<
         label="Discuss"
         title="Discuss feature tree"
         onClick={handleClick}
-        disabled={!projectId || !organizationId || launcher.isLoading}
-        inProgress={launcher.isLoading}
+        disabled={!projectId || !organizationId || isLoading}
+        inProgress={isLoading}
         iconStyle={{ backgroundColor: discussColor, color: "#fff" }}
       />
       <DiscussModal
@@ -80,7 +100,7 @@ export const DiscussFeatureTreeActionCapsule: React.FC<
         onClose={handleClose}
         onSubmit={handleSubmit}
         walkthroughEntity={null}
-        isLoading={launcher.isLoading}
+        isLoading={isLoading}
         organizationId={organizationId}
         projectId={projectId}
         focalEntity={
@@ -93,7 +113,7 @@ export const DiscussFeatureTreeActionCapsule: React.FC<
             : { kind: "none" }
         }
         fileReferenceScope={null}
-        submitError={submitError}
+        submitError={modeLauncher.error ?? conversationError}
         onClearSubmitError={handleClearSubmitError}
       />
     </>

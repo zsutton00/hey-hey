@@ -30,6 +30,8 @@ export interface RequestFacts {
     target?: NodeKey;
     /** An update that sets (not clears) a transition role. */
     setsTransitionRole?: boolean;
+    /** A create or update that sets (not clears) a message order. */
+    setsMessageOrder?: boolean;
   }[];
   layoutOps: { op: 'replace' | 'clear'; root: NodeKey }[];
   hasLayoutBoundary: boolean;
@@ -197,6 +199,9 @@ export function deriveRequestFacts(
           edgeType: operation.edgeType,
           source: nodeKey(operation.source),
           target: nodeKey(operation.target),
+          ...('messageOrder' in operation && operation.messageOrder != null
+            ? { setsMessageOrder: true }
+            : {}),
         });
         break;
       case 'relationship.update':
@@ -207,6 +212,7 @@ export function deriveRequestFacts(
           ...(operation.source ? { source: nodeKey(operation.source) } : {}),
           ...(operation.target ? { target: nodeKey(operation.target) } : {}),
           ...(operation.transitionRole ? { setsTransitionRole: true } : {}),
+          ...(operation.messageOrder != null ? { setsMessageOrder: true } : {}),
         });
         break;
       case 'relationship.delete':

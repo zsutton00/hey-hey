@@ -80,7 +80,10 @@ import {
   validateTaskMonitorDecision,
   type TaskMonitorCoordinationSnapshot,
 } from '../task-monitor-coordination';
-import type { TaskMonitorDecisionStore } from '../task-monitor-decision-store';
+import {
+  describeSettledWithoutDecision,
+  type TaskMonitorDecisionStore,
+} from '../task-monitor-decision-store';
 import {
   decisionRejectionFailure,
   supervisionPolicyRefusal,
@@ -279,6 +282,9 @@ export class TaskMonitorLoadEffectHandler implements EffectHandler<
         cursor: loaded.definition.cursor,
         executionPlanLength: executionPlan.length,
       });
+      // Saved machine state takes only what the machine acts on. Prompt-only policy is read from
+      // the execution definition each time, so older CLIs can still decode this state.
+      const { mode, reviewRuntime } = loaded.definition.launchPolicy.terminalSupervision;
       return {
         status: 'succeeded',
         outcome: {
@@ -289,7 +295,7 @@ export class TaskMonitorLoadEffectHandler implements EffectHandler<
           executionPlan,
           cursor: loaded.definition.cursor,
           worktree: loaded.definition.launchPolicy.worktree ?? null,
-          terminalPolicy: loaded.definition.launchPolicy.terminalSupervision,
+          terminalPolicy: { mode, ...(reviewRuntime ? { reviewRuntime } : {}) },
           kindKey: loaded.definition.kind,
         },
       };
@@ -598,7 +604,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
     }
     return this.failed(
       effect,
-      `Task Monitor ${cause} coordinator settled without a decision (${result.terminalOutcome}).`,
+      describeSettledWithoutDecision(`Task Monitor ${cause} coordinator`, result),
     );
   }
 
@@ -713,6 +719,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       evidence.monitor.reviewMode,
       decisionEffect,
       validation.value,
+      evidence.followUps,
     );
     if (refusal) {
       return refuse(refusal);

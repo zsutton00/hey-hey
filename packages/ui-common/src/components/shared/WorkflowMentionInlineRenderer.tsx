@@ -3,6 +3,19 @@ import {
   getDiagramRoleIcon,
 } from "./diagramElementRoles";
 import {
+  SEQUENCE_CANVAS_BACKGROUND,
+  SequenceCanvas,
+  SequenceLegend,
+  getSequenceGeometry,
+  getSequenceParticipantRects,
+} from "./SequenceCanvas";
+import {
+  buildSequenceModel,
+  type SequenceModel,
+  type SequenceParticipantSource,
+} from "./sequenceDiagram";
+import { findProjectedRootAuthoredLayout } from "./workItemGraphDraft";
+import {
   estimateJourneyScreenBoxes,
   JOURNEY_CANVAS_COLOR,
   JourneyCanvas,
@@ -131,6 +144,7 @@ import {
   Box,
   Alert,
   Button,
+  CircularProgress,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -190,6 +204,7 @@ import "@xyflow/react/dist/style.css";
 import { useProjectContext } from "../../contexts";
 import { useOptionalConversationScrollPolicy } from "../Conversation/hooks/useConversationScrolling";
 import { useWorkItemGraph } from "../../data/hooks/useWorkItemGraph";
+import { logger } from "../../utils/logger";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { getTaskContentFromSections } from "../../utils/workItemSections";
 import {
@@ -255,9 +270,10 @@ import {
   useDiagramElementScreen,
   useDiagramScreenLayout,
 } from "./diagramScreenResolution";
-import type {
-  PreferredLayoutDeparture,
-  PreferredWorkItemGraphShape,
+import {
+  normalizeWorkItemGraphLayout,
+  type PreferredLayoutDeparture,
+  type PreferredWorkItemGraphShape,
 } from "./workItemGraphLayout";
 
 const WORKFLOW_MENTION_ENTITY_TYPE = "workflow" as const;
@@ -1293,10 +1309,15 @@ const buildWorkflowHref = (
   return typeof href === "string" && href.trim().length > 0 ? href : undefined;
 };
 
-const workItemIdentityKey = (identity: WorkItemChangeSetIdentity): string =>
+/** The node id a projected work item is drawn under: a bare id when it exists. */
+export const surfaceWorkItemId = (
+  identity: WorkItemChangeSetIdentity,
+): string =>
   identity.refType === "existing"
     ? identity.id
     : `temporary:${identity.tempId}`;
+
+const workItemIdentityKey = surfaceWorkItemId;
 
 const draftIdentityKey = (identity: WorkItemChangeSetIdentity): string =>
   identity.refType === "existing"
@@ -1437,6 +1458,7 @@ const projectedRelationshipToSurfaceEdge = (
     predicate: relationship.predicate,
     actionLabel: relationship.actionLabel,
     transitionRole: relationship.transitionRole,
+    messageOrder: relationship.messageOrder,
     reasoning: relationship.reasoning ?? "",
     metadata: relationship.metadata,
     createdAt: PROJECTED_EDGE_TIMESTAMP,
@@ -5911,6 +5933,8 @@ const WorkflowGraphTitle: React.FC<WorkflowGraphTitleProps> = ({
 const WorkflowGraphControls: React.FC<{
   disabled: boolean;
   graphSizeMode: WorkflowGraphSizeMode;
+  /** Off where node size and spacing are fixed, as in a Sequence. */
+  showSizeModes: boolean;
   showFullscreenToggle: boolean;
   testIdPrefix: "workflow-inline-diagram" | "workflow-fullscreen-diagram";
   onFitToView: () => void;
@@ -5921,6 +5945,7 @@ const WorkflowGraphControls: React.FC<{
 }> = ({
   disabled,
   graphSizeMode,
+  showSizeModes,
   showFullscreenToggle,
   testIdPrefix,
   onFitToView,
@@ -5935,40 +5960,42 @@ const WorkflowGraphControls: React.FC<{
     alignItems="center"
     sx={{ display: "flex" }}
   >
-    <ToggleButtonGroup
-      exclusive
-      size="small"
-      value={graphSizeMode}
-      onChange={(_event, nextMode: WorkflowGraphSizeMode | null) => {
-        if (nextMode) {
-          onSizeModeChange(nextMode);
-        }
-      }}
-      aria-label="Workflow graph display size"
-      data-testid={`${testIdPrefix}-size-controls`}
-      sx={{
-        mr: 0.5,
-        "& .MuiToggleButton-root": {
-          minWidth: 30,
-          px: 0.75,
-          py: 0.25,
-          typography: "caption",
-          fontWeight: 700,
-        },
-      }}
-    >
-      {WORKFLOW_GRAPH_SIZE_MODES.map((sizeMode) => (
-        <ToggleButton
-          key={sizeMode}
-          value={sizeMode}
-          disabled={disabled}
-          aria-label={`${sizeMode} workflow graph display size`}
-          data-testid={`${testIdPrefix}-size-${sizeMode}`}
-        >
-          {WORKFLOW_GRAPH_SIZE_LABELS[sizeMode]}
-        </ToggleButton>
-      ))}
-    </ToggleButtonGroup>
+    {showSizeModes ? (
+      <ToggleButtonGroup
+        exclusive
+        size="small"
+        value={graphSizeMode}
+        onChange={(_event, nextMode: WorkflowGraphSizeMode | null) => {
+          if (nextMode) {
+            onSizeModeChange(nextMode);
+          }
+        }}
+        aria-label="Workflow graph display size"
+        data-testid={`${testIdPrefix}-size-controls`}
+        sx={{
+          mr: 0.5,
+          "& .MuiToggleButton-root": {
+            minWidth: 30,
+            px: 0.75,
+            py: 0.25,
+            typography: "caption",
+            fontWeight: 700,
+          },
+        }}
+      >
+        {WORKFLOW_GRAPH_SIZE_MODES.map((sizeMode) => (
+          <ToggleButton
+            key={sizeMode}
+            value={sizeMode}
+            disabled={disabled}
+            aria-label={`${sizeMode} workflow graph display size`}
+            data-testid={`${testIdPrefix}-size-${sizeMode}`}
+          >
+            {WORKFLOW_GRAPH_SIZE_LABELS[sizeMode]}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+    ) : null}
     <Tooltip title="Zoom out">
       <span>
         <IconButton
@@ -6798,6 +6825,7 @@ const WorkflowGraphViewportSurface: React.FC<
           <WorkflowGraphControls
             disabled={!hasGraphNodes}
             graphSizeMode={graphSizeMode}
+            showSizeModes
             showFullscreenToggle={allowFullscreen && !fillsViewport}
             testIdPrefix={testIdPrefix}
             onFitToView={fitGraphToViewport}
@@ -7259,32 +7287,13 @@ interface WorkflowGraphFullscreenDialogProps {
   interaction?: WorkflowGraphViewportSurfaceProps["interaction"];
 }
 
-const WorkflowGraphFullscreenDialog: React.FC<
-  WorkflowGraphFullscreenDialogProps
-> = ({
-  graphData,
-  projection,
-  graphSizeMode,
-  disableLinks,
-  highlightedStepId,
-  highlightedEdgeId,
-  hoveredNodeId,
-  onNodeHover,
-  onEdgeMouseEnter,
-  onEdgeMouseLeave,
-  onViewportPointerLeave,
-  createdElements,
-  diffElements,
-  presentationState = DEFAULT_WORKFLOW_GRAPH_PRESENTATION_STATE,
-  workflowHref,
-  onSizeModeChange,
-  open,
-  onClose,
-  onExpandReference,
-  directEntityLinks,
-  currentElements,
-  interaction,
-}) => (
+/** The fullscreen viewer frame every Diagram kind opens into. */
+const WorkflowGraphFullscreenShell: React.FC<{
+  title: React.ReactNode;
+  open: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}> = ({ title, open, onClose, children }) => (
   <Dialog
     open={open}
     onClose={onClose}
@@ -7322,11 +7331,7 @@ const WorkflowGraphFullscreenDialog: React.FC<
         gap: 1,
       }}
     >
-      <WorkflowGraphTitle
-        graphData={graphData}
-        testId="workflow-fullscreen-dialog-title-link"
-        workflowHref={workflowHref}
-      />
+      {title}
     </DialogTitle>
     <DialogContent
       dividers
@@ -7337,32 +7342,73 @@ const WorkflowGraphFullscreenDialog: React.FC<
         minHeight: 0,
       }}
     >
-      <WorkflowGraphViewportSurface
-        graphData={graphData}
-        projection={projection}
-        graphSizeMode={graphSizeMode}
-        disableLinks={disableLinks}
-        highlightedStepId={highlightedStepId}
-        highlightedEdgeId={highlightedEdgeId}
-        hoveredNodeId={hoveredNodeId}
-        onNodeHover={onNodeHover}
-        onEdgeMouseEnter={onEdgeMouseEnter}
-        onEdgeMouseLeave={onEdgeMouseLeave}
-        onViewportPointerLeave={onViewportPointerLeave}
-        createdElements={createdElements}
-        diffElements={diffElements}
-        presentationState={presentationState}
-        workflowHref={workflowHref}
-        variant="fullscreen"
-        interaction={interaction}
-        onSizeModeChange={onSizeModeChange}
-        open={open}
-        onExpandReference={onExpandReference}
-        directEntityLinks={directEntityLinks}
-        currentElements={currentElements}
-      />
+      {children}
     </DialogContent>
   </Dialog>
+);
+
+const WorkflowGraphFullscreenDialog: React.FC<
+  WorkflowGraphFullscreenDialogProps
+> = ({
+  graphData,
+  projection,
+  graphSizeMode,
+  disableLinks,
+  highlightedStepId,
+  highlightedEdgeId,
+  hoveredNodeId,
+  onNodeHover,
+  onEdgeMouseEnter,
+  onEdgeMouseLeave,
+  onViewportPointerLeave,
+  createdElements,
+  diffElements,
+  presentationState = DEFAULT_WORKFLOW_GRAPH_PRESENTATION_STATE,
+  workflowHref,
+  onSizeModeChange,
+  open,
+  onClose,
+  onExpandReference,
+  directEntityLinks,
+  currentElements,
+  interaction,
+}) => (
+  <WorkflowGraphFullscreenShell
+    open={open}
+    onClose={onClose}
+    title={
+      <WorkflowGraphTitle
+        graphData={graphData}
+        testId="workflow-fullscreen-dialog-title-link"
+        workflowHref={workflowHref}
+      />
+    }
+  >
+    <WorkflowGraphViewportSurface
+      graphData={graphData}
+      projection={projection}
+      graphSizeMode={graphSizeMode}
+      disableLinks={disableLinks}
+      highlightedStepId={highlightedStepId}
+      highlightedEdgeId={highlightedEdgeId}
+      hoveredNodeId={hoveredNodeId}
+      onNodeHover={onNodeHover}
+      onEdgeMouseEnter={onEdgeMouseEnter}
+      onEdgeMouseLeave={onEdgeMouseLeave}
+      onViewportPointerLeave={onViewportPointerLeave}
+      createdElements={createdElements}
+      diffElements={diffElements}
+      presentationState={presentationState}
+      workflowHref={workflowHref}
+      variant="fullscreen"
+      interaction={interaction}
+      onSizeModeChange={onSizeModeChange}
+      open={open}
+      onExpandReference={onExpandReference}
+      directEntityLinks={directEntityLinks}
+      currentElements={currentElements}
+    />
+  </WorkflowGraphFullscreenShell>
 );
 
 const DiagramExplorationDialog: React.FC<{
@@ -7688,6 +7734,534 @@ const UxFlowSavedView: React.FC<{
   );
 };
 
+export const isSequenceDiagram = (
+  graphData: Pick<WorkflowGraphSurfaceData, "workflow">,
+): boolean =>
+  getDiagramMetadata(graphData.workflow)?.kind === DiagramKind.Sequence;
+
+/** A saved participant's identity and creation time, read from the saved Diagram. */
+export type SequenceSavedElement = Pick<GraphWorkItem, "id" | "createdAt">;
+
+/**
+ * Participant positions keyed by step id. A projection reads the coordinates
+ * authored on its root even when they do not cover every participant: the
+ * generic graph layout falls back to a computed layout then, but a Sequence
+ * orders by the saved x of the participants that have one, as the saved view
+ * does.
+ */
+const getSequencePositions = (
+  graphData: WorkflowGraphSurfaceData,
+  projection: WorkItemGraphProjectionData | undefined,
+): ReadonlyMap<string, WorkItemChangeSetPosition> => {
+  if (!projection) {
+    return new Map(getSavedNodePositions(graphData.layout));
+  }
+  return getProjectionAuthoredPositions(projection);
+};
+
+/** Positions authored on a projection's root, keyed by surface node id. */
+const getProjectionAuthoredPositions = (
+  projection: Pick<WorkItemGraphProjectionData, "projectedRoot" | "children">,
+): ReadonlyMap<string, WorkItemChangeSetPosition> => {
+  const authored = findProjectedRootAuthoredLayout(projection.projectedRoot);
+  if (!authored) {
+    return new Map();
+  }
+  return new Map(
+    normalizeWorkItemGraphLayout(
+      authored.layout,
+      projection.children,
+    ).nodes.map(({ node, position }) => [workItemIdentityKey(node), position]),
+  );
+};
+
+/**
+ * Participants with the creation facts that order the unpositioned ones.
+ * Projected items carry no creation time: saved ones take it from the saved
+ * Diagram, and items the change set creates keep their create-operation index.
+ */
+const getSequenceSteps = (
+  graphData: WorkflowGraphSurfaceData,
+  projection: WorkItemGraphProjectionData | undefined,
+  savedElements: readonly SequenceSavedElement[],
+): SequenceParticipantSource[] => {
+  if (!projection) {
+    return graphData.steps;
+  }
+  const createdAtById = new Map(
+    savedElements.map(({ id, createdAt }) => [id, createdAt]),
+  );
+  const creationIndexById = new Map(
+    projection.children.map((child) => [
+      workItemIdentityKey(child.identity),
+      child.creationIndex,
+    ]),
+  );
+  return graphData.steps.map(({ id, name, sections }) => ({
+    id,
+    name,
+    sections,
+    createdAt: createdAtById.get(id),
+    creationIndex: creationIndexById.get(id),
+  }));
+};
+
+const buildSequenceModelFor = (
+  graphData: WorkflowGraphSurfaceData,
+  projection: WorkItemGraphProjectionData | undefined,
+  savedElements: readonly SequenceSavedElement[],
+): SequenceModel =>
+  buildSequenceModel({
+    steps: getSequenceSteps(graphData, projection, savedElements),
+    edges: graphData.edges,
+    positions: getSequencePositions(graphData, projection),
+    groups: getDiagramGroups(graphData),
+  });
+
+/** The Sequence model of a saved Diagram. */
+export const buildSurfaceSequenceModel = (
+  graphData: WorkflowGraphSurfaceData,
+): SequenceModel => buildSequenceModelFor(graphData, undefined, []);
+
+/**
+ * The Sequence model of a draft or proposal projection, keyed by identity
+ * keys. `savedElements` are the saved Diagram's elements, which supply the
+ * creation order of saved participants that have no position.
+ */
+export const buildProjectionSequenceModel = (
+  projection: WorkItemGraphProjectionData,
+  savedElements: readonly SequenceSavedElement[],
+): SequenceModel =>
+  buildSequenceModelFor(
+    projectWorkItemGraph(projection, null),
+    projection,
+    savedElements,
+  );
+
+export type SequenceSavedElementsState =
+  | { status: "ready"; elements: readonly SequenceSavedElement[] }
+  | { status: "loading" }
+  | { status: "unavailable"; retry: () => void };
+
+/**
+ * Whether a projection's participant order depends on saved creation times:
+ * only two or more saved participants without a position are ordered by them.
+ * Positioned participants follow x, and new ones their create operations.
+ */
+const sequenceOrderNeedsCreationTimes = (
+  projection: Pick<WorkItemGraphProjectionData, "projectedRoot" | "children">,
+): boolean => {
+  const positioned = getProjectionAuthoredPositions(projection);
+  const unpositionedSaved = projection.children.filter(
+    (child) =>
+      !child.deleted &&
+      child.identity.refType === "existing" &&
+      !positioned.has(workItemIdentityKey(child.identity)),
+  );
+  return unpositionedSaved.length > 1;
+};
+
+/**
+ * The saved Diagram's elements that order a Sequence projection's unpositioned
+ * participants. `loaded` is used when the caller already read them; otherwise
+ * an existing Diagram is read through the Diagram read. Creation times never
+ * change, so this live read cannot alter captured review content, and a
+ * cached result is used even when a later read fails. With no result the
+ * state is unavailable, with a retry: drawing without creation times could
+ * show a different order from the saved Diagram. A Diagram the change set
+ * creates has no saved version; its participants keep their create-operation
+ * order.
+ */
+export const useSequenceSavedElements = (
+  organizationId: string | undefined,
+  projectId: string | undefined,
+  projection:
+    Pick<WorkItemGraphProjectionData, "projectedRoot" | "children"> | undefined,
+  loaded: readonly SequenceSavedElement[] | undefined,
+): SequenceSavedElementsState => {
+  const root = projection?.projectedRoot;
+  const savedDiagramId =
+    !loaded &&
+    organizationId &&
+    projectId &&
+    projection &&
+    root?.identity.refType === "existing" &&
+    getDiagramMetadata(root)?.kind === DiagramKind.Sequence &&
+    sequenceOrderNeedsCreationTimes(projection)
+      ? root.identity.id
+      : undefined;
+  const savedRead = useWorkItemGraph(
+    organizationId,
+    projectId,
+    savedDiagramId,
+    {
+      enabled: Boolean(savedDiagramId),
+    },
+  );
+  const readError = savedDiagramId ? savedRead.error : null;
+  const { refetch } = savedRead;
+
+  useEffect(() => {
+    if (readError) {
+      logger.warn(
+        "api",
+        "Sequence participant order unavailable: saved Diagram read failed",
+        {
+          diagramId: savedDiagramId,
+          hasCachedResult: Boolean(savedRead.data),
+          error: readError.message,
+        },
+      );
+    }
+  }, [readError, savedDiagramId, savedRead.data]);
+
+  const retry = useCallback(() => {
+    void refetch().catch(() => null);
+  }, [refetch]);
+
+  if (loaded) {
+    return { status: "ready", elements: loaded };
+  }
+  if (!savedDiagramId) {
+    return { status: "ready", elements: [] };
+  }
+  if (savedRead.data) {
+    return { status: "ready", elements: savedRead.data.children };
+  }
+  if (readError) {
+    return { status: "unavailable", retry };
+  }
+  return { status: "loading" };
+};
+
+/**
+ * Shown when the saved Diagram that orders a Sequence's participants cannot be
+ * read. Only this Diagram is affected; the rest of the page keeps working.
+ */
+export const SequenceDiagramUnavailable: React.FC<{ onRetry: () => void }> = ({
+  onRetry,
+}) => (
+  <Alert
+    severity="warning"
+    data-testid="sequence-diagram-unavailable"
+    action={
+      <Button
+        color="inherit"
+        size="small"
+        onClick={onRetry}
+        data-testid="sequence-diagram-retry"
+      >
+        Retry
+      </Button>
+    }
+  >
+    The saved Diagram could not be loaded, so this Sequence cannot show its
+    participants in their saved order.
+  </Alert>
+);
+
+/** The Sequence state for a loading or unavailable saved read, or null when ready. */
+export const renderSequenceSavedElementsState = (
+  state: SequenceSavedElementsState,
+): React.ReactElement | null => {
+  if (state.status === "loading") {
+    return <SequenceDiagramLoading />;
+  }
+  if (state.status === "unavailable") {
+    return <SequenceDiagramUnavailable onRetry={state.retry} />;
+  }
+  return null;
+};
+
+/** Shown while the saved Diagram that orders a Sequence's participants loads. */
+export const SequenceDiagramLoading: React.FC = () => (
+  <Stack
+    alignItems="center"
+    justifyContent="center"
+    data-testid="sequence-diagram-loading"
+    sx={{
+      minHeight: 160,
+      border: (theme) => `1px solid ${theme.palette.divider}`,
+      borderRadius: 1,
+      bgcolor: SEQUENCE_CANVAS_BACKGROUND,
+    }}
+  >
+    <CircularProgress size={24} aria-label="Loading Sequence Diagram" />
+  </Stack>
+);
+
+type SequenceFlowNodeData = {
+  model: SequenceModel;
+  highlightedIds: ReadonlySet<string>;
+  selectedMessageId: string | null;
+  onSelectMessage?: (messageId: string) => void;
+};
+
+/** The whole lifeline drawing as one fixed node: it is never dragged or placed. */
+const SequenceFlowNode: React.FC<
+  NodeProps<Node<SequenceFlowNodeData, "sequence">>
+> = ({ data }) => (
+  <SequenceCanvas
+    model={data.model}
+    highlightedIds={data.highlightedIds}
+    selectedMessageId={data.selectedMessageId}
+    onSelectMessage={data.onSelectMessage}
+  />
+);
+
+const SEQUENCE_NODE_TYPES = { sequence: SequenceFlowNode };
+/** Low enough that a wide Sequence fits a narrow window. */
+const SEQUENCE_MIN_ZOOM = 0.1;
+/** Fitting never enlarges a small Sequence past its natural size. */
+const SEQUENCE_FIT_VIEW_OPTIONS = { padding: 0.04, maxZoom: 1 };
+
+/**
+ * A Sequence in the shared Diagram viewport: the same pan, zoom and fit
+ * controls, sized like other inline Diagrams or filling a fullscreen view. Its
+ * geometry comes only from participant and message order, so there is no
+ * dragging, free placement, size mode or arrangement control.
+ */
+const SequenceViewportPane: React.FC<
+  SequenceFlowNodeData & {
+    title: React.ReactNode;
+    variant: "inline" | "fill";
+    testIdPrefix: "workflow-inline-diagram" | "workflow-fullscreen-diagram";
+    onOpenFullscreen?: () => void;
+  }
+> = ({
+  title,
+  variant,
+  testIdPrefix,
+  onOpenFullscreen,
+  model,
+  highlightedIds,
+  selectedMessageId,
+  onSelectMessage,
+}) => {
+  const [flow, setFlow] = useState<ReactFlowInstance | null>(null);
+  const geometry = getSequenceGeometry(model);
+  const hasParticipants = model.participants.length > 0;
+  const nodes = useMemo(
+    (): Node<SequenceFlowNodeData, "sequence">[] => [
+      {
+        id: "sequence",
+        type: "sequence",
+        position: { x: 0, y: 0 },
+        width: geometry.width,
+        height: geometry.height,
+        draggable: false,
+        selectable: false,
+        // Message rows stay clickable inside a node that is neither dragged
+        // nor selected.
+        style: { pointerEvents: "all" },
+        data: { model, highlightedIds, selectedMessageId, onSelectMessage },
+      },
+    ],
+    [
+      geometry.width,
+      geometry.height,
+      model,
+      highlightedIds,
+      selectedMessageId,
+      onSelectMessage,
+    ],
+  );
+  const fills = variant === "fill";
+  const windowRef = useRef<HTMLDivElement | null>(null);
+  // Inline, like other Diagrams, the drawing opens at its natural size at the
+  // top-left of a window that grows to hold it up to the height limit; the
+  // rest is reached by scrolling, panning or reset-to-fit.
+  const margin = WORKFLOW_GRAPH_PADDING;
+  const canvasWidth = geometry.width + 2 * margin;
+  const canvasHeight = geometry.height + 2 * margin;
+  const inlineHeight = Math.min(
+    WORKFLOW_GRAPH_MAX_HEIGHT,
+    Math.max(
+      WORKFLOW_GRAPH_MIN_VIEWPORT_HEIGHT,
+      canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE,
+    ),
+  );
+
+  const fitToWindow = () => {
+    if (!flow) {
+      return;
+    }
+    if (fills) {
+      void flow.fitView({ ...SEQUENCE_FIT_VIEW_OPTIONS, duration: 150 });
+      return;
+    }
+
+    const windowElement = windowRef.current;
+    if (!windowElement) {
+      return;
+    }
+    const viewport = getViewportForBounds(
+      { x: 0, y: 0, width: geometry.width, height: geometry.height },
+      windowElement.clientWidth,
+      windowElement.clientHeight,
+      SEQUENCE_MIN_ZOOM,
+      SEQUENCE_FIT_VIEW_OPTIONS.maxZoom,
+      SEQUENCE_FIT_VIEW_OPTIONS.padding,
+    );
+    void flow.setViewport(viewport, { duration: 150 });
+    resetScroll(windowElement);
+  };
+
+  return (
+    <Box
+      data-testid={`${testIdPrefix}-viewport`}
+      data-diagram-kind="sequence"
+      data-viewport-variant={variant}
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: variant === "fill" ? "100%" : "auto",
+        minWidth: 0,
+        border: (theme) => `1px solid ${theme.palette.divider}`,
+        borderRadius: 1,
+        bgcolor: SEQUENCE_CANVAS_BACKGROUND,
+        overflow: "hidden",
+      }}
+    >
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        alignItems="center"
+        sx={{
+          px: 1.5,
+          py: 1,
+          borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
+        }}
+      >
+        {title}
+        <Stack
+          direction="row"
+          spacing={1.5}
+          alignItems="center"
+          sx={{ ml: "auto" }}
+        >
+          <SequenceLegend />
+          <WorkflowGraphControls
+            disabled={!hasParticipants || !flow}
+            graphSizeMode={DEFAULT_WORKFLOW_GRAPH_SIZE_MODE}
+            showSizeModes={false}
+            showFullscreenToggle={Boolean(onOpenFullscreen)}
+            testIdPrefix={testIdPrefix}
+            onFitToView={fitToWindow}
+            onSizeModeChange={() => undefined}
+            onZoomIn={() => void flow?.zoomIn({ duration: 150 })}
+            onZoomOut={() => void flow?.zoomOut({ duration: 150 })}
+            onOpenFullscreen={onOpenFullscreen}
+          />
+        </Stack>
+      </Stack>
+      <Box
+        ref={windowRef}
+        data-testid={`${testIdPrefix}-window`}
+        sx={{
+          flex: fills ? 1 : "none",
+          height: fills ? "100%" : inlineHeight,
+          minHeight: 0,
+          overflowX: fills ? "hidden" : "auto",
+          overflowY:
+            fills ||
+            canvasHeight + WORKFLOW_GRAPH_SCROLLBAR_ALLOWANCE <= inlineHeight
+              ? "hidden"
+              : "auto",
+          cursor: hasParticipants ? "grab" : "default",
+          "&:active": { cursor: hasParticipants ? "grabbing" : "default" },
+        }}
+      >
+        <Box
+          data-testid={`${testIdPrefix}-canvas`}
+          sx={{
+            position: "relative",
+            width: "100%",
+            minWidth: fills ? "100%" : canvasWidth,
+            height: fills ? "100%" : canvasHeight,
+            minHeight: "100%",
+          }}
+        >
+          <ReactFlowProvider>
+            <ReactFlow
+              nodes={nodes}
+              edges={[]}
+              nodeTypes={SEQUENCE_NODE_TYPES}
+              onInit={setFlow}
+              fitView={fills}
+              fitViewOptions={fills ? SEQUENCE_FIT_VIEW_OPTIONS : undefined}
+              defaultViewport={
+                fills ? undefined : { x: margin, y: margin, zoom: 1 }
+              }
+              minZoom={SEQUENCE_MIN_ZOOM}
+              maxZoom={WORKFLOW_GRAPH_MAX_ZOOM}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              elementsSelectable={false}
+              deleteKeyCode={null}
+              panOnDrag
+              zoomOnScroll={false}
+              zoomOnPinch={false}
+              zoomOnDoubleClick={false}
+              preventScrolling={false}
+              proOptions={{ hideAttribution: true }}
+            />
+          </ReactFlowProvider>
+        </Box>
+      </Box>
+    </Box>
+  );
+};
+
+/**
+ * A whole Sequence Diagram with pan, zoom, fit and a fitted fullscreen view.
+ * The editor passes `onSelectMessage`; selection works at any zoom or pan.
+ */
+export const SequenceDiagramViewport: React.FC<
+  SequenceFlowNodeData & {
+    title: React.ReactNode;
+    /** The title shown in the fullscreen frame. */
+    fullscreenTitle: React.ReactNode;
+    variant: "inline" | "fill";
+    allowFullscreen: boolean;
+  }
+> = ({ title, fullscreenTitle, variant, allowFullscreen, ...drawing }) => {
+  const [isFullscreenOpen, setIsFullscreenOpen, ownerKey] =
+    useModalState(false);
+
+  return (
+    <Box
+      data-testid="sequence-diagram-view"
+      sx={{ minWidth: 0, height: variant === "fill" ? "100%" : "auto" }}
+    >
+      <SequenceViewportPane
+        {...drawing}
+        title={title}
+        variant={variant}
+        testIdPrefix="workflow-inline-diagram"
+        onOpenFullscreen={
+          allowFullscreen ? () => setIsFullscreenOpen(true) : undefined
+        }
+      />
+      <ModalWorkOwner.Provider value={ownerKey}>
+        <WorkflowGraphFullscreenShell
+          title={fullscreenTitle}
+          open={isFullscreenOpen}
+          onClose={() => setIsFullscreenOpen(false)}
+        >
+          <SequenceViewportPane
+            {...drawing}
+            title={null}
+            variant="fill"
+            testIdPrefix="workflow-fullscreen-diagram"
+          />
+        </WorkflowGraphFullscreenShell>
+      </ModalWorkOwner.Provider>
+    </Box>
+  );
+};
+
 /**
  * Graph data as the surface draws it: Diagram type definitions filled in where
  * the caller did not supply them, and connection endpoints named.
@@ -7827,6 +8401,12 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
     resolvedGraphData,
     participation,
   );
+  const sequenceSavedElements = useSequenceSavedElements(
+    organizationId,
+    projectId,
+    projection,
+    currentElements,
+  );
   if (
     !hydratedGraphData ||
     !(projection
@@ -7868,6 +8448,72 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         diffElements={diffElements}
         presentationState={presentationState}
       />
+    );
+  }
+  if (isSequenceDiagram(hydratedGraphData)) {
+    if (sequenceSavedElements.status !== "ready") {
+      return renderSequenceSavedElementsState(sequenceSavedElements);
+    }
+    const changes = collectGraphChangeIdentities(undefined, diffElements);
+    const deletedIds = new Set(
+      [...changes.diffStatusByNodeId, ...changes.diffStatusByEdgeId].flatMap(
+        ([id, status]) => (status === "deleted" ? [id] : []),
+      ),
+    );
+    // A new Diagram's elements are all added, so they are drawn as authored.
+    const changedIds = [
+      ...changes.diffStatusByNodeId,
+      ...changes.diffStatusByEdgeId,
+    ].flatMap(([id, status]) =>
+      status !== "deleted" &&
+      isWorkflowGraphDiffPresentation(status, presentationState)
+        ? [id]
+        : [],
+    );
+
+    const sequenceHref = projection
+      ? undefined
+      : buildWorkflowHref(hydratedGraphData.workflow);
+    const sequenceTitle = (testId: WorkflowGraphTitleProps["testId"]) => (
+      <WorkflowGraphTitle
+        graphData={hydratedGraphData}
+        testId={testId}
+        workflowHref={disableLinks ? undefined : sequenceHref}
+      />
+    );
+    const sequenceView = (
+      <SequenceDiagramViewport
+        title={
+          sizing === "container"
+            ? null
+            : sequenceTitle("workflow-inline-diagram-title-link")
+        }
+        fullscreenTitle={sequenceTitle("workflow-fullscreen-dialog-title-link")}
+        variant={sizing === "container" ? "fill" : "inline"}
+        allowFullscreen={allowFullscreen && sizing !== "container"}
+        selectedMessageId={null}
+        model={buildSequenceModelFor(
+          {
+            ...hydratedGraphData,
+            steps: hydratedGraphData.steps.filter(
+              ({ id }) => !deletedIds.has(id),
+            ),
+            edges: hydratedGraphData.edges.filter(
+              ({ id }) => !deletedIds.has(id),
+            ),
+          },
+          projection,
+          sequenceSavedElements.elements,
+        )}
+        highlightedIds={
+          new Set([...toHighlightedIds(highlightedStepId), ...changedIds])
+        }
+      />
+    );
+    return hasRouter ? (
+      sequenceView
+    ) : (
+      <MemoryRouter>{sequenceView}</MemoryRouter>
     );
   }
   const workflowHref = projection
@@ -8339,6 +8985,42 @@ const DiagramScreenFlowCloseup: React.FC<
   );
 };
 
+/** Sequence Diagrams: the whole lifeline drawing, fit to the close-up width. */
+const DiagramSequenceCloseup: React.FC<
+  DiagramCloseupProps & { width: number }
+> = ({ graphData, highlightedStepIds, width }) => {
+  const model = buildSurfaceSequenceModel(graphData);
+  const geometry = getSequenceGeometry(model);
+  const zoom = Math.min(1, width / geometry.width);
+
+  return (
+    <DiagramCloseupWindow
+      diagramId={graphData.workflow.id}
+      height={Math.ceil(geometry.height * zoom)}
+      hiddenConnectionCount={0}
+      background={SEQUENCE_CANVAS_BACKGROUND}
+    >
+      <Box
+        inert
+        sx={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          pointerEvents: "none",
+          transformOrigin: "0 0",
+          transform: `scale(${zoom})`,
+        }}
+      >
+        <SequenceCanvas
+          model={model}
+          highlightedIds={new Set(highlightedStepIds)}
+          selectedMessageId={null}
+        />
+      </Box>
+    </DiagramCloseupWindow>
+  );
+};
+
 export const isScreenFlow = (graphData: WorkflowGraphSurfaceData): boolean =>
   getDiagramMetadata(graphData.workflow)?.kind === "UX_FLOW";
 
@@ -8351,6 +9033,9 @@ export const resolveDiagramCloseupRects = async (
   graphData: WorkflowGraphSurfaceData,
 ): Promise<ReadonlyMap<string, DiagramRect>> => {
   const hydrated = hydrateWorkflowGraphEdges(graphData);
+  if (isSequenceDiagram(hydrated)) {
+    return getSequenceParticipantRects(buildSurfaceSequenceModel(hydrated));
+  }
   if (isScreenFlow(hydrated)) {
     return estimateJourneyScreenBoxes(
       hydrated.steps,
@@ -8394,10 +9079,13 @@ export const DiagramCloseup: React.FC<DiagramCloseupProps> = ({
 }) => {
   const [measureRef, width] = useElementWidth();
   const hydrated = useHydratedDiagramData(graphData);
-  const Closeup =
-    hydrated && isScreenFlow(hydrated)
-      ? DiagramScreenFlowCloseup
-      : DiagramGraphCloseup;
+  const Closeup = !hydrated
+    ? DiagramGraphCloseup
+    : isSequenceDiagram(hydrated)
+      ? DiagramSequenceCloseup
+      : isScreenFlow(hydrated)
+        ? DiagramScreenFlowCloseup
+        : DiagramGraphCloseup;
 
   return (
     <Box
@@ -8651,6 +9339,56 @@ function DiagramThumbnailName({
     </Box>
   );
 }
+
+/**
+ * Read-only miniature of a Sequence Diagram: the lifeline drawing scaled to
+ * fit a fixed-height box. The host card owns clicks.
+ */
+export const SequenceThumbnail: React.FC<{
+  graphData: WorkflowGraphSurfaceData;
+  height: number;
+}> = ({ graphData, height }) => {
+  const [measureRef, width] = useElementWidth();
+  const model = buildSurfaceSequenceModel(graphData);
+  const geometry = getSequenceGeometry(model);
+  const scale =
+    width > 0
+      ? Math.min(1, width / geometry.width, height / geometry.height)
+      : 1;
+
+  return (
+    <Box
+      ref={measureRef}
+      inert
+      data-testid="sequence-thumbnail"
+      sx={{
+        height,
+        overflow: "hidden",
+        pointerEvents: "none",
+        borderRadius: 1,
+        position: "relative",
+        bgcolor: SEQUENCE_CANVAS_BACKGROUND,
+      }}
+    >
+      <Box
+        sx={{
+          position: "absolute",
+          top: 0,
+          left: "50%",
+          transform: `translateX(-50%) scale(${scale})`,
+          transformOrigin: "top center",
+          visibility: width > 0 ? "visible" : "hidden",
+        }}
+      >
+        <SequenceCanvas
+          model={model}
+          highlightedIds={new Set()}
+          selectedMessageId={null}
+        />
+      </Box>
+    </Box>
+  );
+};
 
 export interface WorkflowGraphThumbnailProps {
   graphData: WorkflowGraphSurfaceData;

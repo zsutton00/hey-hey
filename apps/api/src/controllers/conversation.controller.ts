@@ -1,3 +1,4 @@
+import { ConversationWorkflowOwnership } from '../services/workflows/conversation-workflow-ownership';
 import { isLocalApplication } from '../deployment-environment';
 import { assertLaunchServicePlaceChoices } from '../services/service-place-choices.validator';
 import { startControllerInputs } from '../generated/controller-action-contract';
@@ -78,6 +79,7 @@ import {
   SystemMessageData,
   UpdateConversationDto,
   UserMessageData,
+  ConversationWorkflowOwner,
   WorkflowName,
   RunCreatePayload,
   RunCreatePayloadWorkflowKickoff,
@@ -290,6 +292,7 @@ export class ConversationController implements IConversationControllerSpec {
     private readonly projectReportLaunchService: ProjectReportLaunchService,
     private readonly evalRunService: EvalRunService,
     private readonly proposalAgentFixService: ProposalAgentFixService,
+    private readonly workflowOwnership: ConversationWorkflowOwnership,
     @Optional()
     private readonly agentOperationSubmission?: AgentOperationSubmissionService,
     @Optional()
@@ -1257,6 +1260,30 @@ export class ConversationController implements IConversationControllerSpec {
       );
 
       const isWorkflowArm = requestDto.workflowName != null;
+      if (
+        !isWorkflowArm &&
+        (!requestDto.handlerPromptType ||
+          requestDto.handlerPromptType !== requestDto.payload?.promptType)
+      ) {
+        this.logger.warn(
+          'Turn-firing start rejected for missing or mismatched prompt types',
+          {
+            conversationId,
+            agentSessionId: requestDto.agentSessionId,
+            handlerPromptType: requestDto.handlerPromptType,
+            payloadPromptType: requestDto.payload?.promptType,
+          },
+        );
+        throw new BadRequestException(
+          'Turn-firing starts require matching handler and payload prompt types',
+        );
+      }
+
+      // The CLI sequences this workflow itself, so the workflow service gets no kickoff.
+      const workflowOwner = isWorkflowArm
+        ? this.workflowOwnership.ownerOf(requestDto.workflowName)
+        : undefined;
+      const isCliWorkflow = workflowOwner === ConversationWorkflowOwner.Cli;
       const startRunBinding =
         await this.agentSessionService.resolveStartRunConversationBinding({
           organizationId,
@@ -1284,10 +1311,46 @@ export class ConversationController implements IConversationControllerSpec {
         await this.agentSessionService.resolveStartRunConfiguration({
           organizationId,
           agentSessionId: requestDto.agentSessionId,
+          projectId,
+          conversationId,
           taskMonitorId: requestDto.contextMetadata.taskMonitorId,
           config: requestDto.config,
         });
       const startRunConfig = resolvedStartRunConfig ?? requestDto.config;
+
+      if (
+        requestDto.payload?.promptType === 'external_record_agent' &&
+        resolvedStartRunConfig?.type !== 'EXTERNAL_RECORD_AGENT'
+      ) {
+        this.logger.warn(
+          'External Record prompt rejected without persisted launch scope',
+          { conversationId, agentSessionId: requestDto.agentSessionId },
+        );
+        throw new BadRequestException(
+          'External Record prompts require a persisted record-scoped session',
+        );
+      }
+      if (startRunConfig?.type === 'EXTERNAL_RECORD_AGENT') {
+        if (
+          isWorkflowArm ||
+          requestDto.payload?.promptType !== 'external_record_agent' ||
+          conversation.workflowAboutType !== 'EXTERNAL_RECORD' ||
+          conversation.workflowAboutId !== startRunConfig.externalRecordId
+        ) {
+          this.logger.warn(
+            'External Record start rejected for invalid prompt or conversation scope',
+            {
+              conversationId,
+              agentSessionId: requestDto.agentSessionId,
+              handlerPromptType: requestDto.handlerPromptType,
+              payloadPromptType: requestDto.payload?.promptType,
+            },
+          );
+          throw new BadRequestException(
+            'External Record start requires its record-scoped conversation and prompt',
+          );
+        }
+      }
 
       // A launch belongs to a Plan either through its Task Monitor (persisted
       // worktree) or through the Plan it was launched from (the Plan's own
@@ -1435,14 +1498,16 @@ export class ConversationController implements IConversationControllerSpec {
         requestDto.payload && 'userMessage' in requestDto.payload
           ? requestDto.payload.userMessage
           : undefined;
-      // Workflow arms always need a canonical USER row, even when the launch
-      // carries no user-authored text. The empty CONTROL row is the durable
-      // Temporal kickoff delivered after the CLI acknowledges the materialize-
-      // only start-run; without it, the operation can succeed while the
-      // workflow never advances.
-      const hasUserKickoff =
-        (isWorkflowArm && !isRepositoryImportMaterialization) ||
-        (initialMessage?.role === MessageType.User && !!kickoffText?.length);
+      // Workflow-service arms always need a canonical USER row, even when the
+      // launch carries no user-authored text. The empty CONTROL row is the
+      // durable Temporal kickoff delivered after the CLI acknowledges the
+      // materialize-only start-run; without it, the operation can succeed while
+      // the workflow never advances. A CLI workflow receives its kickoff with
+      // the start itself, so it keeps a USER row only for text the person sent.
+      const hasUserKickoff = isCliWorkflow
+        ? !!kickoffText?.length
+        : (isWorkflowArm && !isRepositoryImportMaterialization) ||
+          (initialMessage?.role === MessageType.User && !!kickoffText?.length);
 
       const buildUserKickoff = (
         kickoffMessageId: MessageId,
@@ -1466,6 +1531,7 @@ export class ConversationController implements IConversationControllerSpec {
             kickoffMessageId,
             ownerUserId,
             isWorkflowArm,
+            isCliWorkflow,
             handlerPromptType: requestDto.handlerPromptType,
             workflowName: requestDto.workflowName,
           },
@@ -1483,13 +1549,17 @@ export class ConversationController implements IConversationControllerSpec {
       };
 
       // Both arms persist the USER kickoff before the SYSTEM start_run trigger.
-      // The workflow arm also records a dedicated delivery obligation in the
+      // The workflow-service arm also records a dedicated delivery obligation in the
       // same transaction; its ordinary MESSAGE.CREATED event is projection-only
       // and does not own Temporal activation.
-      if (!isPersistedOperationReplay && hasUserKickoff && !isWorkflowArm) {
+      if (
+        !isPersistedOperationReplay &&
+        hasUserKickoff &&
+        (!isWorkflowArm || isCliWorkflow)
+      ) {
         this.logger.log(
-          '[ConversationController] Adding user message for non workflow arm',
-          { conversationId },
+          '[ConversationController] Adding user message without workflow service kickoff',
+          { conversationId, isCliWorkflow },
         );
         userKickoffMessage = buildUserKickoff(reservedIds.messageId);
       } else if (
@@ -1509,10 +1579,34 @@ export class ConversationController implements IConversationControllerSpec {
         userKickoffMessage = buildUserKickoff(reservedIds.messageId);
       }
 
+      if (startRunConfig?.type === 'EXTERNAL_RECORD_AGENT') {
+        this.logger.log(
+          'Forwarding persisted External Record launch context to CLI',
+          {
+            conversationId,
+            agentSessionId: requestDto.agentSessionId,
+            externalRecordId: startRunConfig.externalRecordId,
+            launchRevision: startRunConfig.launchRevision,
+          },
+        );
+      }
+
       const triggerPayload: AgentTriggerStartRun['payload'] =
         startControllerInputs({
           ...requestDto,
           ...(startRunConfig !== undefined ? { config: startRunConfig } : {}),
+          ...(startRunConfig?.type === 'EXTERNAL_RECORD_AGENT' &&
+          requestDto.payload?.promptType === 'external_record_agent'
+            ? {
+                payload: {
+                  ...requestDto.payload,
+                  entity: {
+                    entityType: 'EXTERNAL_RECORD',
+                    entityId: startRunConfig.externalRecordId,
+                  },
+                },
+              }
+            : {}),
         }).payload;
 
       this.logger.debug(
@@ -1543,6 +1637,7 @@ export class ConversationController implements IConversationControllerSpec {
         operationId: requestDto.operationId,
         operationFingerprint: requestDto.operationFingerprint,
         triggerMessageId: pregeneratedMessageId,
+        ...(workflowOwner !== undefined ? { workflowOwner } : {}),
         payload: triggerPayload,
       };
 
@@ -1589,6 +1684,7 @@ export class ConversationController implements IConversationControllerSpec {
         ...(userKickoffMessage ? { userMessage: userKickoffMessage } : {}),
         ...(userKickoffMessage &&
         isWorkflowArm &&
+        !isCliWorkflow &&
         !isRepositoryImportMaterialization
           ? {
               workflowKickoffDelivery: {

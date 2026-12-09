@@ -1,4 +1,24 @@
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { type INestApplication, Logger, ValidationPipe } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import type {
+  TaskMonitorExecutionDefinition,
+  TaskMonitorFollowUp,
+} from '@hey-hey/contracts/api/models';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { OrganizationGuard } from '../../../auth/guards/organization.guard';
+import { ProjectAccessGuard } from '../../../auth/guards/project-access.guard';
+import { HttpExceptionFilter } from '../../../common/filters/http-exception.filter';
+import { TransformInterceptor } from '../../../common/interceptors/transform.interceptor';
+import { TaskController } from '../../../controllers/task.controller';
+import { PrismaExceptionFilter } from '../../../prisma-exception.filter';
+import { GoalTracksService } from '../../tasks/goal-tracks.service';
+import { TaskSupersedeService } from '../../tasks/task-supersede.service';
 import { of, throwError, defer } from 'rxjs';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
@@ -32,9 +52,50 @@ import {
   validatePlanConfigurationContent,
 } from '../../tasks/plan-configuration.validator';
 import type { OrganizationId, ProjectId, UserId } from '../../../types';
+import type { WorkItemChangeSetValidationRequest } from '@hey-hey/contracts/api/models';
+import type { StampedCreateProposalDto } from '../proposal.types';
 import type { AgentEdge, CreateAgentEdgeDto } from '../../../generated/graphs';
 
 jest.setTimeout(180_000);
+
+const openapiRoot = execFileSync(
+  process.execPath,
+  ['scripts/openapi-root.js'],
+  { encoding: 'utf8' },
+).trim();
+// The resolution is built by the function the UI ships. Its package's API
+// barrel is stood in for by the generated contract the barrel re-exports.
+jest.mock('../../../../../../packages/ui-common/src/api', () =>
+  jest.requireActual<object>('@hey-hey/contracts/api/models'),
+);
+const { resolveTaskMonitorFollowUp } = jest.requireActual<{
+  resolveTaskMonitorFollowUp: (
+    definition: TaskMonitorExecutionDefinition,
+    resolution: Pick<
+      TaskMonitorFollowUp,
+      'id' | 'state' | 'resolvedAt' | 'resolvedBy'
+    >,
+  ) => TaskMonitorExecutionDefinition;
+}>(
+  '../../../../../../packages/ui-common/src/components/TaskMonitor/resolveTaskMonitorFollowUp',
+);
+/** The CLI's conflict test replays this same body. */
+const revisionConflictBody = JSON.parse(
+  readFileSync(
+    join(
+      openapiRoot,
+      'specs/fixtures/work-item-section-revision-conflict.json',
+    ),
+    'utf8',
+  ),
+);
+
+const shippedMonitorDefinition = JSON.parse(
+  readFileSync(
+    join(openapiRoot, 'specs/fixtures/task-monitor-contract.json'),
+    'utf8',
+  ),
+).notStarted;
 
 describe('existing-task Plan public approval with PostgreSQL', () => {
   let database: InMemoryPostgres;
@@ -42,6 +103,8 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
   let tasks: TaskService;
   let provider: PlanToolsProvider;
   let approval: ProposalApprovalService;
+  let proposals: ProposalService;
+  let registry: WorkItemTypeRegistryService;
   const previousUrl = process.env.PROJECT_DATABASE_URL;
   const organizationId = randomUUID() as OrganizationId;
   const projectId = randomUUID() as ProjectId;
@@ -132,7 +195,7 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
         }),
     };
     const graph = new AgentEdgeClientService(transport as never, prisma);
-    const registry = new WorkItemTypeRegistryService(prisma, {
+    registry = new WorkItemTypeRegistryService(prisma, {
       subscribe: async () => undefined,
       publish: async () => undefined,
     } as never);
@@ -214,7 +277,7 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
       access as never,
       reconciliation,
     );
-    const proposals = new ProposalService(
+    proposals = new ProposalService(
       prisma,
       new ProposalValidationEngine(prisma, registry, parentage, projector),
       projector,
@@ -515,5 +578,621 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
         })
       ).status,
     ).toBe('PUBLISHED');
+  });
+
+  it('keeps a Task Monitor definition and its follow-ups when an approved section.clear targets it', async () => {
+    const followUp = {
+      kind: 'CHECK_TO_RUN',
+      summary: 'Check on a real device',
+      whyNotBlocking: 'Every runnable check passed',
+      settledBy: 'Running it on a device',
+      sourceTaskId: taskIds[0],
+      evidence: { summary: 'No device was available' },
+      recordedAt: '2026-12-04T10:00:00.000Z',
+    };
+    const definition = JSON.stringify({
+      ...shippedMonitorDefinition,
+      followUps: [
+        { ...followUp, id: 'open', state: 'OPEN' },
+        {
+          ...followUp,
+          id: 'done',
+          state: 'DONE',
+          resolvedAt: '2026-12-04T11:00:00.000Z',
+          resolvedBy: reviewerId,
+        },
+      ],
+    });
+    const monitor = await prisma.task.create({
+      data: {
+        name: 'Monitor',
+        type: 'TASK_MONITOR',
+        status: 'ACTIVE',
+        organizationId,
+        projectId,
+        sections: {
+          create: {
+            key: 'executionDefinition',
+            order: 0,
+            materializedMarkdown: definition,
+          },
+        },
+      },
+    });
+    const root = { refType: 'existing', id: monitor.id } as const;
+    const proposal = await proposals.create(
+      organizationId,
+      projectId,
+      authorId,
+      {
+        type: 'SINGLE',
+        action: 'UPDATE',
+        targetEntityId: monitor.id,
+        targetEntityType: 'TASK',
+        title: 'Clear the run definition',
+        eli5: 'Clear the run definition.',
+        updates: {
+          root,
+          operations: [
+            { op: 'section.clear', ref: root, key: 'executionDefinition' },
+          ],
+        } satisfies WorkItemChangeSetValidationRequest,
+        influences: [],
+        requestorContext: {
+          userId: authorId,
+          organizationId,
+          toolName: 'edit_work_item',
+          timestamp: new Date().toISOString(),
+          source: 'agent',
+        },
+      } as unknown as StampedCreateProposalDto,
+    );
+
+    await expect(
+      approval.approve(proposal.id, organizationId, projectId, reviewerId),
+    ).resolves.toMatchObject({ enacted: false });
+
+    const section = await prisma.taskSection.findUniqueOrThrow({
+      where: {
+        taskId_key: { taskId: monitor.id, key: 'executionDefinition' },
+      },
+    });
+    expect(section.materializedMarkdown).toBe(definition);
+    const intent =
+      await prisma.workItemChangeSetMaterialization.findUniqueOrThrow({
+        where: { proposalId: proposal.id },
+      });
+    expect(intent.lastError).toContain('cannot be removed');
+  });
+
+  describe('a Bug proposed from Task Monitor follow-ups', () => {
+    const followUp = (id: string): TaskMonitorFollowUp => ({
+      id,
+      kind: 'PROBLEM_FOUND',
+      summary: `Problem ${id}`,
+      whyNotBlocking: 'The selected Task still meets its outcome',
+      settledBy: 'Fixing it',
+      sourceTaskId: taskIds[0]!,
+      evidence: { summary: 'Seen in the review' },
+      state: 'OPEN',
+      recordedAt: '2026-12-04T10:00:00.000Z',
+    });
+
+    async function monitorWith(followUps: TaskMonitorFollowUp[]) {
+      return prisma.task.create({
+        data: {
+          name: 'Monitor',
+          type: 'TASK_MONITOR',
+          status: 'ACTIVE',
+          organizationId,
+          projectId,
+          sections: {
+            create: {
+              key: 'executionDefinition',
+              order: 0,
+              materializedMarkdown: JSON.stringify({
+                ...shippedMonitorDefinition,
+                followUps,
+              }),
+            },
+          },
+        },
+      });
+    }
+
+    async function definitionOf(monitorId: string) {
+      const section = await prisma.taskSection.findUniqueOrThrow({
+        where: {
+          taskId_key: { taskId: monitorId, key: 'executionDefinition' },
+        },
+      });
+      return JSON.parse(
+        section.materializedMarkdown!,
+      ) as TaskMonitorExecutionDefinition;
+    }
+
+    /**
+     * A Bug proposal made from the monitor's follow-ups. The user's own is
+     * approved as it is created; an agent's waits for review.
+     */
+    async function proposeBug(
+      monitorId: string,
+      source: 'user' | 'agent' = 'agent',
+    ) {
+      return proposals.create(organizationId, projectId, authorId, {
+        type: 'SINGLE',
+        action: 'CREATE',
+        targetEntityId: '00000000-0000-0000-0000-000000000000',
+        targetEntityType: 'TASK',
+        title: 'Fix the merged problems',
+        eli5: 'Creates a Bug for two follow-ups.',
+        updates: {
+          name: 'Fix the merged problems',
+          type: 'BUG',
+          parentTaskId: featureId,
+          sections: [
+            { key: 'description', content: 'Both follow-ups show this.' },
+          ],
+        },
+        influences: [
+          {
+            entityId: monitorId,
+            entityType: 'TASK',
+            reasoning: 'Made from follow-ups on this Task Monitor.',
+            reasonType: 'derived',
+          },
+        ],
+        requestorContext: {
+          userId: authorId,
+          organizationId,
+          toolName: 'create_work_item',
+          timestamp: new Date().toISOString(),
+          source,
+        },
+      } as unknown as StampedCreateProposalDto);
+    }
+
+    async function pointAt(monitorId: string, proposalId: string) {
+      const definition = await definitionOf(monitorId);
+      await tasks.update(organizationId, null, monitorId as never, {
+        sections: [
+          {
+            key: 'executionDefinition',
+            content: {
+              ...definition,
+              followUps: definition.followUps?.map((saved) =>
+                saved.id === 'third' ? saved : { ...saved, proposalId },
+              ),
+            },
+          },
+        ],
+      });
+    }
+
+    it("converts the follow-ups when the user's own Bug was approved as it was created", async () => {
+      const monitor = await monitorWith([followUp('first'), followUp('third')]);
+      const proposal = await proposeBug(monitor.id, 'user');
+      expect(proposal.status).toBe('APPROVED');
+      const approvalRecord =
+        await prisma.proposalApprovalRecord.findFirstOrThrow({
+          where: { proposalId: proposal.id },
+        });
+      const createdId = (
+        await prisma.proposal.findUniqueOrThrow({
+          where: { id: proposal.id },
+          include: { workItemChangeSetMaterialization: true },
+        })
+      ).workItemChangeSetMaterialization?.rootWorkItemId;
+
+      await pointAt(monitor.id, proposal.id);
+
+      const after = await definitionOf(monitor.id);
+      expect(after.followUps).toEqual([
+        {
+          ...followUp('first'),
+          state: 'CONVERTED',
+          proposalId: proposal.id,
+          convertedItemId: createdId ?? expect.any(String),
+          resolvedAt: approvalRecord.createdAt.toISOString(),
+          resolvedBy: approvalRecord.userId,
+        },
+        followUp('third'),
+      ]);
+      const created = await prisma.task.findUniqueOrThrow({
+        where: { id: after.followUps![0]!.convertedItemId! },
+      });
+      expect(created.type).toBe('BUG');
+    });
+
+    it('converts every follow-up pointing at it when approved, and nothing else', async () => {
+      const monitor = await monitorWith([
+        followUp('first'),
+        followUp('second'),
+        followUp('third'),
+      ]);
+      const proposal = await proposeBug(monitor.id);
+      await pointAt(monitor.id, proposal.id);
+      const before = await definitionOf(monitor.id);
+
+      const result = await approval.approve(
+        proposal.id,
+        organizationId,
+        projectId,
+        reviewerId,
+      );
+
+      expect(result.enacted).toBe(true);
+      const createdId = result.resultingEntityId!;
+      const created = await prisma.task.findUniqueOrThrow({
+        where: { id: createdId },
+      });
+      expect(created.type).toBe('BUG');
+      const approvalRecord =
+        await prisma.proposalApprovalRecord.findFirstOrThrow({
+          where: { proposalId: proposal.id, userId: reviewerId },
+        });
+      const after = await definitionOf(monitor.id);
+      const converted = (saved: TaskMonitorFollowUp) => ({
+        ...saved,
+        state: 'CONVERTED',
+        proposalId: proposal.id,
+        convertedItemId: createdId,
+        resolvedAt: approvalRecord.createdAt.toISOString(),
+        resolvedBy: reviewerId,
+      });
+      expect(after).toEqual({
+        ...before,
+        followUps: [
+          converted(followUp('first')),
+          converted(followUp('second')),
+          followUp('third'),
+        ],
+      });
+      expect(
+        (await prisma.task.findUniqueOrThrow({ where: { id: monitor.id } }))
+          .status,
+      ).toBe('ACTIVE');
+
+      // Whoever writes the monitor next cannot relink or reopen them.
+      await expect(
+        tasks.update(organizationId, null, monitor.id as never, {
+          sections: [
+            {
+              key: 'executionDefinition',
+              content: {
+                ...after,
+                followUps: after.followUps?.map((saved) => ({
+                  ...saved,
+                  convertedItemId: randomUUID(),
+                })),
+              },
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+    });
+
+    it('returns the follow-ups to plain Open when rejected', async () => {
+      const monitor = await monitorWith([
+        followUp('first'),
+        followUp('second'),
+        followUp('third'),
+      ]);
+      const proposal = await proposeBug(monitor.id);
+      await pointAt(monitor.id, proposal.id);
+      const before = await definitionOf(monitor.id);
+
+      await approval.reject(
+        proposal.id,
+        organizationId,
+        projectId,
+        reviewerId,
+        'Not a bug',
+      );
+
+      expect(await definitionOf(monitor.id)).toEqual({
+        ...before,
+        followUps: [followUp('first'), followUp('second'), followUp('third')],
+      });
+    });
+
+    it('still approves when the monitor cannot be updated, leaving the follow-ups proposed', async () => {
+      const monitor = await monitorWith([followUp('first'), followUp('third')]);
+      const proposal = await proposeBug(monitor.id);
+      await pointAt(monitor.id, proposal.id);
+      const before = await definitionOf(monitor.id);
+      const original = tasks.applySectionUpdatesInTransaction.bind(tasks);
+      const save = jest
+        .spyOn(tasks, 'applySectionUpdatesInTransaction')
+        .mockImplementation((tx, org, taskId, ...rest) =>
+          taskId === monitor.id
+            ? Promise.reject(new Error('database unavailable'))
+            : original(tx, org, taskId, ...rest),
+        );
+
+      const logged = jest.spyOn(Logger.prototype, 'error');
+      let errorLogs: unknown[][] = [];
+
+      try {
+        const result = await approval.approve(
+          proposal.id,
+          organizationId,
+          projectId,
+          reviewerId,
+        );
+        expect(result.enacted).toBe(true);
+      } finally {
+        errorLogs = [...logged.mock.calls];
+        save.mockRestore();
+        logged.mockRestore();
+      }
+
+      expect(await definitionOf(monitor.id)).toEqual(before);
+      expect(errorLogs).toContainEqual([
+        expect.any(String),
+        expect.objectContaining({
+          proposalId: proposal.id,
+          monitorId: monitor.id,
+          followUpIds: ['first'],
+          cause: 'database unavailable',
+        }),
+      ]);
+    });
+  });
+
+  describe('Task Monitor saves through PATCH /work-items/:taskId', () => {
+    // The ids the shared conflict body names.
+    const monitorOrganizationId = '10000000-0000-4000-8000-000000000001';
+    const monitorProjectId = '20000000-0000-4000-8000-000000000002';
+    const monitorId = '30000000-0000-4000-8000-000000000003';
+    const url = `/api/v1/organizations/${monitorOrganizationId}/projects/${monitorProjectId}/work-items/${monitorId}`;
+    const followUpA: TaskMonitorFollowUp = {
+      id: 'a',
+      kind: 'CHECK_TO_RUN',
+      summary: 'Check on a real device',
+      whyNotBlocking: 'Every runnable check passed',
+      settledBy: 'Running it on a device',
+      sourceTaskId: shippedMonitorDefinition.executionPlan[0].taskId,
+      evidence: { summary: 'No device was available' },
+      state: 'OPEN',
+      recordedAt: '2026-12-04T10:00:00.000Z',
+    };
+    const followUpB: TaskMonitorFollowUp = { ...followUpA, id: 'b' };
+    const resolution = {
+      id: 'a',
+      state: 'DONE' as const,
+      resolvedAt: '2026-12-04T11:00:00.000Z',
+      resolvedBy: reviewerId,
+    };
+    const initial: TaskMonitorExecutionDefinition = {
+      ...shippedMonitorDefinition,
+      followUps: [followUpA],
+    };
+    let app: INestApplication;
+
+    beforeAll(async () => {
+      await prisma.organization.create({
+        data: {
+          id: monitorOrganizationId,
+          name: 'Monitor saves',
+          slug: monitorOrganizationId,
+        },
+      });
+      await prisma.user.update({
+        where: { id: reviewerId },
+        data: {
+          memberships: {
+            create: {
+              organizationId: monitorOrganizationId,
+              role: 'MEMBER',
+            },
+          },
+        },
+      });
+      await prisma.project.create({
+        data: {
+          id: monitorProjectId,
+          name: 'Monitor saves',
+          organizationId: monitorOrganizationId,
+        },
+      });
+      await prisma.projectMember.create({
+        data: { projectId: monitorProjectId, userId: reviewerId },
+      });
+      // The registry loads project types at startup; this project is newer.
+      await registry.refresh();
+      for (const node of shippedMonitorDefinition.executionPlan) {
+        await prisma.task.create({
+          data: {
+            id: node.taskId,
+            name: 'Selected task',
+            type: 'STANDARD',
+            status: 'ACTIVE',
+            organizationId: monitorOrganizationId,
+            projectId: monitorProjectId,
+          },
+        });
+      }
+      // Authentication is the only HTTP layer replaced; pipes, filters and
+      // the response interceptor are the ones main.ts installs.
+      const module = await Test.createTestingModule({
+        controllers: [TaskController],
+        providers: [
+          { provide: TaskService, useValue: tasks },
+          { provide: ProposalService, useValue: proposals },
+          { provide: GoalTracksService, useValue: {} },
+          { provide: TaskSupersedeService, useValue: {} },
+          { provide: WorkItemTypeRegistryService, useValue: {} },
+        ],
+      })
+        .overrideGuard(JwtAuthGuard)
+        .useValue({
+          canActivate: (context: {
+            switchToHttp(): { getRequest(): { user?: unknown } };
+          }) => {
+            context.switchToHttp().getRequest().user = { userId: reviewerId };
+            return true;
+          },
+        })
+        .overrideGuard(OrganizationGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(ProjectAccessGuard)
+        .useValue({ canActivate: () => true })
+        .compile();
+      app = module.createNestApplication();
+      app.useGlobalPipes(new ValidationPipe({ transform: true }));
+      app.useGlobalFilters(
+        new PrismaExceptionFilter(),
+        new HttpExceptionFilter(),
+      );
+      app.useGlobalInterceptors(new TransformInterceptor(app.get(Reflector)));
+      await app.init();
+      // This Plan-topology check reads outside the create transaction, which
+      // deadlocks the single-connection in-process database.
+      jest
+        .spyOn(
+          (
+            proposals as unknown as {
+              validationEngine: ProposalValidationEngine;
+            }
+          ).validationEngine as unknown as {
+            assertPlanStageProposalTopologyValid: () => Promise<void>;
+          },
+          'assertPlanStageProposalTopologyValid',
+        )
+        .mockResolvedValue(undefined);
+    });
+
+    afterAll(async () => {
+      await app?.close();
+    });
+
+    beforeEach(async () => {
+      await prisma.task.deleteMany({ where: { id: monitorId } });
+      await prisma.task.create({
+        data: {
+          id: monitorId,
+          name: 'Monitor',
+          type: 'TASK_MONITOR',
+          status: 'ACTIVE',
+          organizationId: monitorOrganizationId,
+          projectId: monitorProjectId,
+          sections: {
+            create: {
+              key: 'executionDefinition',
+              order: 0,
+              materializedMarkdown: JSON.stringify(initial),
+            },
+          },
+        },
+      });
+    });
+
+    async function read() {
+      const response = await request(app.getHttpServer()).get(url).expect(200);
+      const section = response.body.data.sections.find(
+        (candidate: { key: string }) => candidate.key === 'executionDefinition',
+      );
+      return {
+        definition: JSON.parse(
+          section.materializedMarkdown,
+        ) as TaskMonitorExecutionDefinition,
+        revision: section.contentRevision as string,
+      };
+    }
+
+    const save = (
+      definition: TaskMonitorExecutionDefinition,
+      expectedContentRevision: string,
+    ) =>
+      request(app.getHttpServer())
+        .patch(url)
+        .send({
+          sections: [
+            {
+              key: 'executionDefinition',
+              content: definition,
+              expectedContentRevision,
+            },
+          ],
+          sectionUpdateSource: 'AGENT_SUGGESTED',
+          reason: 'Task Monitor save',
+        });
+
+    const withB = (current: TaskMonitorExecutionDefinition) => ({
+      ...current,
+      followUps: [...(current.followUps ?? []), followUpB],
+    });
+
+    async function expectRefusedThenRetried(
+      stale: Awaited<ReturnType<typeof read>>,
+      refused: { status: number; body: unknown },
+    ) {
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({
+        ...revisionConflictBody,
+        timestamp: expect.any(String),
+      });
+      const latest = await read();
+      expect(latest.revision).not.toBe(stale.revision);
+
+      const retried = await save(withB(latest.definition), latest.revision);
+
+      expect(retried.body.data.status).toBe('APPLIED');
+      expect((await read()).definition).toEqual({
+        ...initial,
+        followUps: [{ ...followUpA, ...resolution }, followUpB],
+      });
+    }
+
+    it('answers a stale save with 409, saves nothing for it, and accepts the reapplied change', async () => {
+      const stale = await read();
+      const resolved = await save(
+        resolveTaskMonitorFollowUp(stale.definition, resolution),
+        stale.revision,
+      );
+      expect(resolved.body.data.status).toBe('APPLIED');
+      const proposalCount = () =>
+        prisma.proposal.count({ where: { targetEntityId: monitorId } });
+      const before = await proposalCount();
+
+      const refused = await save(withB(stale.definition), stale.revision);
+
+      expect(await proposalCount()).toBe(before);
+      await expectRefusedThenRetried(stale, refused);
+    });
+
+    it('answers the same when the other save lands between admission and the write', async () => {
+      const stale = await read();
+      const materialize: ProposalApprovalService['materializeGenericWorkItemChangeSet'] =
+        approval.materializeGenericWorkItemChangeSet.bind(approval);
+      const competing = jest
+        .spyOn(approval, 'materializeGenericWorkItemChangeSet')
+        .mockImplementationOnce(async (params) => {
+          await tasks.update(
+            monitorOrganizationId as OrganizationId,
+            null,
+            monitorId as never,
+            {
+              sections: [
+                {
+                  key: 'executionDefinition',
+                  content: resolveTaskMonitorFollowUp(
+                    stale.definition,
+                    resolution,
+                  ),
+                },
+              ],
+            },
+          );
+          return materialize(params);
+        });
+
+      const refused = await save(withB(stale.definition), stale.revision);
+
+      expect(competing).toHaveBeenCalledTimes(1);
+      competing.mockRestore();
+      await expectRefusedThenRetried(stale, refused);
+    });
   });
 });

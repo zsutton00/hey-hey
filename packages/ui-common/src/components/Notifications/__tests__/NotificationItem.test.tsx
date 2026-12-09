@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { NotificationEventType } from "../../../api";
+import type {
+  NotificationEventType,
+  PullRequestMergedNotificationDto,
+  PullRequestMergedPayload,
+} from "../../../api";
 import type { NotificationRecord } from "../../../data/collections/notifications";
 import { NotificationItem } from "../NotificationItem";
 
@@ -22,13 +26,13 @@ const renderInRouter = (
   }: {
     initialPath?: string;
     onLocation?: (pathname: string) => void;
-  } = {}
+  } = {},
 ) =>
   render(
     <MemoryRouter initialEntries={[initialPath]}>
       {ui}
       {onLocation ? <LocationProbe onLocation={onLocation} /> : null}
-    </MemoryRouter>
+    </MemoryRouter>,
   );
 
 const notificationFixture: NotificationRecord = {
@@ -77,15 +81,15 @@ describe("NotificationItem", () => {
       <NotificationItem
         notification={notificationFixture}
         onAcknowledge={onAcknowledge}
-      />
+      />,
     );
 
     expect(
-      screen.getByTestId("notification-item-status-notification-1")
+      screen.getByTestId("notification-item-status-notification-1"),
     ).toHaveTextContent("New");
 
     expect(
-      screen.getByTestId("notification-item-title-notification-1")
+      screen.getByTestId("notification-item-title-notification-1"),
     ).toBeInTheDocument();
   });
 
@@ -94,11 +98,11 @@ describe("NotificationItem", () => {
       <NotificationItem
         notification={notificationFixture}
         onAcknowledge={onAcknowledge}
-      />
+      />,
     );
 
     fireEvent.click(
-      screen.getByTestId("notification-item-button-notification-1")
+      screen.getByTestId("notification-item-button-notification-1"),
     );
 
     expect(onAcknowledge).toHaveBeenCalledWith("notification-1");
@@ -115,11 +119,11 @@ describe("NotificationItem", () => {
           readAt: "2026-03-03T11:00:00.000Z",
         }}
         onAcknowledge={onAcknowledge}
-      />
+      />,
     );
 
     expect(
-      screen.getByTestId("notification-item-status-notification-1")
+      screen.getByTestId("notification-item-status-notification-1"),
     ).toHaveTextContent("Seen");
   });
 
@@ -135,11 +139,11 @@ describe("NotificationItem", () => {
           acknowledgedAt: "2026-03-03T12:00:00.000Z",
         }}
         onAcknowledge={onAcknowledge}
-      />
+      />,
     );
 
     expect(
-      screen.getByTestId("notification-item-status-notification-1")
+      screen.getByTestId("notification-item-status-notification-1"),
     ).toHaveTextContent("Done");
   });
 
@@ -149,11 +153,11 @@ describe("NotificationItem", () => {
         isUpdating
         notification={notificationFixture}
         onAcknowledge={onAcknowledge}
-      />
+      />,
     );
 
     fireEvent.click(
-      screen.getByTestId("notification-item-button-notification-1")
+      screen.getByTestId("notification-item-button-notification-1"),
     );
 
     expect(onAcknowledge).not.toHaveBeenCalled();
@@ -190,14 +194,14 @@ describe("NotificationItem", () => {
     };
 
     renderInRouter(
-      <NotificationItem notification={record} onAcknowledge={onAcknowledge} />
+      <NotificationItem notification={record} onAcknowledge={onAcknowledge} />,
     );
 
     expect(
-      screen.getByTestId(`notification-item-title-${record.notificationId}`)
+      screen.getByTestId(`notification-item-title-${record.notificationId}`),
     ).toHaveTextContent(preview.title);
     expect(
-      screen.getByTestId(`notification-item-summary-${record.notificationId}`)
+      screen.getByTestId(`notification-item-summary-${record.notificationId}`),
     ).toHaveTextContent(preview.summary);
   });
 
@@ -242,17 +246,17 @@ describe("NotificationItem", () => {
           notification={sessionReportReadyFixture}
           onAcknowledge={onAcknowledge}
         />,
-        { initialPath: `/projects/${projectId}/something` }
+        { initialPath: `/projects/${projectId}/something` },
       );
 
       expect(
-        screen.getByTestId("notification-item-icon-notification-session-1")
+        screen.getByTestId("notification-item-icon-notification-session-1"),
       ).toBeInTheDocument();
       expect(
-        screen.getByTestId("notification-item-title-notification-session-1")
+        screen.getByTestId("notification-item-title-notification-session-1"),
       ).toHaveTextContent("Report ready");
       expect(
-        screen.getByTestId("notification-item-summary-notification-session-1")
+        screen.getByTestId("notification-item-summary-notification-session-1"),
       ).toHaveTextContent("The agent has summarized this session.");
     });
 
@@ -268,16 +272,16 @@ describe("NotificationItem", () => {
           onLocation: (pathname) => {
             lastPath = pathname;
           },
-        }
+        },
       );
 
       fireEvent.click(
-        screen.getByTestId("notification-item-button-notification-session-1")
+        screen.getByTestId("notification-item-button-notification-session-1"),
       );
 
       expect(onAcknowledge).toHaveBeenCalledWith("notification-session-1");
       expect(lastPath).toBe(
-        `/projects/${projectId}/resolve-agent-session-by-id/${sessionId}`
+        `/projects/${projectId}/resolve-agent-session-by-id/${sessionId}`,
       );
     });
 
@@ -286,11 +290,13 @@ describe("NotificationItem", () => {
         <NotificationItem
           notification={sessionReportReadyFixture}
           onAcknowledge={onAcknowledge}
-        />
+        />,
       );
 
       expect(
-        screen.queryByTestId("notification-item-preview-notification-session-1")
+        screen.queryByTestId(
+          "notification-item-preview-notification-session-1",
+        ),
       ).not.toBeInTheDocument();
     });
 
@@ -308,11 +314,11 @@ describe("NotificationItem", () => {
           onLocation: (pathname) => {
             lastPath = pathname;
           },
-        }
+        },
       );
 
       fireEvent.click(
-        screen.getByTestId("notification-item-preview-notification-session-1")
+        screen.getByTestId("notification-item-preview-notification-session-1"),
       );
 
       expect(onPreview).toHaveBeenCalledWith(sessionId);
@@ -327,17 +333,38 @@ describe("NotificationItem", () => {
           notification={notificationFixture}
           onAcknowledge={onAcknowledge}
           onPreview={onPreview}
-        />
+        />,
       );
 
       expect(
-        screen.queryByTestId("notification-item-preview-notification-1")
+        screen.queryByTestId("notification-item-preview-notification-1"),
       ).not.toBeInTheDocument();
     });
   });
 
   describe("pull_request.merged variant", () => {
-    const pullRequestMergedFixture = {
+    const externalRecordId =
+      "record-314" as PullRequestMergedPayload["externalRecordId"];
+    const mergedSource: PullRequestMergedNotificationDto = {
+      id: "notification-pr-1",
+      eventType: "pull_request.merged",
+      entityId: externalRecordId,
+      entityType: "EXTERNAL_RECORD",
+      entityTitle: "hey-hey/ui #314",
+      affectedEntities: [{ type: "PROJECT", id: "project-42" }],
+      payload: {
+        externalRecordId,
+        repositoryName: "hey-hey/ui",
+        pullRequestNumber: 314,
+        pullRequestTitle: "Render merge activity",
+        pullRequestUrl: "https://github.com/hey-hey/ui/pull/314",
+        mergedAt: "2026-08-19T05:30:00.000Z",
+        actorLogin: "octocat",
+      },
+      createdAt: "2026-08-19T05:30:00.000Z",
+      status: "unread",
+    };
+    const pullRequestMergedFixture: NotificationRecord = {
       ...notificationFixture,
       id: "notification-pr-1" as NotificationRecord["id"],
       notificationId: "notification-pr-1",
@@ -347,70 +374,36 @@ describe("NotificationItem", () => {
         title: "Pull request merged",
         summary: "hey-hey/ui · #314 Render merge activity",
       },
-      source: {
-        id: "notification-pr-1",
-        eventType: "pull_request.merged",
-        entityId: "project-42",
-        entityType: "PROJECT",
-        entityTitle: "Hey Hey",
-        affectedEntities: [{ type: "PROJECT", id: "project-42" }],
-        payload: {
-          repositoryName: "hey-hey/ui",
-          pullRequestNumber: 314,
-          pullRequestTitle: "Render merge activity",
-          pullRequestUrl: "https://github.com/hey-hey/ui/pull/314",
-          mergedAt: "2026-08-19T05:30:00.000Z",
-          actorLogin: "octocat",
-          taskId: "task-314",
-        },
-        createdAt: "2026-08-19T05:30:00.000Z",
-        status: "unread",
-      },
-    } as NotificationRecord;
+      source: mergedSource,
+    };
 
-    it("renders merge context and both navigation actions", () => {
-      const onOpenPullRequest = vi.fn();
-      const onOpenTask = vi.fn();
+    it("opens the External Record detail route and offers no task or provider shortcut", () => {
+      let lastPath = "";
       renderInRouter(
         <NotificationItem
           notification={pullRequestMergedFixture}
           onAcknowledge={onAcknowledge}
-          onOpenPullRequest={onOpenPullRequest}
-          onOpenTask={onOpenTask}
-        />
+        />,
+        {
+          onLocation: (pathname) => {
+            lastPath = pathname;
+          },
+        },
       );
 
-      expect(screen.getByText("hey-hey/ui · #314 Render merge activity")).toBeInTheDocument();
+      expect(
+        screen.getByText("hey-hey/ui · #314 Render merge activity"),
+      ).toBeInTheDocument();
       expect(screen.getByText(/Merged by @octocat/)).toBeInTheDocument();
-
-      fireEvent.click(screen.getByText("Open pull request"));
-      fireEvent.click(screen.getByText("Open linked task"));
-
-      expect(onOpenPullRequest).toHaveBeenCalledWith(
-        "https://github.com/hey-hey/ui/pull/314"
-      );
-      expect(onOpenTask).toHaveBeenCalledWith("task-314");
-      expect(onAcknowledge).not.toHaveBeenCalled();
-    });
-
-    it("omits linked-task navigation when no task is attached", () => {
-      renderInRouter(
-        <NotificationItem
-          notification={{
-            ...pullRequestMergedFixture,
-            source: {
-              ...pullRequestMergedFixture.source,
-              payload: {
-                ...pullRequestMergedFixture.source.payload,
-                taskId: undefined,
-              },
-            },
-          } as NotificationRecord}
-          onAcknowledge={onAcknowledge}
-        />
-      );
-
+      expect(screen.queryByText("Open pull request")).not.toBeInTheDocument();
       expect(screen.queryByText("Open linked task")).not.toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByTestId("notification-item-button-notification-pr-1"),
+      );
+
+      expect(onAcknowledge).toHaveBeenCalledWith("notification-pr-1");
+      expect(lastPath).toBe("/projects/project-42/external-records/record-314");
     });
   });
 });

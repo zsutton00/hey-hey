@@ -9,8 +9,13 @@ import { OutboxPublisher } from '../../events/outbox-publisher.service';
 describe('OutboxPublisher', () => {
   let service: OutboxPublisher;
   const publishMock = jest.fn().mockResolvedValue(undefined);
+  const queryRaw = jest.fn();
 
   const prismaMock = {
+    db: {
+      $transaction: (work: (tx: { $queryRaw: typeof queryRaw }) => unknown) =>
+        work({ $queryRaw: queryRaw }),
+    },
     outboxEvent: {
       ...createMockPrismaService().db.outboxEvent,
       updateMany: jest.fn(),
@@ -123,6 +128,40 @@ describe('OutboxPublisher', () => {
     expect(publishMock).not.toHaveBeenCalled();
     expect(prismaMock.outboxEvent.update).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'settles an External Record update and publishes only while its project is live (%s)',
+    async (liveProject) => {
+      const recordId = '13e0692b-1136-411c-b782-954161f8df0a';
+      const projectId = '4cf284fe-53e4-4909-b22e-a0a1b84b0bd4';
+      const organizationId = 'e97192d3-ce83-4f1a-828c-9ecdcdc93fe2';
+      const event = {
+        id: 'external-record-update',
+        eventType: 'external_record.updated',
+        aggregateType: 'external_record',
+        aggregateId: recordId,
+        organizationId,
+        projectId,
+        payload: {
+          payloadType: 'external_record.updated',
+          organizationId,
+          projectId,
+        },
+      };
+      queryRaw.mockResolvedValue(liveProject ? [{ id: projectId }] : []);
+      prismaMock.outboxEvent.findMany.mockResolvedValue([event]);
+      prismaMock.outboxEvent.findUniqueOrThrow.mockResolvedValue(event);
+
+      await service['processOutboxEvents']();
+
+      expect(publishMock).toHaveBeenCalledTimes(liveProject ? 1 : 0);
+      expect(prismaMock.outboxEvent.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'PUBLISHED' }),
+        }),
+      );
+    },
+  );
 
   it('clears the retry schedule when retries are exhausted', async () => {
     await service['handleEventError'](

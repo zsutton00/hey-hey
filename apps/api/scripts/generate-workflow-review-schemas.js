@@ -36,6 +36,8 @@ const generatedSchemaNames = [
   'QuestionsApprovedPayload',
   'PlanShapingFeatureSyncReviewDismissedAnswerPayload',
   'PlanShapingFeatureSyncReviewRefineAnswerPayload',
+  'PlanShapingFeatureSyncReviewDismissedWorkflowAnswer',
+  'PlanShapingFeatureSyncReviewRefineWorkflowAnswer',
   'OnboardingFeatureListReviewUserSubmission',
   'OnboardingPlanStageProposalReviewUserSubmission',
   'ImplementationReadinessOutcomeWorkflowAnswer',

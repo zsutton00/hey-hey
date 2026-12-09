@@ -3301,6 +3301,11 @@ components:
             - $ref: "../schemas/agent-edges.yaml#/WorkflowTransitionRole"
           nullable: true
           description: Optional explicit meaning of this flow transition (primary progression, error path or recovery); omitted means unclassified.
+        messageOrder:
+          allOf:
+            - $ref: "../schemas/agent-edges.yaml#/WorkflowMessageOrder"
+          nullable: true
+          description: Optional position of this message in a SEQUENCE Diagram's message order; ignored by other kinds.
         reasoning:
           type: string
           minLength: 1
@@ -3392,6 +3397,9 @@ components:
         transitionRole:
           $ref: "../schemas/agent-edges.yaml#/WorkflowTransitionRole"
           description: Optional explicit meaning of this flow transition (primary progression, error path or recovery); omitted means unclassified.
+        messageOrder:
+          $ref: "../schemas/agent-edges.yaml#/WorkflowMessageOrder"
+          description: Optional position of this message in a SEQUENCE Diagram's message order; ignored by other kinds.
         metadata:
           type: object
           additionalProperties: true
@@ -3508,6 +3516,11 @@ components:
             - $ref: "../schemas/agent-edges.yaml#/WorkflowTransitionRole"
           nullable: true
           description: Optional explicit meaning of this flow transition (primary progression, error path or recovery); omitted means unclassified; set null to clear it.
+        messageOrder:
+          allOf:
+            - $ref: "../schemas/agent-edges.yaml#/WorkflowMessageOrder"
+          nullable: true
+          description: Optional position of this message in a SEQUENCE Diagram's message order; ignored by other kinds; set null to clear it.
         metadata:
           type: object
           additionalProperties: true

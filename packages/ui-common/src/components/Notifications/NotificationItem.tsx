@@ -21,6 +21,7 @@ import type { ReportType } from "../../api";
 import { usePathService } from "../../contexts/PathServiceContext";
 import type { NotificationRecord } from "../../data/collections/notifications";
 import { getReadStatusLabel } from "../../data/hooks/useNotifications";
+import { logger } from "../../utils/logger";
 
 const SESSION_REPORT_READY_ICON: Partial<Record<ReportType, SvgIconComponent>> =
   {
@@ -56,12 +57,10 @@ export interface NotificationItemProps {
    * back to signal the already-open tab to highlight itself.
    */
   onShowTab?: () => void;
-  onOpenPullRequest?: (url: string) => void;
-  onOpenTask?: (taskId: string) => void;
 }
 
 const getStatusChipProps = (
-  notification: NotificationRecord
+  notification: NotificationRecord,
 ): {
   color: "primary" | "info" | "default";
   label: string;
@@ -286,8 +285,6 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
   isUpdating = false,
   onPreview,
   onShowTab,
-  onOpenPullRequest,
-  onOpenTask,
 }) => {
   const chipProps = getStatusChipProps(notification);
   const location = useLocation();
@@ -297,13 +294,31 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
   const isSessionReportReady =
     notification.source.eventType === "session_report_ready";
   const showPreview = isSessionReportReady && Boolean(onPreview);
-  const isPullRequestMerged =
-    notification.source.eventType === "pull_request.merged";
-
   const handleClick = (): void => {
     if (isUpdating) {
       return;
     }
+
+    if (notification.source.eventType === "pull_request.merged") {
+      const externalRecordId = notification.source.payload.externalRecordId;
+      const projectId = notification.source.affectedEntities.find(
+        (entity) => entity.type === "PROJECT",
+      )?.id;
+      if (!projectId) {
+        // Nothing can open, so the notification stays unhandled.
+        logger.error("ui", "Merge notification has no project to open", {
+          notificationId: notification.notificationId,
+          externalRecordId,
+          cause: "missing PROJECT affected entity",
+        });
+        return;
+      }
+
+      onAcknowledge(notification.notificationId);
+      navigate(pathService.externalRecord({ projectId, externalRecordId }));
+      return;
+    }
+
     onAcknowledge(notification.notificationId);
 
     if (notification.source.eventType === "session_report_ready") {
@@ -312,7 +327,7 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
         pathService.agentSession({
           projectId,
           agentSessionId: notification.source.payload.sessionId,
-        })
+        }),
       );
     }
   };
@@ -326,38 +341,6 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
       return;
     }
     onPreview(notification.source.payload.sessionId);
-  };
-
-  const handleOpenPullRequest = (): void => {
-    if (isUpdating || notification.source.eventType !== "pull_request.merged") {
-      return;
-    }
-    const url = notification.source.payload.pullRequestUrl;
-    if (onOpenPullRequest) {
-      onOpenPullRequest(url);
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
-
-  const handleOpenTask = (): void => {
-    if (isUpdating || notification.source.eventType !== "pull_request.merged") {
-      return;
-    }
-    const taskId = notification.source.payload.taskId;
-    if (!taskId) {
-      return;
-    }
-    if (onOpenTask) {
-      onOpenTask(taskId);
-      return;
-    }
-    const projectId = notification.source.affectedEntities.find(
-      (entity) => entity.type === "PROJECT"
-    )?.id;
-    if (projectId) {
-      navigate(pathService.task({ projectId, taskId }));
-    }
   };
 
   return (
@@ -414,33 +397,6 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
                 Show tab
               </Button>
             )}
-          </Stack>
-        )}
-        {isPullRequestMerged && (
-          <Stack direction="row" spacing={1} sx={{ px: 2, pb: 1.5 }}>
-            <Button
-              data-testid={`notification-item-open-pull-request-${notification.notificationId}`}
-              disabled={isUpdating}
-              onClick={handleOpenPullRequest}
-              size="small"
-              sx={{ flex: 1 }}
-              variant="outlined"
-            >
-              Open pull request
-            </Button>
-            {notification.source.eventType === "pull_request.merged" &&
-              notification.source.payload.taskId && (
-                <Button
-                  data-testid={`notification-item-open-task-${notification.notificationId}`}
-                  disabled={isUpdating}
-                  onClick={handleOpenTask}
-                  size="small"
-                  sx={{ flex: 1 }}
-                  variant="outlined"
-                >
-                  Open linked task
-                </Button>
-              )}
           </Stack>
         )}
       </Stack>

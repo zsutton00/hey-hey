@@ -30,7 +30,6 @@ import type {
   UserMessage,
   EntityType,
   RecentActivityCorrelationRecordDto,
-  ImplementationReadinessDisposition,
   RepositoryGroundingAnalysisConfiguration,
   RepositoryGroundingCompletion,
   RepositoryGroundingConversationSeed,
@@ -876,9 +875,9 @@ export interface INode<TContext extends FlowContext = FlowContext> {
  * - Have a fixed nextNode (no transitions)
  * - Execute immediately when flow starts
  */
-export abstract class OpenerNodeBase<TContext extends FlowContext = FlowContext>
-  implements INode<TContext>
-{
+export abstract class OpenerNodeBase<
+  TContext extends FlowContext = FlowContext,
+> implements INode<TContext> {
   abstract readonly id: string;
   abstract readonly title: string;
 
@@ -938,8 +937,7 @@ export abstract class OpenerNodeBase<TContext extends FlowContext = FlowContext>
  */
 export abstract class QuestionsNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.QUESTIONS;
@@ -1092,8 +1090,7 @@ export interface ExternalAgentTriggerMessage {
 
 export abstract class ExternalAgentNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.EXTERNAL_AGENT;
@@ -1389,9 +1386,9 @@ export function validateQuestionsAction<
  * - Can return routing decisions along with UI response
  * - Flexible return type: NodeResult or ActionNodeResult
  */
-export abstract class ActionNodeBase<TContext extends FlowContext = FlowContext>
-  implements INode<TContext>
-{
+export abstract class ActionNodeBase<
+  TContext extends FlowContext = FlowContext,
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.ACTION;
@@ -1418,8 +1415,7 @@ export abstract class ActionNodeBase<TContext extends FlowContext = FlowContext>
  */
 export abstract class FinalizeNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
   abstract readonly title: string;
 
@@ -1486,8 +1482,7 @@ export type PromptConfig<TContext extends FlowContext = FlowContext> = {
  */
 export abstract class ClassificationNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.CLASSIFICATION;
@@ -1546,8 +1541,7 @@ export abstract class ClassificationNodeBase<
  */
 export abstract class LlmQuestionsNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.LLM_QUESTIONS;
@@ -1581,8 +1575,7 @@ export abstract class LlmQuestionsNodeBase<
  */
 export abstract class NonInteractiveNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.NON_INTERACTIVE;
@@ -1618,8 +1611,7 @@ export abstract class NonInteractiveNodeBase<
  */
 export abstract class AnalyzeNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.ANALYZE;
@@ -1655,8 +1647,7 @@ export abstract class AnalyzeNodeBase<
  */
 export abstract class GenerateNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
 
   readonly type = NodeType.GENERATE;
@@ -1693,8 +1684,7 @@ export abstract class GenerateNodeBase<
 export abstract class AgentNodeBase<
   TContext extends FlowContext = FlowContext,
   TAgentInput extends object | undefined = undefined,
-> implements INode<TContext>
-{
+> implements INode<TContext> {
   abstract readonly id: string;
   abstract readonly title?:
     | string
@@ -2632,20 +2622,11 @@ export type FeatureSyncDiscrepancy = {
 };
 
 /**
- * The analyze/iterate discrepancy state both feature-sync flows park on
- * the flow context. Composed onto the task-anchored
- * {@link FeatureSyncFlowContext} and the plan-anchored
- * {@link PlanFromDesignDocFlowContext} so the two flows share one field
- * contract. Uses the context-side {@link FeatureSyncDiscrepancy} twin
- * (not the Zod-inferred type from the shared schema module) to keep this
- * file free of an import back into the node/schema graph — the two shapes
- * are structurally identical, so Zod-parsed values assign cleanly.
+ * Saved discrepancy state for {@link PlanFromDesignDocFlowContext}.
  *
  * - `featureSyncDiscrepancies` — the outstanding drift the last analyze
  *   (or iterate) turn surfaced; the iterate node reads it to build its
  *   trigger. Cleared once the agent reports the set resolved.
- * - `featureSyncResolved` — true once analyze/iterate report no
- *   outstanding drift, so the graph can advance past the sync stage.
  * - `featureSyncSourceMessageId` — the `id` of the agent completion
  *   message that last wrote `featureSyncDiscrepancies` (the DISCREPANCY
  *   completion from analyze, or the REVISED completion from iterate).
@@ -2655,47 +2636,8 @@ export type FeatureSyncDiscrepancy = {
  */
 export type WithFeatureSyncContext = {
   featureSyncDiscrepancies?: FeatureSyncDiscrepancy[];
-  featureSyncResolved?: boolean;
   featureSyncSourceMessageId?: string;
-  implementationReadiness?: ImplementationReadinessDisposition;
-  implementationReadinessSourceMessageId?: string;
 };
-
-export type FeatureSyncFlowContext = FlowContext &
-  WithFeatureSyncContext & {
-    codingPlanApprovedContext?: Pick<
-      import('src/generated').ImplementPromptPayload,
-      | 'approvedVersion'
-      | 'versionMessageId'
-      | 'planningDiscussion'
-      | 'approvalFeedback'
-    >;
-    implementRuntime?: import('src/generated').ImplementRuntimeSelection;
-    implementApprovalOperationId?: string;
-    taskId?: TaskId;
-    initiativeId?: InitiativeId;
-    /**
-     * Free-text prompt the user typed on the agent setup page before the
-     * coding session UI was rendered. Captured by the opener gate node and
-     * folded into the `analyze` trigger so the CLI agent sees it as extra
-     * context when walking the feature tree.
-     */
-    featureSyncInitialPrompt?: string;
-    /**
-     * Free-text clarification submitted from the implementation-readiness
-     * review field's shared composer. The review node stores it while the
-     * flow is parked; the next analyze trigger consumes and clears it so the
-     * CLI agent receives the clarification as turn input.
-     */
-    featureSyncPendingUserReply?: string;
-    /**
-     * The user's Continue Refining comments (general, per-step,
-     * per-discrepancy, question answers) rendered as text. The coding-plan
-     * node stores it on `REFINE`; the next coding-plan trigger consumes and
-     * clears it so the planner receives the comments as turn input.
-     */
-    codingPlanPendingReviewFeedback?: string;
-  };
 
 /**
  * Tightened `metadata` shape for the plan-from-design-doc workflow.

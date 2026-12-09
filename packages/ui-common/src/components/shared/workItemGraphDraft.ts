@@ -131,6 +131,7 @@ type RelationshipCreateFields = {
   predicate?: string | null;
   actionLabel?: string | null;
   transitionRole?: WorkflowTransitionRole | null;
+  messageOrder?: number | null;
   reasoning?: string | null;
   metadata?: Record<string, unknown> | null;
 };
@@ -202,7 +203,27 @@ export type WorkItemGraphDraftAction =
   | { type: "reset" }
   | { type: "reflow" }
   | { type: "applyPreferredLayout" }
-  | { type: "hydrate"; input: HydratedWorkItemGraphInput };
+  | { type: "hydrate"; input: HydratedWorkItemGraphInput }
+  | { type: "writeMessageOrder"; input: WriteMessageOrderDraftInput };
+
+/**
+ * One message edit on a Sequence Diagram, applied together with the complete
+ * message order it produces. `order` lists every remaining message, first to
+ * last; each gets `messageOrder` 1..N in the same draft action, so the draft
+ * never holds a missing or repeated position.
+ */
+export interface WriteMessageOrderDraftInput {
+  revise?: ReviseWorkItemDraftInput;
+  deleteChild?: WorkItemChangeSetIdentity;
+  remove?: WorkItemChangeSetRelationshipIdentity;
+  connect?: ConnectWorkItemDraftInput & {
+    ref: Extract<
+      WorkItemChangeSetRelationshipIdentity,
+      { refType: "temporary" }
+    >;
+  };
+  order: readonly WorkItemChangeSetRelationshipIdentity[];
+}
 
 function asRootGraphInput(input: HydratedWorkItemGraphInput): RootGraphInput {
   if ("root" in input) return input;
@@ -537,6 +558,7 @@ function clearSection(node: ProjectedWorkItem, key: string): void {
 function applyOperation(
   input: MutableRootGraphInput,
   operation: DraftOperation,
+  operationIndex: number,
 ): void {
   const root = input.root;
   const node =
@@ -566,6 +588,7 @@ function applyOperation(
         assigneeId: operation.assigneeId ?? null,
         tag: operation.tag,
         sections: [],
+        creationIndex: operationIndex,
         deleted: false,
       };
       if (
@@ -643,6 +666,8 @@ function applyOperation(
           "transitionRole" in operation
             ? (operation.transitionRole ?? null)
             : null,
+        messageOrder:
+          "messageOrder" in operation ? (operation.messageOrder ?? null) : null,
         reasoning: operation.reasoning ?? null,
         metadata: operation.metadata ?? null,
         deleted: false,
@@ -681,6 +706,13 @@ function applyOperation(
       ) {
         relationship.transitionRole = null;
       }
+      if (
+        operation.category !== undefined &&
+        operation.category !== "flow" &&
+        !Object.prototype.hasOwnProperty.call(operation, "messageOrder")
+      ) {
+        relationship.messageOrder = null;
+      }
       if (operation.category !== undefined)
         relationship.category = operation.category;
       if (Object.prototype.hasOwnProperty.call(operation, "direction")) {
@@ -694,6 +726,9 @@ function applyOperation(
       }
       if (Object.prototype.hasOwnProperty.call(operation, "transitionRole")) {
         relationship.transitionRole = operation.transitionRole ?? null;
+      }
+      if (Object.prototype.hasOwnProperty.call(operation, "messageOrder")) {
+        relationship.messageOrder = operation.messageOrder ?? null;
       }
       if (Object.prototype.hasOwnProperty.call(operation, "reasoning")) {
         relationship.reasoning = operation.reasoning ?? null;
@@ -749,7 +784,9 @@ function buildProjection(
   operations: readonly DraftOperation[],
 ): WorkItemGraphDraftProjection {
   const input = cloneProjectionInput(context);
-  operations.forEach((operation) => applyOperation(input, operation));
+  operations.forEach((operation, index) =>
+    applyOperation(input, operation, index),
+  );
 
   const rootKey = workItemIdentityKey(input.root.identity);
   const children = input.children
@@ -853,7 +890,12 @@ function findProjectedRootLayoutOperation(
   );
 }
 
-function findProjectedRootAuthoredLayout(
+/**
+ * The root's layout as authored, even when it does not place every child.
+ * Generic graph views fall back to a computed layout in that case; views that
+ * order by saved coordinates (Sequence) still read the positions that exist.
+ */
+export function findProjectedRootAuthoredLayout(
   root: ProjectedWorkItem,
 ): { sectionKey: string; layout: WorkItemGraphLayout } | null {
   for (const section of root.sections) {
@@ -1311,6 +1353,7 @@ const buildRelationshipCreateOperation = (
         ...(fields.transitionRole
           ? { transitionRole: fields.transitionRole }
           : {}),
+        ...(fields.messageOrder ? { messageOrder: fields.messageOrder } : {}),
       };
     case "STANDARD":
       if (!fields.direction) {
@@ -1336,6 +1379,7 @@ const buildRelationshipCreateOperation = (
         ...(fields.transitionRole
           ? { transitionRole: fields.transitionRole }
           : {}),
+        ...(fields.messageOrder ? { messageOrder: fields.messageOrder } : {}),
       };
     case "LOOP":
       return {
@@ -1349,6 +1393,7 @@ const buildRelationshipCreateOperation = (
         ...(fields.transitionRole
           ? { transitionRole: fields.transitionRole }
           : {}),
+        ...(fields.messageOrder ? { messageOrder: fields.messageOrder } : {}),
       };
     case "RELATED_TO":
       return {
@@ -1430,7 +1475,10 @@ const buildRelationshipCreateOperation = (
 
 function applyDraftAction(
   state: WorkItemGraphDraftState,
-  action: Exclude<WorkItemGraphDraftAction, { type: "hydrate" }>,
+  action: Exclude<
+    WorkItemGraphDraftAction,
+    { type: "hydrate" } | { type: "writeMessageOrder" }
+  >,
 ): WorkItemGraphDraftState {
   if (action.type === "reset") {
     return {
@@ -1783,12 +1831,67 @@ function applyDraftAction(
   );
 }
 
+function writeMessageOrder(
+  state: WorkItemGraphDraftState,
+  input: WriteMessageOrderDraftInput,
+): WorkItemGraphDraftState {
+  let next = state;
+  if (input.revise) {
+    next = applyDraftAction(next, { type: "revise", input: input.revise });
+  }
+  if (input.deleteChild) {
+    next = applyDraftAction(next, { type: "delete", child: input.deleteChild });
+  }
+  if (input.remove) {
+    next = applyDraftAction(next, {
+      type: "remove",
+      relationship: input.remove,
+    });
+  }
+  if (input.connect) {
+    const connectKey = relationshipIdentityKey(input.connect.ref);
+    const position = input.order.findIndex(
+      (ref) => relationshipIdentityKey(ref) === connectKey,
+    );
+    next = applyDraftAction(next, {
+      type: "connect",
+      input: {
+        ...input.connect,
+        ...(position >= 0 ? { messageOrder: position + 1 } : {}),
+      },
+    });
+  }
+  input.order.forEach((ref, index) => {
+    const relationship = getRelationshipByIdentity(
+      next.projection.incidentRelationships,
+      ref,
+    );
+    if (relationship && !relationship.deleted) {
+      if (relationship.messageOrder !== index + 1) {
+        next = applyDraftAction(next, {
+          type: "reconnect",
+          input: { ref, messageOrder: index + 1 },
+        });
+      }
+      return;
+    }
+    throw new WorkItemGraphDraftError(
+      "unknown_relationship",
+      "A message order must list only projected relationships.",
+    );
+  });
+  return next;
+}
+
 export function workItemGraphDraftReducer(
   state: WorkItemGraphDraftState,
   action: WorkItemGraphDraftAction,
 ): WorkItemGraphDraftState {
   if (action.type === "hydrate")
     return createWorkItemGraphDraftState(action.input);
+  if (action.type === "writeMessageOrder") {
+    return writeMessageOrder(state, action.input);
+  }
   return applyDraftAction(state, action);
 }
 

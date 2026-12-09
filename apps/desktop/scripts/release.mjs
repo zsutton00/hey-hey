@@ -1,22 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  constants,
-  createReadStream,
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  realpathSync,
-} from 'node:fs';
-import { cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { desktopUpdateUrl } from '../src/desktop-update.ts';
 import { WEBAUTHN_ACCESS_GROUP_RESOURCE } from '../src/passkeys.ts';
 import { verifyRuntime } from '../../../scripts/desktop-runtime/manifest.mjs';
 import { installAppIcon } from './app-icon.mjs';
+import { copy, copyWorkers } from './package-workers.mjs';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const repo = resolve(desktop, '../..');
@@ -36,203 +30,6 @@ function run(command, args, options = {}) {
 
 function readCommand(command, args) {
   return run(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
-}
-
-/**
- * Files a worker never reads while running: source maps, type declarations, build caches, tests
- * and test mocks. Nothing collects stack traces from installed apps, so maps would go unused.
- */
-function isDevelopmentFile(name) {
-  return (
-    /\.(map|d\.[cm]?ts|tsbuildinfo)$/.test(name) ||
-    /\.(test|spec)\.[cm]?js$/.test(name) ||
-    ['__mocks__', '__tests__'].includes(name)
-  );
-}
-
-/**
- * The API loads Prisma's native query engine. Its WebAssembly engines for every database
- * serve only Prisma's edge and wasm clients.
- */
-function isUnusedPrismaEngine(parent, name) {
-  return parent.endsWith('/@prisma/client/runtime') && /^query_(engine|compiler)_bg\./.test(name);
-}
-
-function copy(source, destination, { excluded = [], runtimeOnly = false } = {}) {
-  return cp(source, destination, {
-    recursive: true,
-    dereference: false,
-    mode: constants.COPYFILE_FICLONE,
-    filter: (path) => {
-      const name = basename(path);
-      const parent = dirname(path);
-      const foreignBcrypt = parent.endsWith('/bcrypt/prebuilds') && name !== 'darwin-arm64';
-      const developmentOnly =
-        runtimeOnly && (isDevelopmentFile(name) || isUnusedPrismaEngine(parent, name));
-      return (
-        !excluded.includes(path) &&
-        !['.bin', '.DS_Store'].includes(name) &&
-        !foreignBcrypt &&
-        !developmentOnly
-      );
-    },
-  });
-}
-
-function resolveInstalledPackage(requireFrom, production, name) {
-  for (const modules of requireFrom.resolve.paths(`${name}/package.json`) ?? []) {
-    if (!modules.startsWith(`${production}/`)) {
-      continue;
-    }
-    const packagePath = join(modules, name);
-    if (lstatSync(join(packagePath, 'package.json'), { throwIfNoEntry: false })) {
-      return packagePath;
-    }
-  }
-}
-
-/**
- * Installed packages the desktop API never loads, left out with everything only they pull in.
- * - @temporalio/worker: only the hosted worker entry (src/worker.ts) runs it; leaving it out
- *   also drops its native core bridge, SWC and webpack. The API keeps Temporal's client.
- * - prisma, typescript: optional peers of @prisma/client used to generate the client at build
- *   time. The generated client and its native engine are copied separately.
- * - swagger-ui-dist: @nestjs/swagger loads it only to serve a docs page, which the API never does.
- * - @types/*: type declarations only.
- */
-function isExcludedFromDesktop(name) {
-  return (
-    ['@temporalio/worker', 'prisma', 'typescript', 'swagger-ui-dist'].includes(name) ||
-    name.startsWith('@types/')
-  );
-}
-
-async function copyApiPackageTree(production, target) {
-  const contractName = '@hey-hey/contracts';
-  const queue = [join(production, 'apps/api')];
-  const copied = new Set();
-  for (const source of queue) {
-    const manifest = join(source, 'package.json');
-    const requireFrom = createRequire(manifest);
-    const {
-      dependencies = {},
-      optionalDependencies = {},
-      peerDependencies = {},
-    } = JSON.parse(await readFile(manifest, 'utf8'));
-    const names = new Set([
-      ...Object.keys(dependencies),
-      ...Object.keys(optionalDependencies),
-      ...Object.keys(peerDependencies),
-    ]);
-    for (const name of names) {
-      if (isExcludedFromDesktop(name)) {
-        continue;
-      }
-
-      const installed = resolveInstalledPackage(requireFrom, production, name);
-      if (!installed) {
-        if (Object.hasOwn(dependencies, name) && !Object.hasOwn(optionalDependencies, name)) {
-          throw new Error(
-            `Missing production dependency ${name} referenced by ${relative(production, source)}.`,
-          );
-        }
-        continue;
-      }
-
-      const path = relative(production, installed)
-        .replace(/^apps\/api\/node_modules\//, 'dist/node_modules/')
-        .replace(
-          /^packages\/contracts\/node_modules\//,
-          `node_modules/${contractName}/node_modules/`,
-        );
-      if (copied.has(path)) {
-        continue;
-      }
-      copied.add(path);
-      const installedSource = realpathSync(installed);
-      queue.push(installedSource);
-      const destination = join(target, path);
-      if (name === contractName) {
-        const contracts = join(repo, 'packages/contracts');
-        await copy(join(contracts, 'package.json'), join(destination, 'package.json'));
-        // The API is CommonJS and only requires the contracts, so their ES module build stays out.
-        await copy(join(contracts, 'dist/cjs'), join(destination, 'dist/cjs'), {
-          runtimeOnly: true,
-        });
-      } else {
-        await copy(installedSource, destination, {
-          excluded: [join(installedSource, 'node_modules')],
-          runtimeOnly: true,
-        });
-      }
-    }
-  }
-}
-
-async function copyApiDependencies(staging, target) {
-  // Use the repo's frozen dependency graph, as the production API image does.
-  const production = join(staging, 'api-production');
-  const projects = JSON.parse(readCommand('pnpm', ['list', '-r', '--depth', '-1', '--json']));
-  const manifests = projects.map(({ path }) => relative(repo, join(path, 'package.json')));
-  for (const path of new Set([
-    'package.json',
-    'pnpm-lock.yaml',
-    'pnpm-workspace.yaml',
-    ...manifests,
-  ])) {
-    await copy(join(repo, path), join(production, path));
-  }
-  run(
-    'pnpm',
-    [
-      'install',
-      '--frozen-lockfile',
-      '--prod',
-      '--filter',
-      'hey-hey-api',
-      '--config.node-linker=hoisted',
-      '--store-dir',
-      readCommand('pnpm', ['store', 'path']),
-    ],
-    { cwd: production },
-  );
-
-  await copyApiPackageTree(production, target);
-}
-
-async function copyWorkers(runtime, staging) {
-  const worker = (name, path = '') => join(runtime, 'workers', name, path);
-  await copyApiDependencies(staging, worker('api'));
-
-  const requireApi = createRequire(join(api, 'package.json'));
-  const requirePrisma = createRequire(requireApi.resolve('@prisma/client/package.json'));
-  const generatedPrisma = dirname(requirePrisma.resolve('.prisma/client/default'));
-  // pnpm install leaves a placeholder client with no schema; it fails only when the API starts.
-  if (!existsSync(join(generatedPrisma, 'schema.prisma'))) {
-    throw new Error(`The Prisma client at ${generatedPrisma} was never generated.`);
-  }
-  await copy(generatedPrisma, worker('api', 'node_modules/.prisma/client'), { runtimeOnly: true });
-  for (const name of ['dist', 'prisma', 'config', 'db/flyway', 'content', 'package.json']) {
-    await copy(join(api, name), worker('api', name), { runtimeOnly: true });
-  }
-
-  await copy(join(ui, 'dist'), worker('ui', 'dist'), { runtimeOnly: true });
-  await copy(join(ui, 'docker/server.mjs'), worker('ui', 'server.mjs'));
-
-  const requireCli = createRequire(join(cli, 'package.json'));
-  const keyring = requireCli.resolve('@napi-rs/keyring/package.json');
-  const requireKeyring = createRequire(keyring);
-  for (const [name, packageFile] of [
-    ['@napi-rs/keyring', keyring],
-    [
-      '@napi-rs/keyring-darwin-arm64',
-      requireKeyring.resolve('@napi-rs/keyring-darwin-arm64/package.json'),
-    ],
-    ['playwright-core', requireCli.resolve('playwright-core/package.json')],
-  ]) {
-    await copy(dirname(packageFile), worker('cli', `node_modules/${name}`), { runtimeOnly: true });
-  }
-  await copy(join(cli, 'dist'), worker('cli', 'dist'), { runtimeOnly: true });
 }
 
 async function signNested(path, identity, entitlements) {
@@ -341,7 +138,7 @@ function setPlist(path, key, value) {
   run('/usr/bin/plutil', ['-replace', key, '-string', value, path]);
 }
 
-async function assemble(bundle, runtimeSource, version, channel, staging, identity) {
+async function assemble(bundle, runtimeSource, version, channels, staging, identity) {
   const electronPackage = dirname(requireDesktop.resolve('electron/package.json'));
   run(process.execPath, [join(electronPackage, 'install.js')], {
     env: { ...process.env, ELECTRON_INSTALL_PLATFORM: 'darwin', ELECTRON_INSTALL_ARCH: 'arm64' },
@@ -422,7 +219,10 @@ async function assemble(bundle, runtimeSource, version, channel, staging, identi
       supportsDesktopProfile: true,
     }),
   );
-  await writeFile(join(resources, 'desktop-update-url'), channel.href);
+  await writeFile(join(resources, 'desktop-update-url'), channels.release.href);
+  if (channels.prerelease) {
+    await writeFile(join(resources, 'desktop-prerelease-update-url'), channels.prerelease.href);
+  }
 
   const entitlements = join(desktop, 'scripts/entitlements.mac.plist');
   // An ad-hoc test assembly cannot hold restricted entitlements, so it has no Touch ID passkeys.
@@ -498,7 +298,7 @@ function notarize(path, credentials) {
   }
 }
 
-async function distribute(bundle, staging, output, version, channel, identity, credentials) {
+async function distribute(bundle, staging, output, version, channels, identity, credentials) {
   const name = `Hey-Hey-${version}-arm64`;
   const submission = join(staging, 'submit.zip');
   const archive = join(output, `${name}.zip`);
@@ -555,21 +355,32 @@ async function distribute(bundle, staging, output, version, channel, identity, c
   for await (const chunk of createReadStream(archive)) {
     hash.update(chunk);
   }
-  const updateTo = {
+  const target = {
     version,
     name: version,
     pub_date: new Date().toISOString(),
-    url: new URL(basename(archive), channel).href,
     size: (await stat(archive)).size,
     sha256: hash.digest('hex'),
   };
+  await writeFeed(output, channels.release, archive, target);
+  if (channels.prerelease) {
+    // The same archive under the pre-release channel's address, published from its own folder.
+    await writeFeed(join(output, 'prerelease'), channels.prerelease, archive, target);
+  }
+}
+
+/** A channel's pointer and pinned metadata, naming the archive beside that channel's pointer. */
+async function writeFeed(directory, channel, archive, { version, name, pub_date, size, sha256 }) {
+  const url = new URL(basename(archive), channel).href;
+  const updateTo = { version, name, pub_date, url, size, sha256 };
   const feed = JSON.stringify(
     { currentRelease: version, releases: [{ version, updateTo }] },
     null,
     2,
   );
-  await writeFile(join(output, basename(channel.pathname)), `${feed}\n`);
-  await writeFile(join(output, `releases-${version}.json`), `${feed}\n`);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, basename(channel.pathname)), `${feed}\n`);
+  await writeFile(join(directory, `releases-${version}.json`), `${feed}\n`);
 }
 
 function requiredEnv(name, mode) {
@@ -607,7 +418,8 @@ function usage() {
     '  dev      ad-hoc signed app for everyday testing; no Touch ID passkeys',
     '  signed   Developer ID signed app with Touch ID passkeys, for testing on this Mac',
     '  release  signed, notarized app, DMG and update feed; needs HEYHEY_DESKTOP_NOTARY_PROFILE',
-    '           and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN is optional)',
+    '           and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN and',
+    '           HEYHEY_DESKTOP_PRERELEASE_UPDATE_URL are optional)',
   ].join('\n');
 }
 
@@ -628,9 +440,11 @@ async function main([mode, version, runtime, destination]) {
       ? 'https://example.invalid/releases.json'
       : requiredEnv('HEYHEY_DESKTOP_UPDATE_URL', mode),
   );
-  if (basename(channel.pathname) !== 'releases.json') {
-    throw new Error('The desktop update URL must end in releases.json.');
-  }
+  const prereleaseUrl = local ? undefined : process.env.HEYHEY_DESKTOP_PRERELEASE_UPDATE_URL;
+  const channels = {
+    release: channel,
+    prerelease: prereleaseUrl ? desktopUpdateUrl(prereleaseUrl) : undefined,
+  };
   const credentials = local
     ? []
     : [
@@ -652,9 +466,9 @@ async function main([mode, version, runtime, destination]) {
     run('pnpm', ['--dir', cli, 'run', 'build:unlocked']);
     run('pnpm', ['--dir', ui, 'run', 'build:unlocked']);
     run('pnpm', ['--dir', desktop, 'run', 'build']);
-    await assemble(bundle, realpathSync(runtime), version, channel, staging, identity);
+    await assemble(bundle, realpathSync(runtime), version, channels, staging, identity);
     if (!local) {
-      await distribute(bundle, staging, output, version, channel, identity, credentials);
+      await distribute(bundle, staging, output, version, channels, identity, credentials);
     }
   } finally {
     await rm(staging, { recursive: true, force: true });

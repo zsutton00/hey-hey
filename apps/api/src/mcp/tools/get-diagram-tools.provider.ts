@@ -5,7 +5,9 @@ import { z } from 'zod';
 import type { Request } from 'express';
 import { AgentEdgeType } from '../../generated/graphs/model/agentEdgeType';
 import type { AgentEdgeType as AgentEdgeTypeValue } from '../../generated/graphs/model/agentEdgeType';
+import type { AgentEdge } from '../../generated/graphs';
 import { DiagramGroupsValueSchema } from '../../generated/diagram.schemas';
+import { DiagramKind } from '@hey-hey/contracts/api/models';
 import type { WorkItemGraphLayoutNodeRef } from '@hey-hey/contracts/api/models';
 import { AgentEdgeClientService } from '../../services/agent-edge-client.service';
 import {
@@ -119,6 +121,26 @@ function parseOptionalSection<T>(
   return parsed.data;
 }
 
+/**
+ * A SEQUENCE Diagram's messages are its ordered STANDARD links, sorted by
+ * number whatever order storage returns them in. Other flow links stay under
+ * flow so nothing is shown twice or dropped.
+ */
+function sequenceMessages(flowLinks: AgentEdge[]): AgentEdge[] {
+  return flowLinks
+    .filter(
+      (edge) =>
+        edge.type === AgentEdgeType.Standard &&
+        edge.messageOrder !== undefined &&
+        edge.messageOrder !== null,
+    )
+    .sort(
+      (a, b) =>
+        (a.messageOrder ?? 0) - (b.messageOrder ?? 0) ||
+        a.id.localeCompare(b.id),
+    );
+}
+
 function persistedMemberId(member: WorkItemGraphLayoutNodeRef): string {
   if (member.kind !== 'persistedWorkItem') {
     throw new Error('Diagram groups must reference materialized elements.');
@@ -143,7 +165,9 @@ export class GetDiagramToolsProvider {
       'element with its id, role, name, canonical reference, group and description, ' +
       'and every link with its ' +
       'id and endpoints, grouped as flow, fulfillment, Contract participation, or ' +
-      'informational. Ids are persisted and layout is omitted. Use this, not ' +
+      'informational. A Sequence Diagram also lists its messages in order, each with ' +
+      'its number, id, sender, receiver, label and whether it is a reply; those ' +
+      'messages are not repeated under flow. Ids are persisted and layout is omitted. Use this, not ' +
       'get_context, to read a Diagram; never infer its elements or relationships ' +
       'from orientation context. Project is resolved from X-Project-ID.',
     parameters: getDiagramParameters,
@@ -201,6 +225,14 @@ export class GetDiagramToolsProvider {
         );
       }
 
+      const diagramMetadata = parseOptionalSection(
+        diagram.sections,
+        DIAGRAM_METADATA_KEY,
+        diagramMetadataSchema,
+        'Diagram metadata',
+      );
+      const isSequence = diagramMetadata?.kind === DiagramKind.Sequence;
+
       const steps = await this.taskService.findAll(
         auth.organizationId as OrganizationId,
         null,
@@ -211,6 +243,10 @@ export class GetDiagramToolsProvider {
           includeSectionKeys: ALL_DECLARED_SECTIONS,
           page: 1,
           limit: ELEMENT_READ_LIMIT,
+          // Sequence participants are read in creation order.
+          ...(isSequence
+            ? { sortBy: 'createdAt' as const, sortDir: 'asc' as const }
+            : {}),
         },
       );
 
@@ -236,11 +272,16 @@ export class GetDiagramToolsProvider {
         (edge) =>
           nodeIds.has(edge.sourceNodeId) || nodeIds.has(edge.targetNodeId),
       );
-      const flowLinks = scopedEdges.filter(
+      const diagramFlowLinks = scopedEdges.filter(
         (edge) =>
           FLOW_TYPES.has(edge.type) &&
           nodeIds.has(edge.sourceNodeId) &&
           nodeIds.has(edge.targetNodeId),
+      );
+      const messages = isSequence ? sequenceMessages(diagramFlowLinks) : null;
+      const messageIds = new Set(messages?.map((message) => message.id));
+      const flowLinks = diagramFlowLinks.filter(
+        (edge) => !messageIds.has(edge.id),
       );
       const fulfillmentLinks = scopedEdges.filter(
         (edge) =>
@@ -303,13 +344,6 @@ export class GetDiagramToolsProvider {
         };
       });
 
-      const diagramMetadata = parseOptionalSection(
-        diagram.sections,
-        DIAGRAM_METADATA_KEY,
-        diagramMetadataSchema,
-        'Diagram metadata',
-      );
-
       // Layout is omitted from the view, but a populated layout that fails
       // validation still fails the read.
       const layoutContent = findSection(
@@ -332,6 +366,7 @@ export class GetDiagramToolsProvider {
         elements,
         elementsTruncated: steps.length >= ELEMENT_READ_LIMIT,
         flowLinks,
+        messages,
         fulfillmentLinks,
         contractLinks,
         informationalLinks,

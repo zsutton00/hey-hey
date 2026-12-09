@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NOOP_LOGGER } from '../../server/logger';
 import { TaskMonitorManagedTurnRuntime } from '../../server/task-monitor-managed-turn-runtime';
-import { TaskMonitorDecisionStore } from './task-monitor-decision-store';
+import {
+  TaskMonitorDecisionStore,
+  describeSettledWithoutDecision,
+} from './task-monitor-decision-store';
 
 const createStore = () => {
   const managedTurns = new TaskMonitorManagedTurnRuntime(NOOP_LOGGER);
@@ -66,6 +69,33 @@ describe('Task Monitor decision store', () => {
       await expect(waiting).resolves.toEqual({ status: 'TURN_SETTLED', terminalOutcome });
     },
   );
+
+  it('states the failed coordinator Turn cause in the stop reason', async () => {
+    const { managedTurns, store } = createStore();
+    const waiting = store.wait('coordinator-run');
+    const cause =
+      'Prompt exceeds durable limit: prompt is 262532 bytes; durable limit is 262144 bytes.';
+
+    await managedTurns.publishSettledTurn({
+      agentSessionId: 'coordinator-run',
+      turnId: 'coordinator-turn',
+      promptType: 'task_monitor',
+      terminalOutcome: 'FAILED',
+      completedAssistantMessageId: null,
+      reports: [],
+      settledAt: '2026-08-04T00:00:00.000Z',
+      failureReason: cause,
+    });
+    const result = await waiting;
+
+    expect(result).toEqual({
+      status: 'TURN_SETTLED',
+      terminalOutcome: 'FAILED',
+      failureReason: cause,
+    });
+    if (result.status !== 'TURN_SETTLED') throw new Error('Expected a settled Turn.');
+    expect(describeSettledWithoutDecision('Task Monitor coordinator', result)).toContain(cause);
+  });
 
   it('ignores settlement for an unbound, unwaited session', async () => {
     const { managedTurns, store } = createStore();

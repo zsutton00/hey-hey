@@ -424,6 +424,7 @@ const SHAPES: ShapeRow[] = [
       'layout.boundary',
       'diagram.metadata',
       'diagram.uxFlow',
+      'diagram.sequence',
       // A child create under a groups-capable Diagram; no load beyond named.
       'diagram.groups',
     ],
@@ -440,7 +441,12 @@ const SHAPES: ShapeRow[] = [
       root: existing(DIAGRAM),
       operations: [{ op: 'workItem.delete', ref: existing(ELEMENT) }],
     },
-    rules: [...BASE_RULES, 'diagram.groups', 'diagram.uxFlow'],
+    rules: [
+      ...BASE_RULES,
+      'diagram.groups',
+      'diagram.uxFlow',
+      'diagram.sequence',
+    ],
     loads: [{ kind: 'diagramGraph', of: key(DIAGRAM) }],
   },
   {
@@ -451,7 +457,12 @@ const SHAPES: ShapeRow[] = [
       root: existing(DIAGRAM),
       operations: [{ op: 'workItem.delete', ref: existing(START_ELEMENT) }],
     },
-    rules: [...BASE_RULES, 'diagram.groups', 'diagram.uxFlow'],
+    rules: [
+      ...BASE_RULES,
+      'diagram.groups',
+      'diagram.uxFlow',
+      'diagram.sequence',
+    ],
     loads: [{ kind: 'diagramGraph', of: key(DIAGRAM) }],
   },
   {
@@ -464,6 +475,7 @@ const SHAPES: ShapeRow[] = [
       ...BASE_RULES,
       'diagram.groups',
       'diagram.uxFlow',
+      'diagram.sequence',
       'diagram.processMarkers',
     ],
     loads: [{ kind: 'diagramGraph', of: key(PROCESS_DIAGRAM) }],
@@ -488,6 +500,7 @@ const SHAPES: ShapeRow[] = [
       'section.schema',
       'diagram.metadata',
       'diagram.uxFlow',
+      'diagram.sequence',
       'diagram.processMarkers',
     ],
     loads: [

@@ -8,15 +8,8 @@ export type ServiceStep = (typeof SERVICE_STEPS)[number];
 
 export type ServicePhase = 'waiting' | 'started' | 'ready' | 'failed';
 
-export interface ServiceStepProgress {
-  phase: ServicePhase;
-  /** Epoch milliseconds when the step started; null until it does. */
-  startedAt: number | null;
-}
-
-export type ServiceSteps = Record<ServiceStep, ServiceStepProgress>;
+export type ServiceSteps = Record<ServiceStep, ServicePhase>;
 
 export function idleServiceSteps(): ServiceSteps {
-  const idle: ServiceStepProgress = { phase: 'waiting', startedAt: null };
-  return { api: idle, 'graph-search': idle, bridge: idle, workspace: idle };
+  return { api: 'waiting', 'graph-search': 'waiting', bridge: 'waiting', workspace: 'waiting' };
 }

@@ -234,7 +234,8 @@ jobs:
           name: release-manifest
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # The oldest Node release the package's engines field allows.
+          node-version: 22.13
       - name: Install the published package and compare its manifest
         env:
           VERSION: ${{ needs.verification-context.outputs.version }}

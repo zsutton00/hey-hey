@@ -1621,6 +1621,12 @@ WorkItemSectionReplaceOperation:
       minLength: 1
     content:
       $ref: "#/WorkItemChangeSetSectionValue"
+    expectedContentRevision:
+      type: string
+      description: >
+        Optional version check: the `contentRevision` the writer read. When the
+        stored section no longer has that revision, the write is refused with
+        409 `WORK_ITEM_SECTION_REVISION_CONFLICT`.
 
 WorkItemSectionClearOperation:
   type: object
@@ -1721,6 +1727,8 @@ WorkItemStandardRelationshipCreateOperation:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     reasoning:
       type: string
       nullable: true
@@ -1768,6 +1776,8 @@ WorkItemConditionalRelationshipCreateOperation:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     reasoning:
       type: string
       nullable: true
@@ -1811,6 +1821,8 @@ WorkItemLoopRelationshipCreateOperation:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     reasoning:
       type: string
       nullable: true
@@ -1882,6 +1894,10 @@ WorkItemRelationshipUpdateOperation:
     transitionRole:
       allOf:
         - $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+      nullable: true
+    messageOrder:
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
       nullable: true
     reasoning:
       type: string
@@ -2113,6 +2129,10 @@ RelationshipReplacement:
       allOf:
         - $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
       nullable: true
+    messageOrder:
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
+      nullable: true
     reasoning:
       type: string
       nullable: true
@@ -2204,6 +2224,14 @@ ProjectedWorkItem:
       type: array
       items:
         $ref: "#/ProjectedWorkItemSection"
+    creationIndex:
+      type: integer
+      minimum: 0
+      nullable: true
+      description: >
+        Index of the workItem.create operation that creates this work item in
+        the change set. New items follow stored items in this order; stored
+        items are absent here and keep the creation time of the saved read.
     deleted:
       type: boolean
 
@@ -2265,6 +2293,10 @@ ProjectedWorkItemRelationship:
     transitionRole:
       allOf:
         - $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+      nullable: true
+    messageOrder:
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
       nullable: true
     reasoning:
       type: string

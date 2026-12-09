@@ -590,6 +590,12 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
           'Antigravity did not return a session ID.',
         );
       }
+      // Later Turns resume from the saved identity; without it the session is discarded as unowned.
+      await this.dependencies.runStore.updateRunProviderIdentity(args.session.agentic_session_id, {
+        providerSessionId: sessionId,
+        providerConversationId: null,
+        providerSessionAgentId: args.session.provider_session_agent_id ?? null,
+      });
       const mode = 'default';
       if (this.expectedMode !== mode) {
         this.expectedMode = mode;

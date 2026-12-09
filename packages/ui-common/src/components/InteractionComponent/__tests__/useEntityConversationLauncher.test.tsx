@@ -105,7 +105,50 @@ beforeEach(() => {
   });
 });
 
-describe("useEntityConversationLauncher errors", () => {
+describe("useEntityConversationLauncher", () => {
+  it("starts an External Record discussion with the authorized record as its focal entity", async () => {
+    startConversationRunMutate.mockResolvedValue({
+      ok: true,
+      triggerMessageId: "trigger-1",
+    });
+    const { result } = renderLauncher();
+    const entity = {
+      entityId: "record-1",
+      entityType: "EXTERNAL_RECORD",
+    } as const;
+
+    await act(async () => {
+      expect(
+        await result.current.launch({ ...launchInput, context: entity }),
+      ).toBe(true);
+    });
+
+    expect(createSessionMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentSession: expect.objectContaining(entity),
+      }),
+    );
+    expect(createSessionConversationMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentSessionId: "session-1",
+        body: expect.objectContaining({ workflowAboutId: entity.entityId }),
+      }),
+    );
+    expect(startConversationRunMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "conversation-1",
+        request: expect.objectContaining({
+          handlerPromptType: "external_record_agent",
+          payload: {
+            entity,
+            promptType: "external_record_agent",
+            userMessage: launchInput.prompt,
+          },
+        }),
+      }),
+    );
+  });
+
   it("binds an Agent Session focal entity with the canonical workflow-about type", async () => {
     startConversationRunMutate.mockResolvedValue({
       ok: true,
@@ -623,6 +666,46 @@ describe("useEntityConversationLauncher in a Discuss mode", () => {
     expect(request).not.toHaveProperty("servicePlaceChoices");
   });
 
+  it.each([
+    ["PROJECT", "proj-1", "PROJECT", "project"],
+    ["diagram", "item-1", "TASK", "task"],
+  ])(
+    "starts Design for a %s subject with the matching Run entity",
+    async (entityType, entityId, runEntityType, aboutType) => {
+      const { result } = renderLauncher();
+
+      await act(async () => {
+        await result.current.launch({
+          ...designInput,
+          context: { entityId, entityType },
+        });
+      });
+
+      expect(createSessionMutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentSession: expect.objectContaining({
+            entityId,
+            entityType: runEntityType,
+          }),
+        }),
+      );
+      expect(createSessionConversationMutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            workflowAboutType: aboutType,
+            workflowAboutId: entityId,
+          }),
+        }),
+      );
+      const [{ request }] = startConversationRunMutate.mock.calls[0]!;
+      expect(request.payload).toEqual({
+        entity: { entityType: runEntityType, entityId },
+        promptType: "system_design",
+        userMessage: "Sketch the onboarding screens",
+      });
+    },
+  );
+
   it("reports a mode that cannot start for this subject before creating a session", async () => {
     const { result } = renderLauncher();
 
@@ -630,7 +713,7 @@ describe("useEntityConversationLauncher in a Discuss mode", () => {
     await act(async () => {
       launched = await result.current.launch({
         ...designInput,
-        context: { entityId: "proj-1", entityType: "PROJECT" },
+        context: { entityId: "service-1", entityType: "SERVICE" },
       });
     });
 

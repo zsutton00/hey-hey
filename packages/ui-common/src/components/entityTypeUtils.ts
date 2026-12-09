@@ -10,6 +10,7 @@ const ENTITY_TYPE_ALIASES: Record<string, EntityType> = {
   message: EntityType.Message,
   service: EntityType.Service,
   plan: EntityType.Task,
+  plan_stage: EntityType.Task,
   project: EntityType.Project,
   workflow: EntityType.Task,
 };

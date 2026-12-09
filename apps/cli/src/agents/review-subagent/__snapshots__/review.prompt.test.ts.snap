@@ -25,6 +25,8 @@ Check the task before anything else: its stated outcome and every acceptance cri
 
 Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.
 
+A problem is minor when it would almost never happen or would cost little when it does; a rare problem with a serious cost, such as lost data or exposed information, is not minor, nor is a miss of a limit or case the task or a requirement asks for by name. Still file a minor problem as a rated finding, but it does not make a row (task outcome, acceptance criterion or Feature requirement) Not met: judge the row on everything else, lead with that result and name the finding at the end.
+
 The evidence on every Not met row (task outcome, acceptance criterion or Feature requirement) must explain the result on its own. Begin with what is missing or wrong. State the concrete condition that causes it, including any limit or value involved, so the reader does not have to open a finding to understand it. When a finding covers the failure, name it by the exact title it has in this report, not by number. A row with no finding explains the gap by itself; do not file a finding just to have one to name. Put anything that passed afterwards, only as far as it helps the reader, and leave out checks that did not affect the result.
 
 ## Feature Requirements This Task Fulfills
@@ -37,7 +39,7 @@ Before reporting a defect, establish what makes it happen: name the user action 
 
 When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.
 
-A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Report missing, skipped and failed checks in the reply. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says full verification is off for a monitored Review, name each check this environment cannot perform in the reply as left for the user, with what they can do to verify it.
+A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user: name it in the reply with what they can do to verify it, and list it in the report's \`checksLeftForUser\`. A failed check, or a runnable check the session skipped, is instead a finding that needs correction.
 
 ## Finding Ratings
 The REVIEW report defines the three ratings: Behavior Mismatch, Frequency and Product Impact. Judge each on its own. Product Impact is what one occurrence costs the person using the product, never how serious the code flaw is and never multiplied by Frequency: a list changing while someone pages through it is ordinary product behavior. How sure you are decides whether to file a finding; it is not a rating.
@@ -71,7 +73,7 @@ Save the assessment, findings and questions as a REVIEW report with \`schemaVers
 The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Missing, skipped and failed checks are reported here.
 ## Guided change explanation
 
-Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. They can follow logic but cannot decode an unexplained noun. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.
+Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.
 
 Keep the report \`summary\` to one sentence stating what the Run set out to do.
 
@@ -81,12 +83,12 @@ Put the main story in \`steps\`, ordered by the flow, not by file or importance.
 
 For each step:
 - \`name\`: the part as it appears in the code.
-- \`role\`: what it does in the product. Do not assume the reviewer knows any part, however obvious its name seems; "transition service" alone is vague, while "Moves a message from one delivery state to the next, such as queued to sent or sent to bounced" is clear.
-- \`whatChanged\`: in plain language, what changed in this part and why. Explain reasons supported by the task, latest applicable user intent, or available implementation evidence; identify unsupported rationale as an assumption.
-- \`walkthrough\`: ordered literal code excerpts that follow the change through this part, each with its explanation.
+- \`role\`: the job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.
+- \`whatChanged\`: only the difference from before and the reason for it. Identify a reason unsupported by the task, latest user intent or implementation evidence as an assumption.
+- \`walkthrough\`: ordered literal code excerpts that follow the change through this part. Each explanation says how the shown code works, naming what it relies on by the job it does, without repeating \`whatChanged\`.
 - \`behavioralConsequence\`: the observable behavior this step's change produces.
 
-Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave \`steps\` empty.
+Write in ordinary software engineering language, using specialist terms only where the detail calls for them. Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave \`steps\` empty.
 
 ### Diagram Elements
 

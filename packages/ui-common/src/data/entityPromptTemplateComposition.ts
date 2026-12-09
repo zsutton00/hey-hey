@@ -59,6 +59,13 @@ const formatSelectorLabel = (
       return "Design doc";
     case "AGENT_SESSION":
       return "Agent session";
+    case "EXTERNAL_RECORD":
+      if (selector.recordType === "GITHUB_ISSUE") {
+        return "GitHub issue";
+      }
+      return selector.recordType === "GITHUB_PULL_REQUEST"
+        ? "GitHub pull request"
+        : "External record";
     case "WORK_ITEM":
       return `Work item (${selector.workItemTypeKey})`;
   }

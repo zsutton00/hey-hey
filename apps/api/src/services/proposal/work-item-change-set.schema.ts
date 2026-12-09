@@ -39,6 +39,7 @@ import type {
 } from '@hey-hey/contracts/api/models';
 import {
   workflowEdgeActionLabelSchema,
+  workflowMessageOrderSchema,
   workflowTransitionRoleSchema,
   workflowEdgePredicateSchema,
 } from './workflow-proposal-link.schema';
@@ -170,6 +171,7 @@ const workItemSectionReplaceOperationSchema = z
     ref: workItemChangeSetIdentitySchema,
     key: z.string().min(1),
     content: jsonValueSchema,
+    expectedContentRevision: z.string().optional(),
   })
   .strict();
 
@@ -209,6 +211,7 @@ const workItemStandardRelationshipCreateOperationSchema = z
     direction: agentEdgeDirectionSchema,
     actionLabel: workflowEdgeActionLabelSchema.optional(),
     transitionRole: workflowTransitionRoleSchema.optional(),
+    messageOrder: workflowMessageOrderSchema.optional(),
     reasoning: z.string().nullable().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   })
@@ -226,6 +229,7 @@ const workItemConditionalRelationshipCreateOperationSchema = z
     predicate: workflowEdgePredicateSchema,
     actionLabel: workflowEdgeActionLabelSchema.optional(),
     transitionRole: workflowTransitionRoleSchema.optional(),
+    messageOrder: workflowMessageOrderSchema.optional(),
     reasoning: z.string().nullable().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   })
@@ -242,6 +246,7 @@ const workItemLoopRelationshipCreateOperationSchema = z
     predicate: workflowEdgePredicateSchema.optional(),
     actionLabel: workflowEdgeActionLabelSchema.optional(),
     transitionRole: workflowTransitionRoleSchema.optional(),
+    messageOrder: workflowMessageOrderSchema.optional(),
     reasoning: z.string().nullable().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   })
@@ -271,6 +276,7 @@ const workItemRelationshipUpdateOperationSchema = z
     predicate: z.string().nullable().optional(),
     actionLabel: workflowEdgeActionLabelSchema.nullable().optional(),
     transitionRole: workflowTransitionRoleSchema.nullable().optional(),
+    messageOrder: workflowMessageOrderSchema.nullable().optional(),
     reasoning: z.string().nullable().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   })
@@ -405,6 +411,7 @@ const relationshipReplacementSchema = z
     predicate: z.string().nullable().optional(),
     actionLabel: workflowEdgeActionLabelSchema.nullable().optional(),
     transitionRole: workflowTransitionRoleSchema.nullable().optional(),
+    messageOrder: workflowMessageOrderSchema.nullable().optional(),
     reasoning: z.string().nullable().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   })

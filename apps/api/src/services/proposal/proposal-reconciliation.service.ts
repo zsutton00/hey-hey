@@ -954,6 +954,10 @@ export class ProposalReconciliationService {
         direction: edge.direction ?? null,
         predicate: edge.predicate ?? null,
         transitionRole: edge.transitionRole ?? null,
+        // Present only when set, so bases recorded before message order existed still match.
+        ...(edge.messageOrder != null
+          ? { messageOrder: edge.messageOrder }
+          : {}),
         reasoning: edge.reasoning,
         metadata: edge.metadata ?? null,
       },

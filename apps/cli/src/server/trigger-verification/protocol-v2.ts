@@ -1,3 +1,4 @@
+import { CodingPlanVersionSchema } from '../../generated/coding-plan.schemas';
 import { servicePlaceChoicesSchema } from '../service-place-choice-schema';
 import { recordedEditSchema } from './recorded-edit-schema';
 import { taskMonitorLaunchConfigInputSchema as taskMonitorLaunchConfigV2Schema } from './task-monitor-launch-config';
@@ -46,11 +47,16 @@ import type {
   TaskMonitorStartCommand1,
   AgentTriggerStartRun,
   AgentTriggerUserMessage,
+  AgentTriggerWorkflowInput,
   UserMessageAdmittedServiceScope,
+  WorkflowInputPromptPayload,
 } from '@hey-hey/contracts/agent-bridge';
 import {
   AgentTriggerStartRunPromptTypeEnum,
   AgentTriggerUserMessagePromptTypeEnum,
+  AgentTriggerWorkflowInputPromptTypeEnum,
+  ConversationWorkflowOwner,
+  WorkflowInputReviewAnswerKindEnum,
   type SignedAuthorityReductionEnvelope,
 } from '@hey-hey/contracts/api/models';
 import type { ExecutableEnvelopeAuthorization } from '../controller-authorization/types';
@@ -392,6 +398,7 @@ const startRunAgentTriggerEventV2Shape = {
   promptType: z.literal(AgentTriggerStartRunPromptTypeEnum.StartRun),
   nodeId: z.string().min(1).optional(),
   triggerMessageId: z.string().min(1),
+  workflowOwner: z.nativeEnum(ConversationWorkflowOwner).optional(),
   admittedServiceScope: userMessageAdmittedServiceScopeV2Schema.optional(),
   payload: z.custom<AgentTriggerStartRun['payload']>(
     (value) => typeof value === 'object' && value !== null,
@@ -419,6 +426,52 @@ const userMessageAgentTriggerEventV2Shape = {
 
 const userMessageAgentTriggerEventV2Schema = z.object(userMessageAgentTriggerEventV2Shape).strict();
 
+// Strict runtime checks; `z.custom` keeps the generated types as the output.
+const workflowInputReviewAnswerV2Schema = z
+  .object({
+    kind: z.literal(WorkflowInputReviewAnswerKindEnum.ReviewAnswer),
+    nodeId: z.string().min(1),
+    action: z.string().min(1),
+    payload: z.record(z.string(), z.unknown()).optional(),
+    reviewedCodingPlan: z
+      .object({
+        versionMessageId: uuid,
+        approvedVersion: CodingPlanVersionSchema,
+        planningDiscussion: z.string(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+const workflowInputPromptPayloadV2Schema = z
+  .object({
+    agentSessionId: uuid,
+    workflowName: z.string().min(1),
+    input: workflowInputReviewAnswerV2Schema,
+  })
+  .strict();
+
+const workflowInputAgentTriggerEventV2Shape = {
+  operationId: uuid,
+  operationFingerprint: sha256Hex,
+  inputExecution: z
+    .object({ operationId: uuid, operationFingerprint: sha256Hex, messageId: uuid })
+    .strict()
+    .optional(),
+  promptType: z.literal(AgentTriggerWorkflowInputPromptTypeEnum.WorkflowInput),
+  nodeId: z.string().min(1).optional(),
+  triggerMessageId: z.string().min(1),
+  sourceUserMessageId: uuid,
+  payload: z.custom<WorkflowInputPromptPayload>(
+    (value) => workflowInputPromptPayloadV2Schema.safeParse(value).success,
+  ),
+} satisfies OpenApiZodShape<AgentTriggerWorkflowInput>;
+
+const workflowInputAgentTriggerEventV2Schema = z
+  .object(workflowInputAgentTriggerEventV2Shape)
+  .strict();
+
 const nonOperationAgentTriggerEventV2Schema = z
   .object({
     promptType: z.string().min(1),
@@ -434,13 +487,15 @@ const nonOperationAgentTriggerEventV2Schema = z
   .refine(
     (event) =>
       event.promptType !== AgentTriggerStartRunPromptTypeEnum.StartRun &&
-      event.promptType !== AgentTriggerUserMessagePromptTypeEnum.UserMessage,
+      event.promptType !== AgentTriggerUserMessagePromptTypeEnum.UserMessage &&
+      event.promptType !== AgentTriggerWorkflowInputPromptTypeEnum.WorkflowInput,
     { message: 'Operation-carrying triggers must use their generated variant schema.' },
   );
 
 const agentTriggerEventV2Schema = z.union([
   startRunAgentTriggerEventV2Schema,
   userMessageAgentTriggerEventV2Schema,
+  workflowInputAgentTriggerEventV2Schema,
   nonOperationAgentTriggerEventV2Schema,
 ]);
 

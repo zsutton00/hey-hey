@@ -395,6 +395,7 @@ model Organization {
   paymentProviderBindings           PaymentProviderBinding[]
   paymentProviderEvents             PaymentProviderEventInbox[]
   githubWebhookInbox                GitHubWebhookInbox[]
+  externalRecords                   ExternalRecord[]
   accountLifecycle                  OrganizationAccountLifecycle?
   capacityUsage                     OrganizationCapacityUsage?
   pendingControllerClaims           PendingMachineEnrollment[]
@@ -962,6 +963,7 @@ model Project {
   workItemTypes                     WorkItemType[]
   monitorCommands                   MonitorCommand[]
   githubWebhookInbox                GitHubWebhookInbox[]
+  externalRecords                   ExternalRecord[]
   executionAuthorizations           ExecutionAuthorization[]
   executionGrants                   ExecutionGrant[]
   agentOperations                   AgentOperation[]
@@ -1916,6 +1918,7 @@ model Integration {
   targetType          IntegrationTargetType       @default(ORGANIZATION) @map("target_type")
   webhooks            IntegrationWebhook[]
   githubWebhookInbox  GitHubWebhookInbox[]
+  externalRecords     ExternalRecord[]
   organization        Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project             Project                     @relation(fields: [projectId], references: [id])
 
@@ -1947,6 +1950,50 @@ model GitHubWebhookInbox {
   @@index([projectId, acceptedAt(sort: Desc)], map: "ix_github_webhook_inbox_project_accepted")
   @@index([eventName, acceptedAt(sort: Desc)], map: "ix_github_webhook_inbox_event_accepted")
   @@map("github_webhook_inbox")
+}
+
+enum ExternalRecordProvider {
+  GITHUB
+
+  @@map("external_record_provider")
+}
+
+enum ExternalRecordType {
+  GITHUB_PULL_REQUEST
+  GITHUB_ISSUE
+
+  @@map("external_record_type")
+}
+
+/// Pointer and discovery facts for provider-owned information. Never stores provider bodies or snapshots.
+model ExternalRecord {
+  id                 String                 @id @default(uuid())
+  organizationId     String                 @map("organization_id")
+  projectId          String                 @map("project_id")
+  integrationId      String                 @map("integration_id")
+  provider           ExternalRecordProvider
+  recordType         ExternalRecordType     @map("record_type")
+  providerExternalId String                 @map("provider_external_id")
+  sourceUrl          String                 @map("source_url")
+  displayLabel       String                 @map("display_label")
+  observedAt         DateTime               @map("observed_at")
+  sourceUpdatedAt    DateTime?              @map("source_updated_at")
+  revision           Int                    @default(1)
+  schemaVersion      Int                    @default(1) @map("schema_version")
+  locator            Json
+  createdAt          DateTime               @default(now()) @map("created_at")
+  updatedAt          DateTime               @default(now()) @updatedAt @map("updated_at")
+  organization       Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project            Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  integration        Integration            @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, recordType, providerExternalId], map: "ux_external_records_integration_type_identity")
+  @@index([projectId, observedAt(sort: Desc), id(sort: Desc)], map: "ix_external_records_project_observed")
+  @@index([projectId, provider, recordType, observedAt(sort: Desc), id(sort: Desc)], map: "ix_external_records_project_provider_type_observed")
+  @@index([organizationId, projectId], map: "ix_external_records_organization_project")
+  @@index([displayLabel(ops: raw("gin_trgm_ops"))], type: Gin, map: "ix_external_records_display_label_trgm")
+  @@index([providerExternalId(ops: raw("gin_trgm_ops"))], type: Gin, map: "ix_external_records_provider_external_id_trgm")
+  @@map("external_records")
 }
 
 model IntegrationWebhook {
@@ -2439,6 +2486,7 @@ enum EntityType {
   SERVICE
   REPORT
   PROPOSAL
+  EXTERNAL_RECORD
 }
 
 enum ReportType {
@@ -2469,6 +2517,7 @@ enum ReportType {
   EVAL_RUN
   EVAL_ATTEMPT
   EVAL_HUMAN_REVIEW
+  INLINE_VISUAL
 }
 
 enum ReportAudience {

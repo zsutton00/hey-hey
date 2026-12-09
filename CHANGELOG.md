@@ -1,5 +1,43 @@
 # Changelog
 
+## v1.8.0
+
+### Hey Hey for Windows
+
+- Added a standalone desktop app for Windows 11 on x64 PCs. The installer includes everything Hey Hey needs to run a local workspace without Docker, WSL, Node, or Java.
+
+### Task Monitor follow-ups
+
+- Added a Follow-ups pane where you can review unavailable checks, decisions, and deferred work after the monitor moves on. Select follow-ups in bulk to dismiss them, propose work items, or start a Quick session.
+- Removed **Require full verification**. Task Monitors now record unavailable checks as follow-ups and continue. Failed checks and skipped checks that could have run still require changes, and required Review still applies.
+
+### Sequence diagrams
+
+- Added sequence diagrams for showing who does what and in what order. Edit participants and numbered messages, distinguish replies from calls, and reuse the same participants across diagrams.
+
+### Design and discussions
+
+- Added Design mode to project and work-item discussions and made related design coverage visible when starting a system design session.
+- Added inline visuals to agent replies and math notation to Markdown.
+
+### GitHub External Records (alpha)
+
+- Added an alpha preview for projects with a connected GitHub repository. Newly opened issues and merged pull requests can appear in Explorer and search. Open a record to view its current GitHub details and discuss it with an agent. The workflow is still awaiting end-to-end validation.
+
+### Coding sessions and reviews
+
+- Fixed Antigravity session resumption and clarified when Claude Code needs you to sign in.
+- Fixed Coding Plan workflows so refused approvals can be recovered and approved workspace access is applied.
+- Updated Reviews so minor findings can be recorded without blocking acceptance.
+
+### Setup and onboarding
+
+- Improved onboarding contrast in light mode and clarified the computer pairing flow.
+
+### Getting Hey Hey
+
+- Updated the CLI to 4.9.0. After publication, install it with `npm install -g @hey-hey/cli@4.9.0`. For local use, `heyhey local` uses the matching application images. Hosted availability follows a separate deployment.
+
 ## v1.7.1
 
 ### Task Monitors
@@ -24,7 +62,7 @@
 
 ### Hey Hey for Mac
 
-- Added **Hey Hey for Mac**, a signed and notarized app for Apple Silicon Macs running macOS 14 or later. 
+- Added **Hey Hey for Mac**, a signed and notarized app for Apple Silicon Macs running macOS 14 or later.
 - Intel Macs, Windows and Linux are not supported yet. The `@hey-hey/cli` package and `heyhey local` keep working as before.
 
 ### Agent Modes in Discuss

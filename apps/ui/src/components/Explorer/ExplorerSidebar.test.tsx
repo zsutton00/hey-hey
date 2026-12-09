@@ -179,6 +179,8 @@ vi.mock("@hey-hey/ui-common/i18n", () => ({
 vi.mock("@hey-hey/ui-common/services", () => ({
   getAuthToken: vi.fn(),
   WebPathService: {
+    externalRecords: ({ projectId }: { projectId: string }) =>
+      `/projects/${projectId}/external-records`,
     agentSession: ({
       projectId,
       agentSessionId,
@@ -1489,6 +1491,9 @@ describe("ExplorerSidebar", () => {
       "open-items-features-divider",
     );
     expect(screen.queryByText("explorer.noEntities")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("explorer-external-records-link"),
+    ).toHaveAttribute("href", "/projects/project-1/external-records");
     expect(
       screen.getByTestId("explorer-tree-section-path-work-item:FEATURE"),
     ).toHaveTextContent("/projects/project-1/features");

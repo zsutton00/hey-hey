@@ -101,8 +101,38 @@ export const en = {
     "A session was already prepared for this attempt, so its model is kept. To change it, close this window and start again.",
   "reviewFinding.retryModels": "Try loading models again",
   "reviewFinding.startFailed": "The session could not be started.",
+  "followUpSession.title_one": "Start a session about 1 follow-up",
+  "followUpSession.title_other": "Start a session about {{count}} follow-ups",
+  "followUpSession.workOn": "Work on",
+  "followUpSession.chooseTask":
+    "These follow-ups come from different Tasks. Choose the one the session works on.",
+  "followUpSession.loadingTask": "Loading Task…",
+  "followUpSession.taskUnavailable": "This Task can't be read",
+  "followUpSession.notes": "Your notes (optional)",
+  "followUpSession.notesHeading": "My notes",
+  "followUpSession.cancel": "Cancel",
+  "followUpSession.submit": "Start session",
+  "followUpSession.checking": "Checking the session that ran this Task…",
+  "followUpSession.unavailable":
+    "A session can't be started on this Task. The session that ran it, the Task, or the computer to use could not be confirmed.",
+  "followUpSession.machineUnavailable":
+    "The session that ran this Task used a computer that isn't paired to your account, so a session can't be started on it from here.",
+  "followUpSession.mainFolder":
+    "{{service}} has no recorded place, so it will work in its main folder.",
+  "followUpSession.loadingServices": "Loading Services…",
+  "followUpSession.serviceMissing":
+    "A Service of this Task is no longer in this project, so a session can't be started.",
+  "followUpSession.servicesFailed": "Services could not be loaded. {{reason}}",
+  "followUpSession.workspaceChanged":
+    "Where the session that ran this Task works has changed. Check the details above, then start again.",
+  "followUpSession.modelKept":
+    "A session was already prepared for this attempt, so its model is kept. To change it, close this window and start again.",
+  "followUpSession.retryModels": "Try loading models again",
+  "followUpSession.startFailed": "The session could not be started.",
   "diagramCloseup.moreConnections_one": "+{{count}} more connection",
   "diagramCloseup.moreConnections_other": "+{{count}} more connections",
+  [KEYS.externalRecords.startDiscussion]: "Start a discussion",
+  [KEYS.externalRecords.searching]: "Searching…",
   "projectNavigation.overview": "Overview",
   "projectNavigation.sessions": "Sessions",
   "projectNavigation.work": "Work",
@@ -283,7 +313,7 @@ export const en = {
   "localSetup.pairing.purpose":
     "A passkey adds a bit of extra security to Hey Hey on this computer. Your browser will ask you to approve it once.",
   "localSetup.pairing.purposeDesktop":
-    "A passkey adds a bit of extra security to Hey Hey on this computer. Your Mac will ask you to approve it once.",
+    "A passkey adds a bit of extra security to Hey Hey on this computer. Your computer will ask you to approve it once.",
   "localSetup.pairing.privacy":
     "Hey Hey runs locally, no data leaves this computer.",
   "localSetup.pairing.computer": "This computer",
@@ -316,7 +346,7 @@ export const en = {
   "localSetup.pairing.returning.purpose":
     "You've set up Hey Hey on this computer before. Use the passkey you created then to reconnect it. Your projects and work are still here.",
   "localSetup.pairing.returning.note":
-    "This computer was set up before. Your browser will ask for the passkey you created then.",
+    "This computer was set up before. You'll be asked for the passkey you created then.",
   "localSetup.pairing.returning.usePasskey": "Use your passkey",
   "localSetup.pairing.terminalConfirmation":
     "After the passkey step, confirm once in the terminal where heyhey local is running.",
@@ -329,22 +359,22 @@ export const en = {
     "The repair was cancelled in the terminal. Nothing was changed.",
   "localSetup.repair.completed":
     "The repair is done. Create a new passkey for this computer; your projects and work are still here.",
-  "desktopBridge.connect": "Connect this Mac",
+  "desktopBridge.connect": "Connect this computer",
   "desktopBridge.openBrowser": "Continue in your browser",
   "desktopBridge.actionFailed":
-    "Hey Hey could not connect this Mac. Try again.",
+    "Hey Hey could not connect this computer. Try again.",
   "desktopBridge.confirm": "Confirm pairing in the Hey Hey app.",
   "desktopBridge.confirmRepair": "Confirm repair in the Hey Hey app.",
-  "desktopBridge.connecting": "Waiting for the Agent Bridge on this Mac.",
+  "desktopBridge.connecting": "Waiting for the Agent Bridge on this computer.",
   "desktopBridge.statusUnavailable":
-    "Hey Hey can't tell whether this Mac is connected.",
-  "desktopBridge.title": "Agent Bridge on this Mac",
+    "Hey Hey can't tell whether this computer is connected.",
+  "desktopBridge.title": "Agent Bridge on this computer",
   "desktopBridge.reopen": "Reopen Hey Hey and try again.",
   "desktopBridge.connectionFailed":
-    "This Mac did not connect. Try connecting again.",
+    "This computer did not connect. Try connecting again.",
   "desktopBridge.repairCancelled": "Repair was cancelled. Your data was kept.",
   "desktopBridge.agentsNoneFound":
-    "No supported coding agents were found on this Mac.",
+    "No supported coding agents were found on this computer.",
   "desktopBridge.agentsUnavailable":
     "The list of coding agents is unavailable.",
   "localSetup.progress.confirmInTerminal":
@@ -353,7 +383,7 @@ export const en = {
   "localSetup.progress.explanation":
     "Hey Hey is getting set up on this computer.",
   "localSetup.progress.explanationDesktop":
-    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge on this Mac.",
+    "Hey Hey is getting set up on this computer, waiting for the Agent Bridge.",
   "localSetup.progress.terminalHint":
     "If your terminal asks you to confirm, confirm it there. Keep it open.",
   "localSetup.progress.failed":

@@ -67,6 +67,9 @@ export const COMMIT_SURFACE_ID = "commit";
 /** Stable memory id for the Quick session started from a Review finding. */
 export const REVIEW_FINDING_SURFACE_ID = "review-finding";
 
+/** Stable memory id for the Quick session started from Task Monitor follow-ups. */
+export const FOLLOW_UP_SESSION_SURFACE_ID = "follow-up-session";
+
 /** Stable memory id for generic entity-conversation route setup. */
 export const ENTITY_CONVERSATION_SURFACE_ID = "entity-conversation";
 

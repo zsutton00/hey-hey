@@ -5,6 +5,13 @@ import { resolveBaseDir } from '../session/paths';
 
 const OPTIONS_VERSION = 1;
 const OPTIONS_FILENAME = 'options.json';
+/**
+ * Present once this build has saved the options file. Intent-first became on by default
+ * in that build; before it, changing any option also saved Intent-first as off, so an off
+ * saved without this marker is read as on. Kept outside the options file because older
+ * builds reject a file with a field they do not know.
+ */
+const INTENT_FIRST_DEFAULT_ON_MARKER_FILENAME = 'options.intent-first-default-on';
 
 const persistedMachineOptionsSchema = z
   .object({
@@ -30,7 +37,7 @@ export interface MachineOptions {
 }
 
 const DEFAULT_MACHINE_OPTIONS: MachineOptions = {
-  intentFirst: false,
+  intentFirst: true,
   remoteToolCallViewing: true,
   heyHeyContextReminder: false,
   preciseFileChangeTracking: false,
@@ -40,13 +47,21 @@ const DEFAULT_MACHINE_OPTIONS: MachineOptions = {
 /** Owns the durable, per-machine options file; later options become fields of the same file. */
 export class MachineOptionsStore {
   private readonly filePath: string;
+  private readonly intentFirstMarkerPath: string;
   private writeQueue: Promise<void> = Promise.resolve();
 
   public constructor(options: { filePath?: string } = {}) {
     this.filePath = options.filePath ?? path.join(resolveBaseDir(), OPTIONS_FILENAME);
+    this.intentFirstMarkerPath = path.join(
+      path.dirname(this.filePath),
+      INTENT_FIRST_DEFAULT_ON_MARKER_FILENAME,
+    );
   }
 
-  /** A missing file reads as the defaults; an invalid file throws. */
+  /**
+   * A missing file reads as the defaults; an invalid file throws. Intent-first saved as off
+   * before this build reads as on; never writes, so an unreadable file is left as it is.
+   */
   public async read(): Promise<MachineOptions> {
     let contents: string;
     try {
@@ -58,8 +73,10 @@ export class MachineOptionsStore {
       throw error;
     }
     const parsed = persistedMachineOptionsSchema.parse(JSON.parse(contents));
+    const intentFirst = parsed.intentFirst || !(await this.hasSavedSinceIntentFirstDefaultOn());
+
     return {
-      intentFirst: parsed.intentFirst,
+      intentFirst,
       remoteToolCallViewing: parsed.remoteToolCallViewing,
       heyHeyContextReminder: parsed.heyHeyContextReminder,
       preciseFileChangeTracking: parsed.preciseFileChangeTracking,
@@ -79,6 +96,8 @@ export class MachineOptionsStore {
         { encoding: 'utf8', mode: 0o600 },
       );
       await fs.rename(temporaryPath, this.filePath);
+      // Written after the options so a failed save cannot make a pre-update off count as chosen.
+      await fs.writeFile(this.intentFirstMarkerPath, '', { encoding: 'utf8', mode: 0o600 });
       return next;
     });
     this.writeQueue = operation.then(
@@ -86,6 +105,18 @@ export class MachineOptionsStore {
       () => undefined,
     );
     return operation;
+  }
+
+  private async hasSavedSinceIntentFirstDefaultOn(): Promise<boolean> {
+    try {
+      await fs.access(this.intentFirstMarkerPath);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return false;
+      }
+      throw error;
+    }
   }
 
   /** The single reader the remote tool-call read calls on every request. */

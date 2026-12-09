@@ -21,6 +21,7 @@ import {
   type WorkItemGraphDraftAction,
   type WorkItemGraphDraftProjection,
   type WorkItemGraphDraftState,
+  type WriteMessageOrderDraftInput,
   createWorkItemGraphDraftState,
   allocateTemporaryRelationshipIdentity,
   allocateTemporaryWorkItemIdentity,
@@ -57,6 +58,19 @@ export interface UseWorkItemGraphDraftReturn {
   connect: (input: ConnectWorkItemDraftInput) => TemporaryRelationshipRef;
   reconnect: (input: ReconnectWorkItemDraftInput) => void;
   remove: (relationship: WorkItemChangeSetRelationshipIdentity) => void;
+  /**
+   * Applies one Sequence message edit and the complete 1..N message order it
+   * produces as a single draft action. `order` receives the new message's
+   * temporary identity when `connect` adds one.
+   */
+  writeMessageOrder: (
+    input: Omit<WriteMessageOrderDraftInput, "connect" | "order"> & {
+      connect?: Omit<ConnectWorkItemDraftInput, "ref">;
+      order: (
+        added: TemporaryRelationshipRef | null,
+      ) => readonly WorkItemChangeSetRelationshipIdentity[];
+    },
+  ) => TemporaryRelationshipRef | null;
   reset: () => void;
   reflow: () => void;
   applyPreferredLayout: () => void;
@@ -228,6 +242,42 @@ export function useWorkItemGraphDraft(
     },
     [draft.operations, draft.projection.incidentRelationships],
   );
+  const writeMessageOrder = useCallback<
+    UseWorkItemGraphDraftReturn["writeMessageOrder"]
+  >(
+    ({ connect: connectInput, order, ...rest }) => {
+      let added: TemporaryRelationshipRef | null = null;
+      if (connectInput) {
+        const occupiedRelationshipRefs = new Set(
+          draft.projection.incidentRelationships.flatMap((relationship) =>
+            relationship.identity.refType === "temporary"
+              ? [relationship.identity.tempId]
+              : [],
+          ),
+        );
+        reservedRelationshipRefs.current.forEach((tempId) =>
+          occupiedRelationshipRefs.add(tempId),
+        );
+        added = allocateTemporaryRelationshipIdentity(
+          draft.operations,
+          occupiedRelationshipRefs,
+        );
+        reservedRelationshipRefs.current.add(added.tempId);
+      }
+      dispatch({
+        type: "writeMessageOrder",
+        input: {
+          ...rest,
+          ...(connectInput && added
+            ? { connect: { ...connectInput, ref: added } }
+            : {}),
+          order: order(added),
+        },
+      });
+      return added;
+    },
+    [draft.operations, draft.projection.incidentRelationships],
+  );
   const reconnect = useCallback(
     (reconnectInput: ReconnectWorkItemDraftInput) =>
       dispatch({ type: "reconnect", input: reconnectInput }),
@@ -258,6 +308,7 @@ export function useWorkItemGraphDraft(
     connect,
     reconnect,
     remove,
+    writeMessageOrder,
     reset,
     reflow,
     applyPreferredLayout,

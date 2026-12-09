@@ -23,9 +23,6 @@ function services(progress: Partial<ServiceSteps>): ServiceSteps {
   return { ...idleServiceSteps(), ...progress };
 }
 
-const apiReady = { phase: 'ready', startedAt: 1_000 } as const;
-const graphReady = { phase: 'ready', startedAt: 2_000 } as const;
-
 test('first launch gives each startup step its own row, in start order, as each step reports', () => {
   const downloading = startupView({
     kind: 'starting',
@@ -61,15 +58,15 @@ test('first launch gives each startup step its own row, in start order, as each 
     ['workspace', 'waiting'],
   ]);
   assert.equal(downloading.progress, '12.5 MB of 34.0 MB');
-  assert.equal(downloading.stage, 'Downloading the search model');
+  assert.equal(downloading.downloadFraction, 12_500_000 / 34_000_000);
 
-  // A started step is in progress with its start time; it is not complete until it reports ready.
+  // A started step is in progress; it is not complete until it reports ready.
   const apiRunning = startupView({
     kind: 'starting',
     stage: 'Starting the private API',
     modelNeeded: true,
     detail: null,
-    steps: services({ api: { phase: 'started', startedAt: 1_000 } }),
+    steps: services({ api: 'started' }),
   });
   assert.deepEqual(statuses(apiRunning), [
     ['database', 'complete'],
@@ -79,7 +76,6 @@ test('first launch gives each startup step its own row, in start order, as each 
     ['bridge', 'waiting'],
     ['workspace', 'waiting'],
   ]);
-  assert.equal(apiRunning.steps[2]?.startedAt, 1_000);
 
   // The agent bridge row completes when the bridge reports ready for setup.
   const bridgeRunning = startupView({
@@ -88,9 +84,9 @@ test('first launch gives each startup step its own row, in start order, as each 
     modelNeeded: true,
     detail: null,
     steps: services({
-      api: apiReady,
-      'graph-search': graphReady,
-      bridge: { phase: 'started', startedAt: 3_000 },
+      api: 'ready',
+      'graph-search': 'ready',
+      bridge: 'started',
     }),
   });
   assert.deepEqual(statuses(bridgeRunning), [
@@ -110,9 +106,9 @@ test('a launch with the verified model already present skips the download row', 
     modelNeeded: false,
     detail: null,
     steps: services({
-      api: apiReady,
-      'graph-search': graphReady,
-      bridge: { phase: 'started', startedAt: 3_000 },
+      api: 'ready',
+      'graph-search': 'ready',
+      bridge: 'started',
     }),
   });
   assert.deepEqual(statuses(running), [
@@ -145,7 +141,7 @@ test('a failed step is marked failed, no row stays in progress, and the prompt w
     stage: 'Starting graph and search',
     modelNeeded: false,
     failure,
-    steps: services({ api: apiReady, 'graph-search': { phase: 'failed', startedAt: 2_000 } }),
+    steps: services({ api: 'ready', 'graph-search': 'failed' }),
   });
   assert.deepEqual(statuses(first), [
     ['database', 'complete'],
@@ -162,7 +158,7 @@ test('a failed step is marked failed, no row stays in progress, and the prompt w
     stage: 'Starting graph and search',
     modelNeeded: false,
     failure: { ...failure, attempt: 2 },
-    steps: services({ api: apiReady, 'graph-search': { phase: 'failed', startedAt: 2_000 } }),
+    steps: services({ api: 'ready', 'graph-search': 'failed' }),
   });
   assert.equal(retried.failure?.promptOffered, true);
 

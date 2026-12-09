@@ -105,6 +105,7 @@ const input = (
   startBlockedReason: null,
   layout: "wide",
   choices: NO_TASK_MONITOR_CHOICES,
+  openFollowUpCount: 0,
   ...overrides,
 });
 
@@ -477,6 +478,35 @@ describe("resolveTaskMonitorWorkspaceState", () => {
       },
     },
     {
+      name: "a finished run lists the follow-ups still open beside its results",
+      given: {
+        execution: retained(reporting(captured.completed, null)),
+        openFollowUpCount: 2,
+      },
+      expected: { status: { kind: "completed" }, open: ["tasks", "followUps"] },
+    },
+    {
+      name: "the user can hide the open follow-ups of a finished run",
+      given: {
+        execution: retained(reporting(captured.completed, null)),
+        openFollowUpCount: 2,
+        choices: {
+          ...NO_TASK_MONITOR_CHOICES,
+          layoutKey: "completed",
+          panes: { followUps: false },
+        },
+      },
+      expected: { open: ["tasks"] },
+    },
+    {
+      name: "open follow-ups do not take space from a running monitor until asked for",
+      given: {
+        execution: retained(reporting(captured.running)),
+        openFollowUpCount: 1,
+      },
+      expected: { open: ["tasks", "session"], disabled: {} },
+    },
+    {
       name: "halted while a person must decide a request still asks for it",
       given: {
         execution: retained(
@@ -578,7 +608,33 @@ describe("resolveTaskMonitorWorkspaceState", () => {
       "Tasks",
       "Task Monitor",
       "Active Session",
+      "Follow-ups",
     ]);
     expect(seen(state)).toMatchObject(expected);
+  });
+
+  it("moves a narrow screen to the open follow-ups when the run completes", () => {
+    const narrow = {
+      layout: "compact",
+      openFollowUpCount: 1,
+      // The user was reading the task list while the monitor ran.
+      choices: {
+        ...NO_TASK_MONITOR_CHOICES,
+        layoutKey: "running",
+        compactPane: "tasks",
+      },
+    } satisfies Partial<TaskMonitorWorkspaceInput>;
+    const during = resolveTaskMonitorWorkspaceState(
+      input({ ...narrow, execution: retained(reporting(captured.running)) }),
+    );
+    const after = resolveTaskMonitorWorkspaceState(
+      input({
+        ...narrow,
+        execution: retained(reporting(captured.completed, null)),
+      }),
+    );
+
+    expect(seen(during).open).toEqual(["tasks"]);
+    expect(seen(after).open).toEqual(["followUps"]);
   });
 });

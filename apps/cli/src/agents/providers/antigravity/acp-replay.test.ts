@@ -481,7 +481,12 @@ describe('Antigravity Run ownership', () => {
     const runnerPicker = createTestRunnerPicker(({ run, resolvedPrompt }) => ({
       run: async (signal) => {
         const { launchServiceId: _launch, ...baseSession } = run.session;
-        const session = { ...baseSession, provider: 'antigravity' as const, services: [] };
+        const session = {
+          ...baseSession,
+          provider: 'antigravity' as const,
+          services: [],
+          provider_session_agent_id: 'quick',
+        };
         const args = { session, prompt: resolvedPrompt, signal };
         const providerSessionId = nativeProviderSessionId(run.providerSessionId);
         if (providerSessionId) {
@@ -716,7 +721,12 @@ describe('Antigravity Run ownership', () => {
           continue;
         }
         const { launchServiceId: _launch, ...baseSession } = run.session;
-        const session = { ...baseSession, provider: 'antigravity' as const, services: [] };
+        const session = {
+          ...baseSession,
+          provider: 'antigravity' as const,
+          services: [],
+          provider_session_agent_id: 'quick',
+        };
         controller = new AbortController();
         const args = {
           session,

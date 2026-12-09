@@ -6,6 +6,7 @@ import {
   DesktopUpdate,
   desktopUpdateUrl,
   downloadDesktopUpdate,
+  newestDesktopUpdate,
   offeredDesktopUpdate,
 } from '../src/desktop-update.ts';
 
@@ -19,6 +20,59 @@ test('an available version resolves to its own feed and older releases are ignor
   assert.throws(() => offeredDesktopUpdate(channel, '1.0.0', { currentRelease: '../bad' }));
 });
 
+const prereleaseChannel = desktopUpdateUrl(
+  'https://downloads.example.com/mac-prerelease/releases.json',
+);
+
+function newest(current: string, released: string, prerelease?: string) {
+  return newestDesktopUpdate(
+    current,
+    { channel, pointer: { currentRelease: released } },
+    prerelease
+      ? { channel: prereleaseChannel, pointer: { currentRelease: prerelease } }
+      : undefined,
+    (error) => assert.fail(String(error)),
+  );
+}
+
+test('an opted-in install is offered the newer channel, preferring public on a tie', () => {
+  assert.equal(
+    newest('1.0.0', '1.1.0', '1.2.0')?.feed.href,
+    'https://downloads.example.com/mac-prerelease/releases-1.2.0.json',
+  );
+  assert.equal(
+    newest('1.0.0', '1.3.0', '1.2.0')?.feed.href,
+    'https://downloads.example.com/mac/releases-1.3.0.json',
+  );
+  assert.equal(
+    newest('1.0.0', '1.2.0', '1.2.0')?.feed.href,
+    'https://downloads.example.com/mac/releases-1.2.0.json',
+  );
+});
+
+test('neither channel downgrades an install that is on a pre-release', () => {
+  assert.equal(newest('1.2.0', '1.1.0'), null);
+  assert.equal(newest('1.2.0', '1.1.0', '1.2.0'), null);
+});
+
+test('an unreadable pre-release channel is reported and does not block public updates', () => {
+  const unreadable = [
+    { error: new Error('offline') },
+    { channel: prereleaseChannel, pointer: { message: 'Not Found' } },
+  ];
+  for (const prerelease of unreadable) {
+    const reported: unknown[] = [];
+    const offered = newestDesktopUpdate(
+      '1.0.0',
+      { channel, pointer: { currentRelease: '1.1.0' } },
+      prerelease,
+      (error) => reported.push(error),
+    );
+    assert.equal(offered?.version, '1.1.0');
+    assert.equal(reported.length, 1);
+  }
+});
+
 test('cancelling with active runs never stages an update, and a later confirmation installs it', async () => {
   const events: string[] = [];
   let shutdownConfirmed = false;
@@ -29,8 +83,8 @@ test('cancelling with active runs never stages an update, and a later confirmati
       events.push('checkpoint');
       return shutdownConfirmed ? 'stopped' : 'cancelled';
     },
-    download: async (feed) => {
-      events.push(feed.href);
+    download: async (offered) => {
+      events.push(offered.feed.href);
     },
     install: () => {
       events.push('install');
@@ -80,7 +134,7 @@ test('a stalled native download releases the update and ignores a late completio
     check: async () => update,
     offer: async () => true,
     checkpoint: async () => 'stopped',
-    download: (feed) => downloadDesktopUpdate(nativeUpdater, feed, 100),
+    download: (offered) => downloadDesktopUpdate(nativeUpdater, offered.feed, 100),
     install,
     failed: recover,
   });

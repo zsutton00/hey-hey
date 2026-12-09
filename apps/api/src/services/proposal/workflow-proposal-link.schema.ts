@@ -57,6 +57,18 @@ export const workflowTransitionRoleSchema = z
     'Optional explicit meaning of a flow transition: PRIMARY_PROGRESSION, ERROR_PATH, RECOVERY or RETURN. Omit when unclassified.',
   );
 
+/** Largest message order every store can hold (the Graph service keeps it as a 32-bit integer). */
+export const MAX_WORKFLOW_MESSAGE_ORDER = 2_147_483_647;
+
+export const workflowMessageOrderSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_WORKFLOW_MESSAGE_ORDER)
+  .describe(
+    'Optional position of a message in a SEQUENCE Diagram, starting at 1; other kinds ignore it',
+  );
+
 const standardLinkSchema = z
   .object({
     sourceStepTempId: sourceStepTempIdSchema,
@@ -65,6 +77,7 @@ const standardLinkSchema = z
     direction: directionSchema,
     actionLabel: workflowEdgeActionLabelSchema.optional(),
     transitionRole: workflowTransitionRoleSchema.optional(),
+    messageOrder: workflowMessageOrderSchema.optional(),
     description: descriptionSchema,
   })
   .strict();
@@ -78,6 +91,7 @@ const conditionalLinkSchema = z
     predicate: workflowEdgePredicateSchema,
     actionLabel: workflowEdgeActionLabelSchema.optional(),
     transitionRole: workflowTransitionRoleSchema.optional(),
+    messageOrder: workflowMessageOrderSchema.optional(),
     description: descriptionSchema,
   })
   .strict();
@@ -90,6 +104,7 @@ const loopLinkSchema = z
     predicate: workflowEdgePredicateSchema.optional(),
     actionLabel: workflowEdgeActionLabelSchema.optional(),
     transitionRole: workflowTransitionRoleSchema.optional(),
+    messageOrder: workflowMessageOrderSchema.optional(),
     description: descriptionSchema,
   })
   .strict();

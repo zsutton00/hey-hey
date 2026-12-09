@@ -7,11 +7,11 @@ import {
   ConversationStartRunRequestDtoProviderEnum,
   ConversationStartRunRequestDtoReasoningEffortEnum,
   EntityType,
-  LocalPromptType,
   MessageType,
   WorkflowName,
   type AgentSessionConfigEntityConversationV1,
   type RunCreatePayloadEntityConversation,
+  type RunCreatePayloadExternalRecordAgent,
 } from "../../api";
 import { useCreateAgentSession } from "../../data/hooks/useCreateAgentSession";
 import { useCreateAgentSessionConversation } from "../../data/hooks/useCreateAgentSessionConversation";
@@ -28,6 +28,7 @@ import {
 } from "./graphConversationLaunchInput";
 import { buildGoalEntityFields } from "./goalSnapshot";
 import {
+  resolveDiscussSubjectType,
   resolveEntityTypeConfig,
   type LineageFieldMapping,
 } from "./entityTypeRegistry";
@@ -35,6 +36,7 @@ import { bindGraphConversationAgentSessionMachine } from "./bindGraphConversatio
 import {
   getHandlerDispatch,
   getMethodConfig,
+  listDiscussSessionMethods,
 } from "../../agents/coordination/sessionMethodRegistry";
 
 // Defaults used when the caller omits model / reasoningEffort.
@@ -131,16 +133,28 @@ export const useEntityConversationLauncher = ({
         const config = resolveEntityTypeConfig(context.entityType);
         const mapping: LineageFieldMapping | undefined =
           config?.lineageFieldMapping;
-        const normalisedEntityType = mapping?.entityType ?? context.entityType;
+        const isExternalRecord =
+          context.entityType.toUpperCase() === EntityType.ExternalRecord;
+        const subjectType = resolveDiscussSubjectType(context.entityType);
+        // Every work item, whatever its type key, is persisted as a task.
+        const normalisedEntityType =
+          subjectType === EntityType.Task
+            ? "task"
+            : (mapping?.entityType ?? context.entityType);
         const isTaskSubject =
           normalisedEntityType.toUpperCase() === EntityType.Task;
         // A mode's own handler runs the conversation. Only handler-dispatched
-        // modes about a work item can start here; anything else is reported
-        // before a session exists.
+        // modes offered for this kind of subject can start here; anything else
+        // is reported before a session exists.
         const modeDispatch = sessionMethod
           ? getHandlerDispatch(sessionMethod)
           : null;
-        if (sessionMethod && (!modeDispatch || !isTaskSubject)) {
+        const isModeOffered =
+          subjectType !== null &&
+          listDiscussSessionMethods(subjectType).some(
+            (method) => method === sessionMethod,
+          );
+        if (sessionMethod && (!modeDispatch || !isModeOffered)) {
           setError({
             code: "MODE_UNAVAILABLE",
             message: `${getMethodConfig(sessionMethod).label} can't start from Discuss for this item.`,
@@ -180,9 +194,16 @@ export const useEntityConversationLauncher = ({
               ? { serviceIds: [serviceId], launchServiceId: serviceId }
               : {}),
             ...(entityTitle ? { title: `Discuss ${entityTitle}` } : {}),
-            ...(mapping ? { [mapping.sessionField]: context.entityId } : {}),
-            ...(mapping?.sessionField === "entityId"
-              ? { entityType: mapping.entityType.toUpperCase() as EntityType }
+            ...(isExternalRecord
+              ? {
+                  entityId: context.entityId,
+                  entityType: EntityType.ExternalRecord,
+                }
+              : mapping
+                ? { [mapping.sessionField]: context.entityId }
+                : {}),
+            ...(!isExternalRecord && mapping?.sessionField === "entityId"
+              ? { entityType: normalisedEntityType.toUpperCase() as EntityType }
               : {}),
             provider,
             type: AgentSessionType.EntityConversation,
@@ -223,20 +244,35 @@ export const useEntityConversationLauncher = ({
         const goalSnapshot =
           normalisedEntityType === "task" ? context.goalSnapshot : undefined;
         const taskType = isTaskSubject ? context.entitySubtype : undefined;
-        const conversationPayload: RunCreatePayloadEntityConversation = {
-          entity: {
-            ...buildRunEntityReference(normalisedEntityType, context.entityId),
-            ...(taskType ? { taskType } : {}),
-            ...(goalSnapshot ? buildGoalEntityFields(goalSnapshot) : {}),
-          },
-          userMessage: prompt,
-          promptType: "entity_conversation",
-        };
-        const handlerPromptType =
-          modeDispatch?.handlerPromptType ?? LocalPromptType.EntityConversation;
+        const conversationPayload:
+          | RunCreatePayloadEntityConversation
+          | RunCreatePayloadExternalRecordAgent = isExternalRecord
+          ? {
+              promptType: "external_record_agent",
+              entity: {
+                entityType: EntityType.ExternalRecord,
+                entityId: context.entityId,
+              },
+              userMessage: prompt,
+            }
+          : {
+              entity: {
+                ...buildRunEntityReference(
+                  normalisedEntityType,
+                  context.entityId,
+                ),
+                ...(taskType ? { taskType } : {}),
+                ...(goalSnapshot ? buildGoalEntityFields(goalSnapshot) : {}),
+              },
+              userMessage: prompt,
+              promptType: "entity_conversation",
+            };
         const payload =
           modeDispatch?.buildPayload({
-            launch: { taskId: context.entityId },
+            entity: buildRunEntityReference(
+              normalisedEntityType,
+              context.entityId,
+            ),
             userMessage: prompt,
           }) ?? conversationPayload;
 
@@ -249,14 +285,19 @@ export const useEntityConversationLauncher = ({
             intent: {
               attachments,
               stagedBrowserTab,
-              handlerPromptType,
+              handlerPromptType: payload.promptType,
               payload,
               model: selectedModel,
               // A captured Agent Mode is sent back exactly as the platform
-              // persisted it; start-run rejects anything else.
-              config: projectModeSelection
-                ? (session.config ?? agentSessionConfig)
-                : agentSessionConfig,
+              // persisted it; start-run rejects anything else. An External
+              // Record's launch context is held by the platform only.
+              ...(isExternalRecord
+                ? {}
+                : {
+                    config: projectModeSelection
+                      ? (session.config ?? agentSessionConfig)
+                      : agentSessionConfig,
+                  }),
               reasoningEffort:
                 (reasoningEffort as ConversationStartRunRequestDtoReasoningEffortEnum | null) ??
                 DEFAULT_REASONING_EFFORT,

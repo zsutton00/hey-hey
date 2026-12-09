@@ -1,5 +1,8 @@
+import { z } from 'zod';
 import {
   AgentSessionConfigEntityConversationV1EffortEnum,
+  Effort,
+  ExternalRecordType,
   SessionMethod,
 } from '@hey-hey/contracts/agent-bridge/models';
 
@@ -44,6 +47,18 @@ const isVerifyFeatureConfig = (value: unknown): boolean =>
             (typeof entity['title'] === 'string' && entity['title'].length > 0)),
       )));
 
+const externalRecordConfigSchema = z
+  .object({
+    type: z.literal('EXTERNAL_RECORD_AGENT'),
+    version: z.literal('v1'),
+    model: z.string().min(1),
+    effort: z.nativeEnum(Effort).optional(),
+    externalRecordId: z.string().uuid(),
+    recordType: z.nativeEnum(ExternalRecordType),
+    launchRevision: z.number().int().positive(),
+  })
+  .strict();
+
 /** Validate the agent-session config carried by a signed start-run envelope. */
 export const isAgentSessionConfig = (value: unknown): boolean => {
   if (value === null) return true;
@@ -67,6 +82,10 @@ export const isAgentSessionConfig = (value: unknown): boolean => {
         (typeof value['method'] === 'string' && sessionMethods.has(value['method']))) &&
       (value['verifyFeature'] === undefined || isVerifyFeatureConfig(value['verifyFeature']))
     );
+  }
+
+  if (value['type'] === 'EXTERNAL_RECORD_AGENT') {
+    return externalRecordConfigSchema.safeParse(value).success;
   }
 
   if (value['type'] === 'PROJECT_REPORT') {

@@ -1,6 +1,5 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** The services the native supervisor runs, in start order. */
@@ -74,6 +73,19 @@ function isChildRecord(value: unknown): value is ChildRecord {
   );
 }
 
+interface UpdatePreferences {
+  includePrerelease: boolean;
+}
+
+function isUpdatePreferences(value: unknown): value is UpdatePreferences {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'includePrerelease' in value &&
+    typeof value.includePrerelease === 'boolean'
+  );
+}
+
 function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
@@ -112,11 +124,6 @@ export async function assertLoopbackPortFree(
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-}
-
-/** Default profile: ~/Library/Application Support/HeyHey Desktop. */
-export function defaultProfileDirectory(home = homedir()): string {
-  return join(home, 'Library', 'Application Support', 'HeyHey Desktop');
 }
 
 /**
@@ -238,6 +245,35 @@ export class DesktopProfile {
 
   async recordSplashPlayed(): Promise<void> {
     await this.atomicWrite(join(this.directory, 'splash-played.json'), true);
+  }
+
+  private get updatePreferencesPath(): string {
+    return join(this.directory, 'update-preferences.json');
+  }
+
+  /** Whether this install asked for pre-release updates. Off until the person turns it on. */
+  async includesPrereleaseUpdates(): Promise<boolean> {
+    let saved: unknown;
+    try {
+      saved = JSON.parse(await readFile(this.updatePreferencesPath, 'utf8'));
+    } catch (error) {
+      if (isMissing(error)) {
+        return false;
+      }
+      throw error;
+    }
+    if (!isUpdatePreferences(saved)) {
+      throw Object.assign(new Error('The saved update preferences are invalid.'), {
+        code: 'UPDATE_PREFERENCES_INVALID',
+      });
+    }
+    return saved.includePrerelease;
+  }
+
+  async setIncludesPrereleaseUpdates(includePrerelease: boolean): Promise<void> {
+    await this.atomicWrite(this.updatePreferencesPath, {
+      includePrerelease,
+    } satisfies UpdatePreferences);
   }
 
   private async atomicWrite(path: string, value: unknown): Promise<void> {

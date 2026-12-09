@@ -1152,6 +1152,71 @@ async fn hints_keep_weighted_connections_separate_from_origin_and_retire() -> an
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
+async fn external_record_endpoints_keep_their_type_across_the_edge_lifecycle() -> anyhow::Result<()>
+{
+    let f = Fixture::new(9400).await?;
+    let token = f.token(&f.scope.organization, vec![]);
+    let base = format!(
+        "/api/organizations/{}/projects/{}/agent-edges",
+        f.scope.organization, f.scope.project
+    );
+    let edge = json!({"id":id(9401),"sourceNodeId":id(9402),"sourceEntityType":"EXTERNAL_RECORD","targetNodeId":id(9403),"targetEntityType":"TASK","type":"RELATED_TO","reasoning":"Merged pull request implements the task"});
+    let (status, first) = f.call("POST", &base, &token, edge.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    assert_eq!(first["sourceEntityType"], "EXTERNAL_RECORD");
+    assert_eq!(first["targetEntityType"], "TASK");
+
+    let (status, replay) = f.call("POST", &base, &token, edge.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    assert_eq!(first, replay);
+
+    let (status, read) = f
+        .call("GET", &format!("{base}/{}", id(9401)), &token, Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["sourceEntityType"], "EXTERNAL_RECORD");
+    assert_eq!(read["targetEntityType"], "TASK");
+
+    let (status, list) = f.call("GET", &base, &token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["page"]["totalElements"], 1, "{list}");
+    let listed = list["content"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{list}");
+    assert_eq!(listed[0]["sourceEntityType"], "EXTERNAL_RECORD");
+    assert_eq!(listed[0]["targetEntityType"], "TASK");
+
+    for node in [9402, 9403] {
+        let (status, incident) = f
+            .call(
+                "POST",
+                &format!("{base}/incident-query"),
+                &token,
+                json!({"nodeIds":[id(node)],"types":["RELATED_TO"]}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{incident}");
+        let found = incident.as_array().unwrap();
+        assert_eq!(found.len(), 1, "{incident}");
+        assert_eq!(found[0]["sourceEntityType"], "EXTERNAL_RECORD");
+        assert_eq!(found[0]["targetEntityType"], "TASK");
+    }
+
+    let stored: (String, Vec<String>, bool) = sqlx::query_as(
+        "SELECT entity_type,labels,stub FROM graph.node WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+    )
+    .bind(&f.scope.organization)
+    .bind(&f.scope.project)
+    .bind(id(9402))
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(stored.0, "EXTERNAL_RECORD");
+    assert_eq!(stored.1, vec!["ExternalRecord".to_owned()]);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
 async fn incident_cleanup_preserves_system_provenance_in_both_directions() -> anyhow::Result<()> {
     let f = Fixture::new(9500).await?;
     let token = f.token(&f.scope.organization, vec![]);
@@ -2376,5 +2441,152 @@ async fn transition_role_persists_changes_clears_and_stays_on_flow_edges() -> an
     let meta = json!({"id":id(9713),"sourceNodeId":id(9701),"sourceEntityType":"TASK","targetNodeId":id(9703),"targetEntityType":"TASK","type":"RELATED_TO","reasoning":"meta","transitionRole":"RECOVERY"});
     let (status, _) = f.call("POST", &base, &token, meta).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A Sequence message order round-trips, survives unrelated edits and clears.
+    let (status, ordered) = f
+        .call(
+            "POST",
+            &base,
+            &token,
+            flow(9714, 9702, json!({"messageOrder":2})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ordered}");
+    assert_eq!(ordered["messageOrder"], 2);
+    let ordered_path = format!("{base}/{}", id(9714));
+    let (_, kept) = f
+        .call(
+            "PATCH",
+            &ordered_path,
+            &token,
+            json!({"lastModifiedBySessionId":id(1),"reasoning":"renamed"}),
+        )
+        .await;
+    assert_eq!(kept["messageOrder"], 2);
+    let (_, cleared) = f
+        .call(
+            "PATCH",
+            &ordered_path,
+            &token,
+            json!({"lastModifiedBySessionId":id(1),"messageOrder":null}),
+        )
+        .await;
+    assert!(cleared.get("messageOrder").is_none());
+    for invalid in [
+        json!({"messageOrder":0}),
+        json!({"messageOrder":"1"}),
+        json!({"messageOrder":2147483648_u64}),
+    ] {
+        let (status, _) = f
+            .call("POST", &base, &token, flow(9715, 9703, invalid))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let meta = json!({"id":id(9716),"sourceNodeId":id(9701),"sourceEntityType":"TASK","targetNodeId":id(9703),"targetEntityType":"TASK","type":"RELATED_TO","reasoning":"meta","messageOrder":1});
+    let (status, _) = f.call("POST", &base, &token, meta).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// Counts the statements SQLx runs on this thread.
+struct Statements(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Statements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn authored_link_reads_keep_order_and_endpoints_at_a_fixed_query_cost() -> anyhow::Result<()>
+{
+    use tracing_subscriber::layer::SubscriberExt;
+    let f = Fixture::new(9800).await?;
+    let token = f.token(&f.scope.organization, vec![]);
+    let base = format!(
+        "/api/organizations/{}/projects/{}/agent-edges",
+        f.scope.organization, f.scope.project
+    );
+    f.node(1, "TASK", json!({"name":"Seed","title":"Ignored"}))
+        .await;
+    f.node(2, "TASK", json!({"title":"By title","type":"FEATURE"}))
+        .await;
+    f.node(3, "SERVICE", json!({"label":"By label"})).await;
+    for (n, stub, deleted) in [(4, true, false), (5, false, true)] {
+        let mut node = f.node(n, "TASK", json!({})).await;
+        (node.stub, node.deleted) = (stub, deleted);
+        store::upsert_node(&f.pool, &f.scope, &node).await?;
+    }
+    // Two links share a timestamp so that the identity tie-break is observable.
+    let mut links = Vec::new();
+    for (source, target, day) in [(1, 2, 1), (3, 1, 3), (1, 4, 2), (5, 1, 2)] {
+        let link = f
+            .edge(
+                source,
+                target,
+                "RELATED_TO",
+                json!({"reasoning":"why","createdBySessionId":id(99)}),
+            )
+            .await;
+        sqlx::query("UPDATE graph.edge SET created_at=make_timestamptz(2026,10,$4,0,0,0,'UTC') WHERE organization_id=$1 AND project_id=$2 AND id=$3")
+            .bind(&f.scope.organization).bind(&f.scope.project).bind(&link).bind(day)
+            .execute(&f.pool).await?;
+        links.push(link);
+    }
+    let mut tied = [links[2].clone(), links[3].clone()];
+    tied.sort();
+    let order = [
+        links[1].clone(),
+        tied[0].clone(),
+        tied[1].clone(),
+        links[0].clone(),
+    ];
+
+    let query = json!({"nodeIds":[id(1)],"types":["RELATED_TO"]});
+    let incident_path = format!("{base}/incident-query");
+    let (status, incident) = f.call("POST", &incident_path, &token, query.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{incident}");
+    let found = incident.as_array().unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|e| e["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        order
+    );
+    for edge in found {
+        let path = format!("{base}/{}", edge["id"].as_str().unwrap());
+        assert_eq!(&f.call("GET", &path, &token, Value::Null).await.1, edge);
+    }
+    let by_id = |link: &String| found.iter().find(|e| e["id"] == **link).unwrap();
+    assert_eq!(by_id(&links[0])["sourceNodeName"], "Seed");
+    assert_eq!(by_id(&links[0])["targetNodeName"], "By title");
+    assert_eq!(by_id(&links[0])["targetNodeType"], "FEATURE");
+    assert_eq!(by_id(&links[1])["sourceNodeName"], "By label");
+    assert!(by_id(&links[2]).get("targetNodeName").is_none());
+    assert!(by_id(&links[3]).get("sourceNodeName").is_none());
+
+    let (_, list) = f
+        .call("GET", &format!("{base}?size=2&page=1"), &token, Value::Null)
+        .await;
+    assert_eq!(list["content"], json!(found[2..]), "{list}");
+
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::registry().with(Statements(count.clone())),
+    );
+    let list_path = format!("{base}?size=100");
+    for (method, path, body, allowed) in [
+        ("POST", &incident_path, query, 1),
+        ("GET", &list_path, Value::Null, 2),
+    ] {
+        count.store(0, std::sync::atomic::Ordering::SeqCst);
+        let (status, result) = f.call(method, path, &token, body).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let ran = count.load(std::sync::atomic::Ordering::SeqCst);
+        assert!((1..=allowed).contains(&ran), "{path} ran {ran} statements");
+    }
     Ok(())
 }

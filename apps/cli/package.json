@@ -1,6 +1,6 @@
 {
   "name": "@hey-hey/cli",
-  "version": "4.8.1",
+  "version": "4.9.0",
   "description": "Hey Hey Agent Bridge — a local CLI that runs agent coding sessions and bridges the Hey Hey platform with Claude Code.",
   "main": "dist/index.mjs",
   "bin": {
@@ -26,7 +26,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "repository": {
     "type": "git",

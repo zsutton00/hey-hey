@@ -102,6 +102,8 @@ export interface ProviderFailure {
 
 export interface NormalizedProviderFacts {
   rateLimitStatus?: 'allowed' | 'allowed_warning' | 'rejected';
+  /** Claude reported the provider account is not signed in (`error: authentication_failed`). */
+  authenticationFailed?: boolean;
   provider: NormalizeProviderEventInput['provider'];
   sessionId: string | null;
   agentId: string | null;

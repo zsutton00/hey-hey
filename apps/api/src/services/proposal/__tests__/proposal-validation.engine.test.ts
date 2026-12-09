@@ -2852,6 +2852,79 @@ describe('ProposalValidationEngine', () => {
       );
     });
 
+    it.each([2_147_483_648, 0, 1.5])(
+      'names the relationship whose message order %p is outside the contract',
+      async (messageOrder) => {
+        const root = { refType: 'existing', id: testIds.task } as const;
+        const storedMessage = '40000000-0000-4000-8000-000000000001';
+        const dto = makeUpdateTaskDto({
+          updates: {
+            root,
+            operations: [
+              {
+                op: 'relationship.update',
+                ref: { refType: 'existing', id: storedMessage },
+                messageOrder,
+              },
+              {
+                op: 'relationship.create',
+                ref: { refType: 'temporary', tempId: 'reply' },
+                source: root,
+                target: root,
+                edgeType: 'STANDARD',
+                category: 'flow',
+                direction: 'forward',
+                messageOrder,
+              },
+            ],
+          },
+        });
+
+        const result = await engine.validate({
+          proposals: [dto],
+          context: makeContext(),
+        });
+
+        const relationships = result.proposals[0]!.errors.map(
+          (error) => error.metadata?.relationship,
+        );
+        expect(relationships).toContain(`existing:${storedMessage}`);
+        expect(relationships).toContain('temporary:reply');
+      },
+    );
+
+    it('reports other invalid relationship fields without naming the relationship', async () => {
+      const root = { refType: 'existing', id: testIds.task } as const;
+      const dto = makeUpdateTaskDto({
+        updates: {
+          root,
+          operations: [
+            {
+              op: 'relationship.update',
+              ref: {
+                refType: 'existing',
+                id: '40000000-0000-4000-8000-000000000001',
+              },
+              direction: 'sideways',
+            },
+          ],
+        },
+      });
+
+      const result = await engine.validate({
+        proposals: [dto],
+        context: makeContext(),
+      });
+
+      const directionError = result.proposals[0]!.errors.find(
+        (error) =>
+          error.field === 'proposals[0].updates.operations[0].direction',
+      );
+      expect(directionError).toBeDefined();
+      expect(directionError!.reason).not.toMatch(/^Relationship /);
+      expect(directionError!.metadata).toBeUndefined();
+    });
+
     it('should pass when UPDATE/TASK has only edge declarations', async () => {
       mockPrisma.db.project.findFirst.mockResolvedValue({
         id: testIds.project,

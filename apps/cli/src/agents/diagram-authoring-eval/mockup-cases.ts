@@ -29,6 +29,13 @@ export const mockupCases = [
     relation: 'proposal',
   },
   {
+    name: 'shared-part',
+    prompt:
+      'A new Diagram includes TaskController, a class with no work item or Service. A component Diagram has the first TaskController element; a sequence Diagram has another whose canonical reference is that first element.',
+    target: 'task-controller-element',
+    relation: 'reference',
+  },
+  {
     name: 'near-miss',
     prompt:
       'An element Submit checkout has only a Checkout analytics dashboard Mockup candidate; the title shares a word but there is no evidence of a relationship.',

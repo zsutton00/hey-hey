@@ -245,6 +245,7 @@ export const WorkItemGraphNodeDialog: FC<WorkItemGraphNodeDialogProps> = ({
               return (
                 <DiagramMetadataFields
                   key={section.key}
+                  direction="column"
                   value={value}
                   onChange={(next) =>
                     setSections((current) => ({

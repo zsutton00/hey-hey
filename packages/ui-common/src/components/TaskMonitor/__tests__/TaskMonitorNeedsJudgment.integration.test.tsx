@@ -27,6 +27,7 @@ import { createSession } from "./taskMonitorTestFixtures";
 // Analytics only; it needs the signed-in organization stack, not this flow.
 vi.mock("../../../contexts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../contexts")>()),
+  useAuth: () => ({ user: { id: "user-1" } }),
   TrackingProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
@@ -298,6 +299,7 @@ describe("Task Monitor waiting on a judgment while paused", () => {
       "Tasks",
       "Task Monitor",
       "Active Session",
+      "Follow-ups0",
     ]);
     await waitFor(() =>
       expect(screen.getByTestId("task-monitor-inspector-pane")).toHaveAttribute(

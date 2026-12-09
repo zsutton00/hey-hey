@@ -106,6 +106,13 @@ TaskSectionInput:
     - key
     - content
   properties:
+    expectedContentRevision:
+      type: string
+      description: >
+        Optional version check for an update: the `contentRevision` the writer
+        read. When the stored section no longer has that revision, the whole
+        update is rejected with 409 `WORK_ITEM_SECTION_REVISION_CONFLICT`; read
+        the section again and reapply the change. Omit to write unconditionally.
     key:
       type: string
       description: Section key from the work-item type definition.
@@ -910,6 +917,8 @@ WorkflowProposalStandardLinkInput:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     description:
       type: string
       description: Optional human-readable explanation for the link.
@@ -941,6 +950,8 @@ WorkflowProposalConditionalLinkInput:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     description:
       type: string
       description: Optional human-readable explanation for the link.
@@ -969,6 +980,8 @@ WorkflowProposalLoopLinkInput:
       $ref: "./agent-edges.yaml#/WorkflowEdgeActionLabel"
     transitionRole:
       $ref: "./agent-edges.yaml#/WorkflowTransitionRole"
+    messageOrder:
+      $ref: "./agent-edges.yaml#/WorkflowMessageOrder"
     description:
       type: string
       description: Optional human-readable explanation for the link.

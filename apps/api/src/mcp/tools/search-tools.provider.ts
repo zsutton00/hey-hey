@@ -85,6 +85,7 @@ export const UNIFIED_SEARCH_ENTITY_TYPES = [
   'TASK',
   'DESIGN_DOC',
   'MESSAGE',
+  'EXTERNAL_RECORD',
 ] as const;
 
 const WORK_ITEM_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
@@ -275,7 +276,8 @@ export const unifiedSearchParameters = z.object({
     .enum(['semantic', 'exact'])
     .optional()
     .describe(
-      'Match mode, default "semantic" (ranked by meaning). Use "exact" to ' +
+      'Match mode, default "semantic" (finds items sharing words with ' +
+        'the query, ranked by meaning). Use "exact" to ' +
         'find a literal string: only entities whose title or body contains ' +
         'the query as a contiguous, case-insensitive phrase are returned ' +
         '(no stemming, no near matches), title matches first. An empty ' +
@@ -593,6 +595,10 @@ function mapResult(item: UnifiedSearchResult) {
   const designDocMeta = item.embeddings?.metadata as
     | CanonicalDesignDocMetadata
     | undefined;
+  const externalRecord =
+    item.embeddings?.metadata?.type === 'external_record'
+      ? item.embeddings.metadata
+      : undefined;
 
   return {
     id: item.entityId ?? '',
@@ -609,6 +615,10 @@ function mapResult(item: UnifiedSearchResult) {
       // Features have no meaningful work status; omit it so search results
       // mirror the get_context invariant (FEATURE entries never carry status).
       ...(isFeature ? {} : { status: item.status ?? null }),
+      ...(externalRecord && {
+        provider: externalRecord.provider,
+        recordType: externalRecord.recordType,
+      }),
       sources: item.sources ?? [],
       graphScore: item.graphScore ?? null,
       semanticScore: item.semanticScore ?? null,
@@ -632,6 +642,7 @@ const DEFAULT_TYPES: EntityType[] = [
   EntityType.Task,
   EntityType.DesignDoc,
   EntityType.Message,
+  EntityType.ExternalRecord,
 ];
 
 // Simplified MCP-facing status → internal design doc workflow statuses.
@@ -1047,7 +1058,9 @@ export class SearchToolsProvider {
       'Search the project: work items (features, goals, plans, tasks, bugs, ' +
       'contracts, diagrams and project-defined types), design docs and ' +
       'messages. Returns ranked results with relevance scores and matched ' +
-      'text excerpts (a snippet only for hits without them). Each search ' +
+      'text excerpts (a snippet only for hits without them). By default, ' +
+      'search finds items that share words with the query and ranks them ' +
+      'by meaning. Each search ' +
       'finds text matches and follows links from them, so a related item ' +
       'can rank or appear even when its own text does not match. Provide ' +
       'EITHER `query` (a single search, returning a flat { results, total, ' +

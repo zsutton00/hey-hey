@@ -16,5 +16,6 @@ export interface MaterializedWorkItemSection {
   key: WorkItemSectionKey;
   order: number;
   materializedMarkdown: string;
+  contentRevision?: string;
   materializedProposalId: string;
 }

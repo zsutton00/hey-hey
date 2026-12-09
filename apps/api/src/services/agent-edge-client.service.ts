@@ -28,6 +28,7 @@ import { OrganizationId, ProjectId } from 'src/types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import {
   workflowEdgeActionLabelSchema,
+  workflowMessageOrderSchema,
   workflowTransitionRoleSchema,
   workflowEdgePredicateSchema,
 } from 'src/services/proposal/workflow-proposal-link.schema';
@@ -295,6 +296,15 @@ export class AgentEdgeClientService {
     if (hasTransitionRole) {
       this.validateTransitionRole(dto.transitionRole, 'CreateAgentEdgeDto');
     }
+    const hasMessageOrder = hasOwnField(dto, 'messageOrder');
+    if (hasMessageOrder && !flowEdgeTypes.has(dto.type)) {
+      throw new BadRequestException(
+        'CreateAgentEdgeDto.messageOrder is only allowed for STANDARD, CONDITIONAL, and LOOP relationships.',
+      );
+    }
+    if (hasMessageOrder) {
+      this.validateMessageOrder(dto.messageOrder, 'CreateAgentEdgeDto');
+    }
     if (!flowEdgeTypes.has(dto.type)) return;
 
     if (dto.category !== AgentEdgeCategory.Flow) {
@@ -368,6 +378,17 @@ export class AgentEdgeClientService {
     }
   }
 
+  private validateMessageOrder(
+    messageOrder: unknown,
+    dtoName: 'CreateAgentEdgeDto' | 'UpdateAgentEdgeDto',
+  ): void {
+    if (!workflowMessageOrderSchema.safeParse(messageOrder).success) {
+      throw new BadRequestException(
+        `${dtoName}.messageOrder must be a positive integer.`,
+      );
+    }
+  }
+
   private validateTransitionRole(
     transitionRole: unknown,
     dtoName: 'CreateAgentEdgeDto' | 'UpdateAgentEdgeDto',
@@ -426,6 +447,9 @@ export class AgentEdgeClientService {
     }
     if (dto.transitionRole !== undefined && dto.transitionRole !== null) {
       this.validateTransitionRole(dto.transitionRole, 'UpdateAgentEdgeDto');
+    }
+    if (dto.messageOrder !== undefined && dto.messageOrder !== null) {
+      this.validateMessageOrder(dto.messageOrder, 'UpdateAgentEdgeDto');
     }
   }
 

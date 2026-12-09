@@ -76,76 +76,16 @@ vi.mock('../agents/run-scope', async () => {
 });
 
 vi.mock('./resolve-prompt', () => ({
-  resolvePrompt: vi.fn(
-    async (args: {
-      handler: PromptTypeHandler<unknown>;
-      run: AgenticSession;
-      input: InternalRunPromptRequest;
-      onPreparedPayload?: (input: {
-        handler: PromptTypeHandler<unknown>;
-        payload: unknown;
-        requestStartupPromptInputRefresh: () => void;
-      }) => Promise<unknown>;
-    }) => {
-      let preparedPayload: unknown;
-      const inputPayload = args.input.payload as
-        | {
-            userMessage?: string;
-            approvedVersion?: import('@hey-hey/contracts/api').CodingPlanVersion;
-          }
-        | undefined;
-      if (args.input.promptType === 'implement') {
-        preparedPayload =
-          inputPayload?.userMessage === 'missing-plan'
-            ? {}
-            : {
-                _approvedPlanPayload: {
-                  responseType: 'startup_plan_v1',
-                  sessionTitle: 'Approved cross-service plan',
-                  requiredServiceIds: ['svc-2'],
-                  primaryImplementations: [
-                    {
-                      title: 'Cross-service implementation',
-                      content: 'Update both selected service workspaces.',
-                      rationale: 'The approved plan names both Service workspaces.',
-                    },
-                  ],
-                  executionPlan: [
-                    {
-                      stepId: 'step-1',
-                      title: 'Implement the change',
-                      description: 'Update the selected Service workspaces.',
-                      phase: 1,
-                      references: [],
-                    },
-                  ],
-                  discrepancies: [],
-                  clarificationQuestions: [],
-                },
-                _services: [{ id: 'svc-1', path: '/repos/service-a' }],
-                _launchServiceId: 'svc-1',
-              };
-        if (inputPayload?.approvedVersion) {
-          preparedPayload = { approvedVersion: inputPayload.approvedVersion };
-        }
-        if (args.onPreparedPayload) {
-          preparedPayload = await args.onPreparedPayload({
-            handler: args.handler,
-            payload: preparedPayload,
-            requestStartupPromptInputRefresh: vi.fn(),
-          });
-        }
-      }
-      return {
-        resolvedPrompt: 'resolved provider prompt',
-        startingMessage: undefined,
-        sessionContext: undefined,
-        preparedPayload,
-        isSubagentOwned: false,
-        consumedPreviousProviderSession: false,
-      };
-    },
-  ),
+  resolvePrompt: vi.fn(async (_args: { run: AgenticSession }) => {
+    return {
+      resolvedPrompt: 'resolved provider prompt',
+      startingMessage: undefined,
+      sessionContext: undefined,
+      preparedPayload: undefined,
+      isSubagentOwned: false,
+      consumedPreviousProviderSession: false,
+    };
+  }),
 }));
 
 vi.mock('../server/services/run.service', () => ({
@@ -990,125 +930,6 @@ describe('Run worktree workspace state', () => {
     );
   });
 
-  it('reconciles Coding Plan Services on the workflow-defined Implement transition', async () => {
-    const resolvedServices = [
-      { id: 'svc-1', path: '/repos/service-a' },
-      { id: 'svc-2', path: '/repos/service-b' },
-    ];
-    const workspace: ResolvedRunWorkspace = {
-      ok: true,
-      runMode: 'default',
-      repositoryPathForRunStarted: '/repos/service-a',
-      cwd: '/repos/service-a',
-      allowedRepositoryRoots: ['/repos/service-a', '/repos/service-b'],
-      bindingRepositoryPath: '/repos/service-a',
-      workspaceRoot: null,
-    };
-    vi.mocked(resolveServiceBindingsForIds).mockResolvedValueOnce({
-      ok: true,
-      services: resolvedServices,
-    });
-    vi.mocked(resolveRunWorkspace).mockResolvedValue(workspace);
-
-    const runStore = makeRunStore();
-    const captured: RunnerContext[] = [];
-    const runner = vi.fn((ctx: RunnerContext) => {
-      captured.push(ctx);
-      return { run: async () => {} };
-    });
-    const run = new Run(
-      makeRunArgs({ session: makeSession({ promptType: 'startup_session' }) }),
-      makeCollaborators(runStore, runner, implementHandlerStub),
-    );
-
-    await run.handleMessage(makeInput('implement'));
-
-    expect(resolveServiceBindingsForIds).toHaveBeenCalledWith(
-      expect.objectContaining({ serviceIds: ['svc-1', 'svc-2'] }),
-    );
-    expect(runStore.updateRunServices).toHaveBeenCalledWith('run-1', {
-      services: resolvedServices,
-      launchServiceId: 'svc-1',
-    });
-    expect(run.session.services).toEqual(resolvedServices);
-    expect(captured).toHaveLength(1);
-    expect(captured[0]?.workspace?.allowedRepositoryRoots).toEqual([
-      '/repos/service-a',
-      '/repos/service-b',
-    ]);
-    expect(captured[0]?.preparedPayload).toMatchObject({
-      _services: resolvedServices,
-      _launchServiceId: 'svc-1',
-    });
-    expect(vi.mocked(runStore.updateRunServices).mock.invocationCallOrder[0]).toBeLessThan(
-      runner.mock.invocationCallOrder[0]!,
-    );
-  });
-
-  it('reconciles conversational approval scope before implementation while preserving the launch Service', async () => {
-    const resolvedServices = [
-      { id: 'svc-1', path: '/repos/service-a' },
-      { id: 'a8fb6fbb-5747-4480-89e3-fc4a43ab7745', path: '/repos/service-b' },
-    ];
-    const workspace: ResolvedRunWorkspace = {
-      ok: true,
-      runMode: 'default',
-      repositoryPathForRunStarted: '/repos/service-a',
-      cwd: '/repos/service-a',
-      allowedRepositoryRoots: ['/repos/service-a', '/repos/service-b'],
-      bindingRepositoryPath: '/repos/service-a',
-      workspaceRoot: null,
-    };
-    vi.mocked(resolveServiceBindingsForIds).mockResolvedValueOnce({
-      ok: true,
-      services: resolvedServices,
-    });
-    vi.mocked(resolveRunWorkspace).mockResolvedValue(workspace);
-
-    const runStore = makeRunStore();
-    const captured: RunnerContext[] = [];
-    const runner = vi.fn((ctx: RunnerContext) => {
-      captured.push(ctx);
-      return { run: async () => {} };
-    });
-    const run = new Run(
-      makeRunArgs({ session: makeSession({ promptType: 'startup_session' }) }),
-      makeCollaborators(runStore, runner, implementHandlerStub),
-    );
-
-    const input = makeInput('implement');
-    input.payload = {
-      promptType: 'implement',
-      approvedVersion: {
-        responseType: 'coding_plan_version_v1',
-        markdown: 'Deliver the agreed outcome. Use both required workspaces.',
-        requiredServiceIds: ['a8fb6fbb-5747-4480-89e3-fc4a43ab7745'],
-      },
-    } as NonNullable<typeof input.payload>;
-    await run.handleMessage(input);
-
-    expect(resolveServiceBindingsForIds).toHaveBeenCalledWith(
-      expect.objectContaining({ serviceIds: ['svc-1', 'a8fb6fbb-5747-4480-89e3-fc4a43ab7745'] }),
-    );
-    expect(runStore.updateRunServices).toHaveBeenCalledWith('run-1', {
-      services: resolvedServices,
-      launchServiceId: 'svc-1',
-    });
-    expect(run.session.services).toEqual(resolvedServices);
-    expect(captured).toHaveLength(1);
-    expect(captured[0]?.workspace?.allowedRepositoryRoots).toEqual([
-      '/repos/service-a',
-      '/repos/service-b',
-    ]);
-    expect(captured[0]?.preparedPayload).toMatchObject({
-      _services: resolvedServices,
-      _launchServiceId: 'svc-1',
-    });
-    expect(vi.mocked(runStore.updateRunServices).mock.invocationCallOrder[0]).toBeLessThan(
-      runner.mock.invocationCallOrder[0]!,
-    );
-  });
-
   it('remints the Claude write boundary on the Turn after approved Service scope expands', async () => {
     const workspace: ResolvedRunWorkspace = {
       ok: true,
@@ -1201,7 +1022,7 @@ describe('Run worktree workspace state', () => {
     run.cleanup();
   });
 
-  it('remints a non-Codex write boundary when the Implement plan expands its workspace', async () => {
+  it('remints a non-Codex write boundary when approval expands the workspace', async () => {
     const resolvedServices = [
       { id: 'svc-1', path: '/repos/service-a' },
       { id: 'svc-2', path: '/repos/service-b' },
@@ -1215,79 +1036,54 @@ describe('Run worktree workspace state', () => {
       bindingRepositoryPath: '/repos/service-a',
       workspaceRoot: null,
     };
-    const initialWorkspace: ResolvedRunWorkspace = {
-      ...workspace,
-      allowedRepositoryRoots: ['/repos/service-a'],
-    };
     vi.mocked(resolveServiceBindingsForIds).mockResolvedValueOnce({
       ok: true,
       services: resolvedServices,
     });
-    vi.mocked(resolveRunWorkspace)
-      .mockResolvedValueOnce(initialWorkspace)
-      .mockResolvedValue(workspace);
-
+    vi.mocked(resolveRunWorkspace).mockResolvedValue(workspace);
     const previousBoundary = {
       allowedRepositoryRoots: ['/repos/service-a'],
-      matchesWorkspace: vi.fn(
-        (candidate: ResolvedRunWorkspace) => candidate.allowedRepositoryRoots.length === 1,
-      ),
+      matchesWorkspace: vi.fn(() => false),
       dispose: vi.fn(async () => {}),
     };
-    const captured: RunnerContext[] = [];
     const run = new Run(
-      makeRunArgs({
-        provider: 'claude',
-        session: makeSession({ provider: 'claude', promptType: 'startup_session' }),
-      }),
-      makeCollaborators(
-        makeRunStore(),
-        (ctx) => {
-          captured.push(ctx);
-          return { run: async () => {} };
-        },
-        implementHandlerStub,
-      ),
+      makeRunArgs({ provider: 'claude', session: makeSession({ provider: 'claude' }) }),
+      makeCollaborators(makeRunStore(), () => ({ run: async () => {} })),
     );
     (
-      run as unknown as {
-        workspaceWriteBoundary: typeof previousBoundary | null;
-      }
+      run as unknown as { workspaceWriteBoundary: typeof previousBoundary | null }
     ).workspaceWriteBoundary = previousBoundary;
 
-    await run.handleMessage(makeInput('implement'));
+    await run.prepareApprovedImplementation({ requiredServiceIds: ['svc-2'] });
 
-    expect(previousBoundary.matchesWorkspace).toHaveBeenNthCalledWith(1, initialWorkspace, []);
-    expect(previousBoundary.matchesWorkspace).toHaveBeenNthCalledWith(2, workspace);
     expect(previousBoundary.dispose).toHaveBeenCalledOnce();
-    expect(captured).toHaveLength(1);
-    expect(captured[0]?.workspaceWriteBoundary?.allowedRepositoryRoots).toEqual([
-      '/repos/service-a',
-      '/repos/service-b',
-    ]);
+    expect(run.session.services).toEqual(resolvedServices);
     run.cleanup();
   });
 
-  it('blocks the Implement transition when the approved Coding Plan is unavailable', async () => {
+  it('runs an Implement reply that carries no plan on the current Services', async () => {
+    vi.mocked(resolveServiceBindingsForIds).mockClear();
+    vi.mocked(resolveRunWorkspace).mockResolvedValue({
+      ok: true,
+      runMode: 'default',
+      repositoryPathForRunStarted: '/repos/service-a',
+      cwd: '/repos/service-a',
+      allowedRepositoryRoots: ['/repos/service-a'],
+      bindingRepositoryPath: '/repos/service-a',
+      workspaceRoot: null,
+    });
     const runStore = makeRunStore();
     const runner = vi.fn(() => ({ run: async () => {} }));
     const collaborators = makeCollaborators(runStore, runner, implementHandlerStub);
-    const run = new Run(
-      makeRunArgs({ session: makeSession({ promptType: 'startup_session' }) }),
-      collaborators,
-    );
-    const input = {
-      ...makeInput('implement'),
-      payload: { promptType: 'implement', userMessage: 'missing-plan' },
-    } as InternalRunPromptRequest;
+    const run = new Run(makeRunArgs(), collaborators);
 
-    await expect(run.handleMessage(input)).resolves.toBeUndefined();
-    expect(collaborators.poster.postFailureMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: 'STARTUP_FAILED' }),
-    );
+    await run.handleMessage(makeInput('implement'));
 
+    expect(runner).toHaveBeenCalledOnce();
+    expect(collaborators.poster.postFailureMessage).not.toHaveBeenCalled();
+    expect(resolveServiceBindingsForIds).not.toHaveBeenCalled();
     expect(runStore.updateRunServices).not.toHaveBeenCalled();
-    expect(runner).not.toHaveBeenCalled();
+    run.cleanup();
   });
 
   it('does not persist approved Services when an added Service worktree cannot resolve', async () => {

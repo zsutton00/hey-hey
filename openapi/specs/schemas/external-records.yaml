@@ -1,0 +1,146 @@
+# External Records: durable, project-scoped pointers to provider-owned information.
+# Pointer and discovery fields only. Provider bodies, snapshots and history are never stored.
+
+ExternalRecordProvider:
+  type: string
+  enum:
+    - GITHUB
+  description: Provider that owns the referenced information. New providers add explicit members.
+
+ExternalRecordType:
+  type: string
+  enum:
+    - GITHUB_PULL_REQUEST
+    - GITHUB_ISSUE
+  description: Kind of provider-owned record the pointer references. New record types add explicit members.
+
+GitHubPullRequestLocator:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+    - repositoryName
+    - pullRequestNumber
+  properties:
+    type:
+      type: string
+      enum:
+        - GITHUB_PULL_REQUEST
+    repositoryName:
+      type: string
+      description: Full GitHub repository name in owner/repository form.
+    pullRequestNumber:
+      type: integer
+      minimum: 1
+      description: GitHub pull-request number.
+  description: Typed pointer to one GitHub pull request.
+
+GitHubIssueLocator:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+    - repositoryName
+    - issueNumber
+  properties:
+    type:
+      type: string
+      enum:
+        - GITHUB_ISSUE
+    repositoryName:
+      type: string
+      description: Full GitHub repository name in owner/repository form.
+    issueNumber:
+      type: integer
+      minimum: 1
+      description: GitHub issue number.
+  description: Typed pointer to one GitHub issue.
+
+ExternalRecordLocator:
+  oneOf:
+    - $ref: "#/GitHubPullRequestLocator"
+    - $ref: "#/GitHubIssueLocator"
+  discriminator:
+    propertyName: type
+    mapping:
+      GITHUB_PULL_REQUEST: "#/GitHubPullRequestLocator"
+      GITHUB_ISSUE: "#/GitHubIssueLocator"
+  description: Closed, provider-specific locator. Each provider record type is an explicit member.
+
+ExternalRecordDto:
+  type: object
+  additionalProperties: false
+  required:
+    - id
+    - organizationId
+    - projectId
+    - integrationId
+    - provider
+    - recordType
+    - externalIdentity
+    - sourceUrl
+    - displayLabel
+    - observedAt
+    - revision
+    - schemaVersion
+    - locator
+  properties:
+    id:
+      $ref: "./common.yaml#/ExternalRecordId"
+    organizationId:
+      $ref: "./common.yaml#/OrganizationId"
+    projectId:
+      $ref: "./common.yaml#/ProjectId"
+    integrationId:
+      type: string
+      format: uuid
+      description: Project integration through which the record is read.
+    provider:
+      $ref: "#/ExternalRecordProvider"
+    recordType:
+      $ref: "#/ExternalRecordType"
+    externalIdentity:
+      type: string
+      description: Provider-owned identity; with integration and record type it makes the record unique.
+    sourceUrl:
+      type: string
+      format: uri
+      description: Canonical location of the record at the provider.
+    displayLabel:
+      type: string
+      description: Short human-readable label used for discovery and navigation.
+    observedAt:
+      type: string
+      format: date-time
+      description: When Hey Hey last observed the record.
+    sourceUpdatedAt:
+      type: string
+      format: date-time
+      description: Provider-reported time of the observed change, when known.
+    revision:
+      type: string
+      description: Provider freshness token. Used only as cache context, never as content.
+    schemaVersion:
+      type: integer
+      minimum: 1
+      description: Version of the locator schema.
+    locator:
+      $ref: "#/ExternalRecordLocator"
+  description: Stable pointer and discovery envelope for one External Record.
+
+ExternalRecordListResponseDto:
+  type: object
+  additionalProperties: false
+  required:
+    - records
+    - nextCursor
+  properties:
+    records:
+      type: array
+      items:
+        $ref: "#/ExternalRecordDto"
+    nextCursor:
+      type: string
+      nullable: true
+      description: Opaque cursor for the next page, or null at the end.
+  description: One page of External Records matching the list/search filters.

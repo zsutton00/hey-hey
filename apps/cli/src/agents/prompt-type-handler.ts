@@ -484,6 +484,12 @@ export interface PromptTypeHandler<TPayload> {
   /** Receives the model-gated epistemic-calibration snippet (free-form conversational assistants). */
   epistemicCalibration?: true;
 
+  /**
+   * Receives guidance on showing visuals inside a reply. Only for interactive
+   * conversation handlers whose Turns can call `create_report`.
+   */
+  inlineVisualGuidance?: true;
+
   /** `userMessage` is an optional guide for this handler, so an empty body is valid. */
   allowsEmptyUserMessage?: true;
 
@@ -625,6 +631,9 @@ export interface PromptTypeHandler<TPayload> {
    */
   providerSessionStart?: 'inherit' | 'fresh';
 
+  /** Per-input override when a handler accepts both launches and conversational replies. */
+  resolveProviderSessionStart?(payload: unknown): 'inherit' | 'fresh';
+
   /**
    * Required iff `runnerKind === 'subagent'`. The runtime `SubAgent` class
    * reads this declarative bag to build the isolated Claude SDK session
@@ -665,6 +674,9 @@ export interface PromptTypeHandler<TPayload> {
    * uses what is saved. Asked on every Turn, before the payload is prepared.
    */
   resolveRuntime?(payload: TPayload): ImplementRuntimeSelection | undefined;
+
+  /** Revalidate durable authorization before reusing a provider session. */
+  validateProviderSessionResume?(run: AgenticSession, deps: PromptTypeHandlerDeps): Promise<void>;
 
   prepare?(
     run: AgenticSession,

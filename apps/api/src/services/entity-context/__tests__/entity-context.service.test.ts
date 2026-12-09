@@ -3732,6 +3732,46 @@ describe('EntityContextService', () => {
     // ── planContext + plan/stage as structural pivots ─────────────────────────
 
     describe('planContext', () => {
+      it.each([null, 'parent-feature'])(
+        'returns the structural Plan for a Task Monitor with Feature seed %s',
+        async (featureId) => {
+          const parentTaskId = 'source-plan';
+          const parentTask = {
+            id: parentTaskId,
+            name: 'Release plan',
+            type: 'PLAN',
+            status: 'ACTIVE',
+            parentTaskId: featureId,
+          };
+          (mockPrisma.db.task.findUnique as jest.Mock).mockResolvedValue({
+            id: entityId,
+            name: 'Release monitor',
+            type: 'TASK_MONITOR',
+            status: 'BACKLOG',
+            parentTaskId,
+            parentTask,
+          });
+
+          const placement = await (service as any).buildPlanContext(
+            'TASK',
+            entityId,
+          );
+
+          expect(placement).toEqual({
+            planContext: {
+              parentPlan: {
+                id: parentTaskId,
+                displayName: 'Release plan',
+                entityType: 'TASK',
+                taskType: 'PLAN',
+                status: 'ACTIVE',
+              },
+            },
+            planResidentFeatureSeedId: featureId,
+          });
+        },
+      );
+
       it('resolves a DesignDoc through its canonical Task owner', async () => {
         (mockPrisma.db.designDoc.findUnique as jest.Mock).mockResolvedValue({
           parentEntityType: 'TASK',

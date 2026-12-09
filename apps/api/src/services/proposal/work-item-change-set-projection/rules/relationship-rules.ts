@@ -13,6 +13,10 @@ import {
   type ProjectionState,
   type RelKey,
 } from '../projection-state';
+import {
+  MAX_WORKFLOW_MESSAGE_ORDER,
+  workflowMessageOrderSchema,
+} from '../../workflow-proposal-link.schema';
 import { projectedParentOf, type RequestFacts } from '../request-facts';
 
 const REFERENTIAL: IssueLayer = 'referential';
@@ -199,6 +203,44 @@ export const relationshipTransitionRoleRule: ProjectionRule<RefsScope> = {
         `relationships.${key}.transitionRole`,
         'transition_role_requires_flow_relationship',
         'A transition role is only allowed on STANDARD, CONDITIONAL, and LOOP relationships.',
+        'structural',
+      );
+    }
+  },
+};
+
+export const relationshipMessageOrderRule: ProjectionRule<RefsScope> = {
+  id: 'relationship.messageOrder',
+  appliesTo(facts) {
+    const refs = unique(
+      facts.relationshipOps
+        .filter((operation) => operation.setsMessageOrder)
+        .map(({ ref }) => ref),
+    );
+    return refs.length > 0 ? { refs } : null;
+  },
+  // Stored edges are hydrated by `relationship.existence`.
+  loads: () => [],
+  check(state, scope, ctx) {
+    for (const key of scope.refs) {
+      const edge = state.relationships.get(key);
+      if (!edge || edge.deleted || edge.messageOrder == null) continue;
+
+      if (!workflowMessageOrderSchema.safeParse(edge.messageOrder).success) {
+        ctx.addIssue(
+          `relationships.${key}.messageOrder`,
+          'message_order_out_of_range',
+          `Relationship ${key} has message order ${edge.messageOrder}; a message order must be a whole number from 1 to ${MAX_WORKFLOW_MESSAGE_ORDER}.`,
+          'structural',
+        );
+        continue;
+      }
+
+      if (FLOW_EDGE_TYPES.includes(edge.edgeType)) continue;
+      ctx.addIssue(
+        `relationships.${key}.messageOrder`,
+        'message_order_requires_flow_relationship',
+        'A message order is only allowed on STANDARD, CONDITIONAL, and LOOP relationships.',
         'structural',
       );
     }

@@ -13,17 +13,11 @@ interface CapsuleActionMockProps {
 interface DiscussModalMockProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (
-    prompt: string,
-    provider: string,
-    model: string | null,
-    reasoningEffort: string | null,
-    machineId: string,
-    fastMode?: boolean,
-  ) => void;
+  onSubmit: (submission: { prompt: string; sessionMethod?: string }) => void;
 }
 
 const mockLaunch = vi.fn();
+const mockModeLaunch = vi.fn();
 
 vi.mock("@hey-hey/ui-common/components", () => ({
   discussColor: "#2563EB",
@@ -45,9 +39,18 @@ vi.mock("@hey-hey/ui-common/components", () => ({
         <button
           type="button"
           data-testid="discuss-modal-submit"
-          onClick={() => onSubmit("draft some tasks", "CLAUDE", null, null, "svc-1")}
+          onClick={() => onSubmit({ prompt: "draft some tasks" })}
         >
           submit
+        </button>
+        <button
+          type="button"
+          data-testid="discuss-modal-submit-design"
+          onClick={() =>
+            onSubmit({ prompt: "design it", sessionMethod: "design" })
+          }
+        >
+          submit design
         </button>
         <button
           type="button"
@@ -58,6 +61,12 @@ vi.mock("@hey-hey/ui-common/components", () => ({
         </button>
       </div>
     ) : null,
+  useEntityConversationLauncher: () => ({
+    launch: mockModeLaunch,
+    isLoading: false,
+    error: null,
+    clearError: vi.fn(),
+  }),
   useFeatureTreeConversationLauncher: () => ({
     launch: mockLaunch,
     isLoading: false,
@@ -108,12 +117,30 @@ describe("DiscussFeatureTreeActionCapsule", () => {
     await waitFor(() => {
       expect(mockLaunch).toHaveBeenCalledTimes(1);
     });
-    expect(mockLaunch).toHaveBeenCalledWith("draft some tasks");
+    expect(mockLaunch).toHaveBeenCalledWith({ prompt: "draft some tasks" });
 
     // Modal closes after a successful launch.
     await waitFor(() => {
       expect(screen.queryByTestId("discuss-modal")).not.toBeInTheDocument();
     });
+  });
+
+  it("starts a chosen mode as a conversation about the project", async () => {
+    mockModeLaunch.mockResolvedValue(true);
+    renderComponent();
+
+    fireEvent.click(screen.getByTestId("capsule-action-discuss-feature-tree"));
+    fireEvent.click(screen.getByTestId("discuss-modal-submit-design"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("discuss-modal")).not.toBeInTheDocument();
+    });
+    expect(mockModeLaunch).toHaveBeenCalledWith({
+      prompt: "design it",
+      sessionMethod: "design",
+      context: { entityId: "project-1", entityType: "PROJECT" },
+    });
+    expect(mockLaunch).not.toHaveBeenCalled();
   });
 
   it("creates nothing when the modal is dismissed", () => {

@@ -26,6 +26,7 @@ import { diffWordsWithSpaceInlineAware } from "../../utils/inlineTokenDiff";
 import { calculateWordDiff } from "../../utils/textDiff";
 import type { DiffOperation } from "../../utils/textDiff";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
+import { Formula } from "../shared/math/MathCode";
 import { renderMentionNode } from "../shared/WorkflowMentionInlineRenderer";
 
 /** Snapshot names shared by all specialized comparisons in one review. */
@@ -450,6 +451,23 @@ const getOperationTestId = (
   return `${operationTestIdPrefix ?? "diff-operation"}-${operationIndex}`;
 };
 
+// A formula is many positioned boxes, which text-decoration either skips or
+// strikes one by one. A removed formula gets a single line across the whole.
+const removedFormulaSx = {
+  "& .katex": { position: "relative" },
+  "& .katex, & .katex *": { textDecoration: "none" },
+  "& .katex::after": {
+    content: '""',
+    position: "absolute",
+    // Overhangs and sits above the middle, so it is not mistaken for the bar
+    // of a fraction.
+    left: -3,
+    right: -3,
+    top: "38%",
+    borderTop: "1px solid currentColor",
+  },
+} as const;
+
 const inlineCodeSx = (theme: Theme) => ({
   backgroundColor:
     theme.palette.mode === "dark"
@@ -476,6 +494,14 @@ const renderInlineNodes = (
           <Box key={key} component="code" sx={inlineCodeSx}>
             {node.value}
           </Box>
+        );
+      case "math":
+        return (
+          <Formula
+            key={key}
+            source={node.value}
+            displayMode={node.displayMode}
+          />
         );
       case "mention":
         return (
@@ -522,7 +548,7 @@ const renderInlineNodes = (
 
 /**
  * Render the inline markdown that survives word-level diffing — inline code,
- * mentions, bold, italic, strikethrough — as styled nodes. Block markdown
+ * math, mentions, bold, italic, strikethrough — as styled nodes. Block markdown
  * (lists, headings, fenced blocks) is intentionally left as literal text: these
  * spots render individual word-diff fragments, which cannot carry block
  * structure (and those constructs render fully in the non-interactive views).
@@ -586,6 +612,7 @@ export const WordDiffText: React.FC<WordDiffTextProps> = ({
             sx={{
               color: getDiffTextColor(tone, theme.palette.mode),
               textDecoration: tone === "delete" ? "line-through" : "none",
+              ...(tone === "delete" ? removedFormulaSx : {}),
             }}
           >
             {renderInlineRichText(text, tone)}
@@ -659,6 +686,10 @@ const InteractiveDiffOperation: React.FC<InteractiveDiffOperationProps> = ({
               ? "line-through"
               : "none",
         opacity: decision === "rejected" ? 0.55 : 1,
+        // Struck exactly when the text decoration above is.
+        ...((tag === "del") !== (decision === "rejected")
+          ? removedFormulaSx
+          : {}),
         boxShadow:
           decision === "accepted"
             ? (theme) => `inset 0 0 0 1px ${theme.palette.success.main}`
@@ -947,6 +978,7 @@ const MarkdownDiffSegments: React.FC<MarkdownDiffSegmentsProps> = ({
                   ),
                   ...(isOld ? { textDecoration: "line-through" } : {}),
                 },
+                ...(isOld ? removedFormulaSx : {}),
                 "& [data-mention-token]": {
                   backgroundColor: `${getMentionDiffBackground(
                     isOld ? "delete" : "insert",
@@ -993,6 +1025,7 @@ const MarkdownDiffSegments: React.FC<MarkdownDiffSegmentsProps> = ({
                       theme.palette.mode,
                     ),
                     textDecoration: isInsert ? "none" : "line-through",
+                    ...(isInsert ? {} : removedFormulaSx),
                   }}
                 >
                   {renderInlineRichText(
@@ -1038,6 +1071,7 @@ const InlineMarkdownDiffOperations: React.FC<
               "& [data-mention-token]": {
                 backgroundColor: `${getMentionDiffBackground(tone, theme)} !important`,
               },
+              ...(tone === "delete" ? removedFormulaSx : {}),
             }),
       }}
     >

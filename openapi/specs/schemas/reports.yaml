@@ -161,6 +161,7 @@ ReportType:
     - EVAL_RUN
     - EVAL_ATTEMPT
     - EVAL_HUMAN_REVIEW
+    - INLINE_VISUAL
 
 ReportAudience:
   type: string
@@ -2035,6 +2036,27 @@ ReviewReportPayloadV3:
           items:
             $ref: "#/ReviewReportQuestion"
 
+ReviewReportCheckLeftForUser:
+  type: object
+  additionalProperties: false
+  required: [key, check, settledBy]
+  properties:
+    key:
+      type: string
+      maxLength: 64
+      pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+      description: Short stable name of the check.
+    check:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The check and why this environment cannot perform it.
+    settledBy:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What the user can do to verify it.
+
 ReviewReportPayloadV4:
   description: >
     The result of a Review: its task and criteria checks, a check of each
@@ -2067,9 +2089,17 @@ ReviewReportPayloadV4:
             wrote them. Empty when there are none. A criterion, outcome or
             requirement without evidence belongs in assessment as NO_EVIDENCE,
             and an established missing deliverable as NOT_MET. Missing, skipped
-            or failed checks belong in the reply's verification, not here.
+            or failed checks belong in the reply's verification, not here,
+            unless the request leaves only unperformable checks for the user.
           items:
             $ref: "#/ReviewReportDefectFinding"
+        checksLeftForUser:
+          type: array
+          description: >
+            Checks the run environment cannot perform, when the request leaves
+            them for the user.
+          items:
+            $ref: "#/ReviewReportCheckLeftForUser"
         questions:
           type: array
           description: >
@@ -2772,6 +2802,41 @@ CompetitiveAnalysisReportPayload:
             type: string
             minLength: 1
 
+InlineVisualReportPayload:
+  type: object
+  description: >
+    Payload for INLINE_VISUAL reports: a small, informal illustration an agent
+    places inside a reply. It is not a Mockup and is never reused as project
+    knowledge, so it carries no handoff summary. The HTML and CSS render in an
+    isolated document where scripts, links and external resources do not work.
+    Write inline SVG directly in `html`.
+  required:
+    - reportType
+    - fidelity
+    - html
+    - css
+  properties:
+    reportType:
+      type: string
+      enum:
+        - INLINE_VISUAL
+    fidelity:
+      type: string
+      description: >
+        `sketch` conveys a rough idea in the hand-drawn Mockup style.
+        `accurate` shows what the thing is meant to look like, with the
+        authored styling on a neutral base.
+      enum:
+        - sketch
+        - accurate
+    html:
+      type: string
+      minLength: 1
+      description: Body markup, including any inline SVG.
+    css:
+      type: string
+      description: Styles for the markup. May be empty.
+
 ReportPayload:
   oneOf:
     - $ref: "#/EvidencePipelineReportPayload"
@@ -2801,6 +2866,7 @@ ReportPayload:
     - $ref: "./eval-runs.yaml#/EvalRunReportPayload"
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
+    - $ref: "#/InlineVisualReportPayload"
   discriminator:
     propertyName: reportType
     mapping:
@@ -2831,6 +2897,7 @@ ReportPayload:
       EVAL_RUN: "./eval-runs.yaml#/EvalRunReportPayload"
       EVAL_ATTEMPT: "./eval-runs.yaml#/EvalAttemptReportPayload"
       EVAL_HUMAN_REVIEW: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
+      INLINE_VISUAL: "#/InlineVisualReportPayload"
 
 OtherReportPayload:
   oneOf:
@@ -2860,6 +2927,7 @@ OtherReportPayload:
     - $ref: "./eval-runs.yaml#/EvalRunReportPayload"
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
+    - $ref: "#/InlineVisualReportPayload"
 
 CreateReportEntityDto:
   type: object
@@ -3027,6 +3095,7 @@ CreateReportDtoOther:
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
+              INLINE_VISUAL,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -3370,6 +3439,7 @@ ReportDtoOther:
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
+              INLINE_VISUAL,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -3641,6 +3711,7 @@ ChangeWalkthroughStep:
       $ref: "#/ChangeWalkthroughExcerpt"
     explanation:
       type: string
+      description: How the code shown works, naming what it relies on by the job it does, without repeating what changed.
 ChangeWalkthroughChange:
   type: object
   required: [title, context, walkthrough, behavioralConsequence]
@@ -3733,7 +3804,7 @@ ChangeWalkthroughFlowStep:
     role:
       type: string
       minLength: 1
-      description: What the part does in the product, for a reader who does not know its name.
+      description: 'The job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.'
     bridgeBefore:
       type: string
       minLength: 1
@@ -3749,7 +3820,7 @@ ChangeWalkthroughFlowStep:
     whatChanged:
       type: string
       minLength: 1
-      description: Plain-language explanation of what changed in this part and why.
+      description: Only the difference from before in this part, and the reason for it.
     walkthrough:
       type: array
       minItems: 1

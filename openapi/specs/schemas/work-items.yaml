@@ -49,6 +49,18 @@ WorkItemSectionInput:
     order:
       type: integer
       description: Optional ordering index for rendering sections.
+    expectedContentRevision:
+      type: string
+      description: >
+        Optional version check for an update: the `contentRevision` the writer
+        read. When the stored section no longer has that revision, the whole
+        update is rejected with 409 `WORK_ITEM_SECTION_REVISION_CONFLICT`; read
+        the section again and reapply the change. Omit to write unconditionally.
+
+WorkItemSectionRevisionConflictCode:
+  type: string
+  enum:
+    - WORK_ITEM_SECTION_REVISION_CONFLICT
 
 ImageSectionContent:
   type: object
@@ -754,6 +766,11 @@ MaterializedWorkItemSection:
         materializedMarkdown:
           type: string
           description: Persisted markdown snapshot for the section.
+        contentRevision:
+          type: string
+          description: >
+            Opaque revision of the stored section content. Send it back as
+            `expectedContentRevision` to refuse a write based on an old copy.
         materializedProposalId:
           type: string
           pattern: "^(?:[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})?$"
@@ -842,6 +859,13 @@ TaskMonitorTerminalSupervisionPolicy:
         requests. Applies only with REQUIRE_REVIEW. Monitor-owned selected-run intent;
         it holds no session or Review evidence and never changes the task Agent
         Session's runtime. Absent means Review runs on the task Agent Session's runtime.
+    requireFullVerification:
+      type: boolean
+      deprecated: true
+      description: >
+        Retired and ignored: no monitor waits for the user over a check it cannot
+        perform. Accepted only so monitors saved with it still read and save; never
+        write it.
 
 TaskMonitorExecutionNodeLaunchConfiguration:
   type: object
@@ -973,6 +997,135 @@ TaskMonitorLaunchPolicy:
     terminalSupervision:
       $ref: "#/TaskMonitorTerminalSupervisionPolicy"
 
+TaskMonitorFollowUpKind:
+  type: string
+  enum:
+    - CHECK_TO_RUN
+    - PROBLEM_FOUND
+
+TaskMonitorFollowUpState:
+  type: string
+  enum:
+    - OPEN
+    - DONE
+    - DISMISSED
+    - CONVERTED
+
+TaskMonitorFollowUpEvidence:
+  type: object
+  additionalProperties: false
+  description: >
+    Short account of what showed the follow-up, pointing at the records that
+    hold the evidence. Their content stays on those records.
+  required:
+    - summary
+  properties:
+    summary:
+      type: string
+      minLength: 1
+    agentSessionId:
+      type: string
+      format: uuid
+    messageId:
+      type: string
+      format: uuid
+
+TaskMonitorFollowUp:
+  type: object
+  additionalProperties: false
+  description: >
+    A check to run or a problem found that deserves the user's attention but
+    does not hold the run. Once saved it cannot be removed or edited. While
+    OPEN it may point at, or stop pointing at, a pending Bug or Task proposal;
+    its only other change is from OPEN to DONE, DISMISSED or CONVERTED, after
+    which it cannot change again.
+  required:
+    - id
+    - kind
+    - summary
+    - whyNotBlocking
+    - settledBy
+    - sourceTaskId
+    - evidence
+    - state
+    - recordedAt
+  properties:
+    id:
+      type: string
+      minLength: 1
+      description: >
+        Opaque stable identity derived by the recorder from the follow-up's
+        source, so recording the same follow-up again yields the same id.
+        Unique within the monitor.
+    kind:
+      $ref: "#/TaskMonitorFollowUpKind"
+    summary:
+      type: string
+      minLength: 1
+      description: What the follow-up is.
+    whyNotBlocking:
+      type: string
+      minLength: 1
+    settledBy:
+      type: string
+      minLength: 1
+      description: What would settle it.
+    sourceTaskId:
+      type: string
+      format: uuid
+    evidence:
+      $ref: "#/TaskMonitorFollowUpEvidence"
+    state:
+      $ref: "#/TaskMonitorFollowUpState"
+    recordedAt:
+      type: string
+      format: date-time
+    resolvedAt:
+      type: string
+      format: date-time
+      description: >
+        Present exactly when state is DONE, DISMISSED or CONVERTED. For
+        CONVERTED, when the proposal that created the item was approved.
+    resolvedBy:
+      type: string
+      format: uuid
+      description: >
+        User who resolved it. Present exactly when state is DONE, DISMISSED or
+        CONVERTED. For CONVERTED, the user whose approval created the item.
+    proposalId:
+      type: string
+      format: uuid
+      description: >
+        The Bug or Task create proposal made from this follow-up. While OPEN it
+        marks the follow-up as proposed; several follow-ups may name the same
+        proposal. The proposal names the monitor among its influences
+        (entityType TASK, the monitor's id). When that proposal is approved,
+        every OPEN follow-up naming it becomes CONVERTED and keeps this id;
+        when it is rejected, they return to OPEN without it. Never present on
+        DONE or DISMISSED.
+    convertedItemId:
+      type: string
+      format: uuid
+      description: >
+        The Bug or Task created from this follow-up. Present exactly when state
+        is CONVERTED. The item's content stays on the item.
+    resolutionNote:
+      type: string
+      minLength: 1
+      pattern: "^[^\\r\\n]*$"
+      description: >
+        Optional one-line note the user gave when marking the follow-up DONE or
+        DISMISSED. Only on those states.
+
+TaskMonitorFollowUpRejectionCode:
+  type: string
+  enum:
+    - TASK_MONITOR_FOLLOW_UP_REMOVED
+    - TASK_MONITOR_FOLLOW_UP_CHANGED
+    - TASK_MONITOR_FOLLOW_UP_REOPENED
+    - TASK_MONITOR_FOLLOW_UP_DUPLICATE_ID
+    - TASK_MONITOR_FOLLOW_UP_INCONSISTENT_STATE
+
 TaskMonitorExecutionDefinition:
   type: object
   additionalProperties: false
@@ -1003,6 +1156,13 @@ TaskMonitorExecutionDefinition:
     cursor:
       type: integer
       minimum: 0
+    followUps:
+      type: array
+      description: >
+        Follow-ups saved on this monitor. Absent means none, including on every
+        monitor saved before follow-ups existed.
+      items:
+        $ref: "#/TaskMonitorFollowUp"
 
 # =============================================
 # Work Item Refinement Schema Definitions
@@ -1355,7 +1515,7 @@ WorkItemFinalizeResponse:
 
 DiagramKind:
   type: string
-  enum: [GENERAL, ARCHITECTURE, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW]
+  enum: [GENERAL, ARCHITECTURE, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW, SEQUENCE]
   default: GENERAL
 
 DiagramLevel:
@@ -1373,7 +1533,7 @@ DiagramMetadata:
     properties:
       kind:
         type: string
-        enum: [GENERAL, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW]
+        enum: [GENERAL, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW, SEQUENCE]
       level:
         type: string
         enum: [SYSTEM_CONTEXT, CONTAINER, COMPONENT, CODE]

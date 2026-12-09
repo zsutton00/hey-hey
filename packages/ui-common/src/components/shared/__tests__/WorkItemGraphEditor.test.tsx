@@ -166,6 +166,7 @@ const EditorHarness = ({
       organizationId="org"
       projectId="project"
       participation={null}
+      savedElements={[]}
       disabled={disabled}
     />
   );

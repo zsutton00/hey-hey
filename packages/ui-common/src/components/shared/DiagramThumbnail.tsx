@@ -11,6 +11,8 @@ import {
 import {
   getDiagramMetadata,
   hydrateWorkflowGraphEdges,
+  isSequenceDiagram,
+  SequenceThumbnail,
   WorkflowGraphThumbnail,
 } from "./WorkflowMentionInlineRenderer";
 
@@ -86,6 +88,17 @@ export const DiagramThumbnail: React.FC<DiagramThumbnailProps> = ({
     return (
       <VisualArtifactPreviewContent>
         <UxFlowThumbnail
+          height={VISUAL_ARTIFACT_PREVIEW_HEIGHT}
+          graphData={hydrateWorkflowGraphEdges(graphData)}
+        />
+      </VisualArtifactPreviewContent>
+    );
+  }
+
+  if (isSequenceDiagram(graphData)) {
+    return (
+      <VisualArtifactPreviewContent>
+        <SequenceThumbnail
           height={VISUAL_ARTIFACT_PREVIEW_HEIGHT}
           graphData={hydrateWorkflowGraphEdges(graphData)}
         />

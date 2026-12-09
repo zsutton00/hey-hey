@@ -1,6 +1,7 @@
 import {
   Box,
   ButtonBase,
+  Chip,
   MenuItem,
   Select,
   type Breakpoint,
@@ -13,6 +14,7 @@ import React from "react";
 export interface PaneToggleSegment<T extends string> {
   value: T;
   label: string;
+  count?: number;
   /** When set, the segment cannot be turned on, and this says why. */
   disabledReason?: string | null;
 }
@@ -24,6 +26,13 @@ export interface PaneToggleProps<T extends string> {
   ariaLabel: string;
   /** Below this width the control becomes a pick-one dropdown. */
   compactBelow?: Breakpoint;
+}
+
+function segmentLabel<T extends string>({
+  label,
+  count,
+}: PaneToggleSegment<T>) {
+  return count === undefined ? label : `${label} (${count})`;
 }
 
 export function PaneToggle<T extends string>({
@@ -78,7 +87,7 @@ export function PaneToggle<T extends string>({
               onChange([picked.value]);
             }
           }}
-          renderValue={() => shown.map((segment) => segment.label).join(" + ")}
+          renderValue={() => shown.map(segmentLabel).join(" + ")}
           inputProps={{ "aria-label": ariaLabel }}
           sx={{
             borderRadius: 2,
@@ -106,7 +115,7 @@ export function PaneToggle<T extends string>({
               disabled={Boolean(segment.disabledReason)}
               title={segment.disabledReason ?? undefined}
             >
-              {segment.label}
+              {segmentLabel(segment)}
             </MenuItem>
           ))}
         </Select>
@@ -135,6 +144,9 @@ export function PaneToggle<T extends string>({
         return (
           <ButtonBase
             key={segment.value}
+            aria-label={
+              segment.count === undefined ? undefined : segmentLabel(segment)
+            }
             aria-pressed={isOn}
             aria-disabled={isLastOn || unavailable}
             title={
@@ -188,6 +200,14 @@ export function PaneToggle<T extends string>({
               }}
             />
             {segment.label}
+            {segment.count !== undefined && (
+              <Chip
+                size="small"
+                color={isOn ? "primary" : "default"}
+                label={segment.count}
+                aria-hidden
+              />
+            )}
           </ButtonBase>
         );
       })}

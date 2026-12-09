@@ -9,13 +9,14 @@ import type { TaskResponseDto } from "../../api/api";
 import type { WorkItemExecutionStateResult } from "../../data/hooks/useWorkItemExecutionState";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
-export type TaskMonitorPane = "tasks" | "monitor" | "session";
+export type TaskMonitorPane = "tasks" | "monitor" | "session" | "followUps";
 
 /** Panes always appear in this order. */
 export const TASK_MONITOR_PANES: readonly TaskMonitorPane[] = [
   "tasks",
   "monitor",
   "session",
+  "followUps",
 ];
 
 export type TaskMonitorLifecycleCommand = "START" | "RESUME" | "PAUSE";
@@ -56,6 +57,8 @@ export interface TaskMonitorWorkspaceInput {
   startBlockedReason: string | null;
   layout: "wide" | "compact";
   choices: TaskMonitorWorkspaceChoices;
+  /** How many of the monitor's follow-ups are still open. */
+  openFollowUpCount: number;
 }
 
 /** Something only the user can resolve, or a reason the monitor cannot continue. */
@@ -141,6 +144,7 @@ const PANE_LABELS: Record<TaskMonitorPane, string> = {
   tasks: "Tasks",
   monitor: "Task Monitor",
   session: "Active Session",
+  followUps: "Follow-ups",
 };
 
 const JUDGMENT_WORK = new Set(["LAUNCH_JUDGMENT", "OUTCOME_JUDGMENT"]);
@@ -379,6 +383,9 @@ const layoutKeyOf = (status: TaskMonitorStatus): string => {
   return status.paused ? "paused" : "running";
 };
 
+const isFinished = (status: TaskMonitorStatus): boolean =>
+  status.kind === "completed" || status.kind === "halted";
+
 const needsJudgment = (status: TaskMonitorStatus): boolean =>
   (status.kind === "running" || status.kind === "halted") &&
   status.attention?.kind === "judgment";
@@ -387,29 +394,51 @@ const needsJudgment = (status: TaskMonitorStatus): boolean =>
 const defaultPanes = (
   status: TaskMonitorStatus,
   sessionEnabled: boolean,
+  openFollowUpCount: number,
 ): Record<TaskMonitorPane, boolean> => {
   if (status.kind === "setup") {
-    return { tasks: true, monitor: true, session: false };
+    return { tasks: true, monitor: true, session: false, followUps: false };
   }
   if (needsJudgment(status)) {
     // The question comes first; the task list collapses to its rail.
-    return { tasks: false, monitor: true, session: sessionEnabled };
+    return {
+      tasks: false,
+      monitor: true,
+      session: sessionEnabled,
+      followUps: false,
+    };
   }
   if (status.kind === "running") {
-    return { tasks: true, monitor: false, session: sessionEnabled };
+    return {
+      tasks: true,
+      monitor: false,
+      session: sessionEnabled,
+      followUps: false,
+    };
   }
-  return { tasks: true, monitor: false, session: false };
+  // A finished run shows its results beside what is still left for the user.
+  return {
+    tasks: true,
+    monitor: false,
+    session: false,
+    followUps: isFinished(status) && openFollowUpCount > 0,
+  };
 };
 
 const defaultCompactPane = (
   status: TaskMonitorStatus,
   sessionEnabled: boolean,
+  openFollowUpCount: number,
 ): TaskMonitorPane => {
   if (status.kind === "setup" || needsJudgment(status)) {
     return "monitor";
   }
   if (status.kind === "running" && sessionEnabled) {
     return "session";
+  }
+  // One pane fits, so what is still left for the user comes before the results.
+  if (isFinished(status) && openFollowUpCount > 0) {
+    return "followUps";
   }
   return "tasks";
 };
@@ -496,7 +525,7 @@ const capsuleOf = (
 
 /**
  * The whole Task Monitor workspace from its inputs: what the monitor needs,
- * which task is active, the lifecycle control, and the three pane buttons.
+ * which task is active, the lifecycle control, and the pane buttons.
  * Every button, banner and pane renders from this result.
  */
 export function resolveTaskMonitorWorkspaceState(
@@ -539,11 +568,16 @@ export function resolveTaskMonitorWorkspaceState(
     tasks: null,
     monitor: null,
     session: sessionReason,
+    followUps: null,
   };
 
   const layoutKey = layoutKeyOf(status);
   const applies = choices.layoutKey === layoutKey;
-  const defaults = defaultPanes(status, sessionReason === null);
+  const defaults = defaultPanes(
+    status,
+    sessionReason === null,
+    input.openFollowUpCount,
+  );
   const open = (pane: TaskMonitorPane): boolean =>
     enabled[pane] === null &&
     ((applies ? choices.panes[pane] : undefined) ?? defaults[pane]);
@@ -553,7 +587,11 @@ export function resolveTaskMonitorWorkspaceState(
   const compactPane =
     chosenCompact && enabled[chosenCompact] === null
       ? chosenCompact
-      : defaultCompactPane(status, sessionReason === null);
+      : defaultCompactPane(
+          status,
+          sessionReason === null,
+          input.openFollowUpCount,
+        );
 
   const panes = TASK_MONITOR_PANES.map((pane): TaskMonitorPaneButton => ({
     pane,

@@ -1,3 +1,5 @@
+import type { UpdateTaskDto } from '@hey-hey/contracts/api/models';
+import { assertWorkItemSectionRevision } from '../tasks/work-item-section-revision';
 import { ReadVisibilityService } from 'src/read-restriction/read-visibility.service';
 import type {
   ProposalReviewNoteDto,
@@ -400,6 +402,31 @@ export class ProposalService {
       : dto;
   }
 
+  private async assertSectionRevisionsCurrent(
+    tx: AnyTransactionClient,
+    dto: StampedCreateProposalDto,
+  ): Promise<void> {
+    if (dto.targetEntityType !== 'TASK' || dto.action !== 'UPDATE') {
+      return;
+    }
+    const { sections } = dto.updates as UpdateTaskDto;
+    for (const { key, expectedContentRevision } of sections ?? []) {
+      if (expectedContentRevision === undefined) {
+        continue;
+      }
+      const stored = await tx.taskSection.findUnique({
+        where: { taskId_key: { taskId: dto.targetEntityId!, key } },
+        select: { materializedMarkdown: true },
+      });
+      assertWorkItemSectionRevision({
+        taskId: dto.targetEntityId!,
+        key,
+        expectedContentRevision,
+        storedContent: stored?.materializedMarkdown,
+      });
+    }
+  }
+
   async create(
     organizationId: OrganizationId,
     projectId: ProjectId,
@@ -516,6 +543,9 @@ export class ProposalService {
             projectId,
             tx,
           );
+          // Refuse an out-of-date write before anything is saved for it. The
+          // write itself checks again under the row lock.
+          await this.assertSectionRevisionsCurrent(tx, stampedDto);
 
           const preparedDto = await this.prepareTaskMutationRequirements(
             stampedDto,

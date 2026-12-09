@@ -39,6 +39,8 @@ components:
         - conversation.updated
         - design_doc.archived
         - design_doc.created
+        - external_record.created
+        - external_record.updated
         - design_doc.restored
         - design_doc.updated
         - design_doc.status_changed
@@ -409,8 +411,7 @@ components:
             context.
       additionalProperties: false
     MentionCreatedEventPayload:
-      description:
-        Emitted when a mention is added to an entity body or message.
+      description: Emitted when a mention is added to an entity body or message.
         Producer contract — mention.created and mention.removed are
         always derived from an explicit prior-vs-new diff of the
         mentions persisted on the source entity. Producers MUST
@@ -525,8 +526,7 @@ components:
                 - DESIGN_DOC
             conversationId:
               $ref: "./common.yaml#/ConversationId"
-              description:
-                Optional. Set when the removal has a conversation context.
+              description: Optional. Set when the removal has a conversation context.
             entityId:
               type: string
               description: Identifier of the previously-mentioned entity.
@@ -1999,6 +1999,66 @@ components:
                 - help.content_changed
             payload:
               "$ref": "#/components/schemas/HelpContentChangedEventPayload"
+    ExternalRecordEvents:
+      oneOf:
+        - "$ref": "#/components/schemas/ExternalRecordCreatedEvent"
+        - "$ref": "#/components/schemas/ExternalRecordUpdatedEvent"
+    ExternalRecordCreatedEventPayload:
+      type: object
+      required: [payloadType, organizationId, projectId, externalRecord]
+      properties:
+        payloadType:
+          type: string
+          enum: [external_record.created]
+        organizationId:
+          "$ref": "./common.yaml#/OrganizationId"
+        projectId:
+          "$ref": "./common.yaml#/ProjectId"
+        externalRecord:
+          "$ref": "./external-records.yaml#/ExternalRecordDto"
+      additionalProperties: false
+    ExternalRecordCreatedEvent:
+      type: object
+      required: [id, type, aggregateId, payload]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [external_record.created]
+        aggregateId:
+          "$ref": "./common.yaml#/ExternalRecordId"
+        payload:
+          "$ref": "#/components/schemas/ExternalRecordCreatedEventPayload"
+    ExternalRecordUpdatedEventPayload:
+      type: object
+      required: [payloadType, organizationId, projectId, externalRecord]
+      properties:
+        payloadType:
+          type: string
+          enum: [external_record.updated]
+        organizationId:
+          "$ref": "./common.yaml#/OrganizationId"
+        projectId:
+          "$ref": "./common.yaml#/ProjectId"
+        externalRecord:
+          "$ref": "./external-records.yaml#/ExternalRecordDto"
+      additionalProperties: false
+    ExternalRecordUpdatedEvent:
+      type: object
+      required: [id, type, aggregateId, payload]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [external_record.updated]
+        aggregateId:
+          "$ref": "./common.yaml#/ExternalRecordId"
+        payload:
+          "$ref": "#/components/schemas/ExternalRecordUpdatedEventPayload"
     DesignDocEvents:
       description: Union of all design doc event envelopes.
       oneOf:
@@ -2252,16 +2312,44 @@ components:
             payload:
               "$ref": "#/components/schemas/ProjectStatusChangedEventPayload"
     ProjectDeletedEventPayload:
-      allOf:
-        - "$ref": "#/components/schemas/ExecutionContext"
-        - type: object
-          required:
-            - deletedAt
-          properties:
-            deletedAt:
-              type: string
-              format: date-time
-          additionalProperties: false
+      type: object
+      required: [payloadType, organizationId, projectId, deletedAt]
+      properties:
+        payloadType:
+          type: string
+          enum: [project.deleted]
+        organizationId:
+          "$ref": "./common.yaml#/OrganizationId"
+        projectId:
+          "$ref": "./common.yaml#/ProjectId"
+        requestId:
+          "$ref": "./common.yaml#/RequestId"
+        workflowId:
+          "$ref": "./common.yaml#/WorkflowId"
+        nodeId:
+          type: string
+          description: Identifier for the workflow node that produced the event.
+        conversationId:
+          allOf:
+            - "$ref": "./common.yaml#/ConversationId"
+          nullable: true
+        userId:
+          "$ref": "./common.yaml#/UserId"
+        messageId:
+          "$ref": "./common.yaml#/MessageId"
+        userMessage:
+          "$ref": "#/components/schemas/FlowUserMessage"
+        correlationId:
+          type: string
+        causationId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
     ProjectDeletedEvent:
       allOf:
         - "$ref": "#/components/schemas/ProjectEventEnvelope"
@@ -2942,6 +3030,8 @@ components:
           queue.llm_initiative_creation: "#/components/schemas/LlmInitiativeCreationQueueEventPayload"
           system: "#/components/schemas/SystemEventPayload"
           message_processor.error: "#/components/schemas/MessageProcessorErrorEventPayload"
+          external_record.created: "#/components/schemas/ExternalRecordCreatedEventPayload"
+          external_record.updated: "#/components/schemas/ExternalRecordUpdatedEventPayload"
           design_doc.created: "#/components/schemas/DesignDocCreatedEventPayload"
           design_doc.updated: "#/components/schemas/DesignDocUpdatedEventPayload"
           design_doc.content_changed: "#/components/schemas/DesignDocContentChangedEventPayload"
@@ -4205,6 +4295,35 @@ components:
               type: string
             baseSha:
               type: string
+        issue:
+          type: object
+          additionalProperties: false
+          required:
+            - id
+            - number
+            - title
+            - state
+            - htmlUrl
+            - authorLogin
+            - createdAt
+          properties:
+            id:
+              type: integer
+              format: int64
+            number:
+              type: integer
+            title:
+              type: string
+            state:
+              type: string
+            htmlUrl:
+              type: string
+              format: uri
+            authorLogin:
+              type: string
+            createdAt:
+              type: string
+              format: date-time
         acceptedAt:
           type: string
           format: date-time

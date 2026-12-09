@@ -123,6 +123,8 @@ const WORKFLOW_ABOUT_TYPE_TO_ENTITY_TYPE: Readonly<
   designdoc: EntityType.DesignDoc,
   'design-doc': EntityType.DesignDoc,
   feature: EntityType.Task,
+  external_record: EntityType.ExternalRecord,
+  'external-record': EntityType.ExternalRecord,
   goal: EntityType.Task,
   implementation_hint: EntityType.ImplementationHint,
   implementationhint: EntityType.ImplementationHint,
@@ -175,7 +177,7 @@ const requireRunEntityScope = (
   return { ...entity };
 };
 
-const assertConversationSubjectMatchesRun = async (
+export const assertConversationSubjectMatchesRun = async (
   run: AgenticSession,
   workflowAboutReader: WorkflowAboutReader,
   promptDeps: PromptTypeHandlerDeps,
@@ -302,6 +304,7 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
   public readonly launchEntity = 'required';
   public readonly implementationReadiness = 'none';
   public readonly graphResearchGuidance = true;
+  public readonly inlineVisualGuidance = true;
   public readonly epistemicCalibration = true;
   public readonly projectAssistant = {
     allowEdgeUpdates: false,
@@ -363,7 +366,7 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
   public onInvalidCompletion = completionResponseHooks.onInvalidCompletion;
   public onComplete = completionResponseHooks.onComplete;
 
-  private readonly workflowAboutReader: WorkflowAboutReader;
+  public readonly workflowAboutReader: WorkflowAboutReader;
 
   public constructor(dependencies: EntityConversationHandlerDependencies) {
     this.workflowAboutReader = new WorkflowAboutReader({
@@ -470,6 +473,10 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
     session,
     payload,
   }: ResolveAdditionalAllowedToolsArgs<LocalEntityConversationPromptPayload>) {
+    if (session.entity?.entityType === EntityType.ExternalRecord) {
+      return [...ENTITY_CONVERSATION_ALLOWED_TOOLS, 'get_external_record_current_source'];
+    }
+
     const durableTaskScope = readDurableTaskScope(session);
     const taskType =
       payload?.entity?.taskType ??
