@@ -25,7 +25,7 @@ import type {
 import type { LocalCreateRunPayload } from '../../../shared/agent-bridge-contract/contract';
 import type { LocalRunContextMetadata } from '../../../shared/agent-bridge-contract/run-context';
 
-export const INPUT_QUEUE_SCHEMA_VERSION_V21 = 20;
+export const INPUT_QUEUE_SCHEMA_VERSION_V21 = 21;
 
 /**
  * Decoded JSON never carries `undefined`, so optional keys are exactly absent. This restates

@@ -5421,11 +5421,10 @@ export class Run {
           turnId: turn.turnId,
           promptType: turn.handler.promptType,
           terminalOutcome: turn.terminalOutcome,
-          ...(failureReason ? { failureReason } : {}),
           completedAssistantMessageId: turn.completedAssistantMessageId,
           reports: finalizedReports.map(({ reportId, reportType }) => ({ reportId, reportType })),
           settledAt: new Date().toISOString(),
-          failureReason: turn.failureReason,
+          failureReason: turn.failureReason ?? failureReason,
         });
       }
       if (this.activeTurnInput)
@@ -6236,14 +6235,15 @@ export class Run {
       input,
       payload: preparedPayload ?? input.payload,
     });
-    const browserMcpMount = session.inert || handler.leanRuntimeProfile
-      ? undefined
-      : await this.browserMcpAccess?.mount(
-          this.runId,
-          this.projectId,
-          turnId,
-          inlineResultAllowance,
-        );
+    const browserMcpMount =
+      session.inert || handler.leanRuntimeProfile
+        ? undefined
+        : await this.browserMcpAccess?.mount(
+            this.runId,
+            this.projectId,
+            turnId,
+            inlineResultAllowance,
+          );
     const platformMcpAdditionalAllowedTools = Array.from(
       new Set([
         ...(handler.additionalAllowedTools ?? []),

@@ -89,6 +89,7 @@ import {
 } from "./taskMonitorStartReadiness";
 import {
   NO_TASK_MONITOR_CHOICES,
+  isCurrentExecution,
   resolveTaskMonitorWorkspaceState,
   type TaskMonitorLifecycleCommand,
   type TaskMonitorPane,
@@ -381,6 +382,7 @@ export const TaskMonitorWorkspace = ({
   const startIntent = useRef(false);
   const [choices, setChoices] = useState<TaskMonitorWorkspaceChoices>(
     NO_TASK_MONITOR_CHOICES,
+    isCurrentExecution,
   );
   const [bindingCommand, setBindingCommand] =
     useState<TaskMonitorLifecycleCommand | null>(null);
@@ -419,6 +421,7 @@ export const TaskMonitorWorkspace = ({
   const words = monitorWords(display);
   const usesCoordinator =
     monitorKind?.supervision?.type !== "DIRECT_ACCEPTANCE";
+  const resultsPane = monitorShowsVerdicts(display) && !usesCoordinator;
   const coordinator = useTaskMonitorCoordinatorConversation({
     organizationId,
     projectId,
@@ -468,11 +471,14 @@ export const TaskMonitorWorkspace = ({
       savingSetting: isSavingSetting,
       readiness,
       catalogLoading: isStartCatalogLoading,
-      coordinatorLoaded: coordinatorSession !== null,
+      coordinatorLoaded:
+        monitorKind !== undefined &&
+        (!usesCoordinator || Boolean(coordinatorSession)),
     }),
     layout: compactLayout ? "compact" : "wide",
     choices,
     openFollowUpCount,
+    resultsPane,
   });
   const { status, layoutKey } = state;
   const setup = status.kind === "setup";
@@ -710,6 +716,7 @@ export const TaskMonitorWorkspace = ({
   const retainedMonitor =
     executionState.status === "retained" ? executionState : null;
   const snapshot = retainedMonitor?.state.projection;
+  const currentExecution = isCurrentExecution(executionState);
 
   const selectNode = (taskId: string) => {
     setChoices((previous) => ({
@@ -1049,7 +1056,14 @@ export const TaskMonitorWorkspace = ({
               compactBelow={SIDE_BY_SIDE_BREAKPOINT}
               segments={state.panes.map((button) => ({
                 value: button.pane,
-                label: button.label,
+                label:
+                  button.pane === "tasks" && resultsPane
+                    ? words.itemsTitle
+                    : button.pane === "monitor" && resultsPane
+                      ? setup
+                        ? words.monitor
+                        : "Results"
+                      : button.label,
                 count:
                   button.pane === "followUps" ? openFollowUpCount : undefined,
                 disabledReason: button.disabledReason,
@@ -1071,7 +1085,9 @@ export const TaskMonitorWorkspace = ({
               }}
             />
           </Box>
-          <TaskMonitorActiveTaskLine state={state} nodes={nodes} />
+          {!resultsPane && (
+            <TaskMonitorActiveTaskLine state={state} nodes={nodes} />
+          )}
         </Stack>
         <TaskMonitorStatusBanner state={state} />
         {coordinatorError || operationalErrorMessage ? (
@@ -1171,10 +1187,16 @@ export const TaskMonitorWorkspace = ({
                   organizationId={organizationId}
                   projectId={projectId}
                   monitorId={monitorId}
-                  machineId={retainedMonitor?.ownerMachineId ?? null}
+                  machineId={
+                    currentExecution
+                      ? (retainedMonitor?.ownerMachineId ?? null)
+                      : null
+                  }
                   definition={definition}
                   nodes={nodes}
-                  actions={snapshot?.nodeActions ?? []}
+                  actions={
+                    currentExecution ? (snapshot?.nodeActions ?? []) : []
+                  }
                   doneWithFailures={
                     snapshot?.execution.lifecycle === "DONE_WITH_FAILURES"
                   }
