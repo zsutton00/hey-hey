@@ -133,6 +133,68 @@ test('a changed, truncated or oversized installer never reaches the publisher ch
   }
 });
 
+const githubChannel = new URL(
+  'https://github.com/owner/repo/releases/download/windows-latest/releases.json',
+);
+const githubInstaller =
+  'https://github.com/owner/repo/releases/download/windows-latest/HeyHey-Setup-1.4.0-win32-x64.exe';
+
+/** GitHub answers release downloads with a redirect to its asset host; fetch reports the end. */
+function githubServer(files: Record<string, unknown>, assetHost: string): typeof fetch {
+  return async (input) => {
+    const body = files[String(input)];
+    if (body === undefined) {
+      return new Response('missing', { status: 404 });
+    }
+    const response = new Response(
+      Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body),
+    );
+    Object.defineProperty(response, 'url', { value: `${assetHost}/asset?token=redirected` });
+    return response;
+  };
+}
+
+async function stageFromGitHub(t: TestContext, metadata: unknown, assetHost: string) {
+  const offered = offeredDesktopUpdate(githubChannel, '1.3.0', { currentRelease: '1.4.0' });
+  assert.ok(offered);
+  return stageWindowsInstaller(offered, {
+    directory: await stagingDirectory(t),
+    fetch: githubServer(
+      { [offered.feed.href]: metadata, [githubInstaller]: installerBytes },
+      assetHost,
+    ),
+    verifyPublisher: async () => undefined,
+  });
+}
+
+test('a GitHub release is staged through its download redirect, within its own release', async (t) => {
+  const assets = 'https://release-assets.githubusercontent.com';
+  const staged = await stageFromGitHub(
+    t,
+    releaseFeed(target({ url: githubInstaller })),
+    assets,
+  );
+  assert.deepEqual(await readFile(staged), installerBytes);
+
+  const otherReleases = [
+    'https://github.com/owner/repo/releases/download/windows-v1.4.0/HeyHey-Setup-1.4.0-win32-x64.exe',
+    'https://github.com/owner/repo/releases/download/mac-latest/HeyHey-Setup-1.4.0-win32-x64.exe',
+    'https://github.com/other/repo/releases/download/windows-latest/HeyHey-Setup-1.4.0-win32-x64.exe',
+  ];
+  for (const url of otherReleases) {
+    assert.equal(
+      await refusal(stageFromGitHub(t, releaseFeed(target({ url })), assets)),
+      'UPDATE_LOCATION_UNTRUSTED',
+    );
+  }
+  assert.equal(
+    await refusal(
+      stageFromGitHub(t, releaseFeed(target({ url: githubInstaller })), 'http://insecure.example.com'),
+    ),
+    'UPDATE_LOCATION_UNTRUSTED',
+  );
+});
+
 test('an untrusted publisher discards the installer and the update never installs', async (t) => {
   const offered = offeredDesktopUpdate(channel, '1.3.0', { currentRelease: '1.4.0' });
   assert.ok(offered);

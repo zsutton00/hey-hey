@@ -3,12 +3,16 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { offeredDesktopUpdate, stageWindowsInstaller } from '../src/desktop-update.ts';
-import { publishRelease, writeReleaseMetadata } from '../scripts/windows-channel.mjs';
+import {
+  publishGitHubRelease,
+  publishRelease,
+  writeReleaseMetadata,
+} from '../scripts/windows-channel.mjs';
 
 const STAGING = 'https://staging.example.com/desktop/windows/releases.json';
 const PRODUCTION = 'https://example.com/desktop/windows/releases.json';
@@ -28,6 +32,7 @@ async function candidate(root: string, version: string, bytes = `installer ${ver
     join(directory, 'build.json'),
     JSON.stringify({
       version,
+      revision: 'abc123',
       platform: 'win32-x64',
       installer,
       sha256: createHash('sha256').update(bytes).digest('hex'),
@@ -221,4 +226,116 @@ test('metadata is generated only for an installer that matches its build record'
   await assert.rejects(writeReleaseMetadata(signed, STAGING, join(root, 'out')), {
     code: 'UPDATE_DIGEST_MISMATCH',
   });
+});
+
+const REPO = 'owner/repo';
+
+/** GitHub at the boundary: releases hold named assets, served at public download URLs. */
+function github() {
+  const releases = new Map<string, Map<string, Buffer>>();
+  const calls: string[][] = [];
+  const failures = { replacement: '' };
+  const gh = async (args: string[]) => {
+    calls.push(args);
+    const [, action, tag] = args;
+    if (action === 'list') {
+      return JSON.stringify([...releases.keys()]);
+    }
+    if (action === 'upload' && args.includes('--clobber') && basename(args[3]!) === failures.replacement) {
+      // gh deletes the old asset before it uploads the new one.
+      releases.get(tag!)!.delete(basename(args[3]!));
+      failures.replacement = '';
+      throw new Error('upload interrupted');
+    }
+    if (action === 'view') {
+      const assets = releases.get(tag!);
+      if (!assets) {
+        throw new Error('release not found');
+      }
+      return JSON.stringify([...assets.keys()]);
+    }
+    const files = args.filter((arg, i) => i > 2 && !arg.startsWith('--') && args[i - 1] !== '--repo' && args[i - 1] !== '--target' && args[i - 1] !== '--title' && args[i - 1] !== '--notes');
+    if (action === 'create') {
+      releases.set(tag!, new Map());
+    }
+    for (const file of files) {
+      releases.get(tag!)!.set(basename(file), await readFile(file));
+    }
+    return '';
+  };
+  const fetcher: typeof fetch = async (input) => {
+    const [tag, name] = String(input).replace(`https://github.com/${REPO}/releases/download/`, '').split('/');
+    const bytes = releases.get(tag!)?.get(name!);
+    return bytes ? new Response(new Uint8Array(bytes)) : new Response('not found', { status: 404 });
+  };
+  return { releases, calls, failures, gh, fetch: fetcher };
+}
+
+const latest = (hub: ReturnType<typeof github>) => hub.releases.get('windows-latest')!;
+
+test('a GitHub publish ends with the pointer and never touches the repository latest or tags', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+
+  assert.equal(await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, hub), '1.4.0');
+
+  assert.deepEqual([...hub.releases.get('windows-v1.4.0')!.keys()].sort(), [
+    'HeyHey-Setup-1.4.0-win32-x64.exe',
+    'releases-1.4.0.json',
+  ]);
+  const uploaded = hub.calls.filter((c) => c[1] === 'upload' && c[2] === 'windows-latest');
+  assert.deepEqual(
+    uploaded.map((c) => basename(c[3]!)),
+    ['HeyHey-Setup-1.4.0-win32-x64.exe', 'releases-1.4.0.json', 'HeyHey-Setup-win32-x64.exe', 'releases.json'],
+  );
+  const created = hub.calls.filter((c) => c[1] === 'create');
+  assert.ok(created.length === 2 && created.every((c) => c.includes('--latest=false')));
+  assert.ok(hub.calls.every((c) => !c.some((arg) => arg === '--latest' || arg === '--latest=true')));
+  assert.deepEqual(latest(hub).get('HeyHey-Setup-win32-x64.exe'), latest(hub).get('HeyHey-Setup-1.4.0-win32-x64.exe'));
+
+  const served = JSON.parse(latest(hub).get('releases.json')!.toString());
+  assert.equal(served.currentRelease, '1.4.0');
+  assert.equal(
+    served.releases[0].updateTo.url,
+    `https://github.com/${REPO}/releases/download/windows-latest/HeyHey-Setup-1.4.0-win32-x64.exe`,
+  );
+});
+
+test('a GitHub publish refuses older versions and changed bytes, and an identical rerun changes nothing', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, hub);
+  const pointer = latest(hub).get('releases.json')!;
+
+  const before = hub.calls.length;
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, hub);
+  assert.deepEqual(latest(hub).get('releases.json'), pointer);
+  assert.ok(hub.calls.slice(before).every((c) => c[1] !== 'create'));
+
+  const older = hub.calls.length;
+  await assert.rejects(publishGitHubRelease(await candidate(root, '1.3.0'), REPO, hub), {
+    code: 'RELEASE_DOWNGRADE',
+  });
+  await assert.rejects(
+    publishGitHubRelease(await candidate(root, '1.4.0', 'different bytes'), REPO, hub),
+    { code: 'RELEASE_CONFLICT' },
+  );
+  assert.ok(hub.calls.slice(older).every((c) => c[1] === 'view' || c[1] === 'list'));
+  assert.deepEqual(latest(hub).get('releases.json'), pointer);
+});
+
+test('an interrupted pointer replacement is never mistaken for a first publish', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, hub);
+
+  hub.failures.replacement = 'releases.json';
+  await assert.rejects(publishGitHubRelease(await candidate(root, '1.5.0'), REPO, hub));
+  assert.equal(latest(hub).has('releases.json'), false);
+
+  await assert.rejects(publishGitHubRelease(await candidate(root, '1.3.0'), REPO, hub), {
+    code: 'RELEASE_DOWNGRADE',
+  });
+  // The pointer comes back at the newest durable release, never an older one.
+  assert.equal(JSON.parse(latest(hub).get('releases.json')!.toString()).currentRelease, '1.5.0');
 });

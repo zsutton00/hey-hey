@@ -11,7 +11,13 @@
  *     metadata, confirms both are retrievable at their public URLs, then atomically advances the
  *     pointer. A retry with identical files succeeds; different bytes under a published name, or
  *     a version older than the channel serves, are refused and the pointer is left alone.
+ *
+ *   node windows-channel.mjs publish-github CANDIDATE_DIRECTORY OWNER/REPO
+ *     Publishes the production channel on GitHub: windows-v<version> holds the release, then the
+ *     windows-latest release gets the installer and pinned metadata, the fixed-name installer
+ *     and, last, the pointer. Never creates a tag of the product or marks any release latest.
  */
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   constants,
@@ -21,7 +27,20 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { copyFile, link, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -169,8 +188,8 @@ async function placeImmutable(source, channelDirectory, name) {
 }
 
 /** Fetches a published file and confirms the channel serves exactly the expected bytes. */
-async function confirmRetrievable(fetcher, url, size, sha256) {
-  const response = await fetcher(url, { cache: 'no-store', redirect: 'error' });
+async function confirmRetrievable(fetcher, url, size, sha256, redirect = 'error') {
+  const response = await fetcher(url, { cache: 'no-store', redirect });
   if (!response.ok) {
     throw refusal('RELEASE_NOT_RETRIEVABLE', `${url} returned HTTP ${response.status}.`);
   }
@@ -256,6 +275,207 @@ export async function publishRelease(releaseDirectory, channelDirectory, channel
   return 'advanced';
 }
 
+const LATEST_TAG = 'windows-latest';
+const LATEST_INSTALLER = 'HeyHey-Setup-win32-x64.exe';
+
+function runGh(args) {
+  return new Promise((done, fail) => {
+    execFile('gh', args, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) {
+        fail(Object.assign(new Error(`gh ${args.slice(0, 2).join(' ')} failed: ${stderr.trim()}`), error));
+        return;
+      }
+      done(stdout);
+    });
+  });
+}
+
+/** The asset names of a release, or null when the release does not exist. */
+async function releaseAssets(gh, repository, tag) {
+  try {
+    const out = await gh(['release', 'view', tag, '--repo', repository, '--json', 'assets', '--jq', '[.assets[].name]']);
+    return JSON.parse(out);
+  } catch (error) {
+    if (/release not found/i.test(error.message)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** The bytes GitHub serves publicly at a name, or undefined when there is none. */
+async function publicBytes(fetcher, url) {
+  const response = await fetcher(url, { cache: 'no-store', redirect: 'follow' });
+  if (response.status === 404) {
+    return undefined;
+  }
+  if (!response.ok) {
+    throw refusal('RELEASE_NOT_RETRIEVABLE', `${url} returned HTTP ${response.status}.`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/** The highest version with a `windows-v<version>` release. Those releases are never replaced. */
+async function versionFloor(gh, repository) {
+  const out = await gh(['release', 'list', '--repo', repository, '--limit', '1000', '--json', 'tagName', '--jq', '[.[].tagName]']);
+  let floor;
+  for (const tag of JSON.parse(out)) {
+    const version = /^windows-v(.+)$/.exec(tag)?.[1];
+    if (!version) {
+      continue;
+    }
+    try {
+      if (floor === undefined || compareReleaseVersions(version, floor) > 0) {
+        floor = version;
+      }
+    } catch {
+      // A tag that is not a release version cannot raise the floor.
+    }
+  }
+  return floor;
+}
+
+/**
+ * Refuses a version below what the channel has served. The floor is the pointer's version or the
+ * newest `windows-v<version>` release, so a lost pointer cannot be mistaken for a first publish.
+ * A missing pointer under a higher floor is restored from that release's pinned metadata first.
+ */
+async function refuseDowngrade(context, version) {
+  const { fetcher, gh, repository, base, channel, work } = context;
+  const bytes = await publicBytes(fetcher, channel);
+  const floor = await versionFloor(gh, repository);
+  const served = bytes ? pointerVersion(JSON.parse(bytes.toString('utf8'))) : undefined;
+  const highest = [served, floor].reduce((a, b) =>
+    a === undefined || (b !== undefined && compareReleaseVersions(b, a) > 0) ? b : a,
+  );
+  if (highest === undefined || compareReleaseVersions(version, highest) >= 0) {
+    return;
+  }
+  if (!bytes) {
+    const previous = await publicBytes(fetcher, `${base}/windows-v${floor}/${pinnedMetadataName(floor)}`);
+    if (previous) {
+      const restored = join(work, CHANNEL_POINTER);
+      await writeFile(restored, previous);
+      await gh(['release', 'upload', LATEST_TAG, restored, '--repo', repository]);
+    }
+  }
+  throw refusal('RELEASE_DOWNGRADE', `${LATEST_TAG} has served ${highest}; ${version} is older.`);
+}
+
+/** Replaces a live asset only when its public bytes differ: replacement deletes before it uploads. */
+async function replaceLive(context, path, name) {
+  const { fetcher, gh, repository, base } = context;
+  const local = await readFile(path);
+  const live = await publicBytes(fetcher, `${base}/${LATEST_TAG}/${name}`);
+  if (live && live.equals(local)) {
+    return;
+  }
+  await gh(['release', 'upload', LATEST_TAG, path, '--repo', repository, '--clobber']);
+}
+
+/**
+ * Publishes a signed candidate to the GitHub channel. Every versioned file is checked against what
+ * is already public before anything is uploaded, files go up one at a time, and the pointer goes
+ * last, so installed apps are never offered a release whose files cannot be downloaded.
+ */
+export async function publishGitHubRelease(candidateDirectory, repository, options = {}) {
+  const fetcher = options.fetch ?? fetch;
+  const gh = options.gh ?? runGh;
+  const base = `https://github.com/${repository}/releases/download`;
+  const channelUrl = `${base}/${LATEST_TAG}/${CHANNEL_POINTER}`;
+  const channel = channelPointerUrl(channelUrl);
+
+  const build = JSON.parse(await readFile(join(candidateDirectory, 'build.json'), 'utf8'));
+  if (typeof build.revision !== 'string' || !build.revision) {
+    throw refusal('UPDATE_METADATA_INVALID', 'build.json names no source revision.');
+  }
+  const work = await mkdtemp(join(tmpdir(), 'heyhey-windows-github-'));
+  try {
+    const files = join(work, 'release');
+    const target = await writeReleaseMetadata(candidateDirectory, channelUrl, files);
+    const { version } = target;
+    const installerName = windowsInstallerName(version);
+    const metadataName = pinnedMetadataName(version);
+    const versionTag = `windows-v${version}`;
+
+    const context = { fetcher, gh, repository, base, channel, work };
+    await refuseDowngrade(context, version);
+
+    const versionAssets = await releaseAssets(gh, repository, versionTag);
+    const latestAssets = await releaseAssets(gh, repository, LATEST_TAG);
+
+    // A retry reuses the published metadata, whose publication date is the first attempt's.
+    const publishedMetadata = await publicBytes(fetcher, `${base}/${LATEST_TAG}/${metadataName}`) ??
+      (await publicBytes(fetcher, `${base}/${versionTag}/${metadataName}`));
+    if (publishedMetadata) {
+      const published = parseReleaseFeed(JSON.parse(publishedMetadata.toString('utf8')), channel)
+        .releases[0].updateTo;
+      if (published.size !== target.size || published.sha256 !== target.sha256) {
+        throw refusal('RELEASE_CONFLICT', `${metadataName} is already published for different bytes.`);
+      }
+      await writeFile(join(files, metadataName), publishedMetadata);
+    }
+
+    const installerPath = join(files, installerName);
+    const metadataPath = join(files, metadataName);
+    const genericPath = join(files, LATEST_INSTALLER);
+    await copyFile(installerPath, genericPath);
+
+    // Different bytes under a published name stop everything, before the first upload.
+    const versioned = [
+      [installerPath, installerName],
+      [metadataPath, metadataName],
+    ];
+    for (const [path, name] of versioned) {
+      const local = sha256Bytes(await readFile(path));
+      for (const [tag, assets] of [[versionTag, versionAssets], [LATEST_TAG, latestAssets]]) {
+        if (assets?.includes(name)) {
+          const bytes = await publicBytes(fetcher, `${base}/${tag}/${name}`);
+          if (!bytes || sha256Bytes(bytes) !== local) {
+            throw refusal('RELEASE_CONFLICT', `${name} in ${tag} is already published with different content.`);
+          }
+        }
+      }
+    }
+
+    const notes = `Windows x64 build of commit ${build.revision}.`;
+    if (versionAssets === null) {
+      await gh(['release', 'create', versionTag, '--repo', repository, '--target', build.revision, '--latest=false', '--title', `Hey Hey for Windows ${version}`, '--notes', notes, installerPath, metadataPath]);
+    } else {
+      for (const [path, name] of versioned) {
+        if (!versionAssets.includes(name)) {
+          await gh(['release', 'upload', versionTag, path, '--repo', repository]);
+        }
+      }
+    }
+
+    if (latestAssets === null) {
+      await gh(['release', 'create', LATEST_TAG, '--repo', repository, '--target', build.revision, '--latest=false', '--title', 'Hey Hey for Windows (current)', '--notes', 'Download and update files for the current Windows app.']);
+    }
+    for (const [path, name] of versioned) {
+      if (!latestAssets?.includes(name)) {
+        await gh(['release', 'upload', LATEST_TAG, path, '--repo', repository]);
+      }
+    }
+    await confirmRetrievable(fetcher, new URL(installerName, channel), target.size, target.sha256, 'follow');
+    const metadataBytes = await readFile(metadataPath);
+    await confirmRetrievable(fetcher, new URL(metadataName, channel), metadataBytes.length, sha256Bytes(metadataBytes), 'follow');
+
+    // The fixed-name installer is the website's download; it always holds the newest release.
+    await replaceLive(context, genericPath, LATEST_INSTALLER);
+    await confirmRetrievable(fetcher, new URL(LATEST_INSTALLER, channel), target.size, target.sha256, 'follow');
+
+    await refuseDowngrade(context, version);
+    const pointerPath = join(work, CHANNEL_POINTER);
+    await copyFile(metadataPath, pointerPath);
+    await replaceLive(context, pointerPath, CHANNEL_POINTER);
+    await confirmRetrievable(fetcher, channel, metadataBytes.length, sha256Bytes(metadataBytes), 'follow');
+    return version;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 async function main([command, ...args]) {
   if (command === 'metadata' && args.length === 3) {
     const target = await writeReleaseMetadata(resolve(args[0]), args[1], resolve(args[2]));
@@ -269,11 +489,17 @@ async function main([command, ...args]) {
     console.log(`Channel ${args[2]}: pointer ${outcome}.`);
     return;
   }
+  if (command === 'publish-github' && args.length === 2 && /^[\w.-]+\/[\w.-]+$/.test(args[1])) {
+    const version = await publishGitHubRelease(resolve(args[0]), args[1]);
+    console.log(`${LATEST_TAG} now serves ${version}.`);
+    return;
+  }
   throw new Error(
     [
       'Usage:',
       `  node ${basename(import.meta.filename)} metadata CANDIDATE_DIRECTORY CHANNEL_URL NEW_RELEASE_DIRECTORY`,
       `  node ${basename(import.meta.filename)} publish RELEASE_DIRECTORY CHANNEL_DIRECTORY CHANNEL_URL`,
+      `  node ${basename(import.meta.filename)} publish-github CANDIDATE_DIRECTORY OWNER/REPO`,
     ].join('\n'),
   );
 }

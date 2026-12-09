@@ -164,8 +164,14 @@ async function fetchOk(
   signal: AbortSignal,
   what: string,
 ): Promise<{ response: Response; body: ReadableStream<Uint8Array> }> {
-  // Release files are served directly by the channel; a redirect could leave its origin.
-  const response = await fetcher(url, { cache: 'no-store', redirect: 'error', signal });
+  // GitHub answers release downloads with a redirect to its file host. Integrity comes from the
+  // metadata's size and SHA-256 and the signer check, so only a downgrade to HTTP is refused.
+  const response = await fetcher(url, { cache: 'no-store', redirect: 'follow', signal });
+  if (response.url && new URL(response.url).protocol !== 'https:') {
+    throw failure('UPDATE_LOCATION_UNTRUSTED', `The ${what} was served over an insecure link.`, {
+      status: response.status,
+    });
+  }
   const body = response.body;
   if (!response.ok || !body) {
     throw failure('UPDATE_UNAVAILABLE', `The ${what} could not be downloaded.`, {

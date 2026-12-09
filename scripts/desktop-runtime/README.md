@@ -114,20 +114,14 @@ workflow still runs the automated installer lifecycle checks on the test-signed
 build.
 
 The artifact `heyhey-windows-candidate-VERSION-win32-x64` is kept for 90 days.
-It holds the candidate encrypted to the owner's artifact certificate (a
-`.tar.cms` archive) and a readable `candidate.json`. The archive contains:
+It holds the signed candidate:
 
 - the signed setup EXE;
-- `build.json` (version, source revision and installer SHA-256);
+- `build.json` (version, source revision, update channel and installer SHA-256);
 - the finalized runtime manifest;
 - `signatures.json` (publisher, issuer, timestamp authority and SHA-256 of the
   setup executable);
 - the Windows SDK verification transcript for the setup executable.
-
-`candidate.json` repeats the build record and adds the run, the SHA-256 of the
-archive and of the tar inside it, and the publisher, so promotion can match the
-retained bytes before decrypting. Decrypt with
-`openssl cms -decrypt -binary -inform DER -in ARCHIVE -inkey KEY -out candidate.tar`.
 
 For the interactive pass on Windows 10 and 11 x64, sign in with a standard
 account on a clean machine. Check the downloaded installer's SHA-256 against

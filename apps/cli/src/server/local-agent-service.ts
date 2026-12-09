@@ -406,8 +406,18 @@ export class LocalAgentService {
   ): Promise<CliReadRunContextUsageResult> {
     const history = run.session.provider_session_history ?? [];
     const resolvedProviderSessionId = providerSessionId ?? run.contextProviderSessionId();
+    const selection = {
+      requestId,
+      runId: run.runId,
+      requestedProviderSessionId: providerSessionId ?? null,
+      resolvedProviderSessionId: resolvedProviderSessionId ?? null,
+      currentProviderSessionId: run.session.provider_session_id ?? null,
+      historyLength: history.length,
+      hasLiveRunner: Boolean(run.runner),
+      provider: run.session.provider,
+    };
     if (!resolvedProviderSessionId) {
-      this.logger.debug('local.service.context_usage.provider_session_missing');
+      this.logger.warn('local.service.context_usage.provider_session_missing', selection);
       throw new Error('The persisted Run has no provider session for context usage.');
     }
     if (
@@ -415,11 +425,11 @@ export class LocalAgentService {
       providerSessionId !== run.session.provider_session_id &&
       !history.some((entry) => entry.providerSessionId === providerSessionId)
     ) {
-      this.logger.debug('local.service.context_usage.provider_session_rejected');
+      this.logger.warn('local.service.context_usage.provider_session_rejected', selection);
       throw new Error('The selected provider session does not belong to the persisted Run.');
     }
 
-    this.logger.debug('local.service.context_usage.read_started');
+    this.logger.info('local.service.context_usage.read_started', selection);
     const [contextData, cost] = await Promise.all([
       this.readSelectedContext(run, resolvedProviderSessionId, requestId),
       this.readSelectedCost(run, resolvedProviderSessionId),
@@ -441,29 +451,49 @@ export class LocalAgentService {
       cliVersion,
     };
     let path = run.runner ? 'live' : 'resume';
-    this.logger.debug('local.service.context_usage.context_started', { ...fields, path });
+    this.logger.info('local.service.context_usage.context_started', { ...fields, path });
     try {
       try {
-        return run.runner
+        const contextData = run.runner
           ? await run.runner.getContextUsage(providerSessionId)
-          : await this.readContextByResume(run, providerSessionId);
+          : await this.readContextByResume(run, providerSessionId, fields);
+        this.logger.info('local.service.context_usage.context_succeeded', {
+          ...fields,
+          path,
+          durationMs: Date.now() - startedAt,
+        });
+        return contextData;
       } catch (error) {
-        if (!(error instanceof AgentSessionRunnerError) || error.code !== 'NO_ACTIVE_SESSION') {
+        const fallback =
+          error instanceof AgentSessionRunnerError && error.code === 'NO_ACTIVE_SESSION';
+        this.logger.info('local.service.context_usage.context_attempt_failed', {
+          ...fields,
+          path,
+          willFallBackToResume: fallback,
+          ...describeError(error),
+        });
+        if (!fallback) {
           throw error;
         }
         path = 'resume_fallback';
-        this.logger.debug('local.service.context_usage.context_resume_fallback', {
+        this.logger.info('local.service.context_usage.context_resume_fallback', {
           ...fields,
           errorCode: error.code,
         });
-        return await this.readContextByResume(run, providerSessionId);
+        const contextData = await this.readContextByResume(run, providerSessionId, fields);
+        this.logger.info('local.service.context_usage.context_succeeded', {
+          ...fields,
+          path,
+          durationMs: Date.now() - startedAt,
+        });
+        return contextData;
       }
     } catch (error) {
-      this.logger.debug('local.service.context_usage.context_failed', {
+      this.logger.warn('local.service.context_usage.context_failed', {
         ...fields,
         path,
-        errorType: error instanceof Error ? error.name : 'unknown',
-        errorCode: error instanceof AgentSessionRunnerError ? error.code : undefined,
+        durationMs: Date.now() - startedAt,
+        ...describeError(error),
       });
       throw error;
     } finally {
@@ -473,8 +503,12 @@ export class LocalAgentService {
     }
   }
 
-  private readContextByResume(run: Run, providerSessionId: string) {
-    this.logger.debug('local.service.context_usage.context_resume_started');
+  private readContextByResume(
+    run: Run,
+    providerSessionId: string,
+    fields: Record<string, unknown>,
+  ) {
+    this.logger.info('local.service.context_usage.context_resume_started', fields);
     return this.requireSessionRunnerFacade().readContextUsageByResume(
       run.session,
       providerSessionId,
@@ -495,8 +529,11 @@ export class LocalAgentService {
       });
       this.logger.debug('local.service.context_usage.cost_completed', { state: cost.state });
       return cost;
-    } catch {
-      this.logger.debug('local.service.context_usage.cost_failed');
+    } catch (error) {
+      this.logger.warn('local.service.context_usage.cost_failed', {
+        providerSessionId,
+        ...describeError(error),
+      });
       return unavailableProviderSessionCost(
         'adapter_error',
         'The session cost adapter failed while reading the selected provider session.',
@@ -555,4 +592,13 @@ export class LocalAgentService {
   public ensureRunForMonitor(input: EnsureRunForMonitorInput): Promise<MonitorRunEnsuredResponse> {
     return this.monitorRunIdentityService.ensureRunForMonitor(input);
   }
+}
+
+// Log fields that name why a Context read step failed.
+function describeError(error: unknown) {
+  return {
+    errorName: error instanceof Error ? error.name : typeof error,
+    errorMessage: error instanceof Error ? error.message : String(error),
+    errorCode: error instanceof AgentSessionRunnerError ? error.code : undefined,
+  };
 }
