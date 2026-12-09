@@ -3,6 +3,7 @@ import {
   ModalWorkOwner,
 } from "@hey-hey/ui-common/components/Modals";
 import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
+import { getWorkItemSectionPath } from "../../utils/workItemSectionPath";
 import { getBuiltInWorkItemIconKey } from "@hey-hey/ui-common/utils";
 import {
   ProjectStatus,
@@ -135,19 +136,6 @@ function serviceToNode(service: ServiceDto): ExplorerNode {
     updatedAt: service.updatedAt ? new Date(service.updatedAt) : undefined,
     createdAt: service.createdAt ? new Date(service.createdAt) : undefined,
   };
-}
-
-function getWorkItemSectionPath(typeKey: string, projectId: string): string {
-  switch (typeKey) {
-    case WORK_ITEM_TYPE_KEYS.Feature:
-      return `/projects/${projectId}/features`;
-    case WORK_ITEM_TYPE_KEYS.Goal:
-      return `/projects/${projectId}/goals`;
-    case "PLAN":
-      return `/projects/${projectId}/plans`;
-    default:
-      return `/projects/${projectId}/collections/${typeKey}`;
-  }
 }
 
 function getProjectPath(

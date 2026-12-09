@@ -15,6 +15,7 @@ export { EntityNodeStatusChip } from "./EntityNodeStatusChip";
 export * from "./EntityEvidenceBrowser";
 export * from "./EntityHoverCard";
 export * from "./EntityPreview";
+export { WithHoverPreview, type HoverPreviewTarget } from "./WithHoverPreview";
 export * from "./MetadataDisclosure";
 export * from "./MarkdownRenderer";
 export * from "./HtmlCssSectionRenderer";

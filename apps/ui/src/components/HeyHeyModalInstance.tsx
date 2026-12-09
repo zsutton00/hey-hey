@@ -102,34 +102,36 @@ export function HeyHeyModalInstance({
     switch (currentModal.type) {
       case ModalType.ADVANCED_SEARCH: {
         const { type: _type, browseTabs, ...searchConfig } = currentModal;
+        // Quick access keeps one size across its tabs; plain search grows
+        // when it has results.
+        const expanded = browseTabs || searchHasContent;
         return (
           <Dialog
-            workTitle="Search"
+            workTitle={browseTabs ? t("quickAccess.title") : "Search"}
             open
             onClose={closeModal}
             fullScreen={isPhone}
-            maxWidth={searchHasContent ? "lg" : "md"}
+            maxWidth={expanded ? "lg" : "md"}
             fullWidth
             slotProps={{
               paper: {
                 sx: {
-                  height: isPhone
-                    ? undefined
-                    : searchHasContent
-                      ? "80vh"
-                      : undefined,
+                  height: isPhone ? undefined : expanded ? "80vh" : undefined,
                   transition: "all 0.2s ease",
                 },
               },
             }}
           >
-            <SearchInputsSurface sx={{ height: "100%" }}>
+            {/* Explicit, so a heading inside a tab cannot replace it. */}
+            {browseTabs && (
+              <DialogTitle sx={{ pb: 0 }}>{t("quickAccess.title")}</DialogTitle>
+            )}
+            <SearchInputsSurface sx={{ height: "100%", minHeight: 0 }}>
               {browseTabs ? (
                 <SearchModalTabs
                   config={searchConfig}
                   projectId={projectId}
                   onClose={closeModal}
-                  onHasContent={setSearchHasContent}
                 />
               ) : (
                 <AdvancedSearch
