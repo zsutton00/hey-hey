@@ -43,7 +43,6 @@ export interface UseLaunchAgentSessionResult {
    * outcome. The prepared session and Conversation are kept.
    */
   retryAfterTerminalOutcome: () => void;
-  resetLaunch: () => void;
   /** Starts a separate session on the next launch. */
   resetLaunch: () => void;
 }

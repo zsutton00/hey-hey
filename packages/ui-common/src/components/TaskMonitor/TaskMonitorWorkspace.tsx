@@ -382,7 +382,6 @@ export const TaskMonitorWorkspace = ({
   const startIntent = useRef(false);
   const [choices, setChoices] = useState<TaskMonitorWorkspaceChoices>(
     NO_TASK_MONITOR_CHOICES,
-    isCurrentExecution,
   );
   const [bindingCommand, setBindingCommand] =
     useState<TaskMonitorLifecycleCommand | null>(null);
@@ -1184,6 +1183,7 @@ export const TaskMonitorWorkspace = ({
               {(definition.executionPlan.some((node) => node.outcome) ||
                 (snapshot?.nodeActions?.length ?? 0) > 0) && (
                 <TaskMonitorNodeOutcomes
+                  display={display}
                   organizationId={organizationId}
                   projectId={projectId}
                   monitorId={monitorId}
