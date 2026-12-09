@@ -1376,7 +1376,7 @@ export const TaskMonitorWorkspace = ({
               organizationId={organizationId}
               monitorId={monitorId}
               windowActions={{
-                "Start session": setSessionFollowUps,
+                Discuss: setSessionFollowUps,
                 "Create Bug": (items) =>
                   setWorkItemRequest({ type: "BUG", followUps: items }),
                 "Create Task": (items) =>

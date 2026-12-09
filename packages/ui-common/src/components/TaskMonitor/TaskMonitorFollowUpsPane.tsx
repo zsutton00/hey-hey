@@ -45,7 +45,7 @@ type ResolutionTarget = { id: string } | { ids: readonly string[] };
 export type FollowUpResolutionInput = ResolutionTarget &
   Pick<TaskMonitorFollowUpResolutionRequest, "state" | "resolutionNote">;
 
-const WINDOW_ACTIONS = ["Start session", "Create Bug", "Create Task"] as const;
+const WINDOW_ACTIONS = ["Discuss", "Create Bug", "Create Task"] as const;
 type WindowAction = (typeof WINDOW_ACTIONS)[number];
 
 export interface TaskMonitorFollowUpsPaneProps {
@@ -169,6 +169,7 @@ function FollowUpCard({
   selected,
   onSelect,
   actions,
+  onDiscuss,
   resolver,
   resolverLoading,
 }: {
@@ -180,6 +181,7 @@ function FollowUpCard({
   selected: boolean;
   onSelect: (checked: boolean) => void;
   actions: readonly SelectionAction[];
+  onDiscuss?: () => void;
   resolver: string | null;
   resolverLoading: boolean;
 }) {
@@ -277,6 +279,17 @@ function FollowUpCard({
             data-testid="task-monitor-follow-up-state"
           />
         )}
+        {open && onDiscuss ? (
+          <Button
+            size="small"
+            disabled={disabled}
+            onClick={onDiscuss}
+            sx={{ minWidth: 0, py: 0, px: 1 }}
+            data-testid="task-monitor-follow-up-discuss"
+          >
+            Discuss
+          </Button>
+        ) : null}
         {open ? (
           <FollowUpActions disabled={disabled} actions={actions} />
         ) : null}
@@ -436,20 +449,24 @@ export function TaskMonitorFollowUpsPane({
       return {
         label,
         onClick:
-          !saving && openWindow && items.every(isSelectableFollowUp)
+          !saving &&
+          openWindow &&
+          items.length > 0 &&
+          items.every(isSelectableFollowUp)
             ? () => openWindow(items)
             : undefined,
       };
     });
     actions.push({
       label: "Dismiss",
-      onClick: saving
-        ? undefined
-        : () => {
-            setErrorMessage(null);
-            setNote("");
-            setDismissTarget(target);
-          },
+      onClick:
+        saving || items.length === 0
+          ? undefined
+          : () => {
+              setErrorMessage(null);
+              setNote("");
+              setDismissTarget(target);
+            },
     });
     return actions;
   }
@@ -457,6 +474,7 @@ export function TaskMonitorFollowUpsPane({
   function card(
     followUp: TaskMonitorFollowUp,
     actions: readonly SelectionAction[],
+    onDiscuss?: () => void,
   ) {
     const resolver = members.find(
       ({ userId }) => userId === followUp.resolvedBy,
@@ -480,6 +498,7 @@ export function TaskMonitorFollowUpsPane({
           )
         }
         actions={actions}
+        onDiscuss={onDiscuss}
         resolver={resolver ?? null}
         resolverLoading={membersLoading}
       />
@@ -513,9 +532,16 @@ export function TaskMonitorFollowUpsPane({
         </Typography>
       ) : null}
       <SelectionBar
-        count={selected.length}
+        selectedCount={selected.length}
+        selectableCount={eligible.length}
+        onToggleAll={() =>
+          setSelectedIds(
+            selected.length === eligible.length
+              ? []
+              : eligible.map(({ id }) => id),
+          )
+        }
         actions={actionsFor(selected, { ids: selected.map(({ id }) => id) })}
-        onClear={() => setSelectedIds([])}
       />
       {Object.entries(groups).map(([taskId, items]) => (
         <Stack key={taskId} spacing={1} component="section">
@@ -523,19 +549,27 @@ export function TaskMonitorFollowUpsPane({
             {sourceTaskName(nodes, taskId) ?? "Source task unavailable"} ·{" "}
             {items.length} open
           </Typography>
-          {items.map((item) =>
-            card(item, [
-              ...actionsFor([item], { id: item.id }),
-              {
-                label: "Mark done",
-                onClick: () =>
-                  void resolve({
-                    id: item.id,
-                    state: TaskMonitorFollowUpState.Done,
-                  }),
-              },
-            ]),
-          )}
+          {items.map((item) => {
+            const itemActions = actionsFor([item], { id: item.id });
+            const discuss = itemActions.find(
+              ({ label }) => label === "Discuss",
+            );
+            return card(
+              item,
+              [
+                ...itemActions.filter(({ label }) => label !== "Discuss"),
+                {
+                  label: "Mark done",
+                  onClick: () =>
+                    void resolve({
+                      id: item.id,
+                      state: TaskMonitorFollowUpState.Done,
+                    }),
+                },
+              ],
+              discuss?.onClick,
+            );
+          })}
         </Stack>
       ))}
       {resolved.length > 0 && (
