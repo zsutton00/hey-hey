@@ -22,7 +22,7 @@ export type {
 
 import { BadRequestException } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
@@ -98,6 +98,12 @@ export class QueryProposalsDto {
   @IsOptional()
   @IsUUID()
   validationSessionId?: string;
+
+  @ApiPropertyOptional({ type: [String], format: 'uuid' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
+  @IsUUID(undefined, { each: true })
+  conversationIds?: string[];
 
   @ApiPropertyOptional({ format: 'date-time' })
   @IsOptional()

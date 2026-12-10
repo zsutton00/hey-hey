@@ -1,12 +1,13 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
-import type {
-  PaginatedProposalsResponse,
-  ProposalResponseDto,
-  ProposalType,
-  ProposalAction,
+import chunk from "lodash/chunk.js";
+import {
   ProposalStatus,
-  TargetEntityType,
-  WorkItemTypeRole,
+  type PaginatedProposalsResponse,
+  type ProposalResponseDto,
+  type ProposalType,
+  type ProposalAction,
+  type TargetEntityType,
+  type WorkItemTypeRole,
 } from "../../api";
 import { proposalsClient } from "../../clients/serviceClients";
 import { captureRequestOptions } from "../core/requestInitiator";
@@ -142,6 +143,63 @@ export function proposalsQueryOptions(
           proposals.length,
         ),
       };
+    },
+  });
+}
+
+/** Repeated query values the API parses reliably as one list. */
+const CONVERSATIONS_PER_READ = 20;
+const PENDING_PAGE_SIZE = 100;
+const PENDING_REFRESH_MS = 15_000;
+
+/**
+ * Every proposal still waiting for review that was made in the given
+ * conversations. Polled, because only approvals and group changes are pushed.
+ */
+export function pendingConversationProposalsQueryOptions(
+  organizationId: string,
+  projectId: string,
+  conversationIds: readonly string[],
+) {
+  return queryOptions({
+    ...dataLayerQueryPolicy,
+    queryKey: [
+      ...proposalKeys.lists(organizationId, projectId),
+      "pending-in-conversations",
+      conversationIds,
+    ] as const,
+    refetchInterval: PENDING_REFRESH_MS,
+    queryFn: async ({ signal }): Promise<ProposalResponseDto[]> => {
+      const readBatch = async (
+        batch: string[],
+        offset: number,
+      ): Promise<ProposalResponseDto[]> => {
+        const response = await proposalsClient.listProposals(
+          {
+            organizationId,
+            projectId,
+            conversationIds: batch,
+            status: ProposalStatus.Draft,
+            limit: PENDING_PAGE_SIZE,
+            offset,
+          },
+          { ...captureRequestOptions(), signal },
+        );
+        const page = response.data.data;
+        const proposals = page?.data ?? [];
+        const next = offset + proposals.length;
+        if (proposals.length === 0 || next >= (page?.total ?? 0)) {
+          return proposals;
+        }
+        return [...proposals, ...(await readBatch(batch, next))];
+      };
+
+      const batches = await Promise.all(
+        chunk([...conversationIds], CONVERSATIONS_PER_READ).map((batch) =>
+          readBatch(batch, 0),
+        ),
+      );
+      return batches.flat();
     },
   });
 }

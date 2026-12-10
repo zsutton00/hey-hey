@@ -1,7 +1,14 @@
 import type { ApolloClient } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axios from "axios";
 import { http, HttpResponse } from "msw";
@@ -17,6 +24,9 @@ import {
   ProposalType,
   TargetEntityType,
   type CreateProposalRequestDto,
+  type ProposalResponseDto,
+  ProposalGroupLifecycle,
+  ProposalStatus,
   TaskMonitorFollowUpState,
   WorkItemSectionRevisionConflictCode,
   WorkStatus,
@@ -40,6 +50,10 @@ vi.mock("../../../contexts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../contexts")>()),
   useAuth: () => ({ user: { id: USER_ID } }),
   TrackingProvider: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../../../contexts/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../contexts/AuthContext")>()),
+  useAuth: () => ({ user: { id: USER_ID } }),
 }));
 vi.mock("../useTaskMonitorSessionReports", () => ({
   useTaskMonitorCoordinatorConversation: () => ({
@@ -70,6 +84,7 @@ const TASK_ID = "11111111-1111-4111-8111-111111111111";
 const PROPOSAL_ID = "99999999-9999-4999-8999-999999999999";
 const SESSION_ID = "44444444-4444-4444-8444-444444444444";
 const FEATURE_ID = "55555555-5555-4555-8555-555555555555";
+const INBOX_TASK_ID = "33333333-3333-4333-8333-333333333333";
 
 const machine: MachineDto = {
   machineId: "machine-1",
@@ -147,6 +162,14 @@ const items = (): FakeWorkItem[] => [
   {
     id: TASK_ID,
     name: "Add a notifications bell",
+    type: "STANDARD",
+    parentTaskId: FEATURE_ID,
+    status: WorkStatus.Active,
+    serviceRelations: [],
+  },
+  {
+    id: INBOX_TASK_ID,
+    name: "Add an Inbox tab",
     type: "STANDARD",
     parentTaskId: FEATURE_ID,
     status: WorkStatus.Active,
@@ -295,6 +318,10 @@ describe("Task Monitor Follow-ups pane", () => {
           }),
       ),
       http.get("*/api/v1/machines", () => ok({ machines: [machine] })),
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/proposals",
+        () => ok({ data: [], total: 0, limit: 100, offset: 0 }),
+      ),
       http.post(
         "*/organizations/:organizationId/projects/:projectId/work-items/execution-state\\:batch",
         () => ok({ items: [{ workItemId: MONITOR_ID, result: "MISSING" }] }),
@@ -839,6 +866,62 @@ describe("Task Monitor Follow-ups pane", () => {
     );
   });
 
+  it("shows a follow-up from several Tasks under each Task, in its own group first, and offers each to work on", async () => {
+    const user = userEvent.setup();
+    const base = definitionWith([
+      followUp("bell-only"),
+      followUp("shared", {
+        addedEvidence: [
+          { sourceTaskId: INBOX_TASK_ID, summary: "Seen again in the inbox" },
+        ],
+        updatedAt: "2026-12-07T01:00:00.000Z",
+      }),
+    ]);
+    stored.definition = {
+      ...base,
+      executionPlan: [
+        ...base.executionPlan,
+        {
+          ...base.executionPlan[0]!,
+          taskId: INBOX_TASK_ID,
+          agentSessionId: undefined,
+        },
+      ],
+    };
+    renderMonitor();
+    const pane = await showFollowUps(user);
+
+    const groups = await within(pane).findAllByTestId(
+      "task-monitor-follow-up-group",
+    );
+    expect(groups.map((group) => group.dataset.group)).toEqual([
+      "several-tasks",
+      TASK_ID,
+    ]);
+    expect(groups[0]).toHaveTextContent("Several Tasks · 1 open");
+    const shared = cardFor(pane, "shared");
+    expect(
+      await within(
+        within(shared).getByTestId("task-monitor-follow-up-source"),
+      ).findAllByRole("link"),
+    ).toHaveLength(2);
+    expect(
+      within(shared).getByTestId("task-monitor-follow-up-source"),
+    ).toHaveTextContent("Add a notifications bell, Add an Inbox tab");
+    expect(
+      within(shared).getAllByTestId("task-monitor-follow-up-evidence-entry"),
+    ).toHaveLength(2);
+
+    await user.click(within(shared).getByRole("button", { name: "Discuss" }));
+    const dialog = await screen.findByTestId("follow-up-session-dialog");
+    fireEvent.mouseDown(await within(dialog).findByRole("combobox"));
+    expect(
+      (await screen.findAllByTestId("follow-up-session-work-on-option")).map(
+        (option) => option.dataset.taskId,
+      ),
+    ).toEqual([TASK_ID, INBOX_TASK_ID]);
+  });
+
   it("keeps the bar visible with Select all, and Discuss on a card leaves the selection alone", async () => {
     const user = userEvent.setup();
     globalThis.mswServer.use(
@@ -904,5 +987,278 @@ describe("Task Monitor Follow-ups pane", () => {
     for (const button of within(bar).getAllByRole("button")) {
       expect(button).toBeDisabled();
     }
+  });
+});
+
+describe("Task Monitor session proposals", () => {
+  const TASK_CONVERSATION = "task-conversation";
+
+  let pending: ProposalResponseDto[];
+  let readConversations: string[][];
+  let saves: number;
+
+  const pendingProposal = (
+    id: string,
+    name: string,
+    conversationId: string,
+    overrides: Partial<ProposalResponseDto> = {},
+  ): ProposalResponseDto => ({
+    id,
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    conversationId,
+    type: ProposalType.Single,
+    action: ProposalAction.Create,
+    status: ProposalStatus.Draft,
+    targetEntityId: `target-${id}`,
+    targetEntityType: TargetEntityType.DesignDoc,
+    title: name,
+    updates: { title: name, sections: [] },
+    requestorId: USER_ID,
+    requiredApprovals: 1,
+    approvals: [],
+    createdAt: "2026-12-07T00:00:00.000Z",
+    updatedAt: "2026-12-07T00:00:00.000Z",
+    ...overrides,
+  });
+
+  const decide = (id: string, status: ProposalStatus) => {
+    pending = pending.map((proposal) =>
+      proposal.id === id ? { ...proposal, status } : proposal,
+    );
+    return ok(pending.find((proposal) => proposal.id === id));
+  };
+
+  beforeEach(() => {
+    const network = axios.create({ baseURL: "http://localhost:3000/api/v1" });
+    registerApiRuntime(
+      createApiRuntime({
+        baseUrl: "http://localhost:3000/api/v1",
+        transport: {
+          axios: network,
+          request: (config) => network.request(config),
+          setAuthToken: vi.fn(),
+        },
+      }),
+    );
+    stored = { definition: definitionWith(undefined), revision: 1 };
+    pending = [];
+    readConversations = [];
+    saves = 0;
+    const project = "*/organizations/:organizationId/projects/:projectId";
+    globalThis.mswServer.use(
+      ...workItemHandlers(items),
+      http.get("*/organizations/:organizationId/members", () => ok([])),
+      http.get("*/api/v1/machines", () => ok({ machines: [machine] })),
+      http.post(`${project}/work-items/execution-state\\:batch`, () =>
+        ok({ items: [{ workItemId: MONITOR_ID, result: "MISSING" }] }),
+      ),
+      http.get(`${project}/work-item-types`, () => ok([])),
+      http.get(`${project}/work-item-types/:typeKey`, () =>
+        HttpResponse.json({ message: "Not found" }, { status: 404 }),
+      ),
+      http.get("*/organizations/:organizationId/services", () => ok([])),
+      http.post(`${project}/agent-sessions/current-state\\:batch`, () =>
+        ok({ items: [] }),
+      ),
+      http.get(`${project}/agent-sessions`, () =>
+        ok([
+          {
+            ...createSession(),
+            id: SESSION_ID,
+            conversationId: TASK_CONVERSATION,
+          },
+        ]),
+      ),
+      http.patch(`${project}/work-items/:taskId`, () => {
+        saves += 1;
+        return ok({});
+      }),
+      // Answers every pending proposal, as an API that ignores the filter would.
+      http.get(`${project}/proposals`, ({ request }) => {
+        readConversations.push(
+          new URL(request.url).searchParams.getAll("conversationIds"),
+        );
+        const data = pending.filter(
+          (proposal) => proposal.status === ProposalStatus.Draft,
+        );
+        return ok({ data, total: data.length, limit: 100, offset: 0 });
+      }),
+      http.get(`${project}/proposals/:proposalId`, ({ params }) =>
+        ok(pending.find((proposal) => proposal.id === params.proposalId)),
+      ),
+      http.patch(`${project}/proposals/:proposalId`, ({ params }) =>
+        decide(String(params.proposalId), ProposalStatus.Approved),
+      ),
+      http.post(`${project}/proposals/:proposalId/reject`, ({ params }) =>
+        decide(String(params.proposalId), ProposalStatus.Rejected),
+      ),
+    );
+  });
+
+  const proposalCards = (pane: HTMLElement) =>
+    within(pane).queryAllByTestId("task-monitor-proposal");
+
+  const review = async (
+    user: ReturnType<typeof userEvent.setup>,
+    pane: HTMLElement,
+    id: string,
+  ) => {
+    const card = proposalCards(pane).find(
+      (candidate) => candidate.dataset.proposalId === id,
+    );
+    if (!card) {
+      throw new Error(`Proposal ${id} is not shown.`);
+    }
+    await user.click(within(card).getByTestId("task-monitor-proposal-review"));
+    return screen.findByTestId("task-monitor-proposal-dialog");
+  };
+
+  const closeReview = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      within(screen.getByTestId("task-monitor-proposal-dialog")).getByRole(
+        "button",
+        { name: /^close/i },
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("task-monitor-proposal-dialog"),
+      ).not.toBeInTheDocument(),
+    );
+  };
+
+  it("lists only the task sessions' proposals and drops each one once decided", async () => {
+    const user = userEvent.setup();
+    pending = [
+      pendingProposal(
+        "approve-me",
+        "Share the unread store",
+        TASK_CONVERSATION,
+      ),
+      pendingProposal("reject-me", "Rename the inbox", TASK_CONVERSATION),
+      pendingProposal("elsewhere", "Tidy the settings", TASK_CONVERSATION),
+      pendingProposal("coordinator", "Not a task", "coordinator-conversation"),
+      pendingProposal("outside", "Another run", "outside-conversation"),
+    ];
+    const { queryClient } = renderMonitor();
+    const pane = await showFollowUps(user);
+
+    await waitFor(() => expect(proposalCards(pane)).toHaveLength(3));
+    expect(
+      screen.getByRole("button", { name: "Follow-ups (3)" }),
+    ).toBeInTheDocument();
+    expect(readConversations.at(-1)).toEqual([TASK_CONVERSATION]);
+    expect(proposalCards(pane)[0]).toHaveTextContent(
+      "Add a notifications bell",
+    );
+
+    let dialog = await review(user, pane, "approve-me");
+    await user.click(await within(dialog).findByTestId("proposal-approve"));
+    await waitFor(() => expect(proposalCards(pane)).toHaveLength(2));
+    // The review stays open to show the result.
+    expect(
+      screen.getByTestId("task-monitor-proposal-dialog"),
+    ).toBeInTheDocument();
+    await closeReview(user);
+
+    dialog = await review(user, pane, "reject-me");
+    await user.click(
+      await within(dialog).findByRole("button", { name: "Reject" }),
+    );
+    await user.click(await screen.findByTestId("proposal-reject-submit"));
+    await waitFor(() => expect(proposalCards(pane)).toHaveLength(1));
+    await closeReview(user);
+
+    // Decided somewhere else, then read again.
+    decide("elsewhere", ProposalStatus.Rejected);
+    await act(() => queryClient.refetchQueries({ queryKey: ["proposals"] }));
+    await waitFor(() => expect(proposalCards(pane)).toHaveLength(0));
+    expect(
+      screen.getByRole("button", { name: "Follow-ups (0)" }),
+    ).toBeInTheDocument();
+    expect(saves).toBe(0);
+  });
+
+  it("opens the whole group for a grouped proposal", async () => {
+    const user = userEvent.setup();
+    const readGroups: string[] = [];
+    pending = [
+      pendingProposal("grouped", "Split the inbox", TASK_CONVERSATION, {
+        groupMembership: {
+          groupId: "group-1",
+          memberId: "member-1",
+          memberOrder: 0,
+          revision: 1,
+          lifecycle: ProposalGroupLifecycle.Reviewable,
+        },
+      }),
+    ];
+    globalThis.mswServer.use(
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/proposal-groups/:groupId",
+        ({ params }) => {
+          readGroups.push(String(params.groupId));
+          return HttpResponse.json({ message: "Not found" }, { status: 404 });
+        },
+      ),
+    );
+    renderMonitor();
+    const pane = await showFollowUps(user);
+    await waitFor(() => expect(proposalCards(pane)).toHaveLength(1));
+
+    await review(user, pane, "grouped");
+
+    await waitFor(() => expect(readGroups).toContain("group-1"));
+  });
+
+  it("opens the pane on a finished run that only has proposals", async () => {
+    pending = [
+      pendingProposal("left", "Share the unread store", TASK_CONVERSATION),
+    ];
+    globalThis.mswServer.use(
+      http.post(
+        "*/organizations/:organizationId/projects/:projectId/work-items/execution-state\\:batch",
+        () =>
+          ok({
+            items: [
+              {
+                workItemId: MONITOR_ID,
+                result: "RETAINED",
+                executionState: {
+                  workItemId: MONITOR_ID,
+                  revision: 1,
+                  ownerMachineId: machine.machineId,
+                  acceptedAt: "2026-12-07T00:00:00.000Z",
+                  freshness: {
+                    status: "CURRENT",
+                    changedAt: "2026-12-07T00:00:00.000Z",
+                  },
+                  state: {
+                    type: "TASK_MONITOR",
+                    projection: {
+                      execution: {
+                        lifecycle: "COMPLETED",
+                        control: "RUNNING",
+                        intervention: "CLEAR",
+                      },
+                      availableActions: [],
+                      outstandingPermissions: [],
+                      activeTaskId: null,
+                    },
+                  },
+                },
+              },
+            ],
+          }),
+      ),
+    );
+    renderMonitor();
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("task-monitor-follow-ups-pane"),
+      ).toHaveAttribute("data-open", "true"),
+    );
   });
 });

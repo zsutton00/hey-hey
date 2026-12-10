@@ -1,4 +1,5 @@
 import groupBy from "lodash/groupBy.js";
+import uniq from "lodash/uniq.js";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import {
   Alert,
@@ -22,28 +23,38 @@ import {
   Typography,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   TaskMonitorFollowUpKind,
   TaskMonitorFollowUpState,
   type TaskMonitorFollowUp,
+  type TaskMonitorFollowUpAddedEvidence,
 } from "../../api";
 import { usePathService } from "../../contexts";
 import { useProposal } from "../../data/hooks/useProposal";
 import { useUsers } from "../../data/hooks/useUsers";
 import { extractErrorCode, getErrorMessage } from "../../utils/errorUtils";
+import { getProposalDisplayTitle } from "../ProposalDispatchers/getProposalDisplayTitle";
 import { isCreateTaskUpdates } from "../ProposalDispatchers/types";
 import { SelectionBar, type SelectionAction } from "../SelectionBar";
+import {
+  followUpEvidenceEntries,
+  followUpSourceTaskIds,
+} from "./followUpSources";
 import { FOLLOW_UP_KIND_LABELS } from "./followUpWorkItemDraft";
 import {
   isSelectableFollowUp,
   type TaskMonitorFollowUpResolutionRequest,
 } from "./resolveTaskMonitorFollowUp";
+import type { RunProposal, RunProposals } from "./useRunProposals";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 type ResolutionTarget = { id: string } | { ids: readonly string[] };
 export type FollowUpResolutionInput = ResolutionTarget &
   Pick<TaskMonitorFollowUpResolutionRequest, "state" | "resolutionNote">;
+
+/** Group key for open follow-ups that came from more than one Task; never a Task id. */
+const SEVERAL_TASKS = "several-tasks";
 
 const WINDOW_ACTIONS = ["Discuss", "Create Bug", "Create Task"] as const;
 type WindowAction = (typeof WINDOW_ACTIONS)[number];
@@ -58,6 +69,9 @@ export interface TaskMonitorFollowUpsPaneProps {
     Record<WindowAction, (followUps: readonly TaskMonitorFollowUp[]) => void>
   >;
   onResolve: (resolution: FollowUpResolutionInput) => Promise<void>;
+  /** Pending proposals from the run's task sessions. */
+  runProposals: RunProposals;
+  onReview: (proposalId: string) => void;
 }
 
 const KIND_COLORS = {
@@ -160,6 +174,72 @@ function ProposedFollowUp({
   );
 }
 
+function ProposalCard({
+  projectId,
+  entry: { proposal, taskId },
+  taskName,
+  onReview,
+}: {
+  projectId: string;
+  entry: RunProposal;
+  taskName: string | null;
+  onReview: () => void;
+}) {
+  const pathService = usePathService();
+
+  return (
+    <Box
+      component="article"
+      data-testid="task-monitor-proposal"
+      data-proposal-id={proposal.id}
+      sx={{
+        border: 1,
+        borderColor: "divider",
+        borderRadius: 1,
+        p: 1.5,
+        bgcolor: "background.paper",
+      }}
+    >
+      <Stack
+        direction="row"
+        useFlexGap
+        gap={0.5}
+        flexWrap="wrap"
+        alignItems="flex-start"
+      >
+        <Chip size="small" color="secondary" label="Proposal" />
+        <Box sx={{ flex: "1 1 8rem", minWidth: 0, overflowWrap: "anywhere" }}>
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: 600 }}
+            data-testid="task-monitor-proposal-title"
+          >
+            {getProposalDisplayTitle(proposal)}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            From{" "}
+            {taskName ? (
+              <Link href={pathService.task({ projectId, taskId })}>
+                {taskName}
+              </Link>
+            ) : (
+              "a task that is unavailable"
+            )}
+          </Typography>
+        </Box>
+        <Button
+          size="small"
+          onClick={onReview}
+          sx={{ minWidth: 0, py: 0, px: 1 }}
+          data-testid="task-monitor-proposal-review"
+        >
+          Review
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
 function FollowUpCard({
   organizationId,
   projectId,
@@ -176,7 +256,7 @@ function FollowUpCard({
   organizationId: string;
   projectId: string;
   followUp: TaskMonitorFollowUp;
-  taskName: string | null;
+  taskName: (taskId: string) => string | null;
   disabled: boolean;
   selected: boolean;
   onSelect: (checked: boolean) => void;
@@ -187,18 +267,20 @@ function FollowUpCard({
 }) {
   const pathService = usePathService();
   const open = followUp.state === TaskMonitorFollowUpState.Open;
-  const { evidence } = followUp;
-  const evidenceHref = evidence.messageId
-    ? pathService.resolveMessageById({
-        projectId,
-        messageId: evidence.messageId,
-      })
-    : evidence.agentSessionId
-      ? pathService.agentSession({
+  const sourceTaskIds = followUpSourceTaskIds(followUp);
+  const evidenceEntries = followUpEvidenceEntries(followUp);
+  const evidenceHref = (evidence: TaskMonitorFollowUpAddedEvidence) =>
+    evidence.messageId
+      ? pathService.resolveMessageById({
           projectId,
-          agentSessionId: evidence.agentSessionId,
+          messageId: evidence.messageId,
         })
-      : null;
+      : evidence.agentSessionId
+        ? pathService.agentSession({
+            projectId,
+            agentSessionId: evidence.agentSessionId,
+          })
+        : null;
 
   return (
     <Box
@@ -318,33 +400,52 @@ function FollowUpCard({
         </dd>
         <dt>From</dt>
         <dd data-testid="task-monitor-follow-up-source">
-          {taskName ? (
-            <Link
-              href={pathService.task({
-                projectId,
-                taskId: followUp.sourceTaskId,
-              })}
-            >
-              {taskName}
-            </Link>
-          ) : (
-            "A task outside this monitor's selection"
-          )}
+          {sourceTaskIds.map((taskId, index) => {
+            const name = taskName(taskId);
+            return (
+              <Fragment key={taskId}>
+                {index > 0 ? ", " : null}
+                {name ? (
+                  <Link
+                    href={pathService.task({ projectId, taskId })}
+                    data-testid="task-monitor-follow-up-source-task"
+                  >
+                    {name}
+                  </Link>
+                ) : (
+                  "A task outside this monitor's selection"
+                )}
+              </Fragment>
+            );
+          })}
         </dd>
         <dt>Evidence</dt>
         <dd data-testid="task-monitor-follow-up-evidence">
-          {evidence.summary}
-          {evidenceHref ? (
-            <>
-              {" · "}
-              <Link
-                href={evidenceHref}
-                data-testid="task-monitor-follow-up-evidence-link"
+          {evidenceEntries.map((evidence, index) => {
+            const href = evidenceHref(evidence);
+            const name =
+              sourceTaskIds.length > 1 ? taskName(evidence.sourceTaskId) : null;
+            return (
+              <Box
+                key={index}
+                data-testid="task-monitor-follow-up-evidence-entry"
               >
-                {evidence.messageId ? "session message" : "session"}
-              </Link>
-            </>
-          ) : null}
+                {name ? `${name}: ` : null}
+                {evidence.summary}
+                {href ? (
+                  <>
+                    {" · "}
+                    <Link
+                      href={href}
+                      data-testid="task-monitor-follow-up-evidence-link"
+                    >
+                      {evidence.messageId ? "session message" : "session"}
+                    </Link>
+                  </>
+                ) : null}
+              </Box>
+            );
+          })}
         </dd>
       </Box>
       {!open && (
@@ -384,6 +485,8 @@ export function TaskMonitorFollowUpsPane({
   nodes,
   windowActions,
   onResolve,
+  runProposals,
+  onReview,
 }: TaskMonitorFollowUpsPaneProps) {
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [dismissTarget, setDismissTarget] = useState<ResolutionTarget | null>(
@@ -401,7 +504,43 @@ export function TaskMonitorFollowUpsPane({
   const eligible = open.filter(isSelectableFollowUp);
   const eligibleIds = new Set(eligible.map(({ id }) => id));
   const selected = eligible.filter(({ id }) => selectedIds.includes(id));
-  const groups = groupBy(open, (followUp) => followUp.sourceTaskId);
+  const severalTasks = open.filter(
+    (followUp) => followUpSourceTaskIds(followUp).length > 1,
+  );
+  const { proposals } = runProposals;
+  const followUpsByTask = groupBy(
+    open.filter((followUp) => !severalTasks.includes(followUp)),
+    (followUp) => followUp.sourceTaskId,
+  );
+  const proposalsByTask = groupBy(proposals, (entry) => entry.taskId);
+  const taskIds = uniq([
+    ...Object.keys(followUpsByTask),
+    ...Object.keys(proposalsByTask),
+  ]);
+  const groupList = [
+    ...(severalTasks.length > 0
+      ? [
+          {
+            key: SEVERAL_TASKS,
+            title: "Several Tasks",
+            items: severalTasks,
+            proposed: [],
+          },
+        ]
+      : []),
+    ...taskIds.map((taskId) => ({
+      key: taskId,
+      title: sourceTaskName(nodes, taskId) ?? "Source task unavailable",
+      items: followUpsByTask[taskId] ?? [],
+      proposed: proposalsByTask[taskId] ?? [],
+    })),
+  ];
+  // Emptiness is only claimed once the proposals are known.
+  const nothingWaiting =
+    open.length === 0 &&
+    proposals.length === 0 &&
+    !runProposals.isLoading &&
+    !runProposals.errorMessage;
   const { data: members, isLoading: membersLoading } = useUsers(
     organizationId,
     {
@@ -485,7 +624,7 @@ export function TaskMonitorFollowUpsPane({
         organizationId={organizationId}
         projectId={projectId}
         followUp={followUp}
-        taskName={sourceTaskName(nodes, followUp.sourceTaskId)}
+        taskName={(taskId) => sourceTaskName(nodes, taskId)}
         disabled={saving}
         selected={
           eligibleIds.has(followUp.id) && selectedIds.includes(followUp.id)
@@ -515,22 +654,28 @@ export function TaskMonitorFollowUpsPane({
     <Stack spacing={1.5} sx={{ p: 2 }} data-testid="task-monitor-follow-ups">
       <Typography variant="h6">Follow-ups</Typography>
       {!dismissTarget && alert}
-      {followUps.length === 0 ? (
+      {runProposals.errorMessage && (
+        <Alert severity="error" data-testid="task-monitor-proposals-error">
+          {runProposals.errorMessage}
+        </Alert>
+      )}
+      {!nothingWaiting ? null : followUps.length === 0 ? (
         <Typography
           color="text.secondary"
           data-testid="task-monitor-follow-ups-empty"
         >
-          No follow-ups. Checks the monitor could not run and problems it found
-          that did not block a task will appear here.
+          No follow-ups. Checks the monitor could not run, problems it found
+          that did not block a task and proposals waiting for your review will
+          appear here.
         </Typography>
-      ) : open.length === 0 ? (
+      ) : (
         <Typography
           color="text.secondary"
           data-testid="task-monitor-follow-ups-none-open"
         >
           Nothing is left open.
         </Typography>
-      ) : null}
+      )}
       <SelectionBar
         selectedCount={selected.length}
         selectableCount={eligible.length}
@@ -543,11 +688,16 @@ export function TaskMonitorFollowUpsPane({
         }
         actions={actionsFor(selected, { ids: selected.map(({ id }) => id) })}
       />
-      {Object.entries(groups).map(([taskId, items]) => (
-        <Stack key={taskId} spacing={1} component="section">
+      {groupList.map(({ key, title, items, proposed }) => (
+        <Stack
+          key={key}
+          spacing={1}
+          component="section"
+          data-testid="task-monitor-follow-up-group"
+          data-group={key}
+        >
           <Typography component="h3" variant="subtitle2">
-            {sourceTaskName(nodes, taskId) ?? "Source task unavailable"} ·{" "}
-            {items.length} open
+            {title} · {items.length + proposed.length} open
           </Typography>
           {items.map((item) => {
             const itemActions = actionsFor([item], { id: item.id });
@@ -570,6 +720,15 @@ export function TaskMonitorFollowUpsPane({
               discuss?.onClick,
             );
           })}
+          {proposed.map((entry) => (
+            <ProposalCard
+              key={entry.proposal.id}
+              projectId={projectId}
+              entry={entry}
+              taskName={sourceTaskName(nodes, entry.taskId)}
+              onReview={() => onReview(entry.proposal.id)}
+            />
+          ))}
         </Stack>
       ))}
       {resolved.length > 0 && (

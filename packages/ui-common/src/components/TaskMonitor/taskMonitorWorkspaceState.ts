@@ -57,7 +57,7 @@ export interface TaskMonitorWorkspaceInput {
   startBlockedReason: string | null;
   layout: "wide" | "compact";
   choices: TaskMonitorWorkspaceChoices;
-  /** How many of the monitor's follow-ups are still open. */
+  /** Open follow-ups plus the run's pending proposals. */
   openFollowUpCount: number;
   resultsPane?: boolean;
 }
@@ -602,18 +602,16 @@ export function resolveTaskMonitorWorkspaceState(
           input.resultsPane ?? false,
         );
 
-  const panes = TASK_MONITOR_PANES.map(
-    (pane): TaskMonitorPaneButton => ({
-      pane,
-      label: PANE_LABELS[pane],
-      open:
-        layout === "compact"
-          ? pane === compactPane
-          : open(pane) || (!anyOpen && pane === "tasks"),
-      enabled: enabled[pane] === null,
-      disabledReason: enabled[pane],
-    }),
-  );
+  const panes = TASK_MONITOR_PANES.map((pane): TaskMonitorPaneButton => ({
+    pane,
+    label: PANE_LABELS[pane],
+    open:
+      layout === "compact"
+        ? pane === compactPane
+        : open(pane) || (!anyOpen && pane === "tasks"),
+    enabled: enabled[pane] === null,
+    disabledReason: enabled[pane],
+  }));
 
   return {
     status,

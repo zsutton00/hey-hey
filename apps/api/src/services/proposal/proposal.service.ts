@@ -1558,6 +1558,7 @@ export class ProposalService {
         targetEntityType: query.targetEntityType,
         targetEntityId: query.targetEntityId,
         validationSessionId: query.validationSessionId,
+        conversationIds: query.conversationIds,
         workItemRole: query.workItemRole,
         windowStart: window?.windowStart.toISOString(),
         windowEnd: window?.windowEnd.toISOString(),
@@ -1607,6 +1608,9 @@ export class ProposalService {
       ...(query.targetEntityId ? { targetEntityId: query.targetEntityId } : {}),
       ...(query.validationSessionId
         ? { validationSessionId: query.validationSessionId }
+        : {}),
+      ...(query.conversationIds
+        ? { conversationId: { in: query.conversationIds } }
         : {}),
       ...(window
         ? { createdAt: { gte: window.windowStart, lt: window.windowEnd } }

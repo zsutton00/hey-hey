@@ -68,9 +68,11 @@ import type {
 } from '../services/proposal/proposal.types';
 import { buildUserRequestorContext } from '../services/proposal/user-requestor-context';
 import { ProposalReconciliationCandidatePipe } from '../pipes/proposal-reconciliation-candidate.pipe';
+import { ProposalAgentFixRequestPipe } from '../pipes/proposal-agent-fix-request.pipe';
 import type {
   CreateProposalReconciliationCandidate,
   ProposalAgentFixRequest,
+  CreateProposalAgentFixRequest,
   ProposalReconciliationState,
 } from '@hey-hey/contracts/api/models';
 import { ProposalAgentFixService } from '../services/proposal/proposal-agent-fix.service';
@@ -97,12 +99,14 @@ export class ProposalController {
     @CurrentUser() user: AuthenticatedUser,
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
+    @Body(ProposalAgentFixRequestPipe) body: CreateProposalAgentFixRequest,
   ): Promise<ProposalAgentFixRequest> {
     return this.agentFix.record(
       organizationId,
       projectId,
       user.userId as UserId,
       id,
+      body.item,
     );
   }
 
@@ -212,6 +216,12 @@ export class ProposalController {
   @ApiQuery({ name: 'completionDependencyId', required: false, format: 'uuid' })
   @ApiQuery({ name: 'futureTargetEntityId', required: false, format: 'uuid' })
   @ApiQuery({ name: 'validationSessionId', required: false })
+  @ApiQuery({
+    name: 'conversationIds',
+    required: false,
+    type: [String],
+    format: 'uuid',
+  })
   @ApiQuery({ name: 'windowStart', required: false, type: String })
   @ApiQuery({ name: 'windowEnd', required: false, type: String })
   @ApiQuery({ name: 'limit', required: false, type: Number })

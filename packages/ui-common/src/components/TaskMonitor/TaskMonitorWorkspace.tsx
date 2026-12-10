@@ -72,6 +72,8 @@ import {
 } from "./FollowUpWorkItemDialog";
 import { FollowUpSessionDialog } from "./FollowUpSessionDialog";
 import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
+import { RunProposalReviewDialog } from "./RunProposalReviewDialog";
+import { useRunProposals } from "./useRunProposals";
 import {
   TaskMonitorGuidanceSetting,
   TaskMonitorSettingsSection,
@@ -390,6 +392,8 @@ export const TaskMonitorWorkspace = ({
   const [sessionFollowUps, setSessionFollowUps] = useState<
     readonly TaskMonitorFollowUp[] | null
   >(null);
+  // Held here so the review stays open after its card leaves the pane.
+  const [reviewProposalId, setReviewProposalId] = useState<string | null>(null);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const [isStoppingCoordinator, setIsStoppingCoordinator] = useState(false);
   const [coordinatorError, setCoordinatorError] = useState<string | null>(null);
@@ -407,9 +411,16 @@ export const TaskMonitorWorkspace = ({
       ),
     [definition.executionPlan],
   );
-  const openFollowUpCount = followUps.filter(
-    (followUp) => followUp.state === TaskMonitorFollowUpState.Open,
-  ).length;
+  const runProposals = useRunProposals(
+    organizationId,
+    projectId,
+    monitorId,
+    nodes,
+  );
+  const openFollowUpCount =
+    followUps.filter(
+      (followUp) => followUp.state === TaskMonitorFollowUpState.Open,
+    ).length + runProposals.proposals.length;
 
   const monitorKind = useMonitorKind(
     organizationId,
@@ -1383,9 +1394,19 @@ export const TaskMonitorWorkspace = ({
                   setWorkItemRequest({ type: "STANDARD", followUps: items }),
               }}
               onResolve={onResolveFollowUp}
+              runProposals={runProposals}
+              onReview={setReviewProposalId}
             />
           </Paper>
         </Box>
+        {reviewProposalId && (
+          <RunProposalReviewDialog
+            organizationId={organizationId}
+            projectId={projectId}
+            proposalId={reviewProposalId}
+            onClose={() => setReviewProposalId(null)}
+          />
+        )}
         {sessionFollowUps && (
           <FollowUpSessionDialog
             organizationId={organizationId}
