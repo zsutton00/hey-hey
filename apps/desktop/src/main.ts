@@ -411,7 +411,7 @@ class DesktopShell {
   private createUpdater(): Pick<DesktopUpdate, 'inProgress' | 'run'> {
     const shared = {
       check: () => this.checkForUpdate(),
-      offer: (version: string) => this.offerUpdate(version),
+      offer: (label: string) => this.offerUpdate(label),
       checkpoint: () => this.quitCheckpoint('update'),
       failed: (error: unknown, workspaceStopped: boolean) =>
         this.updateFailed(error, workspaceStopped),
@@ -453,11 +453,27 @@ class DesktopShell {
       (error) => {
         logger.warn('local.native.prerelease_feed_unavailable', { cause: safeStartupCause(error) });
       },
+      await this.installedBuild(),
     );
     if (!update) {
       await dialog.showMessageBox({ message: 'Hey Hey is up to date.' });
     }
     return update;
+  }
+
+  /** The build packaged with this app; 0 for installs and platforms that have none. */
+  private async installedBuild(): Promise<number> {
+    try {
+      const build = Number(
+        (await readFile(join(process.resourcesPath, 'desktop-build'), 'utf8')).trim(),
+      );
+      return Number.isSafeInteger(build) && build > 0 ? build : 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logger.warn('local.native.build_read_failed', { cause: safeStartupCause(error) });
+      }
+      return 0;
+    }
   }
 
   /** Undefined unless this install opted in and its build has a pre-release channel. */
@@ -518,10 +534,10 @@ class DesktopShell {
     ];
   }
 
-  private async offerUpdate(version: string): Promise<boolean> {
+  private async offerUpdate(label: string): Promise<boolean> {
     const { response } = await dialog.showMessageBox({
       type: 'info',
-      message: `Install Hey Hey ${version}?`,
+      message: `Install Hey Hey ${label}?`,
       detail:
         'Hey Hey will close the workspace before downloading the update and reopen it after installation.',
       buttons: ['Keep Working', 'Install and Restart'],

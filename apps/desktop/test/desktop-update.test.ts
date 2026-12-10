@@ -9,6 +9,7 @@ import {
   newestDesktopUpdate,
   offeredDesktopUpdate,
 } from '../src/desktop-update.ts';
+import { parseReleaseFeed, pointerBuild } from '../src/release-channel.ts';
 
 const channel = desktopUpdateUrl('https://downloads.example.com/mac/releases.json');
 const update = { version: '1.10.0', feed: new URL('releases-1.10.0.json', channel) };
@@ -53,6 +54,43 @@ test('an opted-in install is offered the newer channel, preferring public on a t
 test('neither channel downgrades an install that is on a pre-release', () => {
   assert.equal(newest('1.2.0', '1.1.0'), null);
   assert.equal(newest('1.2.0', '1.1.0', '1.2.0'), null);
+});
+
+function feedAt(version: string, build?: number) {
+  return { currentRelease: version, releases: [{ version, updateTo: build ? { build } : {} }] };
+}
+
+test('a rebuild of the running version is offered, and an equal or older build is not', () => {
+  const offered = offeredDesktopUpdate(channel, '1.4.0', feedAt('1.4.0', 213), 212);
+  assert.equal(offered?.build, 213);
+  assert.equal(offered?.feed.href, 'https://downloads.example.com/mac/releases-1.4.0.json');
+  assert.equal(offeredDesktopUpdate(channel, '1.4.0', feedAt('1.4.0', 212), 212), null);
+  assert.equal(offeredDesktopUpdate(channel, '1.4.0', feedAt('1.4.0', 211), 212), null);
+  // A feed or app without a build is build 0, and a higher version is still offered.
+  assert.equal(offeredDesktopUpdate(channel, '1.4.0', feedAt('1.4.0'), 0), null);
+  assert.equal(offeredDesktopUpdate(channel, '1.4.0', feedAt('1.4.0', 1), 0)?.build, 1);
+  assert.equal(offeredDesktopUpdate(channel, '1.3.0', feedAt('1.4.0'), 900)?.version, '1.4.0');
+  assert.equal(offeredDesktopUpdate(channel, '1.4.0', feedAt('1.3.0', 999), 5), null);
+});
+
+test('builds decide between channels and never move a newer build backwards', () => {
+  const choose = (installedBuild: number, released: number, prerelease?: number) =>
+    newestDesktopUpdate(
+      '1.4.0',
+      { channel, pointer: feedAt('1.4.0', released) },
+      prerelease === undefined
+        ? undefined
+        : { channel: prereleaseChannel, pointer: feedAt('1.4.0', prerelease) },
+      (error) => assert.fail(String(error)),
+      installedBuild,
+    );
+
+  assert.equal(choose(10, 20, 30)?.feed.href.includes('mac-prerelease'), true);
+  assert.equal(choose(10, 30, 20)?.feed.href.includes('mac-prerelease'), false);
+  assert.equal(choose(10, 30, 30)?.feed.href.includes('mac-prerelease'), false);
+  // Pre-release updates turned off on a Mac running a newer pre-release build.
+  assert.equal(choose(30, 20), null);
+  assert.equal(choose(30, 20, 25), null);
 });
 
 test('an unreadable pre-release channel is reported and does not block public updates', () => {
@@ -155,4 +193,33 @@ test('a stalled native download releases the update and ignores a late completio
   assert.equal(nativeUpdater.listenerCount('error'), 0);
   nativeUpdater.emit('update-downloaded');
   assert.equal(install.mock.callCount(), 0);
+});
+
+test('a feed build must be a positive whole number and otherwise round-trips', () => {
+  const pointer = new URL('https://downloads.example.com/mac/releases.json');
+  const feedWith = (build: unknown) => ({
+    currentRelease: '1.4.0',
+    releases: [
+      {
+        version: '1.4.0',
+        updateTo: {
+          version: '1.4.0',
+          build,
+          name: '1.4.0',
+          pub_date: '2026-12-09T00:00:00.000Z',
+          url: 'https://downloads.example.com/mac/Hey-Hey-1.4.0-arm64.zip',
+          size: 1234,
+          sha256: 'a'.repeat(64),
+        },
+      },
+    ],
+  });
+
+  assert.equal(parseReleaseFeed(feedWith(212), pointer).releases[0].updateTo.build, 212);
+  assert.equal(pointerBuild(feedWith(212)), 212);
+  assert.equal(pointerBuild({ currentRelease: '1.4.0' }), 0);
+  for (const bad of [0, -1, 1.5, '212', null]) {
+    assert.throws(() => parseReleaseFeed(feedWith(bad), pointer), /build/);
+    assert.throws(() => pointerBuild(feedWith(bad)), /build/);
+  }
 });

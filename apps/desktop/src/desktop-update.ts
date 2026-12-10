@@ -6,9 +6,10 @@ import { powerShellFailureCode, powerShellLiteral, type PowerShellRunner } from 
 import type { QuitOutcome } from './quit-checkpoint.ts';
 import {
   channelPointerUrl,
-  compareReleaseVersions,
+  compareReleases,
   pinnedMetadataUrl,
   pinnedReleaseFor,
+  pointerBuild,
   pointerVersion,
   windowsInstallerName,
 } from './release-channel.ts';
@@ -19,28 +20,38 @@ export function desktopUpdateUrl(value: string): URL {
 
 export interface OfferedUpdate {
   version: string;
+  /** Absent when the channel's feed names no build. */
+  build?: number;
   /** The version-pinned metadata beside the channel pointer. */
   feed: URL;
 }
 
-/** The newer version a channel pointer names, or null when the installed app is current. */
+/** The newer version and build a channel pointer names, or null when the installed app is current. */
 export function offeredDesktopUpdate(
   channel: URL,
   current: string,
   pointer: unknown,
+  currentBuild = 0,
 ): OfferedUpdate | null {
   const version = pointerVersion(pointer);
-  if (compareReleaseVersions(version, current) <= 0) {
+  const build = pointerBuild(pointer);
+  if (compareReleases({ version, build }, { version: current, build: currentBuild }) <= 0) {
     return null;
   }
-  return { version, feed: pinnedMetadataUrl(channel, version) };
+  const feed = pinnedMetadataUrl(channel, version);
+  return build > 0 ? { version, build, feed } : { version, feed };
+}
+
+/** "1.4.0 (build 213)", so a rebuild of the running version is not shown as "1.4.0" again. */
+export function offeredUpdateLabel(update: Pick<OfferedUpdate, 'version' | 'build'>): string {
+  return update.build ? `${update.version} (build ${update.build})` : update.version;
 }
 
 /** What reading the pre-release channel produced: its pointer, or why it could not be read. */
 export type PrereleaseRead = { channel: URL; pointer: unknown } | { error: unknown };
 
 /**
- * The newest version either channel offers; the public one when both name the same version. The
+ * The newest version and build either channel offers; the public one when both name the same version. The
  * pre-release channel is optional, so a failure there is reported and the public result stands.
  */
 export function newestDesktopUpdate(
@@ -48,8 +59,9 @@ export function newestDesktopUpdate(
   release: { channel: URL; pointer: unknown },
   prerelease: PrereleaseRead | undefined,
   prereleaseUnavailable: (error: unknown) => void,
+  currentBuild = 0,
 ): OfferedUpdate | null {
-  const released = offeredDesktopUpdate(release.channel, current, release.pointer);
+  const released = offeredDesktopUpdate(release.channel, current, release.pointer, currentBuild);
   if (!prerelease) {
     return released;
   }
@@ -58,8 +70,14 @@ export function newestDesktopUpdate(
     if ('error' in prerelease) {
       throw prerelease.error;
     }
-    const candidate = offeredDesktopUpdate(prerelease.channel, current, prerelease.pointer);
-    if (candidate && compareReleaseVersions(candidate.version, released?.version ?? current) > 0) {
+    const candidate = offeredDesktopUpdate(
+      prerelease.channel,
+      current,
+      prerelease.pointer,
+      currentBuild,
+    );
+    const floor = released ?? { version: current, build: currentBuild };
+    if (candidate && compareReleases(candidate, floor) > 0) {
       return candidate;
     }
   } catch (error) {
@@ -295,7 +313,7 @@ export class DesktopUpdate<Staged = void> {
     let workspaceStopped = false;
     try {
       const update = await this.actions.check();
-      if (!update || !(await this.actions.offer(update.version))) {
+      if (!update || !(await this.actions.offer(offeredUpdateLabel(update)))) {
         return;
       }
       if ((await this.actions.checkpoint()) !== 'stopped') {

@@ -138,7 +138,7 @@ function setPlist(path, key, value) {
   run('/usr/bin/plutil', ['-replace', key, '-string', value, path]);
 }
 
-async function assemble(bundle, runtimeSource, version, channels, staging, identity) {
+async function assemble(bundle, runtimeSource, version, build, channels, staging, identity) {
   const electronPackage = dirname(requireDesktop.resolve('electron/package.json'));
   run(process.execPath, [join(electronPackage, 'install.js')], {
     env: { ...process.env, ELECTRON_INSTALL_PLATFORM: 'darwin', ELECTRON_INSTALL_ARCH: 'arm64' },
@@ -178,7 +178,7 @@ async function assemble(bundle, runtimeSource, version, channels, staging, ident
     CFBundleIdentifier: bundleId,
     CFBundleExecutable: 'Hey Hey',
     CFBundleShortVersionString: version,
-    CFBundleVersion: version,
+    CFBundleVersion: build,
   })) {
     setPlist(plist, key, value);
   }
@@ -220,6 +220,7 @@ async function assemble(bundle, runtimeSource, version, channels, staging, ident
     }),
   );
   await writeFile(join(resources, 'desktop-update-url'), channels.release.href);
+  await writeFile(join(resources, 'desktop-build'), build);
   if (channels.prerelease) {
     await writeFile(join(resources, 'desktop-prerelease-update-url'), channels.prerelease.href);
   }
@@ -298,7 +299,16 @@ function notarize(path, credentials) {
   }
 }
 
-async function distribute(bundle, staging, output, version, channels, identity, credentials) {
+async function distribute(
+  bundle,
+  staging,
+  output,
+  version,
+  build,
+  channels,
+  identity,
+  credentials,
+) {
   const name = `Hey-Hey-${version}-arm64`;
   const submission = join(staging, 'submit.zip');
   const archive = join(output, `${name}.zip`);
@@ -357,22 +367,34 @@ async function distribute(bundle, staging, output, version, channels, identity, 
   }
   const target = {
     version,
+    build: Number(build),
     name: version,
     pub_date: new Date().toISOString(),
     size: (await stat(archive)).size,
     sha256: hash.digest('hex'),
   };
-  await writeFeed(output, channels.release, archive, target);
+  await writeFeed(output, channels.release, basename(archive), target);
   if (channels.prerelease) {
-    // The same archive under the pre-release channel's address, published from its own folder.
-    await writeFeed(join(output, 'prerelease'), channels.prerelease, archive, target);
+    // The same bytes under a build-specific name, so no pre-release file ever changes under a name
+    // an installed Mac may already have cached. The publish job uploads the archive under it.
+    await writeFeed(
+      join(output, 'prerelease'),
+      channels.prerelease,
+      `Hey-Hey-${version}-${build}-arm64.zip`,
+      target,
+    );
   }
 }
 
-/** A channel's pointer and pinned metadata, naming the archive beside that channel's pointer. */
-async function writeFeed(directory, channel, archive, { version, name, pub_date, size, sha256 }) {
-  const url = new URL(basename(archive), channel).href;
-  const updateTo = { version, name, pub_date, url, size, sha256 };
+/** A channel's pointer and pinned metadata, naming an archive beside that channel's pointer. */
+async function writeFeed(
+  directory,
+  channel,
+  archiveName,
+  { version, build, name, pub_date, size, sha256 },
+) {
+  const url = new URL(archiveName, channel).href;
+  const updateTo = { version, build, name, pub_date, url, size, sha256 };
   const feed = JSON.stringify(
     { currentRelease: version, releases: [{ version, updateTo }] },
     null,
@@ -414,27 +436,32 @@ function developerIdIdentity() {
 
 function usage() {
   return [
-    'On an Apple Silicon Mac, run release.mjs MODE VERSION STAGED_RUNTIME NEW_OUTPUT_DIRECTORY.',
+    'On an Apple Silicon Mac, run release.mjs MODE VERSION STAGED_RUNTIME NEW_OUTPUT_DIRECTORY [BUILD].',
     '  dev      ad-hoc signed app for everyday testing; no Touch ID passkeys',
     '  signed   Developer ID signed app with Touch ID passkeys, for testing on this Mac',
     '  release  signed, notarized app, DMG and update feed; needs HEYHEY_DESKTOP_NOTARY_PROFILE',
-    '           and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN and',
+    '           BUILD (a positive whole number that only increases for a version, such as the',
+    '           workflow run number) and HEYHEY_DESKTOP_UPDATE_URL (HEYHEY_DESKTOP_SIGNING_KEYCHAIN and',
     '           HEYHEY_DESKTOP_PRERELEASE_UPDATE_URL are optional)',
   ].join('\n');
 }
 
-async function main([mode, version, runtime, destination]) {
+async function main([mode, version, runtime, destination, buildArgument]) {
   if (
     process.platform !== 'darwin' ||
     process.arch !== 'arm64' ||
     !modes.includes(mode) ||
     !/^(0|[1-9]\d{0,7})(\.(0|[1-9]\d{0,7})){2}$/.test(version ?? '') ||
     !runtime ||
-    !destination
+    !destination ||
+    (buildArgument !== undefined && !/^[1-9]\d{0,9}$/.test(buildArgument)) ||
+    (mode === 'release' && buildArgument === undefined)
   ) {
     throw new Error(usage());
   }
   const local = mode !== 'release';
+  // A local build has no feed to compare against, so its build number is only a label.
+  const build = buildArgument ?? '1';
   const channel = desktopUpdateUrl(
     local
       ? 'https://example.invalid/releases.json'
@@ -466,9 +493,9 @@ async function main([mode, version, runtime, destination]) {
     run('pnpm', ['--dir', cli, 'run', 'build:unlocked']);
     run('pnpm', ['--dir', ui, 'run', 'build:unlocked']);
     run('pnpm', ['--dir', desktop, 'run', 'build']);
-    await assemble(bundle, realpathSync(runtime), version, channels, staging, identity);
+    await assemble(bundle, realpathSync(runtime), version, build, channels, staging, identity);
     if (!local) {
-      await distribute(bundle, staging, output, version, channels, identity, credentials);
+      await distribute(bundle, staging, output, version, build, channels, identity, credentials);
     }
   } finally {
     await rm(staging, { recursive: true, force: true });
