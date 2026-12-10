@@ -1,3 +1,4 @@
+import { TestSuiteFullException } from '../../services/tasks/test-suite';
 import type { ProposalService } from '../../services/proposal/proposal.service';
 import type { TaskService } from '../../services/tasks/task.service';
 import { createWarmWorkItemTypeRegistryWithCustomTypes } from '../../../test/setup/work-item-type-registry.fixture';
@@ -199,6 +200,16 @@ async function createProvider(
         },
       },
     },
+    ...(options.type === 'TEST'
+      ? [
+          {
+            typeKey: 'TEST',
+            projectId: PROJECT_ID,
+            sectionKeys: [],
+            allowedParentTypes: ['FEATURE', 'TEST'],
+          },
+        ]
+      : []),
     ...(options.elementLinks
       ? [
           {
@@ -484,6 +495,49 @@ describe('create_work_item canonical Diagram change sets', () => {
       expect((result as any).content[0].text).toContain(field);
       expect(proposalCreate).not.toHaveBeenCalled();
       expect(projector.project).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['create', 'move'] as const)(
+    'returns an MCP error when a Test %s would exceed suite capacity',
+    async (operation) => {
+      const { provider, proposalCreate } = await createProvider({
+        type: 'TEST',
+      });
+      const reason =
+        '“Release checks” already holds at least 500 direct Tests. Add the Test to another suite.';
+      proposalCreate.mockRejectedValueOnce(
+        new TestSuiteFullException({
+          code: 'TEST_SUITE_FULL',
+          field: 'parentTaskId',
+          layer: 'referential',
+          reason,
+        }),
+      );
+      const params = {
+        eli5: 'Add a Test to the release suite.',
+        parentTaskId: STEP_ID,
+        authoringRootProof: AUTHORING_ROOT_PROOF,
+        guidanceToken: guidanceTokenForType('TEST', PROJECT_ID),
+      };
+
+      const result =
+        operation === 'create'
+          ? await provider.createWorkItem(
+              { ...params, type: 'TEST', name: 'Check release' },
+              {} as any,
+              request(),
+            )
+          : await provider.editWorkItem(
+              { ...params, targetEntityId: WORKFLOW_ID },
+              {} as any,
+              request(),
+            );
+
+      expect(result).toMatchObject({
+        isError: true,
+        content: [{ type: 'text', text: `TEST_SUITE_FULL: ${reason}` }],
+      });
     },
   );
 
