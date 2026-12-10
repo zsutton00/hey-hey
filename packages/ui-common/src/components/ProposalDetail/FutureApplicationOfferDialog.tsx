@@ -1,7 +1,9 @@
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import CheckIcon from "@mui/icons-material/Check";
 import {
   Alert,
   Box,
@@ -14,11 +16,19 @@ import {
   Tabs,
   Typography,
 } from "@mui/material";
+import { motion, transitions } from "../../animations";
 import type { FutureApplicationOffer } from "../../api";
 import { proposalsClient } from "../../clients/serviceClients";
 import { reviewedUnappliedOffers } from "../../data/futureOffers/futureOfferCoordinator";
 import { useProposal } from "../../data/hooks/useProposal";
+import { proposalFutureApplicabilityKey } from "../../data/hooks/useProposalFutureApplicability";
+import { useReducedMotion } from "../../hooks/useReducedMotion";
+import { KEYS } from "../../i18n/keys";
 import { UpdateProposal } from "../ProposalDispatchers/UpdateProposal";
+import { FutureApplicationStatusContext } from "./FutureApplication";
+
+/** How long the applied check mark stays in view before moving on. */
+const ADVANCE_DELAY_MS = 400;
 
 interface OfferDialogProps {
   organizationId: string;
@@ -43,6 +53,19 @@ function OpenFutureApplicationOfferDialog({
   const [revisions, setRevisions] = useState<FutureApplicationOffer[]>([]);
   const [selected, setSelected] = useState<string>();
   const [applied, setApplied] = useState<Set<string>>(new Set());
+  // The applied revision waiting to be moved on from, and the one moved to.
+  const [advanceFrom, setAdvanceFrom] = useState<string>();
+  const [advancedTo, setAdvancedTo] = useState<string>();
+  const [statusTargets, setStatusTargets] = useState<
+    Record<string, HTMLSpanElement | null>
+  >({});
+  const setStatusTarget = useCallback(
+    (futureId: string, target: HTMLSpanElement | null) => {
+      setStatusTargets((previous) => ({ ...previous, [futureId]: target }));
+    },
+    [],
+  );
+  const queryClient = useQueryClient();
   const offers = useQuery({
     queryKey: ["proposal-future-offers", organizationId, projectId, taskId],
     queryFn: async () => {
@@ -59,15 +82,7 @@ function OpenFutureApplicationOfferDialog({
   });
   useEffect(() => {
     if (!offers.data) return;
-    // Keep revisions applied in this review available for inspection.
-    setRevisions((previous) => [
-      ...offers.data,
-      ...previous.filter(
-        (item) =>
-          applied.has(item.futureId) &&
-          !offers.data.some((next) => next.futureId === item.futureId),
-      ),
-    ]);
+    setRevisions((previous) => mergeOffers(previous, offers.data, applied));
     setSelected((previous) => previous ?? offers.data[0]?.futureId);
     if (!offers.isFetching && offers.data.length === 0 && applied.size === 0)
       onClose();
@@ -75,6 +90,29 @@ function OpenFutureApplicationOfferDialog({
   const active = revisions.some((item) => item.futureId === selected)
     ? selected
     : revisions[0]?.futureId;
+  useEffect(() => {
+    if (!advanceFrom) return;
+    const timer = setTimeout(() => {
+      setAdvanceFrom(undefined);
+      // The reviewer may have moved elsewhere while Apply was running.
+      if (active !== advanceFrom) return;
+      const next = nextUnapplied(revisions, applied, advanceFrom);
+      if (next) {
+        setSelected(next);
+        setAdvancedTo(next);
+      }
+    }, ADVANCE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [advanceFrom, active, revisions, applied]);
+  // The focused Apply button is gone, so follow the move with keyboard focus.
+  useEffect(() => {
+    if (!advancedTo) return;
+    document
+      .querySelector<HTMLElement>(
+        `[role="tab"][data-future-id="${advancedTo}"]`,
+      )
+      ?.focus();
+  }, [advancedTo]);
   const remainingCount = revisions.filter(
     (offer) => !applied.has(offer.futureId),
   ).length;
@@ -117,7 +155,10 @@ function OpenFutureApplicationOfferDialog({
       {revisions.length > 1 && (
         <Tabs
           value={active}
-          onChange={(_, value: string) => setSelected(value)}
+          onChange={(_, value: string) => {
+            setSelected(value);
+            setAdvancedTo(undefined);
+          }}
           variant="scrollable"
           scrollButtons="auto"
           selectionFollowsFocus
@@ -132,16 +173,15 @@ function OpenFutureApplicationOfferDialog({
               aria-controls={`${id}-panel-${index}`}
               data-testid="future-offer-tab"
               data-future-id={offer.futureId}
+              onClick={() => setAdvanceFrom(undefined)}
               label={
-                <Stack>
+                <Stack alignItems="center">
                   <span>{offer.proposalTitle}</span>
-                  <Typography component="span" variant="caption">
-                    {applied.has(offer.futureId)
-                      ? "Applied"
-                      : offer.applicability.canApply
-                        ? "Ready to apply"
-                        : "Not ready to apply"}
-                  </Typography>
+                  <OfferTabStatus
+                    futureId={offer.futureId}
+                    setStatusTarget={setStatusTarget}
+                    applied={applied.has(offer.futureId)}
+                  />
                 </Stack>
               }
             />
@@ -152,12 +192,25 @@ function OpenFutureApplicationOfferDialog({
         <OfferedFuture
           key={offer.futureId}
           {...{ organizationId, projectId, offer }}
+          statusTarget={
+            applied.has(offer.futureId) ? null : statusTargets[offer.futureId]
+          }
           active={offer.futureId === active}
+          entering={offer.futureId === advancedTo && offer.futureId === active}
           panelId={`${id}-panel-${index}`}
           tabId={revisions.length > 1 ? `${id}-tab-${index}` : undefined}
           onApplied={async () => {
             setApplied((previous) => new Set([...previous, offer.futureId]));
+            // Applying one revision can change what another is based on.
+            void queryClient.invalidateQueries({
+              queryKey: [
+                proposalFutureApplicabilityKey,
+                organizationId,
+                projectId,
+              ],
+            });
             await offers.refetch();
+            setAdvanceFrom(offer.futureId);
           }}
         />
       ))}
@@ -172,11 +225,76 @@ function OpenFutureApplicationOfferDialog({
   );
 }
 
+/** Takes fresh offer data without moving any tab already on screen. */
+function mergeOffers(
+  previous: FutureApplicationOffer[],
+  next: FutureApplicationOffer[],
+  applied: Set<string>,
+) {
+  const fresh = new Map(next.map((offer) => [offer.futureId, offer]));
+  const kept = previous.flatMap((offer) => {
+    const update = fresh.get(offer.futureId);
+    fresh.delete(offer.futureId);
+    if (update) {
+      return [update];
+    }
+    // Revisions applied in this review stay available for inspection.
+    return applied.has(offer.futureId) ? [offer] : [];
+  });
+  return [...kept, ...fresh.values()];
+}
+
+/** The next unapplied revision in tab order, wrapping to the start. */
+function nextUnapplied(
+  revisions: FutureApplicationOffer[],
+  applied: Set<string>,
+  from: string,
+) {
+  const index = revisions.findIndex((offer) => offer.futureId === from);
+  const inOrder = [...revisions.slice(index + 1), ...revisions.slice(0, index)];
+  return inOrder.find((offer) => !applied.has(offer.futureId))?.futureId;
+}
+
+function OfferTabStatus({
+  futureId,
+  setStatusTarget,
+  applied,
+}: {
+  futureId: string;
+  setStatusTarget: (futureId: string, target: HTMLSpanElement | null) => void;
+  applied: boolean;
+}) {
+  const { t } = useTranslation();
+  const attach = useCallback(
+    (target: HTMLSpanElement | null) => setStatusTarget(futureId, target),
+    [futureId, setStatusTarget],
+  );
+
+  return (
+    <Typography
+      component="span"
+      variant="caption"
+      sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+    >
+      {applied ? (
+        <>
+          <CheckIcon fontSize="inherit" color="success" />
+          {t(KEYS.futureRevisionRow.applied)}
+        </>
+      ) : (
+        <span ref={attach} />
+      )}
+    </Typography>
+  );
+}
+
 function OfferedFuture({
   organizationId,
   projectId,
   offer,
+  statusTarget,
   active,
+  entering,
   panelId,
   tabId,
   onApplied,
@@ -184,7 +302,9 @@ function OfferedFuture({
   organizationId: string;
   projectId: string;
   offer: FutureApplicationOffer;
+  statusTarget: HTMLSpanElement | null | undefined;
   active: boolean;
+  entering: boolean;
   panelId: string;
   tabId?: string;
   onApplied: () => Promise<void>;
@@ -194,9 +314,19 @@ function OfferedFuture({
     projectId,
     offer.proposalId,
   );
+  const { t } = useTranslation();
   const [footer, setFooter] = useState<HTMLDivElement | null>(null);
+  const reducedMotion = useReducedMotion();
   return (
     <Box
+      component={motion.div}
+      initial={false}
+      animate={
+        entering
+          ? { opacity: [0, 1], x: [reducedMotion ? 0 : 30, 0] }
+          : { opacity: 1, x: 0 }
+      }
+      transition={reducedMotion ? transitions.fast : transitions.medium}
       role={tabId ? "tabpanel" : "region"}
       id={panelId}
       aria-labelledby={tabId}
@@ -240,7 +370,20 @@ function OfferedFuture({
             }}
             onApplied={onApplied}
             renderFutureFooter={(content) =>
-              footer ? createPortal(content, footer) : null
+              footer
+                ? createPortal(
+                    <FutureApplicationStatusContext.Provider
+                      value={
+                        statusTarget
+                          ? (status) => createPortal(t(status), statusTarget)
+                          : null
+                      }
+                    >
+                      {content}
+                    </FutureApplicationStatusContext.Provider>,
+                    footer,
+                  )
+                : null
             }
           />
         )}

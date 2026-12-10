@@ -1,6 +1,6 @@
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import RefreshIcon from "@mui/icons-material/Refresh";
-import { useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { proposalKeys } from "../../data/collections/proposals";
 import {
@@ -24,6 +24,8 @@ import { useApplyProposalFuture } from "../../data/hooks/useApplyProposalFuture"
 import { useCancelProposalFuture } from "../../data/hooks/useCancelProposalFuture";
 import { useProposalFutureApplicability } from "../../data/hooks/useProposalFutureApplicability";
 import { ProposalReconciliationContext } from "../ProposalReconciliation/ProposalReconciliationReview";
+import { getApplicationStatus } from "./FutureRevisionRowStatus";
+import { KEYS } from "../../i18n/keys";
 import { FutureProposalLink } from "./FutureProposalLink";
 import { FutureRevisionSteps, FutureStepDone } from "./FutureRevisionSteps";
 
@@ -65,6 +67,10 @@ function isCancellationOf(updates: unknown, futureId: string): boolean {
   return candidate.operation === "CANCEL" && candidate.futureId === futureId;
 }
 
+export const FutureApplicationStatusContext = createContext<
+  ((status: ReturnType<typeof getApplicationStatus>) => ReactNode) | null
+>(null);
+
 export function FutureApplication({
   future,
   onApplied,
@@ -86,6 +92,7 @@ export function FutureApplication({
   conditionCount?: number;
   onRefresh?: () => Promise<void>;
 }) {
+  const renderStatus = useContext(FutureApplicationStatusContext);
   const reconciliation = useContext(ProposalReconciliationContext);
   const { organizationId, projectId, id: futureId } = future;
   const [response, setResponse] = useState<FutureApplyResponse | null>(null);
@@ -201,6 +208,11 @@ export function FutureApplication({
   const applied =
     response?.status === "APPLIED" || future.outcome === "APPLIED";
   const ready = applicability.readiness === "ready";
+  const status = applied
+    ? KEYS.futureRevisionRow.applied
+    : apply.isPending
+      ? KEYS.futureRevisionRow.checking
+      : getApplicationStatus(future, applicability);
   const stepped = approveStep !== undefined;
   const refresh = !applied && !ready && (
     <Button
@@ -276,6 +288,7 @@ export function FutureApplication({
   );
   return (
     <Stack spacing={1} data-testid="future-application">
+      {renderStatus?.(status)}
       {stepped ? (
         <FutureRevisionSteps
           approve={approveStep}

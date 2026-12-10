@@ -29,6 +29,7 @@ import { UpdateProposal } from "../UpdateProposal";
 import { FutureApplicationOfferDialog } from "../../ProposalDetail/FutureApplicationOfferDialog";
 import { FutureApplyFooter } from "../FutureApplyFooter";
 import { ProposalGroupMemberReview } from "../../ProposalGroupReview/ProposalGroupMemberReview";
+import "../../../i18n";
 
 const mocks = vi.hoisted(() => ({
   realControls: false,
@@ -1022,12 +1023,18 @@ describe("UpdateProposal future revisions", () => {
         },
       }),
     );
+    const currentReconciliation = mocks.reconciliation.getMockImplementation()!;
+    const reconciliation = Promise.withResolvers<unknown>();
+    mocks.reconciliation.mockImplementation((args: { proposalId: string }) =>
+      args.proposalId === first.id
+        ? reconciliation.promise
+        : currentReconciliation(args),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
+      <QueryClientProvider client={client}>
         <MemoryRouter>
           <FutureApplicationOfferDialog
             organizationId="org"
@@ -1039,11 +1046,36 @@ describe("UpdateProposal future revisions", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    await waitFor(() =>
+      expect(
+        client.getQueryState([
+          "proposal-future-applicability",
+          "org",
+          "project",
+          readyFuture.id,
+          readyFuture.revision,
+          readyFuture.outcome,
+          true,
+        ])?.status,
+      ).toBe("success"),
+    );
+    const pendingTab = await screen.findByRole("tab", {
+      name: /Open Items cap requirement Not ready to apply/,
+    });
+    expect(pendingTab).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(screen.getByRole("tabpanel")).getByTestId("future-apply"),
+    ).toBeDisabled();
+    reconciliation.resolve(
+      await currentReconciliation({ proposalId: first.id }),
+    );
     const firstTab = await screen.findByRole("tab", {
       name: /Open Items cap requirement Ready to apply/,
     });
     fireEvent.click(
-      screen.getByRole("tab", { name: /Second revision Not ready to apply/ }),
+      screen.getByRole("tab", {
+        name: /Second revision Waiting for linked work/,
+      }),
     );
     await waitFor(() =>
       expect(
