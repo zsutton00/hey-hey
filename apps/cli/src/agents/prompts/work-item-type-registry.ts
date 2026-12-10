@@ -5,7 +5,7 @@ import {
   AgentEdgeCategory,
   AgentEdgeDirection,
   AgentEdgeEndpointEntityType,
-  AgentEdgeType,
+  AuthorableAgentEdgeType,
   DiagramElementRoleDefinitionNotationEnum,
   DiagramReferenceTargetRuleEntityTypeEnum,
   EntityType,
@@ -29,6 +29,12 @@ import {
   TaskMonitorLaunchMethod,
   TaskMonitorLaunchProvider,
   TaskMonitorReasoningEffort,
+  WorkItemTypeMonitorFixedAgentMode,
+  WorkItemTypeMonitorSetupSettingKey,
+  WorkItemTypeMonitorItemSourceExpansionEnum,
+  WorkItemTypeMonitorKindDisplayNodeContentEnum,
+  WorkItemTypeMonitorNodeVerdict,
+  WorkItemTypeMonitorVerdictMeaning,
 } from '../../shared/api/index';
 import { Configuration, WorkItemTypesApi } from '../../shared/api/index';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
@@ -58,6 +64,11 @@ import type {
   WorkItemTypeMonitorKindDonePolicy,
   WorkItemTypeMonitorKindStartPolicy,
   WorkItemTypeMonitorKindSupervisionPolicy,
+  WorkItemTypeMonitorSetupSetting,
+  WorkItemTypeMonitorItemSource,
+  WorkItemTypeMonitorKindDisplay,
+  WorkItemTypeMonitorResultReport,
+  WorkItemTypeMonitorVerdict,
 } from '../../shared/api/index';
 
 type ContractValue<T extends object, K extends keyof T> =
@@ -163,7 +174,7 @@ const sectionSchema = z
 
 /** A typed edge an item of this type may originate, and the type keys it may target. */
 const edgeTargetShape = {
-  edgeType: z.nativeEnum(AgentEdgeType),
+  edgeType: z.nativeEnum(AuthorableAgentEdgeType),
   targetTypeKeys: z.array(z.string()),
 } satisfies ZodShapeFor<WorkItemTypeEdgeTarget>;
 const edgeTargetSchema = z.object(edgeTargetShape).strict();
@@ -231,7 +242,7 @@ const graphDirectionSchema = z
   );
 
 const graphRelationshipShape = {
-  edgeType: z.nativeEnum(AgentEdgeType),
+  edgeType: z.nativeEnum(AuthorableAgentEdgeType),
   category: z.nativeEnum(AgentEdgeCategory),
   sourceEndpoint: graphEndpointSchema,
   targetEndpoint: graphEndpointSchema,
@@ -309,7 +320,7 @@ const graphReadExpansionSchema = z
   );
 
 const graphSearchableMetaLinkTargetShape = {
-  edgeType: z.nativeEnum(AgentEdgeType),
+  edgeType: z.nativeEnum(AuthorableAgentEdgeType),
   targetEntityTypes: z.array(z.nativeEnum(AgentEdgeEndpointEntityType)),
   targetWorkItemTypeKeys: z.array(z.string()).optional(),
 } satisfies ZodShapeFor<WorkItemTypeGraphSearchableMetaLinkTarget>;
@@ -374,15 +385,87 @@ const monitorKindSupervisionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('DIRECT_ACCEPTANCE') }).strict(),
 ]) satisfies z.ZodType<WorkItemTypeMonitorKindSupervisionPolicy>;
 
+const monitorSetupSettingShape = {
+  setting: z.nativeEnum(WorkItemTypeMonitorSetupSettingKey),
+  required: z.boolean(),
+  default: z.string().min(1).optional(),
+  allowedValues: z.array(z.string().min(1)).min(1).optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorSetupSetting>;
+const monitorSetupSettingSchema = z
+  .object(monitorSetupSettingShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorSetupSetting => ({
+      setting: value.setting,
+      required: value.required,
+      ...(value.default !== undefined ? { default: value.default } : {}),
+      ...(value.allowedValues !== undefined ? { allowedValues: value.allowedValues } : {}),
+    }),
+  );
+
+const monitorItemSourceShape = {
+  expansion: z.nativeEnum(WorkItemTypeMonitorItemSourceExpansionEnum),
+} satisfies ZodShapeFor<WorkItemTypeMonitorItemSource>;
+const monitorItemSourceSchema = z.object(monitorItemSourceShape).strict();
+
+const monitorVerdictShape = {
+  verdict: z.nativeEnum(WorkItemTypeMonitorNodeVerdict),
+  label: z.string().min(1),
+  meaning: z.nativeEnum(WorkItemTypeMonitorVerdictMeaning),
+  reportOutcome: z.string().min(1).optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorVerdict>;
+const monitorVerdictSchema = z
+  .object(monitorVerdictShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorVerdict => ({
+      verdict: value.verdict,
+      label: value.label,
+      meaning: value.meaning,
+      ...(value.reportOutcome !== undefined ? { reportOutcome: value.reportOutcome } : {}),
+    }),
+  );
+
+const monitorResultReportShape = {
+  reportType: z.nativeEnum(ReportType),
+  label: z.string().min(1),
+} satisfies ZodShapeFor<WorkItemTypeMonitorResultReport>;
+const monitorResultReportSchema = z.object(monitorResultReportShape).strict();
+
+const monitorKindDisplayShape = {
+  itemName: z.string().min(1),
+  itemPluralName: z.string().min(1),
+  nodeContent: z.nativeEnum(WorkItemTypeMonitorKindDisplayNodeContentEnum),
+  verdicts: z.array(monitorVerdictSchema),
+  resultReport: monitorResultReportSchema.optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorKindDisplay>;
+const monitorKindDisplaySchema = z
+  .object(monitorKindDisplayShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorKindDisplay => ({
+      itemName: value.itemName,
+      itemPluralName: value.itemPluralName,
+      nodeContent: value.nodeContent,
+      verdicts: value.verdicts,
+      ...(value.resultReport !== undefined ? { resultReport: value.resultReport } : {}),
+    }),
+  );
+
 const monitorKindShape = {
   key: z.string().min(1),
   allowedNodeTypes: z.array(z.string()).min(1),
-  allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)).min(1),
+  allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)),
+  fixedAgentMode: z.nativeEnum(WorkItemTypeMonitorFixedAgentMode).optional(),
   allowedRuntimeProviders: z.array(z.nativeEnum(TaskMonitorLaunchProvider)).min(1),
   allowedReasoningEfforts: z.array(z.nativeEnum(TaskMonitorReasoningEffort)).min(1),
   start: monitorKindStartSchema.optional(),
   done: monitorKindDoneSchema.optional(),
   supervision: monitorKindSupervisionSchema.optional(),
+  allowAddingAfterStart: z.boolean().optional(),
+  setupSettings: z.array(monitorSetupSettingSchema).optional(),
+  itemSource: monitorItemSourceSchema.optional(),
+  display: monitorKindDisplaySchema.optional(),
   acceptance: z
     .object({ type: z.enum(['COMPLETE_ITEM', 'NO_STATUS_CHANGE']) })
     .strict()
@@ -396,12 +479,19 @@ const monitorKindSchema = z
       key: value.key,
       allowedNodeTypes: value.allowedNodeTypes,
       allowedLaunchMethods: value.allowedLaunchMethods,
+      ...(value.fixedAgentMode === undefined ? {} : { fixedAgentMode: value.fixedAgentMode }),
       allowedRuntimeProviders: value.allowedRuntimeProviders,
       allowedReasoningEfforts: value.allowedReasoningEfforts,
       ...(value.acceptance !== undefined ? { acceptance: value.acceptance } : {}),
       ...(value.start !== undefined ? { start: value.start } : {}),
       ...(value.done !== undefined ? { done: value.done } : {}),
       ...(value.supervision !== undefined ? { supervision: value.supervision } : {}),
+      ...(value.allowAddingAfterStart !== undefined
+        ? { allowAddingAfterStart: value.allowAddingAfterStart }
+        : {}),
+      ...(value.setupSettings !== undefined ? { setupSettings: value.setupSettings } : {}),
+      ...(value.itemSource !== undefined ? { itemSource: value.itemSource } : {}),
+      ...(value.display !== undefined ? { display: value.display } : {}),
     }),
   );
 

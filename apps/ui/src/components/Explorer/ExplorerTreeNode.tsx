@@ -1,3 +1,4 @@
+import { TestFreshnessIndicator } from "@hey-hey/ui-common/components";
 import React, { useCallback } from "react";
 import { Box, Typography, Chip } from "@mui/material";
 import { getStatusColorMapping } from "@hey-hey/ui-common";
@@ -302,6 +303,16 @@ export const ExplorerTreeNode: React.FC<ExplorerTreeNodeProps> = ({
           >
             {node.name}
           </Typography>
+          {node.isBuiltInTest &&
+            !node.hasChildren &&
+            organizationId &&
+            projectId && (
+              <TestFreshnessIndicator
+                organizationId={organizationId}
+                projectId={projectId}
+                taskId={node.id}
+              />
+            )}
 
           {/* Child Count Badge */}
           {node.hasChildren &&

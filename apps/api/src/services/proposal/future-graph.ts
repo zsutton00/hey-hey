@@ -1,4 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
+import {
+  isPlatformManagedEdgeType,
+  platformManagedEdgeMessage,
+} from '../graphs/platform-managed-edges';
 import { isEqual } from 'lodash';
 import type {
   FutureRevisionContent,
@@ -297,6 +301,10 @@ export function graphChangeSet(
             direction: edge.direction,
           });
         }
+      } else if (isPlatformManagedEdgeType(edge.edgeType)) {
+        throw new BadRequestException(
+          platformManagedEdgeMessage(edge.edgeType),
+        );
       } else
         operations.push({
           ...base,

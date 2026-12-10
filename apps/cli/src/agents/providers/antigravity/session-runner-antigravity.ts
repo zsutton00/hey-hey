@@ -529,6 +529,7 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
           launchDirectory,
           this.agentPrompt,
           Boolean(boundary) && !readOnlyFilesystem,
+          args.mcpToolUseCase === 'test_runner',
         );
         await this.executionCapture?.install(launchDirectory, hookLaunch);
         this.boundary = boundary;
@@ -731,7 +732,7 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
     return buildPlatformMcpProxyMcpConfig({
       mount: args.platformMcpProxyMount,
       cliBaseUrl,
-      compact: true,
+      compact: args.mcpToolUseCase !== 'test_runner',
     });
   }
 
@@ -774,7 +775,12 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
     }));
   }
 
-  private async writeAgent(cwd: string, prompt: string, writable: boolean): Promise<void> {
+  private async writeAgent(
+    cwd: string,
+    prompt: string,
+    writable: boolean,
+    testRunner: boolean,
+  ): Promise<void> {
     const agentDirectory = path.join(cwd, '.agents', 'agents');
     await mkdir(agentDirectory, { recursive: true });
     const agentName = 'heyhey-run';
@@ -787,7 +793,9 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
         'subagent: false',
         ...(writable
           ? [
-              'tools: [read_file, edit_file, write_file, run_command, manage_task, search_web, generate_image, schedule, send_message]',
+              testRunner
+                ? 'tools: [read_file, edit_file, write_file, run_command]'
+                : 'tools: [read_file, edit_file, write_file, run_command, manage_task, search_web, generate_image, schedule, send_message]',
             ]
           : []),
         'inheritMcp: false',
@@ -800,6 +808,10 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
   }
 
   private async platformPrompt(args: RunPromptArgs): Promise<string> {
+    if (args.promptDeclarations?.leanRuntimeProfile) {
+      return args.promptDeclarations.leanRuntimeProfile.systemInstructions;
+    }
+
     const context = await readSessionStartContext({
       oauthClient: this.dependencies.oauthClient,
       projectId: args.session.contextMetadata.projectId,

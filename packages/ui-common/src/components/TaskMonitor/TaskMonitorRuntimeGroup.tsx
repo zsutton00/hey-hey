@@ -1,3 +1,4 @@
+import type { RuntimeSettingField } from "../AgentSession/ModelSelector";
 import { Alert, Button, Stack, Typography } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 import type { TaskMonitorRuntimeSelection } from "../../api";
@@ -51,6 +52,7 @@ export function TaskMonitorRuntimeGroup({
   isSaving,
   onSave,
   onBusyChange,
+  visibleRuntimeFields,
 }: {
   label: string;
   testId: string;
@@ -65,6 +67,7 @@ export function TaskMonitorRuntimeGroup({
   onSave: (selection: TaskMonitorRuntimeSelection) => Promise<void>;
   /** True from a choice until it is saved and refreshed, or has failed and been reverted. */
   onBusyChange: (busy: boolean) => void;
+  visibleRuntimeFields: ReadonlySet<RuntimeSettingField>;
 }) {
   const [draft, setDraft] = useState<RuntimeDraft>(() => draftFrom(value));
   const draftRef = useRef(draft);
@@ -164,6 +167,7 @@ export function TaskMonitorRuntimeGroup({
       {editable ? (
         <RuntimeModelSelector
           catalogSource={catalogSource}
+          visibleRuntimeFields={visibleRuntimeFields}
           preferredProvider={LAUNCH_DEFAULT_PROVIDER}
           provider={draft.provider}
           model={draft.model}

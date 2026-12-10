@@ -541,6 +541,40 @@ describe('ported relationship, dependency, requirements and Plan rules', () => {
     });
   });
 
+  describe('relationship.platform_managed', () => {
+    it('refuses a proposal that deletes or retypes a CHECKS link', async () => {
+      const { project } = projector(PLAN_ROWS, [
+        { id: 'checks', source: TASK, target: FEATURE, type: 'CHECKS' },
+        { id: 'checks-too', source: SIBLING, target: FEATURE, type: 'CHECKS' },
+      ]);
+
+      const projected = await project({
+        root: existing(PLAN),
+        operations: [
+          { op: 'relationship.delete', ref: existing('checks') },
+          {
+            op: 'relationship.update',
+            ref: existing('checks-too'),
+            edgeType: 'RELATED_TO',
+          },
+        ],
+      });
+
+      expect(projected.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            field: 'relationships.existing:checks',
+            code: 'platform_managed_relationship',
+          }),
+          expect.objectContaining({
+            field: 'relationships.existing:checks-too',
+            code: 'platform_managed_relationship',
+          }),
+        ]),
+      );
+    });
+  });
+
   describe('feature.requirements', () => {
     const citing = (id: string, statement: string, cited: string) => ({
       id,

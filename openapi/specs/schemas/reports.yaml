@@ -158,6 +158,7 @@ ReportType:
     - COMPETITIVE_ANALYSIS
     - SESSION_MONITOR_DEFERRAL
     - MONITOR_NODE_RESULT
+    - TEST_REPORT
     - EVAL_RUN
     - EVAL_ATTEMPT
     - EVAL_HUMAN_REVIEW
@@ -2536,6 +2537,98 @@ MonitorNodeResultReportPayload:
             Why the node was accepted or failed. A failure's reason is shown
             when the monitor halts.
 
+TestReportPayload:
+  description: The observed result of one run of one version of a requirement Test.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      additionalProperties: false
+      required:
+        [
+          reportType,
+          testId,
+          testVersion,
+          requirements,
+          guidance,
+          target,
+          steps,
+          outcome,
+          failureReason,
+          evidence,
+        ]
+      properties:
+        freshness:
+          $ref: "./test-items.yaml#/TestRunFreshness"
+        ranAnyway:
+          type: boolean
+        script:
+          type: object
+          additionalProperties: false
+          required: [path, commit, testVersion, wordingFingerprint]
+          properties:
+            path: { type: string }
+            commit: { type: string }
+            testVersion: { type: string }
+            wordingFingerprint: { type: string }
+        reportType:
+          type: string
+          enum: [TEST_REPORT]
+        testId:
+          type: string
+          format: uuid
+        testVersion:
+          type: string
+          format: date-time
+          description: The last-updated timestamp of the Test read at run start.
+        requirements:
+          type: array
+          items:
+            $ref: "./test-items.yaml#/TestRequirementCitation"
+        guidance:
+          type: string
+          nullable: true
+        target:
+          type: string
+          minLength: 1
+          nullable: true
+          description: What the runner observed it ran against, or null when no target was reached.
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, outcome, detail]
+            properties:
+              name:
+                type: string
+                minLength: 1
+              outcome:
+                type: string
+                enum: [PASSED, FAILED, NOT_RUN]
+              detail:
+                type: string
+                minLength: 1
+        outcome:
+          type: string
+          enum: [PASSED, FAILED]
+        failureReason:
+          type: string
+          minLength: 1
+          nullable: true
+        evidence:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, url]
+            properties:
+              label:
+                type: string
+                minLength: 1
+              url:
+                type: string
+                format: uri
+
 FeatureSyncHandoffReportNote:
   type: object
   description: >
@@ -2858,6 +2951,7 @@ ReportPayload:
     - $ref: "#/DecisionNeededReportPayload"
     - $ref: "#/SessionMonitorDeferralReportPayload"
     - $ref: "#/MonitorNodeResultReportPayload"
+    - $ref: "#/TestReportPayload"
     - $ref: "#/PhaseGroundingReportPayload"
     - $ref: "#/ValidationWalkthroughReportPayload"
     - $ref: "#/FeatureTreeAnalysisReportPayload"
@@ -2889,6 +2983,7 @@ ReportPayload:
       DECISION_NEEDED: "#/DecisionNeededReportPayload"
       SESSION_MONITOR_DEFERRAL: "#/SessionMonitorDeferralReportPayload"
       MONITOR_NODE_RESULT: "#/MonitorNodeResultReportPayload"
+      TEST_REPORT: "#/TestReportPayload"
       PHASE_GROUNDING: "#/PhaseGroundingReportPayload"
       VALIDATION_WALKTHROUGH: "#/ValidationWalkthroughReportPayload"
       FEATURE_TREE_ANALYSIS: "#/FeatureTreeAnalysisReportPayload"
@@ -2919,6 +3014,7 @@ OtherReportPayload:
     - $ref: "#/DecisionNeededReportPayload"
     - $ref: "#/SessionMonitorDeferralReportPayload"
     - $ref: "#/MonitorNodeResultReportPayload"
+    - $ref: "#/TestReportPayload"
     - $ref: "#/PhaseGroundingReportPayload"
     - $ref: "#/ValidationWalkthroughReportPayload"
     - $ref: "#/FeatureTreeAnalysisReportPayload"
@@ -3092,6 +3188,7 @@ CreateReportDtoOther:
               COMPETITIVE_ANALYSIS,
               SESSION_MONITOR_DEFERRAL,
               MONITOR_NODE_RESULT,
+              TEST_REPORT,
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
@@ -3436,6 +3533,7 @@ ReportDtoOther:
               COMPETITIVE_ANALYSIS,
               SESSION_MONITOR_DEFERRAL,
               MONITOR_NODE_RESULT,
+              TEST_REPORT,
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,

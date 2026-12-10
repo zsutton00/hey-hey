@@ -3,8 +3,12 @@ import {
   ModalWorkOwner,
 } from "@hey-hey/ui-common/components/Modals";
 import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
+import {
+  getBuiltInWorkItemIconKey,
+  isBuiltInTestType,
+} from "@hey-hey/ui-common/utils";
+import { compareExplorerSiblings } from "./explorerSiblingOrder";
 import { getWorkItemSectionPath } from "../../utils/workItemSectionPath";
-import { getBuiltInWorkItemIconKey } from "@hey-hey/ui-common/utils";
 import {
   ProjectStatus,
   type ProjectResponseDto,
@@ -79,6 +83,7 @@ type ExplorerTaskDto = Pick<
   | "status"
   | "priority"
   | "childCounts"
+  | "isTestSuite"
   | "parentTaskId"
   | "updatedAt"
   | "createdAt"
@@ -95,6 +100,7 @@ function workItemToNode(
   effectiveSource: WorkItemTypeSummaryDto["effectiveSource"],
 ): ExplorerNode {
   const isFeature = definition.key === WORK_ITEM_TYPE_KEYS.Feature;
+  const isTest = isBuiltInTestType(definition.key, effectiveSource);
   return {
     id: workItem.id,
     type: isFeature
@@ -107,10 +113,15 @@ function workItemToNode(
     name: workItem.name,
     status: workItem.status,
     priority: workItem.priority,
-    parentId: isFeature ? (workItem.parentTaskId ?? undefined) : undefined,
-    hasChildren: isFeature && (workItem.hasFeatureChildren ?? false),
+    // A Test keeps its parent (a Feature or another Test) so the tree can nest it.
+    parentId:
+      isFeature || isTest ? (workItem.parentTaskId ?? undefined) : undefined,
+    hasChildren: isTest
+      ? (workItem.isTestSuite ?? false)
+      : isFeature && (workItem.hasFeatureChildren ?? false),
     depth: 0,
     workItemTypeKey: definition.key,
+    isBuiltInTest: isTest,
     workItemIcon: { typeKey: definition.key, definition, effectiveSource },
     iconType:
       definition.iconKey ??
@@ -171,6 +182,7 @@ function areWorkItemQueryStatesEqual(
       previousItem.updatedAt === nextItem.updatedAt &&
       previousItem.createdAt === nextItem.createdAt &&
       previousItem.childCounts?.total === nextItem.childCounts?.total &&
+      previousItem.isTestSuite === nextItem.isTestSuite &&
       previousItem.hasFeatureChildren === nextItem.hasFeatureChildren
     );
   });
@@ -331,9 +343,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         .map((workItem) =>
           workItemToNode(workItem, summary.definition, summary.effectiveSource),
         )
-        .sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-        );
+        .sort(compareExplorerSiblings);
 
       nodesByType.set(summary.definition.key, nodes);
     }
@@ -780,6 +790,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         explorerWorkItemDefinitions.map((summary) => (
           <ExplorerWorkItemQuery
             definition={summary.definition}
+            effectiveSource={summary.effectiveSource}
             enabled={isWorkItemTypesReady}
             key={summary.definition.key}
             onStateChange={handleWorkItemQueryStateChange}

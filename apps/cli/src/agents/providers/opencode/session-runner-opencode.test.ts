@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { testRunnerHandler } from '../../test-runner/test-runner.handler';
 import type { RepoMappingStore } from '../../../repo/index';
 import type { RunStore } from '../../../run-store/run-store';
 import type { ServerLogger } from '../../../server/logger';
@@ -1458,6 +1459,105 @@ describe('session-runner-opencode parity', () => {
       harness.recorded.some((r) => r.url.match(/\/session(\?|$)/) && r.init?.method === 'POST'),
     ).toBe(false);
   });
+
+  it.each([false, true])(
+    'launches opencode with the expected prompt and tools (lean Test: %s)',
+    async (lean) => {
+      localAgentEndpoint.set('http://127.0.0.1:3847');
+      const session = makeSession();
+      const tools = [
+        ...testRunnerHandler.submissionTools,
+        {
+          kind: 'pass_through' as const,
+          name: 'create_report',
+          description: 'Save the Test report.',
+          inputSchema: { type: 'object' },
+          execute: vi.fn(),
+        },
+      ];
+      const registration = submissionToolRegistry.register({
+        runId: session.agentic_session_id,
+        projectId: 'project-1',
+        organizationId: 'org-1',
+        conversationId: 'conv-1',
+        externalAgentNodeId: null,
+        triggerMessageId: null,
+        tools,
+        activeToolNames: tools.map(({ name }) => name),
+      });
+      const harness = installFetchHarness();
+      const runner = new OpenCodeAgentSessionRunner({
+        localAgentEndpoint,
+        submissionToolRegistry,
+        toolRuleStore,
+        runStore: makeRunStore(),
+        repoStore: makeRepoStore(),
+        oauthClient: makeOauthClient(),
+        logger: makeLogger().logger,
+      });
+      const run = runner.runPrompt({
+        session,
+        prompt: 'Verify checkout using the seeded account.',
+        ...(lean
+          ? {
+              mcpToolUseCase: testRunnerHandler.mcpToolUseCase,
+              promptDeclarations: { leanRuntimeProfile: testRunnerHandler.leanRuntimeProfile },
+              replaceProviderSystemPrompt: true,
+              platformMcpProxyMount: {
+                runId: session.agentic_session_id,
+                turnId: 'test-turn',
+                token: 'proxy-token',
+                allowedTools: ['mcp__heyhey-platform__get_report_schema'],
+              },
+            }
+          : {}),
+      });
+      await waitFor(() => harness.sseSink.current !== null);
+      harness.sseSink.current!.push({
+        type: 'session.status',
+        properties: { sessionID: 'opencode-session-1', status: { type: 'idle' } },
+      });
+      harness.sseSink.current!.end();
+      await run;
+
+      expect(
+        harness.recorded.some(({ init }) =>
+          String(init?.body).includes(`/mcp/submission-tools/${registration.token}`),
+        ),
+      ).toBe(true);
+      const body = JSON.parse(
+        String(harness.recorded.find(({ url }) => url.includes('/prompt_async'))?.init?.body),
+      );
+      expect(body.parts).toEqual([
+        { type: 'text', text: 'Verify checkout using the seeded account.' },
+      ]);
+      if (lean) {
+        expect(launchOpencodeServerMock).toHaveBeenCalledWith(
+          expect.objectContaining({ leanAgent: true }),
+        );
+        expect(body.system).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
+        expect(body.tools).toEqual({
+          '*': false,
+          bash: true,
+          read: true,
+          glob: true,
+          grep: true,
+          edit: true,
+          write: true,
+          'heyhey-platform_get_report_schema': true,
+          'heyhey-submission-tools_register_test_checklist': true,
+          'heyhey-submission-tools_record_test_check': true,
+          'heyhey-submission-tools_create_report': true,
+        });
+        expect(readSessionStartContextMock).not.toHaveBeenCalled();
+      } else {
+        expect(launchOpencodeServerMock.mock.calls[0]?.[0]).not.toHaveProperty('leanAgent');
+        expect(body.system).toContain('## Platform Primer');
+        expect(body.tools ?? {}).not.toHaveProperty('*');
+        expect(readSessionStartContextMock).toHaveBeenCalledOnce();
+      }
+    },
+  );
 
   it('attaches submission-tools MCP when registry has tools for the run', async () => {
     submissionToolRegistry.register({

@@ -89,6 +89,7 @@ function createProvider(): EdgeToolsProvider {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockClient.get.mockResolvedValue(makeEdge());
   mockEntityRegistryService.getEntitiesByIds.mockResolvedValue([
     { entityId: SOURCE_NODE, entityType: 'TASK' },
     { entityId: TARGET_NODE, entityType: 'TASK' },
@@ -306,6 +307,38 @@ describe('delete_edge', () => {
     );
 
     expect(result).toEqual(expect.objectContaining({ isError: true }));
+  });
+});
+
+describe('platform-managed CHECKS links', () => {
+  beforeEach(() => {
+    mockClient.get.mockResolvedValue(makeEdge({ type: 'CHECKS' }));
+  });
+
+  it('refuses to update a CHECKS link', async () => {
+    const result = await createProvider().updateEdge(
+      {
+        edgeId: EDGE_ID,
+        reasoning: 'Edited by hand',
+        authoringRootProof: AUTHORING_ROOT_PROOF,
+      },
+      {} as any,
+      makeRequest({ projectId: PROJECT_ID }),
+    );
+
+    expect(result).toEqual(expect.objectContaining({ isError: true }));
+    expect(mockClient.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses to delete a CHECKS link', async () => {
+    const result = await createProvider().deleteEdge(
+      { edgeId: EDGE_ID, authoringRootProof: AUTHORING_ROOT_PROOF },
+      {} as any,
+      makeRequest({ projectId: PROJECT_ID }),
+    );
+
+    expect(result).toEqual(expect.objectContaining({ isError: true }));
+    expect(mockClient.delete).not.toHaveBeenCalled();
   });
 });
 

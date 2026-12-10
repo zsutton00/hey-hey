@@ -1,3 +1,4 @@
+import { monitorHasCoordinatorRuntimeSettings } from "@hey-hey/contracts/monitor-kind-policy";
 import { Alert, Stack } from "@mui/material";
 import { useCallback, useState } from "react";
 import { useWorkItemExecutionState } from "../../data/hooks/useWorkItemExecutionState";
@@ -7,6 +8,7 @@ import { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
 import type { TaskMonitorLifecycleCommand } from "./taskMonitorWorkspaceState";
 import { useTaskMonitorProjection } from "./useTaskMonitorProjection";
 import { useTaskMonitorStart } from "./useTaskMonitorStart";
+import { useMonitorKind } from "./useMonitorKind";
 import { useTaskMonitorPauseResume } from "./useTaskMonitorPauseResume";
 import {
   clearTaskMonitorStartMessage,
@@ -111,15 +113,28 @@ export const TaskMonitor = ({
     ? (projection.definition.executionPlan[projection.definition.cursor] ??
       null)
     : null;
+  const monitorKind = useMonitorKind(
+    organizationId,
+    projectId,
+    projection.definition?.kind ?? "",
+  );
   const start = useTaskMonitorStart({
     organizationId,
     projectId,
     monitorId,
     machineId: selectedMachine?.machineId ?? null,
     userMessage,
+    testNodes:
+      monitorKind?.fixedAgentMode === "test_runner"
+        ? projection.definition?.executionPlan.slice(
+            projection.definition.cursor,
+          )
+        : undefined,
     launchNode,
     launchPolicy: projection.definition?.launchPolicy ?? null,
-    coordinatorRuntime: projection.definition?.coordinatorRuntime ?? null,
+    coordinatorRuntime: monitorHasCoordinatorRuntimeSettings(monitorKind)
+      ? (projection.definition?.coordinatorRuntime ?? null)
+      : null,
     reconcileProjection: projection.reconcileAfterCommand,
   });
   const pauseResume = useTaskMonitorPauseResume({
@@ -219,6 +234,8 @@ export const TaskMonitor = ({
               onSaveCoordinatorRuntime={projection.saveCoordinatorRuntime}
               onSaveReviewRuntime={projection.saveReviewRuntime}
               onSaveLaunchPolicy={projection.saveLaunchPolicy}
+              onSaveTestDecisions={projection.saveTestDecisions}
+              onAppendItem={projection.appendItem}
               onApplyToUnstartedTasks={projection.applyToUnstartedTasks}
               startMessage={userMessage ?? ""}
               onChangeStartMessage={(message) => {

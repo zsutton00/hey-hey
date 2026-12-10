@@ -583,6 +583,10 @@ export function buildPlatformSystemPrompt(
   context?: PlatformPromptContext,
   options?: PlatformPromptOptions,
 ): string {
+  if (context?.leanRuntimeProfile) {
+    return context.leanRuntimeProfile.systemInstructions;
+  }
+
   const primer =
     platformPrimerHeader +
     '\n' +

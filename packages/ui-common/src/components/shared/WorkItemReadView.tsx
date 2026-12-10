@@ -36,6 +36,8 @@ import {
   EVAL_CASE_INPUTS_SCHEMA_REF,
   EvalCaseInputsSection,
 } from "./EvalCaseInputsSection";
+import { TestRequirementCitationsSection } from "./TestRequirementCitationsSection";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
 import { JsonSectionRenderer } from "./JsonSectionRenderer";
 import { ModeFilesSectionRenderer } from "./ModeFilesSectionRenderer";
 import { isModeFilesSection, isModeSettingsSection } from "./modeFilesSection";
@@ -333,6 +335,23 @@ export const WorkItemReadView: React.FC<WorkItemReadViewProps> = ({
                   </Typography>
                   <EvalCaseInputsSection
                     content={value}
+                    mentionConfig={mentionConfig}
+                  />
+                </Box>
+              ) : section.kind === "json" &&
+                section.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF &&
+                mentionConfig ? (
+                <Box
+                  data-testid="work-item-section"
+                  data-section-key={section.key}
+                >
+                  <Typography variant="subtitle1" fontWeight={600} gutterBottom>
+                    {section.label}
+                  </Typography>
+                  <TestRequirementCitationsSection
+                    content={value}
+                    organizationId={mentionConfig.organizationId}
+                    projectId={mentionConfig.projectId}
                     mentionConfig={mentionConfig}
                   />
                 </Box>

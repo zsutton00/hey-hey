@@ -17,6 +17,7 @@ import {
 import { ModelSelectorMachineSelection } from "./ModelSelector";
 import {
   buildDefaultSurfaceSelection,
+  isRuntimeAllowed,
   reconcileSurfaceSelection,
 } from "./surfaceSelectionMemory";
 import {
@@ -120,32 +121,35 @@ export const RuntimeModelSelector = ({
   model,
   reasoningEffort,
   preferredProvider,
+  runtimeAllowlist,
   ...props
 }: RuntimeModelSelectorProps) => {
   const state = useRuntimeModelCatalog(catalogSource);
   const catalogMachineId = catalogSource?.machineId ?? null;
   const testIdPrefix = props.testIdPrefix ?? "model-selector";
   const ready = state.status === "ready";
-  const reconciledSelection =
+  const selection =
     ready && provider !== null && model !== null
-      ? reconcileSurfaceSelection({
-          provider,
-          model,
-          reasoningEffort,
-          fastMode: props.fastMode ?? false,
-        })
+      ? { provider, model, reasoningEffort, fastMode: props.fastMode ?? false }
       : null;
+  const reconciledSelection = selection
+    ? runtimeAllowlist &&
+      reasoningEffort !== null &&
+      !isRuntimeAllowed(selection.provider, reasoningEffort, runtimeAllowlist)
+      ? selection
+      : reconcileSurfaceSelection(selection, runtimeAllowlist)
+    : null;
   // The picked machine's CLI may not offer what the surface held (another
   // machine, or a remembered choice): fall back to what that CLI offers.
   const needsCatalogDefault = ready && reconciledSelection === null;
   const catalogDefault = useMemo(
     () =>
       needsCatalogDefault
-        ? buildDefaultSurfaceSelection(preferredProvider)
+        ? buildDefaultSurfaceSelection(preferredProvider, runtimeAllowlist)
         : null,
     // The default is read from the active catalog, which `state` stands for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [needsCatalogDefault, state, preferredProvider],
+    [needsCatalogDefault, state, preferredProvider, runtimeAllowlist],
   );
   const reconciledModel = reconciledSelection?.model;
   const reconciledReasoningEffort = reconciledSelection?.reasoningEffort;
@@ -239,6 +243,10 @@ export const RuntimeModelSelector = ({
       <Stack spacing={1}>
         {catalogDefault ? (
           <CatalogLoadingAlert testIdPrefix={testIdPrefix} />
+        ) : runtimeAllowlist ? (
+          <Alert severity="warning">
+            The selected machine has no runtime that this monitor kind allows.
+          </Alert>
         ) : listProviders().length > 0 ? (
           <CatalogNotices testIdPrefix={testIdPrefix} />
         ) : (
@@ -259,6 +267,7 @@ export const RuntimeModelSelector = ({
       <FavoriteModelSelector
         {...props}
         catalogMachineId={catalogMachineId}
+        runtimeAllowlist={runtimeAllowlist}
         provider={reconciledSelection.provider}
         fastMode={reconciledSelection.fastMode ?? false}
         model={reconciledSelection.model}

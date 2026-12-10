@@ -166,6 +166,7 @@ export function buildTaskPageFixture(
     taskWithServiceRelations: null,
     taskServiceIds: [],
     workItemTypeDefinition: taskTypeDefinition,
+    isBuiltInTest: false,
     workItemSectionSelection: {
       status: "resolved",
       typeKey: taskTypeDefinition.key,

@@ -1,3 +1,4 @@
+import { TestRunReport } from "./viewer/TestRunReport";
 import React from "react";
 import {
   ReportType,
@@ -445,6 +446,13 @@ const renderReportBody = (
           report={report}
           reportTestId={reportTestId}
         />
+      );
+    case ReportType.TestReport:
+      if (payload.reportType === ReportType.TestReport) {
+        return <TestRunReport payload={payload} />;
+      }
+      return (
+        <StandardReportContent report={report} reportTestId={reportTestId} />
       );
     case ReportType.MonitorNodeResult:
       return (

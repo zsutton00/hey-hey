@@ -1,6 +1,7 @@
 /** @vitest-environment node */
 
 import { spawn } from 'node:child_process';
+import { testRunnerHandler } from '../../test-runner/test-runner.handler';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -338,6 +339,116 @@ describe('Antigravity launch selection and compaction', () => {
     });
     await runner.dispose();
   });
+
+  it.each([false, true])(
+    'launches antigravity with the expected prompt and tools (lean Test: %s)',
+    async (lean) => {
+      const requests = startFakeAgy();
+      const { runner, session, localAgentEndpoint, submissionToolRegistry } = makeRunner();
+      localAgentEndpoint.set('http://127.0.0.1:3847');
+      const tools = [
+        ...testRunnerHandler.submissionTools,
+        {
+          kind: 'pass_through' as const,
+          name: 'create_report',
+          description: 'Save the Test report.',
+          inputSchema: { type: 'object' },
+          execute: vi.fn(),
+        },
+      ];
+      const registration = submissionToolRegistry.register({
+        runId: session.agentic_session_id,
+        projectId: 'project-1',
+        organizationId: 'org-1',
+        conversationId: 'conv-1',
+        externalAgentNodeId: null,
+        triggerMessageId: null,
+        tools,
+        activeToolNames: tools.map(({ name }) => name),
+      });
+      const base = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-test-launch-'));
+      const boundary = await RunWorkspaceWriteBoundary.create(
+        {
+          ok: true,
+          runMode: 'default',
+          repositoryPathForRunStarted: base,
+          cwd: base,
+          allowedRepositoryRoots: [base],
+          bindingRepositoryPath: base,
+          workspaceRoot: null,
+        },
+        { runScopeId: 'agy-test-launch', providerStateRoot: path.join(base, 'state') },
+      );
+      try {
+        await runner.runPrompt({
+          session,
+          workspaceWriteBoundary: boundary,
+          prompt: 'Verify checkout using the seeded account.',
+          ...(lean
+            ? {
+                mcpToolUseCase: testRunnerHandler.mcpToolUseCase,
+                promptDeclarations: { leanRuntimeProfile: testRunnerHandler.leanRuntimeProfile },
+                replaceProviderSystemPrompt: true,
+                platformMcpProxyMount: {
+                  runId: session.agentic_session_id,
+                  turnId: 'test-turn',
+                  token: 'proxy-token',
+                  allowedTools: ['mcp__heyhey-platform__get_report_schema'],
+                },
+              }
+            : {}),
+        });
+        const cwd = vi.mocked(spawn).mock.calls[0]?.[2]?.cwd;
+        const agent = await fs.readFile(
+          path.join(String(cwd), '.agents', 'agents', 'heyhey-run.md'),
+          'utf8',
+        );
+        const creation = requests.find(({ method }) => method === 'session/new');
+        expect(creation?.params).toMatchObject({
+          mcpServers: expect.arrayContaining([
+            {
+              type: 'http',
+              name: 'heyhey-submission-tools',
+              url: `http://127.0.0.1:3847/mcp/submission-tools/${registration.token}`,
+              headers: [],
+            },
+          ]),
+        });
+        expect(tools.map(({ name }) => name)).toEqual([
+          'register_test_checklist',
+          'record_test_check',
+          'create_report',
+        ]);
+        expect(requests.find(({ method }) => method === 'session/prompt')?.params?.prompt).toEqual([
+          { type: 'text', text: 'Verify checkout using the seeded account.' },
+        ]);
+        if (lean) {
+          expect(agent.split('---\n').at(-1)).toBe(
+            testRunnerHandler.leanRuntimeProfile.systemInstructions,
+          );
+          expect(agent).toContain('tools: [read_file, edit_file, write_file, run_command]');
+          expect(agent).toContain('inheritMcp: false');
+          expect(agent).not.toContain('search_web');
+          expect(creation?.params).toMatchObject({
+            mcpServers: [
+              expect.objectContaining({
+                name: 'heyhey-platform',
+                url: expect.stringContaining('/test-turn/proxy-token'),
+              }),
+              expect.objectContaining({ name: 'heyhey-submission-tools' }),
+            ],
+          });
+        } else {
+          expect(agent).toContain('## Platform Primer');
+          expect(agent).toContain('search_web');
+        }
+      } finally {
+        await runner.dispose();
+        await boundary.dispose();
+        await fs.rm(base, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('runs the model and thinking level the launch selected before the first prompt', async () => {
     const requests = startFakeAgy();

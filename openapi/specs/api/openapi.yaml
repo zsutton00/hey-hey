@@ -7201,6 +7201,68 @@ paths:
         "404":
           description: Work item not found in the requested project.
 
+  /organizations/{organizationId}/projects/{projectId}/work-items/{workItemId}/test-run-freshness:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: workItemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Check a Test before running
+      operationId: getTestRunFreshness
+      tags: [Tasks]
+      responses:
+        "200":
+          description: Current comparison for this leaf Test.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TestRunFreshness"
+
+    post:
+      summary: Confirm that a Test still holds for the reviewed wording
+      operationId: confirmTestRunFreshness
+      tags: [Tasks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision:
+                  type: string
+      responses:
+        "200":
+          description: The Test's checked-item snapshots have been refreshed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "409":
+          description: The comparison changed after the person reviewed it.
+
   /organizations/{organizationId}/projects/{projectId}/work-items/{workItemId}/ux-flows:
     parameters:
       - name: organizationId
@@ -23197,6 +23259,14 @@ paths:
             minimum: 1
             maximum: 200
             default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          description: Number of reports to skip, for reading past the first page.
         - name: sortBy
           in: query
           required: false
@@ -27633,6 +27703,8 @@ components:
       $ref: "../schemas/proposals.yaml#/ProposalEdgeType"
     AgentEdgeType:
       $ref: "../schemas/agent-edges.yaml#/AgentEdgeType"
+    AuthorableAgentEdgeType:
+      $ref: "../schemas/agent-edges.yaml#/AuthorableAgentEdgeType"
     ProposalEdgeDeclaration:
       $ref: "../schemas/proposals.yaml#/ProposalEdgeDeclaration"
     ProposalValidationResult:
@@ -34028,6 +34100,25 @@ components:
       $ref: "../schemas/workflows.yaml#/PromptTypeResponseDto"
     RepositoryGroundingWorkflowContext:
       $ref: "../schemas/workflows.yaml#/RepositoryGroundingWorkflowContext"
+
+    TestCheckedItemSnapshot:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItemSnapshot"
+    TestCheckedItemPart:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItemPart"
+    TestItemCitation:
+      $ref: "../schemas/test-items.yaml#/TestItemCitation"
+    TestCheckedItem:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItem"
+    TestRequirementCitation:
+      $ref: "../schemas/test-items.yaml#/TestRequirementCitation"
+    TestRequirementCitations:
+      $ref: "../schemas/test-items.yaml#/TestRequirementCitations"
+    TestRunFreshness:
+      $ref: "../schemas/test-items.yaml#/TestRunFreshness"
+    TestRunStartInput:
+      $ref: "../schemas/test-items.yaml#/TestRunStartInput"
+    TestReportPayload:
+      $ref: "../schemas/reports.yaml#/TestReportPayload"
 
     EvalMeasurementScope:
       $ref: "../schemas/eval-runs.yaml#/EvalMeasurementScope"

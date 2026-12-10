@@ -3,7 +3,10 @@ import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
 import { InMemoryMessageBus } from '../../../core/events/in-memory-message-bus.service';
 import type { PrismaService } from '../../../prisma/prisma.service';
 import { buildBuiltInWorkItemTypeRows } from '../../../../test/setup/work-item-type-registry.fixture';
-import { shippedTaskMonitorKind } from '../../../../test/setup/shipped-task-monitor-kind';
+import {
+  shippedTaskMonitorKind,
+  shippedTestMonitorKind,
+} from '../../../../test/setup/shipped-task-monitor-kind';
 import { WorkItemTypeRegistryService } from '../work-item-type-registry.service';
 import { monitorKindPolicyIssues } from '../task-monitor-kind';
 
@@ -14,8 +17,15 @@ const DIRECT_OVERRIDE_PROJECT = 'proj-direct-override';
 const LEGACY_DIRECT_PROJECT = 'proj-legacy-direct';
 const HALF_DECLARED_OVERRIDE_PROJECT = 'proj-half-declared-override';
 const TWO_KIND_OVERRIDE_PROJECT = 'proj-two-kind-override';
+const INVALID_SETUP_PROJECT = 'proj-invalid-setup';
 
 const shipped = shippedTaskMonitorKind();
+
+/** What the registry fills into any declared kind that omits it. */
+const filledFromTask = {
+  allowAddingAfterStart: false,
+  display: shipped['display'],
+};
 
 /** The kind an override saved before policies existed: restrictions only, narrowed. */
 const prePolicyKind = {
@@ -35,10 +45,15 @@ const directKind = {
   start: { type: 'NO_STATUS_CHANGE' },
   done: { type: 'NORMALIZED_RESULT' },
   supervision: { type: 'DIRECT_ACCEPTANCE' },
+  setupSettings: [{ setting: 'guidance', required: false }],
 };
 
 /** The direct kind with its start policy omitted, for the registry to fill. */
-const { acceptance: _legacyAcceptance, ...legacyDirectKind } = directKind;
+const {
+  acceptance: _legacyAcceptance,
+  setupSettings: _legacySetup,
+  ...legacyDirectKind
+} = directKind;
 
 const { start: _directStart, ...directKindWithoutStart } = directKind;
 
@@ -77,6 +92,11 @@ async function registryWithMonitorOverrides() {
       prePolicyKind,
       directKindWithoutStart,
     ]),
+    override(INVALID_SETUP_PROJECT, [
+      prePolicyKind,
+      { ...directKind, setupSettings: [{ setting: 'review', required: true }] },
+      { ...directKind, key: 'explicitly-empty', setupSettings: [] },
+    ]),
   ];
   const prisma = {
     project: {
@@ -91,6 +111,7 @@ async function registryWithMonitorOverrides() {
             LEGACY_DIRECT_PROJECT,
             HALF_DECLARED_OVERRIDE_PROJECT,
             TWO_KIND_OVERRIDE_PROJECT,
+            INVALID_SETUP_PROJECT,
           ].map((id) => ({ id })),
         ),
     },
@@ -118,6 +139,11 @@ function onlyKind(registry: WorkItemTypeRegistryService, projectId: string) {
   const kinds = effectiveKinds(registry, projectId);
   expect(kinds).toHaveLength(1);
   return kinds![0]!;
+}
+
+/** The canonical definition's first kind, the shipped Task kind. */
+function canonicalTaskKind(registry: WorkItemTypeRegistryService) {
+  return effectiveKinds(registry, CANONICAL_PROJECT)![0]!;
 }
 
 function effective(registry: WorkItemTypeRegistryService, projectId: string) {
@@ -148,10 +174,15 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         start: { type: 'STATUS_TRANSITION', status: 'ACTIVE' },
         done: { type: 'ITEM_STATUS', status: 'COMPLETED' },
         supervision: { type: 'COORDINATOR_REVIEW' },
+        setupSettings: shipped.setupSettings,
+        ...filledFromTask,
       },
+      shippedTestMonitorKind(),
     ]);
     expect(
-      monitorKindPolicyIssues(onlyKind(registry, CANONICAL_PROJECT)),
+      canonical?.definition.capabilities?.monitorKinds?.flatMap(
+        monitorKindPolicyIssues,
+      ),
     ).toEqual([]);
   });
 
@@ -177,13 +208,23 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
       done: shipped['done'],
       supervision: shipped['supervision'],
       acceptance: shipped['acceptance'],
+      setupSettings: shipped.setupSettings,
+      ...filledFromTask,
     });
   });
 
   it('completes legacy normalized-result overrides centrally without changing explicit policies', async () => {
     const registry = await registryWithMonitorOverrides();
     const kind = onlyKind(registry, LEGACY_DIRECT_PROJECT);
-    expect(kind).toEqual(directKind);
+    expect(kind).toMatchObject({
+      ...directKind,
+      setupSettings: shipped.setupSettings.filter(
+        ({ setting }) =>
+          !setting.startsWith('coordinator') &&
+          !setting.startsWith('reviewer') &&
+          setting !== 'review',
+      ),
+    });
     expect(monitorKindPolicyIssues(kind)).toEqual([]);
   });
 
@@ -191,7 +232,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
     const registry = await registryWithMonitorOverrides();
     const kind = onlyKind(registry, DIRECT_OVERRIDE_PROJECT);
 
-    expect(kind).toEqual(directKind);
+    expect(kind).toEqual({ ...directKind, ...filledFromTask });
     expect(monitorKindPolicyIssues(kind)).toEqual([]);
   });
 
@@ -205,9 +246,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         expect.stringContaining('DIRECT_ACCEPTANCE requires NORMALIZED_RESULT'),
       ]),
     );
-    expect(
-      monitorKindPolicyIssues(onlyKind(registry, CANONICAL_PROJECT)),
-    ).toEqual([]);
+    expect(monitorKindPolicyIssues(canonicalTaskKind(registry))).toEqual([]);
   });
 
   it('fills omitted policies separately for each declared kind from the canonical Task kind', async () => {
@@ -221,12 +260,24 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         done: shipped['done'],
         supervision: shipped['supervision'],
         acceptance: shipped['acceptance'],
+        setupSettings: shipped.setupSettings,
+        ...filledFromTask,
       },
-      { ...directKind, start: shipped['start'] },
+      { ...directKind, start: shipped['start'], ...filledFromTask },
     ]);
     expect(monitorKindPolicyIssues(kinds![0]!)).toEqual([]);
     expect(monitorKindPolicyIssues(kinds![1]!)).toEqual([
       expect.stringContaining('NO_STATUS_CHANGE start'),
     ]);
+  });
+
+  it('isolates an invalid stored kind while keeping inherited and explicitly empty setup declarations', async () => {
+    const registry = await registryWithMonitorOverrides();
+
+    expect(effectiveKinds(registry, INVALID_SETUP_PROJECT)).toMatchObject([
+      { key: 'narrowed', setupSettings: shipped.setupSettings },
+      { key: 'explicitly-empty', setupSettings: [] },
+    ]);
+    expect(canonicalTaskKind(registry).key).toBe('task');
   });
 });

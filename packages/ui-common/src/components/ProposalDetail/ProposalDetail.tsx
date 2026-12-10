@@ -1,3 +1,4 @@
+import { TestsCheckingProposalTarget } from "./TestsCheckingProposalTarget";
 import { useFutureOfferCheck } from "../../data/hooks/useFutureOfferCheck";
 import {
   Alert,
@@ -347,6 +348,15 @@ const ProposalDetailLoaded: React.FC<ProposalDetailLoadedProps> = ({
         </Stack>
       </InteractionComponent>
 
+      {proposal.targetEntityType === "TASK" &&
+        proposal.action === "UPDATE" &&
+        proposal.targetEntityId && (
+          <TestsCheckingProposalTarget
+            organizationId={organizationId}
+            projectId={projectId}
+            targetId={proposal.targetEntityId}
+          />
+        )}
       <ProposalContent
         proposal={proposal}
         organizationId={organizationId}

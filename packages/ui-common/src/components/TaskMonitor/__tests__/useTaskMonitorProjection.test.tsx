@@ -28,7 +28,9 @@ vi.mock("../../../data/hooks", () => ({
   useWorkItems: vi.fn(),
   useAgentSessions: vi.fn(),
 }));
-const updateTask = vi.hoisted(() => vi.fn());
+const { updateTask } = vi.hoisted(() => ({
+  updateTask: vi.fn(),
+}));
 const applyTaskMonitorUnstartedLaunchConfiguration = vi.hoisted(() => vi.fn());
 vi.mock("../../../clients/serviceClients", () => ({
   unifiedApiClient: { updateTask },
@@ -98,6 +100,90 @@ describe("useTaskMonitorProjection", () => {
       error: null,
     } as ReturnType<typeof useAgentSessions>);
   });
+
+  it("appends to the latest saved order and refreshes from it without duplicating an item", async () => {
+    const seeded = createTaskMonitorDefinition();
+    const node = seeded.executionPlan[1]!;
+    const stored = {
+      ...seeded,
+      executionPlan: seeded.executionPlan.slice(0, 1),
+    };
+    const appended = {
+      ...stored,
+      executionPlan: [
+        ...stored.executionPlan,
+        {
+          taskId: node.taskId,
+          launchConfiguration: node.launchConfiguration,
+          dependsOnTaskIds: [],
+        },
+      ],
+    };
+    refetchMonitor
+      .mockResolvedValueOnce(monitor(stored))
+      .mockResolvedValue(monitor(appended));
+    const { result } = renderHook(() =>
+      useTaskMonitorProjection({
+        organizationId: "org-1",
+        projectId: "project-1",
+        monitorId: "monitor-1",
+      }),
+    );
+
+    await act(() =>
+      result.current.appendItem(node.taskId, node.launchConfiguration),
+    );
+    expect(updateTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        updateTaskDto: {
+          sections: [{ key: "executionDefinition", content: appended }],
+          monitorAppendItemId: node.taskId,
+        },
+      }),
+    );
+
+    await act(() =>
+      result.current.appendItem(node.taskId, node.launchConfiguration),
+    );
+    expect(updateTask).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    "reports the saved state and uncertain link when the append request fails (saved: %s)",
+    async (saved) => {
+      const appended = createTaskMonitorDefinition();
+      const node = appended.executionPlan[1]!;
+      const original = {
+        ...appended,
+        executionPlan: appended.executionPlan.slice(0, 1),
+      };
+      const failure = new Error("Relationship write interrupted");
+      updateTask.mockRejectedValueOnce(failure);
+      refetchMonitor
+        .mockResolvedValueOnce(monitor(original))
+        .mockResolvedValueOnce(monitor(saved ? appended : original));
+      const { result } = renderHook(() =>
+        useTaskMonitorProjection({
+          organizationId: "org-1",
+          projectId: "project-1",
+          monitorId: "monitor-1",
+        }),
+      );
+
+      await act(async () => {
+        const append = result.current.appendItem(
+          node.taskId,
+          node.launchConfiguration,
+        );
+        if (saved) {
+          await expect(append).rejects.toThrow(/saved.*link.*repair/i);
+        } else {
+          await expect(append).rejects.toBe(failure);
+        }
+      });
+      expect(refetchMonitor).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("strictly rejects the legacy execution definition", () => {
     expect(() =>

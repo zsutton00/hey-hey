@@ -10,6 +10,7 @@ import { ExecutionCaptureSession } from '../execution-recorder/capture-session';
 import { NOOP_LOGGER } from '../../../server/logger';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { testRunnerHandler } from '../../test-runner/test-runner.handler';
 import { CodexNoContextSnapshotError } from '../../../agent-runtime/index';
 import type { LocalContextData } from '../../../shared/agent-bridge-contract/contract';
 import { toServiceId, type RepoMappingStore } from '../../../repo/index';
@@ -1515,6 +1516,100 @@ describe('session-runner-codex', () => {
       },
     });
   });
+
+  it.each([false, true])(
+    'launches codex with the expected prompt and tools (lean Test: %s)',
+    async (lean) => {
+      localAgentEndpoint.set('http://127.0.0.1:3847');
+      const session = makeSession();
+      const tools = [
+        ...testRunnerHandler.submissionTools,
+        {
+          kind: 'pass_through' as const,
+          name: 'create_report',
+          description: 'Save the Test report.',
+          inputSchema: { type: 'object' },
+          execute: vi.fn(),
+        },
+      ];
+      const registration = submissionToolRegistry.register({
+        runId: session.agentic_session_id,
+        projectId: 'project-1',
+        organizationId: 'org-1',
+        conversationId: 'conv-1',
+        externalAgentNodeId: null,
+        triggerMessageId: null,
+        tools,
+        activeToolNames: tools.map(({ name }) => name),
+      });
+      const runner = new CodexAgentSessionRunner({
+        localAgentEndpoint,
+        submissionToolRegistry,
+        runStore: makeRunStore(),
+        repoStore: makeRepoStore(),
+        oauthClient: createProviderTestOAuthClient(),
+      });
+      await runner.runPrompt({
+        session,
+        prompt: 'Verify checkout using the seeded account.',
+        ...(lean
+          ? {
+              mcpToolUseCase: testRunnerHandler.mcpToolUseCase,
+              promptDeclarations: { leanRuntimeProfile: testRunnerHandler.leanRuntimeProfile },
+              replaceProviderSystemPrompt: true,
+              platformMcpProxyMount: {
+                runId: session.agentic_session_id,
+                turnId: 'test-turn',
+                token: 'proxy-token',
+                allowedTools: ['mcp__heyhey-platform__get_report_schema'],
+              },
+            }
+          : {}),
+      });
+      const launch = sdkStartSessionMock.mock.calls[0]?.[0];
+      expect(launch).toMatchObject({
+        config: {
+          mcp_servers: {
+            'heyhey-submission-tools': {
+              url: `http://127.0.0.1:3847/mcp/submission-tools/${registration.token}`,
+            },
+          },
+        },
+      });
+      expect(tools.map(({ name }) => name)).toEqual([
+        'register_test_checklist',
+        'record_test_check',
+        'create_report',
+      ]);
+      if (lean) {
+        expect(launch).toMatchObject({
+          baseInstructions: testRunnerHandler.leanRuntimeProfile.systemInstructions,
+          prompt: 'Verify checkout using the seeded account.',
+          disableMcpServers: true,
+          config: {
+            features: {
+              shell_tool: true,
+              unified_exec: true,
+              standalone_web_search: false,
+              apps: false,
+              multi_agent_v2: false,
+            },
+            mcp_servers: { 'heyhey-platform': { enabled_tools: ['get_report_schema'] } },
+          },
+        });
+        expect(Object.keys(launch.config.mcp_servers).sort()).toEqual([
+          'heyhey-platform',
+          'heyhey-submission-tools',
+        ]);
+        expect(readSessionStartContextMock).not.toHaveBeenCalled();
+      } else {
+        expect(launch).not.toHaveProperty('baseInstructions');
+        expect(launch).not.toHaveProperty('disableMcpServers');
+        expect(launch).toMatchObject({ prompt: expect.stringContaining('## Platform Primer') });
+        expect(readSessionStartContextMock).toHaveBeenCalledOnce();
+      }
+    },
+  );
 
   it('merges platform MCP and submission-tool MCP config for Codex', async () => {
     localAgentEndpoint.set('http://127.0.0.1:3847');

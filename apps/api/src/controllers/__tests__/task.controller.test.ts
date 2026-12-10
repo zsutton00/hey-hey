@@ -6,7 +6,11 @@ import {
   type WorkItemTypeKey,
 } from 'src/services/tasks/work-item-type-keys';
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { TaskController } from '../task.controller';
 import { TaskService } from '../../services/tasks/task.service';
@@ -24,6 +28,7 @@ import {
   AgentEdgeType,
   CreateTaskDto,
   ProposalStatus,
+  type TaskMonitorExecutionDefinition,
   UpdateTaskDto,
   WorkStatus,
 } from '@hey-hey/contracts/api/models';
@@ -66,7 +71,12 @@ const buildProposalResponse = (
 describe('TaskController', () => {
   let controller: TaskController;
   let mockTaskService: jest.Mocked<TaskService>;
-  let mockProposalService: { create: jest.Mock };
+  let mockProposalService: {
+    create: jest.Mock;
+    createWithReservedId: jest.Mock;
+    findOne: jest.Mock;
+    update: jest.Mock;
+  };
   let mockGoalTracksService: {
     attachToGoal: jest.Mock;
     detachFromGoal: jest.Mock;
@@ -76,7 +86,12 @@ describe('TaskController', () => {
   beforeEach(async () => {
     mockTaskService = TestUtils.createMockTaskService();
     mockTaskService.findMutationResultByOrganization = jest.fn();
-    mockProposalService = { create: jest.fn() };
+    mockProposalService = {
+      create: jest.fn(),
+      createWithReservedId: jest.fn(),
+      findOne: jest.fn(),
+      update: jest.fn(),
+    };
     mockGoalTracksService = {
       attachToGoal: jest.fn(),
       detachFromGoal: jest.fn(),
@@ -1507,6 +1522,106 @@ describe('TaskController', () => {
   });
 
   describe('update', () => {
+    it('retries a failed monitor append relationship using the same proposal', async () => {
+      const monitorAppendItemId = '80000000-0000-4000-8000-000000000008';
+      const content: TaskMonitorExecutionDefinition = {
+        kind: 'task',
+        cursor: 0,
+        launchPolicy: { terminalSupervision: { mode: 'AGENT_DECIDES' } },
+        executionPlan: [
+          {
+            taskId: monitorAppendItemId,
+            dependsOnTaskIds: [],
+            launchConfiguration: {
+              method: 'quick',
+              provider: 'codex',
+              model: 'gpt-6-sol',
+              reasoningEffort: 'high',
+            },
+          },
+        ],
+      };
+      const sections = [{ key: 'executionDefinition', content }];
+      mockProposalService.createWithReservedId.mockRejectedValue(
+        new InternalServerErrorException('Graph request failed'),
+      );
+      mockProposalService.findOne.mockResolvedValue(
+        buildProposalResponse({
+          materialization: {
+            state: 'RECOVERABLE_FAILURE',
+            attemptCount: 1,
+            lastError: 'Graph request failed',
+            lastAttemptedAt: null,
+            publishedAt: null,
+            fencesReleasedAt: null,
+            operations: [
+              {
+                operationIndex: 1,
+                operationKind: 'relationship.create',
+                status: 'FAILED',
+                attemptCount: 1,
+                lastError: 'Graph request failed',
+                lastAttemptedAt: null,
+                completedAt: null,
+              },
+            ],
+          },
+        }),
+      );
+      mockProposalService.update.mockResolvedValue(
+        buildProposalResponse({
+          materialization: {
+            state: 'PUBLISHED',
+            attemptCount: 2,
+            lastError: null,
+            lastAttemptedAt: null,
+            publishedAt: null,
+            fencesReleasedAt: null,
+            operations: [],
+          },
+        }),
+      );
+      mockTaskService.findMutationResultByOrganization.mockResolvedValue(
+        TestUtils.createMockTaskResponseDto({ type: 'TASK_MONITOR' }),
+      );
+
+      const result = await controller.update(
+        testIds.task,
+        testIds.project,
+        { sections, monitorAppendItemId },
+        testIds.organization,
+        buildAuthUser(),
+        buildFakeRequest(),
+      );
+
+      expect(result.status).toBe('APPLIED');
+      expect(mockProposalService.createWithReservedId).toHaveBeenCalledWith(
+        testIds.organization,
+        testIds.project,
+        testIds.user,
+        expect.objectContaining({
+          updates: { sections },
+          edges: [
+            expect.objectContaining({
+              edgeType: 'RELATED_TO',
+              targetEntityType: 'TASK',
+              targetEntityId: monitorAppendItemId,
+            }),
+          ],
+        }),
+        expect.any(String),
+      );
+      const [, , , , proposalId] =
+        mockProposalService.createWithReservedId.mock.calls[0]!;
+      expect(mockProposalService.update).toHaveBeenCalledWith(
+        proposalId,
+        testIds.organization,
+        testIds.project,
+        { status: 'APPROVED' },
+        testIds.user,
+      );
+    });
+
     it.each([undefined, null, '2026-08-20T00:00:00.000Z'])(
       'preserves Goal update date semantics for %s',
       async (dueDate) => {

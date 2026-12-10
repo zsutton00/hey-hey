@@ -67,6 +67,7 @@ const supervisionDecisions: readonly TaskMonitorCoordinationDecision[] = [
   { action: 'REQUEST_REVIEW', rationale: PROBE_TEXT },
   { action: 'REQUEST_CHANGES', rationale: PROBE_TEXT, guidance: PROBE_TEXT },
   { action: 'ACCEPT_TASK', rationale: PROBE_TEXT },
+  { action: 'MARK_NODE_FAILED', rationale: PROBE_TEXT, reason: PROBE_TEXT },
 ];
 
 const permissionDecisions: readonly TaskMonitorPermissionDecision[] = [
@@ -114,7 +115,7 @@ const startProbe = (context: TaskMonitorMachineContext): TaskMonitorStartEvent =
     launchConfig: launch
       ? {
           taskId: launch.taskId,
-          method: launch.method,
+          ...(launch.method ? { method: launch.method } : {}),
           provider: launch.provider,
           model: launch.model,
           reasoningEffort: launch.reasoningEffort,
@@ -140,6 +141,20 @@ const userProbes = (context: TaskMonitorMachineContext): TaskMonitorMachineEvent
     { type: 'STOP', ...addressed },
     { type: 'GUIDANCE_CHANGED', ...addressed, guidance: PROBE_TEXT },
   ];
+
+  if (context.selectedTaskId) {
+    probes.push({
+      type: 'MARK_NODE_FAILED',
+      ...addressed,
+      taskId: context.selectedTaskId,
+      reason: PROBE_TEXT,
+    });
+  }
+  for (const { taskId, outcome } of context.executionPlan) {
+    if (outcome?.status === 'FAILED') {
+      probes.push({ type: 'RETRY_FAILED_NODE', ...addressed, taskId, commandId: PROBE_TEXT });
+    }
+  }
 
   const request = currentJudgmentRequest(context);
   if (request?.requestMessageId) {
@@ -201,13 +216,18 @@ export const legalTaskMonitorEvents = (
     ...userProbes(committed.context),
   ];
 
-  return probes
-    .filter((probe) => definition.machine.getTransitionData(resolved, probe).length > 0)
-    .map((probe) => ({
-      type: probe.type,
-      actor: taskMonitorEventActors[probe.type],
-      decisionName: decisionNameOf(probe),
-    }));
+  // Several failed nodes may each be retryable; the legal set names each event once.
+  const listed = new Map<string, TaskMonitorLegalEvent>();
+  for (const probe of probes) {
+    if (definition.machine.getTransitionData(resolved, probe).length === 0) {
+      continue;
+    }
+    const decisionName = decisionNameOf(probe);
+    const actor = taskMonitorEventActors[probe.type];
+    listed.set(`${actor}:${decisionName ?? probe.type}`, { type: probe.type, actor, decisionName });
+  }
+
+  return [...listed.values()];
 };
 
 /** Committed state as paths such as `RUNNING.work.EVALUATING_RUN`. */

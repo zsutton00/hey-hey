@@ -1,0 +1,107 @@
+import type {
+  MonitorNodeResultReportPayload,
+  TestReportPayload,
+} from '@hey-hey/contracts/api/models';
+import type { FinishedTestRun } from './test-run-progress';
+
+function checkScriptProvenance(run: FinishedTestRun): string | null {
+  const { freshness, regenerate } = run.test;
+  if (!freshness) {
+    return null;
+  }
+  const { script } = run.conclusion;
+  if (!script) {
+    return 'No committed script was recorded for this run.';
+  }
+  if (regenerate || freshness.scriptState === 'NONE') {
+    return script.wordingFingerprint === freshness.wordingFingerprint &&
+      script.testVersion === run.test.testVersion
+      ? null
+      : 'The generated script provenance does not match the captured Test wording and version.';
+  }
+  if (
+    !freshness.scriptCommit ||
+    script.commit !== freshness.scriptCommit ||
+    script.path !== freshness.scriptPath ||
+    script.testVersion !== freshness.scriptVersion
+  ) {
+    return 'The script executed does not match the provenance checked before launch.';
+  }
+  return null;
+}
+
+export function buildTestRunReports(run: FinishedTestRun) {
+  const { testId, testVersion, requirements, guidance } = run.test;
+  const { target, evidence } = run.conclusion;
+  const outcomes = new Map(run.results.map((result) => [result.checkId, result]));
+  const steps = run.checklist.map((check) => {
+    const result = outcomes.get(check.id);
+    return {
+      name: check.text,
+      outcome: result?.outcome ?? ('NOT_RUN' as const),
+      detail: result?.detail ?? 'No outcome was recorded.',
+    };
+  });
+  const failed = steps.find((step) => step.outcome === 'FAILED');
+  const incomplete = steps.find((step) => step.outcome === 'NOT_RUN');
+  const { script } = run.conclusion;
+  const { freshness, regenerate } = run.test;
+  const generating = regenerate || freshness?.scriptState === 'NONE';
+  const provenanceError = checkScriptProvenance(run);
+  const failureReason = failed
+    ? `${failed.name}: ${failed.detail}`
+    : (run.conclusion.failureReason ??
+      provenanceError ??
+      (incomplete ? `${incomplete.name}: ${incomplete.detail}` : null) ??
+      (!run.checklist.length ? 'No Test checklist was registered.' : null) ??
+      (target === null ? 'No execution target was observed.' : null));
+
+  const summary = failureReason ?? 'All Test steps and the expected outcome passed.';
+  const scriptReference = script
+    ? `Script: ${script.path} at ${script.commit} (Test version ${script.testVersion}).`
+    : null;
+  const { ranAnyway } = run.test;
+  const warning =
+    freshness && (ranAnyway || (regenerate && freshness.changedItems.length))
+      ? [
+          ranAnyway
+            ? 'Ran anyway after the pre-run check.'
+            : 'Regenerated the script and ran while the Test needed review.',
+          ...freshness.changedItems.map(({ label }) => `Changed: ${label}.`),
+          ...(!run.test.regenerate && freshness.scriptState === 'OLDER'
+            ? [`Script came from older Test version ${freshness.scriptVersion}.`]
+            : []),
+          ...(!run.test.regenerate && freshness.scriptState === 'UNKNOWN'
+            ? ['Script source wording was unverified.']
+            : []),
+        ].join(' ')
+      : null;
+  const annotatedSummary = [warning, summary, scriptReference].filter(Boolean).join('\n');
+  const report = {
+    testId,
+    testVersion,
+    requirements,
+    guidance,
+    target,
+    evidence,
+    steps,
+    reportType: 'TEST_REPORT',
+    ...(freshness ? { freshness, ranAnyway: ranAnyway ?? false } : {}),
+    ...(generating && !provenanceError && script?.wordingFingerprint
+      ? { script: { ...script, wordingFingerprint: script.wordingFingerprint } }
+      : {}),
+    summary: annotatedSummary,
+    outcome: failureReason === null ? 'PASSED' : 'FAILED',
+    failureReason,
+  } satisfies TestReportPayload;
+
+  const verdict = {
+    reportType: 'MONITOR_NODE_RESULT',
+    summary: warning ? `${warning}\n${summary}` : summary,
+    nodeId: testId,
+    outcome: failureReason === null ? 'ACCEPTED' : 'FAILED',
+    reason: summary,
+  } satisfies MonitorNodeResultReportPayload;
+
+  return { report, verdict };
+}

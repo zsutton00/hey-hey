@@ -83,6 +83,7 @@ it("shows a root only when metadata resolves to ACTIVE and uses feature children
       organizationId="org"
       projectId="project"
       definition={{ key: "FEATURE" } as WorkItemTypeDefinitionDto}
+      effectiveSource="CANONICAL"
       enabled
       onStateChange={onStateChange}
     />
@@ -138,6 +139,7 @@ it("renders cached children before status hydration and never treats non-feature
       onToggleNode={vi.fn()}
       onSelectNode={vi.fn()}
       parentDepth={0}
+      testChildrenByParent={new Map()}
     />
   );
   const { rerender } = render(children);

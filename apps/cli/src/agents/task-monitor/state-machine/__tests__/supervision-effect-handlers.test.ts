@@ -29,6 +29,10 @@ import { MonitorProjectContext } from '../../../../server/monitors/project-conte
 import { AgentSessionReader } from '../../../../server/monitors/agent-session-reader';
 import { RunStore } from '../../../../run-store/run-store';
 import { TaskMonitorManagedTurnRuntime } from '../../../../server/task-monitor-managed-turn-runtime';
+import {
+  TaskMonitorStartRuntime,
+  type TaskMonitorStartMonitor,
+} from '../../../../server/task-monitor-start';
 import { TaskMonitorCoordinatorRunner } from '../../../../server/monitors/runner';
 import { createTestKeyPairStore } from '../../../../credentials/keypair.test-support';
 import type { EffectExecutionIdentity } from '../../../../state-machine';
@@ -185,7 +189,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     );
     await keyPairStore.storeMachineCredential(machineId, 'machine-credential');
-    const executionEntry = {
+    const executionEntry: TaskMonitorStartMonitor['definition']['executionPlan'][number] = {
       taskId: '80000000-0000-4000-8000-000000000008',
       dependsOnTaskIds: [],
       launchConfiguration: {
@@ -196,7 +200,11 @@ describe('Task Monitor settled-Run evaluation', () => {
       },
       agentSessionId: effect.agentSessionId,
     };
-    const monitor = {
+    const monitor: TaskMonitorStartMonitor = {
+      id: effect.taskMonitorId,
+      name: 'Monitor',
+      organizationId: effect.organizationId,
+      projectId: effect.projectId,
       status: WorkStatus.Active,
       definition: {
         kind: 'task',
@@ -206,7 +214,6 @@ describe('Task Monitor settled-Run evaluation', () => {
           ...remainingNodes.map((node) => ({ ...executionEntry, ...node })),
         ],
         launchPolicy: {
-          worktree: undefined,
           terminalSupervision: { mode, ...(reviewRuntime ? { reviewRuntime } : {}) },
         },
       },
@@ -242,7 +249,22 @@ describe('Task Monitor settled-Run evaluation', () => {
               { status: 200, headers: { 'Content-Type': 'application/json' } },
             ),
     );
-    const completeMonitor = vi.fn().mockResolvedValue(undefined);
+    const persistNodeFailure = vi.fn(
+      async (
+        source: TaskMonitorStartMonitor,
+        taskId: string,
+        reason: string,
+      ): Promise<TaskMonitorStartMonitor> => ({
+        ...source,
+        definition: {
+          ...source.definition,
+          executionPlan: source.definition.executionPlan.map((node) =>
+            node.taskId === taskId ? { ...node, outcome: { status: 'FAILED', reason } } : node,
+          ),
+        },
+      }),
+    );
+    const completeMonitor = vi.fn().mockResolvedValue({ status: 'completed' });
     const haltMonitor = vi.fn().mockResolvedValue(undefined);
     const createOutOfBand = vi.fn().mockResolvedValue('posted-request-message');
     const runTaskMonitor = vi.fn().mockResolvedValue({ runId: 'coordinator-run-1' });
@@ -280,6 +302,7 @@ describe('Task Monitor settled-Run evaluation', () => {
         readMonitor: vi.fn().mockResolvedValue(monitor),
         completeMonitor,
         haltMonitor,
+        persistNodeFailure,
         kindFor: vi.fn(() =>
           Promise.resolve(
             new TaskMonitorKind(
@@ -333,6 +356,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       apply,
       fetchImpl,
       completeMonitor,
+      monitor,
       haltMonitor,
       createOutOfBand,
       runTaskMonitor,
@@ -399,6 +423,70 @@ describe('Task Monitor settled-Run evaluation', () => {
     );
     expect(runTaskMonitor).toHaveBeenCalledWith(expect.anything(), { ...auth, accessToken: token });
     expect(projectContext.currentProjectId).toBe(unrelatedProjectId);
+  });
+
+  it('continues with the saved plan when an item is appended during completion', async () => {
+    const { apply, completeMonitor, monitor, fetchImpl } = await decisionHarness(
+      TaskMonitorReviewMode.AgentDecides,
+      { action: 'ACCEPT_TASK', rationale: 'The current Task is complete.' },
+    );
+    const nextTaskId = 'a0000000-0000-4000-8000-00000000000a';
+    const fetchOther = fetchImpl.getMockImplementation()!;
+    fetchImpl.mockImplementation((input, init) =>
+      String(input).endsWith(`/${nextTaskId}`)
+        ? Promise.resolve(Response.json({ data: { type: 'STANDARD', status: WorkStatus.Backlog } }))
+        : fetchOther(input, init),
+    );
+    const [finished] = monitor.definition.executionPlan;
+    const nextDefinition = {
+      ...monitor.definition,
+      executionPlan: [finished!, { ...finished!, taskId: nextTaskId, agentSessionId: null }],
+    };
+    const fetchMonitor = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const saved = {
+        ...monitor,
+        type: 'TASK_MONITOR',
+        sections: [
+          { key: 'executionDefinition', materializedMarkdown: JSON.stringify(nextDefinition) },
+        ],
+      };
+      if (init?.method !== 'PATCH') {
+        return Response.json(saved);
+      }
+      const request: { expectedMonitorExecutionPlan?: unknown } = JSON.parse(String(init.body));
+      if (request.expectedMonitorExecutionPlan !== undefined) {
+        return Response.json({ code: 'MONITOR_COMPLETION_PLAN_CHANGED' }, { status: 409 });
+      }
+      return Response.json({
+        status: 'APPLIED',
+        task: { ...saved, status: WorkStatus.Completed },
+      });
+    });
+    const runtime = new TaskMonitorStartRuntime({
+      apiBaseUrl: 'https://api.test',
+      fetchImpl: fetchMonitor,
+      authContext: createTestPlatformAuthContext(null, 'token'),
+      logger: NOOP_LOGGER,
+    });
+    completeMonitor.mockImplementationOnce((checked: TaskMonitorStartMonitor) =>
+      runtime.completeMonitor(checked),
+    );
+
+    await expect(apply(effect, execution)).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: {
+        type: 'COORDINATION_CONTINUES',
+        executionPlan: [
+          expect.objectContaining({ taskId: finished!.taskId }),
+          expect.objectContaining({ taskId: nextTaskId, agentSessionId: null }),
+        ],
+      },
+    });
+    const patch = fetchMonitor.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
+      status: WorkStatus.Completed,
+      expectedMonitorExecutionPlan: monitor.definition.executionPlan,
+    });
   });
 
   it('rejects required-Review acceptance before canonical owner mutations', async () => {
@@ -546,10 +634,19 @@ describe('Task Monitor settled-Run evaluation', () => {
           },
         );
 
-        await expect(handler.execute(settledWithResult, execution)).resolves.toMatchObject({
+        const settlement = await handler.execute(settledWithResult, execution);
+        expect(settlement).toMatchObject({
           status: 'succeeded',
           outcome: { type: outcome },
         });
+        if (outcome === 'COORDINATION_CONTINUES') {
+          expect(settlement.outcome).toMatchObject({
+            executionPlan: [
+              expect.objectContaining({ taskId: settledNode }),
+              expect.objectContaining({ taskId: nextNode, agentSessionId: null }),
+            ],
+          });
+        }
         expect(runTaskMonitor).not.toHaveBeenCalled();
         expect(createOutOfBand).not.toHaveBeenCalled();
         expect(completeMonitor).toHaveBeenCalledTimes(completes);
@@ -594,7 +691,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       },
       { case: 'no result', nodeResults: [], reason: 'No valid MONITOR_NODE_RESULT report' },
     ])(
-      'halts with the reason and starts no coordinator run on $case',
+      'records the reason and continues without a coordinator run on $case',
       async ({ nodeResults, reason }) => {
         const { handler, runTaskMonitor, completeMonitor, haltMonitor } = await decisionHarness(
           TaskMonitorReviewMode.AgentDecides,
@@ -604,16 +701,19 @@ describe('Task Monitor settled-Run evaluation', () => {
 
         await expect(handler.execute(settledWithResult, execution)).resolves.toMatchObject({
           status: 'succeeded',
-          outcome: { type: 'SUPERVISION_HALTED', reason: expect.stringContaining(reason) },
+          outcome: {
+            type: 'COORDINATION_CONTINUES',
+            executionPlan: [
+              expect.objectContaining({
+                taskId: settledNode,
+                outcome: { status: 'FAILED', reason: expect.stringContaining(reason) },
+              }),
+            ],
+          },
         });
         expect(runTaskMonitor).not.toHaveBeenCalled();
         expect(completeMonitor).not.toHaveBeenCalled();
-        expect(haltMonitor).toHaveBeenCalledWith(
-          expect.objectContaining({
-            monitorId: effect.taskMonitorId,
-            failureContext: expect.stringContaining(reason),
-          }),
-        );
+        expect(haltMonitor).not.toHaveBeenCalled();
       },
     );
 

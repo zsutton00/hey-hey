@@ -43,6 +43,8 @@ export interface UseLaunchAgentSessionResult {
    * outcome. The prepared session and Conversation are kept.
    */
   retryAfterTerminalOutcome: () => void;
+  /** Starts a separate session on the next launch. */
+  resetLaunch: () => void;
 }
 
 export const useLaunchAgentSession = (
@@ -133,5 +135,11 @@ export const useLaunchAgentSession = (
     return answer;
   }, [dependencies, retryAfterTerminalOutcome]);
 
-  return { launch, prepareRetry, retryAfterTerminalOutcome };
+  const resetLaunch = useCallback(() => {
+    if (!attemptRef.current?.inFlight) {
+      attemptRef.current = null;
+    }
+  }, []);
+
+  return { launch, prepareRetry, retryAfterTerminalOutcome, resetLaunch };
 };

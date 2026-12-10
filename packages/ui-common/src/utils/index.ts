@@ -40,6 +40,7 @@ export {
 } from "./workItemSections";
 export * from "./structuredRequirements";
 export * from "./featureRequirementsSection";
+export * from "./testItem";
 export {
   getEntityIcon,
   getEntityColors,
@@ -99,3 +100,4 @@ export {
   type WorkItemStatusFilterOption,
   type WorkItemStatusVocabulary,
 } from "./workItemStatusVocabulary";
+export * from "./testResults";

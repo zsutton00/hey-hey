@@ -1,10 +1,12 @@
+import { monitorNodeLaunchIssues } from "@hey-hey/contracts/monitor-kind-policy";
+import type { RuntimeSettingField } from "../AgentSession/ModelSelector";
 import { Alert, Box, Button } from "@mui/material";
 import isEqual from "lodash/isEqual.js";
 import { useState } from "react";
 import type {
   ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
   TaskMonitorExecutionNodeLaunchConfiguration,
-  TaskMonitorLaunchMethod,
+  WorkItemTypeMonitorKind,
 } from "../../api";
 import type { RuntimeModelCatalogSource } from "../AgentSession/useRuntimeModelCatalog";
 import { useRuntimeModelCatalog } from "../AgentSession/useRuntimeModelCatalog";
@@ -14,17 +16,20 @@ import { TaskMonitorLaunchConfigurationFields } from "./TaskMonitorLaunchConfigu
 import { launchConfigurationCatalogIssue } from "./taskMonitorLaunchCatalog";
 import { TaskMonitorSettingsSection } from "./TaskMonitorPreStartSettings";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
+import { monitorWords, type MonitorWords } from "./monitorKindDisplay";
 
-const tasksLabel = (count: number): string =>
-  count === 1 ? "1 task" : `${count} tasks`;
+const countLabel = (count: number, words: MonitorWords): string =>
+  count === 1 ? `1 ${words.item}` : `${count} ${words.items}`;
 
 const resultMessage = (
   result: ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
+  words: MonitorWords,
 ): string => {
-  const updated = result.updatedTaskIds.length;
-  const skipped = result.skippedTaskIds.length;
-  const skippedVerb = skipped === 1 ? "was" : "were";
-  return `Updated ${tasksLabel(updated)}. ${tasksLabel(skipped)} already had a session and ${skippedVerb} left unchanged.`;
+  const updated = `Updated ${countLabel(result.updatedTaskIds.length, words)}.`;
+  if (result.skippedTaskIds.length === 0) {
+    return updated;
+  }
+  return `${updated} ${countLabel(result.skippedTaskIds.length, words)} already had a session and ${result.skippedTaskIds.length === 1 ? "was" : "were"} left unchanged.`;
 };
 
 /**
@@ -35,7 +40,9 @@ const resultMessage = (
 export function TaskMonitorApplyToUnstartedTasks({
   seed,
   unstartedConfigurations,
-  allowedLaunchMethods,
+  monitorKind,
+  showMethod,
+  visibleRuntimeFields,
   catalogSource,
   onApply,
 }: {
@@ -43,13 +50,16 @@ export function TaskMonitorApplyToUnstartedTasks({
   seed: TaskMonitorExecutionNodeLaunchConfiguration;
   /** The saved setup of each task that has not started. */
   unstartedConfigurations: readonly TaskMonitorExecutionNodeLaunchConfiguration[];
-  allowedLaunchMethods: readonly TaskMonitorLaunchMethod[];
+  monitorKind: WorkItemTypeMonitorKind;
+  showMethod: boolean;
+  visibleRuntimeFields: ReadonlySet<RuntimeSettingField> | undefined;
   catalogSource: RuntimeModelCatalogSource | null;
   onApply: (
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
   ) => Promise<ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto>;
 }) {
   const catalog = useRuntimeModelCatalog(catalogSource);
+  const words = monitorWords(monitorKind.display);
   const [draft, setDraft] = useState(seed);
   const [isApplying, setIsApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +73,16 @@ export function TaskMonitorApplyToUnstartedTasks({
   const apply = async (): Promise<void> => {
     setError(null);
     setOutcome(null);
+    if (!catalogReady || isApplying) {
+      return;
+    }
+
+    const kindIssues = monitorNodeLaunchIssues(monitorKind, draft);
+    if (kindIssues.length > 0) {
+      setError(`The chosen session setup ${kindIssues.join(". ")}.`);
+      return;
+    }
+
     const configuration = normalizeFastMode(draft);
     // Normalizing drops a Fast mode the model doesn't offer. The user chose
     // "on", so say so instead of silently sending a setup without it.
@@ -86,11 +106,11 @@ export function TaskMonitorApplyToUnstartedTasks({
     setIsApplying(true);
     try {
       const result = await onApply(configuration);
-      setOutcome(resultMessage(result));
+      setOutcome(resultMessage(result, words));
     } catch (applyError) {
       const message = getErrorMessage(
         applyError,
-        "The session setup could not be applied. No task was changed.",
+        `The session setup could not be applied. No ${words.item} was changed.`,
       );
       logger.warn("data_hooks", "Default model apply failed", {
         code: "TASK_MONITOR_DEFAULT_MODEL_APPLY_FAILED",
@@ -106,14 +126,17 @@ export function TaskMonitorApplyToUnstartedTasks({
     <Box sx={{ pb: 0.5 }}>
       <TaskMonitorSettingsSection
         title="Default model"
-        explanation="Applies to tasks that haven't started."
+        explanation={`Applies to ${words.items} that haven't started.`}
         testId="task-monitor-apply-unstarted"
       >
         <TaskMonitorLaunchConfigurationFields
           idPrefix="task-monitor-apply-unstarted"
           testIdPrefix="task-monitor-apply-unstarted-runtime"
           value={draft}
-          allowedLaunchMethods={allowedLaunchMethods}
+          allowedLaunchMethods={monitorKind.allowedLaunchMethods}
+          runtimeAllowlist={monitorKind}
+          showMethod={showMethod}
+          visibleRuntimeFields={visibleRuntimeFields}
           catalogSource={catalogSource}
           disabled={isApplying}
           onChange={(patch) => {
@@ -129,7 +152,7 @@ export function TaskMonitorApplyToUnstartedTasks({
           disabled={!catalogReady || isApplying || !wouldChangeATask}
           onClick={() => void apply()}
         >
-          Apply to {tasksLabel(unstartedConfigurations.length)}
+          Apply to {countLabel(unstartedConfigurations.length, words)}
         </Button>
         {error ? (
           <Alert

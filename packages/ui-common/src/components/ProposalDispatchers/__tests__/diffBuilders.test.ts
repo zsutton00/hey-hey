@@ -137,3 +137,70 @@ it("rejects section diffs without a registry definition", () => {
     }),
   ).toThrow("Task section diffs require the work-item type definition.");
 });
+
+describe("buildTaskDiff Test checked items", () => {
+  const FEATURE_ID = "11111111-1111-4111-8111-111111111111";
+  const KEPT = "33333333-3333-4333-8333-333333333333";
+  const ADDED = "55555555-5555-4555-8555-555555555555";
+  const testDefinition = {
+    key: "TEST",
+    name: "Test",
+    sections: [
+      {
+        key: "requirements",
+        label: "What this Test checks",
+        kind: "json",
+        schemaRef: "#/components/schemas/TestRequirementCitations",
+      },
+    ],
+    statuses: legacyStatuses([]),
+  } as unknown as WorkItemTypeDefinitionDto;
+  const stored = JSON.stringify({
+    citations: [
+      {
+        featureId: FEATURE_ID,
+        requirementId: KEPT,
+        snapshot: {
+          fingerprint: `sha256:${"a".repeat(64)}`,
+          takenAt: "2026-11-30T08:00:00.000Z",
+        },
+      },
+    ],
+  });
+
+  it("shows what the Test checks without the snapshots Hey Hey stores", () => {
+    const proposed = JSON.stringify({
+      citations: [
+        ...JSON.parse(stored).citations,
+        { featureId: FEATURE_ID, requirementId: ADDED },
+      ],
+    });
+
+    const { oldContent, newContent } = buildTaskDiff(
+      makeExisting([{ key: "requirements", materializedMarkdown: stored }]),
+      { sections: [{ key: "requirements", content: proposed }] },
+      {},
+      testDefinition,
+    );
+
+    expect(oldContent).toContain(KEPT);
+    expect(newContent).toContain(ADDED);
+    expect(`${oldContent}${newContent}`).not.toContain("sha256:");
+  });
+
+  it("shows no change when only snapshots differ", () => {
+    const withoutSnapshot = JSON.stringify({
+      citations: [{ featureId: FEATURE_ID, requirementId: KEPT }],
+    });
+
+    const { oldContent, newContent } = buildTaskDiff(
+      makeExisting([{ key: "requirements", materializedMarkdown: stored }]),
+      { sections: [{ key: "requirements", content: withoutSnapshot }] },
+      {},
+      testDefinition,
+    );
+
+    expect(oldContent).toBe("(no changes)");
+    expect(newContent).toBe("(no changes)");
+  });
+});

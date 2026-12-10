@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { z } from 'zod';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -173,6 +174,7 @@ export class OpenCodeServerProcess {
     directory: string;
     signal?: AbortSignal;
     containment?: ProviderProcessContainment;
+    leanAgent?: boolean;
     onSpawn?: (process: OpenCodeServerProcess) => void;
   }): Promise<OpenCodeServerProcess> {
     input.signal?.throwIfAborted();
@@ -181,6 +183,22 @@ export class OpenCodeServerProcess {
       ['serve', '--port', '0', '--hostname', '127.0.0.1'],
       input.containment,
     );
+    if (input.leanAgent) {
+      // A message-level system field in OpenCode appends to the default agent.
+      // Select a process-local agent whose own prompt replaces that default.
+      const config = z
+        .object({ agent: z.record(z.unknown()).optional() })
+        .passthrough()
+        .parse(JSON.parse(launch.env['OPENCODE_CONFIG_CONTENT'] || '{}'));
+      launch.env['OPENCODE_CONFIG_CONTENT'] = JSON.stringify({
+        ...config,
+        default_agent: 'heyhey-mode',
+        agent: {
+          ...config.agent,
+          'heyhey-mode': { mode: 'primary', prompt: 'Follow the supplied mode instructions.' },
+        },
+      });
+    }
     const child = spawn(launch.command, launch.args, {
       cwd: input.directory,
       stdio: ['ignore', 'pipe', 'pipe'],

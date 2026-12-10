@@ -2,8 +2,9 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 const FLYWAY_DIR = resolve(__dirname, '../../db/flyway');
+const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
 
-function dollarQuotedJson(file: string, tag: string): Record<string, unknown> {
+function dollarQuotedJson(file: string, tag: string): unknown {
   const sql = readFileSync(resolve(FLYWAY_DIR, file), 'utf8');
   const literal = new RegExp(`\\$${tag}\\$([\\s\\S]*?)\\$${tag}\\$`).exec(
     sql,
@@ -11,7 +12,7 @@ function dollarQuotedJson(file: string, tag: string): Record<string, unknown> {
   if (literal === undefined) {
     throw new Error(`${file} does not publish a $${tag}$ literal`);
   }
-  return JSON.parse(literal) as Record<string, unknown>;
+  return JSON.parse(literal);
 }
 
 /**
@@ -23,22 +24,46 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
   const kind = dollarQuotedJson(
     'V2026.11.13.064226__publish_task_monitor_task_kind.sql',
     'kind',
-  );
+  ) as { allowedRuntimeProviders: string[] };
   const policies = dollarQuotedJson(
     'V2026.11.15.224545__publish_task_monitor_kind_policies.sql',
     'policies',
-  );
+  ) as Record<string, unknown>;
   return {
-    ...dollarQuotedJson(
+    ...(dollarQuotedJson(
       'V2026.11.16.102036__publish_monitor_acceptance_effects.sql',
       'acceptance',
-    ),
+    ) as Record<string, unknown>),
     ...policies,
     ...kind,
+    allowedRuntimeProviders: [
+      ...kind.allowedRuntimeProviders,
+      ...(dollarQuotedJson(
+        'V2026.11.29.054821__allow_antigravity_for_task_monitors.sql',
+        'providers',
+      ) as string[]),
+    ],
+    allowAddingAfterStart: dollarQuotedJson(
+      'V2026.11.29.050042__publish_task_monitor_append_policy.sql',
+      'append_policy',
+    ),
+    setupSettings: dollarQuotedJson(
+      'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
+      'settings',
+    ),
+    display: dollarQuotedJson(TEST_KIND_MIGRATION, 'display'),
   };
 }
 
-/** The monitor kinds the shipped migrations publish: the `task` kind alone. */
+/** The `test` monitor kind the shipped migrations publish beside Task. */
+export function shippedTestMonitorKind(): Record<string, unknown> {
+  return dollarQuotedJson(TEST_KIND_MIGRATION, 'kind') as Record<
+    string,
+    unknown
+  >;
+}
+
+/** The monitor kinds the shipped migrations publish, in declared order. */
 export function shippedTaskMonitorKinds(): Array<Record<string, unknown>> {
-  return [shippedTaskMonitorKind()];
+  return [shippedTaskMonitorKind(), shippedTestMonitorKind()];
 }

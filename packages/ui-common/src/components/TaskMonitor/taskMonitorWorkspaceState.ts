@@ -59,6 +59,7 @@ export interface TaskMonitorWorkspaceInput {
   choices: TaskMonitorWorkspaceChoices;
   /** How many of the monitor's follow-ups are still open. */
   openFollowUpCount: number;
+  resultsPane?: boolean;
 }
 
 /** Something only the user can resolve, or a reason the monitor cannot continue. */
@@ -276,6 +277,7 @@ const statusOf = (
             cause: "no_execution",
             reason: "The monitor's machine holds no run for this monitor.",
           };
+    case "DONE_WITH_FAILURES":
     case "COMPLETED":
       return { kind: "completed" };
     case "HALTED":
@@ -395,6 +397,7 @@ const defaultPanes = (
   status: TaskMonitorStatus,
   sessionEnabled: boolean,
   openFollowUpCount: number,
+  resultsPane: boolean,
 ): Record<TaskMonitorPane, boolean> => {
   if (status.kind === "setup") {
     return { tasks: true, monitor: true, session: false, followUps: false };
@@ -411,15 +414,15 @@ const defaultPanes = (
   if (status.kind === "running") {
     return {
       tasks: true,
-      monitor: false,
-      session: sessionEnabled,
+      monitor: resultsPane,
+      session: sessionEnabled && !resultsPane,
       followUps: false,
     };
   }
   // A finished run shows its results beside what is still left for the user.
   return {
     tasks: true,
-    monitor: false,
+    monitor: resultsPane,
     session: false,
     followUps: isFinished(status) && openFollowUpCount > 0,
   };
@@ -429,9 +432,13 @@ const defaultCompactPane = (
   status: TaskMonitorStatus,
   sessionEnabled: boolean,
   openFollowUpCount: number,
+  resultsPane: boolean,
 ): TaskMonitorPane => {
   if (status.kind === "setup" || needsJudgment(status)) {
     return "monitor";
+  }
+  if (status.kind === "running" && resultsPane) {
+    return "tasks";
   }
   if (status.kind === "running" && sessionEnabled) {
     return "session";
@@ -577,6 +584,7 @@ export function resolveTaskMonitorWorkspaceState(
     status,
     sessionReason === null,
     input.openFollowUpCount,
+    input.resultsPane ?? false,
   );
   const open = (pane: TaskMonitorPane): boolean =>
     enabled[pane] === null &&
@@ -591,18 +599,21 @@ export function resolveTaskMonitorWorkspaceState(
           status,
           sessionReason === null,
           input.openFollowUpCount,
+          input.resultsPane ?? false,
         );
 
-  const panes = TASK_MONITOR_PANES.map((pane): TaskMonitorPaneButton => ({
-    pane,
-    label: PANE_LABELS[pane],
-    open:
-      layout === "compact"
-        ? pane === compactPane
-        : open(pane) || (!anyOpen && pane === "tasks"),
-    enabled: enabled[pane] === null,
-    disabledReason: enabled[pane],
-  }));
+  const panes = TASK_MONITOR_PANES.map(
+    (pane): TaskMonitorPaneButton => ({
+      pane,
+      label: PANE_LABELS[pane],
+      open:
+        layout === "compact"
+          ? pane === compactPane
+          : open(pane) || (!anyOpen && pane === "tasks"),
+      enabled: enabled[pane] === null,
+      disabledReason: enabled[pane],
+    }),
+  );
 
   return {
     status,

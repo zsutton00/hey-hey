@@ -12,7 +12,7 @@ import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import {
   listCompatibleSessionMethods,
-  listSessionMethods,
+  listSessionMethodsWithoutWorkItem,
 } from "../../agents/coordination/sessionMethodRegistry";
 import { useProjectModeCatalog } from "../../data/hooks/useProjectModeCatalog";
 import { useDesignCoverage } from "../../data/hooks/useDesignCoverage";
@@ -78,7 +78,7 @@ export const AgenticSetupSection = ({
   );
   const compatibleSessionMethods = useMemo(() => {
     const methods = !taskData
-      ? listSessionMethods()
+      ? listSessionMethodsWithoutWorkItem()
       : workItemTypeDefinition
         ? listCompatibleSessionMethods(workItemTypeDefinition.key)
         : [];

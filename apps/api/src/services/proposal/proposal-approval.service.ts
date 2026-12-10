@@ -105,6 +105,18 @@ import type { TaskUpdatePostCommit } from 'src/services/tasks/task.service';
 import { WORK_ITEM_TYPE_KEYS } from 'src/services/tasks/work-item-type-keys';
 import { FeatureRequirementsReadError } from 'src/services/tasks/feature-requirements-reader';
 import {
+  TEST_CHECKED_ITEMS_SECTION_KEY,
+  TestCheckedItemsReadError,
+} from '../tasks/test-checked-items';
+import {
+  CheckedItemResolutionError,
+  createCheckedItemFingerprinter,
+} from '../tasks/test-checked-item-fingerprints';
+import {
+  planTestCheckedItems,
+  type StoredTestCheckedItems,
+} from '../tasks/test-checked-items-plan';
+import {
   diffRequirementCitationEdges,
   type RequirementCitationEdgeDiff,
 } from 'src/services/tasks/feature-requirement-citation-edges';
@@ -248,8 +260,10 @@ type DurablePostCommit =
 /** Prior requirements of a FEATURE proposal that writes its requirements. */
 type PriorRequirementCitations = { priorContent: string | null };
 
+// Shared by requirement-citation links and Test CHECKS links: both are
+// removed after commit when the item that derives them stops listing them.
 const REQUIREMENT_CITATION_EDGE_DELETE_REASON =
-  'Feature requirements no longer cite this entity.';
+  'The item that derives this link no longer lists its target.';
 
 type GroupedPublicationPayload = {
   edges: MaterializableEdge[];
@@ -3197,6 +3211,16 @@ export class ProposalApprovalService {
         },
       },
     });
+    if (task?.type === WORK_ITEM_TYPE_KEYS.Test) {
+      return this.collectTestChecksEdges(
+        tx,
+        proposal,
+        resultingEntityId,
+        prior,
+        task.sections[0]?.materializedMarkdown ?? undefined,
+        onCreated,
+      );
+    }
     if (!task || task.type !== WORK_ITEM_TYPE_KEYS.Feature) {
       return [];
     }
@@ -3235,6 +3259,86 @@ export class ProposalApprovalService {
       deletes: diff.deletes.length,
     });
     return diff.deletes.map((edge) => edge.id);
+  }
+
+  /**
+   * Stamp the Test's newly written checked-item list with server snapshots,
+   * write it back in this transaction, and create its new CHECKS links before
+   * commit. Returns the ids of links to remove after commit.
+   */
+  private async collectTestChecksEdges(
+    tx: AnyTransactionClient,
+    proposal: Proposal,
+    testId: string,
+    prior: PriorRequirementCitations,
+    nextContent: string | undefined,
+    onCreated: (edge: MaterializedProposalEdge) => void,
+  ): Promise<string[]> {
+    const organizationId = proposal.organizationId as OrganizationId;
+    const projectId = proposal.projectId as ProjectId;
+    const fingerprint = createCheckedItemFingerprinter({
+      db: tx,
+      organizationId,
+      projectId,
+      readDiagramConnections: this.pendingEdgeService.diagramConnectionReader(
+        organizationId,
+        projectId,
+      ),
+    });
+
+    let plan: StoredTestCheckedItems | undefined;
+    try {
+      plan = await planTestCheckedItems({
+        proposalId: proposal.id,
+        writes: [
+          {
+            testId,
+            priorContent: prior.priorContent ?? undefined,
+            nextContent,
+          },
+        ],
+        fingerprint,
+        takenAt: new Date(),
+        logger: this.logger,
+      });
+    } catch (error) {
+      if (
+        error instanceof TestCheckedItemsReadError ||
+        error instanceof CheckedItemResolutionError
+      ) {
+        this.logger.warn('Rejected a Test checked-item list at approval', {
+          proposalId: proposal.id,
+          testId,
+          code: error.code,
+          reason: error.message,
+        });
+        throw new BadRequestException(
+          `What this Test checks cannot be recorded: ${error.message}`,
+        );
+      }
+      throw error;
+    }
+    if (!plan) {
+      return [];
+    }
+
+    const stamped = plan.sections[testId];
+    if (stamped !== undefined && stamped !== nextContent) {
+      await this.taskService.applySectionUpdatesInTransaction(
+        tx as Prisma.TransactionClient,
+        organizationId,
+        testId as TaskId,
+        [{ key: TEST_CHECKED_ITEMS_SECTION_KEY, content: stamped }],
+        { changeReason: 'Recorded snapshots of what this Test checks.' },
+      );
+    }
+    await this.pendingEdgeService.materializeTestChecksEdges(
+      organizationId,
+      projectId,
+      plan.edges.creates,
+      onCreated,
+    );
+    return plan.edges.deletes.map((edge) => edge.id);
   }
 
   private combinePostCommitRunners(

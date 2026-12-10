@@ -233,6 +233,7 @@ export type CreateCodingResearchReportInput = {
 // Eval run history is kept until its Eval is deleted, so these records are
 // exempt from the retention expiry.
 const NEVER_EXPIRING_REPORT_TYPES: ReadonlySet<string> = new Set([
+  ReportType.TestReport,
   ReportType.EvalRun,
   ReportType.EvalAttempt,
   ReportType.EvalHumanReview,
@@ -265,6 +266,7 @@ export class ReportService {
     COMPETITIVE_ANALYSIS: 'Competitive Analysis',
     SESSION_MONITOR_DEFERRAL: 'Session Monitor Deferral',
     MONITOR_NODE_RESULT: 'Monitor Node Result',
+    TEST_REPORT: 'Test Report',
     PROJECT_REPORT: 'Project Report',
     EVAL_RUN: 'Eval Run',
     EVAL_ATTEMPT: 'Eval Attempt',
@@ -3693,7 +3695,7 @@ export class ReportService {
         reportType: dto.reportType,
       });
       throw new BadRequestException(
-        `neverExpires is only allowed for eval run records, not ${dto.reportType}`,
+        `neverExpires is only allowed for Test and eval run records, not ${dto.reportType}`,
       );
     }
     if (dto.expiresAt) {

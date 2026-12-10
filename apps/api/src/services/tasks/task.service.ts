@@ -1,4 +1,10 @@
+import {
+  legacyScriptMatchesWording,
+  readRecordedTestScript,
+} from './test-script-provenance';
+import { createHash } from 'node:crypto';
 import { restrictTaskWhere } from 'src/read-restriction/read-policy';
+import { isDeepStrictEqual } from 'node:util';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { withApiSpan } from 'src/telemetry/api-tracing';
 import type { ProjectModeSettings } from '@hey-hey/contracts/api/models';
@@ -27,6 +33,7 @@ import {
   reconcileDiagramGroups,
   validateDiagramGroups,
 } from './diagram-groups';
+import { isBuiltInTestType, isTestSuite } from './test-suite';
 import {
   WORK_ITEM_TYPE_KEYS,
   type WorkItemTypeKey,
@@ -36,6 +43,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Optional,
@@ -261,6 +269,8 @@ type ChildCounts = {
   done: number;
   inProgress: number;
   backlog: number;
+  /** Direct children that are Tests; decides whether a Test is a suite. */
+  testChildren: number;
 };
 
 const INCIDENT_AGENT_EDGE_TYPES = new Set<string>(Object.values(AgentEdgeType));
@@ -318,6 +328,18 @@ type TaskSectionCreatePayload = {
   materializedMarkdown: string | null;
 };
 
+import type { TestRunFreshness } from '@hey-hey/contracts/api/models';
+import { restrictReportWhere } from '../../read-restriction/read-policy';
+import {
+  createCheckedItemFingerprinter,
+  graphDiagramConnectionReader,
+} from './test-checked-item-fingerprints';
+import {
+  readTestCheckedItems,
+  testWordingFingerprint,
+  checkedItemKey,
+} from './test-checked-items';
+
 @Injectable()
 export class TaskService {
   private readonly logger = new Logger(TaskService.name);
@@ -354,6 +376,7 @@ export class TaskService {
       done: 0,
       inProgress: 0,
       backlog: 0,
+      testChildren: 0,
     };
   }
 
@@ -1384,8 +1407,13 @@ export class TaskService {
       updateKeys.includes(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY);
     // Holding the row keeps the stored content read below current until this
     // write commits, for the revision check and the monitor's own rules.
+    let monitorStatus: string | undefined;
     if (revisionChecks.length > 0 || writesMonitorDefinition) {
-      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId} FOR UPDATE`;
+      const [locked] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId}
+        FOR UPDATE
+      `;
+      monitorStatus = locked?.status;
     }
     const sections = await tx.taskSection.findMany({
       where: {
@@ -1420,21 +1448,58 @@ export class TaskService {
           ?.materializedMarkdown,
       );
     }
+    const monitorDefinitionUpdate = writesMonitorDefinition
+      ? updates
+          .filter(
+            (update) =>
+              update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+          )
+          .at(-1)
+      : undefined;
+    const storedMonitorDefinition = sectionMap.get(
+      TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+    )?.materializedMarkdown;
+
+    // A runtime writer may have read the list immediately before an append.
+    // Preserve the saved suffix when that writer updates the running prefix.
+    if (monitorDefinitionUpdate && monitorStatus === WorkStatus.Active) {
+      const stored = validateTaskMonitorExecutionDefinitionContent(
+        storedMonitorDefinition,
+      );
+      const incoming = validateTaskMonitorExecutionDefinitionContent(
+        monitorDefinitionUpdate.content,
+      );
+      const kind = stored.success
+        ? this.workItemTypeRegistry
+            .getDefinition(projectId, effectiveTaskType)
+            ?.definition.capabilities?.monitorKinds?.find(
+              (candidate) => candidate.key === stored.value.kind,
+            )
+        : undefined;
+      if (stored.success && incoming.success && kind?.allowAddingAfterStart) {
+        const prior = stored.value.executionPlan;
+        const next = incoming.value.executionPlan;
+        if (
+          next.length > 0 &&
+          next.length < prior.length &&
+          next.every((node, index) => node.taskId === prior[index]?.taskId)
+        ) {
+          monitorDefinitionUpdate.content = JSON.stringify({
+            ...incoming.value,
+            executionPlan: [...next, ...prior.slice(next.length)],
+          });
+        }
+      }
+    }
+
     await this.assertMonitorNodesMatchKind(tx, {
       organizationId,
       projectId,
       monitorId: taskId,
       type: effectiveTaskType,
-      // The entry persisted for a key is the last one written.
-      executionDefinitionContent: updates
-        .filter(
-          (update) =>
-            update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
-        )
-        .at(-1)?.content,
-      storedExecutionDefinitionContent: sectionMap.get(
-        TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
-      )?.materializedMarkdown,
+      executionDefinitionContent: monitorDefinitionUpdate?.content,
+      storedExecutionDefinitionContent: storedMonitorDefinition,
+      storedStatus: monitorStatus,
     });
     const sectionDefinitions = this.workItemTypeRegistry.getSectionDefinitions(
       effectiveTaskType,
@@ -1596,6 +1661,15 @@ export class TaskService {
     };
   }
 
+  private isBuiltInTest(task: Pick<TaskEntity, 'projectId' | 'type'>): boolean {
+    const summary = this.workItemTypeRegistry.getDefinition(
+      task.projectId,
+      task.type,
+    );
+
+    return isBuiltInTestType(task.type, summary?.effectiveSource);
+  }
+
   private toTaskResponse(
     task: TaskEntity,
     childCounts?: ChildCounts,
@@ -1607,6 +1681,13 @@ export class TaskService {
     trackedEntities?: TrackedEntitySnapshot[],
     trackedWorkSummary?: GoalTrackedWorkSummary,
   ): TaskResponseDto {
+    // Test-child counts are known only when the caller counted children; a
+    // response built without them leaves the suite flag unknown, never false.
+    const { testChildren, ...publicChildCounts } = childCounts ?? {
+      ...this.createEmptyChildCounts(),
+      testChildren: undefined,
+    };
+
     return {
       ...task,
       parentTaskId: task.parentTaskId || null,
@@ -1618,7 +1699,10 @@ export class TaskService {
         ? { config: readWorkItemConfig(task.config) }
         : {}),
       tag: task.tag ?? undefined,
-      childCounts: childCounts ?? this.createEmptyChildCounts(),
+      childCounts: publicChildCounts,
+      ...(testChildren !== undefined && this.isBuiltInTest(task)
+        ? { isTestSuite: isTestSuite(testChildren) }
+        : {}),
       designDocCount: designDocCount ?? null,
       codingSessionCount: agentSessionCounts?.codingSessionCount ?? null,
       agentSessionCount: agentSessionCounts?.agentSessionCount ?? null,
@@ -1698,6 +1782,9 @@ export class TaskService {
       }
 
       counts.total += row._count._all;
+      if (row.type === WORK_ITEM_TYPE_KEYS.Test) {
+        counts.testChildren += row._count._all;
+      }
 
       const meaning = this.findStatusDefinition(row)?.meaning;
       if (isFinishedMeaning(meaning)) {
@@ -2828,7 +2915,7 @@ export class TaskService {
       );
       return this.toTaskResponse(
         task,
-        countsMap.get(task.id),
+        countsMap.get(task.id) ?? this.createEmptyChildCounts(),
         designDocCountsMap?.get(task.id),
         agentSessionCountsMap?.get(task.id),
         sectionsByTaskId.get(task.id),
@@ -4013,9 +4100,9 @@ export class TaskService {
 
     const findManyArgs: Prisma.TaskFindManyArgs = {
       where: restrictTaskWhere(where),
-      orderBy: {
-        [prismaSortBy]: sortDir,
-      },
+      // The id breaks ties so pages never overlap or skip rows that share a
+      // sort value, such as siblings created in one transaction.
+      orderBy: [{ [prismaSortBy]: sortDir }, { id: sortDir }],
       skip,
       take: limit,
     };
@@ -4297,6 +4384,308 @@ export class TaskService {
       userToken,
       edgeTypes,
     );
+  }
+
+  async getTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+  ): Promise<TestRunFreshness> {
+    return (
+      await this.compareTestRunFreshness(
+        organizationId,
+        projectId,
+        workItemId,
+        token,
+      )
+    ).freshness;
+  }
+
+  async notifyTestsCheckingChangedItems(
+    tx: Prisma.TransactionClient,
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    testIds: ReadonlySet<string>,
+    token: string,
+  ) {
+    const tests = await tx.task.findMany({
+      where: {
+        organizationId,
+        projectId,
+        archivedAt: null,
+        id: { in: [...testIds] },
+        type: WORK_ITEM_TYPE_KEYS.Test,
+      },
+      select: {
+        id: true,
+        sections: {
+          where: { key: 'requirements' },
+          select: { materializedMarkdown: true },
+        },
+      },
+    });
+    const fingerprint = createCheckedItemFingerprinter({
+      db: tx,
+      organizationId,
+      projectId,
+      allowMissingTargets: true,
+      readDiagramConnections: graphDiagramConnectionReader(
+        this.agentEdgeClient,
+        organizationId,
+        projectId,
+        token,
+      ),
+    });
+    for (const test of tests) {
+      const entries = readTestCheckedItems(
+        test.sections[0]?.materializedMarkdown,
+      );
+      const current = await fingerprint(entries);
+      // A change can restore the snapshot wording, so invalidate both transitions.
+      this.logger.debug('test_review.compared', {
+        testId: test.id,
+        changed: entries.filter(
+          (entry) =>
+            !entry.snapshot ||
+            entry.snapshot.fingerprint !== current.get(checkedItemKey(entry)),
+        ).length,
+      });
+      await this.publishTaskUpdatedEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: test.id as TaskId,
+        initiativeId: null,
+        update: {},
+      });
+    }
+  }
+
+  async confirmTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+    revision: string,
+  ): Promise<void> {
+    const { freshness, entries, current, original } =
+      await this.compareTestRunFreshness(
+        organizationId,
+        projectId,
+        workItemId,
+        token,
+      );
+    if (freshness.revision !== revision) {
+      this.logger.warn('test_confirmation.comparison_changed', {
+        organizationId,
+        projectId,
+        workItemId,
+      });
+      throw new ConflictException(
+        'The comparison changed. Review the Test again.',
+      );
+    }
+    if (freshness.changedItems.length === 0) {
+      return;
+    }
+    const takenAt = new Date().toISOString();
+    const citations = entries.map((entry) => {
+      const fingerprint = current.get(checkedItemKey(entry));
+      if (!fingerprint) {
+        this.logger.warn('test_confirmation.checked_item_missing', {
+          workItemId,
+          key: checkedItemKey(entry),
+        });
+        throw new ConflictException(
+          'A checked item is missing. Update what the Test checks.',
+        );
+      }
+      return entry.snapshot?.fingerprint === fingerprint
+        ? entry
+        : { ...entry, snapshot: { fingerprint, takenAt } };
+    });
+    await this.prisma.withTransaction(async (tx) => {
+      await this.assertWorkItemWriteAllowed(tx, organizationId, projectId, [
+        workItemId,
+      ]);
+      const saved = await tx.taskSection.updateMany({
+        where: {
+          taskId: workItemId,
+          key: 'requirements',
+          materializedMarkdown: original,
+        },
+        data: { materializedMarkdown: JSON.stringify({ citations }) },
+      });
+      if (saved.count !== 1) {
+        this.logger.warn('test_confirmation.snapshots_changed', {
+          organizationId,
+          projectId,
+          workItemId,
+        });
+        throw new ConflictException(
+          'What this Test checks changed during confirmation.',
+        );
+      }
+      await this.publishTaskUpdatedEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: workItemId,
+        initiativeId: null,
+        update: {},
+      });
+    });
+  }
+
+  private async compareTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+  ) {
+    const task = await this.findOneByOrganization(
+      organizationId,
+      workItemId,
+      false,
+      false,
+      false,
+      false,
+      token,
+    );
+    if (!task || task.projectId !== projectId || task.isTestSuite !== false) {
+      this.logger.warn('test_run_freshness.invalid_target', {
+        organizationId,
+        projectId,
+        workItemId,
+        code: task ? 'not_leaf_test' : 'test_not_found',
+      });
+      if (!task || task.projectId !== projectId) {
+        throw new NotFoundException('Test not found');
+      }
+      throw new BadRequestException(
+        'Freshness can be checked only for a leaf Test',
+      );
+    }
+    const section = (key: string) =>
+      task.sections?.find((row) => row.key === key)?.materializedMarkdown ?? '';
+    const entries = readTestCheckedItems(section('requirements') || undefined);
+    const labels = new Map<string, string>();
+    const current = await this.prisma.withTransaction((db) =>
+      createCheckedItemFingerprinter({
+        db,
+        organizationId,
+        projectId,
+        allowMissingTargets: true,
+        labels,
+        readDiagramConnections: async (ids) => {
+          if (!token) {
+            throw new BadRequestException(
+              'Diagram comparison requires an authenticated token',
+            );
+          }
+          return graphDiagramConnectionReader(
+            this.agentEdgeClient,
+            organizationId,
+            projectId,
+            token,
+          )(ids);
+        },
+      })(entries),
+    );
+    const compared = entries.map((entry) => [
+      checkedItemKey(entry),
+      current.get(checkedItemKey(entry)) ?? null,
+    ]);
+    const changedItems = entries
+      .filter(
+        (entry) =>
+          !entry.snapshot ||
+          entry.snapshot.fingerprint !== current.get(checkedItemKey(entry)),
+      )
+      .map((item) => ({
+        item,
+        label: labels.get(checkedItemKey(item)) ?? checkedItemKey(item),
+      }));
+    const wordingFingerprint = testWordingFingerprint(
+      section('steps'),
+      section('expectedOutcome'),
+    );
+    const previous = await this.prisma.db.report.findFirst({
+      where: restrictReportWhere({
+        organizationId,
+        projectId,
+        reportType: 'TEST_REPORT',
+        reportEntities: {
+          some: {
+            entityId: workItemId,
+            entityType: 'TASK',
+            relation: 'PRIMARY',
+          },
+        },
+        OR: [
+          { payload: { path: ['script'], not: Prisma.AnyNull } },
+          {
+            AND: [
+              { payload: { path: ['freshness'], equals: Prisma.AnyNull } },
+              { payload: { path: ['summary'], string_contains: '\nScript: ' } },
+            ],
+          },
+        ],
+      }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { payload: true },
+    });
+    const script = previous
+      ? readRecordedTestScript(previous.payload)
+      : undefined;
+    const scriptVersion = script?.testVersion;
+    const scriptPath = script?.path;
+    const scriptCommit = script?.commit;
+    const matchesLegacy =
+      script &&
+      !script.wordingFingerprint &&
+      legacyScriptMatchesWording(
+        await this.prisma.db.taskSection.findMany({
+          where: {
+            taskId: workItemId,
+            key: { in: ['steps', 'expectedOutcome'] },
+          },
+          select: { key: true, createdAt: true, updatedAt: true },
+        }),
+        script.testVersion,
+      );
+    const scriptState = !previous
+      ? 'NONE'
+      : !script
+        ? 'UNKNOWN'
+        : script.wordingFingerprint
+          ? script.wordingFingerprint === wordingFingerprint
+            ? 'CURRENT'
+            : 'OLDER'
+          : matchesLegacy
+            ? 'CURRENT'
+            : 'UNKNOWN';
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          workItemId,
+          entries,
+          compared,
+          wordingFingerprint,
+          script ?? null,
+          scriptState,
+        ]),
+      )
+      .digest('hex');
+    const freshness: TestRunFreshness = {
+      revision,
+      wordingFingerprint,
+      changedItems,
+      scriptState,
+      ...(scriptVersion ? { scriptVersion } : {}),
+      ...(scriptPath ? { scriptPath } : {}),
+      ...(scriptCommit ? { scriptCommit } : {}),
+    };
+    return { freshness, entries, current, original: section('requirements') };
   }
 
   async getUxFlowMemberships(
@@ -5187,6 +5576,74 @@ export class TaskService {
       materializationId,
     );
 
+    const { expectedMonitorExecutionPlan } = updateTaskDto;
+    if (expectedMonitorExecutionPlan !== undefined) {
+      if (
+        targetTaskType !== WORK_ITEM_TYPE_KEYS.TaskMonitor ||
+        updateTaskDto.status !== WorkStatus.Completed ||
+        updateTaskDto.sections?.some(
+          (section) =>
+            section.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+        )
+      ) {
+        this.logger.warn('Monitor completion precondition is inapplicable', {
+          code: 'MONITOR_COMPLETION_PRECONDITION_INVALID',
+          taskId,
+          type: targetTaskType,
+          status: updateTaskDto.status,
+        });
+        throw new BadRequestException(
+          'expectedMonitorExecutionPlan requires a Task Monitor completion.',
+        );
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId}
+        FOR UPDATE
+      `;
+      const section = await tx.taskSection.findUnique({
+        where: {
+          taskId_key: {
+            taskId,
+            key: TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+          },
+        },
+        select: { materializedMarkdown: true },
+      });
+      const stored = validateTaskMonitorExecutionDefinitionContent(
+        section?.materializedMarkdown,
+      );
+      if (!stored.success) {
+        this.logger.error(
+          'Monitor completion encountered an invalid stored plan',
+          {
+            code: 'MONITOR_COMPLETION_PLAN_INVALID',
+            taskId,
+            detail: stored.message,
+          },
+        );
+        throw new InternalServerErrorException({
+          code: 'MONITOR_COMPLETION_PLAN_INVALID',
+          message: 'The stored monitor execution plan is invalid.',
+        });
+      }
+      if (
+        !isDeepStrictEqual(
+          stored.value.executionPlan,
+          expectedMonitorExecutionPlan,
+        )
+      ) {
+        this.logger.warn('Monitor completion plan changed before the write', {
+          code: 'MONITOR_COMPLETION_PLAN_CHANGED',
+          taskId,
+        });
+        throw new ConflictException({
+          code: 'MONITOR_COMPLETION_PLAN_CHANGED',
+          message: 'The monitor execution plan has changed.',
+        });
+      }
+    }
+
     const isReparenting =
       updateTaskDto.parentTaskId !== undefined &&
       updateTaskDto.parentTaskId !== existingTask.parentTaskId;
@@ -5295,9 +5752,13 @@ export class TaskService {
       }
     }
 
-    const { requirementOps: _requirementOps, ...updateWithoutRequirementOps } =
-      updateTaskDto;
+    const {
+      requirementOps: _requirementOps,
+      expectedMonitorExecutionPlan: _expectedMonitorExecutionPlan,
+      ...updateWithoutRequirementOps
+    } = updateTaskDto;
     void _requirementOps;
+    void _expectedMonitorExecutionPlan;
     const effectiveSections = structuredRequirementsSection
       ? [...(updateTaskDto.sections ?? []), structuredRequirementsSection]
       : updateTaskDto.sections;
@@ -5801,6 +6262,7 @@ export class TaskService {
       type: string;
       executionDefinitionContent: unknown;
       storedExecutionDefinitionContent?: unknown;
+      storedStatus?: string;
     },
   ): Promise<void> {
     if (
@@ -5822,6 +6284,7 @@ export class TaskService {
       kinds: effectiveKinds,
       executionDefinitionContent: params.executionDefinitionContent,
       storedExecutionDefinitionContent: params.storedExecutionDefinitionContent,
+      storedStatus: params.storedStatus,
     });
   }
 

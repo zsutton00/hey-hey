@@ -1,6 +1,9 @@
-import { Alert, Stack } from "@mui/material";
+import { Alert, Stack, Typography } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 import type { TaskMonitorExecutionNodeLaunchConfiguration } from "../../api";
+import { PROVIDER_LABELS } from "../../utils/providerLabels";
+import { EFFORT_LABELS } from "../AgentSession/ModelSelector";
+import { LAUNCH_METHOD_LABELS } from "./TaskMonitorLaunchMethodOptions";
 import { supportsFastMode } from "../AgentSession/capabilityCatalog";
 import {
   TASK_MONITOR_SETUP_SURFACE_ID,
@@ -9,6 +12,7 @@ import {
 import { TaskMonitorLaunchConfigurationFields } from "./TaskMonitorLaunchConfigurationFields";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
 import { useMonitorKind } from "./useMonitorKind";
+import { monitorRuntimeFields } from "./taskMonitorSetupFields";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 export function TaskMonitorLaunchConfigurationEditor({
@@ -32,6 +36,14 @@ export function TaskMonitorLaunchConfigurationEditor({
   ) => Promise<void>;
 }) {
   const monitorKind = useMonitorKind(organizationId, projectId, monitorKindKey);
+  const settings = monitorKind?.setupSettings;
+  const runtimeFields =
+    settings === undefined
+      ? undefined
+      : monitorRuntimeFields(
+          new Set(settings.map(({ setting }) => setting)),
+          "node",
+        );
   const [launchConfiguration, setLaunchConfiguration] = useState(
     node.launchConfiguration,
   );
@@ -87,27 +99,65 @@ export function TaskMonitorLaunchConfigurationEditor({
     }
   };
 
-  const configurationEditor =
-    node.session.kind === "none" ? (
+  if (node.session.kind !== "none") {
+    return null;
+  }
+
+  if (!monitorKind) {
+    const { method, provider, model, reasoningEffort, fastMode } =
+      node.launchConfiguration;
+    return (
       <Stack spacing={1.5} data-testid="task-monitor-node-launch-configuration">
-        <TaskMonitorLaunchConfigurationFields
-          idPrefix={`task-monitor-inspector-${node.taskId}`}
-          testIdPrefix="task-monitor-node-runtime"
-          value={launchConfiguration}
-          allowedLaunchMethods={monitorKind?.allowedLaunchMethods ?? []}
-          catalogSource={
-            machineId ? { organizationId, projectId, machineId } : null
-          }
-          disabled={isSavingLaunchConfiguration || isSavingLocally}
-          onChange={(patch) =>
-            void saveLaunchConfiguration({
-              ...launchConfigurationRef.current,
-              ...patch,
-            })
-          }
-        />
-        {saveError ? <Alert severity="error">{saveError}</Alert> : null}
+        <Alert severity="info">
+          Runtime editing is available when the monitor kind is loaded.
+        </Alert>
+        <Typography variant="body2">
+          {[
+            method && LAUNCH_METHOD_LABELS[method],
+            PROVIDER_LABELS[provider],
+            model,
+            EFFORT_LABELS[reasoningEffort],
+            fastMode === undefined
+              ? undefined
+              : fastMode
+                ? "Fast mode on"
+                : "Fast mode off",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Typography>
       </Stack>
-    ) : null;
-  return configurationEditor;
+    );
+  }
+
+  return (
+    <Stack spacing={1.5} data-testid="task-monitor-node-launch-configuration">
+      <TaskMonitorLaunchConfigurationFields
+        idPrefix={`task-monitor-inspector-${node.taskId}`}
+        testIdPrefix="task-monitor-node-runtime"
+        value={launchConfiguration}
+        allowedLaunchMethods={monitorKind.allowedLaunchMethods}
+        runtimeAllowlist={monitorKind}
+        visibleRuntimeFields={runtimeFields}
+        showMethod={
+          monitorKind.fixedAgentMode === undefined &&
+          (monitorKind.setupSettings?.some(
+            ({ setting }) => setting === "nodeMethod",
+          ) ??
+            true)
+        }
+        catalogSource={
+          machineId ? { organizationId, projectId, machineId } : null
+        }
+        disabled={isSavingLaunchConfiguration || isSavingLocally}
+        onChange={(patch) =>
+          void saveLaunchConfiguration({
+            ...launchConfigurationRef.current,
+            ...patch,
+          })
+        }
+      />
+      {saveError ? <Alert severity="error">{saveError}</Alert> : null}
+    </Stack>
+  );
 }

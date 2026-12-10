@@ -20,6 +20,7 @@ import { CreateTaskDto, UpdateTaskDto } from '@hey-hey/contracts/api/models';
 import {
   TaskDependencyRelationType,
   TaskDependencySourceType,
+  type Prisma,
 } from '@prisma/client';
 import * as TestUtils from '../../../utils/testUtils';
 import { materializedSectionsToContentMap } from '../../../utils/work-item-section.util';
@@ -31,6 +32,7 @@ import { RedisService } from '../../../core/redis/redis.service';
 import { createRedisServiceMock } from '../../../../test/mocks/redis-service.mock';
 import { AgentEdgeClientService } from '../../agent-edge-client.service';
 import { GraphsClientService } from '../../graphs-client.service';
+import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeRegistryService } from '../work-item-type-registry.service';
 import { WorkItemParentageValidator } from '../work-item-parentage-validator.service';
 import {
@@ -3344,7 +3346,7 @@ describe('TaskService', () => {
         expect.objectContaining({
           skip: 1,
           take: 1,
-          orderBy: { createdAt: 'asc' },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           where: expect.objectContaining({
             organizationId: testIds.organization,
             projectId: testIds.project,
@@ -3368,7 +3370,7 @@ describe('TaskService', () => {
       });
 
       expect(mockPrismaService.db.task.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ orderBy: { name: 'asc' } }),
+        expect.objectContaining({ orderBy: [{ name: 'asc' }, { id: 'asc' }] }),
       );
     });
 
@@ -3404,9 +3406,7 @@ describe('TaskService', () => {
           initiativeId: testIds.initiative,
           archivedAt: null,
         },
-        orderBy: {
-          createdAt: 'desc',
-        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: 0,
         take: 50,
       });
@@ -3442,6 +3442,55 @@ describe('TaskService', () => {
         inProgress: 0,
         backlog: 0,
       });
+    });
+
+    it('reports a Test as a suite only when it has child Tests', async () => {
+      const tests = ['a', 'b', 'c'].map((suffix) => ({
+        ...mockTaskData,
+        id: `${testIds.task}-${suffix}`,
+        type: 'TEST',
+      }));
+      const [onlyOtherChildren, mixedChildren, noChildren] = tests;
+      jest.spyOn(workItemTypeRegistry, 'getDefinition').mockReturnValue({
+        effectiveSource: WorkItemTypeEffectiveSource.Canonical,
+      } as never);
+      (mockPrismaService.db.task.findMany as jest.Mock).mockResolvedValue(
+        tests,
+      );
+      (mockPrismaService.db.task.groupBy as jest.Mock).mockResolvedValue([
+        {
+          parentTaskId: onlyOtherChildren?.id,
+          status: 'BACKLOG',
+          type: 'STANDARD',
+          _count: { _all: 2 },
+        },
+        {
+          parentTaskId: mixedChildren?.id,
+          status: 'BACKLOG',
+          type: 'STANDARD',
+          _count: { _all: 1 },
+        },
+        {
+          parentTaskId: mixedChildren?.id,
+          status: 'BACKLOG',
+          type: 'TEST',
+          _count: { _all: 1 },
+        },
+      ]);
+
+      const result = await service.findAll(
+        testIds.organization,
+        testIds.initiative,
+      );
+
+      expect(
+        Object.fromEntries(result.map((task) => [task.id, task.isTestSuite])),
+      ).toEqual({
+        [onlyOtherChildren!.id]: false,
+        [mixedChildren!.id]: true,
+        [noChildren!.id]: false,
+      });
+      expect(result[0]?.childCounts?.total).toBe(2);
     });
 
     it('should include service relations when requested', async () => {
@@ -3480,9 +3529,7 @@ describe('TaskService', () => {
           initiativeId: testIds.initiative,
           archivedAt: null,
         },
-        orderBy: {
-          createdAt: 'desc',
-        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: 0,
         take: 50,
         include: {
@@ -3682,7 +3729,7 @@ describe('TaskService', () => {
             type: 'TASK_MONITOR',
             status: { in: [WorkStatus.Backlog] },
           },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: 1,
           take: 1,
         }),
@@ -6202,7 +6249,7 @@ describe('TaskService', () => {
       const buildTx = (
         executionDefinition: TaskMonitorExecutionDefinition,
       ) => ({
-        $queryRaw: jest.fn(),
+        $queryRaw: jest.fn().mockResolvedValue([{ status: 'BACKLOG' }]),
         task: {
           findFirst: jest.fn().mockResolvedValue({
             ...mockTaskData,
@@ -7161,6 +7208,87 @@ describe('TaskService', () => {
         executionPlan: [VALID_SCHEMA_BACKED_SECTION_CONTENT.executionPlan[0]!],
       };
 
+      it('leaves a monitor active when an append wins the race against completion', async () => {
+        const update = jest.fn();
+        const tx = {
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          task: {
+            findFirst: jest.fn().mockResolvedValue({
+              ...mockTaskData,
+              type: 'TASK_MONITOR',
+              projectId: testIds.project,
+              status: WorkStatus.Active,
+            }),
+            update,
+          },
+          taskSection: {
+            findUnique: jest.fn().mockResolvedValue({
+              materializedMarkdown: JSON.stringify(
+                VALID_SCHEMA_BACKED_SECTION_CONTENT,
+              ),
+            }),
+          },
+        };
+
+        await expect(
+          service.updateInTransaction(
+            tx as unknown as Prisma.TransactionClient,
+            testIds.organization,
+            testIds.initiative,
+            testIds.task,
+            {
+              status: WorkStatus.Completed,
+              expectedMonitorExecutionPlan: firstNodeOnly.executionPlan,
+            },
+          ),
+        ).rejects.toMatchObject({
+          response: { code: 'MONITOR_COMPLETION_PLAN_CHANGED' },
+        });
+        expect(update).not.toHaveBeenCalled();
+      });
+
+      it('completes a monitor when its checked execution plan is still current', async () => {
+        const savedMonitor = {
+          ...mockTaskData,
+          type: 'TASK_MONITOR',
+          projectId: testIds.project,
+          status: WorkStatus.Active,
+        };
+        const completed = { ...savedMonitor, status: WorkStatus.Completed };
+        const update = jest.fn().mockResolvedValue(completed);
+        const tx = {
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          task: {
+            findFirst: jest.fn().mockResolvedValue(savedMonitor),
+            findUnique: jest.fn().mockResolvedValue(completed),
+            update,
+          },
+          taskSection: {
+            findUnique: jest.fn().mockResolvedValue({
+              materializedMarkdown: JSON.stringify(
+                VALID_SCHEMA_BACKED_SECTION_CONTENT,
+              ),
+            }),
+          },
+        };
+        await expect(
+          service.updateInTransaction(
+            tx as unknown as Prisma.TransactionClient,
+            testIds.organization,
+            testIds.initiative,
+            testIds.task,
+            {
+              status: WorkStatus.Completed,
+              expectedMonitorExecutionPlan:
+                VALID_SCHEMA_BACKED_SECTION_CONTENT.executionPlan,
+            },
+          ),
+        ).resolves.toMatchObject({ task: { status: WorkStatus.Completed } });
+        expect(update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: { status: WorkStatus.Completed } }),
+        );
+      });
+
       it('checks the persisted entry when a create repeats executionDefinition', async () => {
         const createSpy = jest.fn();
         mockTransaction.mockImplementation(async (callback) =>
@@ -7215,7 +7343,7 @@ describe('TaskService', () => {
       it('rejects an edit that adds a node the kind does not allow', async () => {
         const taskSectionUpdate = jest.fn();
         const tx = {
-          $queryRaw: jest.fn(),
+          $queryRaw: jest.fn().mockResolvedValue([{ status: 'BACKLOG' }]),
           task: {
             findFirst: jest.fn().mockResolvedValue({
               ...mockTaskData,
@@ -9231,7 +9359,7 @@ describe('TaskService', () => {
             organizationId: testIds.organization,
             archivedAt: null,
           },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 50,
           skip: 0,
         });
@@ -9479,7 +9607,7 @@ describe('TaskService', () => {
             organizationId: testIds.organization,
             archivedAt: null,
           },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 10,
           skip: 10,
         });
@@ -9495,7 +9623,9 @@ describe('TaskService', () => {
         });
 
         expect(mockPrismaService.db.task.findMany).toHaveBeenCalledWith(
-          expect.objectContaining({ orderBy: { name: 'asc' } }),
+          expect.objectContaining({
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          }),
         );
       });
 
@@ -9544,7 +9674,7 @@ describe('TaskService', () => {
             archivedAt: null,
             status: { in: whereConditions.statuses },
           },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 50,
           skip: 0,
         });

@@ -419,8 +419,12 @@ export function useWorkItems(
     [updateTask],
   );
 
+  // One reference while there is no data, so a consumer's effect that depends
+  // on the list does not re-run on every render.
+  const workItems = useMemo(() => data ?? [], [data]);
+
   return {
-    workItems: data ?? [],
+    workItems,
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     isFetched: query.isFetched,

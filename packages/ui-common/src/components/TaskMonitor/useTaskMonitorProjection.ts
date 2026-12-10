@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AgentSessionStatus,
+  UpdateTaskResultStatus,
   WorkStatus,
   type AgentSessionDto,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
@@ -30,7 +31,8 @@ const MAX_DEFINITION_SAVE_ATTEMPTS = 3;
 const EXECUTION_DEFINITION_SECTION = "executionDefinition";
 
 export type TaskMonitorProjectedTask =
-  { kind: "loaded"; task: WorkItemResponseDto } | { kind: "missing" };
+  | { kind: "loaded"; task: WorkItemResponseDto }
+  | { kind: "missing" };
 
 /**
  * A linked session's read is scoped to that session: "loading" and "failed"
@@ -44,7 +46,12 @@ export type TaskMonitorProjectedSession =
   | { kind: "missing" };
 
 export type TaskMonitorNodeVisualStatus =
-  "idle" | "active" | "blocked" | "completed" | "stopped" | "errored";
+  | "idle"
+  | "active"
+  | "blocked"
+  | "completed"
+  | "stopped"
+  | "errored";
 
 export interface TaskMonitorProjectedNode {
   position: number;
@@ -75,9 +82,22 @@ export interface UseTaskMonitorProjectionResult {
   isRefreshingTasks: boolean;
   refreshTasks: () => Promise<unknown>;
   reconcileAfterCommand: () => Promise<void>;
+  appendItem: (
+    taskId: string,
+    configuration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ) => Promise<void>;
   saveLaunchConfiguration: (
     taskId: string,
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ) => Promise<void>;
+  saveTestDecisions: (
+    decisions: Map<
+      string,
+      Pick<
+        TaskMonitorExecutionNodeLaunchConfiguration,
+        "testFreshnessAction" | "acceptedFreshnessRevision"
+      >
+    >,
   ) => Promise<void>;
   saveCoordinatorRuntime: (
     runtime: TaskMonitorRuntimeSelection,
@@ -308,7 +328,12 @@ export const useTaskMonitorProjection = ({
         isCursor: position === parsed.definition?.cursor,
         task,
         session,
-        visualStatus: visualStatusFor(task, session),
+        visualStatus:
+          node.outcome?.status === "BLOCKED"
+            ? "blocked"
+            : node.outcome?.status === "FAILED"
+              ? "errored"
+              : visualStatusFor(task, session),
         launchConfiguration: node.launchConfiguration,
       };
     });
@@ -360,6 +385,7 @@ export const useTaskMonitorProjection = ({
         current: TaskMonitorExecutionDefinition,
       ) => TaskMonitorExecutionDefinition,
       maxAttempts = MAX_DEFINITION_SAVE_ATTEMPTS,
+      monitorAppendItemId?: string,
     ): Promise<void> => {
       if (!parsed.definition || isSavingLaunchConfiguration) {
         throw new Error("The Task Monitor setup is unavailable.");
@@ -382,11 +408,14 @@ export const useTaskMonitorProjection = ({
             executionDefinitionSection(latestMonitor)?.contentRevision;
 
           try {
-            await unifiedApiClient.updateTask({
+            const response = await unifiedApiClient.updateTask({
               organizationId,
               projectId,
               taskId: monitorId,
               updateTaskDto: {
+                ...(monitorAppendItemId === undefined
+                  ? {}
+                  : { monitorAppendItemId }),
                 sections: [
                   {
                     key: EXECUTION_DEFINITION_SECTION,
@@ -396,13 +425,45 @@ export const useTaskMonitorProjection = ({
                 ],
               },
             });
+            if (
+              response.data?.data?.status === UpdateTaskResultStatus.Pending
+            ) {
+              throw new Error("The monitor update is awaiting approval.");
+            }
             break;
           } catch (error) {
             const conflict =
               extractErrorCode(error) ===
               WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict;
             if (!conflict || attempt >= maxAttempts) {
-              throw error;
+              if (monitorAppendItemId === undefined) {
+                throw error;
+              }
+              // The proposal can still be finishing its Graph write, or the
+              // response may have been lost after the plan was saved.
+              const saved = await monitorQuery.refetch();
+              if (
+                !saved ||
+                !parseMonitorDefinition(saved).executionPlan.some(
+                  (node) => node.taskId === monitorAppendItemId,
+                )
+              ) {
+                throw error;
+              }
+              console.warn(
+                "Task Monitor append request failed after saving the item",
+                {
+                  monitorId,
+                  taskId: monitorAppendItemId,
+                  reason: getErrorMessage(
+                    error,
+                    "The append request was interrupted.",
+                  ),
+                },
+              );
+              throw new Error(
+                "The item was saved to the monitor. Its link could not be confirmed and may need repair.",
+              );
             }
             console.warn(
               `Task Monitor ${monitorId}: saving the execution definition hit ${WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict} on attempt ${String(attempt)}; reapplying to a fresh read.`,
@@ -422,6 +483,30 @@ export const useTaskMonitorProjection = ({
       parsed.definition,
       projectId,
     ],
+  );
+  const appendItem = useCallback(
+    async (
+      taskId: string,
+      launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration,
+    ) => {
+      await saveDefinition(
+        (current) => {
+          if (current.executionPlan.some((node) => node.taskId === taskId)) {
+            return current;
+          }
+          return {
+            ...current,
+            executionPlan: [
+              ...current.executionPlan,
+              { taskId, launchConfiguration, dependsOnTaskIds: [] },
+            ],
+          };
+        },
+        MAX_DEFINITION_SAVE_ATTEMPTS,
+        taskId,
+      );
+    },
+    [saveDefinition],
   );
   const saveLaunchConfiguration = useCallback(
     (
@@ -446,6 +531,31 @@ export const useTaskMonitorProjection = ({
           ),
         };
       }),
+    [saveDefinition],
+  );
+  const saveTestDecisions = useCallback(
+    (
+      decisions: Map<
+        string,
+        Pick<
+          TaskMonitorExecutionNodeLaunchConfiguration,
+          "testFreshnessAction" | "acceptedFreshnessRevision"
+        >
+      >,
+    ) =>
+      saveDefinition((current) => ({
+        ...current,
+        executionPlan: current.executionPlan.map((node) => {
+          const decision = decisions.get(node.taskId);
+          if (!decision || node.agentSessionId) {
+            return node;
+          }
+          return {
+            ...node,
+            launchConfiguration: { ...node.launchConfiguration, ...decision },
+          };
+        }),
+      })),
     [saveDefinition],
   );
   const saveCoordinatorRuntime = useCallback(
@@ -543,7 +653,9 @@ export const useTaskMonitorProjection = ({
     isRefreshingTasks: tasksQuery.isFetching,
     refreshTasks: tasksQuery.refetch,
     reconcileAfterCommand,
+    appendItem,
     saveLaunchConfiguration,
+    saveTestDecisions,
     saveCoordinatorRuntime,
     saveReviewRuntime,
     saveLaunchPolicy,

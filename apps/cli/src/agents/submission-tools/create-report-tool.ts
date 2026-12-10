@@ -1,3 +1,7 @@
+import { buildTestRunReports } from '../test-runner/test-runner-result';
+import { readPreparedTest, testRunProgress } from '../test-runner/test-runner.handler';
+import { testRunConclusion } from '../test-runner/test-run-progress';
+import type { Turn } from '../../turn/turn';
 import { ReportUsageSnapshotter } from '../../provider-usage/report-usage-snapshotter';
 import {
   parseChangeWalkthroughPayload,
@@ -221,6 +225,13 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     'contract in the active prompt; call get_report_schema first when that reportType is available there.';
   public readonly inputSchema = CREATE_REPORT_INPUT_SCHEMA as unknown as Record<string, unknown>;
   private readonly now: () => string;
+  private readonly testSubmissions = new WeakMap<
+    Turn,
+    {
+      testReport?: CreateReportProxyResult;
+      inFlight?: Promise<CreateReportProxyResult>;
+    }
+  >();
   private readonly projectReportSubmissionRuns = new WeakSet<Run>();
 
   public constructor(
@@ -244,6 +255,12 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       throw new Error(
         'create_report wrapper: run.session.promptType is required to derive chain entry phase',
       );
+    }
+
+    const turn = run.activeTurn;
+    if (turn?.handler?.promptType === LocalPromptType.TestRunner) {
+      const result = await this.persistTestRun(run, turn, ctx.args);
+      return { content: result.content };
     }
 
     // release_notes submits the same PROJECT_REPORT payload under the same
@@ -449,6 +466,79 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       isProjectReportRun: false,
       serviceId: input.serviceId,
     });
+  }
+
+  private async persistTestRun(
+    run: Run,
+    turn: Turn,
+    args: Record<string, unknown>,
+  ): Promise<CreateReportProxyResult> {
+    try {
+      if (args['reportType'] !== ReportType.TestReport) {
+        throw new Error(
+          'A Test runner submits TEST_REPORT. The runtime derives MONITOR_NODE_RESULT.',
+        );
+      }
+      const { runId, progress } = readPreparedTest(turn.payload);
+      const saved = this.testSubmissions.get(turn) ?? {};
+      if (!saved.inFlight) {
+        const conclusion = testRunConclusion.parse(args['payload']);
+        this.testSubmissions.set(turn, saved);
+        const entities = [
+          {
+            entityType: ReportRelatedEntityType.Task,
+            entityId: progress.test.testId,
+            relation: 'PRIMARY',
+          },
+          {
+            entityType: ReportRelatedEntityType.AgentSession,
+            entityId: run.session.agentic_session_id,
+            relation: 'CONTEXT',
+          },
+        ];
+        const persist = (
+          payload: ReturnType<typeof buildTestRunReports>['report' | 'verdict'],
+          audience: ReportAudience,
+        ) =>
+          this.persist(
+            run.runId,
+            run,
+            LocalPromptType.TestRunner,
+            {
+              reportType: payload.reportType,
+              audience,
+              payload,
+              entities,
+              ragEnabled: false,
+              ...(payload.reportType === ReportType.TestReport ? { neverExpires: true } : {}),
+            },
+            { isProjectReportRun: false },
+          );
+
+        saved.inFlight = (async () => {
+          const result = await testRunProgress.finish(runId, conclusion);
+          const { report, verdict } = buildTestRunReports(result);
+          saved.testReport ??= await persist(report, ReportAudience.ProjectVisible);
+          await persist(verdict, ReportAudience.WorkflowOnly);
+          return saved.testReport;
+        })().catch((error: unknown) => {
+          if (saved.testReport) {
+            delete saved.inFlight;
+          } else {
+            this.testSubmissions.delete(turn);
+          }
+          throw error;
+        });
+      }
+      return await saved.inFlight;
+    } catch (error) {
+      this.logger.warn('test_runner.report.submission_failed', {
+        runId: run.runId,
+        turnId: turn.turnId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
   }
 
   /** Agents supply only a summary and decisions; the CLI owns the file record. */

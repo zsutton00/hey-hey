@@ -43,6 +43,8 @@ export const FUTURE_REVISION_MCP_TOOLS: readonly string[] = [
 
 export type McpToolUseCase =
   | 'local_onboarding'
+  | 'test_runner'
+  | 'test_authoring'
   | 'coding'
   | 'general'
   | 'planning'
@@ -98,7 +100,7 @@ const MCP_TOOL_LIST: readonly McpTool[] = [
   { name: 'get_report_body', useCases: ['coding', 'general'] },
   { name: 'get_proposal', useCases: ['coding', 'general'] },
   { name: 'get_recently_viewed', useCases: ['coding', 'general'] },
-  { name: 'get_report_schema', useCases: ['coding', 'general'] },
+  { name: 'get_report_schema', useCases: ['coding', 'general', 'test_runner'] },
   { name: 'get_recently', useCases: ['coding', 'general'] },
   { name: 'get_tool_guidance', useCases: ['coding', 'general'] },
   { name: 'get_authoring_guidance', useCases: ['coding', 'general'] },
@@ -211,6 +213,23 @@ export const RESEARCH_MCP_TOOLS: readonly string[] = [
   'get_work_item_type_guidance_batch',
   'unified_search',
   'get_entity_identities',
+];
+
+/**
+ * Test authoring drafts Tests from a Feature's requirements and proposes them.
+ * It reads the graph, the guidance its proposals require and the proposal
+ * tools. Every Test goes through a reviewable proposal: no tool here writes a
+ * work item directly, and edits to existing items or edges are out of reach.
+ */
+export const TEST_AUTHORING_MCP_TOOLS: readonly string[] = [
+  'get_authoring_guidance',
+  ...SHARED_READ_MCP_TOOLS,
+  'get_tool_guidance',
+  'get_work_item_type_guidance_batch',
+  'get_proposal',
+  'create_work_item',
+  'delete_proposal',
+  ...PROPOSAL_GROUP_MCP_TOOLS,
 ];
 
 /**
@@ -344,6 +363,16 @@ export const resolveMcpToolNames = (
   } = {},
 ): string[] => {
   const additionalTools = options.additionalTools ?? [];
+  if (options.useCase === 'test_runner') {
+    return Array.from(
+      new Set([
+        ...MCP_TOOL_LIST.filter((tool) => tool.useCases.includes('test_runner')).map(
+          (tool) => tool.name,
+        ),
+        ...additionalTools,
+      ]),
+    );
+  }
   const baseTools =
     options.useCase === 'general'
       ? GENERAL_MCP_TOOLS
@@ -365,7 +394,9 @@ export const resolveMcpToolNames = (
                       ? SESSION_MONITOR_MCP_TOOLS
                       : options.useCase === 'task_monitor'
                         ? TASK_MONITOR_MCP_TOOLS
-                        : CODING_MCP_TOOLS;
+                        : options.useCase === 'test_authoring'
+                          ? TEST_AUTHORING_MCP_TOOLS
+                          : CODING_MCP_TOOLS;
   const hintTools = HINT_USE_CASES.has(options.useCase)
     ? [...HINT_WRITE_MCP_TOOLS, ...HINT_READ_MCP_TOOLS]
     : [];

@@ -33,7 +33,7 @@ export const startRunWorktreePayloadSchema = worktreeInputSchema
 export const taskMonitorLaunchConfigInputSchema = z
   .object({
     taskId: z.string().uuid(),
-    method: z.nativeEnum(TaskMonitorLaunchMethod),
+    method: z.nativeEnum(TaskMonitorLaunchMethod).optional(),
     provider: z.nativeEnum(TaskMonitorLaunchProvider),
     model: z.string().min(1),
     reasoningEffort: z.nativeEnum(TaskMonitorReasoningEffort),
@@ -44,12 +44,14 @@ export const taskMonitorLaunchConfigInputSchema = z
 
 export function taskMonitorLaunchConfigFromInput({
   fastMode,
+  method,
   worktree,
   ...required
 }: z.infer<typeof taskMonitorLaunchConfigInputSchema>): TaskMonitorLaunchConfig {
   const request = materializationRequest(worktree);
   return {
     ...required,
+    ...(method === undefined ? {} : { method }),
     ...(fastMode === undefined ? {} : { fastMode }),
     ...(request === undefined ? {} : { worktree: request }),
   } satisfies TaskMonitorLaunchConfig;

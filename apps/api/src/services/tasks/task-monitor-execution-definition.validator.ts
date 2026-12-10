@@ -24,6 +24,10 @@ const validateStructure: ValidateFunction<TaskMonitorExecutionDefinition> =
     taskMonitorExecutionDefinitionJsonSchema,
   );
 
+export const isTaskMonitorExecutionPlan = ajv.compile<
+  TaskMonitorExecutionDefinition['executionPlan']
+>(taskMonitorExecutionDefinitionJsonSchema.properties.executionPlan);
+
 export type TaskMonitorExecutionDefinitionValidationResult =
   | {
       success: true;
@@ -110,8 +114,9 @@ function taskMonitorInvariantIssues(
     }
   });
 
-  if (definition.cursor >= definition.executionPlan.length) {
-    issues.push('cursor must reference an executionPlan node');
+  // A cursor equal to the plan length means the monitor has passed every node.
+  if (definition.cursor > definition.executionPlan.length) {
+    issues.push('cursor must not exceed the executionPlan length');
   }
 
   definition.followUps?.forEach((followUp, index) => {

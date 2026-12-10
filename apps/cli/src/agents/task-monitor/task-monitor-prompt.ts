@@ -85,6 +85,7 @@ Act through the \`monitor_event\` tool, then end your turn.
   - \`REQUEST_REVIEW\`
   - \`REQUEST_CHANGES\` — also requires non-empty \`guidance\` of at most 5000 characters
   - \`ACCEPT_TASK\` — \`followUpIds\` names saved follow-ups for checks the run could not perform
+  - \`MARK_NODE_FAILED\` — also requires non-empty \`reason\` of at most 5000 characters. Records the selected node as failed with that reason and moves on to the next node that does not depend on it; nodes that depend on it are recorded as blocked. Use it when the selected node cannot succeed or is stuck, so it does not hold up independent work. Only a person can retry a failed node.
 
 Do not include fields not allowed by the selected action. Send exactly one accepted decision. When the tool rejects an event, it returns the reason and the events the monitor accepts now; correct the decision and send again. Your final message is not read as a decision.`;
 };

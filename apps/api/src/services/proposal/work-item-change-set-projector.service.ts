@@ -114,8 +114,11 @@ export type ProjectedProposalTopology = {
   participatingFeatureByWorkflowNode: ReadonlyMap<string, string>;
 };
 
+// Edges no proposal authors: co-authorship and the CHECKS links Hey Hey keeps
+// from each Test's list.
 const SYSTEM_EMITTED_GRAPH_EDGE_TYPES = new Set<GraphAgentEdgeTypeValue>([
   GraphAgentEdgeType.ProposedTogether,
+  GraphAgentEdgeType.Checks,
 ]);
 
 @Injectable()

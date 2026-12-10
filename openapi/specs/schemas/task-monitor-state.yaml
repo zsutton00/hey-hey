@@ -5,7 +5,7 @@ TaskMonitorExecutionCondition:
   properties:
     lifecycle:
       type: string
-      enum: [ABSENT, RUNNING, HALTED, COMPLETED]
+      enum: [ABSENT, RUNNING, HALTED, COMPLETED, DONE_WITH_FAILURES]
     control:
       type: string
       nullable: true
@@ -257,7 +257,23 @@ TaskMonitorStateProjection:
       format: uuid
       nullable: true
       description: The selected Task the monitor is working on now, or null when it has none. Older publishers omit this field, which means the active Task is not known.
+    nodeActions:
+      type: array
+      items:
+        $ref: "#/TaskMonitorNodeAction"
   description: Complete replacement snapshot. Omitted failure means the owner has no current failure, and omitted pendingJudgment means it awaits no judgment; freshness updates never remove a retained failure.
+
+TaskMonitorNodeAction:
+  type: object
+  additionalProperties: false
+  required: [kind, taskId]
+  properties:
+    kind:
+      type: string
+      enum: [MARK_FAILED, RETRY_FAILED]
+    taskId:
+      type: string
+      format: uuid
 
 TaskMonitorStateObservation:
   type: object

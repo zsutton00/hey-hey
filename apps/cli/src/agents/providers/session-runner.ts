@@ -164,6 +164,9 @@ export interface RunPromptArgs {
 }
 
 export interface ResumeArgs {
+  /** Prompt configuration to restore if the provider must launch a new process. */
+  promptDeclarations?: RunPromptArgs['promptDeclarations'];
+  replaceProviderSystemPrompt?: RunPromptArgs['replaceProviderSystemPrompt'];
   reportingRepair?: boolean;
   session: AgenticSession;
   attachmentRunId?: string;

@@ -5349,14 +5349,16 @@ export class Run {
         reports: finalizedReports.map(({ reportId }) => reportId),
         settledAt: new Date().toISOString(),
       };
-      if (turn.terminalOutcome !== 'COMPLETED') {
-        const reason =
-          turn.terminalOutcome === 'ABORTED'
+      const failureReason =
+        turn.terminalOutcome === 'COMPLETED'
+          ? undefined
+          : turn.terminalOutcome === 'ABORTED'
             ? 'STOPPED'
             : (this.terminalFailureReasons.get(turn.turnId) ?? 'EXECUTION_FAILED');
+      if (failureReason && turn.terminalOutcome !== 'COMPLETED') {
         const authoredFailure = this.terminalAuthoredFailures.get(turn.turnId);
         await this.postFailureMessage(
-          reason,
+          failureReason,
           authoredFailure,
           turn.terminalOutcome === 'ABORTED'
             ? undefined
@@ -5422,7 +5424,7 @@ export class Run {
           completedAssistantMessageId: turn.completedAssistantMessageId,
           reports: finalizedReports.map(({ reportId, reportType }) => ({ reportId, reportType })),
           settledAt: new Date().toISOString(),
-          failureReason: turn.failureReason,
+          failureReason: turn.failureReason ?? failureReason ?? null,
         });
       }
       if (this.activeTurnInput)
@@ -6233,14 +6235,15 @@ export class Run {
       input,
       payload: preparedPayload ?? input.payload,
     });
-    const browserMcpMount = session.inert
-      ? undefined
-      : await this.browserMcpAccess?.mount(
-          this.runId,
-          this.projectId,
-          turnId,
-          inlineResultAllowance,
-        );
+    const browserMcpMount =
+      session.inert || handler.leanRuntimeProfile
+        ? undefined
+        : await this.browserMcpAccess?.mount(
+            this.runId,
+            this.projectId,
+            turnId,
+            inlineResultAllowance,
+          );
     const platformMcpAdditionalAllowedTools = Array.from(
       new Set([
         ...(handler.additionalAllowedTools ?? []),
@@ -6944,7 +6947,10 @@ export class Run {
       ? ownHandlerTools.filter(isPassThroughTool)
       : ownHandlerTools;
     const baseTools = this.baseSubmissionTools.filter(
-      (tool) => !handler.excludedBaseSubmissionTools?.includes(tool.name),
+      (tool) =>
+        (!handler.leanRuntimeProfile ||
+          handler.leanRuntimeProfile.baseSubmissionTools.includes(tool.name)) &&
+        !handler.excludedBaseSubmissionTools?.includes(tool.name),
     );
     const tools = [...baseTools, ...filteredHandlerTools].filter(
       (tool) => !session.inert || isInertSubmissionToolAllowed(tool.name),

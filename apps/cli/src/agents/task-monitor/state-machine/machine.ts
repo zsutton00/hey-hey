@@ -2,7 +2,13 @@ import { protectedRequestReason } from './context';
 import { z } from 'zod/v4';
 import { and, assign, raise, setup } from 'xstate';
 import { currentJudgmentRequest } from './current-judgment-request';
-import { ReportType, TaskMonitorReasoningEffort, WorkStatus } from '@hey-hey/contracts/api/models';
+import {
+  ReportType,
+  TaskMonitorLaunchMethod,
+  TaskMonitorReasoningEffort,
+  WorkItemTypeMonitorFixedAgentMode,
+  WorkStatus,
+} from '@hey-hey/contracts/api/models';
 import {
   isTaskMonitorCoordinatorDecision,
   isTaskMonitorPermissionDecision,
@@ -127,6 +133,8 @@ import {
   matchesCoordinationOutcome,
   acceptsAgentSupervisionDecision,
   acceptsAgentSettledRunDecision,
+  agentMarksSelectedNodeFailed,
+  isAgentDecisionForSupervisionEffect,
 } from './supervision';
 
 const TASK_MONITOR_MACHINE_TYPE = 'TASK_MONITOR' as const;
@@ -162,7 +170,7 @@ type Expect<Value extends true> = Value;
 
 const providerSchema = z.enum(['claude', 'codex', 'opencode', 'antigravity']);
 const effortSchema = z.enum(TaskMonitorReasoningEffort);
-const methodSchema = z.enum(['plan', 'open', 'quick']);
+const methodSchema = z.enum(TaskMonitorLaunchMethod);
 const worktreeSchema = z
   .object({ enabled: z.boolean(), branch: z.string().optional() })
   .strict() satisfies z.ZodType<TaskMonitorWorktree>;
@@ -187,7 +195,7 @@ const normalizeUserGuidance = (value: string | undefined): string | null => {
 const launchConfigSchema = z
   .object({
     taskId: z.string(),
-    method: methodSchema,
+    method: methodSchema.optional(),
     provider: providerSchema,
     model: z.string(),
     reasoningEffort: effortSchema,
@@ -195,11 +203,20 @@ const launchConfigSchema = z
     worktree: worktreeSchema.optional(),
   })
   .strict() satisfies z.ZodType<TaskMonitorRequestedLaunchConfig>;
+const nodeFailureOutcomeSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('FAILED'), reason: z.string().min(1) }).strict(),
+  z
+    .object({ status: z.literal('BLOCKED'), reason: z.string().min(1), failedTaskId: z.string() })
+    .strict(),
+]);
 const executionNodeSchema = z
   .object({
+    testFreshnessAction: z.enum(['RUN_ANYWAY', 'REGENERATE', 'SKIP']).optional(),
+    acceptedFreshnessRevision: z.string().optional(),
     taskId: z.string(),
     dependsOnTaskIds: z.array(z.string()),
-    method: methodSchema,
+    outcome: nodeFailureOutcomeSchema.optional(),
+    method: methodSchema.optional(),
     provider: providerSchema,
     model: z.string(),
     reasoningEffort: effortSchema,
@@ -252,14 +269,12 @@ const planGuidanceSchema = z
     step: planGuidanceStepSchema,
   })
   .strict()
-  .transform(
-    (value): TaskMonitorPlanGuidanceProjection => ({
-      plan: value.plan,
-      ...(value.designDoc === undefined ? {} : { designDoc: value.designDoc }),
-      stage: value.stage,
-      step: value.step,
-    }),
-  ) satisfies z.ZodType<TaskMonitorPlanGuidanceProjection>;
+  .transform((value): TaskMonitorPlanGuidanceProjection => ({
+    plan: value.plan,
+    ...(value.designDoc === undefined ? {} : { designDoc: value.designDoc }),
+    stage: value.stage,
+    step: value.step,
+  })) satisfies z.ZodType<TaskMonitorPlanGuidanceProjection>;
 const launchDeclarationSchema = z
   .object({
     authorityCommandId: z.string().optional(),
@@ -272,7 +287,10 @@ const launchDeclarationSchema = z
     taskDescription: z.string(),
     taskAcceptanceCriteria: z.string().nullable(),
     cursor: z.number().int().nonnegative(),
-    method: methodSchema,
+    fixedAgentMode: z.enum(WorkItemTypeMonitorFixedAgentMode).optional(),
+    testFreshnessAction: z.enum(['RUN_ANYWAY', 'REGENERATE', 'SKIP']).optional(),
+    acceptedFreshnessRevision: z.string().optional(),
+    method: methodSchema.optional(),
     provider: providerSchema,
     model: z.string(),
     reasoningEffort: effortSchema,
@@ -600,6 +618,7 @@ const taskMonitorStateSchema = z.union([
   z.literal('ABSENT'),
   z.literal('HALTED'),
   z.literal('COMPLETED'),
+  z.literal('DONE_WITH_FAILURES'),
   z
     .object({
       RUNNING: z
@@ -688,6 +707,7 @@ const taskMonitorContextSchema = z
             'WAIT',
             'REQUEST_JUDGMENT',
             'HALT',
+            'MARK_NODE_FAILED',
           ])
           .nullable(),
       })
@@ -745,6 +765,12 @@ const coordinateEffectSchema = z
     kindKey: z.string().min(1).nullable().default(null),
     executionPlan: z.array(executionNodeSchema),
     cursor: z.number().int().nonnegative(),
+    retryTaskId: z.string().optional(),
+    markFailed: z
+      .object({ taskId: z.string(), reason: z.string().trim().min(1).max(5000) })
+      .strict()
+      .optional(),
+    interruptAgentSessionId: z.string().optional(),
     cause: z.enum(['START', 'RESUME', 'CONTINUE', 'JUDGMENT_RESOLVED']).optional(),
     correlationId: z.string().optional(),
     authorityCommandId: z.string().optional(),
@@ -1023,6 +1049,7 @@ const settledRunEvaluationEffectSchema = z
     turnId: z.string(),
     promptType: z.string(),
     terminalOutcome: z.enum(['COMPLETED', 'FAILED', 'ABORTED']),
+    failureReason: z.string().optional(),
     completedAssistantMessageId: z.string().nullable(),
     reports: z.array(z.object({ reportId: z.string(), reportType: z.enum(ReportType) }).strict()),
     reviewRequestId: z.string().nullable().default(null),
@@ -1259,6 +1286,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
       taskMonitorId: z.string(),
       taskId: z.string(),
       cursor: z.number().int().nonnegative(),
+      executionPlan: z.array(executionNodeSchema).optional(),
     })
     .strict(),
   z
@@ -1266,6 +1294,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
       type: z.literal('WORK_EXHAUSTED'),
       taskMonitorId: z.string(),
       cursor: z.number().int().nonnegative(),
+      executionPlan: z.array(executionNodeSchema).optional(),
     })
     .strict(),
   coordinationFailedSchema,
@@ -1524,6 +1553,7 @@ const taskMonitorEffectOutcomeSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('COORDINATION_CONTINUES'),
+      executionPlan: z.array(executionNodeSchema).optional(),
       taskMonitorId: z.string(),
       runId: z.string(),
       agentSessionId: z.string(),
@@ -1833,6 +1863,8 @@ const taskMonitorMachine = setup({
     matchesResolvedCoordinationJudgment,
     acceptsAgentSupervisionDecision,
     acceptsAgentSettledRunDecision,
+    agentMarksSelectedNodeFailed,
+    isAgentDecisionForSupervisionEffect,
     matchesSettledRunEvaluation,
     matchesCoordinationOutcome,
     resumeNeedsCoordination: ({ context, event }) =>
@@ -1961,6 +1993,16 @@ const taskMonitorMachine = setup({
       coordinatorDecision: awaitedCoordinatorDecision(params),
     })),
     clearCoordinatorDecision: assign({ coordinatorDecision: null }),
+    /**
+     * The agent's mark-as-failed leaves its state, whose exit clears the awaited decision first,
+     * so the attempt is recorded directly; its turn ending is then known to be decided.
+     */
+    storeAgentNodeFailure: assign({
+      acceptedSupervisionAttemptId: ({ context, event }) =>
+        event.type === 'AGENT_SUPERVISION_DECISION'
+          ? event.coordinatorAttemptId
+          : context.acceptedSupervisionAttemptId,
+    }),
     applySupervisionDecision: (_, params: TaskMonitorMachineEffect | null) => {
       void params;
     },
@@ -2134,6 +2176,10 @@ const taskMonitorMachine = setup({
       failureReason: null,
     }),
     storeSelectedWork: assign({
+      executionPlan: ({ context, event }) =>
+        event.type === 'WORK_SELECTED'
+          ? (event.executionPlan ?? context.executionPlan)
+          : context.executionPlan,
       selectedTaskId: ({ context, event }) =>
         event.type === 'WORK_SELECTED' ? event.taskId : context.selectedTaskId,
       cursor: ({ context, event }) =>
@@ -2149,6 +2195,10 @@ const taskMonitorMachine = setup({
       pendingJudgment: null,
     }),
     storeCursor: assign({
+      executionPlan: ({ context, event }) =>
+        event.type === 'WORK_EXHAUSTED'
+          ? (event.executionPlan ?? context.executionPlan)
+          : context.executionPlan,
       cursor: ({ context, event }) =>
         event.type === 'WORK_EXHAUSTED' ? event.cursor : context.cursor,
       selectedTaskId: null,
@@ -2432,6 +2482,10 @@ const taskMonitorMachine = setup({
       coordinationCorrelationId: null,
     }),
     prepareContinuedCoordination: assign({
+      executionPlan: ({ context, event }) =>
+        event.type === 'COORDINATION_CONTINUES'
+          ? (event.executionPlan ?? context.executionPlan)
+          : context.executionPlan,
       coordinatorRecovery: null,
       selectedTaskId: null,
       launch: null,
@@ -2847,6 +2901,28 @@ const taskMonitorMachine = setup({
       },
     },
     COMPLETED: {},
+    DONE_WITH_FAILURES: {
+      on: {
+        RETRY_FAILED_NODE: {
+          guard: ({ context, event }) =>
+            matchesTaskMonitor({ context, event }) &&
+            context.executionPlan.some(
+              (node) => node.taskId === event.taskId && node.outcome?.status === 'FAILED',
+            ),
+          target: 'RUNNING.work.COORDINATING',
+          actions: [
+            assign({ authorityCommandId: ({ event }) => event.commandId }),
+            {
+              type: 'coordinateTaskMonitorWork',
+              params: ({ context, event }) => ({
+                ...coordinateTaskMonitorWorkFromContext(context, { cursor: context.cursor ?? 0 }),
+                retryTaskId: event.taskId,
+              }),
+            },
+          ],
+        },
+      },
+    },
   },
 });
 

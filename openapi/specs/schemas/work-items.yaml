@@ -871,12 +871,19 @@ TaskMonitorExecutionNodeLaunchConfiguration:
   type: object
   additionalProperties: false
   required:
-    - method
     - provider
     - model
     - reasoningEffort
   properties:
+    testFreshnessAction:
+      type: string
+      enum: [RUN_ANYWAY, REGENERATE, SKIP]
+      description: The decision for this leaf at the accepted comparison revision.
+    acceptedFreshnessRevision:
+      type: string
+      description: Exact comparison the person reviewed when choosing to run this Test anyway.
     method:
+      description: Required for a kind that offers coding methods. Omitted for a fixed-mode kind.
       $ref: "#/TaskMonitorLaunchMethod"
     provider:
       $ref: "#/TaskMonitorLaunchProvider"
@@ -958,6 +965,46 @@ TaskMonitorExecutionPlanNode:
       nullable: true
     operationEvidence:
       $ref: "#/TaskMonitorOperationEvidence"
+    outcome:
+      $ref: "#/TaskMonitorNodeFailureOutcome"
+
+TaskMonitorNodeFailureOutcome:
+  oneOf:
+    - $ref: "#/TaskMonitorFailedNode"
+    - $ref: "#/TaskMonitorBlockedNode"
+  discriminator:
+    propertyName: status
+    mapping:
+      FAILED: "#/TaskMonitorFailedNode"
+      BLOCKED: "#/TaskMonitorBlockedNode"
+
+TaskMonitorFailedNode:
+  type: object
+  additionalProperties: false
+  required: [status, reason]
+  properties:
+    status:
+      type: string
+      enum: [FAILED]
+    reason:
+      type: string
+      minLength: 1
+
+TaskMonitorBlockedNode:
+  type: object
+  additionalProperties: false
+  required: [status, reason, failedTaskId]
+  properties:
+    status:
+      type: string
+      enum: [BLOCKED]
+    reason:
+      type: string
+      minLength: 1
+    failedTaskId:
+      type: string
+      format: uuid
+      description: The failed prerequisite reached through direct or transitive dependencies.
 
 TaskMonitorOperationEvidence:
   type: object

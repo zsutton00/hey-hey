@@ -53,6 +53,7 @@ import type {
 } from '@hey-hey/contracts/api/models';
 import type { OrganizationId, ProjectId, TaskId } from 'src/types';
 import { featureTagSchema } from 'src/types/feature-tag.types';
+import { isTaskMonitorExecutionPlan } from '../tasks/task-monitor-execution-definition.validator';
 import type {
   ProposalValidationIssue,
   ProposalValidationResult,
@@ -337,6 +338,11 @@ const updateTaskUpdatesSchema = z
     type: workItemTypeFieldSchema.optional(),
     tag: featureTagSchema.optional(),
     requirementOps: z.array(featureRequirementOperationSchema).optional(),
+    expectedMonitorExecutionPlan: z
+      .custom<
+        NonNullable<UpdateTaskDto['expectedMonitorExecutionPlan']>
+      >(isTaskMonitorExecutionPlan)
+      .optional(),
     sectionUpdateSource: z.enum(['USER', 'AGENT_SUGGESTED']).optional(),
     serviceIds: z.array(z.string().uuid()).optional(),
   })
