@@ -1,3 +1,7 @@
+import {
+  proposedTestSuiteCapacityIssue,
+  TestSuiteFullException,
+} from '../tasks/test-suite';
 import { findTestsCheckingItem } from '../tasks/tests-checking-item';
 import { DesignDocService } from '../design-doc/design-doc.service';
 import { v5 as uuidv5 } from 'uuid';
@@ -439,6 +443,9 @@ export class WorkItemChangeSetMaterializerService {
             failure,
           );
           // Writers recognise this conflict by its code, so keep its own body.
+          if (error instanceof TestSuiteFullException) {
+            throw new ConflictException(failure);
+          }
           if (isWorkItemSectionRevisionConflict(error)) {
             throw error;
           }
@@ -1368,6 +1375,24 @@ export class WorkItemChangeSetMaterializerService {
       validationRevision,
       snapshots: projections,
     } = prepared;
+    const capacityIssue = await proposedTestSuiteCapacityIssue(
+      {
+        db,
+        registry: this.workItemTypeRegistry,
+        organizationId: params.organizationId,
+        projectId: params.projectId,
+      },
+      operationSet.operations,
+    );
+    if (capacityIssue) {
+      throw new ConflictException({
+        message: capacityIssue.reason,
+        diagnostic: toProposalApprovalFailureDiagnostic({
+          issues: [capacityIssue],
+        }),
+      });
+    }
+
     this.logger.debug('Checked generic change-set context before intent', {
       proposalId: proposal.id,
       valid: projections.target.valid,

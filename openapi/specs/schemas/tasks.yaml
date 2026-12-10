@@ -62,6 +62,7 @@ TaskSortBy:
   enum:
     - createdAt
     - updatedAt
+    - completedAt
     - title
     - status
     - priority
@@ -752,6 +753,11 @@ TaskResponseDto:
           format: int32
           description: Number of direct child tasks that are still in the backlog.
           example: 1
+    directTestCount:
+      type: integer
+      format: int32
+      minimum: 0
+      description: Number of non-archived direct built-in Tests in this Test's project. Absent when children were not counted or the item is not a built-in Test.
     isTestSuite:
       type: boolean
       description: >
@@ -806,6 +812,11 @@ TaskResponseDto:
       type: boolean
       default: true
       description: Whether this entity type supports MCP proposal tools (e.g. edit_task). Always true for tasks.
+    completedAt:
+      type: string
+      format: date-time
+      nullable: true
+      description: Latest recorded transition into a completed status, when requested by completion ordering. Items without completion evidence sort after those with evidence, by creation time.
     archivedAt:
       nullable: true
       type: string

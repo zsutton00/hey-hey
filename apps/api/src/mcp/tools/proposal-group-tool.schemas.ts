@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
+import { TestSuiteFullException } from '../../services/tasks/test-suite';
 import {
   ProposalValidationLayer,
   type ProposalValidationIssue,
@@ -27,6 +28,13 @@ export function invalidProposalChangeSetFromError(
   error: unknown,
   workItemType?: string,
 ): z.infer<typeof invalidProposalChangeSetOutputSchema> | null {
+  if (error instanceof TestSuiteFullException) {
+    return {
+      status: 'invalid_change_set',
+      ...(workItemType ? { workItemType } : {}),
+      issues: [...error.issues],
+    };
+  }
   if (!(error instanceof BadRequestException)) return null;
   const response = error.getResponse();
   if (response === null || typeof response !== 'object') return null;

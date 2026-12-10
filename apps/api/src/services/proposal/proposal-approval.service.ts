@@ -190,6 +190,7 @@ import { ProposalGroupDecisionService } from './proposal-group-decision.service'
 import { ProjectAccessService } from 'src/auth/services/project-access.service';
 import { EntityPromptTemplateService } from '../entity-prompt-template.service';
 import { toProposalApprovalFailureDiagnostic } from './proposal-approval-failure-diagnostic';
+import { TestSuiteFullException } from '../tasks/test-suite';
 
 export interface ApprovalResult {
   proposal: TypedProposalResponse;
@@ -1695,6 +1696,12 @@ export class ProposalApprovalService {
         immediatelyMaterializedEdges,
         'Rolling back an immediately materialized proposal edge because approval failed.',
       );
+      if (error instanceof TestSuiteFullException) {
+        throw new ConflictException({
+          message: error.message,
+          diagnostic: toProposalApprovalFailureDiagnostic(error),
+        });
+      }
       throw error;
     }
 

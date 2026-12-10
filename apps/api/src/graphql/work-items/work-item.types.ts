@@ -9,9 +9,13 @@ import {
 import {
   AgentEdgeEndpointEntityType,
   AgentEdgeType,
+  WorkItemStatusMeaningKind,
 } from '@hey-hey/contracts/api/models';
 import { JSONScalar } from '../conversations/conversation.types';
 
+registerEnumType(WorkItemStatusMeaningKind, {
+  name: 'WorkItemStatusMeaningKind',
+});
 registerEnumType(AgentEdgeType, { name: 'EdgeType' });
 registerEnumType(AgentEdgeEndpointEntityType, { name: 'EntityType' });
 
@@ -19,6 +23,7 @@ registerEnumType(AgentEdgeEndpointEntityType, { name: 'EntityType' });
 export const WorkItemSortField = {
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
+  completedAt: 'completedAt',
   title: 'title',
   status: 'status',
   priority: 'priority',
@@ -51,6 +56,9 @@ export class RelatedEntityFilterInput {
 
   @Field(() => [AgentEdgeType])
   edgeTypes!: AgentEdgeType[];
+
+  @Field({ nullable: true })
+  includeSamePart?: boolean;
 }
 
 /** One section of a work item, keyed by the section key its type declares. */
@@ -272,6 +280,9 @@ export class WorkItemNode {
   updatedAt?: string;
 
   @Field(() => String, { nullable: true })
+  completedAt?: string | null;
+
+  @Field(() => String, { nullable: true })
   archivedAt?: string | null;
 
   @Field(() => WorkItemChildCountsNode, { nullable: true })
@@ -280,6 +291,9 @@ export class WorkItemNode {
   /** TEST items only: has direct child Tests. Absent means unknown. */
   @Field({ nullable: true })
   isTestSuite?: boolean;
+
+  @Field(() => Int, { nullable: true })
+  directTestCount?: number;
 
   @Field({ nullable: true })
   hasProposalSupport?: boolean;

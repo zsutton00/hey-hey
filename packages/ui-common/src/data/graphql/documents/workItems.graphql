@@ -19,6 +19,7 @@ fragment WorkItemFields on WorkItem {
   hasProposalSupport
   config
   isTestSuite
+  directTestCount
   childCounts {
     total
     done
@@ -121,6 +122,7 @@ query GetWorkItems(
   $ids: [ID!]
   $type: String
   $statuses: [String!]
+  $statusMeaning: WorkItemStatusMeaningKind
   $includeDescendants: Boolean
   $relatedTo: RelatedEntityFilter
   $sort: WorkItemSort
@@ -143,6 +145,7 @@ query GetWorkItems(
     ids: $ids
     type: $type
     statuses: $statuses
+    statusMeaning: $statusMeaning
     includeDescendants: $includeDescendants
     relatedTo: $relatedTo
     sort: $sort
@@ -150,6 +153,7 @@ query GetWorkItems(
     limit: $limit
   ) {
     ...WorkItemParts
+    completedAt
   }
 }
 

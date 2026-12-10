@@ -3391,6 +3391,7 @@ describe('TaskService', () => {
         {
           parentTaskId: firstTask.id,
           status: 'BACKLOG',
+          initiativeId: testIds.initiative,
           _count: { _all: 2 },
         },
       ]);
@@ -3412,10 +3413,10 @@ describe('TaskService', () => {
       });
 
       expect(mockPrismaService.db.task.groupBy).toHaveBeenCalledWith({
-        by: ['parentTaskId', 'status', 'type', 'projectId'],
+        by: ['parentTaskId', 'status', 'type', 'projectId', 'initiativeId'],
         where: {
           organizationId: testIds.organization,
-          initiativeId: testIds.initiative,
+          OR: [{ initiativeId: testIds.initiative }, { type: 'TEST' }],
           archivedAt: null,
           parentTaskId: {
             in: mockTasks.map((task) => task.id),
@@ -3462,18 +3463,30 @@ describe('TaskService', () => {
           parentTaskId: onlyOtherChildren?.id,
           status: 'BACKLOG',
           type: 'STANDARD',
+          initiativeId: testIds.initiative,
           _count: { _all: 2 },
         },
         {
           parentTaskId: mixedChildren?.id,
           status: 'BACKLOG',
           type: 'STANDARD',
+          initiativeId: testIds.initiative,
           _count: { _all: 1 },
         },
         {
           parentTaskId: mixedChildren?.id,
           status: 'BACKLOG',
           type: 'TEST',
+          projectId: testIds.project,
+          initiativeId: null,
+          _count: { _all: 1 },
+        },
+        {
+          parentTaskId: mixedChildren?.id,
+          status: 'ARCHIVED',
+          type: 'TEST',
+          projectId: testIds.project,
+          initiativeId: testIds.initiative,
           _count: { _all: 1 },
         },
       ]);
@@ -3491,6 +3504,7 @@ describe('TaskService', () => {
         [noChildren!.id]: false,
       });
       expect(result[0]?.childCounts?.total).toBe(2);
+      expect(result[1]?.directTestCount).toBe(1);
     });
 
     it('should include service relations when requested', async () => {
@@ -5376,6 +5390,7 @@ describe('TaskService', () => {
           type: 'STANDARD',
           projectId: testIds.project,
           status: 'COMPLETED',
+          initiativeId: testIds.initiative,
           _count: { _all: 1 },
         },
       ]);
@@ -5428,6 +5443,7 @@ describe('TaskService', () => {
         type: 'STANDARD',
         projectId: testIds.project,
         status,
+        initiativeId: testIds.initiative,
         _count: { _all: count },
       });
       (mockPrismaService.db.task.groupBy as jest.Mock).mockResolvedValue([

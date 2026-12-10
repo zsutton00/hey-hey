@@ -8,7 +8,13 @@ import { WorkItemGraphParticipationComposer } from '../work-item-graph-participa
 import type { OrganizationId, ProjectId, TaskId } from '../../../types';
 import type { CreateTaskDto } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
-import { compareTestTreeOrder, leafTestIdsInTreeOrder } from '../test-suite';
+import { ProposalValidationEngine } from '../../proposal/proposal-validation.engine';
+import { toProposalApprovalFailureDiagnostic } from '../../proposal/proposal-approval-failure-diagnostic';
+import {
+  compareTestTreeOrder,
+  leafTestIdsInTreeOrder,
+  proposedTestSuiteCapacityIssue,
+} from '../test-suite';
 
 const describeDatabase =
   process.env.RUN_TEST_ITEM_DB_TESTS === '1' ? describe : describe.skip;
@@ -310,5 +316,161 @@ describeDatabase('Test work items on the migrated database', () => {
     expect(
       [...children].sort(compareTestTreeOrder).map((child) => child.id),
     ).toEqual(expected);
+  });
+
+  it('serializes the last slot and leaves an older oversized suite usable', async () => {
+    const suite = await create({ name: 'Capacity suite', type: 'TEST' });
+    const timestamp = new Date('2026-11-24T10:00:00.000Z');
+    const fixtures = Array.from({ length: 499 }, (_, index) => ({
+      id: randomUUID(),
+      name: `Existing Test ${index + 1}`,
+      organizationId,
+      projectId,
+      parentTaskId: suite.id,
+      type: 'TEST',
+      createdAt: timestamp,
+    }));
+    const archived = {
+      ...fixtures[0]!,
+      id: randomUUID(),
+      name: 'Archived Test',
+      status: 'ARCHIVED',
+      createdAt: new Date(0),
+    };
+    const otherType = {
+      ...fixtures[0]!,
+      id: randomUUID(),
+      name: 'Other child kind',
+      type: 'STANDARD',
+    };
+    await prisma.task.createMany({ data: [...fixtures, archived, otherType] });
+    ids.push(...fixtures.map(({ id }) => id), archived.id, otherType.id);
+
+    const authoring = new ProposalValidationEngine(
+      prisma,
+      registry,
+      new WorkItemParentageValidator(registry),
+    );
+    const context = { organizationId, projectId, db: prisma.db };
+    const draft = {
+      targetEntityType: 'TASK',
+      targetEntityId: '',
+      type: 'SINGLE',
+      action: 'CREATE',
+      title: 'Authored Test',
+      eli5: 'Adds an authored Test.',
+      requestorContext: {
+        source: 'agent',
+        userId: randomUUID(),
+        organizationId,
+        toolName: 'create_work_item',
+        timestamp: new Date().toISOString(),
+      },
+      updates: { name: 'Authored Test', type: 'TEST', parentTaskId: suite.id },
+    } as const;
+    const admitDraft = () =>
+      authoring.assertAuthoringCandidatesValid({
+        proposals: [draft],
+        context,
+      });
+    await expect(admitDraft()).resolves.toBeDefined();
+
+    const additions = await Promise.allSettled(
+      ['First contender', 'Second contender'].map((name) =>
+        create({ name, type: 'TEST', parentTaskId: suite.id }),
+      ),
+    );
+    expect(
+      additions.filter(({ status }) => status === 'fulfilled'),
+    ).toHaveLength(1);
+    const refusal = additions.find(({ status }) => status === 'rejected');
+    expect(refusal?.reason.getStatus()).toBe(409);
+    expect(refusal?.reason.getResponse()).toEqual(
+      expect.objectContaining({
+        code: 'TEST_SUITE_FULL',
+        message: expect.stringMatching(/Capacity suite.*500/),
+      }),
+    );
+    expect((await read(suite.id))?.directTestCount).toBe(500);
+    await expect(admitDraft()).rejects.toMatchObject({
+      status: 409,
+      issue: {
+        field: 'proposals[0].updates.parentTaskId',
+        code: 'TEST_SUITE_FULL',
+        reason: expect.stringMatching(/Capacity suite.*500/),
+      },
+    });
+    const issue = await proposedTestSuiteCapacityIssue(
+      { ...context, registry },
+      [
+        {
+          op: 'workItem.create',
+          ref: { refType: 'temporary', tempId: 'root' },
+          name: draft.updates.name,
+          type: 'TEST',
+          parent: { refType: 'existing', id: suite.id },
+        },
+      ],
+    );
+    expect(
+      toProposalApprovalFailureDiagnostic({ issues: [issue] }),
+    ).toMatchObject({
+      correlationId: expect.any(String),
+      issues: [
+        expect.objectContaining({
+          field: 'operations[0].parent',
+          code: 'TEST_SUITE_FULL',
+          reason: expect.stringMatching(/Capacity suite.*500/),
+        }),
+      ],
+    });
+
+    const outside = await create({ name: 'Outside', type: 'TEST' });
+    await expect(
+      tasks.update(organizationId, null, outside.id as TaskId, {
+        parentTaskId: suite.id,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'TEST_SUITE_FULL' },
+    });
+    expect((await read(outside.id))?.parentTaskId).toBeNull();
+
+    await prisma.task.update({
+      where: { id: outside.id },
+      data: { parentTaskId: suite.id, createdAt: timestamp },
+    });
+    expect((await read(suite.id))?.directTestCount).toBe(501);
+    await tasks.update(organizationId, null, suite.id as TaskId, {
+      name: 'Edited suite',
+    });
+
+    const page = await tasks.findAllByOrganizationForAdapter(organizationId, {
+      projectId,
+      parentTaskId: suite.id as TaskId,
+      taskType: 'TEST',
+      limit: 500,
+      sortBy: 'createdAt',
+      sortDir: 'asc',
+    });
+    const leaves = await prisma.task.findMany({
+      where: {
+        parentTaskId: suite.id,
+        type: 'TEST',
+        status: { not: 'ARCHIVED' },
+      },
+      select: { id: true, createdAt: true },
+    });
+    const runOrder = leafTestIdsInTreeOrder({
+      id: suite.id,
+      createdAt: suite.createdAt,
+      children: leaves.map((leaf) => ({ ...leaf, children: [] })),
+    });
+    expect(runOrder).toHaveLength(501);
+    expect(page.map(({ id }) => id)).toEqual(runOrder.slice(0, 500));
+    await tasks.update(organizationId, null, outside.id as TaskId, {
+      parentTaskId: null,
+    });
+    expect((await read(suite.id))?.directTestCount).toBe(500);
   });
 });

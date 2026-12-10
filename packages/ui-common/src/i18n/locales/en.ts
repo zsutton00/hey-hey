@@ -33,6 +33,10 @@ export const en = {
   "changeWalkthrough.noChanges": "There are no changes to walk through.",
   "changeWalkthrough.historicalRevision": "Historical revision: {{revision}}",
   "changeWalkthrough.unresolvedSource": "Unresolved source: {{reason}}",
+  "changeWalkthrough.designs": "Designs",
+  "changeWalkthrough.recentTasks": "Recent Tasks",
+  "changeWalkthrough.diagram": "Diagram",
+  "changeWalkthrough.mockup": "Mockup",
   "changeWalkthrough.inTheDesign": "In the design",
   "changeWalkthrough.showMore": "Show {{count}} more",
   "changeWalkthrough.openPreview":
@@ -236,6 +240,10 @@ export const en = {
   "testPage.monitorFailed": "Could not set up the Test monitor.",
   "testPage.openMonitor": "Open the monitor",
   "testSuite.testsTitle": "Tests",
+  "testSuite.capacityFull":
+    "This suite is full. Add new Tests to another suite.",
+  "testSuite.capacityExceeded":
+    "Showing the first {{limit}} of {{total}} Tests.",
   "testSuite.testsHint": "In the order a run takes them.",
   "testSuite.testsEmpty": "This suite has no Tests yet.",
   "testSuite.testsUnavailable": "Could not load this suite's Tests.",
@@ -1273,7 +1281,7 @@ export const en = {
   [KEYS.integrations.github.oauthRedirectInfo]:
     "You will be redirected to GitHub to authorize access. After authorization, you'll be redirected back to complete the setup.",
   [KEYS.integrations.github.oauthFlowDescription]:
-    "Click the button below to connect your GitHub account. You'll be securely redirected to GitHub to authorize access.",
+    "Connect this project through the Hey Hey GitHub App.",
   [KEYS.integrations.github.connectionStatus]: "Connection Status",
   [KEYS.integrations.github.connectedOrganization]: "Connected Organization",
   [KEYS.integrations.github.grantedScopes]: "Granted Scopes",
@@ -1952,6 +1960,20 @@ export const en = {
   [KEYS.services.lifecycle.cancel]: "Cancel",
   [KEYS.services.lifecycle.activeTab]: "Services",
   [KEYS.services.lifecycle.archivedTab]: "Archived",
+  [KEYS.services.testing.testedBy]: "Tested by",
+  [KEYS.services.testing.tests]: "Tests",
+  [KEYS.services.testing.add]: "Add testing Service",
+  [KEYS.services.testing.edit]: "Edit description",
+  [KEYS.services.testing.remove]: "Remove",
+  [KEYS.services.testing.confirmRemove]: "Remove this testing relationship?",
+  [KEYS.services.testing.testingService]: "Testing Service",
+  [KEYS.services.testing.description]: "What the tests cover and how they run",
+  [KEYS.services.testing.unavailableService]: "Service unavailable",
+  [KEYS.services.testing.loadError]: "Could not load testing information.",
+  [KEYS.services.testing.saveError]:
+    "Could not save the testing relationship change.",
+  [KEYS.services.testing.cancel]: "Cancel",
+  [KEYS.services.testing.save]: "Save",
   [KEYS.services.lifecycle.archivedBadge]: "Archived",
   [KEYS.services.lifecycle.archivedEmpty]: "No archived services",
   [KEYS.services.lifecycle.error]: "Couldn't complete the action: {{message}}",
