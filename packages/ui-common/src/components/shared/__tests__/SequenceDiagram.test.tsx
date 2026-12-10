@@ -1476,6 +1476,15 @@ describe("Sequence viewport controls", () => {
   const zoomOf = (prefix: string) =>
     Number(transformOf(prefix).match(/scale\(([^)]+)\)/)![1]);
 
+  /** False when the Diagram took the wheel instead of letting it scroll. */
+  const wheelUp = (prefix: string) =>
+    fireEvent.wheel(
+      screen
+        .getByTestId(`${prefix}-viewport`)
+        .querySelector(".react-flow__pane")!,
+      { deltaY: -100 },
+    );
+
   /** Reset-to-fit shrinks the drawing; zooming moves away and fit returns. */
   const expectZoomAndFit = async (prefix: string) => {
     fireEvent.click(screen.getByTestId(`${prefix}-fit-to-view`));
@@ -1553,6 +1562,10 @@ describe("Sequence viewport controls", () => {
     );
     await settle();
     expect(zoomOf(INLINE)).toBe(1);
+    // Inline, the wheel is left to scrolling.
+    expect(wheelUp(INLINE)).toBe(true);
+    await settle();
+    expect(zoomOf(INLINE)).toBe(1);
 
     fireEvent.click(screen.getByTestId(`${INLINE}-open-fullscreen`));
     const dialog = await screen.findByRole("dialog");
@@ -1574,6 +1587,10 @@ describe("Sequence viewport controls", () => {
       within(dialog).queryByTestId(`${FULLSCREEN}-size-controls`),
     ).not.toBeInTheDocument();
     await expectZoomAndFit(FULLSCREEN);
+    const fitted = zoomOf(FULLSCREEN);
+    expect(wheelUp(FULLSCREEN)).toBe(false);
+    await settle();
+    expect(zoomOf(FULLSCREEN)).toBeGreaterThan(fitted);
 
     fireEvent.click(screen.getByTestId("workflow-fullscreen-dialog-close"));
     await waitFor(() =>

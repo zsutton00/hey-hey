@@ -7188,10 +7188,10 @@ const WorkflowGraphViewportSurface: React.FC<
                   }
                 }}
                 panOnDrag
-                zoomOnScroll={false}
+                zoomOnScroll={fillsViewport}
                 zoomOnPinch={false}
                 zoomOnDoubleClick={false}
-                preventScrolling={false}
+                preventScrolling={fillsViewport}
                 proOptions={{ hideAttribution: true }}
               >
                 {boundaryBoxes.length > 0 && (
@@ -8201,10 +8201,10 @@ const SequenceViewportPane: React.FC<
               elementsSelectable={false}
               deleteKeyCode={null}
               panOnDrag
-              zoomOnScroll={false}
+              zoomOnScroll={fills}
               zoomOnPinch={false}
               zoomOnDoubleClick={false}
-              preventScrolling={false}
+              preventScrolling={fills}
               proOptions={{ hideAttribution: true }}
             />
           </ReactFlowProvider>
