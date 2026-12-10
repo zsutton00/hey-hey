@@ -270,9 +270,9 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       acceptedAt: new Date('2026-08-18T18:01:00.000Z'),
     };
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       gitHubWebhookInbox: {
-        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue(inbox),
       },
     };
@@ -408,9 +408,9 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       acceptedAt: new Date('2026-08-18T18:01:00.000Z'),
     };
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       gitHubWebhookInbox: {
-        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue(inbox),
       },
     };
@@ -467,9 +467,9 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
   it('converges concurrent delivery replays on one inbox and outbox effect', async () => {
     const stored = new Map<string, { id: string; acceptedAt: Date }>();
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       gitHubWebhookInbox: {
-        findUnique: jest.fn(async () => stored.get('delivery-1') ?? null),
+        findFirst: jest.fn(async () => stored.get('delivery-1') ?? null),
         create: jest.fn(async () => {
           const row = {
             id: 'ef0099ee-468b-4841-a473-df9f9363a15f',

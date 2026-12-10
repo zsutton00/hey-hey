@@ -578,10 +578,21 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     input: GitHubWebhookAcceptanceInput,
     integration: Integration,
   ): Promise<GitHubWebhookAcceptanceResult> {
+    const [result] = await this.handOffDelivery(input, [integration]);
+    return result!;
+  }
+
+  /**
+   * Durably hands one verified delivery to each given project connection, all in one
+   * transaction, so the acknowledgement can follow the whole handoff. Each project gets its
+   * own inbox row and accepted event; a retry finds the rows and repeats nothing.
+   */
+  async handOffDelivery(
+    input: GitHubWebhookAcceptanceInput,
+    integrations: Integration[],
+  ): Promise<GitHubWebhookAcceptanceResult[]> {
     const issue =
-      input.eventName === 'issues'
-        ? this.normalizeIssue(input, integration.id)
-        : undefined;
+      input.eventName === 'issues' ? this.normalizeIssue(input) : undefined;
     const normalized = {
       ...this.normalizeWebhookPayload(input.payload),
       ...(issue ? { issue } : {}),
@@ -589,80 +600,77 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     const payloadHash = createHash('sha256')
       .update(input.rawBody)
       .digest('hex');
-    const lockKey = `${integration.id}:${input.deliveryId}`;
+    const lockKey = `github-delivery:${input.deliveryId}`;
 
     return this.prisma.$transaction(
       async (tx) => {
-        await tx.$queryRaw(
-          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
-        );
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
 
-        const existing = await tx.gitHubWebhookInbox.findUnique({
-          where: {
-            integrationId_deliveryId: {
-              integrationId: integration.id,
+        const results: GitHubWebhookAcceptanceResult[] = [];
+        for (const integration of integrations) {
+          const existing = await tx.gitHubWebhookInbox.findFirst({
+            where: {
+              projectId: integration.projectId,
               deliveryId: input.deliveryId,
             },
-          },
-        });
+          });
 
-        if (existing) {
-          this.logger.debug('GitHub webhook duplicate acknowledged', {
+          if (existing) {
+            this.logger.debug('GitHub webhook duplicate acknowledged', {
+              integrationId: integration.id,
+              deliveryId: input.deliveryId,
+              inboxId: existing.id,
+            });
+            results.push({
+              accepted: true,
+              duplicate: true,
+              inboxId: existing.id,
+            });
+            continue;
+          }
+
+          const inbox = await tx.gitHubWebhookInbox.create({
+            data: {
+              integrationId: integration.id,
+              organizationId: integration.organizationId,
+              projectId: integration.projectId,
+              deliveryId: input.deliveryId,
+              eventName: input.eventName,
+              repositoryFullName: normalized.repository.fullName,
+              payloadHash,
+              normalizedEvent: normalized,
+            },
+          });
+
+          const event = {
+            type: 'github.webhook.accepted',
+            aggregateId: inbox.id,
+            payload: {
+              organizationId: integration.organizationId as OrganizationId,
+              projectId: integration.projectId as ProjectId,
+              integrationId: integration.id,
+              inboxId: inbox.id,
+              deliveryId: input.deliveryId,
+              eventName: input.eventName,
+              ...normalized,
+              acceptedAt: inbox.acceptedAt.toISOString(),
+            },
+          } satisfies Omit<GitHubWebhookAcceptedEvent, 'id'>;
+
+          await this.domainEventPublisher.publishInTransaction(tx, event);
+          this.logger.debug('GitHub webhook accepted and persisted', {
             integrationId: integration.id,
             deliveryId: input.deliveryId,
-            inboxId: existing.id,
+            inboxId: inbox.id,
+            projectId: integration.projectId,
+            eventName: input.eventName,
           });
-          return {
-            accepted: true,
-            duplicate: true,
-            inboxId: existing.id,
-          };
+          results.push({ accepted: true, duplicate: false, inboxId: inbox.id });
         }
 
-        const inbox = await tx.gitHubWebhookInbox.create({
-          data: {
-            integrationId: integration.id,
-            organizationId: integration.organizationId,
-            projectId: integration.projectId,
-            deliveryId: input.deliveryId,
-            eventName: input.eventName,
-            repositoryFullName: normalized.repository.fullName,
-            payloadHash,
-            normalizedEvent: normalized,
-          },
-        });
-
-        const event = {
-          type: 'github.webhook.accepted',
-          aggregateId: inbox.id,
-          payload: {
-            organizationId: integration.organizationId as OrganizationId,
-            projectId: integration.projectId as ProjectId,
-            integrationId: integration.id,
-            inboxId: inbox.id,
-            deliveryId: input.deliveryId,
-            eventName: input.eventName,
-            ...normalized,
-            acceptedAt: inbox.acceptedAt.toISOString(),
-          },
-        } satisfies Omit<GitHubWebhookAcceptedEvent, 'id'>;
-
-        await this.domainEventPublisher.publishInTransaction(tx, event);
-        this.logger.debug('GitHub webhook accepted and persisted', {
-          integrationId: integration.id,
-          deliveryId: input.deliveryId,
-          inboxId: inbox.id,
-          projectId: integration.projectId,
-          eventName: input.eventName,
-        });
-
-        return {
-          accepted: true,
-          duplicate: false,
-          inboxId: inbox.id,
-        };
+        return results;
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
   }
 
@@ -762,14 +770,10 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
    * Issue facts feed External Record projection and are not an acceptance condition: a
    * malformed issue is logged and left off the event, and the delivery is still accepted.
    */
-  private normalizeIssue(
-    input: GitHubWebhookAcceptanceInput,
-    integrationId: string,
-  ) {
+  private normalizeIssue(input: GitHubWebhookAcceptanceInput) {
     const parsed = gitHubWebhookIssueSchema.safeParse(input.payload.issue);
     if (!parsed.success) {
       this.logger.warn('GitHub webhook issue facts are unusable', {
-        integrationId,
         deliveryId: input.deliveryId,
         reason: [
           ...new Set(

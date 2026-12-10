@@ -24,7 +24,6 @@ import { GitHubAppClient } from '../services/integrations/github-app.client';
 import { GitHubCredentialService } from '../services/integrations/github-credential.service';
 import { GitHubOAuthService } from '../services/integrations/github-oauth.service';
 import { GitHubRepositoryService } from '../services/integrations/github-repository.service';
-import { GitHubWebhookService } from '../services/integrations/github-webhook.service';
 import { IntegrationService } from '../services/integrations/integration.service';
 import { JobEnqueueingService } from '../services/job-enqueuing.service';
 import { UserSuggestionService } from '../services/user-suggestion.service';
@@ -324,10 +323,6 @@ describe('Connecting a project through the GitHub App', () => {
         { provide: ConfigEncryptionService, useValue: encryption },
         { provide: PrismaService, useValue: { integration: table } },
         { provide: RedisService, useValue: { getClient: () => redis } },
-        {
-          provide: GitHubWebhookService,
-          useValue: { cleanupAllWebhooks: jest.fn() },
-        },
         { provide: JobEnqueueingService, useValue: {} },
         { provide: UserSuggestionService, useValue: {} },
       ],

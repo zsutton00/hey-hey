@@ -3,7 +3,6 @@ import { NotFoundException, BadRequestException } from '@nestjs/common';
 import { IntegrationService } from '../integrations/integration.service';
 import { IntegrationUnavailableException } from '../integrations/integration-unavailable.exception';
 import { ConfigEncryptionService } from '../config-encryption.service';
-import { GitHubWebhookService } from '../integrations/github-webhook.service';
 import { GitHubOAuthService } from '../integrations/github-oauth.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JobEnqueueingService } from '../job-enqueuing.service';
@@ -99,16 +98,6 @@ describe('IntegrationService', () => {
           useValue: {
             queueIntegrationSync: jest.fn(),
             queueIntegrationConnectionTest: jest.fn(),
-          },
-        },
-        {
-          provide: GitHubWebhookService,
-          useValue: {
-            registerWebhook: jest.fn(),
-            cleanupAllWebhooks: jest.fn(),
-            updateWebhook: jest.fn(),
-            listWebhooks: jest.fn().mockResolvedValue([]),
-            validateWebhookAccess: jest.fn(),
           },
         },
         {

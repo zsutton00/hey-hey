@@ -493,10 +493,9 @@ const createIngestion = () => {
   const inbox = new Map<string, { id: string; acceptedAt: Date }>();
   const accepted: GitHubWebhookAcceptedEvent[] = [];
   const tx = {
-    $queryRaw: async () => [],
+    $executeRaw: async () => 1,
     gitHubWebhookInbox: {
-      findUnique: async ({ where }: any) =>
-        inbox.get(where.integrationId_deliveryId.deliveryId) ?? null,
+      findFirst: async ({ where }: any) => inbox.get(where.deliveryId) ?? null,
       create: async ({ data }: any) => {
         const row = {
           id: `inbox-${inbox.size + 1}`,

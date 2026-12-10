@@ -365,6 +365,22 @@ GitHubIntegrationConfig:
       type: integer
       format: int64
       description: GitHub App installation this connection reads through. Set by the server.
+    accessRevocation:
+      type: object
+      description: >-
+        GitHub App access withdrawn after the connection was confirmed, recorded from
+        installation events. Deliveries for withdrawn access are not routed to this
+        connection. Set by the server.
+      properties:
+        installation:
+          type: string
+          enum: [suspended, removed]
+        repositoryIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+      additionalProperties: false
     installationAccount:
       type: object
       description: Account that installed, or was asked to install, the GitHub App. Set by the server.
@@ -536,6 +552,22 @@ components:
           type: integer
           format: int64
           description: GitHub App installation this connection reads through. Set by the server.
+        accessRevocation:
+          type: object
+          description: >-
+            GitHub App access withdrawn after the connection was confirmed, recorded from
+            installation events. Deliveries for withdrawn access are not routed to this
+            connection. Set by the server.
+          properties:
+            installation:
+              type: string
+              enum: [suspended, removed]
+            repositoryIds:
+              type: array
+              items:
+                type: integer
+                format: int64
+          additionalProperties: false
         installationAccount:
           type: object
           description: Account that installed, or was asked to install, the GitHub App. Set by the server.

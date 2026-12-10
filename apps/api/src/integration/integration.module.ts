@@ -16,7 +16,7 @@ import { JiraIntegrationHandler } from './handlers/jira.integration.handler';
 
 // Job processors
 import { SyncIntegrationProcessor } from './jobs/sync-integration.job';
-import { GitHubWebhookService } from 'src/services/integrations/github-webhook.service';
+import { GitHubAppWebhookService } from 'src/services/integrations/github-app-webhook.service';
 import { IntegrationService } from 'src/services/integrations/integration.service';
 import { GitHubOAuthService } from 'src/services/integrations/github-oauth.service';
 import { GitHubRepositoryService } from 'src/services/integrations/github-repository.service';
@@ -39,7 +39,7 @@ import { GitHubAppCallbackController } from '../controllers/github-app-callback.
     IntegrationService,
     ConnectionTestService,
     ConfigEncryptionService,
-    GitHubWebhookService,
+    GitHubAppWebhookService,
     GitHubOAuthService,
     GitHubRepositoryService,
     GitHubAppClient,
@@ -60,7 +60,7 @@ import { GitHubAppCallbackController } from '../controllers/github-app-callback.
     IntegrationService,
     ConnectionTestService,
     ConfigEncryptionService,
-    GitHubWebhookService,
+    GitHubAppWebhookService,
     GitHubOAuthService,
     GitHubRepositoryService,
     GitHubIntegrationHandler,

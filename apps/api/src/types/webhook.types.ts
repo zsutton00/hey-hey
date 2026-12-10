@@ -17,7 +17,8 @@ export interface GitHubRepository {
 
 export interface GitHubWebhookPayload {
   action?: string;
-  repository: GitHubRepository;
+  /** Absent on installation-level events. */
+  repository?: GitHubRepository;
   sender?: {
     login: string;
     id: number;
