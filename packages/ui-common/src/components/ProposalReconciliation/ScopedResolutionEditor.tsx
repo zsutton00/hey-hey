@@ -1,21 +1,41 @@
+import { HtmlCssSectionEditor } from "../WorkItem/HtmlCssSectionEditor";
+import { StructuredMockupSectionEditor } from "../WorkItem/StructuredMockupSectionEditor";
+import { ImageSectionRenderer } from "../shared/ImageSectionRenderer";
+import { isImageSectionDefinition } from "../shared/imageSection";
+import { ModeSettingsSectionRenderer } from "../shared/ModeSettingsSectionRenderer";
+import { MODE_SETTINGS_SCHEMA_REF } from "../shared/modeFilesSection";
+import {
+  EvalCaseInputsSection,
+  EVAL_CASE_INPUTS_SCHEMA_REF,
+} from "../shared/EvalCaseInputsSection";
+import { TestRequirementCitationsSection } from "../shared/TestRequirementCitationsSection";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
 import { ResolutionTextEditor } from "./ResolutionTextEditor";
-import CheckOutlined from "@mui/icons-material/CheckOutlined";
 import EditOutlined from "@mui/icons-material/EditOutlined";
+import SmartToyOutlined from "@mui/icons-material/SmartToyOutlined";
 import { useState } from "react";
 import {
+  Alert,
   Box,
   Button,
+  CircularProgress,
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
+  FormControlLabel,
   MenuItem,
+  Radio,
+  RadioGroup,
   Stack,
   TextField,
   Typography,
-  Tooltip,
 } from "@mui/material";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import type {
+  WorkItemTypeSectionDefinition,
+  ProposalAgentFixRequest,
+  ProposalItemMergeItem,
   ProposalResponseDto,
   ProposalReconciliationState,
 } from "../../api";
@@ -34,32 +54,111 @@ import {
   reconciliationFieldLabel,
   type ReconciliationPresentation,
 } from "./reconciliationPresentation";
+import { projectThreeWayReview } from "./threeWayProjection";
 import {
-  equivalentContent,
-  normalizeReconciliationContent,
-  projectThreeWayReview,
-  threeWayValue,
-} from "./threeWayProjection";
-import {
+  chosenValue,
   records,
-  resolutionItems,
-  resolutionConflictPaths,
-  writeResolution,
+  resolutionKey,
+  type ItemResolution,
+  type ResolutionChoice,
+  type ResolutionChoices,
   type ResolutionItem,
 } from "./scopedResolution";
+import { AgentFixConfirmDialog } from "./AgentFixConfirmDialog";
+import { ItemMergeWatcher, type ItemMergeOutcome } from "./ItemMergeWatcher";
+
+const MERGE_GUIDANCE =
+  "Select either the current version or the proposal version if one is completely correct. To merge them, either edit yourself or ask an agent.";
+
+/** One Ask agent request for an item, kept only while this editor is open. */
+interface ItemAgentMerge {
+  request: ProposalAgentFixRequest;
+  /** The message whose merge is in the Merged card; a later one replaces it. */
+  appliedMessageId?: string;
+  failure?: string;
+}
+
+type ItemKind = "change" | "addition" | "removal";
+
+const kindOf = (item: ResolutionItem): ItemKind =>
+  item.current === undefined
+    ? "addition"
+    : item.proposed === undefined
+      ? "removal"
+      : "change";
+
+const CHOICE_LABELS: Record<
+  ItemKind,
+  Record<"current" | "proposal", string>
+> = {
+  change: { current: "Use current", proposal: "Use proposal" },
+  addition: { current: "Leave it out", proposal: "Add it" },
+  removal: { current: "Keep it", proposal: "Remove it" },
+};
+
+function sectionEditor(section: WorkItemTypeSectionDefinition | undefined) {
+  if (!section) {
+    return undefined;
+  }
+  if (section.kind === "html/css" || section.kind === "structured-mockup") {
+    return section.kind;
+  }
+  if (isImageSectionDefinition(section)) {
+    return "image";
+  }
+  switch (section.schemaRef) {
+    case MODE_SETTINGS_SCHEMA_REF:
+      return "mode-settings";
+    case EVAL_CASE_INPUTS_SCHEMA_REF:
+      return "eval-inputs";
+    case TEST_REQUIREMENT_CITATIONS_SCHEMA_REF:
+      return "test-citations";
+    default:
+      return undefined;
+  }
+}
+
+function editableValue(
+  item: ResolutionItem,
+  resolution: ItemResolution | undefined,
+  section: WorkItemTypeSectionDefinition | undefined,
+): { value: unknown } | null {
+  const chosen = chosenValue(item, resolution);
+  const start =
+    chosen === undefined
+      ? item.proposed === undefined
+        ? item.current
+        : item.proposed
+      : chosen;
+  if (item.requirementId) {
+    return start ? { value: start } : null;
+  }
+
+  if (sectionEditor(section)) {
+    return { value: start };
+  }
+
+  return typeof start === "string" && (!section || section.kind === "markdown")
+    ? { value: start }
+    : null;
+}
 
 export function ScopedResolutionEditor({
   proposal,
   state,
-  result,
-  onChange,
+  items,
+  choices,
+  onChoicesChange,
+  onShowConversation,
   context,
   disabled,
 }: {
   proposal: ProposalResponseDto;
   state: ProposalReconciliationState;
-  result: Record<string, unknown>;
-  onChange: (result: Record<string, unknown>) => void;
+  items: readonly ResolutionItem[];
+  choices: ResolutionChoices;
+  onChoicesChange: (choices: ResolutionChoices) => void;
+  onShowConversation: (request: ProposalAgentFixRequest) => void;
   context: FeatureRequirementsEditorContext;
   disabled: boolean;
 }) {
@@ -74,27 +173,84 @@ export function ScopedResolutionEditor({
     proposal.targetEntityType === "DESIGN_DOC"
       ? { kind: "design-doc" }
       : { kind: "work-item", definition };
-  const items = resolutionItems(
-    projection,
-    resolutionConflictPaths(projection, state),
-  );
   const [editing, setEditing] = useState<{
     item: ResolutionItem;
     value: unknown;
+    sectionDraft?: string;
   } | null>(null);
-  const normalized = normalizeReconciliationContent(result);
+  const [asking, setAsking] = useState<ResolutionItem | null>(null);
+  const [agentMerges, setAgentMerges] = useState<
+    Readonly<Record<string, ItemAgentMerge>>
+  >({});
+
+  const labelOf = (item: ResolutionItem) =>
+    item.requirementId
+      ? "Requirement"
+      : reconciliationFieldLabel(item.path, presentation);
+
+  const choose = (item: ResolutionItem, choice: ResolutionChoice) => {
+    const key = resolutionKey(item);
+    onChoicesChange({ ...choices, [key]: { ...choices[key], choice } });
+  };
+
+  const setMerged = (item: ResolutionItem, value: unknown) =>
+    onChoicesChange({
+      ...choices,
+      [resolutionKey(item)]: { choice: "merged", merged: { value } },
+    });
+
+  const saveHandEdit = (item: ResolutionItem, value: unknown) => {
+    // A hand edit wins: drop any agent still working on this item so it cannot overwrite it.
+    const key = resolutionKey(item);
+    setAgentMerges((current) => {
+      const { [key]: _dropped, ...rest } = current;
+      return rest;
+    });
+    setMerged(item, value);
+  };
+
+  const receiveAgentMerge = (
+    item: ResolutionItem,
+    outcome: ItemMergeOutcome,
+  ) => {
+    const key = resolutionKey(item);
+    if (outcome.kind === "failed") {
+      setAgentMerges((current) =>
+        current[key]
+          ? { ...current, [key]: { ...current[key], failure: outcome.message } }
+          : current,
+      );
+      return;
+    }
+
+    setAgentMerges((current) =>
+      current[key]
+        ? {
+            ...current,
+            [key]: {
+              request: current[key].request,
+              appliedMessageId: outcome.messageId,
+            },
+          }
+        : current,
+    );
+    setMerged(item, outcome.value);
+  };
+
   const display = (item: ResolutionItem, value: unknown) => {
     if (item.path === "status" && typeof value === "string") {
       return (
         <Typography>{getWorkItemStatusLabel(value, definition)}</Typography>
       );
     }
-    if (item.requirementId && value)
+    if (item.requirementId && value) {
       return (
         <StructuredRequirementsView
           requirements={records({ records: [value] }) ?? []}
         />
       );
+    }
+
     return (
       <ReconciliationValue
         value={value}
@@ -107,6 +263,75 @@ export function ScopedResolutionEditor({
       />
     );
   };
+
+  const sectionFor = (item: ResolutionItem) =>
+    definition?.sections.find(
+      (section) => item.path === `sections.${section.key}`,
+    );
+  const editingSection = editing && sectionFor(editing.item);
+  const setSectionDraft = (sectionDraft: string) =>
+    setEditing((previous) => previous && { ...previous, sectionDraft });
+  const editorContext = {
+    organizationId: proposal.organizationId,
+    projectId: proposal.projectId,
+  };
+  const sectionDraft = editing?.sectionDraft ?? "";
+  const sectionProps = { disabled, onChange: setSectionDraft };
+  const renderSectionEditor = (section: WorkItemTypeSectionDefinition) => {
+    switch (sectionEditor(section)) {
+      case "html/css":
+        return (
+          <HtmlCssSectionEditor
+            {...sectionProps}
+            {...editorContext}
+            definition={section}
+            value={sectionDraft}
+          />
+        );
+      case "structured-mockup":
+        return (
+          <StructuredMockupSectionEditor
+            {...sectionProps}
+            {...editorContext}
+            definition={section}
+            value={sectionDraft}
+          />
+        );
+      case "image":
+        return (
+          <ImageSectionRenderer
+            {...sectionProps}
+            content={sectionDraft}
+            label={section.label}
+          />
+        );
+      case "mode-settings":
+        return (
+          <ModeSettingsSectionRenderer
+            {...sectionProps}
+            {...editorContext}
+            content={sectionDraft}
+          />
+        );
+      case "eval-inputs":
+        return (
+          <EvalCaseInputsSection
+            {...sectionProps}
+            content={sectionDraft}
+            mentionConfig={editorContext}
+          />
+        );
+      case "test-citations":
+        return (
+          <TestRequirementCitationsSection
+            {...sectionProps}
+            {...editorContext}
+            content={sectionDraft}
+          />
+        );
+    }
+  };
+
   const statusChoices =
     editing?.item.path === "status" && definition
       ? getWorkItemStatusChoices(definition)
@@ -115,131 +340,212 @@ export function ScopedResolutionEditor({
     editing?.item.requirementId && editing.value
       ? records({ records: [editing.value] })?.[0]
       : undefined;
+
   return (
     <Stack spacing={2}>
       {items.map((item) => {
-        const value = threeWayValue(normalized, item.path);
-        const selected = item.requirementId
-          ? records(value)?.find((r) => r.id === item.requirementId)
-          : value;
-        const currentSelected = equivalentContent(selected, item.current);
-        const proposedSelected =
-          !currentSelected && equivalentContent(selected, item.proposed);
-        const custom = !currentSelected && !proposedSelected;
+        const key = resolutionKey(item);
+        const resolution = choices[key];
+        const agent = agentMerges[key];
+        const label = labelOf(item);
+        const kind = kindOf(item);
+        const editor = sectionEditor(sectionFor(item));
+        const editable = editableValue(item, resolution, sectionFor(item));
+        const versions: {
+          choice: ResolutionChoice;
+          heading: string;
+          radioLabel: string;
+          value: unknown;
+          empty: string;
+        }[] = [
+          {
+            choice: "current",
+            heading: "Current",
+            radioLabel: CHOICE_LABELS[kind].current,
+            value: item.current,
+            empty: "Not in the current version.",
+          },
+          {
+            choice: "proposal",
+            heading: "Proposal",
+            radioLabel: CHOICE_LABELS[kind].proposal,
+            value: item.proposed,
+            empty: "Not in the proposal.",
+          },
+          ...(resolution?.merged
+            ? [
+                {
+                  choice: "merged" as const,
+                  heading: "Merged",
+                  radioLabel: "Use merged",
+                  value: resolution.merged.value,
+                  empty: "The merge leaves this out.",
+                },
+              ]
+            : []),
+        ];
+
         return (
           <Box
-            key={`${item.path}:${item.requirementId ?? ""}`}
+            key={key}
+            component="fieldset"
             data-testid="resolution-item"
-            sx={{ border: 1, borderColor: "divider", p: 2 }}
+            data-resolution-path={item.path}
+            sx={{
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
+              m: 0,
+              p: 2,
+              minWidth: 0,
+            }}
           >
-            <Typography variant="subtitle2">
-              {item.requirementId
-                ? "Requirement"
-                : reconciliationFieldLabel(item.path, presentation)}
+            <Typography component="legend" variant="subtitle2" sx={{ px: 0.5 }}>
+              {label}
             </Typography>
-            <Box
+            <RadioGroup
+              name={`resolution-${key}`}
+              value={resolution?.choice ?? "proposal"}
+              onChange={(_event, value) =>
+                choose(item, value as ResolutionChoice)
+              }
               sx={{
                 display: "grid",
-                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                gridTemplateColumns:
+                  "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
                 gap: 2,
               }}
             >
-              <Box>
-                <Typography variant="subtitle2">Current</Typography>
-                {display(item, item.current)}
-              </Box>
-              <Box>
-                <Typography variant="subtitle2">Proposed result</Typography>
-                {display(item, selected)}
-              </Box>
-              <Box data-testid="resolution-current-actions">
-                <Tooltip
-                  describeChild
-                  title={
-                    item.current === undefined
-                      ? "Remove this addition from the proposed result. Live content stays unchanged."
-                      : "Copy the current live content into the proposed result for this item."
-                  }
-                >
-                  <span>
-                    <Button
-                      variant={currentSelected ? "contained" : "outlined"}
-                      aria-pressed={currentSelected}
-                      startIcon={
-                        currentSelected ? <CheckOutlined /> : undefined
-                      }
+              {versions.map((version) => {
+                const selected =
+                  (resolution?.choice ?? "proposal") === version.choice;
+                return (
+                  <Stack
+                    key={version.choice}
+                    data-testid="resolution-version"
+                    data-version={version.choice}
+                    data-selected={selected}
+                    sx={{
+                      border: selected ? 2 : 1,
+                      borderColor: selected ? "primary.main" : "divider",
+                      borderRadius: 1,
+                      // Keep content aligned when the outline thickens.
+                      p: selected ? "11px" : "12px",
+                      minWidth: 0,
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Stack spacing={1} sx={{ minWidth: 0, overflow: "auto" }}>
+                      <Typography variant="overline" component="h4">
+                        {version.heading}
+                      </Typography>
+                      {version.value === undefined ? (
+                        <Typography variant="body2" color="text.secondary">
+                          {version.empty}
+                        </Typography>
+                      ) : (
+                        display(item, version.value)
+                      )}
+                    </Stack>
+                    <FormControlLabel
+                      value={version.choice}
                       disabled={disabled}
-                      onClick={() =>
-                        onChange(writeResolution(result, item, item.current))
-                      }
-                    >
-                      {item.current === undefined
-                        ? "Remove addition"
-                        : "Use current"}
-                    </Button>
-                  </span>
-                </Tooltip>
-              </Box>
+                      control={<Radio />}
+                      label={version.radioLabel}
+                      sx={{ mt: 1, mb: 0 }}
+                    />
+                  </Stack>
+                );
+              })}
+            </RadioGroup>
+            <Divider sx={{ my: 2 }} />
+            <Stack spacing={1}>
+              <Typography variant="body2">{MERGE_GUIDANCE}</Typography>
               <Stack
-                data-testid="resolution-proposed-actions"
                 direction="row"
                 spacing={1}
                 useFlexGap
-                sx={{ flexWrap: "wrap" }}
+                sx={{ flexWrap: "wrap", alignItems: "center" }}
               >
-                <Tooltip
-                  describeChild
-                  title={
-                    item.current === undefined
-                      ? "Keep the original proposed addition, replacing any local edits to it."
-                      : "Use the original proposal's version of this item, replacing any local edits."
+                <Button
+                  variant="outlined"
+                  startIcon={<EditOutlined />}
+                  data-testid="resolution-edit"
+                  disabled={disabled || !editable}
+                  aria-describedby={
+                    editable ? undefined : `resolution-edit-reason-${key}`
+                  }
+                  onClick={() =>
+                    editable &&
+                    setEditing({
+                      item,
+                      value: structuredClone(editable.value),
+                      sectionDraft:
+                        editor && !item.requirementId
+                          ? typeof editable.value === "string"
+                            ? editable.value
+                            : (JSON.stringify(editable.value) ?? "")
+                          : undefined,
+                    })
                   }
                 >
-                  <span>
-                    <Button
-                      variant={proposedSelected ? "contained" : "outlined"}
-                      aria-pressed={proposedSelected}
-                      startIcon={
-                        proposedSelected ? <CheckOutlined /> : undefined
-                      }
-                      disabled={disabled}
-                      onClick={() =>
-                        onChange(writeResolution(result, item, item.proposed))
-                      }
-                    >
-                      {item.current === undefined
-                        ? "Keep addition"
-                        : "Keep proposal"}
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip
-                  describeChild
-                  title="Open an editor for this item. Saving updates the proposed result, not live content."
+                  Edit
+                </Button>
+                <Button
+                  variant="outlined"
+                  startIcon={<SmartToyOutlined />}
+                  data-testid="resolution-ask-agent"
+                  disabled={disabled || (!!agent && !agent.failure)}
+                  onClick={() => setAsking(item)}
                 >
-                  <span>
-                    <Button
-                      variant="text"
-                      startIcon={<EditOutlined />}
-                      disabled={
-                        disabled ||
-                        (item.requirementId
-                          ? !selected
-                          : typeof selected !== "string")
-                      }
-                      onClick={() =>
-                        setEditing({ item, value: structuredClone(selected) })
-                      }
-                    >
-                      {custom ? "Edit (custom)" : "Edit"}
-                    </Button>
-                  </span>
-                </Tooltip>
+                  Ask agent
+                </Button>
+                {!editable ? (
+                  <Typography
+                    id={`resolution-edit-reason-${key}`}
+                    variant="body2"
+                    color="text.secondary"
+                  >
+                    This content can’t be edited here. Choose a version or ask
+                    an agent.
+                  </Typography>
+                ) : null}
               </Stack>
-            </Box>
+              {agent ? (
+                <ItemAgentStatus
+                  agent={agent}
+                  disabled={disabled}
+                  onShowConversation={() => onShowConversation(agent.request)}
+                  onRetry={() => setAsking(item)}
+                />
+              ) : null}
+            </Stack>
+            {agent && !agent.failure ? (
+              <ItemMergeWatcher
+                request={agent.request}
+                item={item}
+                definition={definition}
+                appliedMessageId={agent.appliedMessageId}
+                onOutcome={(outcome) => receiveAgentMerge(item, outcome)}
+              />
+            ) : null}
           </Box>
         );
       })}
+      {asking ? (
+        <AgentFixConfirmDialog
+          proposal={proposal}
+          item={mergeItemFor(asking, labelOf(asking))}
+          onClose={() => setAsking(null)}
+          onStarted={(request) => {
+            setAgentMerges((current) => ({
+              ...current,
+              [resolutionKey(asking)]: { request },
+            }));
+            onShowConversation(request);
+          }}
+        />
+      ) : null}
       <Dialog
         open={editing !== null}
         onClose={() => setEditing(null)}
@@ -247,9 +553,7 @@ export function ScopedResolutionEditor({
         fullWidth
       >
         <DialogTitle>
-          {editing?.item.requirementId
-            ? "Edit requirement"
-            : "Edit proposed content"}
+          {editing?.item.requirementId ? "Edit requirement" : "Edit content"}
         </DialogTitle>
         <DialogContent>
           {editedRecord ? (
@@ -285,9 +589,11 @@ export function ScopedResolutionEditor({
                 </MenuItem>
               ))}
             </TextField>
+          ) : editingSection && editing?.sectionDraft !== undefined ? (
+            renderSectionEditor(editingSection)
           ) : (
             <ResolutionTextEditor
-              label="Proposed content"
+              label="Merged content"
               disabled={disabled}
               organizationId={proposal.organizationId}
               projectId={proposal.projectId}
@@ -308,8 +614,23 @@ export function ScopedResolutionEditor({
                 !statusChoices.includes(String(editing.value)))
             }
             onClick={() => {
-              if (editing)
-                onChange(writeResolution(result, editing.item, editing.value));
+              if (editing) {
+                const { sectionDraft, value } = editing;
+                // Section editors emit serialized content. Preserve the version's storage shape.
+                const merged: unknown =
+                  sectionDraft === undefined ||
+                  sectionDraft ===
+                    (typeof value === "string"
+                      ? value
+                      : (JSON.stringify(value) ?? ""))
+                    ? value
+                    : sectionDraft === ""
+                      ? undefined
+                      : typeof value === "string"
+                        ? sectionDraft
+                        : JSON.parse(sectionDraft);
+                saveHandEdit(editing.item, merged);
+              }
               setEditing(null);
             }}
           >
@@ -319,4 +640,84 @@ export function ScopedResolutionEditor({
       </Dialog>
     </Stack>
   );
+}
+
+function ItemAgentStatus({
+  agent,
+  disabled,
+  onShowConversation,
+  onRetry,
+}: {
+  agent: ItemAgentMerge;
+  disabled: boolean;
+  onShowConversation: () => void;
+  onRetry: () => void;
+}) {
+  const showConversation = (
+    <Button
+      size="small"
+      data-testid="resolution-agent-show-conversation"
+      onClick={onShowConversation}
+    >
+      Show conversation
+    </Button>
+  );
+  if (agent.failure) {
+    return (
+      <Alert
+        severity="error"
+        data-testid="resolution-agent-failed"
+        action={
+          <Stack direction="row" spacing={1}>
+            {showConversation}
+            <Button
+              size="small"
+              disabled={disabled}
+              data-testid="resolution-agent-retry"
+              onClick={onRetry}
+            >
+              Try again
+            </Button>
+          </Stack>
+        }
+      >
+        {agent.failure}
+      </Alert>
+    );
+  }
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      role="status"
+      data-testid="resolution-agent-status"
+      sx={{ alignItems: "center" }}
+    >
+      {agent.appliedMessageId ? null : (
+        <CircularProgress size={16} aria-hidden />
+      )}
+      <Typography variant="body2" color="text.secondary">
+        {agent.appliedMessageId
+          ? "The agent’s merge is in Merged. A revised merge from the conversation replaces it."
+          : "An agent is merging this item. Its merge will appear here as Merged."}
+      </Typography>
+      {showConversation}
+    </Stack>
+  );
+}
+
+/** The item as handed to an agent: both versions, the basis, and how the editor names it. */
+function mergeItemFor(
+  item: ResolutionItem,
+  label: string,
+): ProposalItemMergeItem {
+  return {
+    path: item.path,
+    ...(item.requirementId ? { requirementId: item.requirementId } : {}),
+    label,
+    ...(item.original !== undefined ? { original: item.original } : {}),
+    ...(item.current !== undefined ? { current: item.current } : {}),
+    ...(item.proposed !== undefined ? { proposal: item.proposed } : {}),
+  };
 }

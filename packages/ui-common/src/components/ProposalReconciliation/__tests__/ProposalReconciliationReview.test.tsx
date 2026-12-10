@@ -22,6 +22,7 @@ import {
   ProposalReconciliationReview,
 } from "../ProposalReconciliationReview";
 import { invalidateProposalReconciliation } from "../reconciliationInvalidation";
+import { records } from "../scopedResolution";
 import { proposalsClient } from "../../../clients/serviceClients";
 import type {
   ProposalResponseDto,
@@ -77,6 +78,7 @@ vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
             },
             { key: "description", label: "Description", kind: "markdown" },
             { key: "settings", label: "Settings", kind: "json" },
+            { key: "preview", label: "Preview", kind: "html/css" },
           ],
         },
       },
@@ -100,10 +102,12 @@ vi.mock("../../ProposalDispatchers/FutureApplyFooter", () => ({
 vi.mock("../AgentFixConfirmDialog", () => ({
   AgentFixConfirmDialog: ({
     proposal,
+    item,
     onClose,
     onStarted,
   }: {
     proposal: ProposalResponseDto;
+    item?: { path: string; label: string };
     onClose: () => void;
     onStarted: (request: object) => void;
   }) => (
@@ -115,17 +119,48 @@ vi.mock("../AgentFixConfirmDialog", () => ({
           onStarted({
             organizationId: "org",
             projectId: "project",
-            agentSessionId: "session",
-            conversationId: "conversation",
+            agentSessionId: item ? "merge-session" : "session",
+            conversationId: item ? "merge-conversation" : "conversation",
+            payload: {
+              promptType: item ? "proposal_item_merge" : "proposal_refiner",
+              item,
+            },
           });
           onClose();
         }}
       >
-        Launch recorded session
+        {item ? `Launch merge of ${item.label}` : "Launch recorded session"}
       </button>
     </div>
   ),
 }));
+// The Ask agent conversation, as the conversation read would deliver it.
+const agentMessages = vi.hoisted(() => {
+  let messages: unknown[] = [];
+  const listeners = new Set<() => void>();
+  return {
+    read: () => messages,
+    write: (next: unknown[]) => {
+      messages = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
+vi.mock("../../../data/hooks/useConversationMessages", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useConversationMessages: () => ({
+      orderedData: useSyncExternalStore(
+        agentMessages.subscribe,
+        agentMessages.read,
+      ),
+    }),
+  };
+});
 vi.mock("../../AgentSession/AgentConversationView", () => ({
   AgentConversationView: ({
     agentSessionId,
@@ -227,7 +262,10 @@ function mount(state: ProposalReconciliationState, inlineBody = false) {
   );
   return apply;
 }
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  agentMessages.write([]);
+});
 describe("complete reconciliation review", () => {
   it("shows complete content and binds approval to the displayed immutable revision", async () => {
     const apply = mount(ready);
@@ -667,7 +705,7 @@ describe("approved future recovery", () => {
       await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
     );
     fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-    fireEvent.change(screen.getByLabelText("Proposed content"), {
+    fireEvent.change(screen.getByLabelText("Merged content"), {
       target: { value: "Resolved by hand" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
@@ -709,7 +747,7 @@ describe("approved future recovery", () => {
       await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
     );
     fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-    fireEvent.change(screen.getByLabelText("Proposed content"), {
+    fireEvent.change(screen.getByLabelText("Merged content"), {
       target: { value: "Discard this" },
     });
     fireEvent.click(
@@ -723,7 +761,7 @@ describe("approved future recovery", () => {
       proposalsClient.createProposalReconciliationCandidate,
     ).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-    expect(screen.getByLabelText("Proposed content")).toHaveValue("Candidate");
+    expect(screen.getByLabelText("Merged content")).toHaveValue("Candidate");
   });
   it("cancels manual editing without submitting", async () => {
     mount({ ...ready, status: "RECONCILIATION_REQUIRED" });
@@ -939,7 +977,12 @@ describe("same-page staged recovery", () => {
       unknown: object,
       description: string,
     ) => ({
-      sections: { settings, unregistered: unknown, description },
+      sections: {
+        settings,
+        unregistered: unknown,
+        description,
+        preview: { html: `<main>${description}</main>`, css: "" },
+      },
     });
     const live = sections({ mode: "live" }, { a: 1 }, "Live text");
     const intended = sections({ mode: "proposed" }, { a: 2 }, "Proposed text");
@@ -947,12 +990,15 @@ describe("same-page staged recovery", () => {
       ...conflict,
       currentBases: [{ ...basis, content: { ...basis.content, ...live } }],
       revisions: [{ ...ready.revisions[0], proposedResult: intended }],
-      overlaps: ["settings", "unregistered", "description"].map((key) => ({
-        path: `sections.${key}`,
-        currentValue: live.sections[key as keyof typeof live.sections],
-        proposedValue: intended.sections[key as keyof typeof intended.sections],
-        interveningProposalId: null,
-      })),
+      overlaps: ["settings", "unregistered", "description", "preview"].map(
+        (key) => ({
+          path: `sections.${key}`,
+          currentValue: live.sections[key as keyof typeof live.sections],
+          proposedValue:
+            intended.sections[key as keyof typeof intended.sections],
+          interveningProposalId: null,
+        }),
+      ),
     });
     fireEvent.click(
       await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
@@ -972,6 +1018,47 @@ describe("same-page staged recovery", () => {
         "This content requires its specialized presentation.",
       ),
     ).toHaveLength(2);
+    expect(
+      settings.getByRole("button", { name: "Edit", exact: true }),
+    ).toBeDisabled();
+    const preview = within(item("Preview"));
+    fireEvent.click(preview.getByRole("button", { name: "Edit", exact: true }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit HTML/CSS source" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "HTML source" }), {
+      target: { value: "<main>Merged</main>" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(preview.getByRole("radio", { name: "Use merged" })).toBeChecked();
+    expect(
+      proposalsClient.createProposalReconciliationCandidate,
+    ).not.toHaveBeenCalled();
+    vi.mocked(
+      proposalsClient.createProposalReconciliationCandidate,
+    ).mockResolvedValue({
+      data: { data: ready },
+    } as never);
+    fireEvent.click(screen.getByTestId("proposal-reconciliation-manual-save"));
+    await waitFor(() =>
+      expect(
+        proposalsClient.createProposalReconciliationCandidate,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createProposalReconciliationCandidate: expect.objectContaining({
+            proposedResult: expect.objectContaining({
+              sections: expect.objectContaining({
+                preview: expect.objectContaining({
+                  html: "<main>Merged</main>",
+                  css: "",
+                }),
+              }),
+            }),
+          }),
+        }),
+      ),
+    );
   });
   it("scrolls the conversation panel into view once when Agent fix starts", async () => {
     const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
@@ -1019,38 +1106,79 @@ describe("same-page staged recovery", () => {
     );
     expect(screen.getByTestId("proposal-three-way-review")).toBeVisible();
   });
-  it("shows selected field choices and custom edits", async () => {
+  it("keeps Current and Proposal fixed while choosing, and keeps a hand merge when switching away and back", async () => {
     mount(conflict);
     fireEvent.click(
       await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
     );
-    const current = screen.getByRole("button", { name: "Use current" });
-    const proposed = screen.getByRole("button", { name: "Keep proposal" });
-    expect(proposed).toHaveAttribute("aria-pressed", "true");
-    expect(within(proposed).getByTestId("CheckOutlinedIcon")).toBeVisible();
-    expect(current).toHaveAttribute("aria-pressed", "false");
+    const item = screen.getByRole("group", { name: "Name" });
+    const version = (choice: string) =>
+      item.querySelector(
+        `[data-testid="resolution-version"][data-version="${choice}"]`,
+      )!;
+    const current = within(item).getByRole("radio", { name: "Use current" });
+    const proposed = within(item).getByRole("radio", { name: "Use proposal" });
+    expect(proposed).toBeChecked();
+    expect(version("proposal")).toHaveAttribute("data-selected", "true");
+
     fireEvent.click(current);
-    expect(current).toHaveAttribute("aria-pressed", "true");
-    expect(proposed).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-    fireEvent.change(screen.getByLabelText("Proposed content"), {
-      target: { value: "Custom name" },
+    expect(current).toBeChecked();
+    expect(proposed).not.toBeChecked();
+    expect(version("current")).toHaveAttribute("data-selected", "true");
+    // Choosing never rewrites either version, so both stay comparable.
+    expect(version("current")).toHaveTextContent("Current name");
+    expect(version("proposal")).toHaveTextContent("Future name");
+    expect(
+      within(item).queryByRole("radio", { name: "Use merged" }),
+    ).toBeNull();
+
+    fireEvent.click(within(item).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Merged content")).toHaveValue("Current name");
+    fireEvent.change(screen.getByLabelText("Merged content"), {
+      target: { value: "Merged name" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
-    expect(current).toHaveAttribute("aria-pressed", "false");
-    expect(proposed).toHaveAttribute("aria-pressed", "false");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("button", { name: "Edit (custom)" })).toBeVisible();
+    const merged = within(item).getByRole("radio", { name: "Use merged" });
+    expect(merged).toBeChecked();
+    expect(version("merged")).toHaveTextContent("Merged name");
+    expect(version("current")).toHaveTextContent("Current name");
+    expect(version("proposal")).toHaveTextContent("Future name");
+
     fireEvent.click(proposed);
-    expect(proposed).toHaveAttribute("aria-pressed", "true");
+    expect(proposed).toBeChecked();
+    expect(version("merged")).toHaveTextContent("Merged name");
+    fireEvent.click(merged);
+    expect(merged).toBeChecked();
     expect(
-      screen.getByRole("button", { name: "Edit", exact: true }),
-    ).toBeVisible();
+      proposalsClient.createProposalReconciliationCandidate,
+    ).not.toHaveBeenCalled();
+
+    vi.mocked(
+      proposalsClient.createProposalReconciliationCandidate,
+    ).mockResolvedValue({ data: { data: ready } } as never);
+    fireEvent.click(screen.getByTestId("proposal-reconciliation-manual-save"));
+    await waitFor(() =>
+      expect(
+        proposalsClient.createProposalReconciliationCandidate,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createProposalReconciliationCandidate: expect.objectContaining({
+            method: "MANUAL",
+            proposedResult: { name: "Merged name" },
+          }),
+        }),
+      ),
+    );
   });
-  it("shows requirement selections by identity, including removed additions", async () => {
+  it("names additions and removals by what will happen and saves the chosen requirements", async () => {
     const added = requirement(
       "00000000-0000-4000-8000-000000000003",
       "Added requirement",
+    );
+    const dropped = requirement(
+      "00000000-0000-4000-8000-000000000004",
+      "Requirement the proposal removes",
     );
     const content = (records: ReturnType<typeof requirement>[]) => ({
       type: "FEATURE",
@@ -1058,14 +1186,14 @@ describe("same-page staged recovery", () => {
     });
     mount({
       ...conflict,
-      currentBases: [{ ...basis, content: content([first]) }],
+      currentBases: [{ ...basis, content: content([first, dropped]) }],
       revisions: [
         {
           ...ready.revisions[0],
           bases: [
             {
               ...basis,
-              content: content([{ ...first, statement: "Original" }]),
+              content: content([{ ...first, statement: "Original" }, dropped]),
             },
           ],
           proposedResult: content([intended, added]),
@@ -1075,7 +1203,7 @@ describe("same-page staged recovery", () => {
       overlaps: [
         {
           path: "sections.requirements",
-          currentValue: content([first]).sections.requirements,
+          currentValue: content([first, dropped]).sections.requirements,
           proposedValue: content([intended, added]).sections.requirements,
           interveningProposalId: null,
         },
@@ -1084,22 +1212,190 @@ describe("same-page staged recovery", () => {
     fireEvent.click(
       await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
     );
-    const current = screen.getByRole("button", { name: "Use current" });
-    const proposed = screen.getByRole("button", { name: "Keep proposal" });
-    expect(proposed).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(current);
-    expect(current).toHaveAttribute("aria-pressed", "true");
-    expect(proposed).toHaveAttribute("aria-pressed", "false");
-    const remove = screen.getByRole("button", { name: "Remove addition" });
-    const keep = screen.getByRole("button", { name: "Keep addition" });
-    expect(keep).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(remove);
-    expect(remove).toHaveAttribute("aria-pressed", "true");
-    expect(within(remove).getByTestId("CheckOutlinedIcon")).toBeVisible();
-    expect(keep).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(keep);
-    expect(keep).toHaveAttribute("aria-pressed", "true");
-    expect(current).toHaveAttribute("aria-pressed", "true");
+    const items = screen.getAllByRole("group", { name: "Requirement" });
+    const itemWith = (text: string) =>
+      items.find((entry) => within(entry).queryAllByText(text).length > 0)!;
+    const change = itemWith(intended.statement);
+    expect(
+      within(change).getByRole("radio", { name: "Use proposal" }),
+    ).toBeChecked();
+    fireEvent.click(within(change).getByRole("radio", { name: "Use current" }));
+
+    const addition = itemWith(added.statement);
+    expect(addition).toHaveTextContent("Not in the current version.");
+    expect(
+      within(addition).getByRole("radio", { name: "Add it" }),
+    ).toBeChecked();
+    fireEvent.click(
+      within(addition).getByRole("radio", { name: "Leave it out" }),
+    );
+    expect(
+      within(addition).getByRole("radio", { name: "Leave it out" }),
+    ).toBeChecked();
+
+    const removal = itemWith(dropped.statement);
+    expect(removal).toHaveTextContent("Not in the proposal.");
+    expect(
+      within(removal).getByRole("radio", { name: "Remove it" }),
+    ).toBeChecked();
+    fireEvent.click(within(removal).getByRole("radio", { name: "Keep it" }));
+
+    vi.mocked(
+      proposalsClient.createProposalReconciliationCandidate,
+    ).mockResolvedValue({ data: { data: ready } } as never);
+    fireEvent.click(screen.getByTestId("proposal-reconciliation-manual-save"));
+    await waitFor(() =>
+      expect(
+        proposalsClient.createProposalReconciliationCandidate,
+      ).toHaveBeenCalled(),
+    );
+    const saved = vi.mocked(
+      proposalsClient.createProposalReconciliationCandidate,
+    ).mock.calls[0]![0].createProposalReconciliationCandidate as {
+      proposedResult: { sections: { requirements: unknown } };
+    };
+    const statements = (
+      records(saved.proposedResult.sections.requirements) ?? []
+    ).map((record) => record.statement);
+    expect(statements).toEqual(
+      expect.arrayContaining([first.statement, dropped.statement]),
+    );
+    expect(statements).not.toContain(added.statement);
+    expect(statements).not.toContain(intended.statement);
+  });
+  it("returns an agent's merge for one item to the Merged card without saving, and shows a failed run with Try again", async () => {
+    mount(conflict);
+    fireEvent.click(
+      await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
+    );
+    const item = screen.getByRole("group", { name: "Name" });
+    fireEvent.click(within(item).getByRole("button", { name: "Ask agent" }));
+    fireEvent.click(screen.getByText("Launch merge of Name"));
+    const panel = await screen.findByTestId(
+      "proposal-reconciliation-agent-panel",
+    );
+    expect(panel).toHaveTextContent("Ask agent");
+    await waitFor(() =>
+      expect(panel).toHaveTextContent(
+        "Conversation merge-conversation for merge-session",
+      ),
+    );
+    expect(
+      within(item).getByTestId("resolution-agent-status"),
+    ).toHaveTextContent("An agent is merging this item");
+    expect(
+      within(item).getByRole("button", { name: "Ask agent" }),
+    ).toBeDisabled();
+
+    act(() =>
+      agentMessages.write([
+        {
+          id: "merge-1",
+          type: "SYSTEM",
+          status: "OPEN",
+          data: {
+            type: "AGENT",
+            response: "Merged version ready in the editor.",
+            proposalItemMerge: { path: "name", value: "Agent name" },
+          },
+        },
+      ]),
+    );
+    const merged = await within(item).findByRole("radio", {
+      name: "Use merged",
+    });
+    expect(merged).toBeChecked();
+    expect(item).toHaveTextContent("Agent name");
+    expect(item).toHaveTextContent("Current name");
+    expect(item).toHaveTextContent("Future name");
+
+    // A revised merge from the same conversation replaces the Merged card.
+    act(() =>
+      agentMessages.write([
+        ...agentMessages.read(),
+        {
+          id: "merge-2",
+          type: "SYSTEM",
+          status: "OPEN",
+          data: {
+            type: "AGENT",
+            response: "Merged version ready in the editor.",
+            proposalItemMerge: { path: "name", value: "Revised agent name" },
+          },
+        },
+      ]),
+    );
+    await waitFor(() => expect(item).toHaveTextContent("Revised agent name"));
+
+    act(() =>
+      agentMessages.write([
+        ...agentMessages.read(),
+        {
+          id: "failed-turn",
+          type: "SYSTEM",
+          status: "FAILED",
+          data: { type: "ERROR", response: "The provider stopped." },
+        },
+      ]),
+    );
+    const failure = await within(item).findByTestId("resolution-agent-failed");
+    expect(failure).toHaveTextContent("The provider stopped.");
+    // The earlier merge stays chosen.
+    expect(
+      within(item).getByRole("radio", { name: "Use merged" }),
+    ).toBeChecked();
+    fireEvent.click(within(failure).getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("Launch merge of Name")).toBeVisible();
+    fireEvent.click(
+      within(screen.getByTestId("proposal-agent-fix-confirm")).getByText(
+        "Cancel",
+      ),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cancel", exact: true }),
+    );
+    expect(
+      screen.queryByTestId("proposal-reconciliation-agent-panel"),
+    ).toBeNull();
+    expect(
+      proposalsClient.createProposalReconciliationCandidate,
+    ).not.toHaveBeenCalled();
+    // Cancel discarded the merge: the editor starts from the saved proposal again.
+    fireEvent.click(screen.getByTestId("proposal-reconciliation-edit-by-hand"));
+    expect(screen.queryByRole("radio", { name: "Use merged" })).toBeNull();
+  });
+  it("keeps a hand edit when the agent asked about the same item answers later", async () => {
+    mount(conflict);
+    fireEvent.click(
+      await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
+    );
+    const item = screen.getByRole("group", { name: "Name" });
+    fireEvent.click(within(item).getByRole("button", { name: "Ask agent" }));
+    fireEvent.click(screen.getByText("Launch merge of Name"));
+    fireEvent.click(within(item).getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Merged content"), {
+      target: { value: "My own name" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(item).queryByTestId("resolution-agent-status")).toBeNull();
+    act(() =>
+      agentMessages.write([
+        {
+          id: "late",
+          type: "SYSTEM",
+          status: "OPEN",
+          data: {
+            type: "AGENT",
+            response: "Merged version ready in the editor.",
+            proposalItemMerge: { path: "name", value: "Agent name" },
+          },
+        },
+      ]),
+    );
+    expect(item).toHaveTextContent("My own name");
+    expect(item).not.toHaveTextContent("Agent name");
   });
   it("offers only the item type's own statuses plus Archived when resolving a status", async () => {
     const statusBasis = {
@@ -1156,7 +1452,7 @@ describe("same-page staged recovery", () => {
       expect(screen.queryByTestId(testId)).toBeNull();
     }
     expect(screen.queryByText("Approve displayed revision")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Use current" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Use current" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Cancel", exact: true }),
     );
@@ -1166,9 +1462,7 @@ describe("same-page staged recovery", () => {
     expect(screen.getByTestId("proposal-reconciliation-stages")).toBeVisible();
     expect(screen.queryByText("Approve displayed revision")).toBeNull();
     fireEvent.click(screen.getByTestId("proposal-reconciliation-edit-by-hand"));
-    expect(
-      screen.getByRole("button", { name: "Keep proposal" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "Use proposal" })).toBeChecked();
     expect(
       proposalsClient.createProposalReconciliationCandidate,
     ).not.toHaveBeenCalled();
@@ -1211,7 +1505,7 @@ it("saves a manually edited design-document status without a work-item definitio
     await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-  fireEvent.change(screen.getByLabelText("Proposed content"), {
+  fireEvent.change(screen.getByLabelText("Merged content"), {
     target: { value: "ARCHIVED" },
   });
   expect(screen.getByRole("button", { name: "Save edit" })).toBeEnabled();
