@@ -115,6 +115,7 @@ describe('GitHub webhook ingestion boundary', () => {
       {} as ArtifactService,
       prisma as unknown as PrismaService,
       publisher as unknown as DomainEventPublisher,
+      undefined!,
     );
     const integrations = new Map([
       [integrationA.id, integrationA],
@@ -215,9 +216,7 @@ describe('GitHub webhook ingestion boundary', () => {
       headSha: 'abc123',
       baseSha: 'def456',
     });
-    expect(firstOutboxPayload.pullRequest).toEqual(
-      firstInboxEvent.pullRequest,
-    );
+    expect(firstOutboxPayload.pullRequest).toEqual(firstInboxEvent.pullRequest);
   });
 
   it('isolates the same repository and delivery identity between projects', async () => {

@@ -1,4 +1,5 @@
 import { OrganizationGuard } from '../../auth/guards/organization.guard';
+import { GitHubAppSetupService } from '../../services/integrations/github-app-setup.service';
 import { ProjectAccessGuard } from '../../auth/guards/project-access.guard';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
@@ -72,6 +73,10 @@ describe('IntegrationController', () => {
             testConnection: jest.fn(),
             storeGitHubOAuthTokens: jest.fn(),
           },
+        },
+        {
+          provide: GitHubAppSetupService,
+          useValue: { resumePending: jest.fn() },
         },
         {
           provide: ConnectionTestService,
@@ -620,6 +625,7 @@ describe('IntegrationController', () => {
         'org-1' as OrganizationId,
         'project-1' as ProjectId,
         'integration-1' as IntegrationId,
+        'user-1' as UserId,
       );
 
       expect(
@@ -668,6 +674,7 @@ describe('IntegrationController', () => {
         'org-1' as OrganizationId,
         'project-1' as ProjectId,
         'integration-1' as IntegrationId,
+        'user-1' as UserId,
       );
 
       expect(integrationService.updateConnectionStatus).toHaveBeenCalledWith(

@@ -20,6 +20,10 @@ import { GitHubWebhookService } from 'src/services/integrations/github-webhook.s
 import { IntegrationService } from 'src/services/integrations/integration.service';
 import { GitHubOAuthService } from 'src/services/integrations/github-oauth.service';
 import { GitHubRepositoryService } from 'src/services/integrations/github-repository.service';
+import { GitHubAppClient } from 'src/services/integrations/github-app.client';
+import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
+import { GitHubAppSetupService } from 'src/services/integrations/github-app-setup.service';
+import { GitHubAppCallbackController } from '../controllers/github-app-callback.controller';
 
 @Module({
   imports: [
@@ -29,7 +33,7 @@ import { GitHubRepositoryService } from 'src/services/integrations/github-reposi
     CoreDomainModule,
     HttpModule,
   ],
-  controllers: [IntegrationController],
+  controllers: [IntegrationController, GitHubAppCallbackController],
   providers: [
     // Existing services
     IntegrationService,
@@ -38,6 +42,9 @@ import { GitHubRepositoryService } from 'src/services/integrations/github-reposi
     GitHubWebhookService,
     GitHubOAuthService,
     GitHubRepositoryService,
+    GitHubAppClient,
+    GitHubCredentialService,
+    GitHubAppSetupService,
     KeyProviderFactory,
     UserSuggestionService,
 
@@ -49,6 +56,7 @@ import { GitHubRepositoryService } from 'src/services/integrations/github-reposi
     SyncIntegrationProcessor,
   ],
   exports: [
+    GitHubCredentialService,
     IntegrationService,
     ConnectionTestService,
     ConfigEncryptionService,

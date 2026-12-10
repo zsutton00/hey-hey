@@ -1,4 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { GitHubAppClient } from 'src/services/integrations/github-app.client';
+import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -89,6 +91,8 @@ function setup(
     integrations as unknown as IntegrationService,
     new GitHubPullRequestSourceService(github.factory),
     new GitHubIssueSourceService(github.factory),
+    // Legacy connections read with their stored token and never call the app.
+    new GitHubCredentialService({} as GitHubAppClient),
   );
 
   return { service, github, externalRecords, integrations };

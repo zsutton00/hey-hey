@@ -876,6 +876,23 @@ export class UnifiedApiClient {
     return this.clients.integrations.getExternalRecordCurrentSource(...args);
   }
 
+  // GitHub App setup methods
+  startGitHubAppSetup(
+    ...args: Parameters<IntegrationsApi["startGitHubAppSetup"]>
+  ) {
+    return this.clients.integrations.startGitHubAppSetup(...args);
+  }
+
+  getGitHubAppSetup(...args: Parameters<IntegrationsApi["getGitHubAppSetup"]>) {
+    return this.clients.integrations.getGitHubAppSetup(...args);
+  }
+
+  completeGitHubAppSetup(
+    ...args: Parameters<IntegrationsApi["completeGitHubAppSetup"]>
+  ) {
+    return this.clients.integrations.completeGitHubAppSetup(...args);
+  }
+
   // GitHub Integration Repository methods
   listGitHubRepositories(
     ...args: Parameters<IntegrationsApi["listGitHubRepositories"]>

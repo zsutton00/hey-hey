@@ -13,13 +13,16 @@ import {
   IntegrationType,
   IntegrationState,
   IntegrationConnectionStatus,
+  GitHubIntegrationConfig,
 } from '@hey-hey/contracts/api/models';
 import { IntegrationId, ProjectId, OrganizationId, UserId } from '../../types';
 import { GitHubWebhookService } from './github-webhook.service';
 import {
+  gitHubAppClientCredentials,
   GitHubOAuthService,
   GitHubOAuthSettingMissingError,
   GitHubTokenRefreshRejectedError,
+  GitHubTokenRevocationError,
 } from './github-oauth.service';
 import { ExecutionContext } from '../../types/execution-context';
 import {
@@ -37,6 +40,7 @@ import {
   IntegrationUnavailableException,
   IntegrationUnavailableReason,
 } from './integration-unavailable.exception';
+import { isGitHubAppConfig } from './github-credential.service';
 
 /** Same 400 and message as before; typed so the scoped read can name the reason. */
 export class GitHubRefreshTokenRequiredException extends BadRequestException {
@@ -63,6 +67,29 @@ function toCredentialFailure(error: unknown): IntegrationUnavailableException {
       ? { missingSetting: error.setting }
       : {}),
   });
+}
+
+/**
+ * Fields only the verified GitHub App setup may write. Accepting them from a client would let it
+ * bind an installation and repositories nobody confirmed it can access.
+ */
+const SERVER_OWNED_GITHUB_CONFIG = [
+  'connectionKind',
+  'installationId',
+  'installationAccount',
+  'repositories',
+  'githubUser',
+  'pendingReason',
+  'pendingKnownInstallationIds',
+  'setupUserId',
+] satisfies (keyof GitHubIntegrationConfig)[];
+
+function withoutServerOwnedFields(config: object): object {
+  const values: GitHubIntegrationConfig = { ...config };
+  for (const field of SERVER_OWNED_GITHUB_CONFIG) {
+    delete values[field];
+  }
+  return values;
 }
 
 @Injectable()
@@ -116,7 +143,9 @@ export class IntegrationService {
     // Encrypt sensitive fields in config
     const configWithWebhookSecret =
       createIntegrationDto.type === IntegrationType.Github
-        ? this.ensureGitHubWebhookSecret(createIntegrationDto.config)
+        ? this.ensureGitHubWebhookSecret(
+            withoutServerOwnedFields(createIntegrationDto.config),
+          )
         : createIntegrationDto.config;
     const encryptedConfig = await this.configEncryptionService.encryptConfig(
       configWithWebhookSecret,
@@ -423,7 +452,9 @@ export class IntegrationService {
     if (updateIntegrationDto.description !== undefined) {
       updateData.description = updateIntegrationDto.description;
     }
-    if (updateIntegrationDto.config !== undefined) {
+    // A GitHub App connection's config is entirely server-written.
+    const isAppConnection = isGitHubAppConfig(existingIntegration.config);
+    if (updateIntegrationDto.config !== undefined && !isAppConnection) {
       let updatedConfig = updateIntegrationDto.config;
       if (existingIntegration.type === IntegrationType.Github) {
         const existingConfig = await this.configEncryptionService.decryptConfig(
@@ -433,7 +464,7 @@ export class IntegrationService {
         );
         updatedConfig = this.ensureGitHubWebhookSecret({
           ...existingConfig,
-          ...updateIntegrationDto.config,
+          ...withoutServerOwnedFields(updateIntegrationDto.config),
         });
       }
       const encryptedConfig = await this.configEncryptionService.encryptConfig(
@@ -458,7 +489,7 @@ export class IntegrationService {
       },
     });
 
-    if (integration.type === IntegrationType.Github) {
+    if (integration.type === IntegrationType.Github && !isAppConnection) {
       await this.refreshWebhookRegistration(integration);
     }
 
@@ -490,6 +521,7 @@ export class IntegrationService {
 
     // Clean up webhook before soft delete
     await this.cleanupWebhookForIntegration(existingIntegration);
+    await this.revokeAppUserToken(existingIntegration);
 
     // Soft delete
     const integration = await this.prisma.integration.update({
@@ -598,7 +630,8 @@ export class IntegrationService {
       updateData.lastSuccessfulSync = new Date();
       updateData.errorMessage = null;
     } else if (
-      connectionStatus === IntegrationConnectionStatus.Error &&
+      (connectionStatus === IntegrationConnectionStatus.Error ||
+        connectionStatus === IntegrationConnectionStatus.Disconnected) &&
       errorMessage
     ) {
       updateData.errorMessage = errorMessage;
@@ -608,6 +641,139 @@ export class IntegrationService {
       where: { id: integrationId },
       data: updateData,
     });
+  }
+
+  /** Stores a connection whose config the server built, for example from a verified setup. */
+  async writeGitHubConnection(
+    integration: Integration,
+    config: GitHubIntegrationConfig,
+    connectionStatus: IntegrationConnectionStatus,
+  ): Promise<IntegrationResponseDto> {
+    const updated = await this.prisma.integration.update({
+      where: { id: integration.id },
+      data: await this.gitHubConnectionData(
+        integration,
+        config,
+        connectionStatus,
+      ),
+    });
+
+    return this.mapToDto(updated);
+  }
+
+  /**
+   * Marks a connection as waiting on GitHub, unless its config changed or it was deleted
+   * since it was read. Returns whether it was written.
+   */
+  async writePendingGitHubConnection(
+    integration: Integration,
+    config: GitHubIntegrationConfig,
+  ): Promise<boolean> {
+    const { count } = await this.prisma.integration.updateMany({
+      where: {
+        id: integration.id,
+        deletedAt: null,
+        config: { equals: integration.config as Prisma.InputJsonValue },
+      },
+      data: await this.gitHubConnectionData(
+        integration,
+        config,
+        IntegrationConnectionStatus.Pending,
+      ),
+    });
+
+    return count > 0;
+  }
+
+  private async gitHubConnectionData(
+    integration: Integration,
+    config: GitHubIntegrationConfig,
+    connectionStatus: IntegrationConnectionStatus,
+  ) {
+    const encryptedConfig = await this.configEncryptionService.encryptConfig(
+      config,
+      IntegrationType.Github,
+      integration.organizationId as OrganizationId,
+    );
+
+    return {
+      config: encryptedConfig as Prisma.InputJsonValue,
+      state: IntegrationState.Active,
+      connectionStatus,
+      lastConnectionCheck: new Date(),
+      errorMessage: null,
+    };
+  }
+
+  async setPrimaryConnectedRepository(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    integrationId: IntegrationId,
+    fullName: string,
+  ): Promise<IntegrationResponseDto> {
+    const integration = await this.prisma.integration.findFirst({
+      where: { id: integrationId, projectId, organizationId, deletedAt: null },
+    });
+    if (!integration) {
+      throw new NotFoundException(`Integration ${integrationId} not found`);
+    }
+
+    const config = (await this.configEncryptionService.decryptConfig(
+      integration.config as object,
+      IntegrationType.Github,
+      organizationId,
+    )) as GitHubIntegrationConfig;
+    const repository = config.repositories?.find(
+      (candidate) => candidate.fullName === fullName,
+    );
+    if (!repository) {
+      throw new BadRequestException(
+        'Repository is not connected to this project',
+      );
+    }
+
+    return this.writeGitHubConnection(
+      integration,
+      {
+        ...config,
+        repositoryUrl: repository.url,
+        primaryRepository: {
+          fullName: repository.fullName,
+          owner: repository.owner,
+          defaultBranch: repository.defaultBranch,
+        },
+      },
+      integration.connectionStatus as IntegrationConnectionStatus,
+    );
+  }
+
+  /** Only this connection's token; the installation may serve other projects. */
+  private async revokeAppUserToken(integration: Integration): Promise<void> {
+    if (!isGitHubAppConfig(integration.config)) {
+      return;
+    }
+
+    try {
+      const { token } = (await this.configEncryptionService.decryptConfig(
+        integration.config as object,
+        IntegrationType.Github,
+        integration.organizationId as OrganizationId,
+      )) as GitHubIntegrationConfig;
+      if (token) {
+        await this.githubOAuthService.revokeUserToken(
+          token,
+          gitHubAppClientCredentials(),
+        );
+      }
+    } catch (error) {
+      this.logger.warn('Could not revoke a disconnected GitHub user token', {
+        integrationId: integration.id,
+        ...describeSafeError(error),
+        ...(error instanceof GitHubTokenRevocationError
+          ? { providerStatus: error.status }
+          : {}),
+      });
+    }
   }
 
   async storeGitHubOAuthTokens(
@@ -643,6 +809,12 @@ export class IntegrationService {
     if (integration.type !== IntegrationType.Github) {
       throw new BadRequestException(
         'OAuth token storage is only supported for GitHub integrations',
+      );
+    }
+
+    if (isGitHubAppConfig(integration.config)) {
+      throw new BadRequestException(
+        'This connection uses the GitHub App. Reconnect it from the project.',
       );
     }
 
@@ -765,6 +937,13 @@ export class IntegrationService {
       integration.organizationId as OrganizationId,
     )) as Record<string, unknown>;
 
+    // A connected GitHub App reads with installation tokens, so a lapsed user authorization
+    // must not stop reads. Only a connection awaiting approval still needs the user token.
+    const isAppConnection = isGitHubAppConfig(decryptedConfig);
+    if (isAppConnection && !decryptedConfig.pendingReason) {
+      return integration;
+    }
+
     const tokenExpiresAt =
       typeof decryptedConfig.tokenExpiresAt === 'string'
         ? decryptedConfig.tokenExpiresAt
@@ -792,8 +971,12 @@ export class IntegrationService {
     }
 
     try {
-      const refreshed =
-        await this.githubOAuthService.refreshAccessToken(refreshToken);
+      const refreshed = isAppConnection
+        ? await this.githubOAuthService.refreshAccessToken(
+            refreshToken,
+            gitHubAppClientCredentials(),
+          )
+        : await this.githubOAuthService.refreshAccessToken(refreshToken);
 
       const updatedConfig = {
         ...decryptedConfig,
@@ -819,7 +1002,9 @@ export class IntegrationService {
         where: { id: integration.id },
         data: {
           config: encryptedConfig as Prisma.InputJsonValue,
-          connectionStatus: IntegrationConnectionStatus.Connected,
+          connectionStatus: isAppConnection
+            ? IntegrationConnectionStatus.Pending
+            : IntegrationConnectionStatus.Connected,
           lastConnectionCheck: new Date(),
           errorMessage: null,
         },

@@ -613,6 +613,20 @@ export const KEYS = {
       disconnectConfirmMessage:
         "integrations.github.disconnectConfirmMessage" as const,
       tokenExpiredWarning: "integrations.github.tokenExpiredWarning" as const,
+      installationAccount: "integrations.github.installationAccount" as const,
+      connectedRepositories:
+        "integrations.github.connectedRepositories" as const,
+      chooseRepositories: "integrations.github.chooseRepositories" as const,
+      installation: "integrations.github.installation" as const,
+      installElsewhere: "integrations.github.installElsewhere" as const,
+      connectRepositories: "integrations.github.connectRepositories" as const,
+      repositoryLimit: "integrations.github.repositoryLimit" as const,
+      pendingApproval: "integrations.github.pendingApproval" as const,
+      pendingApprovalUnnamed:
+        "integrations.github.pendingApprovalUnnamed" as const,
+      checkAgain: "integrations.github.checkAgain" as const,
+      setupFailed: "integrations.github.setupFailed" as const,
+      connectAgain: "integrations.github.connectAgain" as const,
     },
     jira: {
       configuration: "integrations.jira.configuration" as const,

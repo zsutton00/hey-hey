@@ -9951,6 +9951,199 @@ paths:
   # =============================================
   # Integration Routes
   # =============================================
+  /organizations/{organizationId}/projects/{projectId}/integrations/github/app/setup-attempts:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Start connecting a project through the GitHub App
+      operationId: startGitHubAppSetup
+      tags: [Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GitHubAppSetupStartDto"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/GitHubAppSetupStartResponse"
+        "400":
+          description: Invalid or expired setup request
+        "401":
+          description: Unauthorized - Invalid or missing authentication token
+        "403":
+          description: The setup request or a selected repository is not authorized for this user
+        "404":
+          description: Integration or project not found
+        "502":
+          description: GitHub could not be reached or refused the request
+
+  /organizations/{organizationId}/projects/{projectId}/integrations/github/app/setup-attempts/{attemptId}/repositories:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: attemptId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: installationId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+    get:
+      summary: List the repositories a user can connect in a GitHub App setup
+      operationId: getGitHubAppSetup
+      tags: [Integrations]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/GitHubAppSetupState"
+        "400":
+          description: Invalid or expired setup request
+        "401":
+          description: Unauthorized - Invalid or missing authentication token
+        "403":
+          description: The setup request or a selected repository is not authorized for this user
+        "404":
+          description: Integration or project not found
+        "502":
+          description: GitHub could not be reached or refused the request
+
+  /organizations/{organizationId}/projects/{projectId}/integrations/github/app/setup-attempts/{attemptId}/complete:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: attemptId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Connect the chosen repositories to the project
+      operationId: completeGitHubAppSetup
+      tags: [Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteGitHubAppSetupDto"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/IntegrationResponseDto"
+        "400":
+          description: Invalid or expired setup request
+        "401":
+          description: Unauthorized - Invalid or missing authentication token
+        "403":
+          description: The setup request or a selected repository is not authorized for this user
+        "404":
+          description: Integration or project not found
+        "502":
+          description: GitHub could not be reached or refused the request
+
+  /integrations/github/callback:
+    get:
+      summary: GitHub App user authorization return
+      description: Fixed callback shared by every project. Records nothing; redirects to the project with a new setup ID.
+      operationId: githubAppSetupCallback
+      tags: [Integrations]
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: installation_id
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: setup_action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to GitHub or back to the application
+          headers:
+            Location:
+              schema:
+                type: string
+
   /organizations/{organizationId}/projects/{projectId}/integrations/github/authorize:
     parameters:
       - name: organizationId
@@ -28519,6 +28712,14 @@ components:
       $ref: "../schemas/integrations.yaml#/IntegrationConnectionStatus"
     IntegrationTargetType:
       $ref: "../schemas/integrations.yaml#/IntegrationTargetType"
+    GitHubAppSetupStartDto:
+      $ref: "../schemas/integrations.yaml#/GitHubAppSetupStartDto"
+    GitHubAppSetupStartResponse:
+      $ref: "../schemas/integrations.yaml#/GitHubAppSetupStartResponse"
+    GitHubAppSetupState:
+      $ref: "../schemas/integrations.yaml#/GitHubAppSetupState"
+    CompleteGitHubAppSetupDto:
+      $ref: "../schemas/integrations.yaml#/CompleteGitHubAppSetupDto"
     GitHubIntegrationConfig:
       $ref: "../schemas/integrations.yaml#/GitHubIntegrationConfig"
     JiraIntegrationConfig:
@@ -31811,6 +32012,8 @@ components:
       $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpState"
     TaskMonitorFollowUpEvidence:
       $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpEvidence"
+    TaskMonitorFollowUpAddedEvidence:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpAddedEvidence"
     TaskMonitorFollowUpRejectionCode:
       $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpRejectionCode"
     WorkItemSectionRevisionConflictCode:

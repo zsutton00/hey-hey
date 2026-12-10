@@ -1,5 +1,6 @@
 import { ProjectAccessGuard } from '../../auth/guards/project-access.guard';
 /* eslint-disable @typescript-eslint/unbound-method */
+import { GitHubAppSetupService } from '../../services/integrations/github-app-setup.service';
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import * as request from 'supertest';
@@ -36,6 +37,10 @@ describe('GitHub OAuth Integration Callback (Integration Test)', () => {
             parseState: jest.fn(),
             exchangeCodeForToken: jest.fn(),
           },
+        },
+        {
+          provide: GitHubAppSetupService,
+          useValue: { resumePending: jest.fn() },
         },
         {
           provide: ConnectionTestService,

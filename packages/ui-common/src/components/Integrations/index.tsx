@@ -1,1 +1,1 @@
-export { GitHubIntegrationForm } from "./components";
+export { GitHubAppSetupDialog, GitHubIntegrationForm } from "./components";

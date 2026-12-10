@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { inspect } from 'node:util';
 import { INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -25,6 +26,8 @@ import { GitHubIssueSourceService } from 'src/services/external-records/github-i
 import { openedIssuePayload } from 'src/services/external-records/__tests__/github-issue.fixture';
 import { ConfigEncryptionService } from 'src/services/config-encryption.service';
 import { GitHubOAuthService } from 'src/services/integrations/github-oauth.service';
+import { GitHubAppClient } from 'src/services/integrations/github-app.client';
+import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
 import { IntegrationService } from 'src/services/integrations/integration.service';
 import { ExternalRecordController } from '../external-record.controller';
 import { ExternalRecordService } from '../external-record.service';
@@ -69,6 +72,8 @@ async function appFor(outcome: GitHubReadOutcome, options: AppOptions = {}) {
     controllers: [ExternalRecordController],
     providers: [
       ExternalRecordCurrentSourceService,
+      GitHubCredentialService,
+      GitHubAppClient,
       GitHubPullRequestSourceService,
       GitHubIssueSourceService,
       {
@@ -289,6 +294,48 @@ describe('GET external-records/:id/current-source through the production filter'
       expect(response.body).toEqual(expectedBody);
     },
   );
+
+  it('reads a GitHub App connection with an installation token for its repositories', async () => {
+    const environment = { ...process.env };
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    process.env.GITHUB_APP_ID = '42';
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey;
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ token: 'installation-token' })),
+      );
+    app = await appFor(
+      { kind: 'success', data: mergedPullRequestPayload },
+      {
+        integrations: {
+          findActiveGitHubIntegrationForRead: jest.fn().mockResolvedValue({
+            id: 'integration-1',
+            config: {
+              connectionKind: 'github_app',
+              installationId: 100,
+              repositories: [{ id: 5 }],
+              token: 'user-token',
+            },
+          }),
+        },
+      },
+    );
+
+    const response = await request(app.getHttpServer()).get(url);
+
+    expect(response.status).toBe(200);
+    expect(lastGitHub.factory).toHaveBeenCalledWith('installation-token');
+    expect(JSON.parse(String(fetchSpy.mock.calls[0]![1]!.body))).toMatchObject({
+      repository_ids: [5],
+    });
+    fetchSpy.mockRestore();
+    process.env = environment;
+  });
 
   it('accepts a link whose owner and repository differ only in case', async () => {
     app = await appFor({

@@ -38,9 +38,49 @@ export class GitHubTokenRefreshRejectedError extends Error {
   }
 }
 
-/** This deployment has not set a value the GitHub OAuth app needs. */
+export type GitHubSetting =
+  | 'GITHUB_CLIENT_ID'
+  | 'GITHUB_CLIENT_SECRET'
+  | 'GITHUB_APP_ID'
+  | 'GITHUB_APP_PRIVATE_KEY'
+  | 'GITHUB_APP_CLIENT_ID'
+  | 'GITHUB_APP_CLIENT_SECRET'
+  | 'GITHUB_APP_SLUG'
+  | 'API_BASE_URL'
+  | 'APP_BASE_URL';
+
+export class GitHubTokenRevocationError extends Error {
+  constructor(readonly status: number) {
+    super(`GitHub token revocation failed with status ${status}`);
+    this.name = 'GitHubTokenRevocationError';
+  }
+}
+
+/** Client credentials of one GitHub app registration. */
+export interface GitHubClientCredentials {
+  clientId: string;
+  clientSecret: string;
+}
+
+export function requireGitHubSetting(setting: GitHubSetting): string {
+  const value = process.env[setting];
+  if (!value) {
+    throw new GitHubOAuthSettingMissingError(setting);
+  }
+  return value;
+}
+
+/** The registration of the GitHub App, as opposed to the legacy OAuth App. */
+export function gitHubAppClientCredentials(): GitHubClientCredentials {
+  return {
+    clientId: requireGitHubSetting('GITHUB_APP_CLIENT_ID'),
+    clientSecret: requireGitHubSetting('GITHUB_APP_CLIENT_SECRET'),
+  };
+}
+
+/** This deployment has not set a value GitHub integration needs. */
 export class GitHubOAuthSettingMissingError extends Error {
-  constructor(readonly setting: 'GITHUB_CLIENT_ID' | 'GITHUB_CLIENT_SECRET') {
+  constructor(readonly setting: GitHubSetting) {
     super(`${setting} is required`);
     this.name = 'GitHubOAuthSettingMissingError';
   }
@@ -116,6 +156,7 @@ export class GitHubOAuthService {
   async exchangeCodeForToken(
     code: string,
     redirectUri: string,
+    credentials: GitHubClientCredentials = this.oauthAppCredentials(),
   ): Promise<GitHubOAuthTokenResponse> {
     const response = await fetch(this.tokenUrl, {
       method: 'POST',
@@ -124,8 +165,8 @@ export class GitHubOAuthService {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
-        client_id: this.getClientId(),
-        client_secret: this.getClientSecret(),
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
         code,
         redirect_uri: redirectUri,
       }),
@@ -164,6 +205,7 @@ export class GitHubOAuthService {
 
   async refreshAccessToken(
     refreshToken: string,
+    credentials: GitHubClientCredentials = this.oauthAppCredentials(),
   ): Promise<GitHubOAuthTokenResponse> {
     const response = await fetch(this.tokenUrl, {
       method: 'POST',
@@ -172,8 +214,8 @@ export class GitHubOAuthService {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
-        client_id: this.getClientId(),
-        client_secret: this.getClientSecret(),
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
       }),
@@ -214,6 +256,31 @@ export class GitHubOAuthService {
     };
   }
 
+  /** Revokes one user token and leaves the installation and other tokens in place. */
+  async revokeUserToken(
+    token: string,
+    credentials: GitHubClientCredentials,
+  ): Promise<void> {
+    const basic = Buffer.from(
+      `${credentials.clientId}:${credentials.clientSecret}`,
+    ).toString('base64');
+    const response = await fetch(
+      `https://api.github.com/applications/${credentials.clientId}/token`,
+      {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Basic ${basic}`,
+          'User-Agent': 'HeyHey-GitHub-App',
+        },
+        body: JSON.stringify({ access_token: token }),
+      },
+    );
+    if (!response.ok) {
+      throw new GitHubTokenRevocationError(response.status);
+    }
+  }
+
   private signState(encodedPayload: string): string {
     return crypto
       .createHmac('sha256', this.getClientSecret())
@@ -221,19 +288,18 @@ export class GitHubOAuthService {
       .digest('base64url');
   }
 
+  private oauthAppCredentials(): GitHubClientCredentials {
+    return {
+      clientId: this.getClientId(),
+      clientSecret: this.getClientSecret(),
+    };
+  }
+
   private getClientId(): string {
-    const clientId = process.env.GITHUB_CLIENT_ID;
-    if (!clientId) {
-      throw new GitHubOAuthSettingMissingError('GITHUB_CLIENT_ID');
-    }
-    return clientId;
+    return requireGitHubSetting('GITHUB_CLIENT_ID');
   }
 
   private getClientSecret(): string {
-    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    if (!clientSecret) {
-      throw new GitHubOAuthSettingMissingError('GITHUB_CLIENT_SECRET');
-    }
-    return clientSecret;
+    return requireGitHubSetting('GITHUB_CLIENT_SECRET');
   }
 }

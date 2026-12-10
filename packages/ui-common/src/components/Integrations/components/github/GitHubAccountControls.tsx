@@ -16,10 +16,7 @@ import ReconnectIcon from "@mui/icons-material/Refresh";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../../i18n/keys";
 import { useIntegrationService } from "../../../../hooks/useIntegrationService";
-import type {
-  UpdateIntegrationDto,
-  GitHubIntegrationConfig,
-} from "../../../../api";
+import { useStartGitHubAppSetup } from "./useStartGitHubAppSetup";
 
 interface GitHubAccountControlsProps {
   organizationId: string;
@@ -32,7 +29,7 @@ interface GitHubAccountControlsProps {
 
 /**
  * Controls for managing GitHub OAuth connection including
- * disconnect (clear tokens) and reconnect (re-initiate OAuth) actions.
+ * disconnect (remove from this project) and reconnect actions.
  */
 export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
   organizationId,
@@ -43,7 +40,12 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
   onError,
 }) => {
   const { t } = useTranslation();
-  const { updateIntegration } = useIntegrationService();
+  const { deleteIntegration } = useIntegrationService();
+  const reconnect = useStartGitHubAppSetup(
+    organizationId,
+    projectId,
+    integrationId,
+  );
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [
     showDisconnectDialog,
@@ -57,20 +59,7 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
     setError(null);
 
     try {
-      // Clear OAuth tokens from integration config
-      const updateData: UpdateIntegrationDto = {
-        config: {
-          type: "GITHUB",
-          token: undefined,
-          refreshToken: undefined,
-          tokenExpiresAt: undefined,
-          refreshTokenExpiresAt: undefined,
-          scope: undefined,
-          tokenType: undefined,
-        } as GitHubIntegrationConfig,
-      };
-
-      await updateIntegration(projectId, integrationId, updateData);
+      await deleteIntegration(projectId, integrationId);
       setShowDisconnectDialog(false);
       onDisconnectSuccess?.();
     } catch (err: unknown) {
@@ -83,12 +72,6 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
     } finally {
       setIsDisconnecting(false);
     }
-  };
-
-  const handleReconnect = () => {
-    // Redirect to authorize endpoint for reconnection
-    const apiUrl = `${window.location.origin}/api/v1/organizations/${organizationId}/projects/${projectId}/integrations/github/authorize?integrationId=${integrationId}`;
-    window.location.href = apiUrl;
   };
 
   return (
@@ -108,7 +91,7 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
             <Button
               variant="outlined"
               startIcon={<ReconnectIcon />}
-              onClick={handleReconnect}
+              onClick={reconnect.start}
               disabled={isDisconnecting}
             >
               {t(KEYS.integrations.github.reconnect)}
@@ -118,16 +101,16 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
           <Button
             variant="outlined"
             startIcon={<ReconnectIcon />}
-            onClick={handleReconnect}
+            onClick={reconnect.start}
           >
             {t(KEYS.integrations.github.reconnect)}
           </Button>
         )}
       </Box>
 
-      {error && (
+      {(error ?? reconnect.error) && (
         <Alert severity="error" sx={{ mt: 2 }}>
-          {error}
+          {error ?? reconnect.error}
         </Alert>
       )}
 

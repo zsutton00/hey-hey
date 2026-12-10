@@ -15,12 +15,17 @@ import {
   Priority,
   IssueData,
   GitHubWebhookAcceptedEvent,
+  IntegrationConnectionStatus,
 } from '@hey-hey/contracts/api/models';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ArtifactService } from '../../services/artifacts/artifact.service';
 import { ConfigEncryptionService } from '../../services/config-encryption.service';
 import { SuggestedUser } from '../../services/user-suggestion.service';
+import {
+  GitHubCredentialService,
+  isGitHubAppConfig,
+} from '../../services/integrations/github-credential.service';
 import { OrganizationId, ProjectId } from '../../types';
 import {
   GitHubGraphQLIssue,
@@ -71,6 +76,7 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     private readonly artifactTypedService: ArtifactService,
     private readonly prisma: PrismaService,
     private readonly domainEventPublisher: DomainEventPublisher,
+    private readonly credentials: GitHubCredentialService,
   ) {
     super();
   }
@@ -84,6 +90,17 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     organizationId: OrganizationId,
   ): Promise<ConnectionTestResult> {
     try {
+      // An installation token has no user to ask about, so check what it can reach.
+      if (isGitHubAppConfig(config)) {
+        const health = await this.credentials.checkAppConnection(config);
+        const connected =
+          health.connectionStatus === IntegrationConnectionStatus.Connected;
+        return {
+          connected,
+          error: connected ? undefined : health.message,
+        };
+      }
+
       const decryptedConfig = await this.getDecryptedConfig(
         config,
         organizationId,
@@ -150,7 +167,15 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
 
     let repositories: GitHubRepository[] = [];
 
-    if (integration.targetType === IntegrationTargetType.ORGANIZATION) {
+    if (isGitHubAppConfig(integration.config)) {
+      const { repositories: connected = [] } =
+        integration.config as GitHubIntegrationConfig;
+      repositories = connected.map(({ owner, fullName }) => ({
+        owner,
+        repo: fullName.slice(owner.length + 1),
+        fullName,
+      }));
+    } else if (integration.targetType === IntegrationTargetType.ORGANIZATION) {
       this.logger.log(`Syncing GitHub organization: ${decryptedConfig.owner}`);
       repositories = await this.syncOrganization(
         graphqlWithAuth,
@@ -662,12 +687,15 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     }
 
     const gitHubConfig = decrypted as Record<string, unknown>;
-    if (typeof gitHubConfig.token !== 'string') {
+    const token = await this.credentials.readToken(
+      decrypted as GitHubIntegrationConfig,
+    );
+    if (typeof token !== 'string') {
       throw new Error('Invalid GitHub config: token must be a string');
     }
 
     const typedConfig: GitHubConfig = {
-      token: gitHubConfig.token,
+      token,
       owner: typeof gitHubConfig.owner === 'string' ? gitHubConfig.owner : '',
       repositoryUrl:
         typeof gitHubConfig.repositoryUrl === 'string'

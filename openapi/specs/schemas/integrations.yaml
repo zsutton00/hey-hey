@@ -271,10 +271,156 @@ UpdateGitHubPrimaryRepositoryDto:
       description: Full name of the repository to set as primary
       example: "octocat/api"
 
+GitHubAppSetupStartDto:
+  type: object
+  properties:
+    integrationId:
+      type: string
+      format: uuid
+      description: Connection to set up. Without it the project's GitHub connection is reused or created.
+  additionalProperties: false
+
+GitHubAppSetupStartResponse:
+  type: object
+  required: [url]
+  properties:
+    url:
+      type: string
+      format: uri
+      description: GitHub page to send the browser to
+  additionalProperties: false
+
+GitHubAppSetupState:
+  type: object
+  required: [status, integrationId, installUrl, installations, repositories]
+  properties:
+    status:
+      type: string
+      enum: [choose_repositories, pending_owner_approval]
+    integrationId:
+      type: string
+      format: uuid
+    installUrl:
+      type: string
+      format: uri
+      description: GitHub page that installs the app on another account
+    pendingOrganization:
+      type: string
+      description: Account whose owner still has to approve, when GitHub names it
+    installations:
+      type: array
+      items:
+        type: object
+        required: [id, accountLogin, accountType]
+        properties:
+          id:
+            type: integer
+            format: int64
+          accountLogin:
+            type: string
+          accountType:
+            type: string
+        additionalProperties: false
+    selectedInstallationId:
+      type: integer
+      format: int64
+    repositories:
+      type: array
+      description: Repositories the user can reach through the selected installation
+      items:
+        type: object
+        required: [id, fullName]
+        properties:
+          id:
+            type: integer
+            format: int64
+          fullName:
+            type: string
+        additionalProperties: false
+  additionalProperties: false
+
+CompleteGitHubAppSetupDto:
+  type: object
+  required: [installationId, repositoryIds]
+  properties:
+    installationId:
+      type: integer
+      format: int64
+    repositoryIds:
+      type: array
+      minItems: 1
+      maxItems: 500
+      items:
+        type: integer
+        format: int64
+  additionalProperties: false
+
 # Integration Config Schemas
 GitHubIntegrationConfig:
   type: object
   properties:
+    connectionKind:
+      type: string
+      enum: [oauth_app, github_app]
+      description: How this connection was set up; a missing value means oauth_app. Set by the server.
+    installationId:
+      type: integer
+      format: int64
+      description: GitHub App installation this connection reads through. Set by the server.
+    installationAccount:
+      type: object
+      description: Account that installed, or was asked to install, the GitHub App. Set by the server.
+      required: [login, type]
+      properties:
+        login:
+          type: string
+        type:
+          type: string
+      additionalProperties: false
+    repositories:
+      type: array
+      description: Repositories GitHub confirmed for this connection. Set by the server.
+      items:
+        type: object
+        required: [id, fullName, owner, defaultBranch, url]
+        properties:
+          id:
+            type: integer
+            format: int64
+          fullName:
+            type: string
+          owner:
+            type: string
+          defaultBranch:
+            type: string
+          url:
+            type: string
+            format: uri
+        additionalProperties: false
+    githubUser:
+      type: object
+      description: GitHub user who authorized the connection. Set by the server.
+      required: [id, login]
+      properties:
+        id:
+          type: integer
+          format: int64
+        login:
+          type: string
+      additionalProperties: false
+    pendingKnownInstallationIds:
+      type: array
+      items:
+        type: integer
+        format: int64
+      description: Installations the user could already access when approval was requested. Set by the server.
+    pendingReason:
+      type: string
+      enum: [owner_approval]
+      description: Why a GitHub App connection is not usable yet. Set by the server.
+    setupUserId:
+      type: string
+      description: Hey Hey user who started Connect and may finish it. Set by the server.
     token:
       type: string
       description: GitHub OAuth access token
@@ -384,6 +530,68 @@ components:
     GitHubIntegrationConfig:
       type: object
       properties:
+        connectionKind:
+          type: string
+          enum: [oauth_app, github_app]
+          description: How this connection was set up; a missing value means oauth_app. Set by the server.
+        installationId:
+          type: integer
+          format: int64
+          description: GitHub App installation this connection reads through. Set by the server.
+        installationAccount:
+          type: object
+          description: Account that installed, or was asked to install, the GitHub App. Set by the server.
+          required: [login, type]
+          properties:
+            login:
+              type: string
+            type:
+              type: string
+          additionalProperties: false
+        repositories:
+          type: array
+          description: Repositories GitHub confirmed for this connection. Set by the server.
+          items:
+            type: object
+            required: [id, fullName, owner, defaultBranch, url]
+            properties:
+              id:
+                type: integer
+                format: int64
+              fullName:
+                type: string
+              owner:
+                type: string
+              defaultBranch:
+                type: string
+              url:
+                type: string
+                format: uri
+            additionalProperties: false
+        githubUser:
+          type: object
+          description: GitHub user who authorized the connection. Set by the server.
+          required: [id, login]
+          properties:
+            id:
+              type: integer
+              format: int64
+            login:
+              type: string
+          additionalProperties: false
+        pendingKnownInstallationIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Installations the user could already access when approval was requested. Set by the server.
+        pendingReason:
+          type: string
+          enum: [owner_approval]
+          description: Why a GitHub App connection is not usable yet. Set by the server.
+        setupUserId:
+          type: string
+          description: Hey Hey user who started Connect and may finish it. Set by the server.
         token:
           type: string
           description: GitHub OAuth access token

@@ -516,6 +516,7 @@ const createIngestion = () => {
         accepted.push({ id: `event-${accepted.length + 1}`, ...event });
       },
     } as any,
+    undefined!,
   );
 
   const receive = (deliveryId: string, payload: any, eventName = 'issues') =>

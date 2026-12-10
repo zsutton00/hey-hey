@@ -19,7 +19,12 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OrganizationGuard } from '../auth/guards/organization.guard';
 
 import {
+  CompleteGitHubAppSetupDto,
   CreateIntegrationDto,
+  GitHubAppSetupStartDto,
+  GitHubAppSetupStartResponse,
+  GitHubAppSetupState,
+  GitHubIntegrationConfig,
   IntegrationConnectionStatus,
   IntegrationResponseDto,
   IntegrationState,
@@ -33,6 +38,7 @@ import { ConnectionTestService } from '../services/connection-test.service';
 import { IntegrationService } from '../services/integrations/integration.service';
 import { GitHubOAuthService } from '../services/integrations/github-oauth.service';
 import { GitHubRepositoryService } from '../services/integrations/github-repository.service';
+import { GitHubAppSetupService } from '../services/integrations/github-app-setup.service';
 import { UserSuggestionService } from '../services/user-suggestion.service';
 import { IntegrationId, OrganizationId, ProjectId, UserId } from '../types';
 import { ExecutionContext } from '../types/execution-context';
@@ -50,7 +56,52 @@ export class IntegrationController {
     private readonly userSuggestionService: UserSuggestionService,
     private readonly githubOAuthService: GitHubOAuthService,
     private readonly githubRepositoryService: GitHubRepositoryService,
+    private readonly githubAppSetupService: GitHubAppSetupService,
   ) {}
+
+  @Post('github/app/setup-attempts')
+  async startGitHubAppSetup(
+    @Param('organizationId') organizationId: OrganizationId,
+    @Param('projectId') projectId: ProjectId,
+    @Body() body: GitHubAppSetupStartDto,
+    @CurrentUser('userId') userId: UserId,
+  ): Promise<GitHubAppSetupStartResponse> {
+    return this.githubAppSetupService.start(
+      { organizationId, projectId, userId },
+      body.integrationId,
+    );
+  }
+
+  @Get('github/app/setup-attempts/:attemptId/repositories')
+  async getGitHubAppSetup(
+    @Param('organizationId') organizationId: OrganizationId,
+    @Param('projectId') projectId: ProjectId,
+    @Param('attemptId') attemptId: string,
+    @CurrentUser('userId') userId: UserId,
+    @Query('installationId') installationId?: string,
+  ): Promise<GitHubAppSetupState> {
+    return this.githubAppSetupService.getSetup(
+      { organizationId, projectId, userId },
+      attemptId,
+      installationId ? Number(installationId) : undefined,
+    );
+  }
+
+  @Post('github/app/setup-attempts/:attemptId/complete')
+  async completeGitHubAppSetup(
+    @Param('organizationId') organizationId: OrganizationId,
+    @Param('projectId') projectId: ProjectId,
+    @Param('attemptId') attemptId: string,
+    @Body() body: CompleteGitHubAppSetupDto,
+    @CurrentUser('userId') userId: UserId,
+  ): Promise<IntegrationResponseDto> {
+    return this.githubAppSetupService.complete(
+      { organizationId, projectId, userId },
+      attemptId,
+      body.installationId,
+      body.repositoryIds,
+    );
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -339,6 +390,7 @@ export class IntegrationController {
     @Param('organizationId') organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
     @Param('integrationId') integrationId: IntegrationId,
+    @CurrentUser('userId') userId: UserId,
   ): Promise<TestIntegrationConnection200ResponseAllOfData> {
     // Get the integration with decrypted config for testing
     const integration =
@@ -359,11 +411,20 @@ export class IntegrationController {
       testResult.message,
     );
 
+    const setupAttemptId =
+      integration.type === IntegrationType.Github
+        ? await this.githubAppSetupService.resumePending(
+            { organizationId, projectId, userId },
+            integrationId,
+            integration.config as GitHubIntegrationConfig,
+          )
+        : undefined;
+
     return {
       connectionStatus: testResult.connectionStatus,
       message: testResult.message,
       testedAt: testResult.testedAt,
-      details: testResult.details,
+      details: setupAttemptId ? { setupAttemptId } : testResult.details,
     };
   }
 

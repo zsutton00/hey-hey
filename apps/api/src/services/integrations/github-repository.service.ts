@@ -18,6 +18,7 @@ import {
 import { RedisService } from '../../core/redis/redis.service';
 import { IntegrationId, OrganizationId, ProjectId } from '../../types';
 import { IntegrationService } from './integration.service';
+import { isGitHubAppConfig } from './github-credential.service';
 import { GitHubRepositoryApiResponse } from '../../integration/types/github.types';
 
 type GitHubRepoApiResponse = GitHubRepositoryApiResponse;
@@ -58,10 +59,22 @@ export class GitHubRepositoryService {
       throw new BadRequestException('Invalid pagination parameters');
     }
 
+    // A GitHub App connection offers only the repositories it was connected to.
+    const connected = isGitHubAppConfig(config)
+      ? (config.repositories ?? []).map((repository) => ({
+          name: repository.fullName.split('/')[1]!,
+          fullName: repository.fullName,
+          description: null,
+          url: repository.url,
+          defaultBranch: repository.defaultBranch,
+          owner: repository.owner,
+        }))
+      : null;
+
     const cacheKey = this.buildCacheKey(integration.id, params.org);
-    const cached = await this.getCachedRepositories(cacheKey);
     const repositories =
-      cached ??
+      connected ??
+      (await this.getCachedRepositories(cacheKey)) ??
       (await this.fetchRepositories(config.token, params.org, cacheKey));
 
     const total = repositories.length;
@@ -98,6 +111,15 @@ export class GitHubRepositoryService {
     const fullName = params.payload.fullName?.trim();
     if (!fullName) {
       throw new BadRequestException('Repository fullName is required');
+    }
+
+    if (isGitHubAppConfig(config)) {
+      return this.integrationService.setPrimaryConnectedRepository(
+        params.organizationId,
+        params.projectId,
+        integration.id,
+        fullName,
+      );
     }
 
     const { owner, repo } = this.parseRepositoryFullName(fullName);
@@ -164,7 +186,7 @@ export class GitHubRepositoryService {
     }
 
     const config = integration.config as GitHubIntegrationConfig;
-    if (!config?.token) {
+    if (!isGitHubAppConfig(config) && !config?.token) {
       throw new BadRequestException('GitHub OAuth token is required');
     }
 

@@ -7,6 +7,7 @@ import {
 import { ExternalRecordRetrievalException } from 'src/common/exceptions/external-record-retrieval.exception';
 import { describeSafeError } from 'src/common/errors/safe-error-cause';
 import { IntegrationService } from 'src/services/integrations/integration.service';
+import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
 import {
   ExternalRecordService,
   UnsupportedStoredLocatorException,
@@ -39,6 +40,7 @@ export class ExternalRecordCurrentSourceService {
     private readonly integrations: IntegrationService,
     private readonly gitHubPullRequests: GitHubPullRequestSourceService,
     private readonly gitHubIssues: GitHubIssueSourceService,
+    private readonly credentials: GitHubCredentialService,
   ) {}
 
   /**
@@ -124,8 +126,11 @@ export class ExternalRecordCurrentSourceService {
         throw translateIntegrationLookupFailure(error);
       });
 
-    const token = (integration.config as GitHubIntegrationConfig | undefined)
-      ?.token;
+    const token = await this.credentials
+      .readToken(integration.config as GitHubIntegrationConfig | undefined)
+      .catch((error: unknown) => {
+        throw translateIntegrationLookupFailure(error);
+      });
     if (!token) {
       throw new ExternalRecordRetrievalFailure(
         'integration_unconfigured',

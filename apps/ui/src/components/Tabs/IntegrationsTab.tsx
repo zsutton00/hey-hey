@@ -29,6 +29,8 @@ import type {
   IntegrationType,
 } from "@hey-hey/contracts/api";
 import { useIntegrations } from "@hey-hey/ui-common/data";
+import { GitHubAppSetupDialog } from "@hey-hey/ui-common/components";
+import { useQueryState } from "nuqs";
 import { CreateIntegrationDialog } from "../../pages/Integrations/components/CreateIntegrationDialog";
 import { EditIntegrationDialog } from "../../pages/Integrations/components/EditIntegrationDialog";
 
@@ -60,6 +62,9 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
   const [selectedIntegration, setSelectedIntegration] =
     useState<IntegrationResponseDto | null>(null);
   const [selectedType, setSelectedType] = useState<IntegrationType>("GITHUB");
+
+  // Set by GitHub's return from a Connect.
+  const [githubSetup, setGithubSetup] = useQueryState("githubSetup");
 
   // Use real integrations hook
   const {
@@ -373,6 +378,18 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
       </Stack>
 
       {/* Dialogs */}
+      {githubSetup && (
+        <GitHubAppSetupDialog
+          organizationId={organizationId}
+          projectId={projectId}
+          setup={githubSetup}
+          onClose={() => void setGithubSetup(null)}
+          onConnected={() => {
+            void setGithubSetup(null);
+            void refetch();
+          }}
+        />
+      )}
       <ModalWorkOwner.Provider value={isCreateDialogOpenOwnerKey}>
         <CreateIntegrationDialog
           open={isCreateDialogOpen}

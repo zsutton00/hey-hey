@@ -6,6 +6,10 @@ import {
   GitHubIntegrationConfig,
   JiraIntegrationConfig,
 } from '@hey-hey/contracts/api/models';
+import {
+  GitHubCredentialService,
+  isGitHubAppConfig,
+} from './integrations/github-credential.service';
 
 export interface ConnectionTestResult {
   connectionStatus: IntegrationConnectionStatus;
@@ -17,6 +21,8 @@ export interface ConnectionTestResult {
 @Injectable()
 export class ConnectionTestService {
   private readonly logger = new Logger(ConnectionTestService.name);
+
+  constructor(private readonly gitHubCredentials: GitHubCredentialService) {}
 
   async testConnection(
     integration: IntegrationResponseDto,
@@ -76,6 +82,13 @@ export class ConnectionTestService {
     testedAt: string,
   ): Promise<ConnectionTestResult> {
     const config = integration.config as GitHubIntegrationConfig;
+
+    if (isGitHubAppConfig(config)) {
+      return {
+        ...(await this.gitHubCredentials.checkAppConnection(config)),
+        testedAt,
+      };
+    }
 
     if (!config?.token) {
       return {

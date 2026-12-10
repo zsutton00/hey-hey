@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { GitHubCredentialService } from '../../../services/integrations/github-credential.service';
 import { GitHubIntegrationHandler } from '../github.integration.handler';
 import { ConfigEncryptionService } from '../../../services/config-encryption.service';
 import { ArtifactService } from '../../../services/artifacts/artifact.service';
@@ -14,6 +15,10 @@ describe('GitHubIntegrationHandler - Integration Tests', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         GitHubIntegrationHandler,
+        {
+          provide: GitHubCredentialService,
+          useValue: { readToken: jest.fn(async (config) => config?.token) },
+        },
         {
           provide: ConfigEncryptionService,
           useValue: {

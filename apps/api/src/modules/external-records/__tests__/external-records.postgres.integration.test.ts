@@ -1,4 +1,6 @@
 import { OutboxStore } from 'src/services/outbox-store.service';
+import { GitHubAppClient } from 'src/services/integrations/github-app.client';
+import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { ExecutionContext, INestApplication, Logger } from '@nestjs/common';
@@ -219,6 +221,8 @@ describe('External Records on PostgreSQL', () => {
         { provide: ExternalRecordService, useValue: records },
         ProjectAccessService,
         ExternalRecordCurrentSourceService,
+        GitHubCredentialService,
+        GitHubAppClient,
         GitHubPullRequestSourceService,
         GitHubIssueSourceService,
         {
