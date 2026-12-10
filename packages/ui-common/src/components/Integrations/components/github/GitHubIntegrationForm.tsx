@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Box, Button, Typography, Alert } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../../i18n/keys";
-import { GitHubOAuthConnect } from "./GitHubOAuthConnect";
+import { GitHubAppConnect } from "./GitHubAppConnect";
 import { GitHubConnectionStatus } from "./GitHubConnectionStatus";
 import { GitHubAccountControls } from "./GitHubAccountControls";
 import type { IntegrationResponseDto } from "../../../../api";
@@ -21,7 +21,7 @@ import { extractErrorMessage } from "../../../../utils/errorUtils";
 
 /**
  * The GitHub connection of one project: connect through the GitHub App, see its health, and
- * disconnect or reconnect. Connections made with the earlier OAuth App stay as they are.
+ * disconnect or reconnect.
  */
 export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
   integration,
@@ -33,8 +33,7 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
 
   const config = (integration.config ?? {}) as GitHubIntegrationConfig;
   const isApp = config.connectionKind === "github_app";
-  const isPending = Boolean(config.pendingReason);
-  const hasToken = Boolean(config.token);
+  const isPending = isApp && Boolean(config.pendingReason);
 
   const [health, setHealth] = useState<{
     connectionStatus: IntegrationConnectionStatus;
@@ -76,9 +75,6 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
     }
   }, [isApp, checkConnection]);
 
-  const isConnected =
-    hasToken &&
-    health.connectionStatus === IntegrationConnectionStatus.Connected;
   const organization = config.installationAccount?.login;
 
   return (
@@ -93,12 +89,12 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
         </Alert>
       )}
 
-      {!hasToken && (
+      {!isApp && (
         <Box>
           <Alert severity="info" sx={{ mb: 2 }}>
             {t(KEYS.integrations.github.oauthFlowDescription)}
           </Alert>
-          <GitHubOAuthConnect
+          <GitHubAppConnect
             organizationId={organizationId}
             projectId={projectId}
             integrationId={integration.id}
@@ -132,12 +128,12 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
         </Box>
       )}
 
-      {hasToken && !isPending && (
+      {isApp && !isPending && (
         <Box>
           <GitHubConnectionStatus
             config={config}
             lastConnectionCheck={integration.lastConnectionCheck ?? undefined}
-            connectionStatus={isApp ? health.connectionStatus : undefined}
+            connectionStatus={health.connectionStatus}
             healthMessage={health.message}
           />
 
@@ -146,17 +142,11 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
               organizationId={organizationId}
               projectId={projectId}
               integrationId={integration.id}
-              isConnected={isApp || isConnected}
+              isConnected
               onDisconnectSuccess={onConnectionChange}
             />
           </Box>
         </Box>
-      )}
-
-      {!isApp && !isConnected && hasToken && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          {t(KEYS.integrations.github.tokenExpiredWarning)}
-        </Alert>
       )}
 
       {setupAttempt && (

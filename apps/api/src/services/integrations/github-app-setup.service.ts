@@ -62,7 +62,7 @@ interface ReturnedAttempt extends SetupOwner {
   credentials: GitHubIntegrationConfig;
   githubUser: { id: number; login: string };
   installationId?: number;
-  pending?: { organization?: string; knownInstallationIds: number[] };
+  pending?: { organization?: string };
 }
 
 export interface GitHubCallbackQuery {
@@ -107,10 +107,7 @@ function tokenFields(
 
 /** A connection that already reads from GitHub must survive a Connect that does not finish. */
 function isUsable(config: GitHubIntegrationConfig): boolean {
-  if (isGitHubAppConfig(config)) {
-    return Boolean(config.repositories?.length);
-  }
-  return Boolean(config.token);
+  return isGitHubAppConfig(config) && Boolean(config.repositories?.length);
 }
 
 /**
@@ -229,7 +226,6 @@ export class GitHubAppSetupService {
         pending: waiting
           ? {
               organization: await this.requestedAccount(githubUser.id),
-              knownInstallationIds: installations.map(({ id }) => id),
             }
           : undefined,
       });
@@ -399,8 +395,6 @@ export class GitHubAppSetupService {
       return this.integrations.writeGitHubConnection(
         integration,
         {
-          // A legacy webhook keeps verifying until the connection is migrated.
-          webhookSecret: stored.webhookSecret,
           ...(await this.decryptTokens(attempt)),
           connectionKind: 'github_app',
           installationId,
@@ -433,6 +427,7 @@ export class GitHubAppSetupService {
     config: GitHubIntegrationConfig,
   ): Promise<string | undefined> {
     if (
+      !isGitHubAppConfig(config) ||
       !config.pendingReason ||
       config.setupUserId !== request.userId ||
       !config.token ||
@@ -451,7 +446,6 @@ export class GitHubAppSetupService {
       const installations = await this.app.listUserInstallations(config.token!);
       const approved = this.approvedInstallation(installations, {
         organization: config.installationAccount?.login,
-        knownInstallationIds: config.pendingKnownInstallationIds ?? [],
       });
       if (!approved) {
         return undefined;
@@ -478,13 +472,8 @@ export class GitHubAppSetupService {
     installations: GitHubAppInstallation[],
     pending: NonNullable<ReturnedAttempt['pending']>,
   ): GitHubAppInstallation | undefined {
-    if (pending.organization) {
-      return installations.find(
-        ({ account }) => account.login === pending.organization,
-      );
-    }
     return installations.find(
-      ({ id }) => !pending.knownInstallationIds.includes(id),
+      ({ account }) => account.login === pending.organization,
     );
   }
 
@@ -506,11 +495,9 @@ export class GitHubAppSetupService {
     const written = await this.integrations.writePendingGitHubConnection(
       integration,
       {
-        webhookSecret: stored.webhookSecret,
         ...(await this.decryptTokens(attempt)),
         connectionKind: 'github_app',
         pendingReason: 'owner_approval',
-        pendingKnownInstallationIds: attempt.pending?.knownInstallationIds,
         installationAccount: organization
           ? { login: organization, type: 'Organization' }
           : undefined,

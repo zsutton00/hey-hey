@@ -156,8 +156,26 @@ function fakeGitHub() {
     const path = url.pathname;
 
     if (path === '/login/oauth/access_token') {
-      const code = new URLSearchParams(init.body as string).get('code');
-      return json({ access_token: `user-${code}` });
+      const params = new URLSearchParams(init.body as string);
+      if (params.get('grant_type') === 'refresh_token') {
+        if (
+          params.get('client_id') !== 'app-client' ||
+          params.get('refresh_token') !== 'refresh-ada'
+        ) {
+          return json({ error: 'bad_refresh_token' }, 400);
+        }
+        return json({
+          access_token: 'user-ada',
+          refresh_token: 'refresh-ada',
+          expires_in: 3600,
+        });
+      }
+      const code = params.get('code');
+      return json({
+        access_token: `user-${code}`,
+        refresh_token: `refresh-${code}`,
+        expires_in: 3600,
+      });
     }
     const login = token.replace('user-', '');
     if (path === '/user') {
@@ -447,7 +465,9 @@ describe('Connecting a project through the GitHub App', () => {
     expect(response.status).toBe(200);
     expect(table.rows[0]!.deletedAt).not.toBeNull();
     expect(table.rows[1]).toEqual(other);
-    expect(github.revoked).toEqual(['user-ada']);
+    expect(github.revoked).toEqual([]);
+    const health = await testConnection(GLOBEX, 'user-a', table.rows[1]!.id);
+    expect(health.body.connectionStatus).toBe('CONNECTED');
     expect(github.installations.has(100)).toBe(true);
   });
 
@@ -475,11 +495,14 @@ describe('Connecting a project through the GitHub App', () => {
 
     github.installations.set(300, { account: 'initech', repositories: [9] });
     github.users.set('ada', [100, 300]);
+    row!.config.tokenExpiresAt = new Date(0).toISOString();
+
     // Someone else in the project cannot finish another user's Connect.
     const other = await testConnection(ACME, 'user-b', row!.id);
     expect(other.body.details?.setupAttemptId).toBeUndefined();
 
     const check = await testConnection(ACME, 'user-a', row!.id);
+    expect(Date.parse(row!.config.tokenExpiresAt)).toBeGreaterThan(Date.now());
     const response = await complete(
       ACME,
       'user-a',
@@ -501,18 +524,23 @@ describe('Connecting a project through the GitHub App', () => {
     await choices(ACME, 'user-a', attempt).expect(200);
     const [row] = table.rows;
 
-    const early = await testConnection(ACME, 'user-a', row!.id);
-    github.installations.set(300, { account: 'initech', repositories: [9] });
-    github.users.set('ada', [100, 300]);
-    const approved = await testConnection(ACME, 'user-a', row!.id);
+    github.installations.set(400, { account: 'unrelated', repositories: [10] });
+    github.users.set('ada', [100, 400]);
 
+    const waiting = await choices(ACME, 'user-a', attempt).expect(200);
+    expect(waiting.body).toMatchObject({
+      status: 'pending_owner_approval',
+      installations: [],
+      repositories: [],
+    });
+    const early = await testConnection(ACME, 'user-a', row!.id);
     expect(early.body.details?.setupAttemptId).toBeUndefined();
-    const offered = await choices(
-      ACME,
-      'user-a',
-      approved.body.details.setupAttemptId,
-    );
-    expect(offered.body.selectedInstallationId).toBe(300);
+
+    github.installations.set(300, { account: 'initech', repositories: [9] });
+    github.users.set('ada', [100, 400, 300]);
+    const stillWaiting = await testConnection(ACME, 'user-a', row!.id);
+    expect(stillWaiting.body.details?.setupAttemptId).toBeUndefined();
+    expect(row!.connectionStatus).toBe('PENDING');
   });
 
   it('names the awaited organization from a later page of requests', async () => {
@@ -620,22 +648,83 @@ describe('Connecting a project through the GitHub App', () => {
     expect(table.rows[0]!.config).toEqual({});
   });
 
-  it('does not accept bindings through the connection update route', async () => {
-    const id = await connect(ACME, 'user-a', 'ada', 100, [1]);
+  it('rejects standalone OAuth endpoints and generic GitHub creation', async () => {
+    for (const path of ['authorize', 'callback']) {
+      await http()
+        .get(`${base(ACME)}/github/${path}`)
+        .set('x-user', 'user-a')
+        .expect(404);
+    }
+    await http()
+      .post(base(ACME))
+      .set('x-user', 'user-a')
+      .send({
+        type: 'GITHUB',
+        name: 'Manual GitHub',
+        config: { token: 'manual-token' },
+        targetType: 'USER',
+      })
+      .expect(400);
+    expect(table.rows).toHaveLength(0);
+  });
+
+  it('rejects generic GitHub config changes and allows selecting a confirmed primary repository', async () => {
+    const id = await connect(ACME, 'user-a', 'ada', 100, [1, 2]);
+    const path = `${base(ACME)}/${id}`;
     const config = table.rows[0]!.config;
-    const forged = {
-      connectionKind: 'github_app',
-      installationId: 200,
-      repositories: [{ id: 3 }],
-    };
+    await http()
+      .patch(path)
+      .set('x-user', 'user-a')
+      .send({ config: { token: 'manual-token', installationId: 200 } })
+      .expect(400);
+    expect(table.rows[0]!.config).toEqual(config);
+    expect(config).not.toHaveProperty('webhookSecret');
 
     await http()
-      .patch(`${base(ACME)}/${id}`)
+      .patch(path)
       .set('x-user', 'user-a')
-      .send({ config: forged })
+      .send({ name: 'My project repositories' })
       .expect(200);
+    expect(table.rows[0]!.name).toBe('My project repositories');
 
-    expect(table.rows[0]!.config).toEqual(config);
+    const listed = await http()
+      .get(`${path}/repositories?page=2&limit=1`)
+      .set('x-user', 'user-a')
+      .expect(200);
+    expect(listed.body.data).toMatchObject([{ fullName: 'acme/repo-2' }]);
+
+    await http()
+      .patch(`${path}/repositories/primary`)
+      .set('x-user', 'user-a')
+      .send({ fullName: 'globex/repo-3' })
+      .expect(400);
+    await http()
+      .patch(`${path}/repositories/primary`)
+      .set('x-user', 'user-a')
+      .send({ fullName: 'acme/repo-2' })
+      .expect(200);
+    expect(table.rows[0]!.config.primaryRepository.fullName).toBe(
+      'acme/repo-2',
+    );
+  });
+
+  it('keeps a newly confirmed binding when its previous primary repository is being changed', async () => {
+    const id = await connect(ACME, 'user-a', 'ada', 100, [1, 2]);
+    const next = await authorize(ACME, 'user-a', 'ada');
+    table.beforeWrite.push(async () => {
+      const confirmed = await complete(ACME, 'user-a', next, 100, [1]);
+      expect(confirmed.status).toBe(201);
+    });
+
+    await http()
+      .patch(`${base(ACME)}/${id}/repositories/primary`)
+      .set('x-user', 'user-a')
+      .send({ fullName: 'acme/repo-2' })
+      .expect(409);
+
+    expect(table.rows[0]!.config.repositories.map(({ id }: Row) => id)).toEqual(
+      [1],
+    );
   });
 
   it('reports lost repository access and a removed installation', async () => {

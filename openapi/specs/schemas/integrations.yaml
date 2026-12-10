@@ -54,13 +54,13 @@ CreateIntegrationDto:
   properties:
     type:
       $ref: "#/IntegrationType"
-      description: Type of integration to create
+      description: Type of integration to create. GitHub requires the GitHub App setup endpoints.
     name:
       type: string
       minLength: 1
       maxLength: 100
       description: Human-readable name for this integration instance
-      example: "Main GitHub Repository"
+      example: "Jira Project"
     description:
       type: string
       maxLength: 500
@@ -69,12 +69,10 @@ CreateIntegrationDto:
       example: "Integration for the main product repository"
     config:
       oneOf:
-        - $ref: "#/components/schemas/GitHubIntegrationConfig"
         - $ref: "#/components/schemas/JiraIntegrationConfig"
         - $ref: "#/components/schemas/WebhookIntegrationConfig"
       description: |
         Integration-specific configuration selected by the sibling `type` field. The config object does not repeat that discriminator. Structure depends on integration type:
-        - GITHUB: GitHubIntegrationConfig with token, repositoryUrl, organization
         - JIRA: JiraIntegrationConfig with instanceUrl, apiToken, email, projectKeys, issueTypes
         - SLACK: { botToken, workspaceId, channels }
         - TEAMS: { tenantId, clientId, clientSecret }
@@ -101,7 +99,7 @@ UpdateIntegrationDto:
       description: Updated description
     config:
       type: object
-      description: Updated integration configuration
+      description: Updated integration configuration. GitHub configuration can only be changed through GitHub App setup and primary repository selection.
     state:
       $ref: "#/IntegrationState"
       description: Updated state of the integration
@@ -362,7 +360,7 @@ GitHubIntegrationConfig:
     connectionKind:
       type: string
       enum: [oauth_app, github_app]
-      description: How this connection was set up; a missing value means oauth_app. Set by the server.
+      description: Set by the server. Only github_app connections are available for use.
     installationId:
       type: integer
       format: int64
@@ -423,11 +421,11 @@ GitHubIntegrationConfig:
       description: Hey Hey user who started Connect and may finish it. Set by the server.
     token:
       type: string
-      description: GitHub OAuth access token
-      example: "ghp_xxxxxxxxxxxxxxxxxxxx"
+      description: Server-side GitHub App user access token
+      example: "ghu_xxxxxxxxxxxxxxxxxxxx"
     refreshToken:
       type: string
-      description: GitHub OAuth refresh token
+      description: Server-side GitHub App user refresh token
       example: "ghr_xxxxxxxxxxxxxxxxxxxx"
     tokenExpiresAt:
       type: string
@@ -533,7 +531,7 @@ components:
         connectionKind:
           type: string
           enum: [oauth_app, github_app]
-          description: How this connection was set up; a missing value means oauth_app. Set by the server.
+          description: Set by the server. Only github_app connections are available for use.
         installationId:
           type: integer
           format: int64
@@ -594,11 +592,11 @@ components:
           description: Hey Hey user who started Connect and may finish it. Set by the server.
         token:
           type: string
-          description: GitHub OAuth access token
-          example: "ghp_xxxxxxxxxxxxxxxxxxxx"
+          description: Server-side GitHub App user access token
+          example: "ghu_xxxxxxxxxxxxxxxxxxxx"
         refreshToken:
           type: string
-          description: GitHub OAuth refresh token
+          description: Server-side GitHub App user refresh token
           example: "ghr_xxxxxxxxxxxxxxxxxxxx"
         tokenExpiresAt:
           type: string

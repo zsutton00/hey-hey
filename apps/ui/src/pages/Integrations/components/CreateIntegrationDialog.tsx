@@ -72,10 +72,6 @@ export const CreateIntegrationDialog: React.FC<
     if (!baseData.name?.trim()) return false;
 
     switch (selectedType) {
-      case "GITHUB":
-        // GitHub integrations only need name/description
-        // OAuth connection happens after creation in Edit dialog
-        return true;
       case "JIRA":
         return !!(
           jiraData.serverUrl?.trim() &&
@@ -91,11 +87,6 @@ export const CreateIntegrationDialog: React.FC<
     let config: any;
 
     switch (selectedType) {
-      case "GITHUB":
-        // GitHub integrations created with minimal config
-        // OAuth tokens added later via OAuth flow in Edit dialog
-        config = {};
-        break;
       case "JIRA":
         config = {
           serverUrl: jiraData.serverUrl,
@@ -137,16 +128,6 @@ export const CreateIntegrationDialog: React.FC<
       let result: TestResult;
 
       switch (selectedType) {
-        case "GITHUB":
-          // GitHub connection test happens after OAuth in Edit dialog
-          result = {
-            success: false,
-            message: t(
-              "integrations.forms.githubTestAfterOAuth",
-              "GitHub connection testing happens after OAuth authorization in the Edit dialog.",
-            ),
-          };
-          break;
         case "JIRA":
           result = await IntegrationTestService.testJiraConnection(jiraData);
           break;
@@ -205,30 +186,12 @@ export const CreateIntegrationDialog: React.FC<
         onDescriptionChange={(description) =>
           setBaseData({ ...baseData, description })
         }
-        namePlaceholder={
-          selectedType === "GITHUB"
-            ? t(KEYS.integrations.dialog.placeholders.githubRepo)
-            : t(KEYS.integrations.dialog.placeholders.jiraProject)
-        }
+        namePlaceholder={t(KEYS.integrations.dialog.placeholders.jiraProject)}
       />
 
       <Divider />
 
       {/* Integration-specific Configuration */}
-      {selectedType === "GITHUB" && (
-        <Box>
-          <Typography variant="h6" sx={{ mb: 2 }}>
-            {t(KEYS.integrations.github.configuration)}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {t(
-              KEYS.integrations.github.oauthFlowDescription,
-              "After creating this integration, you'll be able to connect your GitHub account using OAuth. This provides a secure way to authorize access without manually creating tokens.",
-            )}
-          </Typography>
-        </Box>
-      )}
-
       {selectedType === "JIRA" && (
         <JiraIntegrationForm
           formData={jiraData}
@@ -250,20 +213,6 @@ export const CreateIntegrationDialog: React.FC<
 
   const renderHelpContent = () => {
     switch (selectedType) {
-      case "GITHUB":
-        return (
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              {t(KEYS.integrations.github.configuration)}
-            </Typography>
-            <Typography variant="body2" color="text.secondary" paragraph>
-              {t(KEYS.integrations.github.oauthFlowDescription)}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {t(KEYS.integrations.github.oauthRedirectInfo)}
-            </Typography>
-          </Box>
-        );
       case "JIRA":
         return <JiraConnectionHelp instanceType={jiraData.instanceType} />;
       default:

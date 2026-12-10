@@ -5,14 +5,14 @@ import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../../i18n/keys";
 import { useStartGitHubAppSetup } from "./useStartGitHubAppSetup";
 
-interface GitHubOAuthConnectProps {
+interface GitHubAppConnectProps {
   organizationId: string;
   projectId: string;
-  integrationId: string;
+  integrationId?: string;
 }
 
 /** Starts connecting the project through the GitHub App. */
-export const GitHubOAuthConnect: React.FC<GitHubOAuthConnectProps> = ({
+export const GitHubAppConnect: React.FC<GitHubAppConnectProps> = ({
   organizationId,
   projectId,
   integrationId,
@@ -37,6 +37,7 @@ export const GitHubOAuthConnect: React.FC<GitHubOAuthConnectProps> = ({
             <GitHubIcon />
           )
         }
+        data-testid="github-app-connect"
         onClick={start}
         disabled={isStarting}
         fullWidth

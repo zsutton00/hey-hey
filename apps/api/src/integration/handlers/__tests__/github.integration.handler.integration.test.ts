@@ -64,18 +64,31 @@ describe('GitHubIntegrationHandler - Integration Tests', () => {
 
     it('should return required config fields', () => {
       const fields = handler.getRequiredConfigFields();
-      expect(fields).toEqual(['token', 'owner OR repositoryUrl']);
+      expect(fields).toEqual([
+        'connectionKind',
+        'installationId',
+        'repositories',
+      ]);
     });
 
     it('should validate configuration correctly', async () => {
       const validConfig = {
-        token: 'github-token',
-        owner: 'testowner',
+        connectionKind: 'github_app',
+        installationId: 100,
+        repositories: [
+          {
+            id: 1,
+            owner: 'testowner',
+            fullName: 'testowner/repo',
+            defaultBranch: 'main',
+            url: 'https://github.com/testowner/repo',
+          },
+        ],
       };
 
       const invalidConfig = {
         owner: 'testowner',
-        // missing token
+        token: 'legacy-token',
       };
 
       expect(await handler.validateConfig(validConfig)).toBe(true);

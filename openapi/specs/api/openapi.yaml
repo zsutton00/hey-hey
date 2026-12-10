@@ -24464,6 +24464,20 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: conversationIds
+          in: query
+          required: false
+          description: >-
+            Return only proposals made in one of these conversations. Repeat the
+            parameter for several. An agent session's subagents share its
+            conversation, so their proposals are included.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
         - name: windowStart
           in: query
           required: false

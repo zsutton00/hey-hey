@@ -66,7 +66,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
       // Populate integration-specific data
       switch (integration.type) {
         case "GITHUB":
-          // GitHub uses OAuth form from ui-common - no local state needed
+          // GitHub uses GitHub form from ui-common - no local state needed
           break;
       }
 
@@ -81,7 +81,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
 
     switch (integration.type) {
       case "GITHUB":
-        // GitHub validation only requires name - OAuth handled separately
+        // GitHub validation only requires name - GitHub App setup handled separately
         return true;
       default:
         return false;
@@ -93,9 +93,9 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
 
     switch (integration.type) {
       case "GITHUB":
-        // GitHub config managed by OAuth flow - don't override
-        // Only update name/description, preserve existing OAuth tokens
-        config = integration.config || {};
+        // GitHub configuration is managed by GitHub App setup
+        // Only update name/description, preserve the existing repository binding
+        config = undefined;
         break;
       case "JIRA":
         config = {
@@ -146,11 +146,11 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
 
       switch (integration.type) {
         case "GITHUB":
-          // GitHub connection status shown in OAuth form - test not needed
+          // GitHub connection status shown in GitHub form - test not needed
           result = {
             success: true,
             message:
-              "GitHub connection status is displayed in the OAuth section below.",
+              "GitHub connection status is displayed in the GitHub section below.",
           };
           break;
         case "JIRA":
@@ -237,7 +237,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
           organizationId={currentOrgId || ""}
           projectId={integration.projectId || ""}
           onConnectionChange={() => {
-            // Optionally refresh integration data after OAuth connection changes
+            // Optionally refresh integration data after GitHub connection changes
             onSuccess();
           }}
         />
@@ -264,23 +264,6 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
 
   const renderHelpContent = () => {
     switch (integration.type) {
-      case "GITHUB":
-        return (
-          <Box>
-            <Typography variant="h6" sx={{ mb: 2 }}>
-              GitHub OAuth Connection
-            </Typography>
-            <Typography variant="body2" color="text.secondary" paragraph>
-              This integration uses OAuth for secure authentication with GitHub.
-              Click the "Connect GitHub Account" button to authorize access, or
-              use the disconnect/reconnect controls to manage your connection.
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              The connection status shows your connected organization, granted
-              permissions, and token expiration details.
-            </Typography>
-          </Box>
-        );
       case "JIRA":
         return <JiraConnectionHelp instanceType={jiraData.instanceType} />;
       default:

@@ -29,7 +29,10 @@ import type {
   IntegrationType,
 } from "@hey-hey/contracts/api";
 import { useIntegrations } from "@hey-hey/ui-common/data";
-import { GitHubAppSetupDialog } from "@hey-hey/ui-common/components";
+import {
+  GitHubAppConnect,
+  GitHubAppSetupDialog,
+} from "@hey-hey/ui-common/components";
 import { useQueryState } from "nuqs";
 import { CreateIntegrationDialog } from "../../pages/Integrations/components/CreateIntegrationDialog";
 import { EditIntegrationDialog } from "../../pages/Integrations/components/EditIntegrationDialog";
@@ -339,6 +342,11 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
                           View / Manage
                         </Button>
                       </Box>
+                    ) : availableIntegration.type === "GITHUB" ? (
+                      <GitHubAppConnect
+                        organizationId={organizationId}
+                        projectId={projectId}
+                      />
                     ) : (
                       // Show add button
                       <Button

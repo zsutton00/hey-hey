@@ -1,4 +1,11 @@
-import { Box, Divider, Typography } from "@mui/material";
+import {
+  Box,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  Typography,
+} from "@mui/material";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../i18n/keys";
@@ -18,7 +25,8 @@ import { IntegrationFormBase } from "./base/IntegrationFormBase";
 import { IntegrationTestButton } from "./base/IntegrationTestButton";
 
 // Integration-specific components
-import { GitHubTokenPermissions } from "./github/GitHubTokenPermissions";
+import { GitHubAppConnect } from "./github/GitHubAppConnect";
+import { useUserIdentity } from "../../../hooks";
 import { JiraConnectionHelp } from "./jira/JiraConnectionHelp";
 import {
   JiraIntegrationForm,
@@ -26,12 +34,7 @@ import {
 } from "./jira/JiraIntegrationForm";
 
 // Types
-import type {
-  BaseFormData,
-  TestResult,
-  GitHubIntegrationConfig,
-  JiraIntegrationConfig,
-} from "./types";
+import type { BaseFormData, TestResult, JiraIntegrationConfig } from "./types";
 
 interface CreateIntegrationDialogProps {
   open: boolean;
@@ -49,21 +52,19 @@ const DEFAULT_JIRA_DATA: JiraFormData = {
   instanceType: "cloud",
 };
 
-type SupportedIntegrationConfig =
-  | GitHubIntegrationConfig
-  | JiraIntegrationConfig
-  | Record<string, never>;
+type SupportedIntegrationConfig = JiraIntegrationConfig | Record<string, never>;
 
 type CreateIntegrationConfig = CreateIntegrationDto["config"];
 
 const asCreateIntegrationConfig = (
-  config: SupportedIntegrationConfig
+  config: SupportedIntegrationConfig,
 ): CreateIntegrationConfig => config as unknown as CreateIntegrationConfig;
 
 export const CreateIntegrationDialog: React.FC<
   CreateIntegrationDialogProps
 > = ({ open, onClose, onSuccess, projectId, selectedType }) => {
   const { t } = useTranslation();
+  const { currentOrgId } = useUserIdentity() || {};
   const [baseData, setBaseData] = useState<BaseFormData>({
     name: "",
     description: "",
@@ -90,9 +91,6 @@ export const CreateIntegrationDialog: React.FC<
     if (!baseData.name?.trim()) return false;
 
     switch (selectedType) {
-      case "GITHUB":
-        // OAuth flow - only name is required
-        return true;
       case "JIRA":
         return !!(
           jiraData.serverUrl?.trim() &&
@@ -108,10 +106,6 @@ export const CreateIntegrationDialog: React.FC<
     let config: SupportedIntegrationConfig;
 
     switch (selectedType) {
-      case "GITHUB":
-        // OAuth flow - create with empty config, OAuth tokens added later
-        config = {} as GitHubIntegrationConfig;
-        break;
       case "JIRA":
         config = {
           type: "JIRA",
@@ -152,13 +146,6 @@ export const CreateIntegrationDialog: React.FC<
       let result: TestResult;
 
       switch (selectedType) {
-        case "GITHUB":
-          // OAuth flow - skip connection test during creation
-          result = {
-            success: true,
-            message: t(KEYS.integrations.github.oauthFlowDescription),
-          };
-          break;
         case "JIRA":
           result = await IntegrationTestService.testJiraConnection(jiraData);
           break;
@@ -177,7 +164,7 @@ export const CreateIntegrationDialog: React.FC<
       setTestResult({
         success: false,
         message: `${t(
-          KEYS.integrations.forms.connectionTestFailed
+          KEYS.integrations.forms.connectionTestFailed,
         )}: ${getErrorMessage(error, "Unknown error occurred")}`,
       });
     } finally {
@@ -214,27 +201,12 @@ export const CreateIntegrationDialog: React.FC<
         onDescriptionChange={(description) =>
           setBaseData({ ...baseData, description })
         }
-        namePlaceholder={
-          selectedType === "GITHUB"
-            ? t(KEYS.integrations.dialog.placeholders.githubRepo)
-            : t(KEYS.integrations.dialog.placeholders.jiraProject)
-        }
+        namePlaceholder={t(KEYS.integrations.dialog.placeholders.jiraProject)}
       />
 
       <Divider />
 
       {/* Integration-specific Configuration */}
-      {selectedType === "GITHUB" && (
-        <Box>
-          <Typography variant="body2" color="text.secondary">
-            {t(KEYS.integrations.github.oauthFlowDescription)}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            {t(KEYS.integrations.github.oauthRedirectInfo)}
-          </Typography>
-        </Box>
-      )}
-
       {selectedType === "JIRA" && (
         <JiraIntegrationForm
           formData={jiraData}
@@ -256,22 +228,6 @@ export const CreateIntegrationDialog: React.FC<
 
   const renderHelpContent = () => {
     switch (selectedType) {
-      case "GITHUB":
-        return (
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              {t(KEYS.integrations.github.configuration)}
-            </Typography>
-            <Typography variant="body2" color="text.secondary" paragraph>
-              After creating this integration, you'll be able to connect your
-              GitHub account using OAuth. This provides secure access to your
-              repositories without storing tokens manually.
-            </Typography>
-            <GitHubTokenPermissions
-              integrationType={IntegrationTargetType.User}
-            />
-          </Box>
-        );
       case "JIRA":
         return <JiraConnectionHelp instanceType={jiraData.instanceType} />;
       default:
@@ -280,6 +236,22 @@ export const CreateIntegrationDialog: React.FC<
         );
     }
   };
+
+  if (selectedType === "GITHUB") {
+    return (
+      <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+        <DialogTitle>{t(KEYS.integrations.github.connectGitHub)}</DialogTitle>
+        <DialogContent>
+          {currentOrgId && (
+            <GitHubAppConnect
+              organizationId={currentOrgId}
+              projectId={projectId}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <IntegrationDialogBase

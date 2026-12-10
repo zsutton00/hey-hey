@@ -17,7 +17,6 @@ import {
   ConnectionTestService,
 } from '../../services/connection-test.service';
 import { IntegrationService } from '../../services/integrations/integration.service';
-import { GitHubOAuthService } from '../../services/integrations/github-oauth.service';
 import { GitHubRepositoryService } from '../../services/integrations/github-repository.service';
 import { IntegrationId, OrganizationId, ProjectId, UserId } from '../../types';
 import { IntegrationController } from '../integration.controller';
@@ -27,7 +26,6 @@ describe('IntegrationController', () => {
   let controller: IntegrationController;
   let integrationService: IntegrationService;
   let connectionTestService: ConnectionTestService;
-  let githubOAuthService: GitHubOAuthService;
   let githubRepositoryService: GitHubRepositoryService;
 
   const mockIntegration: IntegrationResponseDto = {
@@ -71,7 +69,6 @@ describe('IntegrationController', () => {
             updateConnectionStatus: jest.fn(),
             sync: jest.fn(),
             testConnection: jest.fn(),
-            storeGitHubOAuthTokens: jest.fn(),
           },
         },
         {
@@ -89,15 +86,6 @@ describe('IntegrationController', () => {
           useValue: {
             suggestUsers: jest.fn(),
             getSuggestionHistory: jest.fn(),
-          },
-        },
-        {
-          provide: GitHubOAuthService,
-          useValue: {
-            buildState: jest.fn(),
-            buildAuthorizeUrl: jest.fn(),
-            parseState: jest.fn(),
-            exchangeCodeForToken: jest.fn(),
           },
         },
         {
@@ -120,20 +108,25 @@ describe('IntegrationController', () => {
     connectionTestService = module.get<ConnectionTestService>(
       ConnectionTestService,
     );
-    githubOAuthService = module.get<GitHubOAuthService>(GitHubOAuthService);
     githubRepositoryService = module.get<GitHubRepositoryService>(
       GitHubRepositoryService,
     );
   });
 
   describe('createIntegration', () => {
+    const jiraConfig = {
+      instanceUrl: 'https://jira.example',
+      email: 'user@example.org',
+      apiToken: 'jira-token',
+    };
+
     it('should create an integration successfully', async () => {
       const createDto: CreateIntegrationDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         targetType: 'ORGANIZATION',
         name: 'Test Integration',
         description: 'Test description',
-        config: { token: 'github-token' },
+        config: jiraConfig,
         state: IntegrationState.Active,
       };
 
@@ -160,11 +153,11 @@ describe('IntegrationController', () => {
 
     it('should trigger automatic sync for active integrations', async () => {
       const createDto: CreateIntegrationDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         name: 'Test Integration',
         targetType: 'ORGANIZATION',
         description: 'Test description',
-        config: { token: 'github-token' },
+        config: jiraConfig,
         state: IntegrationState.Active,
       };
 
@@ -203,11 +196,11 @@ describe('IntegrationController', () => {
 
     it('should not trigger sync for inactive integrations', async () => {
       const createDto: CreateIntegrationDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         name: 'Test Integration',
         description: 'Test description',
         targetType: 'ORGANIZATION',
-        config: { token: 'github-token' },
+        config: jiraConfig,
         state: IntegrationState.Inactive,
       };
 
@@ -246,11 +239,11 @@ describe('IntegrationController', () => {
 
     it('should handle sync failure gracefully during creation', async () => {
       const createDto: CreateIntegrationDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         name: 'Test Integration',
         description: 'Test description',
         targetType: 'ORGANIZATION',
-        config: { token: 'github-token' },
+        config: jiraConfig,
         state: IntegrationState.Active,
       };
 
@@ -286,98 +279,6 @@ describe('IntegrationController', () => {
       );
 
       consoleSpy.mockRestore();
-    });
-  });
-
-  describe('authorizeGitHubIntegration', () => {
-    it('should build the GitHub OAuth redirect URL', async () => {
-      const previousApiBaseUrl = process.env.API_BASE_URL;
-      process.env.API_BASE_URL = 'http://api.test';
-
-      jest
-        .spyOn(integrationService, 'findOne')
-        .mockResolvedValue(mockIntegration);
-      jest
-        .spyOn(githubOAuthService, 'buildState')
-        .mockReturnValue({ state: 'state-token', nonce: 'nonce' });
-      jest
-        .spyOn(githubOAuthService, 'buildAuthorizeUrl')
-        .mockReturnValue('https://github.com/oauth');
-
-      const result = await controller.authorizeGitHubIntegration(
-        'org-1' as OrganizationId,
-        'project-1' as ProjectId,
-        'integration-1' as IntegrationId,
-      );
-
-      expect(integrationService.findOne).toHaveBeenCalledWith(
-        'org-1' as OrganizationId,
-        'project-1' as ProjectId,
-        'integration-1' as IntegrationId,
-      );
-      expect(githubOAuthService.buildAuthorizeUrl).toHaveBeenCalled();
-      expect(result).toEqual({ url: 'https://github.com/oauth' });
-
-      if (previousApiBaseUrl === undefined) {
-        delete process.env.API_BASE_URL;
-      } else {
-        process.env.API_BASE_URL = previousApiBaseUrl;
-      }
-    });
-  });
-
-  describe('handleGitHubOAuthCallback', () => {
-    it('should exchange the code and store tokens', async () => {
-      const previousApiBaseUrl = process.env.API_BASE_URL;
-      const previousAppBaseUrl = process.env.APP_BASE_URL;
-      process.env.API_BASE_URL = 'http://api.test';
-      process.env.APP_BASE_URL = 'http://app.test';
-
-      jest.spyOn(githubOAuthService, 'parseState').mockReturnValue({
-        integrationId: 'integration-1',
-        organizationId: 'org-1',
-        projectId: 'project-1',
-        nonce: 'nonce',
-        issuedAt: Date.now(),
-      });
-
-      jest
-        .spyOn(githubOAuthService, 'exchangeCodeForToken')
-        .mockResolvedValue({ accessToken: 'token' });
-
-      jest
-        .spyOn(integrationService, 'storeGitHubOAuthTokens')
-        .mockResolvedValue(mockIntegration);
-
-      const result = await controller.handleGitHubOAuthCallback(
-        'org-1' as OrganizationId,
-        'project-1' as ProjectId,
-        'code-123',
-        'state-123',
-      );
-
-      expect(githubOAuthService.exchangeCodeForToken).toHaveBeenCalled();
-      expect(integrationService.storeGitHubOAuthTokens).toHaveBeenCalledWith(
-        'org-1' as OrganizationId,
-        'project-1' as ProjectId,
-        'integration-1' as IntegrationId,
-        expect.objectContaining({ accessToken: 'token' }),
-      );
-      expect(result).toEqual({
-        url: 'http://app.test/projects/project-1',
-      });
-
-      if (previousApiBaseUrl === undefined) {
-        delete process.env.API_BASE_URL;
-      } else {
-        process.env.API_BASE_URL = previousApiBaseUrl;
-      }
-
-      if (previousAppBaseUrl === undefined) {
-        delete process.env.APP_BASE_URL;
-      } else {
-        process.env.APP_BASE_URL = previousAppBaseUrl;
-      }
     });
   });
 
@@ -530,7 +431,6 @@ describe('IntegrationController', () => {
           'integration-1' as IntegrationId,
           '1',
           '20',
-          'my-org',
         );
 
         expect(githubRepositoryService.listRepositories).toHaveBeenCalledWith({
@@ -539,7 +439,6 @@ describe('IntegrationController', () => {
           integrationId: 'integration-1' as IntegrationId,
           page: 1,
           limit: 20,
-          org: 'my-org',
         });
         expect(result).toEqual(repositories);
       });

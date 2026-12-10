@@ -1,17 +1,8 @@
-import type { IntegrationType, IntegrationTargetType } from "../../../api";
+import type { IntegrationType } from "../../../api";
 
 // Base interface for all integration configs
 interface BaseIntegrationConfig {
   type: IntegrationType;
-}
-
-// GitHub specific configuration
-export interface GitHubIntegrationConfig extends BaseIntegrationConfig {
-  type: "GITHUB";
-  token: string;
-  targetType: IntegrationTargetType;
-  repositoryUrl?: string;
-  organizationName?: string;
 }
 
 // Jira specific configuration
@@ -28,13 +19,6 @@ export interface JiraIntegrationConfig extends BaseIntegrationConfig {
 export interface BaseFormData {
   name: string;
   description: string;
-}
-
-export interface GitHubFormData {
-  token: string;
-  targetType: (typeof IntegrationTargetType)[keyof typeof IntegrationTargetType];
-  repositoryUrl: string;
-  organizationName: string;
 }
 
 export interface JiraFormData {

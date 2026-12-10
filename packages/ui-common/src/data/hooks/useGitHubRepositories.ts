@@ -8,7 +8,6 @@ export interface UseGitHubRepositoriesOptions {
   organizationId: string | undefined;
   projectId: string | undefined;
   integrationId: string | undefined;
-  org?: string;
   enabled?: boolean;
 }
 
@@ -28,7 +27,6 @@ export function useGitHubRepositories({
   organizationId,
   projectId,
   integrationId,
-  org,
   enabled = true,
 }: UseGitHubRepositoriesOptions): UseGitHubRepositoriesReturn {
   const [repositories, setRepositories] = useState<GitHubRepositoryDto[]>([]);
@@ -44,7 +42,7 @@ export function useGitHubRepositories({
         logger.info(
           "data_hooks",
           "[useGitHubRepositories] Skipping fetch - missing required params or disabled",
-          { enabled, organizationId, projectId, integrationId }
+          { enabled, organizationId, projectId, integrationId },
         );
         return;
       }
@@ -56,7 +54,7 @@ export function useGitHubRepositories({
         logger.info(
           "data_hooks",
           "[useGitHubRepositories] Fetching repositories",
-          { organizationId, projectId, integrationId, page: pageNum, org }
+          { organizationId, projectId, integrationId, page: pageNum },
         );
 
         const response = await unifiedApiClient.listGitHubRepositories({
@@ -65,14 +63,13 @@ export function useGitHubRepositories({
           integrationId: integrationId,
           page: pageNum,
           limit: DEFAULT_PAGE_SIZE,
-          org: org,
         });
 
         const data = response.data.data;
 
         if (data) {
           setRepositories((prev) =>
-            append ? [...prev, ...data.data] : data.data
+            append ? [...prev, ...data.data] : data.data,
           );
           setTotal(data.pagination.total);
           setTotalPages(data.pagination.totalPages);
@@ -84,12 +81,12 @@ export function useGitHubRepositories({
               count: data.data.length,
               total: data.pagination.total,
               page: pageNum,
-            }
+            },
           );
         } else {
           logger.warn(
             "data_hooks",
-            "[useGitHubRepositories] No data in response"
+            "[useGitHubRepositories] No data in response",
           );
           setRepositories([]);
           setTotal(0);
@@ -107,7 +104,7 @@ export function useGitHubRepositories({
         setIsLoading(false);
       }
     },
-    [enabled, organizationId, projectId, integrationId, org]
+    [enabled, organizationId, projectId, integrationId],
   );
 
   useEffect(() => {
@@ -115,14 +112,7 @@ export function useGitHubRepositories({
       setPage(1);
       fetchRepositories(1, false);
     }
-  }, [
-    enabled,
-    organizationId,
-    projectId,
-    integrationId,
-    org,
-    fetchRepositories,
-  ]);
+  }, [enabled, organizationId, projectId, integrationId, fetchRepositories]);
 
   const refetch = useCallback(async () => {
     setPage(1);

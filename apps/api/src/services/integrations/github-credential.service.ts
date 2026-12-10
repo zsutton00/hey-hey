@@ -24,7 +24,9 @@ export interface GitHubConnectionHealth {
   message: string;
 }
 
-export function isGitHubAppConfig(config: unknown): boolean {
+export function isGitHubAppConfig(
+  config: unknown,
+): config is GitHubIntegrationConfig {
   return (
     (config as GitHubIntegrationConfig | undefined)?.connectionKind ===
     'github_app'
@@ -33,8 +35,7 @@ export function isGitHubAppConfig(config: unknown): boolean {
 
 /**
  * The one place that turns a connection into a GitHub credential. A GitHub App connection reads
- * with a short-lived installation token limited to its own repositories; a legacy OAuth
- * connection reads with its stored token.
+ * with a short-lived installation token limited to its own repositories.
  */
 @Injectable()
 export class GitHubCredentialService {
@@ -43,19 +44,18 @@ export class GitHubCredentialService {
   constructor(private readonly app: GitHubAppClient) {}
 
   /**
-   * Token for reading the connection's repositories. Undefined only for a legacy connection that
-   * stores none. A GitHub App credential that cannot be issued throws
-   * IntegrationUnavailableException, which carries safe identifiers only.
+   * Issues credentials for reads within a verified GitHub App connection.
    */
   async readToken(
     config: GitHubIntegrationConfig | undefined,
-  ): Promise<string | undefined> {
+    permissions: GitHubTokenPermissions = READ_PERMISSIONS,
+  ): Promise<string> {
     if (!isGitHubAppConfig(config)) {
-      return config?.token;
+      throw new IntegrationUnavailableException('github_app_required');
     }
 
     try {
-      return await this.installationReadToken(config!);
+      return await this.installationReadToken(config, permissions);
     } catch (error) {
       throw new IntegrationUnavailableException('token_refresh_failed', {
         ...describeSafeError(error),
@@ -127,6 +127,7 @@ export class GitHubCredentialService {
 
   private async installationReadToken(
     config: GitHubIntegrationConfig,
+    permissions: GitHubTokenPermissions,
   ): Promise<string> {
     const { installationId, repositories = [] } = config;
     const repositoryIds = repositories.map(({ id }) => id);
@@ -136,7 +137,7 @@ export class GitHubCredentialService {
     }
 
     try {
-      return await this.mint(installationId, repositoryIds);
+      return await this.mint(installationId, repositoryIds, permissions);
     } catch (error) {
       if (!(error instanceof GitHubApiError) || error.status !== 422) {
         throw error;
@@ -151,17 +152,18 @@ export class GitHubCredentialService {
         installationId,
         lostRepositoryCount: repositoryIds.length - remaining.length,
       });
-      return this.mint(installationId, remaining);
+      return this.mint(installationId, remaining, permissions);
     }
   }
 
   private async mint(
     installationId: number,
     repositoryIds: number[],
+    permissions: GitHubTokenPermissions,
   ): Promise<string> {
     const { token } = await this.app.createInstallationToken(
       installationId,
-      READ_PERMISSIONS,
+      permissions,
       repositoryIds,
     );
     return token;

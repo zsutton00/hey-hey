@@ -131,12 +131,18 @@ describe('IntegrationService', () => {
   });
 
   describe('create', () => {
+    const jiraConfig = {
+      instanceUrl: 'https://jira.example',
+      email: 'user@example.org',
+      apiToken: 'jira-token',
+    };
+
     it('should create an integration successfully', async () => {
       const createDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         name: 'Test Integration',
         description: 'Test description',
-        config: { token: 'test-token' },
+        config: jiraConfig,
         state: IntegrationState.Active,
         targetType: IntegrationTargetType.ORGANIZATION,
       };
@@ -171,10 +177,7 @@ describe('IntegrationService', () => {
       expect(result).toBeDefined();
       expect(result.id).toBe('integration-1');
       expect(configEncryptionService.encryptConfig).toHaveBeenCalledWith(
-        expect.objectContaining({
-          ...createDto.config,
-          webhookSecret: expect.stringMatching(/^[0-9a-f]{64}$/),
-        }),
+        createDto.config,
         createDto.type,
         'org-1',
       );
@@ -190,9 +193,9 @@ describe('IntegrationService', () => {
 
     it('should throw NotFoundException if project not found', async () => {
       const createDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         name: 'Test Integration',
-        config: { token: 'test-token' },
+        config: jiraConfig,
         targetType: IntegrationTargetType.ORGANIZATION,
       };
 
@@ -210,9 +213,9 @@ describe('IntegrationService', () => {
 
     it('should throw BadRequestException if integration name already exists', async () => {
       const createDto = {
-        type: IntegrationType.Github,
+        type: IntegrationType.Jira,
         name: 'Existing Integration',
-        config: { token: 'test-token' },
+        config: jiraConfig,
         targetType: IntegrationTargetType.ORGANIZATION,
       };
 
@@ -234,131 +237,7 @@ describe('IntegrationService', () => {
     });
   });
 
-  describe('storeGitHubOAuthTokens', () => {
-    it('stores encrypted OAuth tokens and activates the integration', async () => {
-      const decryptedConfig = {
-        repositoryUrl: 'https://github.com/test/repo',
-        token: 'old-token',
-      };
-      const encryptedConfig = { token: { _encrypted: true, data: 'enc' } };
-
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(decryptedConfig);
-      jest
-        .spyOn(configEncryptionService, 'encryptConfig')
-        .mockResolvedValue(encryptedConfig);
-      jest.spyOn(prismaService.integration, 'update').mockResolvedValue({
-        ...mockIntegration,
-        config: encryptedConfig,
-        state: IntegrationState.Active,
-        connectionStatus: IntegrationConnectionStatus.Connected,
-      });
-      jest
-        .spyOn(configEncryptionService, 'maskConfigForResponse')
-        .mockReturnValue({ token: '***MASKED***' });
-
-      const result = await service.storeGitHubOAuthTokens(
-        'org-1' as OrganizationId,
-        'project-1' as ProjectId,
-        'integration-1' as IntegrationId,
-        {
-          accessToken: 'new-token',
-          refreshToken: 'refresh-token',
-          expiresIn: 3600,
-          scope: 'repo',
-          tokenType: 'bearer',
-        },
-      );
-
-      expect(configEncryptionService.encryptConfig).toHaveBeenCalled();
-      expect(prismaService.integration.update).toHaveBeenCalledWith({
-        where: { id: 'integration-1' },
-        data: expect.objectContaining({
-          state: IntegrationState.Active,
-          connectionStatus: IntegrationConnectionStatus.Connected,
-        }),
-        include: expect.any(Object),
-      });
-      expect(result.id).toBe('integration-1');
-    });
-
-    it('throws when integration is not GitHub', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue({ ...mockIntegration, type: IntegrationType.Jira });
-
-      await expect(
-        service.storeGitHubOAuthTokens(
-          'org-1' as OrganizationId,
-          'project-1' as ProjectId,
-          'integration-1' as IntegrationId,
-          { accessToken: 'new-token' },
-        ),
-      ).rejects.toThrow(BadRequestException);
-    });
-  });
-
-  describe('refreshGitHubAccessTokenIfNeeded', () => {
-    it('refreshes access token when expired', async () => {
-      const expiredConfig = {
-        token: 'old-token',
-        refreshToken: 'refresh-token',
-        tokenExpiresAt: new Date(Date.now() - 1000).toISOString(),
-      };
-      const refreshedConfig = {
-        ...expiredConfig,
-        token: 'new-token',
-      };
-
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(expiredConfig);
-      jest.spyOn(githubOAuthService, 'refreshAccessToken').mockResolvedValue({
-        accessToken: 'new-token',
-        refreshToken: 'refresh-token',
-        expiresIn: 3600,
-      });
-      jest
-        .spyOn(configEncryptionService, 'encryptConfig')
-        .mockResolvedValue({ token: { _encrypted: true, data: 'enc' } });
-      jest.spyOn(prismaService.integration, 'update').mockResolvedValue({
-        ...mockIntegration,
-        config: refreshedConfig,
-      });
-
-      const result =
-        await service.refreshGitHubAccessTokenIfNeeded(mockIntegration);
-
-      expect(githubOAuthService.refreshAccessToken).toHaveBeenCalledWith(
-        'refresh-token',
-      );
-      expect(result.config).toEqual(refreshedConfig);
-    });
-
-    it('returns integration when token is not expired', async () => {
-      const validConfig = {
-        token: 'old-token',
-        refreshToken: 'refresh-token',
-        tokenExpiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
-      };
-
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(validConfig);
-
-      const result =
-        await service.refreshGitHubAccessTokenIfNeeded(mockIntegration);
-
-      expect(result).toBe(mockIntegration);
-    });
-  });
-
   describe('findActiveGitHubIntegrationForRead', () => {
-    const SENTINEL = 'SENTINEL-oauth-body-91c2';
     const nearExpiryConfig = {
       token: 'old-token',
       refreshToken: 'refresh-token',
@@ -408,78 +287,6 @@ describe('IntegrationService', () => {
         expectNoCredentialActivity();
       },
     );
-
-    it('names a missing refresh token without retaining any raw error', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest.spyOn(configEncryptionService, 'decryptConfig').mockResolvedValue({
-        token: 'old-token',
-        tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
-      });
-
-      const failure = await read().catch((e: unknown) => e);
-
-      expect(failure).toMatchObject({ reason: 'missing_refresh_token' });
-      expectNoCredentialActivity();
-    });
-
-    it('names a failed token refresh and drops the provider error text', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(nearExpiryConfig);
-      jest
-        .spyOn(githubOAuthService, 'refreshAccessToken')
-        .mockRejectedValue(new Error(`provider said ${SENTINEL}`));
-      jest
-        .spyOn(prismaService.integration, 'update')
-        .mockResolvedValue(mockIntegration);
-
-      const failure = await read().catch((e: unknown) => e);
-
-      expect(failure).toMatchObject({ reason: 'token_refresh_failed' });
-      expect(JSON.stringify(failure)).not.toContain(SENTINEL);
-      expect((failure as Error).message).not.toContain(SENTINEL);
-    });
-
-    it('scopes the lookup and refreshes an expiring token for an active integration', async () => {
-      jest
-        .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValue(mockIntegration);
-      jest
-        .spyOn(configEncryptionService, 'decryptConfig')
-        .mockResolvedValue(nearExpiryConfig);
-      jest.spyOn(githubOAuthService, 'refreshAccessToken').mockResolvedValue({
-        accessToken: 'new-token',
-        refreshToken: 'refresh-token',
-        expiresIn: 3600,
-      });
-      jest
-        .spyOn(configEncryptionService, 'encryptConfig')
-        .mockResolvedValue({ token: { _encrypted: true, data: 'enc' } });
-      jest
-        .spyOn(prismaService.integration, 'update')
-        .mockResolvedValue(mockIntegration);
-
-      await read();
-
-      expect(prismaService.integration.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            id: 'integration-1',
-            projectId: 'project-1',
-            organizationId: 'org-1',
-            deletedAt: null,
-          },
-        }),
-      );
-      expect(githubOAuthService.refreshAccessToken).toHaveBeenCalledWith(
-        'refresh-token',
-      );
-    });
   });
 
   describe('findAll', () => {
@@ -658,6 +465,10 @@ describe('IntegrationService', () => {
 
   describe('update', () => {
     it('should update an integration successfully', async () => {
+      const jiraIntegration = {
+        ...mockIntegration,
+        type: IntegrationType.Jira,
+      };
       const updateDto = {
         name: 'Updated Integration',
         config: { token: 'new-token' },
@@ -667,14 +478,14 @@ describe('IntegrationService', () => {
         token: { _encrypted: true, data: 'encrypted-new' },
       };
       const updatedIntegration = {
-        ...mockIntegration,
+        ...jiraIntegration,
         ...updateDto,
         config: encryptedConfig,
       };
 
       jest
         .spyOn(prismaService.integration, 'findFirst')
-        .mockResolvedValueOnce(mockIntegration)
+        .mockResolvedValueOnce(jiraIntegration)
         .mockResolvedValueOnce(null); // No name conflict
       jest
         .spyOn(configEncryptionService, 'encryptConfig')
@@ -695,11 +506,8 @@ describe('IntegrationService', () => {
 
       expect(result).toBeDefined();
       expect(configEncryptionService.encryptConfig).toHaveBeenCalledWith(
-        expect.objectContaining({
-          ...updateDto.config,
-          webhookSecret: expect.stringMatching(/^[0-9a-f]{64}$/),
-        }),
-        mockIntegration.type,
+        updateDto.config,
+        IntegrationType.Jira,
         'org-1',
       );
     });

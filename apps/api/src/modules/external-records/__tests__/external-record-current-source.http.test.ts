@@ -25,7 +25,6 @@ import {
 import { GitHubIssueSourceService } from 'src/services/external-records/github-issue-source.service';
 import { openedIssuePayload } from 'src/services/external-records/__tests__/github-issue.fixture';
 import { ConfigEncryptionService } from 'src/services/config-encryption.service';
-import { GitHubOAuthService } from 'src/services/integrations/github-oauth.service';
 import { GitHubAppClient } from 'src/services/integrations/github-app.client';
 import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
 import { IntegrationService } from 'src/services/integrations/integration.service';
@@ -50,6 +49,7 @@ const record = {
 
 interface AppOptions {
   record?: typeof record;
+  useRealAppClient?: boolean;
   /** Replaces the integration lookup; defaults to an active GitHub integration with a token. */
   integrations?: Pick<IntegrationService, 'findActiveGitHubIntegrationForRead'>;
 }
@@ -59,7 +59,11 @@ const activeIntegration = {
     id: 'integration-1',
     type: IntegrationType.Github,
     state: IntegrationState.Active,
-    config: { token: 'gh-token' },
+    config: {
+      connectionKind: 'github_app',
+      installationId: 100,
+      repositories: [{ id: 5 }],
+    },
   }),
 };
 
@@ -73,7 +77,16 @@ async function appFor(outcome: GitHubReadOutcome, options: AppOptions = {}) {
     providers: [
       ExternalRecordCurrentSourceService,
       GitHubCredentialService,
-      GitHubAppClient,
+      options.useRealAppClient
+        ? GitHubAppClient
+        : {
+            provide: GitHubAppClient,
+            useValue: {
+              createInstallationToken: jest
+                .fn()
+                .mockResolvedValue({ token: 'gh-token' }),
+            },
+          },
       GitHubPullRequestSourceService,
       GitHubIssueSourceService,
       {
@@ -306,24 +319,54 @@ describe('GET external-records/:id/current-source through the production filter'
     process.env.GITHUB_APP_PRIVATE_KEY = privateKey;
     const fetchSpy = jest
       .spyOn(global, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ token: 'installation-token' })),
-      );
+      .mockImplementation(async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/installation/repositories') {
+          return new Response(JSON.stringify({ repositories: [] }));
+        }
+        const body = JSON.parse(String(init?.body));
+        if (accessLost && body.repository_ids) {
+          return new Response('{}', { status: 422 });
+        }
+        return new Response(JSON.stringify({ token: 'installation-token' }));
+      });
+    let accessLost = false;
+    const config = {
+      connectionKind: 'github_app',
+      installationId: 100,
+      repositories: [{ id: 5 }],
+      token: 'user-token',
+    };
+    const integrations = new IntegrationService(
+      {
+        integration: {
+          findFirst: jest.fn(async ({ where }) =>
+            where.id === record.integrationId &&
+            where.organizationId === 'org-1' &&
+            where.projectId === 'project-1'
+              ? {
+                  id: record.integrationId,
+                  type: IntegrationType.Github,
+                  state: IntegrationState.Active,
+                  organizationId: 'org-1',
+                  config,
+                  createdAt: new Date(),
+                  updatedAt: new Date(),
+                }
+              : null,
+          ),
+        },
+      } as never,
+      {
+        decryptConfig: jest.fn().mockResolvedValue(config),
+        maskConfigForResponse: jest.fn().mockReturnValue({}),
+      } as never,
+      {} as never,
+      {} as never,
+    );
     app = await appFor(
       { kind: 'success', data: mergedPullRequestPayload },
-      {
-        integrations: {
-          findActiveGitHubIntegrationForRead: jest.fn().mockResolvedValue({
-            id: 'integration-1',
-            config: {
-              connectionKind: 'github_app',
-              installationId: 100,
-              repositories: [{ id: 5 }],
-              token: 'user-token',
-            },
-          }),
-        },
-      },
+      { useRealAppClient: true, integrations },
     );
 
     const response = await request(app.getHttpServer()).get(url);
@@ -332,7 +375,21 @@ describe('GET external-records/:id/current-source through the production filter'
     expect(lastGitHub.factory).toHaveBeenCalledWith('installation-token');
     expect(JSON.parse(String(fetchSpy.mock.calls[0]![1]!.body))).toMatchObject({
       repository_ids: [5],
+      permissions: { pull_requests: 'read' },
     });
+
+    lastGitHub.factory.mockClear();
+    const otherProject = await request(app.getHttpServer()).get(
+      url.replace('/project-1/', '/project-2/'),
+    );
+    expect(otherProject.status).toBe(502);
+    expect(otherProject.body).toEqual(expectedBody);
+
+    accessLost = true;
+    const removedRepository = await request(app.getHttpServer()).get(url);
+    expect(removedRepository.status).toBe(502);
+    expect(removedRepository.body).toEqual(expectedBody);
+    expect(lastGitHub.factory).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
     process.env = environment;
   });
@@ -395,7 +452,6 @@ describe('GET external-records/:id/current-source through the production filter'
         } as never,
         { decryptConfig: jest.fn() } as never,
         {} as never,
-        {} as never,
         { refreshAccessToken: jest.fn() } as never,
       );
       const spies = loggerLevels.map((level) =>
@@ -416,74 +472,6 @@ describe('GET external-records/:id/current-source through the production filter'
       );
       expect(output).toContain(code);
       expect(output).not.toContain('Integration unavailable');
-      spies.forEach((spy) => spy.mockRestore());
-    },
-  );
-
-  it.each([
-    [
-      'missing refresh token',
-      {
-        token: 'old',
-        tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
-      },
-      undefined,
-      'EXTERNAL_RECORD_INTEGRATION_MISSING_REFRESH_TOKEN',
-    ],
-    [
-      'failed token refresh',
-      {
-        token: 'old',
-        refreshToken: 'r',
-        tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
-      },
-      new Error('oauth said SENTINEL-oauth-3b7f'),
-      'EXTERNAL_RECORD_INTEGRATION_TOKEN_REFRESH_FAILED',
-    ],
-  ])(
-    'logs only the fixed code for a %s, with no raw error text',
-    async (_name, config, refreshError, code) => {
-      const integrations = new IntegrationService(
-        {
-          integration: {
-            findFirst: jest.fn().mockResolvedValue({
-              id: 'integration-1',
-              type: IntegrationType.Github,
-              state: IntegrationState.Active,
-              organizationId: 'org-1',
-              config: {},
-            }),
-            update: jest.fn(),
-          },
-        } as never,
-        { decryptConfig: jest.fn().mockResolvedValue(config) } as never,
-        {} as never,
-        {} as never,
-        {
-          refreshAccessToken: jest.fn().mockRejectedValue(refreshError),
-        } as never,
-      );
-      jest
-        .spyOn(integrations, 'updateConnectionStatus')
-        .mockResolvedValue(undefined as never);
-      const spies = loggerLevels.map((level) =>
-        jest.spyOn(Logger.prototype, level),
-      );
-      app = await appFor(
-        { kind: 'success', data: mergedPullRequestPayload },
-        { integrations },
-      );
-
-      const response = await request(app.getHttpServer()).get(url);
-
-      expect(response.status).toBe(502);
-      expect(response.body).toEqual(expectedBody);
-      const output = inspect(
-        spies.flatMap((spy) => spy.mock.calls),
-        { depth: null, maxStringLength: null },
-      );
-      expect(output).toContain(code);
-      expect(output).not.toContain('SENTINEL-oauth-3b7f');
       spies.forEach((spy) => spy.mockRestore());
     },
   );
@@ -514,17 +502,12 @@ describe('GET external-records/:id/current-source through the production filter'
       updatedAt: new Date(),
     };
 
-    function lookupFailureLog(
-      findFirst: jest.Mock,
-      oauth: Partial<GitHubOAuthService> = {},
-      update: jest.Mock = jest.fn(),
-    ) {
+    function lookupFailureLog(findFirst: jest.Mock) {
       const integrations = new IntegrationService(
-        { integration: { findFirst, update } } as never,
+        { integration: { findFirst } } as never,
         encryption,
         {} as never,
         {} as never,
-        oauth as GitHubOAuthService,
       );
 
       return async () => {
@@ -574,30 +557,11 @@ describe('GET external-records/:id/current-source through the production filter'
       expect(inspect(failure)).not.toContain(sentinel);
     });
 
-    it.each([
-      ['while checking token expiry', { token: undecryptable }],
-      [
-        'while reading the token for the provider call',
-        // Decrypts for the expiry check, then fails on the second read.
-        { token: 'plain' },
-      ],
-    ])('reports a decryption failure %s as decryption', async (_n, config) => {
-      const decrypt = jest.spyOn(encryption, 'decryptConfig');
-      if (config.token === 'plain') {
-        const real = ConfigEncryptionService.prototype.decryptConfig;
-        decrypt
-          .mockImplementationOnce(real.bind(encryption))
-          .mockImplementationOnce((_config, type, organizationId) =>
-            real.call(
-              encryption,
-              { token: undecryptable },
-              type,
-              organizationId,
-            ),
-          );
-      }
+    it('logs the cause when stored credentials cannot be decrypted', async () => {
       const read = lookupFailureLog(
-        jest.fn().mockResolvedValue({ ...row, config }),
+        jest
+          .fn()
+          .mockResolvedValue({ ...row, config: { token: undecryptable } }),
       );
 
       const { failure } = await read();
@@ -606,74 +570,10 @@ describe('GET external-records/:id/current-source through the production filter'
         code: 'EXTERNAL_RECORD_INTEGRATION_DECRYPTION_FAILED',
         errorName: 'ConfigDecryptionError',
       });
-      decrypt.mockRestore();
-    });
-
-    const expiring = {
-      token: 'old',
-      refreshToken: 'r',
-      tokenExpiresAt: new Date(Date.now() + 1000).toISOString(),
-    };
-
-    it('records why GitHub refused a token refresh, even when saving that fails', async () => {
-      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            error: 'bad_refresh_token',
-            error_description: sentinel,
-          }),
-          { status: 200 },
-        ),
-      );
-      const environment = jest.replaceProperty(process, 'env', {
-        ...process.env,
-        GITHUB_CLIENT_ID: 'client',
-        GITHUB_CLIENT_SECRET: 'secret',
-      });
-      const read = lookupFailureLog(
-        jest.fn().mockResolvedValue({ ...row, config: expiring }),
-        new GitHubOAuthService(),
-        jest.fn().mockRejectedValue(databaseError),
-      );
-
-      const { failure, calls } = await read();
-
-      expect(failure).toMatchObject({
-        code: 'EXTERNAL_RECORD_INTEGRATION_TOKEN_REFRESH_FAILED',
-        errorName: 'GitHubTokenRefreshRejectedError',
-        providerStatus: 200,
-        providerError: 'bad_refresh_token',
-      });
-      expect(calls).toContainEqual([
-        'Could not record a GitHub token refresh failure',
-        expect.objectContaining({ errorCode: 'P2010' }),
-      ]);
-      expect(inspect(calls, { depth: null })).not.toContain(sentinel);
-      fetchSpy.mockRestore();
-      environment.restore();
-    });
-
-    it('names the deployment setting a token refresh could not find', async () => {
-      const environment = jest.replaceProperty(process, 'env', {
-        ...process.env,
-        GITHUB_CLIENT_ID: '',
-      });
-      const read = lookupFailureLog(
-        jest.fn().mockResolvedValue({ ...row, config: expiring }),
-        new GitHubOAuthService(),
-      );
-
-      const { failure } = await read();
-
-      expect(failure).toMatchObject({
-        errorName: 'GitHubOAuthSettingMissingError',
-        missingSetting: 'GITHUB_CLIENT_ID',
-      });
-      environment.restore();
     });
   });
 
-  it('logs the fixed code for an integration without a token', async () => {
+  it('treats older OAuth credentials as unavailable', async () => {
     const spy = jest.spyOn(Logger.prototype, 'error');
     app = await appFor(
       { kind: 'success', data: mergedPullRequestPayload },
@@ -694,7 +594,7 @@ describe('GET external-records/:id/current-source through the production filter'
     expect(response.status).toBe(502);
     expect(response.body).toEqual(expectedBody);
     expect(inspect(spy.mock.calls, { depth: null })).toContain(
-      'EXTERNAL_RECORD_INTEGRATION_MISSING_TOKEN',
+      'EXTERNAL_RECORD_INTEGRATION_GITHUB_APP_REQUIRED',
     );
     spy.mockRestore();
   });

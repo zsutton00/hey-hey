@@ -2,7 +2,6 @@ import React from "react";
 import {
   Box,
   Typography,
-  Chip,
   Alert,
   Card,
   CardContent,
@@ -14,7 +13,6 @@ import {
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import WarningIcon from "@mui/icons-material/Warning";
 import ScheduleIcon from "@mui/icons-material/Schedule";
-import TokenIcon from "@mui/icons-material/VpnKey";
 import DateIcon from "@mui/icons-material/DateRange";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../../i18n/keys";
@@ -24,13 +22,12 @@ import { IntegrationConnectionStatus } from "../../../../api";
 interface GitHubConnectionStatusProps {
   config: GitHubIntegrationConfig;
   lastConnectionCheck?: string;
-  connectionStatus?: IntegrationConnectionStatus;
+  connectionStatus: IntegrationConnectionStatus;
   healthMessage?: string;
 }
 
 /**
- * Displays the current GitHub OAuth connection status including
- * connected account, granted scopes, and token information.
+ * Displays GitHub App connection health and selected repositories.
  */
 export const GitHubConnectionStatus: React.FC<GitHubConnectionStatusProps> = ({
   config,
@@ -45,17 +42,7 @@ export const GitHubConnectionStatus: React.FC<GitHubConnectionStatusProps> = ({
     return new Date(dateString).toLocaleString();
   };
 
-  const isTokenExpired = (expiresAt: string | undefined): boolean => {
-    if (!expiresAt) return false;
-    return new Date(expiresAt) < new Date();
-  };
-
-  const hasValidToken = config.token && !isTokenExpired(config.tokenExpiresAt);
-  // The app reads with its own short-lived credentials, so the user token says nothing.
-  const isApp = config.connectionKind === "github_app";
-  const isHealthy =
-    !connectionStatus ||
-    connectionStatus === IntegrationConnectionStatus.Connected;
+  const isHealthy = connectionStatus === IntegrationConnectionStatus.Connected;
 
   return (
     <Card variant="outlined">
@@ -78,7 +65,7 @@ export const GitHubConnectionStatus: React.FC<GitHubConnectionStatusProps> = ({
         )}
 
         <List dense>
-          {isApp && config.installationAccount && (
+          {config.installationAccount && (
             <ListItem>
               <ListItemIcon>
                 <CheckCircleIcon fontSize="small" />
@@ -90,7 +77,7 @@ export const GitHubConnectionStatus: React.FC<GitHubConnectionStatusProps> = ({
             </ListItem>
           )}
 
-          {isApp && config.repositories && (
+          {config.repositories && (
             <ListItem>
               <ListItemIcon>
                 <ScheduleIcon fontSize="small" />
@@ -100,87 +87,6 @@ export const GitHubConnectionStatus: React.FC<GitHubConnectionStatusProps> = ({
                 secondary={config.repositories
                   .map(({ fullName }) => fullName)
                   .join(", ")}
-              />
-            </ListItem>
-          )}
-
-          {/* Connected Account */}
-          {config.organization && (
-            <ListItem>
-              <ListItemIcon>
-                <CheckCircleIcon fontSize="small" color="success" />
-              </ListItemIcon>
-              <ListItemText
-                primary={t(KEYS.integrations.github.connectedOrganization)}
-                secondary={config.organization}
-              />
-            </ListItem>
-          )}
-
-          {/* OAuth Scopes */}
-          {config.scope && (
-            <ListItem>
-              <ListItemIcon>
-                <TokenIcon fontSize="small" />
-              </ListItemIcon>
-              <ListItemText
-                primary={t(KEYS.integrations.github.grantedScopes)}
-                secondary={
-                  <Box sx={{ mt: 0.5 }}>
-                    {config.scope.split(" ").map((scope) => (
-                      <Chip
-                        key={scope}
-                        label={scope}
-                        size="small"
-                        variant="outlined"
-                        sx={{ mr: 0.5, mb: 0.5 }}
-                      />
-                    ))}
-                  </Box>
-                }
-              />
-            </ListItem>
-          )}
-
-          {/* Token Status */}
-          {!isApp && (
-            <ListItem>
-              <ListItemIcon>
-                <TokenIcon fontSize="small" />
-              </ListItemIcon>
-              <ListItemText
-                primary={t(KEYS.integrations.github.accessToken)}
-                secondary={
-                  <Box
-                    display="flex"
-                    alignItems="center"
-                    gap={1}
-                    sx={{ mt: 0.5 }}
-                  >
-                    {hasValidToken ? (
-                      <>
-                        <Chip
-                          label={t(KEYS.common.active)}
-                          size="small"
-                          color="success"
-                        />
-                        {config.tokenExpiresAt && (
-                          <Typography variant="caption" color="text.secondary">
-                            {t(KEYS.integrations.github.expiresAt, {
-                              date: formatDate(config.tokenExpiresAt),
-                            })}
-                          </Typography>
-                        )}
-                      </>
-                    ) : (
-                      <Chip
-                        label={t(KEYS.integrations.github.expired)}
-                        size="small"
-                        color="error"
-                      />
-                    )}
-                  </Box>
-                }
               />
             </ListItem>
           )}

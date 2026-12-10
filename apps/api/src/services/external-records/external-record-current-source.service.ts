@@ -127,18 +127,15 @@ export class ExternalRecordCurrentSourceService {
       });
 
     const token = await this.credentials
-      .readToken(integration.config as GitHubIntegrationConfig | undefined)
+      .readToken(
+        integration.config as GitHubIntegrationConfig | undefined,
+        record.locator.type === 'GITHUB_PULL_REQUEST'
+          ? { pull_requests: 'read' }
+          : { issues: 'read' },
+      )
       .catch((error: unknown) => {
         throw translateIntegrationLookupFailure(error);
       });
-    if (!token) {
-      throw new ExternalRecordRetrievalFailure(
-        'integration_unconfigured',
-        undefined,
-        'integration_missing_token',
-      );
-    }
-
     switch (record.locator.type) {
       case 'GITHUB_PULL_REQUEST':
         return this.gitHubPullRequests.read(record, record.locator, token);

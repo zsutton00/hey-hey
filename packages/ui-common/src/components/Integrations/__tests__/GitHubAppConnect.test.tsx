@@ -52,7 +52,13 @@ describe("Connecting GitHub", () => {
     vi.mocked(apiClient.startGitHubAppSetup).mockResolvedValue(
       reply({ url: "https://github.com/login/oauth/authorize?state=s" }),
     );
-    const first = render(form(integration));
+    const first = render(
+      form({
+        ...integration,
+        connectionStatus: "CONNECTED",
+        config: { token: "***MASKED***" },
+      }),
+    );
 
     fireEvent.click(
       screen.getByRole("button", { name: /connect github account/i }),
@@ -62,6 +68,11 @@ describe("Connecting GitHub", () => {
         "https://github.com/login/oauth/authorize?state=s",
       ),
     );
+    expect(apiClient.startGitHubAppSetup).toHaveBeenCalledWith({
+      organizationId: "org-1",
+      projectId: "project-1",
+      gitHubAppSetupStartDto: { integrationId: "integration-1" },
+    });
     first.unmount();
 
     vi.mocked(apiClient.getGitHubAppSetup).mockResolvedValue(
@@ -100,6 +111,28 @@ describe("Connecting GitHub", () => {
         completeGitHubAppSetupDto: { installationId: 100, repositoryIds: [1] },
       }),
     );
+  });
+
+  it("shows lost repository access and offers reconnect", async () => {
+    vi.mocked(apiClient.testIntegrationConnection).mockResolvedValue(
+      reply({
+        connectionStatus: "ERROR",
+        message: "The GitHub App can no longer access: acme/api",
+      }),
+    );
+    render(
+      form({
+        ...integration,
+        connectionStatus: "CONNECTED",
+        config: {
+          connectionKind: "github_app",
+          repositories: [{ fullName: "acme/api" }],
+        },
+      } as IntegrationResponseDto),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("acme/api");
+    expect(screen.getByRole("button", { name: /reconnect/i })).toBeEnabled();
   });
 
   it("shows who still has to approve", async () => {
