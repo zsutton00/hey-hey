@@ -1437,6 +1437,13 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           }
 
           if (eventType === 'system' && readTrimmed(eventRecord['subtype']) === 'init') {
+            requestContext.log(this.logger, 'info', 'local.runner.claude.session.initialized', {
+              runId,
+              sessionId: session.agentic_session_id,
+              providerSessionId: eventSessionId,
+              providerCwd: readTrimmed(eventRecord['cwd']),
+              turnCwd: runCwd,
+            });
             requestContext.log(this.logger, 'info', 'local.runner.claude.tool_search.init_diff', {
               runId,
               sessionId: session.agentic_session_id,
