@@ -92,13 +92,36 @@ function failure(code: string, message: string, extra: Record<string, unknown> =
 
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
+/**
+ * The metadata Squirrel.Mac is given for one pinned release, without `currentRelease`: Squirrel
+ * stops when that equals the running version, whatever the build.
+ */
+async function nativeUpdateFeed(
+  update: OfferedUpdate,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
+): Promise<string> {
+  const metadata = await fetchOk(fetcher, update.feed, signal, 'release metadata');
+  const { url, name, pub_date } = pinnedReleaseFor(
+    await metadata.response.json(),
+    update.feed,
+    'darwin-arm64',
+    update.version,
+  );
+  const release = JSON.stringify({ url, name, pub_date });
+  return `data:application/json,${encodeURIComponent(release)}`;
+}
+
 export function downloadDesktopUpdate(
   updater: Pick<AutoUpdater, 'once' | 'removeListener' | 'setFeedURL' | 'checkForUpdates'>,
-  feed: URL,
-  timeoutMs = DOWNLOAD_TIMEOUT_MS,
+  update: OfferedUpdate,
+  { fetch: fetcher = fetch, timeoutMs = DOWNLOAD_TIMEOUT_MS } = {},
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    const abort = new AbortController();
+    let settled = false;
     const cleanup = () => {
+      settled = true;
       clearTimeout(timeout);
       updater.removeListener('update-downloaded', downloaded);
       updater.removeListener('update-not-available', unavailable);
@@ -115,18 +138,23 @@ export function downloadDesktopUpdate(
       resolve();
     };
     const timeout = setTimeout(() => {
+      abort.abort();
       failed(failure('ETIMEDOUT', 'The desktop update download timed out.'));
     }, timeoutMs);
 
     updater.once('update-downloaded', downloaded);
     updater.once('update-not-available', unavailable);
     updater.once('error', failed);
-    try {
-      updater.setFeedURL({ url: feed.href, serverType: 'json' });
-      updater.checkForUpdates();
-    } catch (error) {
-      failed(error);
-    }
+    nativeUpdateFeed(update, fetcher, abort.signal)
+      .then((url) => {
+        // A download that already timed out must not start the native updater afterwards.
+        if (settled) {
+          return;
+        }
+        updater.setFeedURL({ url, serverType: 'default' });
+        updater.checkForUpdates();
+      })
+      .catch(failed);
   });
 }
 

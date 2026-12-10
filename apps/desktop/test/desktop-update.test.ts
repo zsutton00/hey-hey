@@ -158,6 +158,49 @@ test('a download failure after shutdown invokes workspace recovery without insta
   assert.deepEqual(failures, [{ error: failure, workspaceStopped: true }]);
 });
 
+const pinnedFeed = {
+  currentRelease: '1.10.0',
+  releases: [
+    {
+      version: '1.10.0',
+      updateTo: {
+        version: '1.10.0',
+        build: 213,
+        name: '1.10.0',
+        pub_date: '2026-12-09T00:00:00.000Z',
+        url: 'https://downloads.example.com/mac/Hey-Hey-1.10.0-arm64.zip',
+        size: 1234,
+        sha256: 'a'.repeat(64),
+      },
+    },
+  ],
+};
+const fetchPinned: typeof fetch = async () => Response.json(pinnedFeed);
+
+test('the native updater is not given a version it could refuse a rebuild by', async () => {
+  let feed: { url: string; serverType?: string } | undefined;
+  const nativeUpdater = Object.assign(new EventEmitter(), {
+    getFeedURL: () => update.feed.href,
+    quitAndInstall: () => assert.fail('Native update installed unexpectedly'),
+    setFeedURL: (options: { url: string; serverType?: string }) => {
+      feed = options;
+    },
+    checkForUpdates: () => {
+      nativeUpdater.emit('update-downloaded');
+    },
+  });
+
+  await downloadDesktopUpdate(nativeUpdater, update, { fetch: fetchPinned });
+
+  assert.equal(feed?.serverType, 'default');
+  const metadata = await (await fetch(feed!.url)).json();
+  assert.deepEqual(metadata, {
+    url: pinnedFeed.releases[0]!.updateTo.url,
+    name: '1.10.0',
+    pub_date: '2026-12-09T00:00:00.000Z',
+  });
+});
+
 test('a stalled native download releases the update and ignores a late completion', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const nativeUpdater = Object.assign(new EventEmitter(), {
@@ -172,7 +215,8 @@ test('a stalled native download releases the update and ignores a late completio
     check: async () => update,
     offer: async () => true,
     checkpoint: async () => 'stopped',
-    download: (offered) => downloadDesktopUpdate(nativeUpdater, offered.feed, 100),
+    download: (offered) =>
+      downloadDesktopUpdate(nativeUpdater, offered, { fetch: fetchPinned, timeoutMs: 100 }),
     install,
     failed: recover,
   });

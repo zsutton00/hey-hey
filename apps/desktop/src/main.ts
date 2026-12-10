@@ -429,7 +429,7 @@ class DesktopShell {
     }
     return new DesktopUpdate({
       ...shared,
-      download: (update) => downloadDesktopUpdate(autoUpdater, update.feed),
+      download: (update) => downloadDesktopUpdate(autoUpdater, update),
       install: () => {
         this.quitComplete = true;
         this.installRequested = true;
