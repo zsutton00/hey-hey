@@ -1,10 +1,15 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createStore } from "jotai/vanilla";
+import { WebSocketHandler } from "../../../../../packages/ui-common/src/data/websockets/handler";
+import { FakeWorkItemServer } from "../../../../../packages/ui-common/src/test/workItemGraphQL";
 
 import { FeatureSectionVisuals } from "./FeatureSectionVisuals";
 
 const { artifactsRead } = vi.hoisted(() => ({ artifactsRead: vi.fn() }));
-vi.mock("@hey-hey/ui-common/data", () => ({
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@hey-hey/ui-common/data")>()),
   useVisualArtifacts: artifactsRead,
 }));
 vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
@@ -105,6 +110,65 @@ describe("FeatureSectionVisuals", () => {
       gap: "16px",
     });
   });
+
+  it.each([false, true])(
+    "shows the first linked diagram after a link event (remount: %s)",
+    async (remount) => {
+      const { useVisualArtifacts } = await vi.importActual<
+        typeof import("@hey-hey/ui-common/data")
+      >("@hey-hey/ui-common/data");
+      const server = new FakeWorkItemServer([]);
+      const handler = new WebSocketHandler(
+        createStore(),
+        undefined,
+        server.queryClient,
+        server.graphql.apollo,
+      );
+      artifactsRead.mockImplementation(useVisualArtifacts);
+
+      const mount = () =>
+        render(section("feature", false), { wrapper: server.wrapper });
+      const view = mount();
+      near();
+      await waitFor(() =>
+        expect(artifactsRead).toHaveLastReturnedWith(
+          expect.objectContaining({ status: "ready", artifacts: [] }),
+        ),
+      );
+
+      if (remount) {
+        view.unmount();
+      }
+
+      server.add({
+        id: "linked-diagram",
+        name: "Linked diagram",
+        type: "DIAGRAM",
+        status: "ACTIVE",
+      });
+      act(() =>
+        handler.handleEvent({
+          type: "edge.created",
+          timestamp: "2026-11-01T00:00:00.000Z",
+          organizationId: "org",
+          projectId: "project",
+          edgeId: "visual-link",
+          edgeType: "RELATED_TO",
+          source: { entityId: "feature", entityType: "TASK" },
+          target: { entityId: "linked-diagram", entityType: "TASK" },
+        }),
+      );
+
+      if (remount) {
+        mount();
+        near();
+      }
+
+      expect(
+        await screen.findByTestId("artifact-linked-diagram"),
+      ).toBeVisible();
+    },
+  );
 
   it("never reads while the Document is positioning, then loads once it settles", () => {
     const view = renderSection("feature", true);
