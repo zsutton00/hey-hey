@@ -1931,6 +1931,14 @@ model Integration {
   @@map("integrations")
 }
 
+model GitHubAppAccessDelivery {
+  installationId BigInt @map("installation_id")
+  deliveryId     String @map("delivery_id")
+
+  @@id([installationId, deliveryId])
+  @@map("github_app_access_deliveries")
+}
+
 model GitHubWebhookInbox {
   id                 String       @id @default(uuid())
   integrationId      String       @map("integration_id")
