@@ -4,7 +4,7 @@ import {
   type WorkItemFieldsFragment,
 } from "../../graphql/generated/graphql";
 import type { WorkItemResponseDto } from "../collections/workItems";
-import { activeReads, isObject, variableOf } from "./activeReads";
+import { activeReads, holdsEntity, isObject, variableOf } from "./activeReads";
 import {
   getGraphQLClients,
   getProjectGraphQLClient,
@@ -69,6 +69,27 @@ const RELATIONSHIP_FIELDS = [
   "linkedItems",
   "nearestFeature",
   "parent",
+] as const;
+
+/** Reads that select a work item's links, or answers derived from them. */
+const LINK_READS: ReadonlySet<string> = new Set([
+  "GetWorkItem",
+  "GetWorkItems",
+  "GetWorkItemHierarchy",
+  "GetWorkItemGraph",
+  "GetGoalTrackedEntities",
+  "GetTasksPage",
+  "GetDesignCoverage",
+  "GetRelatedFeatures",
+  "GetModeAvailability",
+]);
+
+/** Fields of a work item that its own links answer. */
+const LINK_FIELDS = [
+  "edges",
+  "linkedItems",
+  "trackedEntities",
+  "trackedWorkSummary",
 ] as const;
 
 const refetch = (query: ObservableQuery) => query.refetch().catch(() => null);
@@ -175,6 +196,71 @@ export async function evictWorkItem(
   }
 
   await refreshWorkItemLists(client, scope);
+}
+
+function isRelatedToEndpoint(
+  relatedTo: unknown,
+  endpointIds: readonly string[],
+): boolean {
+  return (
+    isObject(relatedTo) && endpointIds.some((id) => relatedTo.entityId === id)
+  );
+}
+
+/**
+ * A link between two items was created, changed or removed. The endpoints'
+ * cached link answers are dropped, and the shown reads that hold either
+ * endpoint and select links ask the server again. A graph answers for a whole
+ * root rather than for one member, so cached graphs are dropped too.
+ */
+export async function refreshLinkedItemReads(
+  client: ApolloClient,
+  endpointIds: readonly string[],
+  scope?: GraphQLProjectScope,
+): Promise<void> {
+  const reads = activeReads(clientFor(client, scope), LINK_READS).filter(
+    (query) => {
+      const shown = query.getCurrentResult().data;
+      return (
+        isRelatedToEndpoint(variableOf(query, "relatedTo"), endpointIds) ||
+        endpointIds.some((id) => holdsEntity(shown, id))
+      );
+    },
+  );
+
+  for (const { cache } of projectsOf(client, scope)) {
+    // Apollo stores each workItems argument set as a separate root field.
+    cache.modify({
+      id: "ROOT_QUERY",
+      broadcast: false,
+      fields: {
+        workItems(value, { storeFieldName, DELETE }) {
+          if (!storeFieldName.startsWith("workItems(")) {
+            return value;
+          }
+
+          const { relatedTo } = JSON.parse(
+            storeFieldName.slice("workItems(".length, -1),
+          );
+          return isRelatedToEndpoint(relatedTo, endpointIds) ? DELETE : value;
+        },
+      },
+    });
+    for (const id of endpointIds) {
+      const cacheId = cache.identify({ __typename: "WorkItem", id });
+      for (const fieldName of LINK_FIELDS) {
+        cache.evict({ id: cacheId, fieldName, broadcast: false });
+      }
+    }
+    const stored = cache.extract();
+    for (const key of isObject(stored) ? Object.keys(stored) : []) {
+      if (key.startsWith("WorkItem:")) {
+        cache.evict({ id: key, fieldName: "graph", broadcast: false });
+      }
+    }
+  }
+
+  await Promise.all(reads.map(refetch));
 }
 
 /** After a reconnect, events may have been missed: every shown read asks again. */

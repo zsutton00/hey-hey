@@ -30642,6 +30642,10 @@ components:
       $ref: "../schemas/websockets.yaml#/WebSocketProposalApprovedEvent"
     WebSocketProposalGroupLifecycleEvent:
       $ref: "../schemas/websockets.yaml#/WebSocketProposalGroupLifecycleEvent"
+    WebSocketEdgeChangedEvent:
+      $ref: "../schemas/websockets.yaml#/WebSocketEdgeChangedEvent"
+    WebSocketEdgeEndpoint:
+      $ref: "../schemas/websockets.yaml#/WebSocketEdgeEndpoint"
 
     WebSocketMachineSecurityEventEvent:
       $ref: "../schemas/websockets.yaml#/WebSocketMachineSecurityEventEvent"
@@ -33917,6 +33921,7 @@ components:
         - $ref: "../schemas/events.yaml#/components/schemas/MentionEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ServiceEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ProposalEvents"
+        - $ref: "../schemas/events.yaml#/components/schemas/EdgeEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/EvalEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/GitHubWebhookEvents"
 

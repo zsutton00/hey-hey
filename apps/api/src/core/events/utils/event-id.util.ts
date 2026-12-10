@@ -20,6 +20,7 @@ import {
   isAgentSessionEvents,
   isProposalEvents,
   isProposalGroupEvents,
+  isEdgeEvents,
   isProjectEvents,
   isOrganizationEvents,
   isReportEvents,
@@ -205,6 +206,13 @@ export function extractEventIds(event: ServiceEvent): ExtractedIds {
   }
 
   if (isProposalGroupEvents(event)) {
+    return {
+      organizationId,
+      projectId: event.payload.projectId,
+    };
+  }
+
+  if (isEdgeEvents(event)) {
     return {
       organizationId,
       projectId: event.payload.projectId,

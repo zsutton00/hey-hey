@@ -5,6 +5,7 @@ import { AgentEdgeDirection } from 'src/generated/graphs/model/agentEdgeDirectio
 import { AgentEdgeEndpointEntityType } from 'src/generated/graphs/model/agentEdgeEndpointEntityType';
 import type { CreateAgentEdgeDto } from 'src/generated/graphs/model/createAgentEdgeDto';
 import type { AgentEdgesService } from 'src/generated/graphs/api/agentEdges.service';
+import type { AgentEdge } from 'src/generated/graphs/model/agentEdge';
 import type { PrismaService } from 'src/prisma/prisma.service';
 import {
   BadRequestException,
@@ -12,6 +13,9 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { OrganizationId, ProjectId } from 'src/types';
+import { DomainEventPublisher } from 'src/core/events/domain-event-publisher';
+import type { OutboxStore } from 'src/services/outbox-store.service';
+import { AgentEdgeEventService } from '../agent-edge-events.service';
 import {
   AGENT_EDGE_BATCH_SIZE,
   AgentEdgeClientService,
@@ -30,6 +34,7 @@ describe('AgentEdgeClientService', () => {
         response: { status: 409, data: body },
       };
       const generatedService = {
+        getAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
         updateAgentEdge: jest.fn().mockReturnValue(throwError(() => conflict)),
         deleteAgentEdge: jest.fn().mockReturnValue(throwError(() => conflict)),
       };
@@ -84,6 +89,7 @@ describe('AgentEdgeClientService', () => {
       };
       const service = new AgentEdgeClientService(
         {
+          getAgentEdge: jest.fn().mockReturnValue(throwError(() => notFound)),
           updateAgentEdge: jest
             .fn()
             .mockReturnValue(throwError(() => notFound)),
@@ -121,6 +127,7 @@ describe('AgentEdgeClientService', () => {
       const failure = { isAxiosError: true, response: { status: 503 } };
       const service = new AgentEdgeClientService(
         {
+          getAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
           updateAgentEdge: jest.fn().mockReturnValue(throwError(() => failure)),
           deleteAgentEdge: jest.fn().mockReturnValue(throwError(() => failure)),
         } as unknown as AgentEdgesService,
@@ -600,6 +607,7 @@ describe('AgentEdgeClientService', () => {
       updatedAt: '2026-07-13T00:00:00.000Z',
     };
     const generatedService = {
+      getAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
       updateAgentEdge: jest.fn().mockReturnValue(of({ data: response })),
     };
     const service = new AgentEdgeClientService(
@@ -837,6 +845,203 @@ describe('AgentEdgeClientService', () => {
     expect(events).toEqual(['transaction-committed', 'graph-request']);
   });
 });
+
+describe('AgentEdgeClientService live link events', () => {
+  const org = 'org-1' as OrganizationId;
+  const project = 'project-1' as ProjectId;
+  const graphConflict = {
+    isAxiosError: true,
+    response: { status: 409, data: { message: 'Relationship changed' } },
+  };
+
+  function harness(graph: Partial<Record<keyof AgentEdgesService, jest.Mock>>) {
+    const outbox = { storeEvent: jest.fn().mockResolvedValue('outbox-1') };
+    const service = new AgentEdgeClientService(
+      graph as unknown as AgentEdgesService,
+      createPrisma() as unknown as PrismaService,
+      new AgentEdgeEventService(
+        new DomainEventPublisher(outbox as unknown as OutboxStore),
+      ),
+    );
+    const stored = () =>
+      outbox.storeEvent.mock.calls.map(([event]) => ({
+        eventType: event.eventType,
+        aggregateId: event.aggregateId,
+        payload: event.payload,
+      }));
+    return { service, outbox, stored };
+  }
+
+  const createDto: CreateAgentEdgeDto = {
+    id: 'edge-1',
+    sourceNodeId: 'source-1',
+    sourceEntityType: AgentEdgeEndpointEntityType.Task,
+    targetNodeId: 'target-1',
+    targetEntityType: AgentEdgeEndpointEntityType.Task,
+    type: AgentEdgeType.DependsOn,
+    reasoning: 'Needs the API first',
+  };
+
+  it('publishes edge.created with the link and both endpoints once Graph has written it', async () => {
+    const { service, stored } = harness({
+      createAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
+    });
+
+    await service.create(org, project, createDto, 'token-1');
+
+    expect(stored()).toEqual([
+      {
+        eventType: 'edge.created',
+        aggregateId: 'edge-1',
+        payload: {
+          payloadType: 'edge.created',
+          organizationId: org,
+          projectId: project,
+          edgeId: 'edge-1',
+          edgeType: 'DEPENDS_ON',
+          source: { entityId: 'source-1', entityType: 'TASK' },
+          target: { entityId: 'target-1', entityType: 'TASK' },
+        },
+      },
+    ]);
+  });
+
+  it('publishes nothing when Graph rejects the write', async () => {
+    const { service, outbox } = harness({
+      createAgentEdge: jest
+        .fn()
+        .mockReturnValue(throwError(() => graphConflict)),
+    });
+
+    await expect(
+      service.create(org, project, createDto, 'token-1'),
+    ).rejects.toBeDefined();
+
+    expect(outbox.storeEvent).not.toHaveBeenCalled();
+  });
+
+  it('publishes one edge.created per link a batch wrote, and none for failed entries', async () => {
+    const { service, stored } = harness({
+      createAgentEdgesBatch: jest.fn().mockReturnValue(
+        of({
+          data: {
+            results: [
+              { index: 0, success: true, edge: storedEdge() },
+              { index: 1, success: false, error: 'Endpoint missing' },
+            ],
+          },
+        }),
+      ),
+    });
+
+    await service.createBatch(
+      org,
+      project,
+      [createDto, { ...createDto, id: 'edge-2', targetNodeId: 'missing' }],
+      'token-1',
+    );
+
+    expect(stored().map(({ aggregateId }) => aggregateId)).toEqual(['edge-1']);
+  });
+
+  it('names the previous endpoint when an update reconnects the link', async () => {
+    const { service, stored } = harness({
+      getAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
+      updateAgentEdge: jest
+        .fn()
+        .mockReturnValue(
+          of({ data: storedEdge({ targetNodeId: 'target-2' }) }),
+        ),
+    });
+
+    await service.update(
+      org,
+      project,
+      'edge-1',
+      {
+        targetNodeId: 'target-2',
+        targetEntityType: AgentEdgeEndpointEntityType.Task,
+        lastModifiedBySessionId: 'session-1',
+      },
+      'token-1',
+    );
+
+    expect(stored()).toEqual([
+      expect.objectContaining({
+        eventType: 'edge.updated',
+        payload: expect.objectContaining({
+          edgeId: 'edge-1',
+          source: { entityId: 'source-1', entityType: 'TASK' },
+          target: { entityId: 'target-2', entityType: 'TASK' },
+          previousTarget: { entityId: 'target-1', entityType: 'TASK' },
+        }),
+      }),
+    ]);
+    expect(stored()[0]!.payload).not.toHaveProperty('previousSource');
+  });
+
+  it("publishes edge.deleted with the removed link's endpoints after Graph deletes it", async () => {
+    const { service, stored } = harness({
+      getAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
+      deleteAgentEdge: jest.fn().mockReturnValue(of({ data: undefined })),
+    });
+
+    await service.delete(org, project, 'edge-1', 'token-1');
+
+    expect(stored()).toEqual([
+      expect.objectContaining({
+        eventType: 'edge.deleted',
+        aggregateId: 'edge-1',
+        payload: expect.objectContaining({
+          edgeType: 'DEPENDS_ON',
+          source: { entityId: 'source-1', entityType: 'TASK' },
+          target: { entityId: 'target-1', entityType: 'TASK' },
+        }),
+      }),
+    ]);
+  });
+
+  it('publishes nothing when Graph refuses the delete', async () => {
+    const { service, outbox } = harness({
+      getAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
+      deleteAgentEdge: jest
+        .fn()
+        .mockReturnValue(throwError(() => graphConflict)),
+    });
+
+    await expect(
+      service.delete(org, project, 'edge-1', 'token-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(outbox.storeEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps a successful write successful when the event cannot be stored', async () => {
+    const { service, outbox } = harness({
+      createAgentEdge: jest.fn().mockReturnValue(of({ data: storedEdge() })),
+    });
+    outbox.storeEvent.mockRejectedValue(new Error('outbox unavailable'));
+
+    await expect(
+      service.create(org, project, createDto, 'token-1'),
+    ).resolves.toEqual(storedEdge());
+  });
+});
+
+function storedEdge(overrides: Partial<AgentEdge> = {}): AgentEdge {
+  return {
+    id: 'edge-1',
+    sourceNodeId: 'source-1',
+    sourceEntityType: AgentEdgeEndpointEntityType.Task,
+    targetNodeId: 'target-1',
+    targetEntityType: AgentEdgeEndpointEntityType.Task,
+    type: AgentEdgeType.DependsOn,
+    reasoning: 'Needs the API first',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
 
 function createPrisma() {
   const db = {

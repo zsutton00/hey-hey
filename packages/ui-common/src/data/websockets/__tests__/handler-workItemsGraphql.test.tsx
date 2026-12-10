@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createStore } from "jotai/vanilla";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import {
   FakeWorkItemServer,
   type FakeWorkItem,
 } from "../../../test/workItemGraphQL";
+import { entityContextKeys } from "../../collections/entityContext";
 import { featureContentKeys } from "../../collections/featureDocumentContent";
 import { useTaskHierarchy } from "../../hooks/useTaskHierarchy";
 import { useWorkItem } from "../../hooks/useWorkItem";
@@ -337,5 +339,156 @@ describe("work-item events over GraphQL", () => {
       type: "competitor",
       status: "RESEARCHING",
     });
+  });
+});
+
+describe("link events over GraphQL", () => {
+  const linked: FakeWorkItem = {
+    id: "a1",
+    name: "API",
+    type: "STANDARD",
+    status: WorkStatus.Backlog,
+    edges: [],
+  };
+  const dependency: FakeWorkItem = {
+    id: "b1",
+    name: "Schema",
+    type: "STANDARD",
+    status: WorkStatus.Backlog,
+  };
+  const unrelated: FakeWorkItem = {
+    id: "u1",
+    name: "Unrelated",
+    type: "STANDARD",
+    status: WorkStatus.Backlog,
+    edges: [],
+  };
+  const link = {
+    id: "edge-1",
+    sourceNodeId: "a1",
+    sourceEntityType: "TASK",
+    targetNodeId: "b1",
+    targetEntityType: "TASK",
+    type: "DEPENDS_ON",
+  };
+  const linkEvent = {
+    ...scope,
+    edgeId: "edge-1",
+    edgeType: "DEPENDS_ON",
+    source: { entityId: "a1", entityType: "TASK" },
+    target: { entityId: "b1", entityType: "TASK" },
+  } as const;
+
+  let server: FakeWorkItemServer;
+  let handler: WebSocketHandler;
+  const contextReads = { a1: 0, u1: 0 };
+
+  /** Two items' link views: their GraphQL links and their REST context. */
+  const mountLinkViews = async () => {
+    const context = (entityId: "a1" | "u1") =>
+      useQuery({
+        queryKey: entityContextKeys.context({
+          organizationId: ORG,
+          projectId: PROJECT,
+          entityType: "TASK",
+          entityId,
+          includeRelatedEntities: true,
+        }),
+        queryFn: () => {
+          contextReads[entityId] += 1;
+          return { entityId };
+        },
+      });
+    const views = renderHook(
+      () => ({
+        linked: useWorkItem(ORG, "task", "a1", {
+          projectId: PROJECT,
+          includeEdges: true,
+        }),
+        unrelated: useWorkItem(ORG, "task", "u1", {
+          projectId: PROJECT,
+          includeEdges: true,
+        }),
+        linkedContext: context("a1"),
+        unrelatedContext: context("u1"),
+      }),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() => {
+      expect(views.result.current.linked.isReady).toBe(true);
+      expect(views.result.current.unrelated.isReady).toBe(true);
+      expect(views.result.current.linkedContext.isSuccess).toBe(true);
+      expect(views.result.current.unrelatedContext.isSuccess).toBe(true);
+    });
+
+    return views;
+  };
+
+  beforeEach(() => {
+    contextReads.a1 = 0;
+    contextReads.u1 = 0;
+    server = new FakeWorkItemServer([linked, dependency, unrelated]);
+    handler = new WebSocketHandler(
+      createStore(),
+      undefined,
+      server.queryClient,
+      server.graphql.apollo,
+    );
+  });
+
+  it.each(["edge.created", "edge.updated"] as const)(
+    "shows the link an endpoint gained after %s, and leaves other items' reads alone",
+    async (type) => {
+      const views = await mountLinkViews();
+      const unrelatedReads = server
+        .received("GetWorkItem")
+        .filter(({ id }) => id === "u1").length;
+
+      server.update("a1", { edges: [link] });
+      act(() => handler.handleEvent({ type, ...linkEvent }));
+
+      await waitFor(() => {
+        expect(
+          views.result.current.linked.workItem?.edges?.map(({ id }) => id),
+        ).toEqual(["edge-1"]);
+        expect(contextReads.a1).toBe(2);
+      });
+      expect(
+        server.received("GetWorkItem").filter(({ id }) => id === "u1"),
+      ).toHaveLength(unrelatedReads);
+      expect(contextReads.u1).toBe(1);
+    },
+  );
+
+  it("drops a removed link from the endpoint that held it", async () => {
+    server.update("a1", { edges: [link] });
+    const views = await mountLinkViews();
+    expect(views.result.current.linked.workItem?.edges).toHaveLength(1);
+
+    server.update("a1", { edges: [] });
+    act(() => handler.handleEvent({ type: "edge.deleted", ...linkEvent }));
+
+    await waitFor(() =>
+      expect(views.result.current.linked.workItem?.edges).toEqual([]),
+    );
+  });
+
+  it("refreshes the endpoint a reconnected link moved away from", async () => {
+    server.update("a1", { edges: [link] });
+    const views = await mountLinkViews();
+
+    server.update("a1", { edges: [] });
+    act(() =>
+      handler.handleEvent({
+        type: "edge.updated",
+        ...linkEvent,
+        source: { entityId: "u1", entityType: "TASK" },
+        previousSource: { entityId: "a1", entityType: "TASK" },
+      }),
+    );
+
+    await waitFor(() =>
+      expect(views.result.current.linked.workItem?.edges).toEqual([]),
+    );
   });
 });

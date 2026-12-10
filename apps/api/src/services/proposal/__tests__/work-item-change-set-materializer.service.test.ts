@@ -3242,6 +3242,17 @@ describe('WorkItemChangeSetMaterializerService', () => {
       });
       const graphClient = new AgentEdgeClientService(
         {
+          // The link still exists when the guarded delete is refused.
+          getAgentEdge: jest.fn().mockReturnValue(
+            of({
+              data: {
+                id: 'edge-1',
+                sourceNodeId: 'source-1',
+                targetNodeId: 'target-1',
+                type: 'RELATED_TO',
+              },
+            }),
+          ),
           updateAgentEdge: jest.fn().mockReturnValue(
             throwError(() => ({
               isAxiosError: true,
