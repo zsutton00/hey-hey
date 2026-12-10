@@ -304,6 +304,10 @@ components:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadRepositoryGrounding
     RunCreatePayloadHtmlCssMockupRevision:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadHtmlCssMockupRevision
+    RunCreatePayloadProposalItemMerge:
+      $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadProposalItemMerge
+    ProposalItemMergeItem:
+      $ref: ../schemas/proposals.yaml#/ProposalItemMergeItem
     RunCreatePayloadValidationWalkthrough:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadValidationWalkthrough
     RunCreatePayloadSetSplitting:
@@ -494,6 +498,8 @@ components:
       $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpState
     TaskMonitorFollowUpEvidence:
       $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpEvidence
+    TaskMonitorFollowUpAddedEvidence:
+      $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpAddedEvidence
     TaskMonitorFollowUpRejectionCode:
       $ref: ../schemas/work-items.yaml#/TaskMonitorFollowUpRejectionCode
     WorkItemSectionRevisionConflictCode:
@@ -1520,6 +1526,27 @@ components:
         userMessage:
           type: string
           description: User text for the first refiner turn; an empty bind seed before submission.
+    LocalProposalItemMergePromptPayload:
+      type: object
+      additionalProperties: false
+      description: >
+        One reconciliation item handed to an agent to merge. The agent returns one merged value to the reviewer's
+        unsaved editor and never writes the proposal.
+      required:
+        - payloadVersion
+        - proposal
+        - item
+        - userMessage
+      properties:
+        payloadVersion:
+          type: integer
+          enum: [1]
+        proposal:
+          $ref: "#/components/schemas/LocalPromptProposalInput"
+        item:
+          $ref: "../schemas/proposals.yaml#/ProposalItemMergeItem"
+        userMessage:
+          type: string
     LocalAgentSearchPromptPayload:
       type: object
       required:
@@ -2258,6 +2285,41 @@ components:
       description: >-
         Saves a follow-up for the user on the monitor. It is not a decision: it may be sent several times before the
         decision and leaves the machine state unchanged.
+    LocalTaskMonitorUpdateFollowUpEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - followUpId
+        - evidence
+      properties:
+        action:
+          type: string
+          enum: [UPDATE_FOLLOW_UP]
+        followUpId:
+          type: string
+          minLength: 1
+          description: An OPEN follow-up on the monitor that does not point at a pending proposal.
+        summary:
+          type: string
+          minLength: 1
+          description: Replaces what the follow-up is.
+        whyNotBlocking:
+          type: string
+          minLength: 1
+          description: Replaces why it does not block.
+        settledBy:
+          type: string
+          minLength: 1
+          description: Replaces what would settle it.
+        evidence:
+          type: string
+          minLength: 1
+          description: What showed it on the selected Task.
+      description: >-
+        Updates a saved follow-up that covers what the selected Task showed, instead of recording a near-repeat. It
+        adds the evidence and the selected Task as a source, and keeps the follow-up's id, kind and earlier evidence.
+        It is not a decision: it may be sent several times before the decision and leaves the machine state unchanged.
     LocalTaskMonitorEventActor:
       type: string
       enum:
@@ -2283,6 +2345,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/LocalTaskMonitorCoordinatorDecision"
             - $ref: "#/components/schemas/LocalTaskMonitorRecordFollowUpEvent"
+            - $ref: "#/components/schemas/LocalTaskMonitorUpdateFollowUpEvent"
       description: Input of the monitor agent's one tool for acting on the Task Monitor state machine.
     LocalTaskMonitorLegalEvent:
       type: object
@@ -3054,6 +3117,28 @@ components:
           items:
             type: string
             minLength: 1
+        coveredChecks:
+          type: array
+          description: >-
+            Checks the Review left for the user that a follow-up saved for another key or Task already covers, each
+            naming that follow-up. An OPEN follow-up without a pending proposal must first be updated so it lists the
+            selected Task; a resolved one, or one pointing at a pending proposal, counts as it is.
+          items:
+            $ref: "#/components/schemas/LocalTaskMonitorCoveredCheck"
+    LocalTaskMonitorCoveredCheck:
+      type: object
+      additionalProperties: false
+      required:
+        - checkKey
+        - followUpId
+      properties:
+        checkKey:
+          type: string
+          minLength: 1
+          description: The key of the check in the Review's checksLeftForUser.
+        followUpId:
+          type: string
+          minLength: 1
     LocalTaskMonitorWaitDecision:
       type: object
       additionalProperties: false

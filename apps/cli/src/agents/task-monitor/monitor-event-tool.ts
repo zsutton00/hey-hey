@@ -6,8 +6,9 @@
  * commands; the decision then reaches the supervision effect waiting for it. A decision the
  * machine does not accept now is a correctable rejection carrying the current legal set.
  *
- * RECORD_FOLLOW_UP is not a decision: while a supervision decision is open it saves a follow-up
- * on the monitor, any number of times, and leaves the machine state as it is.
+ * RECORD_FOLLOW_UP and UPDATE_FOLLOW_UP are not decisions: while a supervision decision is open
+ * they save or update a follow-up on the monitor, any number of times, and leave the machine state
+ * as it is.
  *
  * The machine and follow-up owners are bound late by the local server, which owns them.
  */
@@ -21,6 +22,7 @@ import type {
   LocalTaskMonitorCoordinatorDecision,
   LocalTaskMonitorLegalEvents,
   LocalTaskMonitorRecordFollowUpEvent,
+  LocalTaskMonitorUpdateFollowUpEvent,
 } from '@hey-hey/contracts/agent-bridge';
 
 import { NOOP_LOGGER, type ServerLogger } from '../../server/logger';
@@ -37,13 +39,18 @@ import type { TaskMonitorDecisionStore } from './task-monitor-decision-store';
 import type { TaskMonitorCanonicalEvidence } from './task-monitor-evidence';
 import {
   RECORD_FOLLOW_UP,
+  UPDATE_FOLLOW_UP,
   checksLeftByReviews,
-  isTaskMonitorFollowUpEvent,
+  followUpCoverage,
+  isTaskMonitorRecordFollowUpEvent,
+  isTaskMonitorUpdateFollowUpEvent,
   republishFollowUpActivity,
   unsavedFollowUpRefusal,
   recordTaskMonitorFollowUp,
   releasedReviewIds,
-  taskMonitorFollowUpEventJsonSchema,
+  taskMonitorFollowUpEventJsonSchemas,
+  updateTaskMonitorFollowUp,
+  type TaskMonitorFollowUpCoverage,
   type TaskMonitorFollowUpOwners,
 } from './task-monitor-follow-up';
 import type { TaskMonitorFollowUp } from '@hey-hey/contracts/api/models';
@@ -78,6 +85,7 @@ type RejectionCode =
   | 'EVENT_NOT_ACCEPTED_NOW'
   | 'FOLLOW_UP_UNAVAILABLE'
   | 'FOLLOW_UP_NOT_SAVED'
+  | 'FOLLOW_UP_NOT_UPDATABLE'
   | 'FOLLOW_UP_MISSING'
   | 'FOLLOW_UP_NOT_VERIFIED'
   | 'REVIEW_UNREADABLE'
@@ -96,7 +104,7 @@ const sendSchemaFor = (event: SubmissionToolInputSchema): SubmissionToolInputSch
 });
 
 const eventBranches = new Map<unknown, SubmissionToolInputSchema>(
-  [...taskMonitorCoordinatorDecisionJsonSchema.oneOf, taskMonitorFollowUpEventJsonSchema].map(
+  [...taskMonitorCoordinatorDecisionJsonSchema.oneOf, ...taskMonitorFollowUpEventJsonSchemas].map(
     (branch) => [branch.properties.action.enum[0], sendSchemaFor(branch)],
   ),
 );
@@ -237,8 +245,8 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     }
 
     const event = ctx.args['event'];
-    if (isTaskMonitorFollowUpEvent(event)) {
-      return this.recordFollowUp(ctx, turn, turnPayload as TaskMonitorPromptInput, event, listed);
+    if (isTaskMonitorRecordFollowUpEvent(event) || isTaskMonitorUpdateFollowUpEvent(event)) {
+      return this.saveFollowUp(ctx, turn, turnPayload as TaskMonitorPromptInput, event, listed);
     }
     if (!isTaskMonitorCoordinatorDecision(event)) {
       if (event === undefined) {
@@ -293,7 +301,11 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     const checks = evidence
       ? await this.readReleasedChecks(ctx, turn, evidence, decision.action, legal)
       : [];
-    if (checks.length === 0 && (decision.followUpIds ?? []).length === 0) {
+    if (
+      checks.length === 0 &&
+      (decision.followUpIds ?? []).length === 0 &&
+      (decision.coveredChecks ?? []).length === 0
+    ) {
       return;
     }
     const run = ctx.run;
@@ -303,14 +315,14 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
       });
     }
 
-    let savedIds: ReadonlySet<string>;
+    let saved: readonly TaskMonitorFollowUpCoverage[];
     try {
       const { definition } = await this.followUps.monitors.readMonitor({
         organizationId: run.organizationId,
         projectId: run.projectId,
         monitorId: turn.monitorId,
       });
-      savedIds = new Set((definition.followUps ?? []).map(({ id }) => id));
+      saved = (definition.followUps ?? []).map(followUpCoverage);
     } catch (error) {
       this.reject(ctx, turn, decision.action, 'FOLLOW_UP_NOT_VERIFIED', legal, {
         machineReason: error instanceof Error ? error.message : String(error),
@@ -319,7 +331,7 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
 
     const refusal = unsavedFollowUpRefusal(
       decision,
-      savedIds,
+      saved,
       evidence ? { sourceTaskId: evidence.selectedTask.id, checks } : null,
     );
     if (refusal) {
@@ -329,17 +341,17 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     }
   }
 
-  private async recordFollowUp(
+  private async saveFollowUp(
     ctx: SubmissionToolExecuteContext,
     turn: TaskMonitorCoordinatorTurn,
     payload: TaskMonitorPromptInput,
-    event: LocalTaskMonitorRecordFollowUpEvent,
+    event: LocalTaskMonitorRecordFollowUpEvent | LocalTaskMonitorUpdateFollowUpEvent,
     listed: ListedState,
   ): Promise<SubmissionToolPassThroughResult> {
     if (!this.currentAttempt(ctx, turn) || turn.answer?.kind !== 'SUPERVISION') {
       return this.reject(ctx, turn, event.action, 'NO_PENDING_COORDINATION', listed.legal);
     }
-    if (!listed.sendable.includes(RECORD_FOLLOW_UP)) {
+    if (!listed.sendable.includes(event.action)) {
       return this.reject(ctx, turn, event.action, refusalCode(listed), listed.legal);
     }
     const evidence = (payload as TaskMonitorDecisionPromptInput)._canonicalEvidence;
@@ -347,37 +359,57 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     if (!this.followUps || !evidence || !run) {
       return this.reject(ctx, turn, event.action, 'FOLLOW_UP_UNAVAILABLE', listed.legal);
     }
+    const input = {
+      evidence,
+      organizationId: run.organizationId,
+      projectId: run.projectId,
+      conversationId: run.conversationId,
+      logger: this.logger,
+    };
 
-    let followUpId: string;
+    let text: string;
+    let refusal: string | null = null;
     try {
-      followUpId = await recordTaskMonitorFollowUp(this.followUps, {
-        event,
-        evidence,
-        organizationId: run.organizationId,
-        projectId: run.projectId,
-        conversationId: run.conversationId,
-        logger: this.logger,
-      });
-      this.logger.info('task_monitor.monitor_event.follow_up_accepted', {
-        taskMonitorId: turn.monitorId,
-        runId: ctx.runId,
-        coordinatorAttemptId: turn.coordinatorAttemptId,
-        followUpId,
-      });
+      if (event.action === RECORD_FOLLOW_UP) {
+        const followUpId = await recordTaskMonitorFollowUp(this.followUps, { ...input, event });
+        this.logFollowUpAccepted(ctx, turn, event.action, followUpId);
+        text = `The follow-up is saved as "${followUpId}". Record or update any others, then send your decision.`;
+      } else {
+        const outcome = await updateTaskMonitorFollowUp(this.followUps, { ...input, event });
+        if (outcome.status === 'refused') {
+          refusal = outcome.reason;
+        } else {
+          this.logFollowUpAccepted(ctx, turn, event.action, outcome.followUpId);
+        }
+        text = `The follow-up "${outcome.followUpId}" is updated and lists this Task. Record or update any others, then send your decision.`;
+      }
     } catch (error) {
       return this.reject(ctx, turn, event.action, 'FOLLOW_UP_NOT_SAVED', listed.legal, {
         machineReason: error instanceof Error ? error.message : String(error),
       });
     }
+    if (refusal !== null) {
+      return this.reject(ctx, turn, event.action, 'FOLLOW_UP_NOT_UPDATABLE', listed.legal, {
+        machineReason: `${refusal}. Do not record a new follow-up restating it; if it covers a check the Review left, name it in ACCEPT_TASK's coveredChecks`,
+      });
+    }
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `The follow-up is saved as "${followUpId}". Record any others, then send your decision.`,
-        },
-      ],
-    };
+    return { content: [{ type: 'text', text }] };
+  }
+
+  private logFollowUpAccepted(
+    ctx: SubmissionToolExecuteContext,
+    turn: TaskMonitorCoordinatorTurn,
+    action: string,
+    followUpId: string,
+  ): void {
+    this.logger.info('task_monitor.monitor_event.follow_up_accepted', {
+      taskMonitorId: turn.monitorId,
+      runId: ctx.runId,
+      coordinatorAttemptId: turn.coordinatorAttemptId,
+      action,
+      followUpId,
+    });
   }
 
   private async list(
@@ -415,7 +447,10 @@ export class TaskMonitorEventTool implements PassThroughSubmissionToolDeclaratio
     }));
     // Follow-ups accompany a supervision decision, so they are open exactly while one is.
     if (caller?.answer.kind === 'SUPERVISION' && events.some((event) => event.sendable)) {
-      events.push({ event: RECORD_FOLLOW_UP, actor: 'agent', sendable: true });
+      events.push(
+        { event: RECORD_FOLLOW_UP, actor: 'agent', sendable: true },
+        { event: UPDATE_FOLLOW_UP, actor: 'agent', sendable: true },
+      );
     }
 
     return {
@@ -594,6 +629,8 @@ const rejectionReason = (
       return 'This CLI cannot save a follow-up for this turn.';
     case 'FOLLOW_UP_NOT_SAVED':
       return `The follow-up was not saved: ${machineReason ?? 'unknown cause'}`;
+    case 'FOLLOW_UP_NOT_UPDATABLE':
+      return `The follow-up was not updated: ${machineReason ?? 'unknown cause'}.`;
     case 'FOLLOW_UP_MISSING':
       return machineReason ?? 'ACCEPT_TASK relies on a follow-up that is not saved.';
     case 'FOLLOW_UP_NOT_VERIFIED':

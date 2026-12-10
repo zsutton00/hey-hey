@@ -929,4 +929,157 @@ describe('Task Monitor persisted execution definition boundary', () => {
     );
     expect(fetchImpl).toHaveBeenCalledTimes(6);
   });
+
+  describe('updating a follow-up', () => {
+    const saved = (state: 'OPEN' | 'DONE'): TaskMonitorFollowUp => ({
+      id: 'earlier',
+      kind: 'CHECK_TO_RUN',
+      summary: 'Check it on a device',
+      whyNotBlocking: 'Every runnable check passed',
+      settledBy: 'Running it on a device',
+      sourceTaskId: TASK_IDS[0],
+      evidence: { summary: 'No device was available' },
+      state,
+      recordedAt: '2026-12-04T10:00:00.000Z',
+      ...(state === 'DONE'
+        ? { resolvedAt: '2026-12-04T11:00:00.000Z', resolvedBy: AGENT_SESSION_ID }
+        : {}),
+    });
+    const read = (followUps: TaskMonitorFollowUp[], contentRevision: string): Response =>
+      new Response(
+        JSON.stringify({
+          data: {
+            ...mutationTask(MONITOR_ID, 'ACTIVE'),
+            sections: [
+              {
+                key: 'executionDefinition',
+                materializedMarkdown: JSON.stringify({ ...definition(), followUps }),
+                contentRevision,
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    const conflict = () =>
+      new Response(
+        readFileSync(
+          join(
+            __dirname,
+            '../../../../openapi/specs/fixtures/work-item-section-revision-conflict.json',
+          ),
+          'utf8',
+        ),
+        { status: 409 },
+      );
+    const update = {
+      updateId: 'update-a',
+      settledBy: 'One full check on a device',
+      evidence: { sourceTaskId: TASK_IDS[1], summary: 'Still no device' },
+    };
+    const runtimeWith = (fetchImpl: typeof fetch) =>
+      new TaskMonitorStartRuntime({
+        apiBaseUrl: 'https://api.example.test',
+        fetchImpl,
+        authContext: createTestPlatformAuthContext(null, 'token'),
+        logger: NOOP_LOGGER,
+      });
+
+    it('adds the later Task and its evidence, and a replay changes nothing', async () => {
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(read([saved('OPEN')], 'before'))
+        .mockResolvedValueOnce(read([saved('OPEN')], 'before'))
+        .mockResolvedValueOnce(mutationResponse(MONITOR_ID, 'APPLIED'));
+      const runtime = runtimeWith(fetchImpl);
+
+      const result = await runtime.updateFollowUp(monitor(), 'earlier', update);
+
+      expect(result).toMatchObject({
+        status: 'updated',
+        followUp: {
+          ...saved('OPEN'),
+          settledBy: update.settledBy,
+          addedEvidence: [update.evidence],
+          updateIds: [update.updateId],
+        },
+      });
+      const body = JSON.parse(String(fetchImpl.mock.calls[2]?.[1]?.body)) as {
+        sections: [{ content: TaskMonitorExecutionDefinition }];
+      };
+      expect(body.sections[0].content.followUps).toEqual([
+        result.status === 'refused' ? null : result.followUp,
+      ]);
+
+      const applied = body.sections[0].content.followUps ?? [];
+      fetchImpl.mockResolvedValueOnce(read(applied, 'after'));
+      await expect(runtime.updateFollowUp(monitor(), 'earlier', update)).resolves.toEqual({
+        status: 'unchanged',
+        followUp: applied[0],
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+    });
+
+    it('keeps a later update when an earlier one is replayed, including after a restart', async () => {
+      const later = { ...update, updateId: 'update-b', settledBy: 'A check run with a device lab' };
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(read([saved('OPEN')], 'r1'))
+        .mockResolvedValueOnce(read([saved('OPEN')], 'r1'))
+        .mockResolvedValueOnce(mutationResponse(MONITOR_ID, 'APPLIED'));
+      await runtimeWith(fetchImpl).updateFollowUp(monitor(), 'earlier', update);
+      const afterA = JSON.parse(String(fetchImpl.mock.calls[2]?.[1]?.body)) as {
+        sections: [{ content: TaskMonitorExecutionDefinition }];
+      };
+      const savedA = afterA.sections[0].content.followUps ?? [];
+      fetchImpl
+        .mockResolvedValueOnce(read(savedA, 'r2'))
+        .mockResolvedValueOnce(read(savedA, 'r2'))
+        .mockResolvedValueOnce(mutationResponse(MONITOR_ID, 'APPLIED'));
+      await runtimeWith(fetchImpl).updateFollowUp(monitor(), 'earlier', later);
+      const afterB = JSON.parse(String(fetchImpl.mock.calls[5]?.[1]?.body)) as {
+        sections: [{ content: TaskMonitorExecutionDefinition }];
+      };
+      const savedB = afterB.sections[0].content.followUps ?? [];
+      expect(savedB[0]).toMatchObject({
+        settledBy: later.settledBy,
+        addedEvidence: [update.evidence],
+        updateIds: ['update-a', 'update-b'],
+      });
+
+      // A fresh runtime stands in for a restart: what was applied is read from the record.
+      fetchImpl.mockResolvedValueOnce(read(savedB, 'r3'));
+      await expect(
+        runtimeWith(fetchImpl).updateFollowUp(monitor(), 'earlier', update),
+      ).resolves.toEqual({ status: 'unchanged', followUp: savedB[0] });
+      expect(fetchImpl).toHaveBeenCalledTimes(7);
+    });
+
+    it('is refused, keeping the resolution, when the user resolves it before the save lands', async () => {
+      // The user marks "earlier" Done between the monitor's read and its save.
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(read([saved('OPEN')], 'before'))
+        .mockResolvedValueOnce(read([saved('OPEN')], 'before'))
+        .mockResolvedValueOnce(conflict())
+        .mockResolvedValueOnce(read([saved('DONE')], 'after'));
+      const warn = vi.fn();
+      const runtime = new TaskMonitorStartRuntime({
+        apiBaseUrl: 'https://api.example.test',
+        fetchImpl,
+        authContext: createTestPlatformAuthContext(null, 'token'),
+        logger: { ...NOOP_LOGGER, warn },
+      });
+
+      await expect(runtime.updateFollowUp(monitor(), 'earlier', update)).resolves.toEqual({
+        status: 'refused',
+        reason: expect.stringContaining('DONE'),
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+      expect(warn).toHaveBeenCalledWith(
+        'task_monitor.follow_up.update_refused',
+        expect.objectContaining({ followUpId: 'earlier' }),
+      );
+    });
+  });
 });

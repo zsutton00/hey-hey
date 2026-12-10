@@ -1077,15 +1077,43 @@ TaskMonitorFollowUpEvidence:
       type: string
       format: uuid
 
+TaskMonitorFollowUpAddedEvidence:
+  type: object
+  additionalProperties: false
+  description: >
+    What showed a follow-up again when the monitor updated it, and the Task it
+    was found on.
+  required:
+    - sourceTaskId
+    - summary
+  properties:
+    sourceTaskId:
+      type: string
+      format: uuid
+    summary:
+      type: string
+      minLength: 1
+    agentSessionId:
+      type: string
+      format: uuid
+    messageId:
+      type: string
+      format: uuid
+
 TaskMonitorFollowUp:
   type: object
   additionalProperties: false
   description: >
     A check to run or a problem found that deserves the user's attention but
-    does not hold the run. Once saved it cannot be removed or edited. While
-    OPEN it may point at, or stop pointing at, a pending Bug or Task proposal;
-    its only other change is from OPEN to DONE, DISMISSED or CONVERTED, after
-    which it cannot change again.
+    does not hold the run. Once saved it cannot be removed, and its id, kind,
+    first source Task, first evidence and recording time never change. While
+    OPEN and not pointing at a pending proposal, the monitor may update it:
+    replace its summary, whyNotBlocking and settledBy, append to
+    addedEvidence, which may name further source Tasks, and append the
+    update's identity to updateIds. While OPEN it may
+    point at, or stop pointing at, a pending Bug or Task proposal; its only
+    other change is from OPEN to DONE, DISMISSED or CONVERTED, after which it
+    cannot change again.
   required:
     - id
     - kind
@@ -1120,13 +1148,39 @@ TaskMonitorFollowUp:
     sourceTaskId:
       type: string
       format: uuid
+      description: >
+        The Task the follow-up was first recorded for. Its source Tasks are
+        this Task and the sourceTaskId of every addedEvidence entry.
     evidence:
       $ref: "#/TaskMonitorFollowUpEvidence"
+      description: What showed the follow-up when it was first recorded, for sourceTaskId.
+    addedEvidence:
+      type: array
+      description: >
+        Evidence added by later updates, oldest first. Absent on a follow-up
+        that was never updated, including every follow-up saved before updates
+        existed. Entries are only appended.
+      items:
+        $ref: "#/TaskMonitorFollowUpAddedEvidence"
+    updateIds:
+      type: array
+      description: >
+        The identity of every update the monitor applied, oldest first. An
+        update whose identity is listed has been applied, so replaying it
+        changes nothing, whatever the current wording. Absent on a follow-up
+        that was never updated. Entries are only appended.
+      items:
+        type: string
+        minLength: 1
     state:
       $ref: "#/TaskMonitorFollowUpState"
     recordedAt:
       type: string
       format: date-time
+    updatedAt:
+      type: string
+      format: date-time
+      description: When the monitor last updated it. Absent when it was never updated.
     resolvedAt:
       type: string
       format: date-time

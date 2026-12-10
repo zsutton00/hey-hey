@@ -11,6 +11,7 @@ import {
   AgentSessionConfigV2TypeEnum,
   AgentSessionConfigV2VersionEnum,
   ReportType,
+  TaskMonitorFollowUpState,
   TaskMonitorReviewMode,
   type TaskMonitorRuntimeSelection,
   type ReportPayload,
@@ -36,7 +37,11 @@ import {
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import type { TaskMonitorCoordinationLocalState } from './task-monitor-coordination';
 import { workItemTypeStatusesEnvelopeSchema, type TaskTypeStatus } from './task-finished-status';
-import { followUpKeyOf } from './task-monitor-follow-up';
+import {
+  followUpCoverage,
+  followUpKeyOf,
+  type TaskMonitorFollowUpCoverage,
+} from './task-monitor-follow-up';
 
 const agentSessionSchema = z
   .object({
@@ -164,12 +169,11 @@ export interface TaskMonitorCanonicalEvidence {
   };
   operationPolicy?: TaskMonitorKindConfiguration;
   operationEvidence?: TaskMonitorOperationEvidence | null;
-  /** Follow-ups already saved on this monitor, including those the user resolved. */
-  followUps: ReadonlyArray<
-    Pick<TaskMonitorFollowUp, 'id' | 'kind' | 'summary' | 'sourceTaskId' | 'state'> & {
-      key?: string;
-    }
-  >;
+  /**
+   * Follow-ups already saved on this monitor: every OPEN one in full, so the coordinator can tell
+   * whether one covers what it found, and each one the user resolved by identity only.
+   */
+  followUps: ReadonlyArray<TaskMonitorFollowUpEvidence>;
   planGuidance: TaskMonitorPlanGuidance | null;
   selectedTask: TaskMonitorSelectedTaskEvidence & { typeStatuses: readonly TaskTypeStatus[] };
   remainingWork: ReadonlyArray<TaskMonitorRemainingWorkEvidence>;
@@ -182,6 +186,32 @@ export interface TaskMonitorCanonicalEvidence {
   /** Local machine evidence is present when coordination was admitted by the machine. */
   coordination?: TaskMonitorCoordinationLocalState;
 }
+
+type TaskMonitorFollowUpEvidence = TaskMonitorFollowUpCoverage &
+  Pick<TaskMonitorFollowUp, 'kind' | 'summary'> & {
+    key?: string;
+    whyNotBlocking?: string;
+    settledBy?: string;
+    evidence?: readonly string[];
+  };
+
+const followUpEvidence = (followUp: TaskMonitorFollowUp): TaskMonitorFollowUpEvidence => {
+  const { id, kind, summary, sourceTaskId } = followUp;
+  const key = followUpKeyOf({ id, sourceTaskId, kind });
+  const identity = { ...(key ? { key } : {}), kind, summary };
+  const coverage = followUpCoverage(followUp);
+  if (coverage.state !== TaskMonitorFollowUpState.Open) {
+    return { ...coverage, ...identity };
+  }
+
+  return {
+    ...coverage,
+    ...identity,
+    whyNotBlocking: followUp.whyNotBlocking,
+    settledBy: followUp.settledBy,
+    evidence: [followUp.evidence, ...(followUp.addedEvidence ?? [])].map((entry) => entry.summary),
+  };
+};
 
 export interface LoadTaskMonitorEvidenceInput {
   organizationId: string;
@@ -478,13 +508,7 @@ export const loadTaskMonitorCanonicalEvidence = async (
           : { fastMode: currentNode.launchConfiguration.fastMode }),
       },
     },
-    followUps: (executionDefinition.followUps ?? []).map(
-      ({ id, kind, summary, sourceTaskId, state }) => {
-        const key = followUpKeyOf({ id, sourceTaskId, kind });
-
-        return { id, ...(key ? { key } : {}), kind, summary, sourceTaskId, state };
-      },
-    ),
+    followUps: (executionDefinition.followUps ?? []).map(followUpEvidence),
     planGuidance,
     selectedTask: { ...selectedTask, typeStatuses },
     remainingWork,

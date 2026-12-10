@@ -1330,25 +1330,23 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
 
-  /webhooks/github/{integrationId}:
+  /webhooks/github:
     post:
-      summary: Accept a GitHub webhook delivery
+      summary: Accept a GitHub App webhook delivery
       description: >-
-        Resolves one active GitHub integration from the callback identity,
-        verifies the captured request bytes with that integration's secret,
-        validates repository membership, and durably accepts the delivery once.
-        A retry of an already accepted delivery returns the same successful
-        acknowledgement without repeating downstream effects.
+        The single webhook endpoint of the environment's GitHub App. Verifies the
+        captured request bytes with the App's webhook secret before trusting any
+        installation or repository identity. A repository delivery is handed off
+        once to each project whose active connection bound that installation and
+        repository; the acknowledgement follows the durable handoff, and a retry
+        returns the same acknowledgement without repeating project effects.
+        Installation and repository access changes update which connections
+        receive later deliveries. A verified delivery that no connection is bound
+        to is acknowledged without project effects.
       operationId: acceptGitHubWebhook
       tags: [Webhooks]
       security: []
       parameters:
-        - in: path
-          name: integrationId
-          required: true
-          schema:
-            type: string
-            format: uuid
         - in: header
           name: x-github-event
           required: true
@@ -1377,8 +1375,8 @@ paths:
       responses:
         "200":
           description: >-
-            The verified delivery was durably accepted, including an
-            idempotent retry.
+            The verified delivery was durably handed off to every eligible
+            project, including an idempotent retry, or no project is bound to it.
           content:
             application/json:
               schema:
@@ -1391,13 +1389,15 @@ paths:
                       data:
                         $ref: "#/components/schemas/GitHubWebhookAcceptedResponseDto"
         "400":
-          description: The request is missing required authentication or payload data.
+          description: >-
+            Required headers or body are missing, the signature does not verify,
+            or a bound repository delivery carries an invalid payload.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
-        "404":
-          description: No active GitHub integration matches the callback identity.
+        "500":
+          description: The delivery could not be durably handed off; GitHub may redeliver it.
           content:
             application/json:
               schema:
@@ -22992,6 +22992,12 @@ paths:
           description: Forbidden — acting user does not own the agent session.
         "404":
           description: Agent session not found.
+        "503":
+          description: The session machine is unavailable. Retry after reconnecting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 
   /organizations/{organizationId}/projects/{projectId}/agent-sessions/{agentSessionId}/restart-plan-generation:
     parameters:

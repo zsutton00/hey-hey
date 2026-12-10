@@ -4039,6 +4039,7 @@ TaskMonitorSupervisionSystemMessageData:
     - $ref: "#/TaskMonitorPermissionDecidedSystemMessageData"
     - $ref: "#/TaskMonitorPermissionAnswerResultSystemMessageData"
     - $ref: "#/TaskMonitorFollowUpRecordedSystemMessageData"
+    - $ref: "#/TaskMonitorFollowUpUpdatedSystemMessageData"
   discriminator:
     propertyName: outcome
     mapping:
@@ -4055,6 +4056,7 @@ TaskMonitorSupervisionSystemMessageData:
       PERMISSION_DECIDED: "#/TaskMonitorPermissionDecidedSystemMessageData"
       PERMISSION_ANSWER_RESULT: "#/TaskMonitorPermissionAnswerResultSystemMessageData"
       FOLLOW_UP_RECORDED: "#/TaskMonitorFollowUpRecordedSystemMessageData"
+      FOLLOW_UP_UPDATED: "#/TaskMonitorFollowUpUpdatedSystemMessageData"
   x-discriminator-value: TASK_MONITOR_SUPERVISION
 
 TaskMonitorSupervisionMessageType:
@@ -4106,6 +4108,54 @@ TaskMonitorFollowUpRecordedSystemMessageData:
         settledBy:
           type: string
           minLength: 1
+
+TaskMonitorFollowUpUpdatedSystemMessageData:
+  allOf:
+    - $ref: "#/SystemMessageData"
+    - type: object
+      additionalProperties: false
+      description: >-
+        Supervision activity naming one follow-up the Task Monitor updated
+        instead of recording a near-repeat, and the Task it found it on again.
+        The follow-up on the monitor remains authoritative.
+      required:
+        [
+          type,
+          response,
+          agentIdentity,
+          outcome,
+          followUpId,
+          followUpKind,
+          summary,
+          settledBy,
+          sourceTaskId,
+        ]
+      properties:
+        type:
+          $ref: "#/TaskMonitorSupervisionMessageType"
+        response:
+          type: string
+        agentIdentity:
+          type: string
+          enum: [task-monitor-coordinator]
+        outcome:
+          type: string
+          enum: [FOLLOW_UP_UPDATED]
+        followUpId:
+          type: string
+          minLength: 1
+        followUpKind:
+          $ref: "./work-items.yaml#/TaskMonitorFollowUpKind"
+        summary:
+          type: string
+          minLength: 1
+        settledBy:
+          type: string
+          minLength: 1
+        sourceTaskId:
+          type: string
+          format: uuid
+          description: The Task whose assessment found the follow-up again.
 
 TaskMonitorPermissionDecidedSystemMessageData:
   allOf:
@@ -4617,6 +4667,15 @@ SystemMessageData:
       description: Structured uncertainty statement, separate from assistant response text.
     proposalSuggestion:
       $ref: "./proposals.yaml#/ProposalReconciliationSuggestion"
+    proposalItemMergeRequest:
+      $ref: "./proposals.yaml#/ProposalItemMergeItem"
+      description: >-
+        Server-recorded single-item merge request that opens an Ask agent conversation. Written only by
+        the API when the request is recorded; generic message writes cannot set it.
+    proposalItemMerge:
+      $ref: "./proposals.yaml#/ProposalItemMergeResult"
+      description: >-
+        An agent's merged value for the requested item, returned to the reviewer's unsaved editor.
     flowId:
       type: string
       description: ID of the conversational flow this message belongs to
@@ -4906,6 +4965,7 @@ UIElement:
       agent-request-worktree-attach: "#/AgentRequestWorktreeAttachElement"
       agent-request-review-file-scope: "#/AgentRequestReviewFileScopeElement"
       agent_question: "#/AgentQuestionElement"
+      requirement_test_setup: "#/RequirementTestSetupElement"
       adr_context_starter: "#/AdrContextStarterElement"
       coding_prompt: "#/CodingPromptElement"
       text: "#/TextElement"
@@ -5009,6 +5069,7 @@ UIElement:
         - $ref: "#/AgentRequestWorktreeAttachPayload"
         - $ref: "#/AgentRequestReviewFileScopePayload"
         - $ref: "#/AgentQuestionPayload"
+        - $ref: "#/RequirementTestSetupPayload"
         - $ref: "#/FileDiffPayload"
         - $ref: "#/PlanGenerationFinalizePayload"
         - $ref: "#/PlanGenerationJourneyReviewPayload"
@@ -5216,6 +5277,14 @@ AgentQuestionElement:
       required:
       properties:
   x-discriminator-value: agent_question
+
+RequirementTestSetupElement:
+  allOf:
+    - $ref: "#/UIElement"
+    - type: object
+      properties:
+        payload:
+          $ref: "#/RequirementTestSetupPayload"
 
 AdrContextStarterElement:
   allOf:
@@ -6822,6 +6891,58 @@ AgentGroupedPermissionRequest:
       format: date-time
       nullable: true
       description: ISO timestamp of when this request's decision was recorded
+
+RequirementTestSetupService:
+  type: object
+  required: [id, name]
+  properties:
+    id:
+      type: string
+      format: uuid
+    name:
+      type: string
+
+RequirementTestSetupPayload:
+  type: object
+  required:
+    [requestId, sessionId, agentType, idempotencyToken, testedService, services]
+  properties:
+    requestId:
+      type: string
+    sessionId:
+      type: string
+    agentType:
+      type: string
+      enum: [claude, codex, opencode, antigravity]
+    idempotencyToken:
+      type: string
+    testedService:
+      $ref: "#/RequirementTestSetupService"
+    services:
+      type: array
+      items:
+        $ref: "#/RequirementTestSetupService"
+    answer:
+      $ref: "#/RequirementTestSetupAnswer"
+    proposalId:
+      type: string
+      format: uuid
+
+RequirementTestSetupAnswer:
+  type: object
+  required: [choice]
+  properties:
+    choice:
+      $ref: "#/RequirementTestSetupChoice"
+    testingServiceId:
+      type: string
+      format: uuid
+    description:
+      type: string
+
+RequirementTestSetupChoice:
+  type: string
+  enum: [existing, needs_setup, skipped]
 
 AgentQuestionOption:
   type: object
@@ -8742,6 +8863,25 @@ UserMessageDataProposalRefiner:
           additionalProperties: true
           description: The proposal entity being refined.
 
+UserMessageDataProposalItemMerge:
+  allOf:
+    - $ref: "#/UserMessageDataBase"
+    - type: object
+      required: [promptType, payloadVersion, proposal, item]
+      properties:
+        promptType:
+          type: string
+          enum: [proposal_item_merge]
+        payloadVersion:
+          type: integer
+          minimum: 1
+        proposal:
+          type: object
+          additionalProperties: true
+          description: The proposal whose item is merged.
+        item:
+          $ref: "./proposals.yaml#/ProposalItemMergeItem"
+
 UserMessageDataAgentSearch:
   allOf:
     - $ref: "#/UserMessageDataBase"
@@ -9092,6 +9232,7 @@ UserMessageAgentInput:
     - $ref: "#/UserMessageDataFeatureRefiner"
     - $ref: "#/UserMessageDataDesignDocRefiner"
     - $ref: "#/UserMessageDataProposalRefiner"
+    - $ref: "#/UserMessageDataProposalItemMerge"
     - $ref: "#/UserMessageDataCommit"
     - $ref: "#/UserMessageDataAgentSearch"
     - $ref: "#/UserMessageDataReportUpdate"

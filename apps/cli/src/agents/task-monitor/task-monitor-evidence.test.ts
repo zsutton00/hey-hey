@@ -1,6 +1,6 @@
 import { mixedMonitorKinds, taskMonitorTypeBody } from './kinds/task-monitor-kind.test-support';
 import { describe, expect, it, vi } from 'vitest';
-import { ReportType } from '@hey-hey/contracts/api/models';
+import { ReportType, type TaskMonitorFollowUp } from '@hey-hey/contracts/api/models';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { createPromptTypeHandlerTestDeps } from '../prompt-type-handler.test-support';
 import type { ServerLogger } from '../../server/logger';
@@ -74,7 +74,10 @@ const logger = {
 } as unknown as ServerLogger;
 
 /** Reads for a one-Task monitor whose selected session answers Report lists with `listReports`. */
-const selectedSessionReads = (listReports: (url: URL) => Response) => {
+const selectedSessionReads = (
+  listReports: (url: URL) => Response,
+  followUps: readonly TaskMonitorFollowUp[] = [],
+) => {
   const fetchImpl = vi.fn(async (input: string | URL | Request): Promise<Response> => {
     const rawUrl =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -104,6 +107,7 @@ const selectedSessionReads = (listReports: (url: URL) => Response) => {
                 terminalSupervision: { mode: 'AGENT_DECIDES' },
               },
               cursor: 0,
+              ...(followUps.length > 0 ? { followUps } : {}),
             }),
           },
         ],
@@ -564,6 +568,62 @@ describe('loadTaskMonitorCanonicalEvidence', () => {
       }),
     ).resolves.toMatchObject({ reports: [] });
     expect(fetchImpl).toHaveBeenCalledTimes(7);
+  });
+
+  it('shows every open follow-up in full and each resolved one by identity only', async () => {
+    const recorded = {
+      kind: 'CHECK_TO_RUN',
+      whyNotBlocking: 'The sandbox cannot install dependencies.',
+      settledBy: 'One full check in the shared worktree.',
+      sourceTaskId: NEXT_TASK_ID,
+      evidence: { summary: 'The install was blocked.', agentSessionId: SESSION_ID },
+      recordedAt: '2026-12-04T00:00:00.000Z',
+    } as const;
+    const open: TaskMonitorFollowUp = {
+      ...recorded,
+      id: `${NEXT_TASK_ID}:CHECK_TO_RUN:full-check`,
+      summary: 'Run the full check',
+      state: 'OPEN',
+      addedEvidence: [{ sourceTaskId: TASK_ID, summary: 'Blocked again.' }],
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    const dismissed: TaskMonitorFollowUp = {
+      ...recorded,
+      id: `${NEXT_TASK_ID}:CHECK_TO_RUN:device`,
+      summary: 'Try it on a device',
+      state: 'DISMISSED',
+      resolvedAt: '2026-12-05T00:00:00.000Z',
+      resolvedBy: SESSION_ID,
+    };
+    const { deps } = selectedSessionReads(() => envelope([]), [open, dismissed]);
+
+    const evidence = await loadTaskMonitorCanonicalEvidence(deps, {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      monitorId: MONITOR_ID,
+      accessToken: 'token',
+    });
+
+    expect(evidence.followUps).toEqual([
+      {
+        id: open.id,
+        key: 'full-check',
+        kind: 'CHECK_TO_RUN',
+        summary: 'Run the full check',
+        whyNotBlocking: recorded.whyNotBlocking,
+        settledBy: recorded.settledBy,
+        state: 'OPEN',
+        sourceTaskIds: [NEXT_TASK_ID, TASK_ID],
+        evidence: ['The install was blocked.', 'Blocked again.'],
+      },
+      {
+        id: dismissed.id,
+        key: 'device',
+        kind: 'CHECK_TO_RUN',
+        summary: 'Try it on a device',
+        state: 'DISMISSED',
+      },
+    ]);
   });
 
   it('lists the released Turn and a recent window of a long session, flagging older Reports', async () => {

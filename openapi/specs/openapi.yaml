@@ -352,6 +352,8 @@ components:
       $ref: "./schemas/work-items.yaml#/TaskMonitorFollowUpState"
     TaskMonitorFollowUpEvidence:
       $ref: "./schemas/work-items.yaml#/TaskMonitorFollowUpEvidence"
+    TaskMonitorFollowUpAddedEvidence:
+      $ref: "./schemas/work-items.yaml#/TaskMonitorFollowUpAddedEvidence"
     TaskMonitorFollowUpRejectionCode:
       $ref: "./schemas/work-items.yaml#/TaskMonitorFollowUpRejectionCode"
     WorkItemSectionRevisionConflictCode:

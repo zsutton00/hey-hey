@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MonitorCommandBody1 as MonitorCommandBody } from '@hey-hey/contracts/agent-bridge';
 
@@ -14,6 +15,12 @@ import { SubmissionToolsHttpController } from '../submission-tools/http-mcp';
 import { SubmissionToolRegistry } from '../submission-tools/registry';
 import { SubmissionToolCorrectableError } from '../submission-tools/types';
 import { createPromptTypeHandlerTestDeps } from '../prompt-type-handler.test-support';
+import type { TaskMonitorFollowUp } from '@hey-hey/contracts/api/models';
+import type {
+  TaskMonitorFollowUpRecording,
+  TaskMonitorFollowUpUpdate,
+  TaskMonitorFollowUpUpdateResult,
+} from '../../server/task-monitor-start';
 import { TaskMonitorEventTool } from './monitor-event-tool';
 import { loadTaskMonitorReviewReport } from './task-monitor-evidence';
 import { mixedMonitorKinds, taskMonitorTypeBody } from './kinds/task-monitor-kind.test-support';
@@ -439,6 +446,7 @@ describe('monitor_event', () => {
           saved.set(followUp.id, record);
           return record as never;
         }),
+        updateFollowUp: vi.fn(),
         readMonitor: vi.fn(),
       },
       messagePoster: { createOutOfBand },
@@ -513,7 +521,10 @@ describe('monitor_event', () => {
    * A coordinator turn prepared from a session whose Report list is full before its released
    * Review, with the Review readable only by ID.
    */
-  const preparedReviewTurn = async (readById: () => globalThis.Response) => {
+  const preparedReviewTurn = async (
+    readById: () => globalThis.Response,
+    saved: readonly TaskMonitorFollowUp[] = [],
+  ) => {
     const monitor = await startedMonitor();
     await awaitAgentDecision(monitor.store);
     const workItem = (id: string, type: string, sections: unknown[]) => ({
@@ -528,7 +539,7 @@ describe('monitor_event', () => {
         sections,
       },
     });
-    const followUps: Array<{ id: string }> = [];
+    const followUps: TaskMonitorFollowUp[] = [...saved];
     const definition = {
       kind: 'task',
       cursor: 0,
@@ -617,15 +628,53 @@ describe('monitor_event', () => {
       apiBaseUrl: 'https://api.test/v1',
       fetchImpl,
     });
+    const recordFollowUp = vi.fn(
+      async (_monitor: unknown, followUp: TaskMonitorFollowUpRecording) => {
+        const record: TaskMonitorFollowUp = {
+          ...followUp,
+          state: 'OPEN',
+          recordedAt: '2026-12-05T00:00:00.000Z',
+        };
+        followUps.push(record);
+        return record;
+      },
+    );
+    // Stands in for the runtime's own rules, which its tests cover against the API.
+    const updateFollowUp = vi.fn(
+      async (
+        _monitor: unknown,
+        followUpId: string,
+        update: TaskMonitorFollowUpUpdate,
+      ): Promise<TaskMonitorFollowUpUpdateResult> => {
+        const index = followUps.findIndex(({ id }) => id === followUpId);
+        const current = followUps[index];
+        if (!current || current.state !== 'OPEN' || current.proposalId) {
+          return { status: 'refused', reason: `follow-up "${followUpId}" cannot be updated` };
+        }
+        if (current.updateIds?.includes(update.updateId)) {
+          return { status: 'unchanged', followUp: current };
+        }
+        const updated: TaskMonitorFollowUp = {
+          ...current,
+          summary: update.summary ?? current.summary,
+          whyNotBlocking: update.whyNotBlocking ?? current.whyNotBlocking,
+          settledBy: update.settledBy ?? current.settledBy,
+          addedEvidence: [...(current.addedEvidence ?? []), update.evidence],
+          updateIds: [...(current.updateIds ?? []), update.updateId],
+          updatedAt: '2026-12-05T01:00:00.000Z',
+        };
+        followUps[index] = updated;
+        return { status: 'updated', followUp: updated };
+      },
+    );
+    const createOutOfBand = vi.fn().mockResolvedValue('message-1');
     monitor.tool.bindFollowUps({
       monitors: {
-        recordFollowUp: vi.fn(async (_monitor, followUp) => {
-          followUps.push(followUp);
-          return { ...followUp, state: 'OPEN' } as never;
-        }),
+        recordFollowUp,
+        updateFollowUp,
         readMonitor: vi.fn(async () => ({ definition: { followUps } }) as never),
       },
-      messagePoster: { createOutOfBand: vi.fn().mockResolvedValue('message-1') },
+      messagePoster: { createOutOfBand },
       readReview: (input) => loadTaskMonitorReviewReport(deps, { ...input, accessToken: 'token' }),
     });
     const run = {
@@ -660,7 +709,14 @@ describe('monitor_event', () => {
         } as never,
       });
 
-    return { send, payload: prepared.payload };
+    return {
+      send,
+      payload: prepared.payload,
+      followUps,
+      recordFollowUp,
+      updateFollowUp,
+      createOutOfBand,
+    };
   };
   const accept = { action: 'ACCEPT_TASK', rationale: 'The work and runnable checks pass.' };
 
@@ -687,6 +743,167 @@ describe('monitor_event', () => {
     const accepted = await send(accept);
 
     expect(String(accepted.content[0]?.['text'])).toContain('ACCEPT_TASK was accepted');
+  });
+
+  describe('a later Task whose Review left a check an earlier follow-up covers', () => {
+    const OTHER_TASK_ID = '61000000-0000-4000-8000-000000000061';
+    const earlier = (overrides: Partial<TaskMonitorFollowUp> = {}): TaskMonitorFollowUp => ({
+      id: `${OTHER_TASK_ID}:CHECK_TO_RUN:database-checks`,
+      kind: 'CHECK_TO_RUN',
+      summary: 'Run the database checks outside the sandbox',
+      whyNotBlocking: 'The sandbox has no database.',
+      settledBy: 'One full check run with a database.',
+      sourceTaskId: OTHER_TASK_ID,
+      evidence: { summary: 'The earlier Task could not reach a database.' },
+      state: 'OPEN',
+      recordedAt: '2026-12-04T00:00:00.000Z',
+      ...overrides,
+    });
+    const acceptCovered = (followUpId: string) => ({
+      ...accept,
+      coveredChecks: [{ checkKey: 'migration', followUpId }],
+    });
+
+    it.each([
+      [
+        'the user dismissed',
+        earlier({
+          state: 'DISMISSED',
+          resolvedAt: '2026-12-04T12:00:00.000Z',
+          resolvedBy: '90000000-0000-4000-8000-000000000009',
+        }),
+      ],
+      [
+        'points at a pending proposal',
+        earlier({ proposalId: '91000000-0000-4000-8000-000000000091' }),
+      ],
+    ])(
+      'is accepted against one %s, without recording or changing a follow-up',
+      async (_case, saved) => {
+        const { send, followUps, recordFollowUp, updateFollowUp } = await preparedReviewTurn(
+          () => globalThis.Response.json({ data: reviewWithCheck }),
+          [saved],
+        );
+
+        const accepted = await send(acceptCovered(saved.id));
+
+        expect(String(accepted.content[0]?.['text'])).toContain('ACCEPT_TASK was accepted');
+        expect(recordFollowUp).not.toHaveBeenCalled();
+        expect(updateFollowUp).not.toHaveBeenCalled();
+        expect(followUps).toEqual([saved]);
+      },
+    );
+
+    it('needs an open one updated to list this Task first, and names the update in the activity', async () => {
+      const saved = earlier();
+      const { send, followUps, createOutOfBand } = await preparedReviewTurn(
+        () => globalThis.Response.json({ data: reviewWithCheck }),
+        [saved],
+      );
+
+      await expect(send(acceptCovered(saved.id))).rejects.toMatchObject({
+        findings: [{ code: 'FOLLOW_UP_MISSING' }],
+      });
+      await send({
+        action: 'UPDATE_FOLLOW_UP',
+        followUpId: saved.id,
+        evidence: 'The Review left the migration test for the user.',
+      });
+      const accepted = await send(acceptCovered(saved.id));
+
+      expect(String(accepted.content[0]?.['text'])).toContain('ACCEPT_TASK was accepted');
+      expect(followUps).toEqual([
+        expect.objectContaining({
+          id: saved.id,
+          kind: saved.kind,
+          evidence: saved.evidence,
+          addedEvidence: [
+            expect.objectContaining({
+              sourceTaskId: TASK_ID,
+              summary: 'The Review left the migration test for the user.',
+              agentSessionId: SESSION_ID,
+            }),
+          ],
+        }),
+      ]);
+      expect(createOutOfBand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dto: expect.objectContaining({
+            data: expect.objectContaining({
+              outcome: 'FOLLOW_UP_UPDATED',
+              followUpId: saved.id,
+              sourceTaskId: TASK_ID,
+            }),
+          }),
+        }),
+      );
+    });
+
+    it('posts one activity entry per update, and none when either is replayed', async () => {
+      const saved = earlier();
+      const { send, followUps, createOutOfBand } = await preparedReviewTurn(
+        () => globalThis.Response.json({ data: reviewWithCheck }),
+        [saved],
+      );
+      // Like the platform: a repeat with the same key and data is dropped, different data refused.
+      const entries = new Map<string, unknown>();
+      const refusedReposts: string[] = [];
+      createOutOfBand.mockImplementation(async ({ dto }: { dto: Record<string, unknown> }) => {
+        const key = String(dto['idempotencyKey']);
+        if (entries.has(key) && !isDeepStrictEqual(entries.get(key), dto['data'])) {
+          refusedReposts.push(key);
+          throw new Error('Idempotency key reused with different data.');
+        }
+        entries.set(key, dto['data']);
+        return 'message-1';
+      });
+      const evidence = 'The Review left the migration test for the user.';
+      const updateA = { action: 'UPDATE_FOLLOW_UP', followUpId: saved.id, evidence };
+      const updateB = { ...updateA, settledBy: 'One check run against a real database.' };
+
+      await send(updateA);
+      await send(updateB);
+      await send(updateA);
+      await send(updateB);
+
+      expect(followUps[0]).toMatchObject({ settledBy: updateB.settledBy });
+      expect(followUps[0]?.updateIds).toHaveLength(2);
+      expect([...entries.values()]).toEqual([
+        expect.objectContaining({ outcome: 'FOLLOW_UP_UPDATED', settledBy: saved.settledBy }),
+        expect.objectContaining({ outcome: 'FOLLOW_UP_UPDATED', settledBy: updateB.settledBy }),
+      ]);
+      expect(refusedReposts).toEqual([]);
+    });
+
+    it('refuses to update one the user resolved, leaving the decision open', async () => {
+      const saved = earlier({
+        state: 'DONE',
+        resolvedAt: '2026-12-04T12:00:00.000Z',
+        resolvedBy: '90000000-0000-4000-8000-000000000009',
+      });
+      const { send, followUps } = await preparedReviewTurn(
+        () => globalThis.Response.json({ data: reviewWithCheck }),
+        [saved],
+      );
+
+      await expect(
+        send({ action: 'UPDATE_FOLLOW_UP', followUpId: saved.id, evidence: 'Seen again.' }),
+      ).rejects.toMatchObject({ findings: [{ code: 'FOLLOW_UP_NOT_UPDATABLE' }] });
+      expect(followUps).toEqual([saved]);
+      const accepted = await send(acceptCovered(saved.id));
+      expect(String(accepted.content[0]?.['text'])).toContain('ACCEPT_TASK was accepted');
+    });
+
+    it('still holds acceptance for a check no follow-up covers', async () => {
+      const { send } = await preparedReviewTurn(
+        () => globalThis.Response.json({ data: reviewWithCheck }),
+        [earlier()],
+      );
+
+      await expect(send(accept)).rejects.toMatchObject({
+        findings: [{ code: 'FOLLOW_UP_MISSING' }],
+      });
+    });
   });
 
   it.each([
@@ -726,6 +943,7 @@ describe('monitor_event', () => {
           followUps.push(record);
           return record;
         }),
+        updateFollowUp: vi.fn(),
         readMonitor: vi.fn(),
       },
       messagePoster: { createOutOfBand: lostPost },
@@ -769,7 +987,7 @@ describe('monitor_event', () => {
     const restarted = await startedMonitor();
     const createOutOfBand = vi.fn().mockResolvedValue('message-1');
     restarted.tool.bindFollowUps({
-      monitors: { recordFollowUp: vi.fn(), readMonitor: vi.fn() },
+      monitors: { recordFollowUp: vi.fn(), updateFollowUp: vi.fn(), readMonitor: vi.fn() },
       messagePoster: { createOutOfBand },
       readReview: vi.fn(),
     });

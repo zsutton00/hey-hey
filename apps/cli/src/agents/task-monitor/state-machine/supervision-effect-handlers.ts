@@ -9,7 +9,6 @@ import {
   type TaskMonitorExecutionDefinition,
   type TaskMonitorLaunchConfig,
   type TaskMonitorTerminalSupervisionPolicy,
-  type TaskMonitorFollowUp,
 } from '@hey-hey/contracts/api/models';
 import {
   LocalPromptType,
@@ -27,7 +26,11 @@ import {
   toTaskMonitorSupervisionMessage,
   type TaskMonitorReviewLifecycle,
 } from '../task-monitor-decision-message';
-import { unsavedFollowUpRefusal } from '../task-monitor-follow-up';
+import {
+  followUpCoverage,
+  unsavedFollowUpRefusal,
+  type TaskMonitorFollowUpCoverage,
+} from '../task-monitor-follow-up';
 import { MachineEffectProofSigner } from '../../../auth/machine-effect-proof';
 import type { RunStore } from '../../../run-store';
 import type { MessagePoster } from '../../../run/message-poster';
@@ -526,7 +529,7 @@ export const supervisionPolicyRefusal = (
   mode: TaskMonitorReviewMode,
   effect: Pick<TaskMonitorSupervisionEffect, 'promptType' | 'terminalOutcome' | 'reviewRequestId'>,
   decision: LocalTaskMonitorCoordinatorDecision,
-  savedFollowUps: ReadonlyArray<Pick<TaskMonitorFollowUp, 'id'>>,
+  savedFollowUps: readonly TaskMonitorFollowUpCoverage[],
 ): string | null => {
   if (
     decision.action === 'REQUEST_REVIEW' &&
@@ -538,7 +541,7 @@ export const supervisionPolicyRefusal = (
     return 'Task acceptance requires a successful Review bound to the current selected work.';
   }
 
-  return unsavedFollowUpRefusal(decision, new Set(savedFollowUps.map(({ id }) => id)), null);
+  return unsavedFollowUpRefusal(decision, savedFollowUps, null);
 };
 
 /** The correction the agent receives when canonical evidence refuses its admitted decision. */
@@ -796,7 +799,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       policy.mode,
       effect,
       decision,
-      current.definition.followUps ?? [],
+      (current.definition.followUps ?? []).map(followUpCoverage),
     );
     if (refusal) {
       this.dependencies.logger.warn('task_monitor.supervision.decision_refused', {
