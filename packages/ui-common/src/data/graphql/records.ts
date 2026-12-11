@@ -1,3 +1,5 @@
+import { WorkItemStatusMeaningKind as RestStatusMeaning } from "../../api";
+import type { WorkItemStatusMeaningKind as GraphQLStatusMeaning } from "../../graphql/generated/graphql";
 import {
   AgentEdgeEndpointEntityType,
   AgentEdgeType,
@@ -111,6 +113,10 @@ const toRestEnumValue = (restEnum: RestEnum, name: string): string =>
 
 export const edgeTypeName = (type: AgentEdgeType): EdgeType =>
   graphQLEnumName(AgentEdgeType, type);
+
+export const statusMeaningName = (
+  meaning: RestStatusMeaning,
+): GraphQLStatusMeaning => graphQLEnumName(RestStatusMeaning, meaning);
 
 export const endpointEntityTypeName = (
   type: AgentEdgeEndpointEntityType,

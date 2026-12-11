@@ -1,3 +1,10 @@
+import {
+  AgentEdgeEndpointEntityType,
+  AgentEdgeType,
+  TaskSortBy,
+  WorkItemStatusMeaningKind,
+} from "@hey-hey/contracts/api";
+import { logger } from "../../utils/logger";
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
@@ -150,6 +157,42 @@ export const WorkflowStepPage: React.FC = () => {
     undefined,
     { enabled: false },
   );
+
+  const recentTasks = useWorkItems(
+    organizationId,
+    "task",
+    projectId,
+    undefined,
+    {
+      enabled:
+        task?.type === WORK_ITEM_TYPE_KEYS.DiagramElement &&
+        activeTab === "step",
+      relatedEntityId: taskId,
+      relatedEntityType: AgentEdgeEndpointEntityType.Task,
+      edgeTypes: [AgentEdgeType.FulfilledBy],
+      includeSamePart: true,
+      taskType: WORK_ITEM_TYPE_KEYS.Standard,
+      statusMeaning: WorkItemStatusMeaningKind.Completed,
+      sortBy: TaskSortBy.CompletedAt,
+      limit: 3,
+      includeTrackedEntities: false,
+      websocketsEnabled: false,
+    },
+  );
+  const recentTasksError = recentTasks.error;
+  useEffect(() => {
+    if (recentTasksError) {
+      logger.warn(
+        "data_hooks",
+        "Could not read the Diagram Element's Recent Tasks",
+        {
+          taskId,
+          projectId,
+          cause: recentTasksError.message,
+        },
+      );
+    }
+  }, [recentTasksError, taskId, projectId]);
 
   const siblingWorkflowSteps = useMemo(
     () => (graphQuery.data?.children ?? []).filter(isWorkflowStepTask),
@@ -305,6 +348,9 @@ export const WorkflowStepPage: React.FC = () => {
       projectId={projectId}
       task={task}
       parentWorkflow={parentWorkflow}
+      recentTasks={
+        recentTasks.isLoading || recentTasksError ? [] : recentTasks.workItems
+      }
       linkedDiagram={linkedDiagram}
       project={project}
       graphData={graphData}

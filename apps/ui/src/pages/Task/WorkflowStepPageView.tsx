@@ -26,6 +26,7 @@ import {
   type ContextRelatedEntityDto,
   type EntityContextDtoProposalsInner,
   type PlanContextEntryDto,
+  type TaskResponseDto,
   TargetEntityType,
 } from "@hey-hey/contracts/api";
 import {
@@ -51,6 +52,7 @@ import {
   TaskBreadcrumbs,
   type BreadcrumbFeatureAncestor,
 } from "../../components/TaskBreadcrumbs";
+import { DiagramElementRecentTasks } from "./DiagramElementRecentTasks";
 import { TaskDetailSidebar } from "./TaskDetailSidebar";
 import type {
   NormalizedWorkflowStepEdge,
@@ -81,6 +83,7 @@ interface WorkflowStepPageViewProps {
   projectId: string;
   task: WorkflowWorkItem;
   parentWorkflow?: WorkflowWorkItem | null;
+  recentTasks?: readonly Pick<TaskResponseDto, "id" | "name">[];
   project?: { id: string; name?: string } | null;
   graphData: WorkflowGraphSurfaceData | null;
   featureAncestors: BreadcrumbFeatureAncestor[];
@@ -177,6 +180,7 @@ export const WorkflowStepPageView: React.FC<WorkflowStepPageViewProps> = ({
   projectId,
   task,
   parentWorkflow,
+  recentTasks,
   linkedDiagram,
   project,
   graphData,
@@ -355,6 +359,12 @@ export const WorkflowStepPageView: React.FC<WorkflowStepPageViewProps> = ({
                       </Typography>
                     )}
                   </Box>
+                ) : null}
+                {recentTasks?.length ? (
+                  <DiagramElementRecentTasks
+                    projectId={projectId}
+                    tasks={recentTasks}
+                  />
                 ) : null}
                 <Box
                   sx={{ minWidth: 0, maxWidth: "100%" }}

@@ -1,3 +1,7 @@
+import {
+  TaskSortBy,
+  WorkItemStatusMeaningKind,
+} from '@hey-hey/contracts/api/models';
 import { normalizeStatusFilter } from '../utils/work-item.util';
 import {
   normalizeReferenceSortField,
@@ -339,6 +343,8 @@ export class TaskController {
     @Query('includeTrackedEntities') includeTrackedEntities?: string,
     @Query('parentTaskIds') parentTaskIds?: string | string[],
     @Query('includeTrackedWorkSummary') includeTrackedWorkSummary?: string,
+    @Query('includeSamePart') includeSamePart?: string,
+    @Query('statusMeaning') statusMeaning?: string,
   ): Promise<TaskResponseDto[]> {
     const hasParentTaskIdFilter =
       typeof parentTaskId === 'string' && parentTaskId.trim().length > 0;
@@ -391,15 +397,18 @@ export class TaskController {
       throw new BadRequestException('limit must be a positive integer');
     }
 
-    const validSortByValues = [
-      'createdAt',
-      'updatedAt',
-      'title',
-      'status',
-      'priority',
-    ];
+    const validSortByValues = Object.values(TaskSortBy);
+    const resolvedSortBy = validSortByValues.find(
+      (value) => value === (sortBy ?? 'createdAt'),
+    );
+    const resolvedMeaning = Object.values(WorkItemStatusMeaningKind).find(
+      (value) => value === statusMeaning,
+    );
+    if (statusMeaning !== undefined && !resolvedMeaning) {
+      throw new BadRequestException('Unknown work item status meaning');
+    }
     const validSortDirValues = ['asc', 'desc'];
-    if (sortBy !== undefined && !validSortByValues.includes(sortBy)) {
+    if (!resolvedSortBy) {
       throw new BadRequestException(
         `sortBy must be one of: ${validSortByValues.join(', ')}`,
       );
@@ -408,12 +417,6 @@ export class TaskController {
       throw new BadRequestException(`sortDir must be one of: asc, desc`);
     }
 
-    const resolvedSortBy = (sortBy ?? 'createdAt') as
-      | 'createdAt'
-      | 'updatedAt'
-      | 'title'
-      | 'status'
-      | 'priority';
     const resolvedSortDir = (sortDir ?? 'desc') as 'asc' | 'desc';
 
     const filters = {
@@ -427,6 +430,8 @@ export class TaskController {
       projectId,
       ...(requestedEdgeTypes ? { edgeTypes: requestedEdgeTypes } : {}),
       ...(relatedEntity ?? {}),
+      ...(includeSamePart === 'true' ? { includeSamePart: true } : {}),
+      ...(resolvedMeaning ? { statusMeaning: resolvedMeaning } : {}),
       ...(sectionKeys ? { includeSectionKeys: sectionKeys } : {}),
       ...(statuses ? { statuses } : {}),
       ...(requestedTaskIds ? { taskIds: requestedTaskIds } : {}),

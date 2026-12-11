@@ -968,6 +968,58 @@ describe("flow-led change walkthrough (schemaVersion 2)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
+  it("resolves saved designs and completed Tasks through their current project records", async () => {
+    const mockupId = "00000000-0000-4000-8000-000000009001";
+    const missingId = "00000000-0000-4000-8000-000000009002";
+    globalThis.mswServer.use(
+      answerGraphQL([
+        ...projectItems(),
+        {
+          id: mockupId,
+          name: "Import screen",
+          type: "mockup",
+          status: "ACTIVE",
+        },
+        {
+          id: LINKED_TASK_ID,
+          name: "Admit inputs in order",
+          type: "STANDARD",
+          status: "COMPLETED",
+        },
+      ]),
+    );
+    renderSaved(
+      {
+        ...flowPayload,
+        steps: [
+          {
+            ...flowPayload.steps[0]!,
+            designRefs: [mockupId, missingId, ARCHIVED_DIAGRAM_ID].map(
+              (workItemId) => ({ workItemId }),
+            ),
+            recentTaskRefs: [LINKED_TASK_ID, missingId].map((workItemId) => ({
+              workItemId,
+            })),
+          },
+        ],
+      },
+      2,
+    );
+    const design = await screen.findByTestId("walkthrough-design-link");
+    expect(design).toHaveTextContent("Import screen");
+    fireEvent.click(design);
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ entityId: mockupId }),
+    );
+    const task = await screen.findByTestId("walkthrough-recent-task");
+    expect(task).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/tasks/${LINKED_TASK_ID}`,
+    );
+    expect(isBefore(design, task)).toBe(true);
+    expect(screen.queryByText(missingId)).not.toBeInTheDocument();
+  });
+
   it("tells the changed steps in order, bridging unchanged parts, before the supporting changes", async () => {
     renderSaved(flowPayload, 2);
 

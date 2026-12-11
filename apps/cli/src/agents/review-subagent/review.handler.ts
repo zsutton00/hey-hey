@@ -25,6 +25,11 @@ import {
   ReviewFulfilledRequirementsResolver,
   type ReviewFulfilledRequirements,
 } from './review-fulfilled-requirements';
+import {
+  resolveReviewDesignCandidates,
+  type ReviewDesignCandidates,
+} from './review-design-candidates';
+import { ReviewPlacementResolver, type ReviewPlacement } from './review-placement';
 import { ReviewReportMissingError } from './review-report-missing-error';
 
 type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
@@ -35,7 +40,9 @@ type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
   _mainFolderBranches?: AgenticSession['mainFolderBranches'];
   _touchedFiles?: readonly string[];
   _integrationContext?: ReviewIntegrationContext;
+  _designCandidates?: ReviewDesignCandidates;
   _fulfilledRequirements?: ReviewFulfilledRequirements;
+  _placement?: ReviewPlacement;
   _sessionId?: string;
 };
 
@@ -54,6 +61,7 @@ export const REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS: readonly string[] = [
   // Diagram Elements for the walkthrough's steps; both are reads.
   'get_diagram',
   'find_diagram_elements',
+  'list_linked_work_items',
   'get_agent_sessions',
   'get_report_body',
   'get_report_schema',
@@ -138,16 +146,27 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       logger: deps.logger,
       readRestriction: deps.readRestriction,
     }).resolve(run);
+    const placement = await new ReviewPlacementResolver({
+      auth: deps.auth,
+      apiBaseUrl: deps.apiBaseUrl,
+      logger: deps.logger,
+      readRestriction: deps.readRestriction,
+    }).resolve(run);
+    const designCandidates = includesWalkthrough(payload)
+      ? await resolveReviewDesignCandidates(run, deps)
+      : undefined;
     const enriched: EnrichedCodeReviewPromptPayload = {
       ...payload,
       _recentUserReplies: recentUserReplies,
       _sessionId: run.agentic_session_id,
+      ...(designCandidates ? { _designCandidates: designCandidates } : {}),
       ...(services.length > 0 ? { _services: services } : {}),
       ...(run.launchServiceId ? { _launchServiceId: run.launchServiceId } : {}),
       ...(run.worktreeState ? { _worktreeState: run.worktreeState } : {}),
       ...(run.mainFolderBranches ? { _mainFolderBranches: run.mainFolderBranches } : {}),
       ...(integrationContext ? { _integrationContext: integrationContext } : {}),
       ...(fulfilledRequirements ? { _fulfilledRequirements: fulfilledRequirements } : {}),
+      ...(placement ? { _placement: placement } : {}),
     };
     deps.logger.debug('local.review.prepare.session_scoped', {
       runId: run.agentic_session_id,
@@ -176,8 +195,10 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       ...(enriched._fulfilledRequirements
         ? { fulfilledRequirements: enriched._fulfilledRequirements }
         : {}),
+      ...(enriched._placement ? { placement: enriched._placement } : {}),
       ...(payload.userMessage !== undefined ? { userMessage: payload.userMessage } : {}),
       includeWalkthrough: includesWalkthrough(payload),
+      ...(enriched._designCandidates ? { designCandidates: enriched._designCandidates } : {}),
     });
   },
 

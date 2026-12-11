@@ -1,3 +1,4 @@
+import { WorkItemStatusMeaningKind } from '@hey-hey/contracts/api/models';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   Args,
@@ -357,6 +358,11 @@ export class WorkItemResolver {
     sort?: WorkItemSortInput,
     @Args('page', { type: () => Int, nullable: true }) page?: number,
     @Args('limit', { type: () => Int, nullable: true }) limit?: number,
+    @Args('statusMeaning', {
+      type: () => WorkItemStatusMeaningKind,
+      nullable: true,
+    })
+    statusMeaning?: WorkItemStatusMeaningKind,
   ): Promise<TaskResponseDto[]> {
     const loaders = workItemLoaders(context, this.taskService);
     const { organizationId, projectId, userToken } = loaders.scope;
@@ -382,6 +388,7 @@ export class WorkItemResolver {
     const related = relatedTo
       ? {
           relatedEntityId: relatedTo.entityId,
+          ...(relatedTo.includeSamePart ? { includeSamePart: true } : {}),
           relatedEntityType: relatedTo.entityType,
           edgeTypes: normalizeEdgeTypeFilter(relatedTo.edgeTypes),
         }
@@ -392,6 +399,7 @@ export class WorkItemResolver {
       userToken,
       projectId,
       ...related,
+      ...(statusMeaning ? { statusMeaning } : {}),
       ...(normalizedStatuses ? { statuses: normalizedStatuses } : {}),
       ...(ids ? { taskIds: uuidList('ids', ids) } : {}),
       ...(hasParentTaskId

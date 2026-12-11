@@ -77,6 +77,16 @@ Explain the target Run's changes for a reviewer who understands the product and 
 
 Keep the report \`summary\` to one sentence stating what the Run set out to do.
 
+### Design context
+
+Trace the changed behavior first. Before writing steps, open the candidates that may explain a changed part: use get_diagram for Diagrams and get_full_entity for Mockups. A bounded Diagram read can omit stored topology, even when a category is empty. Keep any independent evidence when a read fails and continue when no design is available.
+
+### Diagram Elements
+
+Where a step's part is, or is part of, a step in a Diagram, point it at that Diagram Element through \`diagramElementRefs\` (each \`{"diagramElementId": ...}\`). Read the graph directly; no Project Assistant report is needed. Collect the identities the Run can be linked through: the originating task, the Services of the touched files, and the Contracts that govern the changed behavior (from the task's and its Features' links). Call \`find_diagram_elements\` with them in batches of at most 20 identities (its limit), one batch when there are 20 or fewer, and keep the results of every batch that succeeds; use \`get_diagram\` to read a returned Diagram when you need to confirm what an element is. Attach an element's id to a step only when the lookup returned that element for the identity the step's part belongs to: the part's Service, a Contract the part implements or consumes, or the originating task for the part that delivers that task's step. Never match on similar names or a plausible-looking diagram, and never add an element the lookup did not return. Leave \`diagramElementRefs\` empty when nothing was returned; such a step stays in the flow exactly as it would otherwise. Finding no Diagram or element is normal and never blocks the review or the walkthrough. A failed batch is not a finding: it only costs the pointers that batch would have returned, so continue with the rest.
+
+After verifying the Diagram Elements, call list_linked_work_items for those elements (entityType TASK), using FULFILLED_BY, workItemTypes [STANDARD], statusMeaning COMPLETED, sortBy completedAt, sortDir desc, limit 3, and includeSamePart true. Use only returned Tasks for the step’s own elements, excluding the reviewed session’s originating task. Keep a failed read local to that element and continue writing.
+
 ### Steps
 
 Put the main story in \`steps\`, ordered by the flow, not by file or importance. Only changed parts are steps. When the flow passes through parts that did not change between two steps, summarize them in the later step's \`bridgeBefore\` in a sentence or two, without explaining each one. For example, when a change touches the form that collects an order and the job that ships it, the shipping step's \`bridgeBefore\` might read: "The order is then priced and charged as before, and the charged order is queued for shipping." Leave \`bridgeBefore\` out when the step follows directly from the previous one.
@@ -84,15 +94,13 @@ Put the main story in \`steps\`, ordered by the flow, not by file or importance.
 For each step:
 - \`name\`: the part as it appears in the code.
 - \`role\`: the job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.
+- \`designRefs\`: optional \`{"workItemId": ...}\` entries from the opened candidates. Link a Mockup where it helps show the part. Link a whole Diagram only where the element close-ups do not give enough context.
+- \`recentTaskRefs\`: up to three optional \`{"workItemId": ...}\` entries from the verified elements’ Recent Tasks when they help explain the change.
 - \`whatChanged\`: only the difference from before and the reason for it. Identify a reason unsupported by the task, latest user intent or implementation evidence as an assumption.
 - \`walkthrough\`: ordered literal code excerpts that follow the change through this part. Each explanation says how the shown code works, naming what it relies on by the job it does, without repeating \`whatChanged\`.
 - \`behavioralConsequence\`: the observable behavior this step's change produces.
 
 Write in ordinary software engineering language, using specialist terms only where the detail calls for them. Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave \`steps\` empty.
-
-### Diagram Elements
-
-Where a step's part is, or is part of, a step in a Diagram, point it at that Diagram Element through \`diagramElementRefs\` (each \`{"diagramElementId": ...}\`). Read the graph directly; no Project Assistant report is needed. Collect the identities the Run can be linked through: the originating task, the Services of the touched files, and the Contracts that govern the changed behavior (from the task's and its Features' links). Call \`find_diagram_elements\` with them in batches of at most 20 identities (its limit), one batch when there are 20 or fewer, and keep the results of every batch that succeeds; use \`get_diagram\` to read a returned Diagram when you need to confirm what an element is. Attach an element's id to a step only when the lookup returned that element for the identity the step's part belongs to: the part's Service, a Contract the part implements or consumes, or the originating task for the part that delivers that task's step. Never match on similar names or a plausible-looking diagram, and never add an element the lookup did not return. Leave \`diagramElementRefs\` empty when nothing was returned; such a step stays in the flow exactly as it would otherwise. Finding no Diagram or element is normal and never blocks the review or the walkthrough. A failed batch is not a finding: it only costs the pointers that batch would have returned, so continue with the rest.
 
 ### Supporting changes
 

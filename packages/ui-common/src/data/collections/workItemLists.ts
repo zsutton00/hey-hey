@@ -5,6 +5,7 @@ import {
   type AgentEdgeType,
   type TaskHierarchyResponseDto,
   type TaskSortBy,
+  type WorkItemStatusMeaningKind,
   type TaskSortDir,
   type TaskResponseDto,
 } from "../../api";
@@ -26,6 +27,7 @@ import {
 import {
   edgeTypeName,
   endpointEntityTypeName,
+  statusMeaningName,
   toHierarchyResponse,
   toWorkItemResponse,
 } from "../graphql/records";
@@ -52,6 +54,8 @@ export interface WorkItemListParams {
   /** Request the compact GOAL tracked-work aggregate; independent of snapshots. */
   includeTrackedWorkSummary?: boolean;
   relatedEntityId?: string;
+  includeSamePart?: boolean;
+  statusMeaning?: WorkItemStatusMeaningKind;
   relatedEntityType?: AgentEdgeEndpointEntityType;
   page?: number;
   limit?: number;
@@ -112,6 +116,7 @@ function listVariables(params: WorkItemListParams): GetWorkItemsQueryVariables {
           entityId: params.relatedEntityId,
           entityType: endpointEntityTypeName(params.relatedEntityType),
           edgeTypes: edgeTypes ?? [],
+          includeSamePart: params.includeSamePart,
         }
       : undefined;
 
@@ -131,6 +136,9 @@ function listVariables(params: WorkItemListParams): GetWorkItemsQueryVariables {
     ids: sortedUnique(params.taskIds),
     type: params.taskType,
     statuses: sortedUnique(params.status),
+    statusMeaning: params.statusMeaning
+      ? statusMeaningName(params.statusMeaning)
+      : undefined,
     includeDescendants: params.includeDescendants || undefined,
     relatedTo: related,
     sort: params.sortBy
@@ -152,7 +160,11 @@ export const workItemListRead = (
   document: GetWorkItemsDocument,
   variables: listVariables(params),
   scope,
-  select: (data) => data.workItems.map(toWorkItemResponse),
+  select: (data) =>
+    data.workItems.map((item) => ({
+      ...toWorkItemResponse(item),
+      completedAt: item.completedAt,
+    })),
 });
 
 function detailVariables(

@@ -1,3 +1,4 @@
+import type { ReviewDesignCandidates } from '../review-subagent/review-design-candidates';
 import {
   buildServicesContextBlock,
   MINOR_PROBLEM_DEFINITION,
@@ -6,6 +7,7 @@ import {
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
 import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
+import type { ReviewPlacement } from '../review-subagent/review-placement';
 
 export interface ReviewPromptInput extends ServicesContextInput {
   touchedFiles: readonly string[];
@@ -15,7 +17,10 @@ export interface ReviewPromptInput extends ServicesContextInput {
   userMessage?: string;
   integrationContext?: ReviewIntegrationContext;
   /** Absent when the session has no originating task. */
+  designCandidates?: ReviewDesignCandidates;
   fulfilledRequirements?: ReviewFulfilledRequirements;
+  /** Absent when the session has no originating task. */
+  placement?: ReviewPlacement;
   /** False when this run was asked to skip the change walkthrough. Absent means true. */
   includeWalkthrough?: boolean;
 }
@@ -109,14 +114,81 @@ const buildFulfilledRequirementsSection = (
   return sections.join('\n');
 };
 
+const PLACEMENT_RULES = [
+  'Open the REVIEW report with `placement`, shown above the assessment as "Where this fits". It explains where the reviewed work sits and never judges it: results stay in the assessment, findings and questions in their lists. Write each line as one to three plain sentences, mentioning recorded entities as `@[type:id|title]`. Leave out a line the project does not record; never guess.',
+  '- `plan`: the Plan and stage with its position, what the stage delivers, and what this work makes possible for later stages. For example: "Stage 2 of 3 of the Self-serve refunds plan, which lets support staff approve refunds. Stage 3, the customer refund form, relies on the approval step this work adds."',
+  '- `feature`: the Feature the work belongs to and the requirements it helps deliver.',
+  "- `connectsTo`: the other Features, Services or Contracts the change touches or hands on to, from the code you traced and the task's links.",
+].join('\n');
+
+const describePlan = ({ plan, stage, stages }: NonNullable<ReviewPlacement['plan']>): string[] => {
+  const position = stages.findIndex(({ id }) => id === stage.id);
+  const order = stages.map(
+    ({ id, name }, index) =>
+      `${String(index + 1)}. ${JSON.stringify(name)} (\`${id}\`)${index === position ? ' (this stage)' : ''}`,
+  );
+
+  return [
+    `Plan: ${JSON.stringify(plan.name)} (\`${plan.id}\`). Stage: ${JSON.stringify(stage.name)} (\`${stage.id}\`)${position >= 0 ? `, stage ${String(position + 1)} of ${String(stages.length)}` : ''}.`,
+    ...(stage.goal ? [`Stage goal: ${JSON.stringify(stage.goal)}`] : []),
+    ...(order.length > 0 ? ['Stages in dependency order:', ...order] : []),
+  ];
+};
+
+/** The recorded placement of the originating item, and how to write Where this fits from it. */
+const buildPlacementSection = (placement: ReviewPlacement | undefined): string => {
+  const heading = '## Where This Fits';
+
+  if (!placement) {
+    return `${heading}\n${PLACEMENT_RULES}\n\nThis session has no originating task, so it has no Plan or Feature placement. Save \`goal\` with what the session set out to do, and \`connectsTo\` when the change touches other parts.`;
+  }
+
+  const recorded: string[] = [];
+  if (placement.plan) {
+    recorded.push(...describePlan(placement.plan));
+  }
+  if (placement.feature) {
+    const { id, name, description } = placement.feature;
+    recorded.push(
+      `Feature: ${JSON.stringify(name)} (\`${id}\`)${description ? `: ${JSON.stringify(description)}` : ''}. The requirements it helps deliver are listed under Feature Requirements This Task Fulfills.`,
+    );
+  }
+
+  const failed = placement.unavailable.map(
+    ({ part, cause }) =>
+      `- ${part} could not be loaded (${cause}). Read it with get_context if you can; otherwise leave that line out.`,
+  );
+  const readSucceeded = !placement.unavailable.some(({ part }) => part === 'Plan and Feature');
+  if (readSucceeded && !placement.plan) {
+    recorded.push('The originating task is in no Plan stage: leave `plan` out.');
+  }
+
+  return [heading, PLACEMENT_RULES, '', ...recorded, ...failed].join('\n');
+};
+
 /** The required CHANGE_WALKTHROUGH instructions, kept whole so they can be included or left out as one block. */
-const buildChangeWalkthroughSection = (): string =>
+const buildChangeWalkthroughSection = (designs?: ReviewDesignCandidates): string =>
   [
     '## Guided change explanation',
     '',
     "Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.",
     '',
-    'Keep the report `summary` to one sentence stating what the Run set out to do.',
+    "Open the report `summary` with what the Run set out to do and where that work fits, in two to four sentences: a short form of the REVIEW report's `placement`. Each step still explains its own part's role.",
+    '',
+    '### Design context',
+    '',
+    'Trace the changed behavior first. Before writing steps, open the candidates that may explain a changed part: use get_diagram for Diagrams and get_full_entity for Mockups. A bounded Diagram read can omit stored topology, even when a category is empty. Keep any independent evidence when a read fails and continue when no design is available.',
+    ...(designs?.items.map(({ id, type, name }) => `- ${type} ${JSON.stringify(name)} (${id})`) ??
+      []),
+    ...(designs?.failures.map(
+      ({ source, cause }) => `- Read unavailable for ${source}: ${JSON.stringify(cause)}`,
+    ) ?? []),
+    '',
+    '### Diagram Elements',
+    '',
+    "Where a step's part is, or is part of, a step in a Diagram, point it at that Diagram Element through `diagramElementRefs` (each `{\"diagramElementId\": ...}`). Read the graph directly; no Project Assistant report is needed. Collect the identities the Run can be linked through: the originating task, the Services of the touched files, and the Contracts that govern the changed behavior (from the task's and its Features' links). Call `find_diagram_elements` with them in batches of at most 20 identities (its limit), one batch when there are 20 or fewer, and keep the results of every batch that succeeds; use `get_diagram` to read a returned Diagram when you need to confirm what an element is. Attach an element's id to a step only when the lookup returned that element for the identity the step's part belongs to: the part's Service, a Contract the part implements or consumes, or the originating task for the part that delivers that task's step. Never match on similar names or a plausible-looking diagram, and never add an element the lookup did not return. Leave `diagramElementRefs` empty when nothing was returned; such a step stays in the flow exactly as it would otherwise. Finding no Diagram or element is normal and never blocks the review or the walkthrough. A failed batch is not a finding: it only costs the pointers that batch would have returned, so continue with the rest.",
+    '',
+    'After verifying the Diagram Elements, call list_linked_work_items for those elements (entityType TASK), using FULFILLED_BY, workItemTypes [STANDARD], statusMeaning COMPLETED, sortBy completedAt, sortDir desc, limit 3, and includeSamePart true. Use only returned Tasks for the step’s own elements, excluding the reviewed session’s originating task. Keep a failed read local to that element and continue writing.',
     '',
     '### Steps',
     '',
@@ -125,15 +197,13 @@ const buildChangeWalkthroughSection = (): string =>
     'For each step:',
     '- `name`: the part as it appears in the code.',
     '- `role`: the job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.',
+    '- `designRefs`: optional `{"workItemId": ...}` entries from the opened candidates. Link a Mockup where it helps show the part. Link a whole Diagram only where the element close-ups do not give enough context.',
+    '- `recentTaskRefs`: up to three optional `{"workItemId": ...}` entries from the verified elements’ Recent Tasks when they help explain the change.',
     '- `whatChanged`: only the difference from before and the reason for it. Identify a reason unsupported by the task, latest user intent or implementation evidence as an assumption.',
     '- `walkthrough`: ordered literal code excerpts that follow the change through this part. Each explanation says how the shown code works, naming what it relies on by the job it does, without repeating `whatChanged`.',
     "- `behavioralConsequence`: the observable behavior this step's change produces.",
     '',
     'Write in ordinary software engineering language, using specialist terms only where the detail calls for them. Use the names you introduce consistently and introduce no noun without saying what it is. A part may span files and a file may belong to more than one step. A small edit with large consequences still gets its own step. When the Run changed nothing, leave `steps` empty.',
-    '',
-    '### Diagram Elements',
-    '',
-    "Where a step's part is, or is part of, a step in a Diagram, point it at that Diagram Element through `diagramElementRefs` (each `{\"diagramElementId\": ...}`). Read the graph directly; no Project Assistant report is needed. Collect the identities the Run can be linked through: the originating task, the Services of the touched files, and the Contracts that govern the changed behavior (from the task's and its Features' links). Call `find_diagram_elements` with them in batches of at most 20 identities (its limit), one batch when there are 20 or fewer, and keep the results of every batch that succeeds; use `get_diagram` to read a returned Diagram when you need to confirm what an element is. Attach an element's id to a step only when the lookup returned that element for the identity the step's part belongs to: the part's Service, a Contract the part implements or consumes, or the originating task for the part that delivers that task's step. Never match on similar names or a plausible-looking diagram, and never add an element the lookup did not return. Leave `diagramElementRefs` empty when nothing was returned; such a step stays in the flow exactly as it would otherwise. Finding no Diagram or element is normal and never blocks the review or the walkthrough. A failed batch is not a finding: it only costs the pointers that batch would have returned, so continue with the rest.",
     '',
     '### Supporting changes',
     '',
@@ -303,10 +373,12 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     ].join('\n'),
   );
 
+  sections.push(`\n${buildPlacementSection(input.placement)}`);
+
   sections.push('\n## Review Report');
   sections.push(
     [
-      'Save the assessment, findings and questions as a REVIEW report with `schemaVersion: 4` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
+      'Save where this fits, the assessment, findings and questions as a REVIEW report with `schemaVersion: 4` through `create_report`, on every run, including when there are no findings or no files changed. Read its definition with `get_report_schema` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.',
     ].join('\n'),
   );
 
@@ -321,7 +393,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   }
 
   if (includeWalkthrough) {
-    sections.push(buildChangeWalkthroughSection());
+    sections.push(buildChangeWalkthroughSection(input.designCandidates));
   }
 
   return sections.join('\n');

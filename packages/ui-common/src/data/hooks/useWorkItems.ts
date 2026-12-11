@@ -9,6 +9,7 @@ import {
   type InitiativeResponseDto,
   type ProposalResponseDto,
   type TaskSortBy,
+  type WorkItemStatusMeaningKind,
   type TaskSortDir,
   type TaskResponseDto,
   type UpdateInitiativeDto,
@@ -69,6 +70,8 @@ export interface WorkItemHookOptions extends CollectionHookOptions<WorkItemRespo
   websocketsEnabled?: boolean;
   taskType?: string;
   relatedEntityId?: string;
+  includeSamePart?: boolean;
+  statusMeaning?: WorkItemStatusMeaningKind;
   relatedEntityType?: AgentEdgeEndpointEntityType;
   /** @deprecated Still supported for initiative-scoped views during transition */
   initiativeId?: string;
@@ -140,6 +143,8 @@ export function useWorkItems(
     status,
     taskIds,
     taskType,
+    includeSamePart,
+    statusMeaning,
     relatedEntityId,
     relatedEntityType,
     page,
@@ -184,6 +189,8 @@ export function useWorkItems(
       includeDescendants,
       includeTrackedEntities,
       includeTrackedWorkSummary,
+      includeSamePart,
+      statusMeaning,
       relatedEntityId,
       relatedEntityType,
       page,
@@ -208,6 +215,8 @@ export function useWorkItems(
     includeDescendants,
     includeTrackedEntities,
     includeTrackedWorkSummary,
+    includeSamePart,
+    statusMeaning,
     relatedEntityId,
     relatedEntityType,
     page,

@@ -269,6 +269,38 @@ describe('WorkItemResolver', () => {
     expect(sectionsCall).toBeUndefined();
   });
 
+  it('returns a linked-only Mockup for the serialized Review design query', async () => {
+    const { linkedDesignQuery, designEdgeNames } = await import(
+      '../../../../../cli/src/agents/review-subagent/linked-design-query'
+    );
+    taskService.findAllByOrganizationForAdapter
+      .mockReset()
+      .mockImplementation(async (_org, filter) =>
+        filter.relatedEntityId === LINKED &&
+        filter.taskType === 'mockup' &&
+        filter.edgeTypes.includes('RELATED_TO')
+          ? [workItem({ type: 'mockup', name: 'Preview' })]
+          : [],
+      );
+    const response = await request(app.getHttpServer())
+      .post(`/o/${ORG}/p/${PROJECT}/graphql`)
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        query: linkedDesignQuery,
+        variables: {
+          id: LINKED,
+          type: 'mockup',
+          edges: designEdgeNames,
+          page: 1,
+          limit: 500,
+        },
+      });
+    expect(response.body.errors).toBeUndefined();
+    expect(response.body.data.workItems).toEqual([
+      expect.objectContaining({ id: ITEM, name: 'Preview', type: 'mockup' }),
+    ]);
+  });
+
   it('passes the related-entity filter and sort to the list read', async () => {
     taskService.findAllByOrganizationForAdapter.mockResolvedValue([]);
 
@@ -284,6 +316,28 @@ describe('WorkItemResolver', () => {
         edgeTypes: ['DEPENDS_ON'],
         sortBy: 'title',
         sortDir: 'asc',
+      }),
+    );
+  });
+
+  it('queries completed work across the same Diagram part and exposes completion evidence', async () => {
+    taskService.findAllByOrganizationForAdapter.mockResolvedValue([
+      { ...workItem(), completedAt: '2026-11-02T00:00:00.000Z' },
+    ]);
+    const body = await query(
+      `{ workItems(relatedTo: { entityId: "${LINKED}", entityType: Task, edgeTypes: [FulfilledBy], includeSamePart: true }, statusMeaning: Completed, sort: { field: completedAt }, limit: 3) { completedAt } }`,
+    );
+    expect(body.data?.workItems).toEqual([
+      { completedAt: '2026-11-02T00:00:00.000Z' },
+    ]);
+    expect(taskService.findAllByOrganizationForAdapter).toHaveBeenCalledWith(
+      ORG,
+      expect.objectContaining({
+        relatedEntityId: LINKED,
+        includeSamePart: true,
+        statusMeaning: 'COMPLETED',
+        sortBy: 'completedAt',
+        limit: 3,
       }),
     );
   });

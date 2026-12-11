@@ -211,6 +211,51 @@ describe("WorkflowStepPage", () => {
     } as ReturnType<typeof useWorkItemTypeByKey>);
   });
 
+  it("keeps the element page usable when the shared history read fails", () => {
+    const parent = createTask({ id: "diagram-1", type: "DIAGRAM" });
+    const step = createTask({
+      type: "DIAGRAM_ELEMENT",
+      parentTaskId: parent.id,
+    });
+    mockUseTaskHierarchy.mockReturnValue({
+      hierarchy: { task: step, parent },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useTaskHierarchy>);
+    mockUseWorkItem.mockReturnValue({
+      workItem: null,
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useWorkItem>);
+    mockUseWorkItems.mockImplementation(
+      (_org, _type, _project, _conversation, options) =>
+        ({
+          workItems: [],
+          isLoading: false,
+          error: options?.includeSamePart
+            ? new Error("Graph unavailable")
+            : null,
+          remove: vi.fn(),
+        }) as ReturnType<typeof useWorkItems>,
+    );
+    render(<WorkflowStepPage />);
+    expect(screen.getByTestId("workflow-step-page-view")).toBeInTheDocument();
+    expect(viewProps.latest?.recentTasks).toEqual([]);
+    expect(mockUseWorkItems).toHaveBeenCalledWith(
+      "org-1",
+      "task",
+      "project-1",
+      undefined,
+      expect.objectContaining({
+        relatedEntityId: step.id,
+        includeSamePart: true,
+        statusMeaning: "COMPLETED",
+        sortBy: "completedAt",
+        limit: 3,
+      }),
+    );
+  });
+
   it.each([
     "ready",
     "loading",

@@ -2045,7 +2045,7 @@ ReviewReportCheckLeftForUser:
     key:
       type: string
       maxLength: 64
-      pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+      pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
       description: Short stable name of the check.
     check:
       type: string
@@ -2058,9 +2058,41 @@ ReviewReportCheckLeftForUser:
       pattern: '\S'
       description: What the user can do to verify it.
 
+ReviewReportPlacement:
+  type: object
+  additionalProperties: false
+  minProperties: 1
+  description: >
+    Where this fits: where the reviewed work sits in the project, explained
+    without judging it. Each line is a few sentences of Markdown that may
+    mention entities as @[type:id|title]. Results, findings and questions
+    never belong here. A line is omitted when the project records nothing for
+    it; nothing is guessed.
+  properties:
+    goal:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What the session set out to do. Only when the session has no originating task.
+    plan:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The Plan and stage the work belongs to with the stage's position, what the stage delivers and what this work makes possible for later stages.
+    feature:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The Feature the work belongs to and the requirements it helps deliver.
+    connectsTo:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The other Features, Services or Contracts the change touches or hands on to.
+
 ReviewReportPayloadV4:
   description: >
-    The result of a Review: its task and criteria checks, a check of each
+    The result of a Review: where the reviewed work fits, its task and criteria checks, a check of each
     Feature requirement the task is cited as fulfilling, demonstrated defects
     rated by behavior mismatch, frequency and product impact, and unrated
     questions, with no overall verdict or combined severity. Set schemaVersion
@@ -2081,6 +2113,11 @@ ReviewReportPayloadV4:
         reportType:
           type: string
           enum: [REVIEW]
+        placement:
+          $ref: "#/ReviewReportPlacement"
+          description: >
+            Where this fits, shown above the assessment. Review always saves
+            it; reports saved before it existed omit it.
         assessment:
           $ref: "#/ReviewReportRequirementAssessment"
         findings:
@@ -3902,7 +3939,7 @@ ChangeWalkthroughFlowStep:
     role:
       type: string
       minLength: 1
-      description: 'The job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.'
+      description: "The job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why."
     bridgeBefore:
       type: string
       minLength: 1
@@ -3915,6 +3952,17 @@ ChangeWalkthroughFlowStep:
       description: Diagram Elements the part belongs to, set only when a recorded project link (the originating task, the part's Service or Contracts, Contract participation, or FULFILLED_BY) leads to the element. Empty or omitted when no link exists; never guessed from names. Elements that no longer resolve are omitted when the report is shown.
       items:
         $ref: "#/ChangeWalkthroughDiagramElementRef"
+    designRefs:
+      type: array
+      description: Readable Mockups or whole Diagrams selected to explain this step.
+      items:
+        $ref: "#/ChangeWalkthroughWorkItemRef"
+    recentTaskRefs:
+      type: array
+      maxItems: 3
+      description: Completed Tasks selected from the step's verified Diagram Elements.
+      items:
+        $ref: "#/ChangeWalkthroughWorkItemRef"
     whatChanged:
       type: string
       minLength: 1
@@ -3929,6 +3977,13 @@ ChangeWalkthroughFlowStep:
       type: string
       minLength: 1
       description: The observable behavior this step's change produces.
+ChangeWalkthroughWorkItemRef:
+  type: object
+  required: [workItemId]
+  properties:
+    workItemId:
+      type: string
+      format: uuid
 ChangeWalkthroughSupportingChange:
   type: object
   required: [title, explanation]
@@ -3989,7 +4044,7 @@ ChangeWalkthroughReportPayloadV2:
           enum: [CHANGE_WALKTHROUGH]
         summary:
           type: string
-          description: One sentence on what the Run set out to do. Takes precedence over the shared 50-100 word handoff guidance; do not put outcomes, decisions or the steps here.
+          description: A few sentences on what the Run set out to do and where that work fits (its Plan stage or Feature requirements and the neighbouring parts it connects to), only as far as the project records them. Earlier reports hold one sentence on the goal. Takes precedence over the shared 50-100 word handoff guidance; do not put outcomes, decisions or the steps here.
         targetRunId:
           type: string
           format: uuid

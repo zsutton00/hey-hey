@@ -43,6 +43,11 @@ export const en = {
     "Open {{diagram}} with {{highlighted}} highlighted",
   "changeWalkthrough.openConnectedPreview":
     "Open {{diagram}} with {{highlighted}} highlighted, connected to {{neighbours}}",
+  "reviewReport.placement": "Where this fits",
+  "reviewReport.placement.goal": "Goal",
+  "reviewReport.placement.plan": "Plan",
+  "reviewReport.placement.feature": "Feature",
+  "reviewReport.placement.connectsTo": "Connects to",
   "reviewReport.assessment": "Assessment",
   "reviewReport.column.criterion": "Criterion",
   "reviewReport.column.requirement": "Requirement",

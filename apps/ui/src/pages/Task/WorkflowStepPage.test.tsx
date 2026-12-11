@@ -311,6 +311,33 @@ describe("WorkflowStepPageView", () => {
     ).toBeTruthy();
   });
 
+  it("shows canonical links for recent work with the contextual rail collapsed", () => {
+    renderView({
+      isTreeVisible: false,
+      recentTasks: [
+        { id: "task-new", name: "Normalize incoming records" },
+        { id: "task-old", name: "Queue imports" },
+      ],
+    });
+    const links = screen.getAllByTestId("diagram-element-recent-task");
+    expect(links[0]).toHaveAttribute(
+      "href",
+      "/projects/project-1/tasks/task-new",
+    );
+    expect(links[1]).toHaveAttribute(
+      "href",
+      "/projects/project-1/tasks/task-old",
+    );
+    expect(screen.queryByTestId("task-detail-sidebar")).not.toBeInTheDocument();
+  });
+
+  it("omits Recent Tasks when no records are available", () => {
+    renderView({ recentTasks: [] });
+    expect(
+      screen.queryByTestId("diagram-element-recent-tasks"),
+    ).not.toBeInTheDocument();
+  });
+
   it.each(["loading", "unavailable"] as const)(
     "keeps the owning destination visible when the linked destination is %s",
     (status) => {

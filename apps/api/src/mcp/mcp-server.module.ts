@@ -41,6 +41,7 @@ import { ListReportsByEntityToolsProvider } from './tools/list-reports-by-entity
 import { RecentlyViewedToolsProvider } from './tools/recently-viewed-tools.provider';
 import { PlanToolsProvider } from './tools/plan-tools.provider';
 import { GetDiagramToolsProvider } from './tools/get-diagram-tools.provider';
+import { ListLinkedWorkItemsToolsProvider } from './tools/list-linked-work-items-tools.provider';
 import { FindDiagramElementsToolsProvider } from './tools/find-diagram-elements-tools.provider';
 import { HelpService } from '../services/help.service';
 import {
@@ -92,6 +93,7 @@ import {
     PlanToolsProvider,
     GetDiagramToolsProvider,
     FindDiagramElementsToolsProvider,
+    ListLinkedWorkItemsToolsProvider,
     ...HINT_WRITE_TOOL_PROVIDERS,
     ...HINT_READ_TOOL_PROVIDERS,
   ],

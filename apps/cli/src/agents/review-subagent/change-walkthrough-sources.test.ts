@@ -9,7 +9,6 @@ import {
   verifyChangeWalkthrough,
   walkthroughServiceRoot,
 } from './change-walkthrough-sources';
-import { createTestRun } from '../../run/run.test-support';
 
 const serviceId = '11111111-1111-4111-8111-111111111111';
 const targetRunId = '22222222-2222-4222-8222-222222222222';
@@ -106,12 +105,14 @@ describe('walkthrough sources', () => {
     await mkdir(path.join(worktree, 'src'));
     await writeFile(path.join(worktree, 'src/consumer.ts'), 'checkPermission();\n');
     await writeFile(path.join(worktree, 'src/policy.test.ts'), 'expect(allow).toBe(false);\n');
-    const session = createTestRun().session;
-    session.agentic_session_id = targetRunId;
-    session.services = [{ id: serviceId, path: host }];
-    session.worktreeState = {
-      [serviceId]: { worktreePath: worktree, repoPath: host, branch: 'test' },
-    };
+    const session = {
+      agentic_session_id: targetRunId,
+      entity: { entityType: 'TASK', entityId: targetRunId },
+      services: [{ id: serviceId, path: host }],
+      worktreeState: {
+        [serviceId]: { worktreePath: worktree, repoPath: host, branch: 'test' },
+      },
+    } satisfies Parameters<typeof verifyChangeWalkthrough>[1];
     const result = await verifyChangeWalkthrough(
       {
         reportType: 'CHANGE_WALKTHROUGH',
@@ -129,7 +130,9 @@ describe('walkthrough sources', () => {
             name: 'consumer',
             role: 'Handles the request once it is checked.',
             bridgeBefore: 'The request is then logged and queued as before.',
-            diagramElementRefs: [],
+            diagramElementRefs: [{ diagramElementId: serviceId }],
+            designRefs: [{ workItemId: serviceId }],
+            recentTaskRefs: [{ workItemId: targetRunId }, { workItemId: serviceId }],
             whatChanged: 'It asks the policy before acting.',
             walkthrough: [
               {
@@ -180,6 +183,8 @@ describe('walkthrough sources', () => {
     expect(
       result.steps.map((step) => step.walkthrough.map((s) => s.excerpt.verification.status)),
     ).toEqual([['VERIFIED'], ['VERIFIED', 'UNRESOLVED']]);
+    expect(result.steps[1]?.designRefs).toEqual([{ workItemId: serviceId }]);
+    expect(result.steps[1]?.recentTaskRefs).toEqual([{ workItemId: serviceId }]);
     expect(result.steps[1]?.bridgeBefore).toBe('The request is then logged and queued as before.');
     const tests = result.supportingChanges?.[0]?.changes;
     expect(tests?.[0]?.walkthrough?.map((s) => s.excerpt.verification.status)).toEqual([

@@ -1,3 +1,5 @@
+import { EntityContextApi, TasksApi } from '@hey-hey/contracts/api';
+import axios from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ReportAudience, ReportType } from '../../shared/api/index';
@@ -128,6 +130,78 @@ describe('reviewHandler', () => {
     expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual([
       { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
     ]);
+  });
+
+  it('loads designs on the item and nearest Feature while keeping other matches after a failed read', async () => {
+    const run = {
+      agentic_session_id: 'reviewed-run',
+      entity: { entityType: 'TASK', entityId: 'focal' },
+      contextMetadata: { organizationId: 'org', projectId: 'project' },
+    } as AgenticSession;
+    const log = logger();
+    const deps = {
+      logger: log,
+      auth: { getAccessToken: async () => 'test-token' },
+      apiBaseUrl: 'http://localhost',
+    } as unknown as PromptTypeHandlerDeps;
+    const requirements = vi
+      .spyOn(
+        TasksApi.prototype,
+        'organizationsOrganizationIdProjectsProjectIdWorkItemsWorkItemIdFulfilledRequirementsGet',
+      )
+      .mockResolvedValue({ data: { data: { requirements: [], unreadableFeatures: [] } } } as never);
+    const context = vi.spyOn(EntityContextApi.prototype, 'getEntityContext').mockResolvedValue({
+      data: {
+        data: {
+          taskType: 'STANDARD',
+          featureHierarchy: [
+            { id: 'far', relationship: 'ancestor', relationshipType: 'structural', distance: 2 },
+            { id: 'near', relationship: 'ancestor', relationshipType: 'structural', distance: 1 },
+          ],
+        },
+      },
+    } as never);
+    const list = vi
+      .spyOn(TasksApi.prototype, 'organizationsOrganizationIdProjectsProjectIdTasksGet')
+      .mockImplementation(async (query) => {
+        const design =
+          query.type === 'DIAGRAM' && query.parentTaskId === 'focal'
+            ? [{ id: 'd1', name: 'Import route', type: 'DIAGRAM' }]
+            : [];
+        return { data: { data: design } } as never;
+      });
+    const links = vi.spyOn(axios, 'post').mockImplementation(async (_url, body) => {
+      const { variables } = body as { variables: { id: string; type: string } };
+      if (variables.id === 'focal' && variables.type === 'mockup') {
+        throw new Error('Graph temporarily unavailable');
+      }
+      const workItems =
+        variables.id === 'near' && variables.type === 'mockup'
+          ? [{ id: 'm2', name: 'Batch imports', type: 'mockup' }]
+          : [];
+      return { data: { data: { workItems } } };
+    });
+    try {
+      const prepared = await reviewHandler.prepare!(run, {}, deps);
+      const prompt = reviewHandler.buildPrompt(prepared.payload);
+      expect(prompt.match(/Import route/g)).toHaveLength(1);
+      expect(prompt).toContain('Batch imports');
+      expect(prompt).toContain('Graph temporarily unavailable');
+      expect(reviewHandler.reportsForTurn!(prepared.payload)).toEqual(reviewHandler.reports);
+      expect(links).toHaveBeenCalledTimes(4);
+      links.mockClear();
+      list.mockClear();
+      context.mockClear();
+      await reviewHandler.prepare!(run, { includeWalkthrough: false }, deps);
+      expect(links).not.toHaveBeenCalled();
+      expect(list).not.toHaveBeenCalled();
+      expect(context).not.toHaveBeenCalled();
+    } finally {
+      links.mockRestore();
+      requirements.mockRestore();
+      context.mockRestore();
+      list.mockRestore();
+    }
   });
 
   it('retains every recent user reply on the prepared payload for the subagent prompt', async () => {
