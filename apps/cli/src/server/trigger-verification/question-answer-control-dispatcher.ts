@@ -1,3 +1,4 @@
+import { TEST_SETUP_REQUEST_PREFIX } from '../../agents/test-setup/test-setup';
 import type { AgentProviderId } from '../../agents/providers/provider-config';
 import type { RunRegistry } from '../../run/run-registry';
 import type { RunStore } from '../../run-store/run-store';
@@ -48,7 +49,7 @@ export class QuestionAnswerControlDispatcher {
   }
 
   private async deliver(runId: string, input: QuestionAnswerControlInput): Promise<void> {
-    if (input.agentType !== 'claude') {
+    if (input.agentType !== 'claude' && !input.requestId.startsWith(TEST_SETUP_REQUEST_PREFIX)) {
       this.logger.warn('trigger-verification.control.question_answer.unsupported_agent_type', {
         conversationId: input.conversationId,
         runId,

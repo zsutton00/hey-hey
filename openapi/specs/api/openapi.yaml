@@ -22974,8 +22974,7 @@ paths:
       description: >-
         Server-signed remote control. Verifies the acting user owns the agent
         session and emits a signed `trigger.control` envelope wrapping a
-        `question_answer` body to the conversation owner's machine. Idempotent
-        on the no-conversation case.
+        `question_answer` body to the conversation owner's machine.
       tags: [AgentSessions]
       requestBody:
         required: true
@@ -22985,13 +22984,15 @@ paths:
               $ref: "#/components/schemas/QuestionAnswerRequestDto"
       responses:
         "204":
-          description: Question-answer control envelope emitted (or no-op when no conversation).
+          description: Question-answer control envelope emitted.
         "401":
           description: Unauthorized
         "403":
-          description: Forbidden — acting user does not own the agent session.
+          description: The acting user does not own the session or conversation, or delivery lacks authorization.
         "404":
-          description: Agent session not found.
+          description: The agent session or its conversation was not found.
+        "500":
+          description: Unexpected answer delivery failure.
         "503":
           description: The session machine is unavailable. Retry after reconnecting.
           content:

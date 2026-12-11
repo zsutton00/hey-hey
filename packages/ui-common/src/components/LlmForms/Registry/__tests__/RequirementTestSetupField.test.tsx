@@ -1,0 +1,253 @@
+import { ThemeProvider } from "@mui/material/styles";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, expect, it, vi } from "vitest";
+import { initializeBrowserApiRuntime } from "../../../../clients/client";
+import { createHeyTheme } from "../../../../contexts/ThemeContext";
+import type {
+  QuestionAnswerRequestDto,
+  RequirementTestSetupPayload,
+} from "../../../../api";
+import type { ControllerAuthorizedActionVariables } from "../../../../data/hooks/useControllerAuthorizedAction";
+import { FIELD_REGISTRY } from "../Registry";
+import { getRegistryType } from "../fieldResponseMetadata";
+
+const submit = vi.fn();
+vi.mock("../../../../data/hooks/useControllerAuthorizedAction", () => ({
+  useControllerAuthorizedAction: () => ({
+    mutate: async ({
+      submit,
+    }: ControllerAuthorizedActionVariables<unknown>) => ({
+      outcome: "ADMITTED",
+      data: await submit({
+        authorization: { kind: "bounded_grant", grantId: "grant-1" },
+      }),
+    }),
+  }),
+}));
+vi.mock("../../../../data/hooks/useAgentSession", () => ({
+  useAgentSession: () => ({ agentSession: { machineId: "machine-1" } }),
+}));
+vi.mock("../../../../data/hooks/useUserPairedMachines", () => ({
+  useUserPairedMachines: () => ({ machines: [{ machineId: "machine-1" }] }),
+}));
+
+const billing = {
+  id: "32a9849a-9cfd-4a91-a0e4-9dfb6910dea1",
+  name: "Billing API",
+};
+const payload: RequirementTestSetupPayload = {
+  testedService: billing,
+  services: [
+    billing,
+    { id: "7c1cbbf6-7234-4573-a0af-544ba14b403a", name: "Browser tests" },
+  ],
+  agentType: "codex",
+  sessionId: "provider-session",
+  requestId: "setup-request",
+  idempotencyToken: "setup-token",
+};
+
+function renderCard() {
+  const Field =
+    FIELD_REGISTRY[getRegistryType("requirement_test_setup")].Component;
+  const card = (
+    answer?: RequirementTestSetupPayload["answer"],
+    disconnected = false,
+  ) => (
+    <ThemeProvider theme={createHeyTheme("light")}>
+      <div style={{ width: 320 }}>
+        <Field
+          config={{
+            field: "setup",
+            type: "requirement_test_setup",
+            description: "Test setup",
+            payload: { ...payload, answer },
+          }}
+          context={{
+            organizationId: "org",
+            projectId: "project",
+            conversationId: "conversation",
+            agentSessionId: "session",
+          }}
+          disabled={disconnected}
+          isSubmitted={disconnected}
+        />
+      </div>
+    </ThemeProvider>
+  );
+  const { rerender } = render(card());
+  return {
+    user: userEvent.setup(),
+    setDisconnected: (disconnected: boolean) =>
+      rerender(card(undefined, disconnected)),
+    confirm: (answer: NonNullable<RequirementTestSetupPayload["answer"]>) =>
+      rerender(card(answer)),
+  };
+}
+
+beforeEach(() => {
+  submit
+    .mockReset()
+    .mockImplementation(() => new HttpResponse(null, { status: 204 }));
+  initializeBrowserApiRuntime({ baseUrl: "http://localhost:3000/api/v1" });
+  globalThis.mswServer.use(
+    http.post(
+      "*/organizations/org/projects/project/agent-sessions/session/question-answer",
+      async ({ request }) => {
+        const { authorization, ...answer } =
+          (await request.json()) as QuestionAnswerRequestDto;
+        expect(authorization).toMatchObject({ kind: "bounded_grant" });
+        return submit(answer);
+      },
+    ),
+  );
+});
+
+it("keeps a self-testing answer available through a lost delivery until the Run confirms a retry", async () => {
+  const { user, setDisconnected, confirm } = renderCard();
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(screen.getByRole("radiogroup")).toHaveAccessibleName(
+    "Where do tests for Billing API live?",
+  );
+  expect(next).toBeDisabled();
+  expect(screen.queryByRole("combobox")).toBeNull();
+
+  await user.click(screen.getByRole("radio", { name: /Tests already exist/ }));
+  await user.click(
+    screen.getByRole("combobox", { name: "Service that owns the tests" }),
+  );
+  await user.click(
+    screen.getByRole("option", { name: "Billing API (same Service)" }),
+  );
+  expect(next).toBeDisabled();
+  await user.type(
+    screen.getByRole("textbox", { name: "How do the tests run?" }),
+    "Run pnpm test.",
+  );
+  await user.click(next);
+
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Waiting for the session",
+  );
+  const answers = {
+    choice: "existing",
+    testingServiceId: billing.id,
+    description: "Run pnpm test.",
+  } as const;
+  expect(submit).toHaveBeenCalledWith({
+    agentType: "codex",
+    sessionId: "provider-session",
+    requestId: "setup-request",
+    idempotencyToken: "setup-token",
+    answers,
+  });
+
+  // The HTTP request completed, but nothing reached the Run before the socket left.
+  setDisconnected(true);
+  expect(screen.getByRole("button", { name: "Retry answer" })).toBeDisabled();
+  expect(
+    screen.getByRole("textbox", { name: "How do the tests run?" }),
+  ).toHaveValue(answers.description);
+  setDisconnected(false);
+  await user.click(screen.getByRole("button", { name: "Retry answer" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Retry answer" })).toBeEnabled(),
+  );
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit).toHaveBeenNthCalledWith(2, submit.mock.calls[0]?.[0]);
+  confirm(answers);
+  expect(screen.queryByRole("button", { name: "Retry answer" })).toBeNull();
+  expect(screen.getByText(answers.description)).toBeInTheDocument();
+});
+
+it.each(["needs_setup", "skipped"] as const)(
+  "sends %s without setup details",
+  async (choice) => {
+    const { user, confirm } = renderCard();
+    if (choice === "needs_setup") {
+      await user.click(
+        screen.getByRole("radio", { name: /Tests still need setting up/ }),
+      );
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+    } else {
+      await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    }
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Waiting for the session",
+    );
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ answers: { choice } }),
+    );
+    if (choice === "skipped") {
+      await user.click(screen.getByRole("button", { name: "Retry skip" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Retry skip" }),
+        ).toBeEnabled(),
+      );
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(submit).toHaveBeenNthCalledWith(2, submit.mock.calls[0]?.[0]);
+    }
+    confirm({ choice });
+    expect(screen.queryByRole("status")).toBeNull();
+  },
+);
+
+it.each([
+  {
+    status: 403,
+    code: "AUTHORIZATION_REQUIRED",
+    message: "Authorize the answer again and retry.",
+  },
+  {
+    status: 503,
+    code: "NO_RECIPIENT",
+    message: "The session’s machine is unavailable. Reconnect and try again.",
+  },
+])(
+  "keeps the Service choice and lets the person retry after $code",
+  async ({ status, code, message }) => {
+    let finishRequest!: (response: HttpResponse) => void;
+    submit.mockImplementationOnce(
+      () =>
+        new Promise<HttpResponse>((resolve) => {
+          finishRequest = resolve;
+        }),
+    );
+    const { user } = renderCard();
+    const existing = screen.getByRole("radio", { name: /Tests already exist/ });
+    await user.click(existing);
+    const service = screen.getByRole("combobox", {
+      name: "Service that owns the tests",
+    });
+    await user.click(service);
+    await user.click(
+      screen.getByRole("option", { name: "Billing API (same Service)" }),
+    );
+    const description = screen.getByRole("textbox", {
+      name: "How do the tests run?",
+    });
+    await user.type(description, "Run pnpm test.");
+    const next = screen.getByRole("button", { name: "Continue" });
+    const skip = screen.getByRole("button", { name: "Skip for now" });
+    await user.click(next);
+    expect(skip).toBeDisabled();
+
+    finishRequest(HttpResponse.json({ code, message }, { status }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText("Answer sent.")).toBeNull();
+    expect(skip).toBeEnabled();
+    expect(next).toBeEnabled();
+    expect(existing).toBeChecked();
+    expect(service).toHaveTextContent("Billing API");
+    expect(description).toHaveValue("Run pnpm test.");
+    await user.click(next);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Waiting for the session",
+    );
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenNthCalledWith(2, submit.mock.calls[0]?.[0]);
+  },
+);

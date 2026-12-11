@@ -6,11 +6,14 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpException,
   HttpStatus,
+  InternalServerErrorException,
   Logger,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -18,6 +21,7 @@ import {
   Post,
   Query,
   Req,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -1083,8 +1087,16 @@ export class AgentSessionController {
     status: 204,
     description: 'Question-answer control envelope emitted',
   })
-  @ApiResponse({ status: 403, description: 'Cross-user answer attempt' })
-  @ApiResponse({ status: 404, description: 'Unknown agent session' })
+  @ApiResponse({ status: 403, description: 'Answer delivery forbidden' })
+  @ApiResponse({
+    status: 404,
+    description: 'Agent session or conversation not found',
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Unexpected answer delivery failure',
+  })
+  @ApiResponse({ status: 503, description: 'Session machine unavailable' })
   async questionAnswer(
     @Param('agentSessionId', ParseUUIDPipe) agentSessionId: string,
     @Param('projectId', ParseUUIDPipe) _projectId: ProjectId,
@@ -1112,11 +1124,13 @@ export class AgentSessionController {
     }
 
     if (!session.conversationId) {
-      // No conversation is bound yet, so no Run can be waiting on an answer.
-      this.logger.log(
-        `[questionAnswer] no conversation bound to session agentSessionId=${agentSessionId} requestId=${dto.requestId}`,
+      this.logger.warn(
+        `[questionAnswer] SESSION_CONVERSATION_NOT_FOUND agentSessionId=${agentSessionId} requestId=${dto.requestId}`,
       );
-      return;
+      throw new NotFoundException({
+        code: 'SESSION_CONVERSATION_NOT_FOUND',
+        message: 'The agent session has no conversation for this answer.',
+      });
     }
 
     if (!session.machineId) {
@@ -1167,7 +1181,14 @@ export class AgentSessionController {
       actionPayloadHash: this.hashExecutionAction(executionAdmission.action),
     });
 
-    if (!result.emitted && result.reason === 'owner_mismatch') {
+    if (result.emitted) {
+      return;
+    }
+
+    this.logger.warn(
+      `[questionAnswer] answer not emitted reason=${result.reason ?? 'unknown'} agentSessionId=${agentSessionId} requestId=${dto.requestId}`,
+    );
+    if (result.reason === 'owner_mismatch') {
       throw new HttpException(
         {
           success: false,
@@ -1179,6 +1200,23 @@ export class AgentSessionController {
         HttpStatus.FORBIDDEN,
       );
     }
+    if (result.reason === 'no_recipient') {
+      throw new ServiceUnavailableException({
+        code: 'NO_RECIPIENT',
+        message:
+          'The session’s machine is unavailable. Reconnect and try again.',
+      });
+    }
+    if (result.reason === 'authorization_required') {
+      throw new ForbiddenException({
+        code: 'AUTHORIZATION_REQUIRED',
+        message: 'Authorize the answer again and retry.',
+      });
+    }
+    throw new InternalServerErrorException({
+      code: 'ANSWER_NOT_EMITTED',
+      message: 'The answer could not be delivered to the agent session.',
+    });
   }
 
   private hashExecutionAction(action: HostActionPreparation): string {

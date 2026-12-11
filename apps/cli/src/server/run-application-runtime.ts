@@ -1,3 +1,5 @@
+import { buildMcpEndpointUrl } from '../agents/mcp-server-config';
+import { PlatformMcpForwarder } from '../agents/platform-mcp-proxy/forwarder';
 import { RunAttachmentStore } from './run-attachment-store';
 import { EvalAttemptExecution } from '../agents/run-eval/eval-attempt-execution';
 import { EvalWorkspaces } from '../agents/run-eval/eval-workspace';
@@ -504,6 +506,16 @@ export class RunApplicationRuntime {
       runStore: dependencies.runStore,
       repoStore: dependencies.repoStore,
       poster: this.messagePoster,
+      requirementTestSetup: {
+        confirmations: new Map(),
+        services: dependencies.apiRuntime.clients.services,
+        platform: new PlatformMcpForwarder({
+          endpointUrl: buildMcpEndpointUrl(dependencies.apiBaseUrl),
+          oauthClient: dependencies.oauthClient,
+          logger: runLogger,
+          fetchImpl,
+        }),
+      },
       broadcaster: eventPublisher,
       keyPairStore: dependencies.keyPairStore,
       handlerDeps,
