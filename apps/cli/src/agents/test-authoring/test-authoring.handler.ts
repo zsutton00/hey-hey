@@ -14,9 +14,11 @@ import {
   type UserLaunchablePromptTypeHandler,
 } from '../prompt-type-handler';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
+import { offerTestSetupTool } from '../test-setup/test-setup';
 import { CHECK_TEST_DRAFTS_TOOL_NAME, buildTestAuthoringPrompt } from './prompt';
 import {
   TestAuthoringContextReader,
+  type InvolvedService,
   type TestAuthoringContext,
   type TestAuthoringScope,
 } from './test-authoring-context';
@@ -25,6 +27,8 @@ import { checkTestDrafts, checkTestDraftsInput } from './test-drafts';
 interface PreparedAuthoring {
   reader: TestAuthoringContextReader;
   context: TestAuthoringContext;
+  /** Read once at the start; null when they could not be read. */
+  services: InvolvedService[] | null;
 }
 
 const scopeOf = (run: AgenticSession): TestAuthoringScope => {
@@ -85,6 +89,7 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       },
     },
+    offerTestSetupTool((run) => run.taskId),
   ];
 
   public resolveAdditionalAllowedTools({
@@ -131,14 +136,16 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         return { payload };
       }
       const context = await reader.read(target);
+      const services = await reader.readInvolvedServices(context.feature);
       signal.throwIfAborted();
-      this.prepared.set(signal, { reader, context });
+      this.prepared.set(signal, { reader, context, services });
       deps.logger.debug('test_authoring.prepared', {
         runId: run.agentic_session_id,
         featureId: context.feature.id,
         requirementCount: context.feature.requirements.length,
         existingTestCount: context.existingTests.length,
         unreadableTestCount: context.unreadableTests.length,
+        involvedServiceCount: services?.length ?? null,
       });
       return { payload };
     } catch (error) {
@@ -164,7 +171,7 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
     if (!prepared) {
       throw new Error('The Test authoring prompt needs a prepared Feature.');
     }
-    return buildTestAuthoringPrompt(prepared.context);
+    return buildTestAuthoringPrompt(prepared.context, prepared.services);
   }
 
   public buildStartingMessage(): string {

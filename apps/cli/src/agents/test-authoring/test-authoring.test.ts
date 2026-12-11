@@ -4,6 +4,7 @@ import type { RunCreatePayloadTestAuthoring } from '@hey-hey/contracts/agent-bri
 import { createTestRun } from '../../run/run.test-support';
 import { resolveMcpToolNames } from '../mcp-server-config';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
+import { parseRequirementRecords } from '../entity-context/feature-requirements';
 import { TestAuthoringHandler } from './test-authoring.handler';
 import type { CheckTestDraftsResult, TestProposalInput } from './test-drafts';
 
@@ -132,8 +133,22 @@ const existingTests = [
   testTask('a1b2c3d4-0005-4a00-8000-000000000005', 'Hand-edited Test', '{"citations": "oops"}'),
 ];
 
-/** Serves the Feature and the project's Tests at the network boundary. */
-const platformApi = (tests: () => unknown[], target: { id: string } = featureTask) =>
+/** The work behind a Feature and the project's Services, as the API lists them. */
+interface FeatureWork {
+  subtree: unknown[];
+  fulfilling: unknown[];
+  services: { id: string; name: string }[];
+}
+
+/**
+ * Serves the Feature and the project's Tests at the network boundary, and the
+ * Feature's work and Services when given; without them those reads fail.
+ */
+const platformApi = (
+  tests: () => unknown[],
+  target: { id: string } = featureTask,
+  work?: FeatureWork,
+) =>
   vi.fn<typeof fetch>(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.pathname.endsWith(`/${target.id}`)) {
@@ -142,12 +157,25 @@ const platformApi = (tests: () => unknown[], target: { id: string } = featureTas
     if (url.searchParams.get('type') === 'TEST') {
       return Response.json({ data: url.searchParams.get('page') === '1' ? tests() : [] });
     }
+    if (work && url.pathname.endsWith('/services')) {
+      return Response.json({ data: url.searchParams.get('page') === '1' ? work.services : [] });
+    }
+    if (work && url.searchParams.get('parentTaskId') === target.id) {
+      return Response.json({ data: url.searchParams.get('page') === '1' ? work.subtree : [] });
+    }
+    if (work && url.searchParams.has('taskIds')) {
+      const ids = url.searchParams.getAll('taskIds');
+      return Response.json({
+        data: work.fulfilling.filter((task) => ids.includes((task as { id: string }).id)),
+      });
+    }
     return new Response('not found', { status: 404 });
   });
 
 const startAuthoring = async (
   tests: () => unknown[] = () => existingTests,
   target: { id: string } = featureTask,
+  work?: FeatureWork,
 ) => {
   const handler = new TestAuthoringHandler();
   const run = createTestRun();
@@ -157,12 +185,13 @@ const startAuthoring = async (
     organizationId: 'test-org-id',
     projectId: 'test-project-id',
   };
-  const fetchImpl = platformApi(tests, target);
+  const fetchImpl = platformApi(tests, target, work);
+  const logger = { debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const deps = {
     apiBaseUrl: 'https://platform.example.test',
     fetchImpl,
     auth: { getAccessToken: async () => 'token' },
-    logger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    logger,
   } as unknown as PromptTypeHandlerDeps;
   const payload = {
     promptType: 'test_authoring',
@@ -185,7 +214,7 @@ const startAuthoring = async (
     const text = z.string().parse(result.content[0]?.['text']);
     return JSON.parse(text) as CheckTestDraftsResult;
   };
-  return { handler, prompt, check, deps, run };
+  return { handler, prompt, check, deps, logger, run };
 };
 
 const signInSuite = {
@@ -244,6 +273,75 @@ describe('Test authoring', () => {
       'a1b2c3d4-0002-4a00-8000-000000000002',
     );
     expect(prompt).toContain('never from what the product does today');
+  });
+
+  it('names the Services behind the Feature and how to find what tests them', async () => {
+    const authApi = { id: '6a0c3e1f-2b4d-4c5e-8f6a-7b8c9d0e1f20', name: 'Auth API' };
+    const mailer = { id: '7b1d4f2a-3c5e-4d6f-9a7b-8c9d0e1f2a31', name: 'Mailer' };
+    const work = (id: string, name: string, serviceId: string) => ({
+      ...testTask(id, name, []),
+      type: 'STANDARD',
+      sections: [],
+      serviceRelations: [
+        { id: `${id.slice(0, -1)}9`, serviceId, taskId: id, createdAt: '2026-11-01T00:00:00Z' },
+      ],
+    });
+    const lockTask = work('c1d2e3f4-0001-4a00-8000-000000000001', 'Lock accounts', authApi.id);
+    // Fulfils the reset link requirement from outside the Feature's subtree.
+    const resetTask = work('c1d2e3f4-0002-4a00-8000-000000000002', 'Send reset emails', mailer.id);
+    const stored = parseRequirementRecords(featureTask.sections[0]?.materializedMarkdown ?? '');
+    const records = (stored ?? []).map((record) =>
+      record.id === requirement.resetLink
+        ? {
+            ...record,
+            fulfilledBy: [
+              { entityType: 'TASK', entityId: resetTask.id, entityTitle: resetTask.name },
+            ],
+          }
+        : record,
+    );
+    const feature = {
+      ...featureTask,
+      sections: [{ key: 'requirements', materializedMarkdown: JSON.stringify({ records }) }],
+    };
+
+    const { prompt, handler } = await startAuthoring(() => existingTests, feature, {
+      subtree: [lockTask],
+      fulfilling: [resetTask],
+      services: [authApi, mailer],
+    });
+
+    expect(prompt).toMatch(
+      new RegExp(
+        `@\\[service:${authApi.id}\\|Auth API\\][^\\n]*@\\[task:${lockTask.id}\\|Lock accounts\\]`,
+      ),
+    );
+    expect(prompt).toMatch(
+      new RegExp(
+        `@\\[service:${mailer.id}\\|Mailer\\][^\\n]*@\\[task:${resetTask.id}\\|Send reset emails\\]`,
+      ),
+    );
+    expect(prompt).toMatch(
+      new RegExp(
+        `${requirement.resetLink}[^\\n]*fulfilled by @\\[task:${resetTask.id}\\|Send reset emails\\]`,
+      ),
+    );
+    expect(prompt).toContain('TESTED_BY');
+    expect(prompt).toContain('offer_requirement_test_setup');
+    expect(handler.submissionTools.map(({ name }) => name)).toContain(
+      'offer_requirement_test_setup',
+    );
+  });
+
+  it('still prepares authoring when the Services behind the Feature cannot be read', async () => {
+    const { prompt, logger } = await startAuthoring();
+
+    expect(prompt).toContain(requirement.lockAfterFailures);
+    expect(prompt).not.toContain('@[service:');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'test_authoring.involved_services.unreadable',
+      expect.objectContaining({ featureId }),
+    );
   });
 
   it('turns checked drafts into Test proposals under the Feature that cite its requirements', async () => {

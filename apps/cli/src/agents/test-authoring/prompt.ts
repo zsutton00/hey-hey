@@ -1,7 +1,9 @@
 import { TEST_TYPE_KEY, requirementCoverage } from './test-drafts';
-import type { TestAuthoringContext } from './test-authoring-context';
+import type { InvolvedService, TestAuthoringContext } from './test-authoring-context';
 
 export const CHECK_TEST_DRAFTS_TOOL_NAME = 'check_test_drafts';
+const TEST_SETUP_TOOL_NAME = 'offer_requirement_test_setup';
+const TASKS_SHOWN_PER_SERVICE = 5;
 
 const describeCoverage = (context: TestAuthoringContext): string => {
   const coverage = requirementCoverage(context.feature, context.existingTests);
@@ -15,13 +17,20 @@ const describeCoverage = (context: TestAuthoringContext): string => {
         (candidate) => candidate.id === entry.requirementId,
       );
       const group = requirement?.group ? ` [group: ${requirement.group}]` : '';
+      const fulfilledBy = requirement?.fulfilledBy.length
+        ? ` (fulfilled by ${requirement.fulfilledBy
+            .map(
+              (item) => `@[${item.entityType.toLowerCase()}:${item.entityId}|${item.entityTitle}]`,
+            )
+            .join(', ')})`
+        : '';
       const covered =
         entry.existingTests.length > 0
           ? ` — already cited by ${entry.existingTests
               .map((test) => `@[task:${test.id}|${test.name}]`)
               .join(', ')}`
           : ' — no Test yet';
-      return `- ${entry.requirementId}${group}: ${entry.statement.trim()}${covered}`;
+      return `- ${entry.requirementId}${group}: ${entry.statement.trim()}${fulfilledBy}${covered}`;
     })
     .join('\n');
 };
@@ -33,8 +42,30 @@ const describeUnreadable = (context: TestAuthoringContext): string =>
         .map((test) => `@[task:${test.id}|${test.name}]`)
         .join(', ')}.`;
 
+const describeService = (service: InvolvedService): string => {
+  const shown = service.tasks
+    .slice(0, TASKS_SHOWN_PER_SERVICE)
+    .map((task) => `@[task:${task.id}|${task.name}]`)
+    .join(', ');
+  const more = service.tasks.length - TASKS_SHOWN_PER_SERVICE;
+  return `- @[service:${service.id}|${service.name}] (\`${service.id}\`): ${shown}${more > 0 ? ` and ${String(more)} more` : ''}`;
+};
+
+const describeServices = (services: InvolvedService[] | null): string => {
+  if (services === null) {
+    return 'Hey Hey could not list the Services behind this Feature. Work them out from the tasks its requirements cite, using `get_context`.';
+  }
+  if (services.length === 0) {
+    return 'No task under this Feature or fulfilling its requirements names a Service.';
+  }
+  return `Services named by the tasks under this Feature or fulfilling its requirements:\n\n${services.map(describeService).join('\n')}`;
+};
+
 /** Instructions for drafting Tests from one Feature's requirements and proposing them for review. */
-export function buildTestAuthoringPrompt(context: TestAuthoringContext): string {
+export function buildTestAuthoringPrompt(
+  context: TestAuthoringContext,
+  services: InvolvedService[] | null,
+): string {
   const { feature } = context;
   return `# Author Tests from requirements
 
@@ -58,6 +89,19 @@ A leaf Test holds plain-language steps and an expected outcome. A suite is a Tes
 
 A requirement that an existing Test already cites gets no new Test unless the person asks for one. If they do, list that requirement id in \`duplicatesRequestedFor\`. Do not repeat Tests you already proposed earlier in this conversation.
 
+## What tests the Services involved
+
+Before proposing, work out which Services the requirements you are drafting for touch, and what tests each of them. Use judgement: start from the Services below and the tasks behind them, and match them to the requirements, for example through the items a requirement cites as fulfilling it. Not every Service listed is necessarily involved, and a requirement may touch one that is not listed. When you cannot tell which Services are involved, ask the person.
+
+Read what tests them with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the involved Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call). Each outgoing link names a Service that tests the seed, possibly the seed itself, and its reasoning says how those tests run.
+
+- When a Service has a testing Service, name it, and how its tests run, to the person. Do not ask them to confirm it.
+- When nothing tests a Service involved, call \`${TEST_SETUP_TOOL_NAME}\` with its Service ID once to offer the person a way to record it. They may record it, say it needs setting up, or skip it. Whatever they choose, carry on and draft the Tests.
+
+Never stop, skip a Test or hold back a proposal because nothing tests a Service. Tests are plain language and do not need a runner to exist, and a run checks again before it starts.
+
+${describeServices(services)}
+
 ## Checking and proposing
 
 1. Call \`${CHECK_TEST_DRAFTS_TOOL_NAME}\` with all your drafts. It checks them against this Feature's requirements and the Tests that already exist, and returns either problems to fix or the exact proposals to submit. Fix every problem and check again. Never propose a draft it has not returned as ready.
@@ -66,7 +110,7 @@ A requirement that an existing Test already cites gets no new Test unless the pe
    - Call \`get_context\` on the selected Feature in this session. Pass its \`searchReceiptId\` on every standalone and grouped create. Refresh the receipt if it expires.
    - A \`standalone\` submission is one \`create_work_item\` with \`parentTaskId\` set to the Feature id.
    - A \`suite_group\` submission is one proposal group: \`start_proposal_group\`, then \`create_work_item\` for each Test in the listed order with \`groupContext\`. The first Test's parent is the Feature. A Test whose parent is a draft key takes that parent's \`reservedEntityId\` as its \`parentTaskId\`. Then declare each child's parent as its prerequisite with \`replace_proposal_group_prerequisites\`, and \`finalize_proposal_group\`.
-3. Tell the person what you proposed, with a mention of each proposal, which requirements are still without a Test, and any you skipped and why. Ask them to approve or reject each proposal.
+3. Tell the person what you proposed, with a mention of each proposal, which Service tests each Service involved (or that nothing does yet), which requirements are still without a Test, and any you skipped and why. Ask them to approve or reject each proposal.
 
 If the person asks for changes, revise the drafts, check them again and propose the result. Withdraw a proposal you are replacing with \`delete_proposal\`.
 

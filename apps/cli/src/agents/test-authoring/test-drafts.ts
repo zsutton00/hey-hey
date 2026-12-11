@@ -3,6 +3,7 @@ import type {
   TestRequirementCitation,
   TestRequirementCitations,
 } from '@hey-hey/contracts/api/models';
+import type { RequirementRecord } from '../entity-context/feature-requirements';
 
 /** The registry key of the built-in Test work-item type. */
 export const TEST_TYPE_KEY = 'TEST';
@@ -11,6 +12,8 @@ export interface AuthoringRequirement {
   id: string;
   statement: string;
   group?: string | undefined;
+  /** Items the Feature records as fulfilling this requirement. */
+  fulfilledBy: RequirementRecord['fulfilledBy'];
 }
 
 export interface AuthoringFeature {
