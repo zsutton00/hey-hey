@@ -1,4 +1,4 @@
-import type { ApolloClient, ObservableQuery } from "@apollo/client";
+import type { ApolloClient, ObservableQuery, Reference } from "@apollo/client";
 import {
   WorkItemFieldsFragmentDoc,
   type WorkItemFieldsFragment,
@@ -92,6 +92,60 @@ const LINK_FIELDS = [
   "trackedWorkSummary",
 ] as const;
 
+/**
+ * Fields an update event can name that change only what an item shows, not
+ * which lists, trees or pages hold it, with the cached fields that show them.
+ * Status, type and parent are absent: they move items between views.
+ */
+const ORDINARY_EDIT_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["name", ["name"]],
+  ["priority", ["priority"]],
+  ["dueDate", ["dueDate"]],
+  ["assigneeId", ["assigneeId"]],
+  ["tag", ["tag"]],
+  ["description", ["sections"]],
+  ["acceptanceCriteria", ["sections"]],
+  ["requirements", ["sections"]],
+  ["sections", ["sections"]],
+]);
+
+/**
+ * Whether an update event names every field it changed, and all of them are
+ * ordinary edits. An event that omits its fields, or lists fewer than it
+ * counts, may hide a move, so it is not one.
+ */
+export function isOrdinaryEdit(
+  changedFields: readonly string[] | undefined,
+  totalFieldsChanged: number | undefined,
+): changedFields is readonly string[] {
+  return (
+    changedFields !== undefined &&
+    changedFields.length > 0 &&
+    totalFieldsChanged === changedFields.length &&
+    changedFields.every((field) => ORDINARY_EDIT_FIELDS.has(field))
+  );
+}
+
+/**
+ * Whether a `workItems` list is sorted or paged. Every edit moves an item's
+ * updatedAt and a rename moves it by name, so such a list can gain, lose or
+ * reorder items it never held. Reference pages are always sorted and paged.
+ */
+const isOrderedWorkItemList = (args: unknown): boolean =>
+  isObject(args) && (args.sort != null || args.page != null);
+
+const isOrderedRead = (query: ObservableQuery): boolean =>
+  query.queryName === "GetWorkItemReferencePage" ||
+  (query.queryName === "GetWorkItems" &&
+    isOrderedWorkItemList(query.variables));
+
+/** The arguments Apollo stored a root field under, e.g. `workItems({...})`. */
+const storedArgs = (storeFieldName: string): unknown => {
+  const start = storeFieldName.indexOf("(");
+
+  return start === -1 ? {} : JSON.parse(storeFieldName.slice(start + 1, -1));
+};
+
 const refetch = (query: ObservableQuery) => query.refetch().catch(() => null);
 
 const clientFor = (client: ApolloClient, scope?: GraphQLProjectScope) =>
@@ -160,6 +214,61 @@ export async function refreshWorkItem(
 
   dropStaleAnswers(projectsOf(client, scope), taskId);
   await Promise.all([...detailReads, ...sharedReads].map(refetch));
+}
+
+/**
+ * A work item had an ordinary edit, such as a rename, so no list, tree or page
+ * gained or lost it. The shown reads that hold it ask the server again, and so
+ * do sorted or paged lists; every other page keeps its cached answer.
+ *
+ * Cached answers no view is showing must not keep the old values: the item's
+ * edited fields are dropped, as are reference lists holding it and ordered
+ * lists, so a view that mounts later reads them from the server.
+ */
+export async function refreshEditedWorkItem(
+  client: ApolloClient,
+  taskId: string,
+  changedFields: readonly string[],
+  scope?: GraphQLProjectScope,
+): Promise<void> {
+  const reads = activeReads(
+    clientFor(client, scope),
+    ALL_WORK_ITEM_READS,
+  ).filter(
+    (query) =>
+      isOrderedRead(query) ||
+      variableOf(query, "id") === taskId ||
+      holdsEntity(query.getCurrentResult().data, taskId),
+  );
+  const editedFields = new Set([
+    "updatedAt",
+    ...changedFields.flatMap((field) => ORDINARY_EDIT_FIELDS.get(field) ?? []),
+  ]);
+
+  for (const { cache } of projectsOf(client, scope)) {
+    const id = cache.identify({ __typename: "WorkItem", id: taskId });
+    for (const fieldName of editedFields) {
+      cache.evict({ id, fieldName, broadcast: false });
+    }
+    cache.modify({
+      id: "ROOT_QUERY",
+      broadcast: false,
+      fields: {
+        workItems: (value, { storeFieldName, DELETE }) =>
+          isOrderedWorkItemList(storedArgs(storeFieldName)) ? DELETE : value,
+        workItemReferences: (_value, { DELETE }) => DELETE,
+        allWorkItemReferences: (
+          members: readonly Reference[],
+          { readField, DELETE },
+        ) =>
+          members.some((member) => readField("id", member) === taskId)
+            ? DELETE
+            : members,
+      },
+    });
+  }
+
+  await Promise.all(reads.map(refetch));
 }
 
 /** A work item was created, or its membership in project lists changed. */
