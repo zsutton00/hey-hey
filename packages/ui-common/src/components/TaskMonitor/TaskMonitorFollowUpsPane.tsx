@@ -1,6 +1,6 @@
 import groupBy from "lodash/groupBy.js";
 import uniq from "lodash/uniq.js";
-import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
 import {
   Alert,
   Accordion,
@@ -14,10 +14,7 @@ import {
   DialogContent,
   DialogTitle,
   Chip,
-  IconButton,
   Link,
-  Menu,
-  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -93,57 +90,6 @@ const sourceTaskName = (
   const node = nodes.find((candidate) => candidate.taskId === taskId);
   return node?.task.kind === "loaded" ? node.task.task.name : null;
 };
-
-function FollowUpActions({
-  disabled,
-  actions,
-}: {
-  disabled: boolean;
-  actions: readonly SelectionAction[];
-}) {
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-
-  return (
-    <>
-      <IconButton
-        size="small"
-        aria-label="Follow-up actions"
-        aria-haspopup="menu"
-        aria-expanded={anchor !== null}
-        disabled={disabled}
-        onClick={(event) => setAnchor(event.currentTarget)}
-        data-testid="task-monitor-follow-up-actions"
-      >
-        <MoreHorizIcon fontSize="small" />
-      </IconButton>
-      <Menu
-        anchorEl={anchor}
-        open={anchor !== null}
-        onClose={() => setAnchor(null)}
-      >
-        {actions.map(({ label, onClick }) => (
-          <MenuItem
-            key={label}
-            disabled={disabled || !onClick}
-            onClick={() => {
-              setAnchor(null);
-              onClick?.();
-            }}
-            data-testid={
-              label === "Mark done"
-                ? "task-monitor-follow-up-done"
-                : label === "Dismiss"
-                  ? "task-monitor-follow-up-dismiss"
-                  : "task-monitor-follow-up-window-action"
-            }
-          >
-            {label}
-          </MenuItem>
-        ))}
-      </Menu>
-    </>
-  );
-}
 
 function ProposedFollowUp({
   organizationId,
@@ -361,20 +307,6 @@ function FollowUpCard({
             data-testid="task-monitor-follow-up-state"
           />
         )}
-        {open && onDiscuss ? (
-          <Button
-            size="small"
-            disabled={disabled}
-            onClick={onDiscuss}
-            sx={{ minWidth: 0, py: 0, px: 1 }}
-            data-testid="task-monitor-follow-up-discuss"
-          >
-            Discuss
-          </Button>
-        ) : null}
-        {open ? (
-          <FollowUpActions disabled={disabled} actions={actions} />
-        ) : null}
       </Stack>
       <Box
         component="dl"
@@ -448,6 +380,51 @@ function FollowUpCard({
           })}
         </dd>
       </Box>
+      {open && (
+        <Stack
+          direction="row"
+          useFlexGap
+          gap={0.5}
+          flexWrap="wrap"
+          alignItems="center"
+          sx={{ mt: 1 }}
+          data-testid="task-monitor-follow-up-actions"
+        >
+          {onDiscuss ? (
+            <Button
+              size="small"
+              color={selected ? "inherit" : "primary"}
+              startIcon={<ChatBubbleOutlineIcon />}
+              disabled={disabled}
+              onClick={onDiscuss}
+              sx={{ minWidth: 0, px: 1 }}
+              data-testid="task-monitor-follow-up-discuss"
+            >
+              Discuss
+            </Button>
+          ) : null}
+          {actions.map(({ label, onClick, startIcon }) => (
+            <Button
+              key={label}
+              size="small"
+              color={selected ? "inherit" : "primary"}
+              startIcon={startIcon}
+              disabled={disabled || !onClick}
+              onClick={onClick}
+              sx={{ minWidth: 0, px: 1 }}
+              data-testid={
+                label === "Mark done"
+                  ? "task-monitor-follow-up-done"
+                  : label === "Dismiss"
+                    ? "task-monitor-follow-up-dismiss"
+                    : "task-monitor-follow-up-window-action"
+              }
+            >
+              {label}
+            </Button>
+          ))}
+        </Stack>
+      )}
       {!open && (
         <Stack alignItems="flex-start" spacing={0.5} sx={{ mt: 1 }}>
           {followUp.convertedItemId && (
@@ -587,6 +564,7 @@ export function TaskMonitorFollowUpsPane({
       const openWindow = windowActions[label];
       return {
         label,
+        startIcon: label === "Discuss" ? <ChatBubbleOutlineIcon /> : undefined,
         onClick:
           !saving &&
           openWindow &&

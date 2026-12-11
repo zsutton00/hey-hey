@@ -475,10 +475,9 @@ describe("Task Monitor Follow-ups pane", () => {
 
     await user.click(
       within(cardFor(pane, "problem-1")).getByTestId(
-        "task-monitor-follow-up-actions",
+        "task-monitor-follow-up-done",
       ),
     );
-    await user.click(await screen.findByTestId("task-monitor-follow-up-done"));
 
     await user.click(
       await within(pane).findByRole("button", { name: "Resolved (1)" }),

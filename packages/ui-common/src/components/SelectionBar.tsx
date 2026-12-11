@@ -1,8 +1,10 @@
+import type { ReactNode } from "react";
 import { Button, Checkbox, Stack, Typography } from "@mui/material";
 
 export interface SelectionAction {
   label: string;
   onClick?: () => void;
+  startIcon?: ReactNode;
 }
 
 export function SelectionBar({
@@ -30,7 +32,7 @@ export function SelectionBar({
       alignItems="center"
       sx={{
         p: 1,
-        bgcolor: selectedCount > 0 ? "primary.light" : "background.default",
+        bgcolor: "background.default",
         borderRadius: 1,
         border: 1,
         borderColor: "divider",
@@ -66,10 +68,11 @@ export function SelectionBar({
           ? `${selectedCount} of ${selectableCount} selected`
           : "Select all"}
       </Typography>
-      {actions.map(({ label, onClick }) => (
+      {actions.map(({ label, onClick, startIcon }) => (
         <Button
           key={label}
           size="small"
+          startIcon={startIcon}
           disabled={!onClick}
           onClick={onClick}
           data-testid="selection-action"
