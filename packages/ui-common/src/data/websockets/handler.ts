@@ -88,6 +88,8 @@ import { graphqlWorkItemRefresh } from "../hooks/relationshipMutationInvalidatio
 import { entityContextKeys } from "../collections/entityContext";
 import {
   evictWorkItem,
+  isOrdinaryEdit,
+  refreshEditedWorkItem,
   refreshLinkedItemReads,
   refreshShownWorkItemReads,
   refreshWorkItem,
@@ -870,12 +872,22 @@ export class WebSocketHandler {
       changedBy: event.changedBy?.userId,
     });
 
+    // An edit that cannot have moved the item refreshes only where it is shown.
+    const { changedFields, totalFieldsChanged } = event;
     this.refreshWorkItemReads(
       event.organizationId,
       event.projectId,
       event.type,
       event.taskId,
-      (scope) => refreshWorkItem(this.graphqlClient, event.taskId, scope),
+      isOrdinaryEdit(changedFields, totalFieldsChanged)
+        ? (scope) =>
+            refreshEditedWorkItem(
+              this.graphqlClient,
+              event.taskId,
+              changedFields,
+              scope,
+            )
+        : (scope) => refreshWorkItem(this.graphqlClient, event.taskId, scope),
     );
 
     // Skip updates from current user to avoid unnecessary UI refreshes

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 import { INestApplication } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
@@ -35,6 +37,8 @@ const LOOSE = id(12);
 const LOOSE_CHILD = id(13);
 const BUSY = id(14);
 const FEATURE_BUG = id(15);
+const PRODUCT_DIAGRAM = id(16);
+const PRODUCT_TASK = id(17);
 const MANY = Array.from({ length: 620 }, (_, index) => id(1000 + index));
 /** One child per MANY item, so each of those has results of its own. */
 const OWN_CHILD = new Map(
@@ -89,6 +93,8 @@ const rows: Row[] = [
   row(LOOSE_CHILD, 'STANDARD', LOOSE),
   row(BUSY, 'STANDARD', FEATURE),
   row(FEATURE_BUG, 'BUG', null),
+  row(PRODUCT_DIAGRAM, 'DIAGRAM', PRODUCT),
+  row(PRODUCT_TASK, 'STANDARD', PRODUCT),
   ...MANY.map((childId) => row(childId, 'STANDARD', BUSY)),
   ...[...OWN_CHILD].map(([parentId, childId]) =>
     row(childId, 'STANDARD', parentId),
@@ -212,6 +218,7 @@ interface Body {
 describe('WorkItem surroundings', () => {
   let app: INestApplication<App>;
   let restriction: ReadRestriction | undefined;
+  let taskService: TaskService;
 
   const query = async (body: string): Promise<Body> => {
     const response = await request(app.getHttpServer())
@@ -225,7 +232,7 @@ describe('WorkItem surroundings', () => {
   const ids = (items: { id: string }[]) => items.map((item) => item.id).sort();
 
   beforeAll(async () => {
-    const taskService = new TaskService(
+    taskService = new TaskService(
       prisma as never,
       {} as never,
       {} as never,
@@ -439,6 +446,75 @@ describe('WorkItem surroundings', () => {
     expect(byId(body, FEATURE).nearestFeature).toEqual({ id: PRODUCT });
     expect(byId(body, LOOSE).nearestFeature).toBeNull();
     expect(byId(body, LOOSE_CHILD).nearestFeature).toBeNull();
+  });
+
+  describe('the Web UI System Design coverage read', () => {
+    /** The document the Web UI sends, as shipped. */
+    const coverageDocument = readFileSync(
+      path.resolve(
+        __dirname,
+        '../../../../../../packages/ui-common/src/data/graphql/documents/designCoverage.graphql',
+      ),
+      'utf8',
+    );
+
+    const coverage = async (itemId: string, includeNearestFeature: boolean) => {
+      // The single-item read is the REST lookup, which these fakes do not back.
+      jest
+        .spyOn(taskService, 'findOneByOrganization')
+        .mockResolvedValueOnce(
+          rows.find((item) => item.id === itemId) as never,
+        );
+      const response = await request(app.getHttpServer())
+        .post(`/o/${ORG}/p/${PROJECT}/graphql`)
+        .set('Authorization', 'Bearer user-token')
+        .send({
+          query: coverageDocument,
+          operationName: 'GetDesignCoverage',
+          variables: {
+            id: itemId,
+            types: ['mockup', 'DIAGRAM'],
+            linkTypes: ['RelatedTo', 'DependsOn'],
+            includeNearestFeature,
+          },
+        });
+
+      return response.body as {
+        data: { workItem: Item & Record<string, unknown> };
+        errors?: unknown[];
+      };
+    };
+
+    it('checks a nested Feature on its own, without looking above it', async () => {
+      const findNearestFeatures = jest.spyOn(
+        taskService,
+        'findNearestFeatures',
+      );
+
+      const body = await coverage(FEATURE, false);
+
+      expect(body.errors).toBeUndefined();
+      expect(body.data.workItem.children).toEqual([]);
+      expect(body.data.workItem).not.toHaveProperty('nearestFeature');
+      expect(findNearestFeatures).not.toHaveBeenCalled();
+    });
+
+    it('finds the Diagram on the Feature above a Task', async () => {
+      const body = await coverage(PRODUCT_TASK, true);
+
+      expect(body.errors).toBeUndefined();
+      expect(body.data.workItem.nearestFeature.id).toBe(PRODUCT);
+      expect(body.data.workItem.nearestFeature.children).toEqual([
+        { id: PRODUCT_DIAGRAM, type: 'DIAGRAM' },
+      ]);
+    });
+
+    it('answers an item with no Feature above it', async () => {
+      const body = await coverage(LOOSE_CHILD, true);
+
+      expect(body.errors).toBeUndefined();
+      expect(body.data.workItem.nearestFeature).toBeNull();
+    });
   });
 
   it('says when the graph capped an item’s proposed-together neighbours', async () => {
