@@ -3415,7 +3415,7 @@ describe('session-runner-claude', () => {
       systemPrompt: testRunnerHandler.leanRuntimeProfile.systemInstructions,
       prompt: 'Verify checkout using the seeded account.',
       strictMcpConfig: true,
-      builtinTools: testRunnerHandler.builtinTools,
+      builtinTools: [...testRunnerHandler.builtinTools, 'ToolSearch'],
     });
     expect(launch).not.toHaveProperty('appendSystemPrompt');
     expect(loadUserMcpConfigMock).not.toHaveBeenCalled();
@@ -3531,7 +3531,7 @@ describe('session-runner-claude', () => {
       resumeSessionId: 'persisted-test',
       prompt: 'Run checkout; verify the receipt. Use the seeded account.',
       systemPrompt: testRunnerHandler.leanRuntimeProfile.systemInstructions,
-      builtinTools: testRunnerHandler.builtinTools,
+      builtinTools: [...testRunnerHandler.builtinTools, 'ToolSearch'],
       strictMcpConfig: true,
     });
     expect(launch).not.toHaveProperty('appendSystemPrompt');

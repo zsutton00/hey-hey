@@ -1,3 +1,4 @@
+import { taskIdFromSession } from '../run-entity';
 import path from 'node:path';
 import { readFile, realpath } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -202,7 +203,7 @@ export function withHostOwnedWalkthroughFields(value: unknown): unknown {
 
 type WalkthroughSession = Pick<
   AgenticSession,
-  'agentic_session_id' | 'services' | 'worktreeState' | 'worktree'
+  'agentic_session_id' | 'services' | 'worktreeState' | 'worktree' | 'entity'
 >;
 
 const verifyExcerptSteps = (
@@ -227,9 +228,17 @@ export async function verifyChangeWalkthrough(
   session: WalkthroughSession,
   checkedAt: string,
 ): Promise<ChangeWalkthroughReportPayloadV2> {
+  const originatingTaskId = taskIdFromSession(session);
   const steps = await Promise.all(
     payload.steps.map(async (step) => ({
       ...step,
+      ...(step.recentTaskRefs
+        ? {
+            recentTaskRefs: step.diagramElementRefs?.length
+              ? step.recentTaskRefs.filter(({ workItemId }) => workItemId !== originatingTaskId)
+              : [],
+          }
+        : {}),
       walkthrough: await verifyExcerptSteps(step.walkthrough, session, checkedAt),
     })),
   );
