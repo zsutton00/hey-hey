@@ -20,6 +20,8 @@ import type {
 } from '../agents/providers/session-runner';
 import type { RunEventPublisher } from '../server/run-event-publisher';
 import { RunLifecycleEvents } from '../server/run-lifecycle-events';
+import { askTestRunnerQuestionTool } from '../agents/test-runner/ask-test-runner-question-tool';
+import { makeTestTurn } from './handlers/__test-utils';
 
 const makeSession = (): AgenticSession =>
   ({
@@ -274,5 +276,47 @@ describe('RunRegistry.submitQuestionAnswer', () => {
       .mock.calls.map((call) => call[0].currentState);
     expect(states.at(-1)).not.toBe('AWAITING_APPROVAL');
     expect(run.getQuestionMessage('claude_question_1')).toBeUndefined();
+  });
+
+  it('returns the answer to a test runner question on a provider without its own', async () => {
+    const collaborators = makeCollaborators(createTestRunEventPublisher());
+    const registry = makeRegistry(collaborators);
+    const args = makeRunArgs();
+    const run = registry.create({
+      ...args,
+      provider: 'codex',
+      session: { ...args.session, provider: 'codex' },
+    });
+    run.setActiveTurn(makeTestTurn());
+
+    const result = askTestRunnerQuestionTool.execute({
+      run,
+      args: {
+        question: 'Which tests should run this?',
+        header: 'Tests',
+        options: [
+          { label: 'Web e2e', description: 'Playwright' },
+          { label: 'API', description: 'Vitest' },
+        ],
+      },
+    } as never);
+    await vi.waitFor(() => expect(collaborators.poster.createOutOfBand).toHaveBeenCalled());
+    const posted = vi.mocked(collaborators.poster.createOutOfBand).mock.calls[0]![0];
+    const { payload } = posted.dto.data!.uiElements![0]! as {
+      payload: { requestId: string; idempotencyToken: string };
+    };
+
+    await vi.waitFor(() =>
+      expect(
+        registry.submitQuestionAnswer('run-1', {
+          requestId: payload.requestId,
+          idempotencyToken: payload.idempotencyToken,
+          answers: { 'Which tests should run this?': 'API' },
+        }),
+      ).toEqual({ outcome: 'delivered' }),
+    );
+
+    await expect(result).resolves.toEqual({ content: [{ type: 'text', text: 'API' }] });
+    expect(collaborators.poster.complete).toHaveBeenCalledOnce();
   });
 });

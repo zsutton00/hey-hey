@@ -257,6 +257,7 @@ it('tells the runner which Services the Test checks and what tests them', async 
   expect(testRunnerHandler.submissionTools.map(({ name }) => name)).toEqual(
     expect.arrayContaining([
       'offer_requirement_test_setup',
+      'ask_test_runner_question',
       'request_agent_session_service_scope',
       'request_agent_session_worktree_attach',
     ]),

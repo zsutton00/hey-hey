@@ -1,3 +1,5 @@
+import { TEST_SETUP_REQUEST_PREFIX } from '../agents/test-setup/test-setup';
+import { TOOL_QUESTION_PREFIX } from './tool-question';
 import type { TaskMonitorServiceScopeAdmission } from '../server/task-monitor-service-scope-admission';
 import { DeterministicE2EEvidence } from './runners/deterministic-e2e-evidence';
 /**
@@ -390,6 +392,20 @@ export class RunRegistry {
     const run = this.runs.get(runId);
     if (!run) {
       return { outcome: 'dropped', reason: 'no_run_registered' };
+    }
+    if (input.requestId.startsWith(TEST_SETUP_REQUEST_PREFIX)) {
+      const result = run.requirementTestSetup?.accept(input);
+      if (result?.outcome === 'delivered') {
+        run.noteQuestionAnswerDelivered({ requestId: input.requestId });
+      }
+      return result ?? { outcome: 'dropped', reason: 'test_setup_unavailable' };
+    }
+    if (input.requestId.startsWith(TOOL_QUESTION_PREFIX)) {
+      const result = run.toolQuestion.accept(input);
+      if (result.outcome === 'delivered') {
+        run.noteQuestionAnswerDelivered({ requestId: input.requestId });
+      }
+      return result;
     }
     const runner = run.runner;
     if (!runner?.submitQuestionAnswer) {

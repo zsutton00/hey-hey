@@ -14,6 +14,7 @@ import { codingWorktreeAttachGuidance } from '../prompts/common';
 import { requestAgentSessionServiceScopeTool } from '../service-scope-request/service-scope-tool';
 import { requestAgentSessionWorktreeAttachTool } from '../worktree-attach-request/worktree-attach-tool';
 import { offerTestSetupTool } from '../test-setup/test-setup';
+import { askTestRunnerQuestionTool } from './ask-test-runner-question-tool';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import {
   TestRunProgressStore,
@@ -99,6 +100,7 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
   offerTestSetupTool((run) => readPreparedTest(run.activeTurn?.payload).progress.test.testId),
   requestAgentSessionServiceScopeTool,
   requestAgentSessionWorktreeAttachTool,
+  askTestRunnerQuestionTool,
   {
     kind: 'pass_through',
     name: 'register_test_checklist',
@@ -290,7 +292,7 @@ Run this one Test and verify its written expected outcome with the test runner t
 
 1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed.
 2. The tested-by relationships recorded for the listed Services are below. Each names a Service that holds tests for another, possibly the same Service, and its description says what those tests are and how they run, including the runner (Playwright, Cypress, Vitest or any other). For a Service the Test checks that is not listed, read what tests it with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call).
-3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, stop and record a failure that names each candidate testing Service and its description and asks the person to say which one in the run guidance.
+3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner, then continue the run with the answer.
 4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration, authentication and fixtures. Do not search or use other repositories. The run is given only the Services it is expected to need; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. If it is still not admitted, record a failure naming it.
 
 When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once so the person can record what tests it. Whatever they choose, record a failure saying that no Service is recorded as testing it, and mention any proposal they created so they can approve it and run the Test again.

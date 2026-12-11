@@ -126,6 +126,11 @@ import {
 } from '../conversation-workflow/turn-boundary';
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
 import { ActivePlatformToolCatalog } from '../agents/platform-mcp-proxy/catalog';
+import {
+  RequirementTestSetup,
+  type RequirementTestSetupDependencies,
+} from '../agents/test-setup/test-setup';
+import { ToolQuestion } from './tool-question';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
 import type { McpSessionContext } from '../agents/mcp-server-config';
 import type { RepoMappingStore } from '../repo/index';
@@ -402,6 +407,7 @@ export interface RunCollaborators {
   runStore: RunStore;
   repoStore: RepoMappingStore;
   poster: MessagePoster;
+  requirementTestSetup?: RequirementTestSetupDependencies;
   broadcaster: RunEventPublisher;
   /** Persisted machine identity used by controller-authorized Agent Session mutations. */
   keyPairStore?: KeyPairStore;
@@ -941,6 +947,8 @@ export class Run {
   private readonly implementationReadinessOwner: ImplementationReadinessOwner;
   private readonly repoStore: RepoMappingStore;
   private readonly poster: MessagePoster;
+  readonly requirementTestSetup: RequirementTestSetup | undefined;
+  readonly toolQuestion: ToolQuestion;
   private readonly submissionActionPoster: SubmissionActionPoster;
   private readonly broadcaster: RunEventPublisher;
   readonly sessionRoleGuidance: SessionRoleGuidance;
@@ -1008,6 +1016,11 @@ export class Run {
     );
     this.repoStore = collaborators.repoStore;
     this.poster = args.session.inert ? collaborators.poster.inertSibling() : collaborators.poster;
+    const testSetup = collaborators.requirementTestSetup;
+    this.requirementTestSetup = testSetup
+      ? new RequirementTestSetup(testSetup, this.poster, collaborators.logger, this.runId)
+      : undefined;
+    this.toolQuestion = new ToolQuestion({ poster: this.poster, logger: collaborators.logger });
     this.submissionActionPoster = new SubmissionActionPoster(this.poster);
     this.broadcaster = collaborators.broadcaster;
     const sessionReviewReportReader = collaborators.handlerDeps.sessionReviewReportReader;
@@ -2767,6 +2780,22 @@ export class Run {
   ): void {
     this.settledPermissionRequestIds.delete(requestId);
     this.permissionRequestMessages.set(requestId, entry);
+  }
+
+  async offerRequirementTestSetup(serviceId: string, targetId: string) {
+    if (!this.requirementTestSetup) {
+      throw new Error('Test setup is unavailable in this Run.');
+    }
+    const outcome = await this.requirementTestSetup.offer(
+      this,
+      serviceId,
+      targetId,
+      buildRunMcpSessionContext(this.session),
+    );
+    if (outcome.proposalId) {
+      this.proposalTracker.record(outcome.proposalId);
+    }
+    return outcome;
   }
 
   recordQuestionMessage(requestId: string, messageId: string, data: SystemMessageData): void {

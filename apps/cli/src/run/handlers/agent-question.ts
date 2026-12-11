@@ -17,9 +17,9 @@ import type { Run } from '../run';
 export const AGENT_QUESTION_UI_ELEMENT_PREFIX = 'agent-question:';
 
 export const handleAgentQuestion = async (
-  event: AgentQuestionEvent,
+  event: Pick<AgentQuestionEvent, 'requestId' | 'question'>,
   ctx: Run,
-  deps: HandlerDeps,
+  deps: Pick<HandlerDeps, 'poster' | 'logger'>,
 ): Promise<void> => {
   const { question } = event;
   const data: SystemMessageData = {
