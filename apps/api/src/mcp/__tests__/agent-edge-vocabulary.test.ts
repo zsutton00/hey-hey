@@ -38,6 +38,7 @@ describe('agent-edge-vocabulary partition', () => {
       'LOOP',
       'PROPOSED_TOGETHER',
       'STANDARD',
+      'TESTED_BY',
       'TRACKS',
     ]);
   });
@@ -68,6 +69,7 @@ describe('agent-edge-vocabulary partition', () => {
       'RELATED_TO',
       'STANDARD',
       'SUPERSEDES',
+      'TESTED_BY',
     ]);
   });
 

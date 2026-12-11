@@ -119,6 +119,12 @@ async fn validate(
             "Message order must be an integer from 1 to 2147483647",
         ));
     }
+    if kind == "TESTED_BY" {
+        if v["sourceEntityType"] != "SERVICE" || v["targetEntityType"] != "SERVICE" {
+            return Err(invalid("TESTED_BY requires two Service endpoints"));
+        }
+        native::text(v["reasoning"].as_str().unwrap_or_default())?;
+    }
     let participation = matches!(kind, "GUARANTEES" | "IMPLEMENTS" | "CONSUMES");
     if ((flow || participation)
         && (v["sourceEntityType"] != "TASK" || v["targetEntityType"] != "TASK"))

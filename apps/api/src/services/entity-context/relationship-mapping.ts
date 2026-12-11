@@ -19,6 +19,7 @@ export const META_AGENT_EDGE_RELATIONSHIP_TYPES = [
   'EVOLVES',
   'FULFILLED_BY',
   'CHECKS',
+  'TESTED_BY',
 ] as const;
 
 export type AgentEdgeRelationshipType =
@@ -101,6 +102,8 @@ export function agentEdgeToRelationship(
       return direction === 'outbound' ? 'derives-from' : 'derived-from-by';
     case 'EVOLVES':
       return direction === 'outbound' ? 'evolved-by' : 'evolves';
+    case 'TESTED_BY':
+      return direction === 'outbound' ? 'tested-by' : 'tests';
     case 'CHECKS':
       return direction === 'outbound' ? 'checks' : 'checked-by';
     case 'CONTRADICTS':

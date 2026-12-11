@@ -7,6 +7,7 @@ AgentEdgeType:
     - SUPERSEDES
     - CONTRADICTS
     - EVOLVES
+    - TESTED_BY
     - TRACKS
     - PROPOSED_TOGETHER
     - CHECKS
@@ -36,6 +37,9 @@ AgentEdgeType:
       entity, which remains canonical. Distinct from SUPERSEDES (target is
       displaced) and DERIVES_FROM (target is origin only and the source
       stands apart).
+    - TESTED_BY: source Service is tested by the target Service, which may
+      be the same Service. The reasoning field describes the tests and how
+      they run in plain language.
     - TRACKS: source references the target as a tracked deliverable. The
       meaning is composed with source and target type — the canonical
       use is a GOAL-typed task referencing a FEATURE / STANDARD / BUG task
@@ -80,6 +84,7 @@ AuthorableAgentEdgeType:
     - SUPERSEDES
     - CONTRADICTS
     - EVOLVES
+    - TESTED_BY
     - TRACKS
     - PROPOSED_TOGETHER
     - FULFILLED_BY
@@ -104,6 +109,7 @@ AgentMetaEdgeType:
     - SUPERSEDES
     - CONTRADICTS
     - EVOLVES
+    - TESTED_BY
     - TRACKS
     - PROPOSED_TOGETHER
     - FULFILLED_BY
@@ -242,6 +248,7 @@ AgentEdgeContractRules:
         - SUPERSEDES
         - CONTRADICTS
         - EVOLVES
+        - TESTED_BY
         - TRACKS
         - PROPOSED_TOGETHER
         - CHECKS

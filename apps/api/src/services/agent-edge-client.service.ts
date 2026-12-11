@@ -223,6 +223,33 @@ export class AgentEdgeClientService {
     userToken: string,
   ): Promise<AgentEdge> {
     this.validateCreateDto(dto);
+    if (dto.type === AgentEdgeType.TestedBy) {
+      const ids = [...new Set([dto.sourceNodeId, dto.targetNodeId])];
+      const count = await this.prisma.db.service.count({
+        where: {
+          id: { in: ids },
+          organizationId,
+          projectId,
+          archivedAt: null,
+          status: { not: 'ARCHIVED' },
+        },
+      });
+      if (count !== ids.length) {
+        this.logger.warn(
+          'Rejected testing relationship: Service endpoint is unavailable in this project',
+          {
+            organizationId,
+            projectId,
+            sourceNodeId: dto.sourceNodeId,
+            targetNodeId: dto.targetNodeId,
+            code: 'INVALID_TESTING_SERVICE',
+          },
+        );
+        throw new BadRequestException(
+          'Both testing relationship endpoints must be Services in this project.',
+        );
+      }
+    }
 
     this.logger.log('Creating agent edge', {
       organizationId,
@@ -249,7 +276,7 @@ export class AgentEdgeClientService {
         organizationId,
         projectId,
       });
-      throw error;
+      throw toCallerError(error);
     }
   }
 

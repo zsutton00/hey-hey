@@ -1395,6 +1395,11 @@ const buildRelationshipCreateOperation = (
           : {}),
         ...(fields.messageOrder ? { messageOrder: fields.messageOrder } : {}),
       };
+    case "TESTED_BY":
+      throw new WorkItemGraphDraftError(
+        "invalid_action",
+        "Testing relationships require Service endpoints.",
+      );
     case "RELATED_TO":
       return {
         ...common,

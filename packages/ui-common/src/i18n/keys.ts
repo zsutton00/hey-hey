@@ -1296,6 +1296,21 @@ export const KEYS = {
     treeAriaLabel: "explorer.treeAriaLabel" as const,
   },
   services: {
+    testing: {
+      testedBy: "services.testing.testedBy" as const,
+      tests: "services.testing.tests" as const,
+      add: "services.testing.add" as const,
+      edit: "services.testing.edit" as const,
+      remove: "services.testing.remove" as const,
+      confirmRemove: "services.testing.confirmRemove" as const,
+      testingService: "services.testing.testingService" as const,
+      description: "services.testing.description" as const,
+      unavailableService: "services.testing.unavailableService" as const,
+      loadError: "services.testing.loadError" as const,
+      saveError: "services.testing.saveError" as const,
+      cancel: "services.testing.cancel" as const,
+      save: "services.testing.save" as const,
+    },
     lifecycle: {
       archive: "services.lifecycle.archive" as const,
       archiveAria: "services.lifecycle.archiveAria" as const,

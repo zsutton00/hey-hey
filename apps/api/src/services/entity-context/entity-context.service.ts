@@ -214,6 +214,7 @@ const GET_EDGES_EDGE_TYPES = [
   'INFLUENCES',
   'PROPOSED_TOGETHER',
   'CHECKS',
+  'TESTED_BY',
 ] as const;
 
 export type GetEdgesEdgeType = (typeof GET_EDGES_EDGE_TYPES)[number];
@@ -248,6 +249,8 @@ export interface EntityEdgeDto {
   otherEndpoint: EdgeEndpointDto;
   createdAt: string;
   reasonType?: string;
+  edgeId?: string;
+  reasoning?: string;
 }
 
 const TASK = EntityTypeEnum.Task;
@@ -1280,6 +1283,7 @@ export class EntityContextService {
     projectId: ProjectId,
     seeds: GetEdgesSeed[],
     userToken: string | null,
+    filterByEdgeType?: typeof RelationshipType.TestedBy,
   ): Promise<Record<string, EntityEdgeDto[]>> {
     this.logger.log('getEdges called', {
       organizationId,
@@ -1308,13 +1312,15 @@ export class EntityContextService {
     const pageSize = 100;
     const request: IncidentEdgesRequest = {
       seedEntityIds: seeds.map((s) => s.entityId),
-      relationshipTypes: [
-        ...AGENT_EDGE_LABELS,
-        'AGENT_LINKED',
-        'INFLUENCES',
-        'PROPOSED_TOGETHER',
-        RelationshipType.Checks,
-      ],
+      relationshipTypes: filterByEdgeType
+        ? [filterByEdgeType]
+        : [
+            ...AGENT_EDGE_LABELS,
+            'AGENT_LINKED',
+            'INFLUENCES',
+            'PROPOSED_TOGETHER',
+            RelationshipType.Checks,
+          ],
     };
 
     let response: Awaited<ReturnType<GraphsClientService['readIncidentEdges']>>;
@@ -1330,11 +1336,14 @@ export class EntityContextService {
         seedCount: seeds.length,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (filterByEdgeType) {
+        throw error;
+      }
       return Object.fromEntries(buckets);
     }
 
     for (const group of response.groups) {
-      if (group.neighborTotal > pageSize) {
+      if (!filterByEdgeType && group.neighborTotal > pageSize) {
         this.logger.warn('getEdges: edges may be truncated', {
           seedEntityId: group.seedEntityId,
           neighborTotal: group.neighborTotal,
@@ -1374,6 +1383,9 @@ export class EntityContextService {
         let edgeType: GetEdgesEdgeType;
         let createdAt: string;
         let reasonType: string | undefined;
+        let testingDetails:
+          | Pick<EntityEdgeDto, 'edgeId' | 'reasoning'>
+          | undefined;
 
         if (relationship.type === RelationshipType.Influences) {
           // INFLUENCES is typed at the relationship level and carries a
@@ -1401,6 +1413,9 @@ export class EntityContextService {
           if (!isGetEdgesEdgeType(edge.type)) continue;
           edgeType = edge.type;
           createdAt = edge.createdAt;
+          if (edge.type === 'TESTED_BY') {
+            testingDetails = { edgeId: edge.id, reasoning: edge.reasoning };
+          }
         }
 
         const info = nodeInfoById.get(otherEntityId);
@@ -1419,6 +1434,7 @@ export class EntityContextService {
             ...(info.taskType !== undefined ? { taskType: info.taskType } : {}),
           },
           createdAt,
+          ...testingDetails,
           ...(reasonType !== undefined ? { reasonType } : {}),
         });
       }
@@ -3152,7 +3168,7 @@ export class EntityContextService {
         continue;
       }
 
-      if (otherEntityId === seedEntityId) continue;
+      if (otherEntityId === seedEntityId && edge.type !== 'TESTED_BY') continue;
       if (featureIds.has(otherEntityId)) continue;
       if (planPivotEntityIds.has(otherEntityId)) continue;
 

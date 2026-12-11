@@ -289,6 +289,7 @@ const workItemRelationshipDeleteOperationSchema = z
   .object({
     op: z.literal('relationship.delete'),
     ref: workItemChangeSetRelationshipIdentitySchema,
+    edgeType: z.literal('TESTED_BY').optional(),
   })
   .strict();
 

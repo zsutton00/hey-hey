@@ -1185,6 +1185,30 @@ export class WorkItemChangeSetProjectorService {
       organizationId: params.organizationId,
       projectId: params.projectId,
       ids: existingIds,
+      relationshipServiceIds: params.request.operations.flatMap((operation) => {
+        if (
+          operation.op !== 'relationship.create' &&
+          operation.op !== 'relationship.update'
+        ) {
+          return [];
+        }
+        const ids: string[] = [];
+        if (
+          'sourceEntityType' in operation &&
+          operation.sourceEntityType === 'SERVICE' &&
+          operation.source?.refType === 'existing'
+        ) {
+          ids.push(operation.source.id);
+        }
+        if (
+          'targetEntityType' in operation &&
+          operation.targetEntityType === 'SERVICE' &&
+          operation.target?.refType === 'existing'
+        ) {
+          ids.push(operation.target.id);
+        }
+        return ids;
+      }),
       documentIds: new Set(
         params.request.operations.flatMap((operation) => {
           if (
@@ -1509,6 +1533,7 @@ export class WorkItemChangeSetProjectorService {
     state: ProjectionState;
     deletionIds?: ReadonlySet<string>;
     documentIds?: ReadonlySet<string>;
+    relationshipServiceIds?: string[];
     db?: AnyTransactionClient;
   }): Promise<
     Pick<ProjectionFindings, 'namedMissing' | 'namedUnavailable'> & {
@@ -1570,7 +1595,28 @@ export class WorkItemChangeSetProjectorService {
       });
       params.state.identityLabels[this.identityKey(identity)] = doc.name;
     }
+    const serviceIds = params.relationshipServiceIds ?? [];
+    if (serviceIds.length > 0) {
+      const services: Prisma.ServiceGetPayload<{
+        select: { id: true; name: true };
+      }>[] = await (params.db ?? this.prisma.db).service.findMany({
+        where: {
+          id: { in: serviceIds },
+          organizationId: params.organizationId,
+          projectId: params.projectId,
+          archivedAt: null,
+          status: { not: 'ARCHIVED' },
+        },
+        select: { id: true, name: true },
+      });
+      params.state.relationshipServices = new Set(services.map(({ id }) => id));
+      for (const service of services) {
+        const key = this.identityKey({ refType: 'existing', id: service.id });
+        params.state.identityLabels[key] = service.name;
+      }
+    }
     const found = new Set<string>([
+      ...(params.state.relationshipServices ?? []),
       ...[...params.state.designDocs.values()].flatMap((doc) =>
         doc.identity.refType === 'existing' ? [doc.identity.id] : [],
       ),
@@ -1645,6 +1691,16 @@ export class WorkItemChangeSetProjectorService {
     const key = this.relationshipKey(identity);
     state.relationships.set(key, relationship);
     state.identityLabels[key] = edge.type;
+    if (edge.type === 'TESTED_BY') {
+      if (edge.sourceNodeName) {
+        state.identityLabels[this.identityKey(relationship.source)] =
+          edge.sourceNodeName;
+      }
+      if (edge.targetNodeName) {
+        state.identityLabels[this.identityKey(relationship.target)] =
+          edge.targetNodeName;
+      }
+    }
   }
 
   private taskToProjectedNode(
@@ -2228,6 +2284,7 @@ export class WorkItemChangeSetProjectorService {
     const incidentRelationships = [...state.relationships.values()]
       .filter(
         (relationship) =>
+          relationship.edgeType === 'TESTED_BY' ||
           this.identityKey(relationship.source) === rootKey ||
           this.identityKey(relationship.target) === rootKey ||
           children.some(

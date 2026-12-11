@@ -848,6 +848,91 @@ async fn template_copy_receipt_preserves_later_edits() -> anyhow::Result<()> {
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
+async fn testing_relationships_keep_their_direction_and_notes() -> anyhow::Result<()> {
+    let f = Fixture::new(9140).await?;
+    let token = f.token(&f.scope.organization, vec![]);
+    let project = format!(
+        "/api/organizations/{}/projects/{}",
+        f.scope.organization, f.scope.project
+    );
+    let base = format!("{project}/agent-edges");
+    let source = id(9141);
+    let tester = id(9142);
+    let self_note = "Run the package unit suite with pnpm test.";
+    let browser_note = "Run the Cypress browser suite.";
+    let initial = json!({"id":id(9143),"sourceNodeId":source,"sourceEntityType":"SERVICE","targetNodeId":source,"targetEntityType":"SERVICE","type":"TESTED_BY","reasoning":self_note});
+    let mut browser = initial.clone();
+    browser["id"] = json!(id(9144));
+    browser["targetNodeId"] = json!(tester);
+    browser["reasoning"] = json!(browser_note);
+    for request in [initial, browser.clone()] {
+        let (status, response) = f.call("POST", &base, &token, request).await;
+        assert_eq!(status, StatusCode::CREATED, "{response}");
+    }
+    let mut invalid = browser;
+    invalid["id"] = json!(id(9145));
+    invalid["targetEntityType"] = json!("TASK");
+    assert_eq!(
+        f.call("POST", &base, &token, invalid).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let read = json!({"seedEntityIds":[source,tester],"relationshipTypes":["TESTED_BY"]});
+    let (status, response) = f
+        .call(
+            "POST",
+            &format!("{project}/incident-edges"),
+            &token,
+            read.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let outgoing = response["groups"][0]["relationships"].as_array().unwrap();
+    assert_eq!(outgoing.len(), 2);
+    assert!(
+        outgoing
+            .iter()
+            .any(|edge| edge["targetNodeId"] == source
+                && edge["properties"]["reasoning"] == self_note)
+    );
+    let incoming = response["groups"][1]["relationships"].as_array().unwrap();
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0]["sourceNodeId"], source);
+    assert_eq!(incoming[0]["properties"]["reasoning"], browser_note);
+
+    let browser_link = format!("{base}/{}", id(9144));
+    let (status, response) = f
+        .call(
+            "PATCH",
+            &browser_link,
+            &token,
+            json!({"reasoning":"Run the Cypress smoke suite."}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["reasoning"], "Run the Cypress smoke suite.");
+    assert!(
+        f.call("DELETE", &browser_link, &token, Value::Null)
+            .await
+            .0
+            .is_success()
+    );
+    let (_, response) = f
+        .call("POST", &format!("{project}/incident-edges"), &token, read)
+        .await;
+    assert_eq!(
+        response["groups"][0]["relationships"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(response["groups"][1]["relationships"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
 async fn authored_edges_preserve_identity_incidence_and_tenant_boundaries() -> anyhow::Result<()> {
     let f = Fixture::new(9100).await?;
     let token = f.token(&f.scope.organization, vec![]);

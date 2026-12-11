@@ -512,6 +512,8 @@ paths:
         return all without scoring; above 100, rank by mean configured relationship
         weight plus capped logarithmic parallel-edge consensus. Return every edge
         for retained neighbors and the untruncated distinct neighbor total.
+        A request for TESTED_BY alone returns every testing relationship,
+        including self-links, without applying the neighbor limit.
       parameters:
         - $ref: "#/components/parameters/OrganizationIdPath"
         - $ref: "#/components/parameters/ProjectIdPath"
@@ -1793,6 +1795,7 @@ components:
         - AGENT_LINKED
         - PROPOSED_TOGETHER
         - CHECKS
+        - TESTED_BY
         - AUTHORED_IN
         - TARGET_OF
         - FULFILLED_BY
@@ -3471,8 +3474,6 @@ components:
 
     UpdateAgentEdgeDto:
       type: object
-      required:
-        - lastModifiedBySessionId
       properties:
         sourceNodeId:
           type: string
@@ -3552,6 +3553,7 @@ components:
         relationshipTypes:
           type: array
           minItems: 1
+          description: Request TESTED_BY alone to return all testing relationships for each seed.
           items:
             $ref: "#/components/schemas/RelationshipType"
 

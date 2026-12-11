@@ -129,13 +129,17 @@ describe('ported relationship, dependency, requirements and Plan rules', () => {
     registry = await createWarmWorkItemTypeRegistry();
   });
 
-  function projector(rows: Row[], edges: Edge[] = []) {
+  function projector(
+    rows: Row[],
+    edges: Edge[] = [],
+    services: { id: string; name: string }[] = [],
+  ) {
     const fake = graph(rows, edges);
     const service = new WorkItemChangeSetProjectorService(
       {
         db: {
           task: { findMany: fake.findMany, findFirst: jest.fn() },
-          service: { findMany: jest.fn().mockResolvedValue([]) },
+          service: { findMany: jest.fn().mockResolvedValue(services) },
           designDoc: { findMany: jest.fn().mockResolvedValue([]) },
         },
       } as unknown as PrismaService,
@@ -150,6 +154,52 @@ describe('ported relationship, dependency, requirements and Plan rules', () => {
         service.project({ organizationId, projectId, request }),
     };
   }
+
+  it('projects testing relationships for review on a standard work item', async () => {
+    const web = { id: 'dddddddd-0000-4000-8000-000000000001', name: 'Web' };
+    const browser = {
+      id: 'dddddddd-0000-4000-8000-000000000002',
+      name: 'Browser tests',
+    };
+    const { project } = projector(PLAN_ROWS, [], [web, browser]);
+    const create = (tester: typeof web, reasoning: string) => ({
+      op: 'relationship.create' as const,
+      ref: { refType: 'temporary' as const, tempId: tester.name },
+      source: existing(web.id),
+      sourceEntityType: 'SERVICE' as const,
+      target: existing(tester.id),
+      targetEntityType: 'SERVICE' as const,
+      edgeType: 'TESTED_BY' as const,
+      reasoning,
+    });
+    const reviewed = await project({
+      root: existing(TASK),
+      operations: [
+        create(web, 'Run the Web unit suite with pnpm test.'),
+        create(browser, 'Run the browser scenarios with Cypress.'),
+      ],
+    });
+
+    expect(reviewed.issues).toEqual([]);
+    expect(reviewed.incidentRelationships).toMatchObject([
+      {
+        target: existing(browser.id),
+        reasoning: 'Run the browser scenarios with Cypress.',
+      },
+      {
+        target: existing(web.id),
+        reasoning: 'Run the Web unit suite with pnpm test.',
+      },
+    ]);
+
+    const invalid = await project({
+      root: existing(TASK),
+      operations: [create(web, ' ')],
+    });
+    expect(invalid.issues).toEqual([
+      expect.objectContaining({ code: 'missing_test_description' }),
+    ]);
+  });
 
   describe('plan.dependencies.chain', () => {
     // Three stages with no DEPENDS_ON between them: a persisted disconnected chain.

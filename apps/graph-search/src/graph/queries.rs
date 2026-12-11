@@ -168,6 +168,7 @@ pub async fn incident(
         &request.relationship_types,
     )
     .await?;
+    let complete_testing_read = request.relationship_types == ["TESTED_BY"];
     let ids: Vec<_> = edges
         .iter()
         .flat_map(|e| [e.source_id.clone(), e.target_id.clone()])
@@ -205,7 +206,7 @@ pub async fn incident(
                 / edges.len() as f64;
             mean + (0.1 * (edges.len().saturating_sub(1) as f64).ln_1p()).min(0.35) - 0.15
         };
-        if total > 100 {
+        if !complete_testing_read && total > 100 {
             neighbors.sort_by(|a, b| {
                 score(&b.1)
                     .total_cmp(&score(&a.1))
@@ -248,6 +249,7 @@ const DEFAULT_NEIGHBOR_TYPES: &[&str] = &[
     "SUPERSEDES",
     "CONTRADICTS",
     "EVOLVES",
+    "TESTED_BY",
     "GUARANTEES",
     "IMPLEMENTS",
     "CONSUMES",

@@ -810,6 +810,8 @@ RelationshipValue:
     - tracks
     - checks
     - checked-by
+    - tested-by
+    - tests
 
 RelatedEntityViaDto:
   type: object

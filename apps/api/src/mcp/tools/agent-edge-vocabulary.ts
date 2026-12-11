@@ -61,6 +61,7 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
 /**
  * Edge types the OpenAPI contract carries but the agent surface deliberately
  * does NOT expose. Each is excluded for a distinct reason:
+ *   - TESTED_BY — authored in reviewable Service relationship operations.
  *   - TRACKS — goal-scoped structural type validated at the attach boundary,
  *     not by raw edge authoring.
  *   - PROPOSED_TOGETHER — symmetric, system-emitted co-authorship edge derived
@@ -79,6 +80,7 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
  * exhaustiveness check below classify the full `AgentEdgeType` union.
  */
 export const EXCLUDED_AGENT_EDGE_TYPES = [
+  'TESTED_BY',
   'TRACKS',
   'PROPOSED_TOGETHER',
   'CHECKS',
@@ -133,5 +135,6 @@ export const FREELY_AUTHORABLE_EDGE_TYPES = AGENT_EDGE_TYPES.filter(
 
 export const GET_EDGES_VISIBLE_EDGE_TYPES = [
   ...AGENT_EDGE_TYPES,
+  'TESTED_BY',
   ...WORKFLOW_EDGE_TYPES,
 ] as const satisfies readonly AgentEdgeType[];

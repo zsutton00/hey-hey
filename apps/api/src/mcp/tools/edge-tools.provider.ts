@@ -148,6 +148,12 @@ const SUPPORTED_ENDPOINT_ENTITY_TYPES = new Set<string>(
 );
 
 const getEdgesParameters = z.object({
+  edgeType: z
+    .literal('TESTED_BY')
+    .optional()
+    .describe(
+      'Return every testing relationship, including self-links and notes. Outgoing links name Services that test the seed.',
+    ),
   entities: z
     .array(
       z.object({
@@ -209,6 +215,14 @@ const getEdgesEntityEdgeSchema = z.object({
         'workflow-aware paths or the Graph service emit them.',
     ),
   otherEndpoint: getEdgesEndpointSchema,
+  edgeId: z
+    .string()
+    .optional()
+    .describe('Relationship ID for a TESTED_BY link'),
+  reasoning: z
+    .string()
+    .optional()
+    .describe('Plain-language test description for TESTED_BY'),
   createdAt: z.string().describe('When the edge was created (ISO 8601)'),
   reasonType: z
     .string()
@@ -356,6 +370,7 @@ export class EdgeToolsProvider {
         projectId as ProjectId,
         entities,
         token,
+        ...(params.edgeType ? ([params.edgeType] as const) : []),
       );
       return budgetEdges(entities, edgesByEntity);
     } catch (error: unknown) {

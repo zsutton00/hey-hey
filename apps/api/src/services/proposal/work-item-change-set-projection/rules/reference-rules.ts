@@ -267,6 +267,10 @@ export const identityBoundaryRule: ProjectionRule<BoundaryScope> = {
         case 'relationship.create':
         case 'relationship.update':
           validateRelationshipReference(operation.ref, `${field}.ref`);
+          if (operation.edgeType === 'TESTED_BY') {
+            // Service endpoints are checked by the relationship endpoint rule.
+            break;
+          }
           validateWorkItemReference(operation.source, `${field}.source`, {
             allowOutsideRoot: true,
           });

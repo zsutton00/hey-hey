@@ -476,6 +476,79 @@ describe('get_edges', () => {
     expect(typedEdge && 'reasonType' in typedEdge).toBe(false);
   });
 
+  it('reads all testing Services and their notes, including a Service that tests itself', async () => {
+    const readIncidentEdges = jest.fn().mockResolvedValue({
+      groups: [
+        {
+          seedEntityId: SEED_A,
+          endpoints: [
+            node(SEED_A, 'SERVICE', 'Web'),
+            node(OTHER_TASK, 'SERVICE', 'Browser tests'),
+          ],
+          relationships: [
+            agentLinkedRel({
+              id: 'unit-link',
+              type: 'TESTED_BY',
+              targetNodeId: SEED_A,
+              properties: { reasoning: 'Run the unit suite with pnpm test.' },
+            }),
+            agentLinkedRel({
+              id: 'browser-link',
+              type: 'TESTED_BY',
+              properties: {
+                reasoning: 'Run Cypress against the demo environment.',
+              },
+            }),
+          ],
+          neighborTotal: 2,
+        },
+      ],
+    });
+    const provider = providerWithIncidentEdges(readIncidentEdges);
+    const output = await provider.getEdges(
+      {
+        entities: [{ entityType: 'SERVICE', entityId: SEED_A }],
+        edgeType: 'TESTED_BY',
+      },
+      {} as any,
+      makeRequest({ projectId: PROJECT_ID }),
+    );
+
+    expect(readIncidentEdges).toHaveBeenCalledTimes(1);
+    expect(readIncidentEdges).toHaveBeenCalledWith(
+      ORG_ID,
+      PROJECT_ID,
+      { seedEntityIds: [SEED_A], relationshipTypes: ['TESTED_BY'] },
+      'tok',
+    );
+    expect(output).toMatchObject({
+      edgesByEntity: {
+        [SEED_A]: expect.arrayContaining([
+          expect.objectContaining({
+            direction: 'out',
+            edgeId: 'unit-link',
+            otherEndpoint: {
+              entityId: SEED_A,
+              entityType: 'SERVICE',
+              displayName: 'Web',
+            },
+            reasoning: 'Run the unit suite with pnpm test.',
+          }),
+          expect.objectContaining({
+            direction: 'out',
+            edgeId: 'browser-link',
+            otherEndpoint: {
+              entityId: OTHER_TASK,
+              entityType: 'SERVICE',
+              displayName: 'Browser tests',
+            },
+            reasoning: 'Run Cypress against the demo environment.',
+          }),
+        ]),
+      },
+    });
+  });
+
   it('returns workflow-step Contract dependencies from either seeded endpoint', async () => {
     const dependency = agentLinkedRel({
       id: 'rel-contract-dependency',

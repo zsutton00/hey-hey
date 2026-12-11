@@ -1846,6 +1846,7 @@ WorkItemRelationshipCreateOperation:
       SUPERSEDES: "#/WorkItemMetaRelationshipCreateOperation"
       CONTRADICTS: "#/WorkItemMetaRelationshipCreateOperation"
       EVOLVES: "#/WorkItemMetaRelationshipCreateOperation"
+      TESTED_BY: "#/WorkItemMetaRelationshipCreateOperation"
       TRACKS: "#/WorkItemMetaRelationshipCreateOperation"
       PROPOSED_TOGETHER: "#/WorkItemMetaRelationshipCreateOperation"
       FULFILLED_BY: "#/WorkItemMetaRelationshipCreateOperation"
@@ -1920,6 +1921,11 @@ WorkItemRelationshipDeleteOperation:
         - relationship.delete
     ref:
       $ref: "#/WorkItemChangeSetRelationshipIdentity"
+    edgeType:
+      type: string
+      enum:
+        - TESTED_BY
+      description: When supplied, delete only a TESTED_BY relationship.
 
 WorkItemLayoutReplaceOperation:
   type: object
@@ -2926,8 +2932,74 @@ ProposalAgentFixRequest:
     agentSessionId: { type: string, format: uuid }
     conversationId: { type: string, format: uuid }
     payload:
-      $ref: "./run-payloads.yaml#/RunCreatePayloadProposalRefiner"
+      description: >-
+        The run input: a full reconciliation (proposal_refiner), or a single-item merge
+        (proposal_item_merge) when the request named an item.
+      oneOf:
+        - $ref: "./run-payloads.yaml#/RunCreatePayloadProposalRefiner"
+        - $ref: "./run-payloads.yaml#/RunCreatePayloadProposalItemMerge"
+      discriminator:
+        propertyName: promptType
+        mapping:
+          proposal_refiner: "./run-payloads.yaml#/RunCreatePayloadProposalRefiner"
+          proposal_item_merge: "./run-payloads.yaml#/RunCreatePayloadProposalItemMerge"
     createdAt: { type: string, format: date-time }
+
+CreateProposalAgentFixRequest:
+  type: object
+  additionalProperties: false
+  description: >-
+    Optional body for recording an agent request. Without an item the agent reconciles the whole
+    proposal; with one it merges only that item and returns the value to the reviewer's unsaved editor.
+  properties:
+    item:
+      $ref: "#/ProposalItemMergeItem"
+
+ProposalItemMergeItem:
+  type: object
+  additionalProperties: false
+  required: [path, label]
+  description: >-
+    One item of a reconciliation as the reviewer's editor shows it. An absent version means the item
+    does not exist on that side (an addition or removal).
+  properties:
+    path:
+      type: string
+      minLength: 1
+      description: Content path, such as `name`, `status` or `sections.description`.
+    requirementId:
+      type: string
+      minLength: 1
+      description: Set when the item is one requirement record inside `sections.requirements`.
+    label:
+      type: string
+      minLength: 1
+      description: The item's name as the editor shows it.
+    original:
+      description: The value the proposal was written against. Absent when it did not exist.
+    current:
+      description: The current live value. Absent when it does not exist.
+    proposal:
+      description: The proposal's value. Absent when the proposal removes the item.
+
+ProposalItemMergeResult:
+  type: object
+  additionalProperties: false
+  required: [path, value]
+  description: >-
+    An agent's merged value for one reconciliation item. It is returned to the reviewer's unsaved editor
+    and never changes the proposal by itself.
+  properties:
+    path:
+      type: string
+      minLength: 1
+    requirementId:
+      type: string
+      minLength: 1
+    value:
+      description: >-
+        The merged value, of the same kind as the item's versions: text for text sections and fields,
+        one requirement record with the item's id, or a status key.
 
 ProposalReconciliationMergeRequest:
   type: object

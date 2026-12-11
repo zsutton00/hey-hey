@@ -23,6 +23,8 @@ export const RELATIONSHIP_LABELS: Record<RelationshipValue, string> = {
   [RelationshipValue.TrackedBy]: "Tracked by",
   [RelationshipValue.Checks]: "Checks",
   [RelationshipValue.CheckedBy]: "Checked by",
+  [RelationshipValue.TestedBy]: "Tested by",
+  [RelationshipValue.Tests]: "Tests",
 };
 
 export const AGENT_EDGE_TYPE_FALLBACK_LABELS: Partial<

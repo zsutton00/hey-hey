@@ -219,6 +219,7 @@ export function deriveRequestFacts(
         facts.relationshipOps.push({
           op: 'delete',
           ref: relKey(operation.ref),
+          ...(operation.edgeType ? { edgeType: operation.edgeType } : {}),
         });
         break;
       case 'layout.replace':
