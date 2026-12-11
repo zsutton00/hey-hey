@@ -98,6 +98,7 @@ export { Breadcrumbs } from "./Breadcrumbs";
 export type { BreadcrumbsProps } from "./Breadcrumbs";
 export type { WorkItemEditControlsProps } from "./WorkItemEditControls";
 export { WorkItemReadView } from "./shared/WorkItemReadView";
+export { TestRequirementCitationsSection } from "./shared/TestRequirementCitationsSection";
 export { WorkItemMentionInlineRenderer } from "./shared/WorkItemMentionInlineRenderer";
 export {
   MentionExpansionProvider,

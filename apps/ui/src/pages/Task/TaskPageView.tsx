@@ -11,6 +11,7 @@ import {
   DialogContentText,
   DialogTitle,
   TextField,
+  Typography,
 } from "@mui/material";
 import { AnimatePresence, motion } from "motion/react";
 import type { Options } from "nuqs";
@@ -20,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import {
   TargetEntityType,
   TaskPriority as Priority,
+  WorkItemTypeRole,
   WorkStatus,
   type ContextRelatedEntityDto,
   type EntityContextDtoProposalsInner,
@@ -52,8 +54,13 @@ import {
 } from "@hey-hey/ui-common/data";
 import { createNavigationLineageEntry, type Stable } from "@hey-hey/ui-common";
 import { WebPathService } from "@hey-hey/ui-common/services";
-import { testOffersSection } from "@hey-hey/ui-common/utils";
+import {
+  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+  testOffersSection,
+} from "@hey-hey/ui-common/utils";
 import AddIcon from "@mui/icons-material/Add";
+import FastForwardIcon from "@mui/icons-material/FastForward";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import TasksIcon from "@mui/icons-material/Assignment";
@@ -96,9 +103,17 @@ import {
 } from "../../types/workItemNavigation";
 import { tabTransitionVariants } from "../../utils/routeTransitions";
 import { SetReadyActionCapsule } from "./SetReadyActionCapsule";
-import { LeafTestRun } from "./LeafTestRun";
-import { SuiteTestResult } from "./SuiteTestResult";
 import { ItemMonitorStart } from "./ItemMonitorStart";
+import { LeafTestBanners } from "./LeafTestBanners";
+import { LeafTestHeaderChips } from "./LeafTestHeaderChips";
+import { LeafTestRunProvider } from "./LeafTestRunProvider";
+import { LeafTestRunsTab } from "./LeafTestRunsTab";
+import { SuiteResultChip } from "./SuiteResultChip";
+import { SuiteRunsTab } from "./SuiteRunsTab";
+import { SuiteTestsList } from "./SuiteTestsList";
+import { TestCheckedItemsSection } from "./TestCheckedItemsSection";
+import { TestMonitorStartControl } from "./TestMonitorStartControl";
+import { TestScriptSection } from "./TestScriptSection";
 import { TaskAgentSessionsTab } from "./TaskAgentSessionsTab";
 import { TaskDetailSidebar } from "./TaskDetailSidebar";
 
@@ -263,6 +278,12 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
 }) => {
   const { t } = useTranslation();
   const isPreviewPresentation = usePreviewPresentation();
+  // The built-in Test type lays out like the Eval page once the API says
+  // whether it is a suite or a leaf; every other type keeps the generic page.
+  const isLeafTest = isBuiltInTest && task.isTestSuite === false;
+  const isSuiteTest = isBuiltInTest && task.isTestSuite === true;
+  const isTestLayout = isLeafTest || isSuiteTest;
+  const showsTestRuns = isTestLayout && !isPreviewPresentation;
 
   const activeTask = taskWithServiceRelations ?? task;
   const isTypeDefinitionResolved =
@@ -413,9 +434,40 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
       built.push({ value: "data-debug", label: "Data Debug" });
     }
 
-    return built;
+    if (!isTestLayout) {
+      return built;
+    }
+
+    // Test pages follow the Eval page: the item, its runs, then the rest.
+    const monitorsTab = built.find(
+      (tab) => tab.value === WorkItemTypeRole.Monitor,
+    );
+    const conversationsTab = built.find((tab) => tab.value === "conversations");
+    const adminTab = built.find((tab) => tab.value === "admin");
+    const leading: DetailPageTab[] = [
+      {
+        value: "task",
+        label: isSuiteTest ? t("testPage.tabSuite") : t("testPage.tabTest"),
+      },
+      { value: "runs", label: t("testPage.tabRuns") },
+      ...(isLeafTest && monitorsTab ? [monitorsTab] : []),
+      ...(conversationsTab ? [conversationsTab] : []),
+      ...(adminTab ? [adminTab] : []),
+    ];
+    // A suite's runs are all monitor runs, so it has no Monitors tab.
+    const rest = built.filter(
+      (tab) =>
+        tab.value !== "task" &&
+        tab !== monitorsTab &&
+        tab !== conversationsTab &&
+        tab !== adminTab,
+    );
+    return [...leading, ...rest];
   }, [
     agentSessionCount,
+    isLeafTest,
+    isSuiteTest,
+    isTestLayout,
     childNavigationGroups,
     canOwnAgentSessions,
     codingSessionCount,
@@ -444,13 +496,28 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   // Keep the mutation owner mounted through optimistic completion and its
   // response. The capsule itself hides when no action is available.
   const showStatusActionCapsule = surfacesLifecycleScalars;
+  // A leaf Test's run state is shared by its header, capsule, tabs and dialog.
+  const wrapLeafTestRun = (content: React.ReactElement): React.ReactElement =>
+    isLeafTest && !isPreviewPresentation ? (
+      <LeafTestRunProvider
+        key={`leaf-test-run-${task.id}`}
+        organizationId={organizationId}
+        projectId={projectId}
+        task={task}
+        preferredServiceIds={taskServiceIds}
+      >
+        {content}
+      </LeafTestRunProvider>
+    ) : (
+      content
+    );
   const adminMetadataItems = buildAdminMetadataItems({
     createdAt: task?.createdAt,
     updatedAt: task?.updatedAt,
     archivedAt: task?.archivedAt,
   });
 
-  return (
+  const page = (
     <TrackingProvider
       context={{
         page: {
@@ -555,7 +622,18 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                 )
               }
               metadataComponent={
-                surfacesLifecycleScalars || offersStatusChoice ? (
+                isLeafTest ? (
+                  <LeafTestHeaderChips projectId={projectId} />
+                ) : isSuiteTest ? (
+                  !isPreviewPresentation && (
+                    <SuiteResultChip
+                      key={`suite-result-${task.id}`}
+                      organizationId={organizationId}
+                      projectId={projectId}
+                      suite={task}
+                    />
+                  )
+                ) : surfacesLifecycleScalars || offersStatusChoice ? (
                   <Box
                     sx={{
                       display: "flex",
@@ -604,30 +682,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       disabled={isUpdatingTaskServices}
                       size="small"
                     />
-                    {isBuiltInTest &&
-                      task.isTestSuite === false &&
-                      !isPreviewPresentation && (
-                        <LeafTestRun
-                          key={task.id}
-                          organizationId={organizationId}
-                          projectId={projectId}
-                          taskId={task.id}
-                          taskName={task.name}
-                          preferredServiceIds={taskServiceIds}
-                          currentVersion={task.updatedAt}
-                        />
-                      )}
-                    {isBuiltInTest &&
-                      task.isTestSuite === true &&
-                      !isPreviewPresentation && (
-                        <SuiteTestResult
-                          key={`suite-result-${task.id}`}
-                          organizationId={organizationId}
-                          projectId={projectId}
-                          suite={task}
-                        />
-                      )}
-                    {!isPreviewPresentation && (
+                    {!isPreviewPresentation && !isBuiltInTest && (
                       <ItemMonitorStart
                         key={`monitor-${task.id}`}
                         organizationId={organizationId}
@@ -639,6 +694,23 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                 ) : undefined
               }
             />
+            {showsTestRuns && (
+              <TestMonitorStartControl
+                key={`test-monitor-start-${task.id}`}
+                organizationId={organizationId}
+                projectId={projectId}
+                item={task}
+                label={
+                  isSuiteTest ? t("testPage.run") : t("testPage.runWithOthers")
+                }
+                tooltip={
+                  isSuiteTest
+                    ? t("testPage.suiteRunTooltip")
+                    : t("testPage.runWithOthersTooltip")
+                }
+                icon={isSuiteTest ? PlayArrowIcon : FastForwardIcon}
+              />
+            )}
             {!isRefining && tabs.length > 0 && (
               <DetailPageTabs
                 value={displayedTab}
@@ -713,6 +785,9 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                         }}
                         content={
                           <>
+                            {isLeafTest && (
+                              <LeafTestBanners projectId={projectId} />
+                            )}
                             <WorkItemReadView
                               htmlCssRenderingContext="page"
                               afterVisualSections={
@@ -726,8 +801,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                               }
                               sections={
                                 task.sections as
-                                  | MaterializedWorkItemSection[]
-                                  | undefined
+                                  MaterializedWorkItemSection[] | undefined
                               }
                               sectionSelection={workItemSectionSelection}
                               renderSection={(section, value) =>
@@ -735,7 +809,19 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                                 !testOffersSection(
                                   section.key,
                                   task.isTestSuite,
-                                ) ? null : task.type === "EVAL_CASE" &&
+                                ) ? null : isTestLayout &&
+                                  section.schemaRef ===
+                                    TEST_REQUIREMENT_CITATIONS_SCHEMA_REF ? (
+                                  // A suite's checks are its Tests' checks.
+                                  isLeafTest ? (
+                                    <TestCheckedItemsSection
+                                      organizationId={organizationId}
+                                      projectId={projectId}
+                                      content={value}
+                                      onAddItem={onEdit}
+                                    />
+                                  ) : null
+                                ) : task.type === "EVAL_CASE" &&
                                   section.key === "coding" ? (
                                   value && isFreeFormEvalCase(task.sections) ? (
                                     <EvalCaseCodingSection
@@ -747,6 +833,20 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                                 ) : undefined
                               }
                             />
+                            {isLeafTest && (
+                              <Box sx={{ mt: 3 }}>
+                                <TestScriptSection />
+                              </Box>
+                            )}
+                            {isSuiteTest && !isPreviewPresentation && (
+                              <Box sx={{ mt: 3 }}>
+                                <SuiteTestsList
+                                  organizationId={organizationId}
+                                  projectId={projectId}
+                                  suite={task}
+                                />
+                              </Box>
+                            )}
                           </>
                         }
                         sidebar={
@@ -845,6 +945,29 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       createButtonLabel={createButtonLabel}
                     />
                   </Box>
+                </motion.div>
+              )}
+
+              {showsTestRuns && activeTab === "runs" && (
+                <motion.div
+                  key="runs"
+                  variants={tabTransitionVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                >
+                  {isLeafTest ? (
+                    <LeafTestRunsTab
+                      projectId={projectId}
+                      currentVersion={task.updatedAt}
+                    />
+                  ) : (
+                    <SuiteRunsTab
+                      organizationId={organizationId}
+                      projectId={projectId}
+                      suiteId={taskId}
+                    />
+                  )}
                 </motion.div>
               )}
 
@@ -975,6 +1098,33 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                 >
                   <AdminTab
                     metadataItems={adminMetadataItems}
+                    fields={
+                      isTestLayout ? (
+                        <Box data-testid="test-admin-status">
+                          <Typography
+                            variant="subtitle2"
+                            color="text.secondary"
+                            sx={{ mb: 1 }}
+                          >
+                            {t("testPage.status")}
+                          </Typography>
+                          <WorkItemMetadata
+                            fields={{
+                              status: {
+                                mode: "editable",
+                                value: task.status,
+                                onChange: onStatusChange,
+                              },
+                            }}
+                            currentTaskId={task.id}
+                            taskType={task.type}
+                            organizationId={organizationId}
+                            projectId={projectId}
+                            size="small"
+                          />
+                        </Box>
+                      ) : undefined
+                    }
                     actions={
                       <Button
                         startIcon={<DeleteIcon />}
@@ -1062,4 +1212,6 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
       </WorkItemUnsavedChangesBridge>
     </TrackingProvider>
   );
+
+  return wrapLeafTestRun(page);
 };

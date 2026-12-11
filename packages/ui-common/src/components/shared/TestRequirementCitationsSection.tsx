@@ -2,6 +2,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   IconButton,
   MenuItem,
   Select,
@@ -48,7 +49,32 @@ export interface TestRequirementCitationsSectionProps {
   onChange?: (content: string) => void;
   disabled?: boolean;
   mentionConfig?: MarkdownRendererMentionConfig;
+  /**
+   * Keys (`checkedItemKey`) of the entries that changed since the Test was
+   * written. When provided, every entry is marked Changed or Unchanged.
+   */
+  changedKeys?: ReadonlySet<string>;
 }
+
+const ChangeChip: React.FC<{
+  changedKeys: ReadonlySet<string> | undefined;
+  entry: TestCheckedItem;
+}> = ({ changedKeys, entry }) => {
+  if (!changedKeys) {
+    return null;
+  }
+
+  const changed = changedKeys.has(checkedItemKey(entry));
+  return (
+    <Chip
+      size="small"
+      color={changed ? "warning" : "success"}
+      label={changed ? "Changed" : "Unchanged"}
+      data-testid="test-checked-item-change"
+      data-changed={changed}
+    />
+  );
+};
 
 /** Why a saved citation's requirement text cannot be shown right now. */
 type CitationProblem =
@@ -160,6 +186,7 @@ export const TestRequirementCitationsSection: React.FC<
   onChange,
   disabled = false,
   mentionConfig,
+  changedKeys,
 }) => {
   const parsed = useMemo(
     () => readTestRequirementCitations(content),
@@ -293,6 +320,7 @@ export const TestRequirementCitationsSection: React.FC<
                   </Stack>
                 ) : null}
               </Box>
+              <ChangeChip changedKeys={changedKeys} entry={citation} />
               {onChange ? (
                 <IconButton
                   size="small"
@@ -338,6 +366,7 @@ export const TestRequirementCitationsSection: React.FC<
                 {ITEM_PART_TEXT[entry.part]}
               </Typography>
             </Box>
+            <ChangeChip changedKeys={changedKeys} entry={entry} />
             {onChange ? (
               <IconButton
                 size="small"

@@ -1,6 +1,11 @@
 export { TaskMonitor } from "./TaskMonitor";
 export { MonitorStartEntry } from "./MonitorStartEntry";
 export type { MonitorStartEntryProps } from "./MonitorStartEntry";
+export { useItemMonitorKinds, useMonitorStart } from "./useMonitorStart";
+export type {
+  MonitorStartItem,
+  UseMonitorStartOptions,
+} from "./useMonitorStart";
 export type { TaskMonitorProps } from "./TaskMonitor";
 export { TaskMonitorActivityTab } from "./TaskMonitorActivityTab";
 export type { TaskMonitorActivityTabProps } from "./TaskMonitorActivityTab";
