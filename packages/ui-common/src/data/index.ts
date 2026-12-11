@@ -159,6 +159,10 @@ export {
   useWorkItemTypeCascadeImpact,
 } from "./hooks/useWorkItemTypeLifecycle";
 export { useWorkItemTypeCanonicalComparison } from "./hooks/useWorkItemTypeCanonicalComparison";
+export {
+  useTestRunServiceNeedsReader,
+  type TestRunServiceNeeds,
+} from "./hooks/useTestRunServiceNeeds";
 
 // Export WebSocket debug utilities
 export { useWebSocketDebug, useWebSocketDebugger } from "./websockets/debug";

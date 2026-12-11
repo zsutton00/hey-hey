@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   monitorStart: vi.fn(),
   suiteResult: vi.fn(),
   statusChange: vi.fn(),
+  readServiceNeeds: vi.fn(),
 }));
 
 vi.mock("react-i18next", async (importOriginal) => ({
@@ -125,7 +126,11 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
   useMachineResolution: () => ({
     selectedMachine: {
       machineId: "local-cli",
-      bindings: [{ serviceId: "web" }],
+      bindings: [
+        { serviceId: "docs" },
+        { serviceId: "web" },
+        { serviceId: "e2e" },
+      ],
     },
     executionReadyMachines: [{ machineId: "local-cli" }],
     isReady: true,
@@ -149,7 +154,11 @@ vi.mock("@hey-hey/ui-common/data", () => ({
   useConfirmTestFreshness: () => vi.fn(),
   useLeafTestFreshness: mocks.leafFreshness,
   useTestRunFreshness: () => mocks.freshness,
-  useServices: () => ({ services: [{ id: "web" }], isLoading: false }),
+  useTestRunServiceNeedsReader: () => mocks.readServiceNeeds,
+  useServices: () => ({
+    services: [{ id: "docs" }, { id: "web" }, { id: "e2e" }],
+    isLoading: false,
+  }),
   useWorkItems: mocks.workItems,
 }));
 
@@ -399,6 +408,11 @@ const openTab = (value: string) =>
 describe("Test and suite pages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The Test checks work on `web`, which `e2e` is recorded as testing.
+    mocks.readServiceNeeds.mockResolvedValue({
+      underTest: ["web"],
+      testerIds: ["e2e"],
+    });
     mocks.leafFreshness.mockReturnValue({
       data: {
         revision: "v1",
@@ -484,7 +498,7 @@ describe("Test and suite pages", () => {
     );
   });
 
-  it("runs the leaf from the Run dialog with guidance, exactly as before", async () => {
+  it("runs the leaf from the Run dialog with guidance, given only the Services it tests and what tests them", async () => {
     view(workItem({ isTestSuite: false }));
 
     fireEvent.click(
@@ -504,6 +518,12 @@ describe("Test and suite pages", () => {
     expect(binding.start.payload(request.prompt, "conversation")).toEqual({
       promptType: "test_runner",
       testRun: { targetItemId: "checkout", guidance: "Use the staging app." },
+    });
+    const launched = mocks.launch.mock
+      .calls[0]?.[1] as AgentSessionLaunchBinding;
+    expect(launched.session).toMatchObject({
+      serviceIds: ["e2e", "web"],
+      launchServiceId: "e2e",
     });
     expect(
       await within(dialog).findByTestId("test-run-session-link"),

@@ -42,6 +42,8 @@ const testSnapshot = z.strictObject({
   ranAnyway: z.boolean().optional(),
   regenerate: z.boolean().optional(),
   requirements: z.array(z.strictObject({ featureId: z.uuid(), requirementId: z.uuid() })),
+  /** Services the Test links to directly. Absent on runs saved before it was recorded. */
+  linkedServiceIds: z.array(text).optional(),
 });
 
 export type TestSnapshot = z.infer<typeof testSnapshot>;

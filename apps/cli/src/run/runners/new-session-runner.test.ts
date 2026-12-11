@@ -125,8 +125,13 @@ describe('NewSessionRunner', () => {
         }),
       ).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
       expect(args.prompt).toBe(context.resolvedPrompt);
-      expect(resolveMcpToolNames({ useCase: args.mcpToolUseCase ?? 'coding' })).toEqual([
+      expect(resolveMcpToolNames({ useCase: args.mcpToolUseCase ?? 'coding' }).sort()).toEqual([
+        'get_context',
+        'get_edges',
+        'get_entity_identities',
+        'get_full_entity',
         'get_report_schema',
+        'unified_search',
       ]);
       expect(args.builtinTools).toEqual(['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit']);
       return { providerSessionId: 'new-session', providerConversationId: null, errorCount: 0 };

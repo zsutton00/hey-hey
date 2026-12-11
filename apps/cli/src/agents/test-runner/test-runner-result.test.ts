@@ -262,7 +262,7 @@ it.each([
       apiBaseUrl: 'https://platform.example.test',
       fetchImpl: readTest,
       auth: { getAccessToken: async () => 'token' },
-      logger: { error: vi.fn() },
+      logger: NOOP_LOGGER,
     } as unknown as PromptTypeHandlerDeps;
     const payload = {
       promptType: 'test_runner',
@@ -301,8 +301,13 @@ it.each([
     });
     expect(systemPrompt).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
     expect(buildPlatformSystemPrompt([], context)).toContain('## Platform Primer');
-    expect(resolveMcpToolNames({ useCase: testRunnerHandler.mcpToolUseCase })).toEqual([
+    expect(resolveMcpToolNames({ useCase: testRunnerHandler.mcpToolUseCase }).sort()).toEqual([
+      'get_context',
+      'get_edges',
+      'get_entity_identities',
+      'get_full_entity',
       'get_report_schema',
+      'unified_search',
     ]);
     expect(readTest).toHaveBeenCalled();
 
@@ -325,7 +330,10 @@ it.each([
         effectiveReasoningEffort: null,
       }),
     );
-    const [register, record] = testRunnerHandler.submissionTools;
+    const toolNamed = (name: string) =>
+      testRunnerHandler.submissionTools.find((tool) => tool.name === name);
+    const register = toolNamed('register_test_checklist');
+    const record = toolNamed('record_test_check');
     const toolContext = { run, runId: run.runId };
     await expect(
       register!.execute({ ...toolContext, args: { steps: [actionTexts[0]] } }),

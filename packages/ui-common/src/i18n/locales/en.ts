@@ -230,8 +230,6 @@ export const en = {
   "testPage.scriptMadeFromOlder": "Test version {{version}} (older)",
   "testPage.scriptMadeFromUnknown": "Could not be verified",
   "testPage.scriptCommit": "Commit",
-  "testPage.scriptRunner": "Runner",
-  "testPage.scriptRunnerPlaywright": "Playwright",
   "testPage.runDialogTitle": "Run “{{name}}”",
   "testPage.checkBeforeRunTitle": "Before you run “{{name}}”",
   "testPage.cancel": "Cancel",

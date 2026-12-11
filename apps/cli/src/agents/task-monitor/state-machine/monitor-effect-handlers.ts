@@ -1000,6 +1000,7 @@ export class TaskMonitorLaunchValidationEffectHandler implements EffectHandler<
               projectId: effect.projectId,
               nodeId: effect.taskId,
               linkedServiceIds: task.serviceIds,
+              fixedAgentMode: kind.fixedAgentMode,
             });
     } catch (error) {
       return validationFailure(effect, reasonFrom(error), this.logger);

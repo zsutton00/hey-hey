@@ -415,6 +415,9 @@ describe('Antigravity launch selection and compaction', () => {
           ]),
         });
         expect(tools.map(({ name }) => name)).toEqual([
+          'offer_requirement_test_setup',
+          'request_agent_session_service_scope',
+          'request_agent_session_worktree_attach',
           'register_test_checklist',
           'record_test_check',
           'create_report',

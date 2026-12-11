@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { TasksApi } from '@hey-hey/contracts/api';
+import { ServicesApi, TasksApi } from '@hey-hey/contracts/api';
 import {
   TaskSortBy,
   TaskSortDir,
@@ -13,6 +13,8 @@ import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { TEST_TYPE_KEY, type AuthoringFeature, type ExistingTest } from './test-drafts';
 
 const PAGE_LIMIT = 500;
+const SERVICE_PAGE_LIMIT = 50;
+const TASK_IDS_LIMIT = 200;
 
 // What a Test checks: requirements, or whole items such as a Mockup. Hey Hey
 // writes a snapshot into each entry, which authoring never reads.
@@ -53,6 +55,13 @@ export interface TestAuthoringContext {
   unreadableTests: { id: string; name: string }[];
 }
 
+/** A Service that work under or fulfilling the Feature was done against, with that work. */
+export interface InvolvedService {
+  id: string;
+  name: string;
+  tasks: { id: string; name: string }[];
+}
+
 const sectionText = (task: TaskResponseDto, key: string): string =>
   task.sections?.find((section) => section.key === key)?.materializedMarkdown ?? '';
 
@@ -67,21 +76,22 @@ const isLive = (task: TaskResponseDto): boolean =>
  */
 export class TestAuthoringContextReader {
   private readonly tasks: TasksApi;
+  private readonly services: ServicesApi;
 
   constructor(
     private readonly scope: TestAuthoringScope,
     private readonly deps: TestAuthoringDeps,
   ) {
-    this.tasks = new TasksApi(
-      restrictedConfiguration(
-        {
-          accessToken: () => deps.auth.getAccessToken(),
-          basePath: deps.apiBaseUrl,
-          baseOptions: { adapter: 'fetch', env: { fetch: deps.fetchImpl } },
-        },
-        deps.readRestriction,
-      ),
+    const configuration = restrictedConfiguration(
+      {
+        accessToken: () => deps.auth.getAccessToken(),
+        basePath: deps.apiBaseUrl,
+        baseOptions: { adapter: 'fetch', env: { fetch: deps.fetchImpl } },
+      },
+      deps.readRestriction,
     );
+    this.tasks = new TasksApi(configuration);
+    this.services = new ServicesApi(configuration);
   }
 
   async read(target?: TaskResponseDto): Promise<TestAuthoringContext> {
@@ -122,8 +132,113 @@ export class TestAuthoringContextReader {
     return {
       id: task.id,
       name: task.name,
-      requirements: records.map(({ id, statement, group }) => ({ id, statement, group })),
+      requirements: records.map(({ id, statement, group, fulfilledBy }) => ({
+        id,
+        statement,
+        group,
+        fulfilledBy,
+      })),
     };
+  }
+
+  /**
+   * The Services behind the Feature: those of the tasks in its subtree and of
+   * the items its requirements cite as fulfilling them. The agent judges which
+   * of them each requirement touches. Null when they could not be read, which
+   * never stops authoring.
+   */
+  async readInvolvedServices(feature: AuthoringFeature): Promise<InvolvedService[] | null> {
+    try {
+      const tasks = await this.readFeatureWork(feature);
+      const names = await this.readServiceNames();
+      const involved = new Map<string, InvolvedService>();
+      for (const task of tasks) {
+        for (const { serviceId } of task.serviceRelations ?? []) {
+          const service = involved.get(serviceId) ?? {
+            id: serviceId,
+            name: names.get(serviceId) ?? serviceId,
+            tasks: [],
+          };
+          service.tasks.push({ id: task.id, name: task.name });
+          involved.set(serviceId, service);
+        }
+      }
+      return [...involved.values()];
+    } catch (error) {
+      this.deps.logger.warn('test_authoring.involved_services.unreadable', {
+        runId: this.scope.runId,
+        featureId: feature.id,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  private async readFeatureWork(feature: AuthoringFeature): Promise<TaskResponseDto[]> {
+    const { organizationId, projectId } = this.scope;
+    const work = new Map<string, TaskResponseDto>();
+    const keep = (tasks: TaskResponseDto[]) => {
+      for (const task of tasks.filter(isLive)) {
+        if (task.type !== TEST_TYPE_KEY) {
+          work.set(task.id, task);
+        }
+      }
+    };
+
+    for (let page = 1; ; page += 1) {
+      const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksGet({
+        organizationId,
+        projectId,
+        parentTaskId: feature.id,
+        includeDescendants: true,
+        includeServiceRelations: true,
+        page,
+        limit: PAGE_LIMIT,
+      });
+      const tasks = response.data.data ?? [];
+      keep(tasks);
+      if (tasks.length < PAGE_LIMIT) {
+        break;
+      }
+    }
+
+    const fulfilling = [
+      ...new Set(
+        feature.requirements.flatMap(({ fulfilledBy }) =>
+          fulfilledBy.map(({ entityId }) => entityId),
+        ),
+      ),
+    ].filter((id) => !work.has(id));
+    for (let start = 0; start < fulfilling.length; start += TASK_IDS_LIMIT) {
+      const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksGet({
+        organizationId,
+        projectId,
+        taskIds: fulfilling.slice(start, start + TASK_IDS_LIMIT),
+        includeServiceRelations: true,
+        limit: TASK_IDS_LIMIT,
+      });
+      keep(response.data.data ?? []);
+    }
+    return [...work.values()];
+  }
+
+  private async readServiceNames(): Promise<Map<string, string>> {
+    const { organizationId, projectId } = this.scope;
+    const names = new Map<string, string>();
+    for (let page = 1; ; page += 1) {
+      // The Service controller supports pagination through these query parameters.
+      const response = await this.services.listServices(
+        { organizationId, projectId },
+        { params: { page, limit: SERVICE_PAGE_LIMIT } },
+      );
+      const services = response.data.data ?? [];
+      for (const { id, name } of services) {
+        names.set(id, name);
+      }
+      if (services.length < SERVICE_PAGE_LIMIT) {
+        return names;
+      }
+    }
   }
 
   private async readExistingTests(): Promise<Omit<TestAuthoringContext, 'feature'>> {
