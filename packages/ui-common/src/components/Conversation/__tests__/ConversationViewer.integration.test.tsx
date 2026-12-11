@@ -824,6 +824,39 @@ describe("ConversationViewer agent session current state", () => {
       );
     });
 
+    it("keeps queued messages below the agent's activity", async () => {
+      liveToolCalls.current = availableCalls;
+      queuedInputsRead.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              id: "queued-follow-up",
+              type: "USER",
+              conversationId: conversation.id,
+              projectId: project.id,
+              createdAt: null,
+              status: MessageStatus.Open,
+              executionStatus: "queued",
+              executionOperationId: "queued-follow-up-operation",
+              executionQueueConfirmed: true,
+              data: { comment: "Queued follow-up" },
+            },
+          ],
+        },
+      });
+      renderState(AgentSessionCurrentState.Writing);
+
+      const queued = await screen.findByTestId("queued-previews");
+      for (const testId of [
+        "latest-turn-tool-calls",
+        "agent-session-current-state-indicator",
+      ]) {
+        expect(screen.getByTestId(testId).compareDocumentPosition(queued)).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }
+    });
+
     it("shows nothing once the Turn is no longer active", () => {
       liveToolCalls.current = availableCalls;
       renderState(AgentSessionCurrentState.Idle);

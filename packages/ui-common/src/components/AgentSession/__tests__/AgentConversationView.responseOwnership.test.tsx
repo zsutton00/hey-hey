@@ -40,6 +40,7 @@ import {
 const state = vi.hoisted(() => ({
   conversation: null as ConversationResponseDto | null,
   messages: [] as MessageResponseDto[],
+  undatedInputs: [] as MessageResponseDto[],
   ready: true,
   session: null as AgentSessionDto | null,
   submit: vi.fn(),
@@ -64,7 +65,7 @@ vi.mock("../../../data/hooks/useConversationMessages", () => ({
   useConversationMessages: () => ({
     data: state.messages,
     orderedData: state.messages,
-    undatedInputs: [],
+    undatedInputs: state.undatedInputs,
     isFetched: state.ready,
     error: null,
     hasOlder: false,
@@ -286,10 +287,33 @@ describe("real viewer to composer response ownership", () => {
       organizationId: "organization",
     } as ConversationResponseDto;
     state.messages = [source()];
+    state.undatedInputs = [];
     state.ready = true;
     state.session = null;
     state.currentState = null;
     state.submit.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("keeps queued messages below the thinking indicator", () => {
+    state.currentState = AgentSessionCurrentState.Thinking;
+    state.undatedInputs = [
+      {
+        ...source("queued-follow-up"),
+        type: MessageType.User,
+        createdAt: null,
+        executionStatus: "queued",
+        executionOperationId: "queued-follow-up-operation",
+        executionQueueConfirmed: true,
+        data: { comment: "Queued follow-up" },
+      },
+    ];
+    render(surface(), { wrapper });
+
+    expect(
+      screen
+        .getByTestId("agent-session-current-state-indicator")
+        .compareDocumentPosition(screen.getByTestId("queued-previews")),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("shows optimistic inputs in the conversation, after the timeline and before the thinking indicator", () => {

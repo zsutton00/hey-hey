@@ -554,6 +554,36 @@ const ConversationViewerContent: React.FC<{
   const hasToolbar = toolbarButtons && toolbarButtons.length > 0;
   const sidebarWidth = sidebarMode === "minimal" ? 280 : undefined;
 
+  const agentActivity = (
+    <>
+      {!isPrivate &&
+      agentSessionId &&
+      !latestMessageHostsToolCalls &&
+      isTurnActive &&
+      liveToolCalls ? (
+        <LatestTurnToolCalls
+          toolCalls={liveToolCalls.toolCalls}
+          visibleLimit={TOOL_CALLS_BEFORE_NARRATION_LIMIT}
+          newestEntryId={liveToolCalls.toolCalls.at(-1)?.entryId ?? null}
+          hiddenCount={liveToolCalls.hiddenCount}
+        />
+      ) : null}
+
+      {showAgentSessionCurrentStateIndicator &&
+      agentSessionId &&
+      agentSessionCurrentState ? (
+        <AgentSessionCurrentStateIndicator
+          currentState={agentSessionCurrentState}
+          presentation="animated"
+          sx={{ marginTop: "20px", marginBottom: "40px" }}
+        />
+      ) : null}
+
+      {/* Workflow status indicator */}
+      <ConversationStatusIndicator data-testid="conversation-status" />
+    </>
+  );
+
   return (
     <>
       <Box
@@ -743,43 +773,18 @@ const ConversationViewerContent: React.FC<{
             />
           )}
 
-          {!isPrivate &&
-            activeTab === "active" &&
-            agentSessionId &&
-            project && (
-              <SubmissionPreviews
-                organizationId={project.organizationId}
-                projectId={project.id}
-                conversationId={activeConversation.id}
-                agentSessionId={agentSessionId}
-              />
-            )}
-
-          {!isPrivate &&
-          agentSessionId &&
-          !latestMessageHostsToolCalls &&
-          isTurnActive &&
-          liveToolCalls ? (
-            <LatestTurnToolCalls
-              toolCalls={liveToolCalls.toolCalls}
-              visibleLimit={TOOL_CALLS_BEFORE_NARRATION_LIMIT}
-              newestEntryId={liveToolCalls.toolCalls.at(-1)?.entryId ?? null}
-              hiddenCount={liveToolCalls.hiddenCount}
-            />
-          ) : null}
-
-          {showAgentSessionCurrentStateIndicator &&
-          agentSessionId &&
-          agentSessionCurrentState ? (
-            <AgentSessionCurrentStateIndicator
-              currentState={agentSessionCurrentState}
-              presentation="animated"
-              sx={{ marginTop: "20px", marginBottom: "40px" }}
-            />
-          ) : null}
-
-          {/* Workflow status indicator */}
-          <ConversationStatusIndicator data-testid="conversation-status" />
+          {!isPrivate && activeTab === "active" && agentSessionId && project ? (
+            <SubmissionPreviews
+              organizationId={project.organizationId}
+              projectId={project.id}
+              conversationId={activeConversation.id}
+              agentSessionId={agentSessionId}
+            >
+              {agentActivity}
+            </SubmissionPreviews>
+          ) : (
+            agentActivity
+          )}
 
           {/* Toolbar buttons at bottom */}
           {!isPrivate && (hasToolbar || !isReadOnly) && (
