@@ -7632,7 +7632,9 @@ export class TaskService {
     }
 
     const completed = new Map<string, Date>();
-    const byId = new Map(matching.map((row) => [row.id, row]));
+    const byId = new Map<string, (typeof matching)[number]>(
+      matching.map((row) => [row.id, row]),
+    );
     if (matching.length > 0) {
       const events = await this.prisma.db.outboxEvent.findMany({
         where: {
