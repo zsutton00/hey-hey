@@ -48,6 +48,8 @@ export interface PreviousProviderSession {
 }
 
 export interface ProviderSessionHistoryEntry {
+  /** Absent on older Runs without a matching durable identity. */
+  provider?: string;
   providerSessionId: string;
   providerConversationId: string | null;
   /** Null is permitted only for best-effort legacy event reconstruction. */

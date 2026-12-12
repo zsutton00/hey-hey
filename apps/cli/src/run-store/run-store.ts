@@ -1327,7 +1327,7 @@ export class RunStore {
         : await this.eventStore.readProviderIdentityEvents(runId);
       const currentHistory = run.provider_session_history ?? [];
       const history = reconcileDurableProviderSessionHistory(currentHistory, durableEvents);
-      if (history.length !== currentHistory.length) {
+      if (history.some((entry, index) => entry !== currentHistory[index])) {
         run.provider_session_history = history;
         run.updatedAt = this.now().toISOString();
         await writeRunMetadata(this.runFamilies, run);
@@ -1613,7 +1613,9 @@ export class RunStore {
       }
       const currentHistory = run.provider_session_history ?? [];
       const history = appendProviderSessionHistoryEntry(currentHistory, entry);
-      if (history.length === currentHistory.length) return run;
+      if (history.every((item, index) => item === currentHistory[index])) {
+        return run;
+      }
       run.provider_session_history = history;
       run.updatedAt = this.now().toISOString();
       await writeRunMetadata(this.runFamilies, run);

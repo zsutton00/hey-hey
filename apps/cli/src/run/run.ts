@@ -634,7 +634,9 @@ const readCodexCommandLifecycle = (
   };
 };
 
-type EventProducer = { kind: 'run-provider-session' } | { kind: 'active-turn'; turnId: string };
+type EventProducer =
+  | { kind: 'run-provider-session' }
+  | { kind: 'active-turn'; turnId: string; provider: string };
 
 interface ResolvedEventProducer {
   accepted: boolean;
@@ -3479,8 +3481,12 @@ export class Run {
   };
 
   /** Accept output only from the active subagent Turn that owns the callback. */
-  readonly onActiveTurnAgentOutput = (turnId: string, message: AgentOutputMessage): void => {
-    this.handleAgentOutput(message, { kind: 'active-turn', turnId });
+  readonly onActiveTurnAgentOutput = (
+    turnId: string,
+    message: AgentOutputMessage,
+    provider: string = this.provider,
+  ): void => {
+    this.handleAgentOutput(message, { kind: 'active-turn', turnId, provider });
   };
 
   private resolveEventProducer(
@@ -3676,6 +3682,7 @@ export class Run {
       const persistence = (
         providerSessionAgentId
           ? this.runStore.appendRunProviderSessionHistory(this.session.agentic_session_id, {
+              provider: this.provider,
               providerSessionId: incomingSessionId,
               providerConversationId,
               providerSessionAgentId,
@@ -3715,8 +3722,13 @@ export class Run {
     // A subagent session joins the history under its own handler so it can be
     // opened and costed, but never becomes the Run's resumable session or its
     // announced provider identity.
-    if (resolvedProducer.observedSubagentAgentId && incomingSessionId) {
+    if (
+      producer.kind === 'active-turn' &&
+      resolvedProducer.observedSubagentAgentId &&
+      incomingSessionId
+    ) {
       this.appendSubagentProviderSessionHistory({
+        provider: producer.provider,
         providerSessionId: incomingSessionId,
         providerConversationId: readProviderConversationId(event),
         providerSessionAgentId: resolvedProducer.observedSubagentAgentId,

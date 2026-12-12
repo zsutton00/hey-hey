@@ -62,6 +62,7 @@ import {
 import type { SessionRunnerFacade } from './runtime/providers/select';
 import type { Run } from '../run/run';
 import type { AgentSkillCatalog } from '../agents/providers/agent-skills';
+import { SubagentRunner } from '../run/runners/subagent-runner';
 import { resolveAgentProviderId } from '../agents/providers/provider-config';
 import type { AgenticSession } from '../session/types';
 import { listModels } from '../shared/runtime/components/AgentSession/capabilityCatalog';
@@ -406,6 +407,8 @@ export class LocalAgentService {
   ): Promise<CliReadRunContextUsageResult> {
     const history = run.session.provider_session_history ?? [];
     const resolvedProviderSessionId = providerSessionId ?? run.contextProviderSessionId();
+    const member = history.find((entry) => entry.providerSessionId === resolvedProviderSessionId);
+    const provider = member?.provider ?? run.session.provider;
     const selection = {
       requestId,
       runId: run.runId,
@@ -414,31 +417,28 @@ export class LocalAgentService {
       currentProviderSessionId: run.session.provider_session_id ?? null,
       historyLength: history.length,
       hasLiveRunner: Boolean(run.runner),
-      provider: run.session.provider,
+      provider,
     };
     if (!resolvedProviderSessionId) {
       this.logger.warn('local.service.context_usage.provider_session_missing', selection);
       throw new Error('The persisted Run has no provider session for context usage.');
     }
-    if (
-      providerSessionId &&
-      providerSessionId !== run.session.provider_session_id &&
-      !history.some((entry) => entry.providerSessionId === providerSessionId)
-    ) {
+    if (resolvedProviderSessionId !== run.session.provider_session_id && !member) {
       this.logger.warn('local.service.context_usage.provider_session_rejected', selection);
       throw new Error('The selected provider session does not belong to the persisted Run.');
     }
 
     this.logger.info('local.service.context_usage.read_started', selection);
     const [contextData, cost] = await Promise.all([
-      this.readSelectedContext(run, resolvedProviderSessionId, requestId),
-      this.readSelectedCost(run, resolvedProviderSessionId),
+      this.readSelectedContext(run, provider, resolvedProviderSessionId, requestId),
+      this.readSelectedCost(provider, resolvedProviderSessionId),
     ]);
     return { runId: run.runId, providerSessionId: resolvedProviderSessionId, contextData, cost };
   }
 
   private async readSelectedContext(
     run: Run,
+    provider: string,
     providerSessionId: string,
     requestId?: string,
   ): Promise<CliReadRunContextUsageResult['contextData']> {
@@ -447,16 +447,28 @@ export class LocalAgentService {
       requestId,
       runId: run.runId,
       providerSessionId,
-      provider: run.session.provider,
+      provider,
       cliVersion,
     };
-    let path = run.runner ? 'live' : 'resume';
+    const turn = run.activeTurn;
+    const child =
+      turn?.subagentProviderSessionId === providerSessionId && turn.runner instanceof SubagentRunner
+        ? turn.runner.contextReader(provider)
+        : null;
+    const runner = provider === run.session.provider && !child ? run.runner : null;
+    const session = { ...run.session, provider };
+    let path = child || runner ? 'live' : 'resume';
     this.logger.info('local.service.context_usage.context_started', { ...fields, path });
     try {
       try {
-        const contextData = run.runner
-          ? await run.runner.getContextUsage(providerSessionId)
-          : await this.readContextByResume(run, providerSessionId, fields);
+        const live = child
+          ? await child(providerSessionId)
+          : await runner?.getContextUsage(providerSessionId);
+        if (!live) {
+          path = 'resume';
+        }
+        const contextData =
+          live ?? (await this.readContextByResume(session, providerSessionId, fields));
         this.logger.info('local.service.context_usage.context_succeeded', {
           ...fields,
           path,
@@ -480,7 +492,7 @@ export class LocalAgentService {
           ...fields,
           errorCode: error.code,
         });
-        const contextData = await this.readContextByResume(run, providerSessionId, fields);
+        const contextData = await this.readContextByResume(session, providerSessionId, fields);
         this.logger.info('local.service.context_usage.context_succeeded', {
           ...fields,
           path,
@@ -504,26 +516,23 @@ export class LocalAgentService {
   }
 
   private readContextByResume(
-    run: Run,
+    session: AgenticSession,
     providerSessionId: string,
     fields: Record<string, unknown>,
   ) {
     this.logger.info('local.service.context_usage.context_resume_started', fields);
-    return this.requireSessionRunnerFacade().readContextUsageByResume(
-      run.session,
-      providerSessionId,
-    );
+    return this.requireSessionRunnerFacade().readContextUsageByResume(session, providerSessionId);
   }
 
   private async readSelectedCost(
-    run: Run,
+    provider: string,
     providerSessionId: string,
   ): Promise<CliReadRunContextUsageResult['cost']> {
     const startedAt = Date.now();
     this.logger.debug('local.service.context_usage.cost_started');
     try {
       const cost = await this.sessionCostAdapter.read({
-        providerId: resolveAgentProviderId(run.session.provider),
+        providerId: resolveAgentProviderId(provider),
         providerSessionId,
         logger: this.logger,
       });

@@ -7,7 +7,7 @@ import type { ServerLogger } from '../../server/logger';
 import { requestContext } from '../../server/request-context';
 import type { ChildAgentLauncher } from '../child-agent-launcher';
 import type { Runner } from '../../turn/turn';
-import type { SubAgentResult } from '../subagent';
+import type { ChildContextReader, SubAgentResult } from '../subagent';
 import { normalizeEvent } from '../normalize';
 import type { Run } from '../run';
 import type { RunnerContext } from './types';
@@ -30,6 +30,14 @@ export interface SubagentRunnerDeps {
  * adapter id) is consumed by the runtime `SubAgent` owner.
  */
 export class SubagentRunner implements Runner {
+  private reader: ChildContextReader | null = null;
+
+  contextReader(provider: string): ChildContextReader | null {
+    return provider === (this.ctx.turnRuntime?.provider ?? this.ctx.run.provider)
+      ? this.reader
+      : null;
+  }
+
   constructor(
     private readonly ctx: RunnerContext,
     private readonly config: SubagentConfig,
@@ -57,7 +65,7 @@ export class SubagentRunner implements Runner {
       if (!turnId) {
         throw new Error(`Subagent runner for "${handler.promptType}" requires a Turn id.`);
       }
-      run.onActiveTurnAgentOutput(turnId, message);
+      run.onActiveTurnAgentOutput(turnId, message, provider);
     };
 
     // Prefer the handler-prepared payload over the raw wire payload so
@@ -108,6 +116,9 @@ export class SubagentRunner implements Runner {
       ? { assistantCompleted: false, usage: {} }
       : await this.deps.childAgentLauncher.launch({
           parentSession: run.session,
+          onContextReader: (reader) => {
+            this.reader = reader;
+          },
           handler,
           payload,
           prepared: true,

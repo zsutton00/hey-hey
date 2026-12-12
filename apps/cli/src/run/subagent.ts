@@ -306,7 +306,9 @@ const applyCodexWorkspaceContainment = (
   ...workspaceWriteConfig,
 });
 
+export type ChildContextReader = (sessionId: string) => Promise<LocalContextData | null>;
 export interface SubAgentArgs {
+  onContextReader?: (reader: ChildContextReader | null) => void;
   usageExecution?: ReportUsageExecution;
   childSubmissionTool?: PassThroughSubmissionToolDeclaration;
   onProviderSessionId?: (id: string) => Promise<void>;
@@ -484,7 +486,7 @@ const readClaudeMessageUsage = (
  * subagent's client can no longer report it. Best-effort: a failed read is
  * logged and yields null so it never fails the subagent.
  */
-const readContextBeforeDisconnect = async (input: {
+const readChildContext = async (input: {
   client: { getSessionId(): string | null | undefined; getContextUsage(): unknown };
   logger: ServerLogger;
   runId: string;
@@ -514,6 +516,22 @@ export class SubAgent {
   private releaseSubmissionContext: (() => void) | null = null;
 
   constructor(private readonly args: SubAgentArgs) {}
+
+  private exposeContext(client: Parameters<typeof readChildContext>[0]['client']): void {
+    this.args.onContextReader?.(async (sessionId) => {
+      if (client.getSessionId() !== sessionId) {
+        return null;
+      }
+      const { logger, session, config } = this.args;
+      const reading = await readChildContext({
+        client,
+        logger,
+        runId: session.agentic_session_id,
+        adapterId: config.adapterId,
+      });
+      return reading?.usage ?? null;
+    });
+  }
 
   /** Keeps the last real provider identity; pending placeholders are never retained. */
   private retainProviderSessionId(id: string | null | undefined): void {
@@ -826,6 +844,7 @@ export class SubAgent {
     }
 
     const client = new ClaudeCodeSdkClient();
+    this.exposeContext(client);
 
     client.onPermissionRequest(
       async (toolName: string, input: unknown): Promise<ClaudeCodePermissionResult> => {
@@ -1145,7 +1164,7 @@ export class SubAgent {
       });
 
       if (countsForContext) {
-        contextReading = await readContextBeforeDisconnect({
+        contextReading = await readChildContext({
           client,
           logger,
           runId,
@@ -1156,6 +1175,7 @@ export class SubAgent {
       await readOnlyBoundary?.dispose();
       this.retainProviderSessionId(client.getSessionId());
       providerSessionId = this.providerSessionId;
+      this.args.onContextReader?.(null);
       await client.disconnect().catch((error: unknown) => {
         requestContext.log(logger, 'warn', 'local.subagent.disconnect_failed', {
           runId,
@@ -1282,6 +1302,7 @@ export class SubAgent {
         : baseCodexConfig;
     const allowedMcpToolNames = new Set([...allowedMcpTools, ...submissionAllowedTools]);
     const client = new CodexSdkClient();
+    this.exposeContext(client);
     let latestTokenUsage: CodexSdkTokenUsage | null = null;
     const normalizationConfig = loadProviderEventNormalizationConfig();
     let bufferedAssistantText = '';
@@ -1687,7 +1708,7 @@ export class SubAgent {
         payload: assistantCompleted ? {} : { status: 'error' },
       });
       if (countsForContext) {
-        contextReading = await readContextBeforeDisconnect({
+        contextReading = await readChildContext({
           client,
           logger,
           runId,
@@ -1696,6 +1717,7 @@ export class SubAgent {
       }
       this.retainProviderSessionId(client.getSessionId());
       providerSessionId = this.providerSessionId;
+      this.args.onContextReader?.(null);
       await client.disconnect().catch((error: unknown) => {
         requestContext.log(logger, 'warn', 'local.subagent.codex.disconnect_failed', {
           runId,

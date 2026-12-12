@@ -22,7 +22,7 @@ import type { ServerLogger } from '../server/logger';
 import type { LocalAgentEndpoint } from '../server/local-base-url';
 import type { AgenticSession } from '../session/types';
 import type { LocalReasoningEffort } from '../shared/agent-bridge-contract/index';
-import { SubAgent, type SubAgentResult } from './subagent';
+import { SubAgent, type ChildContextReader, type SubAgentResult } from './subagent';
 import type { AgentOutputHandler } from '../agents/agent-event-stream';
 import type { ReportChainEntry } from './types';
 import type { RunEntityReference } from '../shared/agent-bridge-contract/contract';
@@ -39,6 +39,7 @@ export interface ChildLaunchRequest {
   startupPromptInput?: AgentStartupPromptInputResult;
   onAgentOutput?: AgentOutputHandler;
   childSubmissionTool?: PassThroughSubmissionToolDeclaration;
+  onContextReader?: (reader: ChildContextReader | null) => void;
   onProviderSessionId?: (id: string) => Promise<void>;
   /** Called only after immutable execution metadata is durable. */
   onExecutionCreated?: (session: AgenticSession) => Promise<void>;
@@ -308,6 +309,7 @@ export class ChildAgentLauncher {
       sessionStartContext,
       touchedFiles: request.touchedFiles ?? [],
       onAgentOutput: request.onAgentOutput ?? (() => {}),
+      ...(request.onContextReader ? { onContextReader: request.onContextReader } : {}),
       ...(request.onProviderSessionId ? { onProviderSessionId: request.onProviderSessionId } : {}),
       oauthClient: this.deps.oauthClient,
       logger: this.deps.logger,
