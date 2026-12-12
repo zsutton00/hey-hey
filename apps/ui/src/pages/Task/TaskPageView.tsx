@@ -972,7 +972,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                     <SuiteRunsTab
                       organizationId={organizationId}
                       projectId={projectId}
-                      suiteId={taskId}
+                      suite={task}
                     />
                   )}
                 </motion.div>

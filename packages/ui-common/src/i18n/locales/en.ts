@@ -261,7 +261,6 @@ export const en = {
   "testSuite.chipEmpty": "No Tests to run",
   "testSuite.runsEmpty": "This suite has not run yet.",
   "testSuite.runsUnavailable": "Could not load this suite's runs.",
-  "testSuite.runsLoadOlder": "Load older runs",
 
   "projectNavigation.overview": "Overview",
   "projectNavigation.sessions": "Sessions",

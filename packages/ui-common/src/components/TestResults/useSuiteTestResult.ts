@@ -25,11 +25,10 @@ export type SuiteTestResultState =
     };
 
 /**
- * A suite's result from the latest Test report of each of its leaf Tests. The
- * leaves are found the way a Test monitor runs a suite, so a suite's result
- * covers exactly the Tests a monitor would run for it.
+ * A suite's leaf Tests, found the way a Test monitor runs a suite, so they are
+ * exactly the Tests a monitor would run for it.
  */
-export const useSuiteTestResult = ({
+export const useSuiteLeaves = ({
   organizationId,
   projectId,
   suite,
@@ -37,9 +36,9 @@ export const useSuiteTestResult = ({
   organizationId: string;
   projectId: string;
   suite: { id: string; type: string };
-}): SuiteTestResultState => {
+}) => {
   const client = useApolloClient();
-  const leaves = useQuery({
+  return useQuery({
     queryKey: ["testSuiteLeaves", organizationId, projectId, suite.id],
     queryFn: async () => {
       const names = new Map<string, string>();
@@ -59,6 +58,23 @@ export const useSuiteTestResult = ({
       return { ids, names };
     },
   });
+};
+
+/**
+ * A suite's result from the latest Test report of each of its leaf Tests. The
+ * leaves are those of {@link useSuiteLeaves}, so a suite's result covers
+ * exactly the Tests a monitor would run for it.
+ */
+export const useSuiteTestResult = ({
+  organizationId,
+  projectId,
+  suite,
+}: {
+  organizationId: string;
+  projectId: string;
+  suite: { id: string; type: string };
+}): SuiteTestResultState => {
+  const leaves = useSuiteLeaves({ organizationId, projectId, suite });
   // A suite whose children are all archived expands to itself; it has no leaves.
   const leafIds = (leaves.data?.ids ?? []).filter((id) => id !== suite.id);
   const latestReports = useQueries({
