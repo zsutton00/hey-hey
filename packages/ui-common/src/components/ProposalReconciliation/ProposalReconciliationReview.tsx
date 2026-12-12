@@ -361,9 +361,14 @@ function PendingProposalReconciliationReview({
         <Stepper
           activeStep={approvalDisabled ? 0 : 1}
           data-testid="proposal-reconciliation-stages"
+          sx={{
+            "& .MuiStepIcon-root.Mui-completed": { color: "success.main" },
+          }}
         >
           <Step>
-            <StepLabel>Resolve conflict</StepLabel>
+            <StepLabel>
+              {approvalDisabled ? "Resolve conflict" : "Conflict resolved"}
+            </StepLabel>
           </Step>
           <Step>
             <StepLabel>Apply</StepLabel>
