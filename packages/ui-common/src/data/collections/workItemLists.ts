@@ -10,6 +10,7 @@ import {
   type TaskResponseDto,
 } from "../../api";
 import {
+  GetGoalTrackedEntitiesDocument,
   GetWorkItemDocument,
   GetWorkItemHierarchyDocument,
   GetWorkItemsDocument,
@@ -29,6 +30,7 @@ import {
   endpointEntityTypeName,
   statusMeaningName,
   toHierarchyResponse,
+  toTrackedEntityResponse,
   toWorkItemResponse,
 } from "../graphql/records";
 import type { GraphQLReadSpec } from "../graphql/useGraphQLRead";
@@ -68,7 +70,7 @@ export interface WorkItemDetailVariant {
   includeServiceRelations?: boolean;
   includeEdges?: boolean;
   edgeTypes?: AgentEdgeType[];
-  /** Defaults to true, as the list read does; a goal's tracked work needs it. */
+  /** A Goal's tracked work; only Goal views ask. */
   includeTrackedEntities?: boolean;
 }
 
@@ -179,7 +181,7 @@ function detailVariables(
     withEdges: variant.includeEdges === true,
     edgeTypes: edgeTypeNames(variant.edgeTypes),
     withServiceRelations: variant.includeServiceRelations === true,
-    withTrackedEntities: variant.includeTrackedEntities ?? true,
+    withTrackedEntities: variant.includeTrackedEntities === true,
   };
 }
 
@@ -250,6 +252,27 @@ export async function fetchWorkItemHierarchy(
   }
 
   return toHierarchyResponse(data.workItemHierarchy);
+}
+
+/** Reads a Goal's tracked work from the server, outside a mounted view. */
+export async function fetchGoalTrackedEntities(
+  client: ApolloClient,
+  scope: GraphQLProjectScope,
+  goalId: string,
+): Promise<NonNullable<WorkItemResponseDto["trackedEntities"]>> {
+  const { data } = await getProjectGraphQLClient(client, scope).query({
+    query: GetGoalTrackedEntitiesDocument,
+    variables: { id: goalId },
+    context: scope,
+    fetchPolicy: "network-only",
+  });
+  if (!data) {
+    throw new Error("Failed to fetch the Goal's tracked work");
+  }
+
+  return (data.workItem.trackedEntities ?? []).map(
+    toTrackedEntityResponse,
+  ) as NonNullable<WorkItemResponseDto["trackedEntities"]>;
 }
 
 /** Reads one list once, outside a mounted view. */

@@ -342,84 +342,98 @@ vi.mock("@hey-hey/ui-common/context", () => ({
   createCanonicalPageDescriptor: vi.fn(),
 }));
 
-vi.mock("@hey-hey/ui-common/data", () => ({
-  usePlatformAdminAccess: () => ({
-    isPlatformAdmin: mockIsPlatformAdmin,
-    isResolved: true,
-  }),
-  isPlanWorkItem: (item: TaskResponseDto) => item.type === "PLAN",
-  useAgentSessions: () => ({
-    agentSessions: mockGoalConversationSessions,
-    markStale: vi.fn(),
-  }),
-  useConversations: () => ({
-    data: mockGoalConversations,
-    markStale: mockRefreshConversations,
-    isLoading: mockGoalConversationsLoading,
-    isReady: !mockGoalConversationsLoading && !mockGoalConversationsError,
-    error: mockGoalConversationsError,
-  }),
-  useDeleteConversation: () => ({
-    mutate: mockDeleteConversation,
-    isPending: false,
-  }),
-  useCreateAgentSessionConversation: () => ({ mutate: mockCreateConversation }),
-  useCreateAgentSession: () => ({
-    mutate: mockGoalConversation.createSession,
-  }),
-  useProject: () => ({
-    data: { id: "project-1", name: "Project" },
-  }),
-  useTaskHierarchy: (...args: unknown[]) => {
-    mockUseTaskHierarchy(...args);
-    return {
-      task: mockGoalTask,
-      isLoading: mockGoalLoading,
-      error: null,
-    };
-  },
-  useReports: () => ({
-    reports: mockReports,
-  }),
-  useDesignDoc: (_organizationId: string, entityId: string | undefined) => ({
-    data: entityId ? (mockDesignDocs[entityId] ?? null) : null,
-  }),
-  usePlan: (_organizationId: string, _projectId: string, entityId: string) => ({
-    data: mockPlans[entityId] ?? null,
-  }),
-  useWorkItem: (...args: unknown[]) => {
-    mockUseWorkItem(...args);
-    const entityId = typeof args[2] === "string" ? args[2] : "";
-    return {
-      workItem:
-        entityId === "goal-task-1"
-          ? mockGoalWorkItem
-          : (mockTrackedWorkItems[entityId] ?? null),
-      refetch: mockRefetchGoalWorkItem,
-    };
-  },
-  useWorkItems: (...args: unknown[]) => {
-    mockUseWorkItems(...args);
-    return {
-      workItems: Object.values(mockTrackedWorkItems).filter(Boolean),
-      isLoading: mockTrackedTasksLoading,
-    };
-  },
-  useWorkItemTypes: () => ({
-    workItemTypes: mockWorkItemTypes,
-    isFetched: true,
-  }),
-  useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
-  useWorkItemUpdateMethods: () => ({
-    updateTask: mockUpdateTask,
-  }),
-  useDetachFromGoal: () => ({ detach: mockDetach }),
-  useAttachToGoal: () => ({ attach: mockAttach }),
-  useGoalPmRoutingEnactment: () => ({ mutate: mockEnactChoice }),
-  useUserPairedMachines: () => ({
-    machines: [{ machineId: "machine-1", active: true }],
-  }),
-}));
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => {
+  const { withTypeReadMocks } =
+    await import("../../../../../packages/ui-common/src/test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    usePlatformAdminAccess: () => ({
+      isPlatformAdmin: mockIsPlatformAdmin,
+      isResolved: true,
+    }),
+    isPlanWorkItem: (item: TaskResponseDto) => item.type === "PLAN",
+    useAgentSessions: () => ({
+      agentSessions: mockGoalConversationSessions,
+      markStale: vi.fn(),
+    }),
+    useConversations: () => ({
+      data: mockGoalConversations,
+      markStale: mockRefreshConversations,
+      isLoading: mockGoalConversationsLoading,
+      isReady: !mockGoalConversationsLoading && !mockGoalConversationsError,
+      error: mockGoalConversationsError,
+    }),
+    useDeleteConversation: () => ({
+      mutate: mockDeleteConversation,
+      isPending: false,
+    }),
+    useCreateAgentSessionConversation: () => ({
+      mutate: mockCreateConversation,
+    }),
+    useCreateAgentSession: () => ({
+      mutate: mockGoalConversation.createSession,
+    }),
+    useProject: () => ({
+      data: { id: "project-1", name: "Project" },
+    }),
+    useTaskHierarchy: (...args: unknown[]) => {
+      mockUseTaskHierarchy(...args);
+      return {
+        task: mockGoalTask,
+        isLoading: mockGoalLoading,
+        error: null,
+      };
+    },
+    useReports: () => ({
+      reports: mockReports,
+    }),
+    useDesignDoc: (_organizationId: string, entityId: string | undefined) => ({
+      data: entityId ? (mockDesignDocs[entityId] ?? null) : null,
+    }),
+    usePlan: (
+      _organizationId: string,
+      _projectId: string,
+      entityId: string,
+    ) => ({
+      data: mockPlans[entityId] ?? null,
+    }),
+    useWorkItem: (...args: unknown[]) => {
+      mockUseWorkItem(...args);
+      const entityId = typeof args[2] === "string" ? args[2] : "";
+      return {
+        workItem:
+          entityId === "goal-task-1"
+            ? mockGoalWorkItem
+            : (mockTrackedWorkItems[entityId] ?? null),
+        refetch: mockRefetchGoalWorkItem,
+      };
+    },
+    useWorkItems: (...args: unknown[]) => {
+      mockUseWorkItems(...args);
+      return {
+        workItems: Object.values(mockTrackedWorkItems).filter(Boolean),
+        isLoading: mockTrackedTasksLoading,
+      };
+    },
+    useWorkItemTypes: () => ({
+      workItemTypes: mockWorkItemTypes,
+      isFetched: true,
+    }),
+    useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
+    useWorkItemUpdateMethods: () => ({
+      updateTask: mockUpdateTask,
+    }),
+    useDetachFromGoal: () => ({ detach: mockDetach }),
+    useAttachToGoal: () => ({ attach: mockAttach }),
+    useGoalPmRoutingEnactment: () => ({ mutate: mockEnactChoice }),
+    useUserPairedMachines: () => ({
+      machines: [{ machineId: "machine-1", active: true }],
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("@hey-hey/ui-common/data"),
+  );
+});
 
 vi.mock("@hey-hey/ui-common/clients", () => ({
   proposalsClient: { createProposal: mockCreateProposal },

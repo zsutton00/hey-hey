@@ -1,6 +1,6 @@
 import {
   WorkItemTypeRole,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 
 import {
@@ -49,7 +49,7 @@ const getWorkItemRoleLabel = (role: WorkItemTypeRole): string =>
  * intentionally omitted rather than recovered from a compatibility list.
  */
 export const buildWorkItemRoleNavigationGroups = (
-  definitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>,
+  definitions: ReadonlyMap<string, WorkItemTypeListingDefinitionDto>,
   visibleTypeKeys: readonly string[],
 ): WorkItemRoleNavigationGroup[] => {
   const items = visibleTypeKeys.flatMap<WorkItemRoleNavigationItem>(

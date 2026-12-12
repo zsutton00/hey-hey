@@ -299,6 +299,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
     refetch: refetchWorkItem,
   } = useWorkItem(organizationId, "task", entityId, {
     projectId,
+    includeTrackedEntities: true,
     enabled: isGenericTaskEntity && entityId.trim().length > 0,
   });
   const fileReferenceWorkItemType = isGenericTaskEntity

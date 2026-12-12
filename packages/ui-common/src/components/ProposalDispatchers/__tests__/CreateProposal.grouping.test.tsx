@@ -239,28 +239,35 @@ vi.mock("../../../contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "user-1" } }),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    isReady: true,
-    error: null,
-    workItemTypes: [],
-  }),
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: (_org: string, _project: string, key: string) => ({
-    workItemTypeDefinition: {
-      key,
-      name: "Plan stage",
-      sections: [{ key: "description", label: "Description" }],
-      statuses: legacyStatuses([]),
-    },
-    isLoading: false,
-    isReady: true,
-    isFetched: true,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      isReady: true,
+      error: null,
+      workItemTypes: [],
+    }),
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: (_org: string, _project: string, key: string) => ({
+      workItemTypeDefinition: {
+        key,
+        name: "Plan stage",
+        sections: [{ key: "description", label: "Description" }],
+        statuses: legacyStatuses([]),
+      },
+      isLoading: false,
+      isReady: true,
+      isFetched: true,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});

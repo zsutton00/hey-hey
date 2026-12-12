@@ -6,8 +6,8 @@ import {
   EntityType,
   ProposalAction,
   RelationshipValue,
-  type WorkItemTypeDefinitionDto,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDefinitionDto,
+  type WorkItemTypeListingDto,
 } from "@hey-hey/contracts/api";
 import {
   EntityIcon,
@@ -215,7 +215,10 @@ const rowSx = {
 
 const resolveEntityRowIconType = (
   row: MergedEntityRow,
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>,
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >,
 ): string | undefined => {
   if (row.entityType !== EntityType.Task) {
     return row.entityType;
@@ -236,8 +239,11 @@ export const renderEntityRow = (
   row: MergedEntityRow,
   projectId: string,
   testIdPrefix: string,
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>,
-  workItemTypes: readonly WorkItemTypeSummaryDto[],
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >,
+  workItemTypes: readonly WorkItemTypeListingDto[],
 ): React.ReactNode => {
   const href = buildEntityHref(projectId, row.entityType, row.entityId);
   const iconType = resolveEntityRowIconType(row, workItemTypeDefinitions);

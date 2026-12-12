@@ -9,6 +9,7 @@ import {
   usePlanTaskMonitorPageItem,
   useTasksPageItems,
 } from "../useWorkItemPageReads";
+import { useFeatureChildCounts } from "../useFeatureChildCounts";
 
 const scope = { organizationId: "org-1", projectId: "project-1" };
 
@@ -78,6 +79,33 @@ describe("page-shaped work-item reads", () => {
 
     await waitFor(() => expect(result.current.data).toHaveLength(201));
     expect(server.received("GetActivityWorkItems")).toEqual([
+      { ids: ids.slice(0, 200) },
+      { ids: ids.slice(200) },
+    ]);
+  });
+
+  it("counts the children of a Feature neighbourhood wider than the filter accepts", async () => {
+    const ids = Array.from(
+      { length: 201 },
+      (_, index) => `feature-${String(index).padStart(3, "0")}`,
+    );
+    const server = new FakeWorkItemServer(
+      ids.map((id) => ({
+        id,
+        name: id,
+        type: "FEATURE",
+        status: "ACTIVE",
+        childCounts: { total: 1 },
+      })),
+    );
+
+    const { result } = renderHook(
+      () => useFeatureChildCounts(scope.organizationId, scope.projectId, ids),
+      { wrapper: server.wrapper },
+    );
+
+    await waitFor(() => expect(result.current.counts?.size).toBe(201));
+    expect(server.received("GetFeatureChildCounts")).toEqual([
       { ids: ids.slice(0, 200) },
       { ids: ids.slice(200) },
     ]);

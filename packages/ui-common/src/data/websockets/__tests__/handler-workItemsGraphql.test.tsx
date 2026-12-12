@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createStore } from "jotai/vanilla";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,12 +7,18 @@ import {
   FakeWorkItemServer,
   type FakeWorkItem,
 } from "../../../test/workItemGraphQL";
+import { entityContextKeys } from "../../collections/entityContext";
 import { featureContentKeys } from "../../collections/featureDocumentContent";
 import { useTaskHierarchy } from "../../hooks/useTaskHierarchy";
 import { useWorkItem } from "../../hooks/useWorkItem";
 import { useWorkItemGraph } from "../../hooks/useWorkItemGraph";
 import { useWorkItemReferences } from "../../hooks/useWorkItemReferences";
+import {
+  useVisualChildren,
+  useWorkItemPage,
+} from "../../hooks/useWorkItemPage";
 import { useWorkItems } from "../../hooks/useWorkItems";
+import { MOCKUP_TYPE_KEY } from "../../../components/shared/visualArtifacts";
 import { WebSocketHandler } from "../handler";
 
 vi.mock("../../../utils/logger", () => ({
@@ -337,5 +344,406 @@ describe("work-item events over GraphQL", () => {
       type: "competitor",
       status: "RESEARCHING",
     });
+  });
+});
+
+describe("work-item edits with an open Task page", () => {
+  const feature: FakeWorkItem = {
+    id: "f1",
+    name: "Billing",
+    type: "FEATURE",
+    status: "ACTIVE",
+  };
+  const pageTask: FakeWorkItem = {
+    id: "t1",
+    name: "Invoice export",
+    type: "STANDARD",
+    status: WorkStatus.Active,
+    parentTaskId: "f1",
+  };
+  const otherTask: FakeWorkItem = {
+    id: "t2",
+    name: "Receipt layout",
+    type: "competitor",
+    status: "RESEARCHING",
+    parentTaskId: "f2",
+  };
+  const otherFeature: FakeWorkItem = {
+    id: "f2",
+    name: "Reporting",
+    type: "FEATURE",
+    status: "ACTIVE",
+  };
+  /** A loose item with no Feature above it, shown on no open page. */
+  const unrelated: FakeWorkItem = {
+    id: "u1",
+    name: "Unrelated decision",
+    type: "decision",
+    status: "ACTIVE",
+  };
+  const mockup: FakeWorkItem = {
+    id: "m1",
+    name: "Export screen",
+    type: MOCKUP_TYPE_KEY,
+    status: "ACTIVE",
+    parentTaskId: "t1",
+  };
+
+  let server: FakeWorkItemServer;
+  let handler: WebSocketHandler;
+
+  /** The Task page's item and its Mockup and Diagram cards. */
+  const usePage = (id: string) => ({
+    page: useWorkItemPage(ORG, PROJECT, id),
+    visuals: useVisualChildren(ORG, PROJECT, id),
+  });
+
+  const mountPage = async (id = "t1") => {
+    const view = renderHook(() => usePage(id), { wrapper: server.wrapper });
+    await waitFor(() => expect(view.result.current.page.isReady).toBe(true));
+
+    return view;
+  };
+
+  const pageRequests = () =>
+    server.received("GetWorkItemPage").length +
+    server.received("GetVisualChildren").length;
+
+  const edited = (taskId: string, changedFields: string[], total?: number) => ({
+    type: "task.updated" as const,
+    ...scope,
+    taskId,
+    changedFields,
+    totalFieldsChanged: total ?? changedFields.length,
+  });
+
+  beforeEach(() => {
+    server = new FakeWorkItemServer([
+      feature,
+      pageTask,
+      otherFeature,
+      otherTask,
+      unrelated,
+    ]);
+    handler = new WebSocketHandler(
+      createStore(),
+      undefined,
+      server.queryClient,
+      server.graphql.apollo,
+    );
+  });
+
+  it("asks nothing of an open Task page when an unrelated item is renamed", async () => {
+    await mountPage();
+    const elsewhere = renderHook(
+      () => useWorkItem(ORG, "task", "u1", { projectId: PROJECT }),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() => expect(elsewhere.result.current.isReady).toBe(true));
+    const before = pageRequests();
+
+    server.update("u1", { name: "Renamed decision" });
+    act(() => handler.handleEvent(edited("u1", ["name"])));
+
+    await waitFor(() =>
+      expect(elsewhere.result.current.workItem?.name).toBe("Renamed decision"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pageRequests()).toBe(before);
+  });
+
+  it("shows the new name of the page's parent Feature", async () => {
+    const view = await mountPage();
+
+    server.update("f1", { name: "Payments" });
+    act(() => handler.handleEvent(edited("f1", ["name"])));
+
+    await waitFor(() =>
+      expect(view.result.current.page.parent?.name).toBe("Payments"),
+    );
+  });
+
+  it("shows a rename made while the page was closed when it opens again", async () => {
+    const first = await mountPage();
+    first.unmount();
+
+    server.update("f1", { name: "Payments" });
+    act(() => handler.handleEvent(edited("f1", ["name"])));
+
+    const reopened = await mountPage();
+    await waitFor(() =>
+      expect(reopened.result.current.page.parent?.name).toBe("Payments"),
+    );
+  });
+
+  it("reopens the Feature skeleton with the renamed label in its new position", async () => {
+    const mountSkeleton = () =>
+      renderHook(
+        () =>
+          useWorkItemReferences({
+            organizationId: ORG,
+            projectId: PROJECT,
+            workItemType: "FEATURE",
+          }),
+        { wrapper: server.wrapper },
+      );
+    const first = mountSkeleton();
+    await waitFor(() =>
+      expect(first.result.current.references.map((ref) => ref.name)).toEqual([
+        "Billing",
+        "Reporting",
+      ]),
+    );
+    first.unmount();
+
+    server.update("f1", { name: "Subscriptions" });
+    act(() => handler.handleEvent(edited("f1", ["name"])));
+
+    const reopened = mountSkeleton();
+    await waitFor(() =>
+      expect(reopened.result.current.references.map((ref) => ref.name)).toEqual(
+        ["Reporting", "Subscriptions"],
+      ),
+    );
+  });
+
+  it("reorders a list sorted by name when an item in it is renamed", async () => {
+    const list = renderHook(
+      () =>
+        useWorkItems(ORG, "task", PROJECT, undefined, {
+          parentTaskIds: ["f1", "f2"],
+          sortBy: "title",
+          sortDir: "asc",
+        }),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() =>
+      expect(list.result.current.workItems.map(({ id }) => id)).toEqual([
+        "t1",
+        "t2",
+      ]),
+    );
+
+    server.update("t1", { name: "Statement export" });
+    act(() => handler.handleEvent(edited("t1", ["name"])));
+
+    await waitFor(() =>
+      expect(list.result.current.workItems.map(({ id }) => id)).toEqual([
+        "t2",
+        "t1",
+      ]),
+    );
+  });
+
+  it("shows the first Mockup on an open page, then drops it when archived", async () => {
+    const view = await mountPage();
+    expect(view.result.current.visuals).toEqual([]);
+
+    server.add(mockup);
+    act(() =>
+      handler.handleEvent({ type: "task.created", ...scope, taskId: "m1" }),
+    );
+    await waitFor(() =>
+      expect(view.result.current.visuals.map(({ id }) => id)).toEqual(["m1"]),
+    );
+
+    server.remove("m1");
+    act(() =>
+      handler.handleEvent({
+        type: "task.status_changed",
+        ...scope,
+        taskId: "m1",
+        previousStatus: "ACTIVE",
+        newStatus: "ARCHIVED",
+      }),
+    );
+    await waitFor(() => expect(view.result.current.visuals).toEqual([]));
+  });
+
+  it.each([
+    ["names its move", edited("m1", ["parentTaskId"])],
+    ["lists fewer fields than it changed", edited("m1", ["name"], 2)],
+    [
+      "names no fields",
+      { type: "task.updated" as const, ...scope, taskId: "m1" },
+    ],
+  ])(
+    "moves a Mockup between open pages when the event %s",
+    async (_, event) => {
+      server.add(mockup);
+      const pages = renderHook(
+        () => ({ from: usePage("t1"), to: usePage("t2") }),
+        { wrapper: server.wrapper },
+      );
+      await waitFor(() =>
+        expect(pages.result.current.from.visuals.map(({ id }) => id)).toEqual([
+          "m1",
+        ]),
+      );
+      await waitFor(() =>
+        expect(pages.result.current.to.page.isReady).toBe(true),
+      );
+
+      server.update("m1", { parentTaskId: "t2", name: "Receipt screen" });
+      act(() => handler.handleEvent(event));
+
+      await waitFor(() => {
+        expect(pages.result.current.from.visuals).toEqual([]);
+        expect(pages.result.current.to.visuals.map(({ name }) => name)).toEqual(
+          ["Receipt screen"],
+        );
+      });
+    },
+  );
+});
+
+describe("link events over GraphQL", () => {
+  const linked: FakeWorkItem = {
+    id: "a1",
+    name: "API",
+    type: "STANDARD",
+    status: WorkStatus.Backlog,
+    edges: [],
+  };
+  const dependency: FakeWorkItem = {
+    id: "b1",
+    name: "Schema",
+    type: "STANDARD",
+    status: WorkStatus.Backlog,
+  };
+  const unrelated: FakeWorkItem = {
+    id: "u1",
+    name: "Unrelated",
+    type: "STANDARD",
+    status: WorkStatus.Backlog,
+    edges: [],
+  };
+  const link = {
+    id: "edge-1",
+    sourceNodeId: "a1",
+    sourceEntityType: "TASK",
+    targetNodeId: "b1",
+    targetEntityType: "TASK",
+    type: "DEPENDS_ON",
+  };
+  const linkEvent = {
+    ...scope,
+    edgeId: "edge-1",
+    edgeType: "DEPENDS_ON",
+    source: { entityId: "a1", entityType: "TASK" },
+    target: { entityId: "b1", entityType: "TASK" },
+  } as const;
+
+  let server: FakeWorkItemServer;
+  let handler: WebSocketHandler;
+  const contextReads = { a1: 0, u1: 0 };
+
+  /** Two items' link views: their GraphQL links and their REST context. */
+  const mountLinkViews = async () => {
+    const context = (entityId: "a1" | "u1") =>
+      useQuery({
+        queryKey: entityContextKeys.context({
+          organizationId: ORG,
+          projectId: PROJECT,
+          entityType: "TASK",
+          entityId,
+          includeRelatedEntities: true,
+        }),
+        queryFn: () => {
+          contextReads[entityId] += 1;
+          return { entityId };
+        },
+      });
+    const views = renderHook(
+      () => ({
+        linked: useWorkItem(ORG, "task", "a1", {
+          projectId: PROJECT,
+          includeEdges: true,
+        }),
+        unrelated: useWorkItem(ORG, "task", "u1", {
+          projectId: PROJECT,
+          includeEdges: true,
+        }),
+        linkedContext: context("a1"),
+        unrelatedContext: context("u1"),
+      }),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() => {
+      expect(views.result.current.linked.isReady).toBe(true);
+      expect(views.result.current.unrelated.isReady).toBe(true);
+      expect(views.result.current.linkedContext.isSuccess).toBe(true);
+      expect(views.result.current.unrelatedContext.isSuccess).toBe(true);
+    });
+
+    return views;
+  };
+
+  beforeEach(() => {
+    contextReads.a1 = 0;
+    contextReads.u1 = 0;
+    server = new FakeWorkItemServer([linked, dependency, unrelated]);
+    handler = new WebSocketHandler(
+      createStore(),
+      undefined,
+      server.queryClient,
+      server.graphql.apollo,
+    );
+  });
+
+  it.each(["edge.created", "edge.updated"] as const)(
+    "shows the link an endpoint gained after %s, and leaves other items' reads alone",
+    async (type) => {
+      const views = await mountLinkViews();
+      const unrelatedReads = server
+        .received("GetWorkItem")
+        .filter(({ id }) => id === "u1").length;
+
+      server.update("a1", { edges: [link] });
+      act(() => handler.handleEvent({ type, ...linkEvent }));
+
+      await waitFor(() => {
+        expect(
+          views.result.current.linked.workItem?.edges?.map(({ id }) => id),
+        ).toEqual(["edge-1"]);
+        expect(contextReads.a1).toBe(2);
+      });
+      expect(
+        server.received("GetWorkItem").filter(({ id }) => id === "u1"),
+      ).toHaveLength(unrelatedReads);
+      expect(contextReads.u1).toBe(1);
+    },
+  );
+
+  it("drops a removed link from the endpoint that held it", async () => {
+    server.update("a1", { edges: [link] });
+    const views = await mountLinkViews();
+    expect(views.result.current.linked.workItem?.edges).toHaveLength(1);
+
+    server.update("a1", { edges: [] });
+    act(() => handler.handleEvent({ type: "edge.deleted", ...linkEvent }));
+
+    await waitFor(() =>
+      expect(views.result.current.linked.workItem?.edges).toEqual([]),
+    );
+  });
+
+  it("refreshes the endpoint a reconnected link moved away from", async () => {
+    server.update("a1", { edges: [link] });
+    const views = await mountLinkViews();
+
+    server.update("a1", { edges: [] });
+    act(() =>
+      handler.handleEvent({
+        type: "edge.updated",
+        ...linkEvent,
+        source: { entityId: "u1", entityType: "TASK" },
+        previousSource: { entityId: "a1", entityType: "TASK" },
+      }),
+    );
+
+    await waitFor(() =>
+      expect(views.result.current.linked.workItem?.edges).toEqual([]),
+    );
   });
 });

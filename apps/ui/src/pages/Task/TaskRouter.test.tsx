@@ -34,7 +34,7 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("@hey-hey/ui-common/data", () => ({
-  useWorkItem: vi.fn(),
+  useWorkItemPage: vi.fn(),
   useWorkItemWithoutProject: vi.fn(),
   useWorkItemTypeByKey: vi.fn(),
 }));
@@ -105,7 +105,7 @@ vi.mock("./WorkflowDetailPage", () => ({
 
 import { useParams } from "react-router-dom";
 import {
-  useWorkItem,
+  useWorkItemPage,
   useWorkItemTypeByKey,
   useWorkItemWithoutProject,
 } from "@hey-hey/ui-common/data";
@@ -114,7 +114,7 @@ import { createCanonicalPageDescriptor } from "@hey-hey/ui-common/context";
 import { TaskRouter } from "./TaskRouter";
 
 const mockUseParams = vi.mocked(useParams);
-const mockUseWorkItem = vi.mocked(useWorkItem);
+const mockUseWorkItemPage = vi.mocked(useWorkItemPage);
 const mockUseWorkItemWithoutProject = vi.mocked(useWorkItemWithoutProject);
 const mockUseWorkItemTypeByKey = vi.mocked(useWorkItemTypeByKey);
 const mockUseUserIdentity = vi.mocked(useUserIdentity);
@@ -172,11 +172,11 @@ describe("TaskRouter", () => {
     "routes $type Work Items through Plan presentation",
     ({ type, id, parentTaskId, planId, stageId }) => {
       mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: id });
-      mockUseWorkItem.mockReturnValue({
-        workItem: { id, name: type, type, parentTaskId, projectId: "proj-1" },
+      mockUseWorkItemPage.mockReturnValue({
+        task: { id, name: type, type, parentTaskId, projectId: "proj-1" },
         isLoading: false,
         error: null,
-      } as ReturnType<typeof useWorkItem>);
+      } as ReturnType<typeof useWorkItemPage>);
       render(<TaskRouter />);
       expect(screen.getByTestId("plan-page")).toBeInTheDocument();
       expect(mockPlanPage.mock.calls[0][0]).toMatchObject({
@@ -212,8 +212,8 @@ describe("TaskRouter", () => {
     "MARKETING",
   ])("publishes loaded presentation for %s work items", (taskType) => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "item-1" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "item-1",
         name: `${taskType} name`,
         type: taskType,
@@ -221,7 +221,7 @@ describe("TaskRouter", () => {
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -239,8 +239,8 @@ describe("TaskRouter", () => {
 
   it("renders EvalPage for EVAL work items", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "eval-1" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "eval-1",
         name: "Eval name",
         type: "EVAL",
@@ -248,7 +248,7 @@ describe("TaskRouter", () => {
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -261,8 +261,8 @@ describe("TaskRouter", () => {
 
   it("renders FeaturePage for FEATURE work items", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "feature-1" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "feature-1",
         name: "Feature name",
         type: "FEATURE",
@@ -270,7 +270,7 @@ describe("TaskRouter", () => {
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -294,8 +294,8 @@ describe("TaskRouter", () => {
 
   it("routes GOAL work items on the project task path to GoalPage", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "goal-1" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "goal-1",
         name: "Goal name",
         type: WORK_ITEM_TYPE_KEYS.Goal,
@@ -303,7 +303,7 @@ describe("TaskRouter", () => {
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -325,11 +325,11 @@ describe("TaskRouter", () => {
 
   it("renders TaskPage for STANDARD work items", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "task-1" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: { id: "task-1", type: "STANDARD", projectId: "proj-1" },
+    mockUseWorkItemPage.mockReturnValue({
+      task: { id: "task-1", type: "STANDARD", projectId: "proj-1" },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -338,11 +338,11 @@ describe("TaskRouter", () => {
 
   it("renders TaskPage for a custom work-item type on the canonical URL", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "task-123" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: { id: "task-123", type: "MARKETING", projectId: "proj-1" },
+    mockUseWorkItemPage.mockReturnValue({
+      task: { id: "task-123", type: "MARKETING", projectId: "proj-1" },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -352,11 +352,11 @@ describe("TaskRouter", () => {
 
   it("does not render FeaturePage for a custom work-item type", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "task-123" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: { id: "task-123", type: "MARKETING", projectId: "proj-1" },
+    mockUseWorkItemPage.mockReturnValue({
+      task: { id: "task-123", type: "MARKETING", projectId: "proj-1" },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -365,15 +365,15 @@ describe("TaskRouter", () => {
 
   it("renders the Diagram Element page for canonical DIAGRAM_ELEMENT work items", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "step-123" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "step-123",
         type: "DIAGRAM_ELEMENT",
         projectId: "proj-1",
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -387,15 +387,15 @@ describe("TaskRouter", () => {
       projectId: "proj-1",
       taskId: "workflow-123",
     });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "workflow-123",
         type: "DIAGRAM",
         projectId: "proj-1",
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
     mockUseWorkItemTypeByKey.mockReturnValue({
       workItemTypeDefinition: typeDefinition("DIAGRAM", graphCapability),
       isFetched: true,
@@ -415,15 +415,15 @@ describe("TaskRouter", () => {
       projectId: "proj-1",
       taskId: "approval-flow-1",
     });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "approval-flow-1",
         type: "APPROVAL_FLOW",
         projectId: "proj-1",
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
     mockUseWorkItemTypeByKey.mockReturnValue({
       workItemTypeDefinition: typeDefinition("APPROVAL_FLOW", graphCapability),
       isFetched: true,
@@ -443,8 +443,8 @@ describe("TaskRouter", () => {
       projectId: "proj-1",
       taskId: "monitor-123",
     });
-    mockUseWorkItem.mockReturnValue({
-      workItem: {
+    mockUseWorkItemPage.mockReturnValue({
+      task: {
         id: "monitor-123",
         name: "Release monitor",
         type: "TASK_MONITOR",
@@ -452,7 +452,7 @@ describe("TaskRouter", () => {
       },
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 
@@ -510,11 +510,11 @@ describe("TaskRouter", () => {
       isFetched: true,
       error: null,
     } as ReturnType<typeof useWorkItemWithoutProject>);
-    mockUseWorkItem.mockReturnValue({
-      workItem: goal,
+    mockUseWorkItemPage.mockReturnValue({
+      task: goal,
       isLoading: false,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     const { rerender } = render(<TaskRouter />);
 
@@ -536,11 +536,11 @@ describe("TaskRouter", () => {
 
   it("shows loading state while task is being fetched", () => {
     mockUseParams.mockReturnValue({ projectId: "proj-1", taskId: "task-123" });
-    mockUseWorkItem.mockReturnValue({
-      workItem: null,
+    mockUseWorkItemPage.mockReturnValue({
+      task: null,
       isLoading: true,
       error: null,
-    } as ReturnType<typeof useWorkItem>);
+    } as ReturnType<typeof useWorkItemPage>);
 
     render(<TaskRouter />);
 

@@ -91,6 +91,9 @@ components:
         - task.content_changed
         - proposal.approved
         - proposal_group.lifecycle
+        - edge.created
+        - edge.updated
+        - edge.deleted
         - eval_run.updated
         - eval_attempt.updated
         - github.webhook.accepted
@@ -3068,6 +3071,9 @@ components:
           service.archived: "#/components/schemas/ServiceArchivedEventPayload"
           proposal.approved: "#/components/schemas/ProposalApprovedEventPayload"
           proposal_group.lifecycle: "#/components/schemas/ProposalGroupLifecycleEventPayload"
+          edge.created: "#/components/schemas/EdgeCreatedEventPayload"
+          edge.updated: "#/components/schemas/EdgeUpdatedEventPayload"
+          edge.deleted: "#/components/schemas/EdgeDeletedEventPayload"
           eval_run.updated: "#/components/schemas/EvalRunUpdatedEventPayload"
           eval_attempt.updated: "#/components/schemas/EvalAttemptUpdatedEventPayload"
       required:
@@ -4177,6 +4183,186 @@ components:
                 - proposal_group.lifecycle
             payload:
               "$ref": "#/components/schemas/ProposalGroupLifecycleEventPayload"
+
+    EdgeEvents:
+      description: >
+        Union of authored-link event envelopes. The API publishes one event
+        after Graph confirms each authored link create, update or delete; a
+        failed write publishes nothing. Links Graph writes itself, such as
+        PROPOSED_TOGETHER at approval consumption, are not published here.
+      oneOf:
+        - "$ref": "#/components/schemas/EdgeCreatedEvent"
+        - "$ref": "#/components/schemas/EdgeUpdatedEvent"
+        - "$ref": "#/components/schemas/EdgeDeletedEvent"
+    EdgeEventEnvelope:
+      type: object
+      description: Base shape shared by every authored-link event.
+      required:
+        - id
+        - type
+        - aggregateId
+        - payload
+      properties:
+        id:
+          type: string
+          description: Unique identifier for this event.
+        type:
+          type: string
+          description: Discriminator for the concrete event type.
+        aggregateId:
+          type: string
+          format: uuid
+          description: Identity of the link.
+        payload:
+          type: object
+      additionalProperties: false
+    EdgeEventEndpoint:
+      type: object
+      description: >
+        One end of a link. `entityType` is absent only for a legacy link Graph
+        stored without its endpoint type.
+      required:
+        - entityId
+      properties:
+        entityId:
+          type: string
+          format: uuid
+        entityType:
+          "$ref": "./agent-edges.yaml#/AgentEdgeEndpointEntityType"
+      additionalProperties: false
+    EdgeCreatedEventPayload:
+      type: object
+      description: >
+        An authored link now exists. Compact invalidation signal: consumers
+        refetch reads that show either endpoint's links.
+      required:
+        - payloadType
+        - organizationId
+        - projectId
+        - edgeId
+        - edgeType
+        - source
+        - target
+      properties:
+        payloadType:
+          type: string
+          enum:
+            - edge.created
+        organizationId:
+          "$ref": "./common.yaml#/OrganizationId"
+        projectId:
+          "$ref": "./common.yaml#/ProjectId"
+        edgeId:
+          type: string
+          format: uuid
+        edgeType:
+          "$ref": "./agent-edges.yaml#/AgentEdgeType"
+        source:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+        target:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+      additionalProperties: false
+    EdgeUpdatedEventPayload:
+      type: object
+      description: >
+        An authored link changed. `source` and `target` are its endpoints
+        after the change; `previousSource` and `previousTarget` are present
+        only when that endpoint was reconnected, so the old endpoint's views
+        refresh too.
+      required:
+        - payloadType
+        - organizationId
+        - projectId
+        - edgeId
+        - edgeType
+        - source
+        - target
+      properties:
+        payloadType:
+          type: string
+          enum:
+            - edge.updated
+        organizationId:
+          "$ref": "./common.yaml#/OrganizationId"
+        projectId:
+          "$ref": "./common.yaml#/ProjectId"
+        edgeId:
+          type: string
+          format: uuid
+        edgeType:
+          "$ref": "./agent-edges.yaml#/AgentEdgeType"
+        source:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+        target:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+        previousSource:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+        previousTarget:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+      additionalProperties: false
+    EdgeDeletedEventPayload:
+      type: object
+      description: An authored link was removed. Carries its last endpoints and type.
+      required:
+        - payloadType
+        - organizationId
+        - projectId
+        - edgeId
+        - edgeType
+        - source
+        - target
+      properties:
+        payloadType:
+          type: string
+          enum:
+            - edge.deleted
+        organizationId:
+          "$ref": "./common.yaml#/OrganizationId"
+        projectId:
+          "$ref": "./common.yaml#/ProjectId"
+        edgeId:
+          type: string
+          format: uuid
+        edgeType:
+          "$ref": "./agent-edges.yaml#/AgentEdgeType"
+        source:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+        target:
+          "$ref": "#/components/schemas/EdgeEventEndpoint"
+      additionalProperties: false
+    EdgeCreatedEvent:
+      allOf:
+        - "$ref": "#/components/schemas/EdgeEventEnvelope"
+        - type: object
+          properties:
+            type:
+              type: string
+              enum:
+                - edge.created
+            payload:
+              "$ref": "#/components/schemas/EdgeCreatedEventPayload"
+    EdgeUpdatedEvent:
+      allOf:
+        - "$ref": "#/components/schemas/EdgeEventEnvelope"
+        - type: object
+          properties:
+            type:
+              type: string
+              enum:
+                - edge.updated
+            payload:
+              "$ref": "#/components/schemas/EdgeUpdatedEventPayload"
+    EdgeDeletedEvent:
+      allOf:
+        - "$ref": "#/components/schemas/EdgeEventEnvelope"
+        - type: object
+          properties:
+            type:
+              type: string
+              enum:
+                - edge.deleted
+            payload:
+              "$ref": "#/components/schemas/EdgeDeletedEventPayload"
 
     GitHubWebhookEvents:
       description: Union of normalized GitHub webhook acceptance events.

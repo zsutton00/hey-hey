@@ -155,6 +155,13 @@ export const EVENT_TYPES = {
   PROPOSAL_GROUP: {
     LIFECYCLE: 'proposal_group.lifecycle',
   },
+  EDGE: {
+    // An authored link was written to Graph. Published only after Graph
+    // confirms the write; consumers refetch the endpoints' link reads.
+    CREATED: 'edge.created',
+    UPDATED: 'edge.updated',
+    DELETED: 'edge.deleted',
+  },
   EVAL_RUN: {
     UPDATED: 'eval_run.updated',
   },
@@ -266,6 +273,8 @@ export type ProposalEventType =
   (typeof EVENT_TYPES.PROPOSAL)[keyof typeof EVENT_TYPES.PROPOSAL];
 export type ProposalGroupEventType =
   (typeof EVENT_TYPES.PROPOSAL_GROUP)[keyof typeof EVENT_TYPES.PROPOSAL_GROUP];
+export type EdgeEventType =
+  (typeof EVENT_TYPES.EDGE)[keyof typeof EVENT_TYPES.EDGE];
 export type EvalRunEventType =
   (typeof EVENT_TYPES.EVAL_RUN)[keyof typeof EVENT_TYPES.EVAL_RUN];
 export type EvalAttemptEventType =
@@ -307,6 +316,7 @@ export type ServiceEventType =
   | SubfacetEventType
   | ProposalEventType
   | ProposalGroupEventType
+  | EdgeEventType
   | EvalRunEventType
   | EvalAttemptEventType
   | GitHubWebhookEventType

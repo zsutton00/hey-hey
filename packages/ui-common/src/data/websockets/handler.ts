@@ -13,6 +13,7 @@ import {
   type EvalRunUpdatedEvent,
   type WebSocketProposalGroupLifecycleEvent,
   type WebSocketProposalApprovedEvent,
+  type WebSocketEdgeChangedEvent,
   type WebSocketConversationCreatedEvent,
   type WebSocketConversationStatusChangedEvent,
   type WebSocketConversationUpdatedEvent,
@@ -84,8 +85,12 @@ import {
 import { createServiceInvalidator } from "../collections/services";
 import { createWorkItemInvalidator } from "../collections/workItemLists";
 import { graphqlWorkItemRefresh } from "../hooks/relationshipMutationInvalidation";
+import { entityContextKeys } from "../collections/entityContext";
 import {
   evictWorkItem,
+  isOrdinaryEdit,
+  refreshEditedWorkItem,
+  refreshLinkedItemReads,
   refreshShownWorkItemReads,
   refreshWorkItem,
   refreshWorkItemLists,
@@ -138,6 +143,7 @@ type Store = ReturnType<typeof createStore>;
 type WebSocketEventUnion =
   | WebSocketProposalApprovedEvent
   | WebSocketProposalGroupLifecycleEvent
+  | WebSocketEdgeChangedEvent
   | EvalRunUpdatedEvent
   | EvalAttemptUpdatedEvent
   | WebSocketConversationCreatedEvent
@@ -576,6 +582,11 @@ export class WebSocketHandler {
             },
           });
           break;
+        case "edge.created":
+        case "edge.updated":
+        case "edge.deleted":
+          this.handleEdgeChanged(event);
+          break;
         case "initiative.created":
           this.handleInitiativeCreated(event);
           break;
@@ -872,12 +883,23 @@ export class WebSocketHandler {
         exact: true,
       });
     }
+
+    // An edit that cannot have moved the item refreshes only where it is shown.
+    const { changedFields, totalFieldsChanged } = event;
     this.refreshWorkItemReads(
       event.organizationId,
       event.projectId,
       event.type,
       event.taskId,
-      (scope) => refreshWorkItem(this.graphqlClient, event.taskId, scope),
+      isOrdinaryEdit(changedFields, totalFieldsChanged)
+        ? (scope) =>
+            refreshEditedWorkItem(
+              this.graphqlClient,
+              event.taskId,
+              changedFields,
+              scope,
+            )
+        : (scope) => refreshWorkItem(this.graphqlClient, event.taskId, scope),
     );
 
     // Skip updates from current user to avoid unnecessary UI refreshes
@@ -906,6 +928,49 @@ export class WebSocketHandler {
       initiativeId: event.initiativeId,
       changedFields: event.changedFields,
     });
+  }
+
+  /**
+   * A link changed. The event carries no records, so the reads that show
+   * either endpoint's links ask the server again: GraphQL link reads, and the
+   * REST context of each endpoint behind the related-item cards.
+   */
+  private handleEdgeChanged(event: WebSocketEdgeChangedEvent) {
+    const endpointIds = [
+      ...new Set(
+        [
+          event.source,
+          event.target,
+          event.previousSource,
+          event.previousTarget,
+        ].flatMap((endpoint) => (endpoint ? [endpoint.entityId] : [])),
+      ),
+    ];
+    const { organizationId, projectId } = event;
+
+    void refreshLinkedItemReads(this.graphqlClient, endpointIds, {
+      organizationId,
+      projectId,
+    });
+    // Context keys are [root, org, project, entityType, entityId, options].
+    this.invalidateQueryFilters({
+      queryKey: entityContextKeys.all(organizationId, projectId),
+      predicate: ({ queryKey }) => endpointIds.some((id) => queryKey[4] === id),
+    });
+
+    this.debugger.logQueryInvalidation(
+      "workItems",
+      `${event.type}:${event.edgeId}`,
+      {
+        eventType: event.type,
+        reason: "Link changed, refreshing reads that show its endpoints' links",
+        organizationId,
+        projectId,
+        edgeId: event.edgeId,
+        edgeType: event.edgeType,
+        endpointIds,
+      },
+    );
   }
 
   private handleTaskDeleted(event: {

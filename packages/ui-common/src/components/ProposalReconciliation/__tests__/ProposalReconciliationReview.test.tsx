@@ -49,44 +49,51 @@ vi.mock("../../SmarterTextAreaCard/SmarterTextAreaEditor", () => ({
 vi.mock("../../../data/hooks/useInvalidateProposalReview", () => ({
   useInvalidateProposalReview: () => vi.fn(),
 }));
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      {
-        definition: {
-          key: "STANDARD",
-          sections: [],
-          capabilities: { supportsSupersession: true },
-          statuses: [
-            {
-              name: "BACKLOG",
-              meaning: { kind: "CUSTOM" as const, text: "Backlog" },
-            },
-            { name: "QA", meaning: { kind: "IN_PROGRESS" as const } },
-          ],
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        {
+          definition: {
+            key: "STANDARD",
+            sections: [],
+            capabilities: { supportsSupersession: true },
+            statuses: [
+              {
+                name: "BACKLOG",
+                meaning: { kind: "CUSTOM" as const, text: "Backlog" },
+              },
+              { name: "QA", meaning: { kind: "IN_PROGRESS" as const } },
+            ],
+          },
         },
-      },
-      {
-        definition: {
-          key: "FEATURE",
-          sections: [
-            {
-              key: "requirements",
-              label: "Requirements",
-              kind: "json",
-              schemaRef: "#/components/schemas/FeatureRequirementsSection",
-            },
-            { key: "description", label: "Description", kind: "markdown" },
-            { key: "settings", label: "Settings", kind: "json" },
-            { key: "preview", label: "Preview", kind: "html/css" },
-          ],
+        {
+          definition: {
+            key: "FEATURE",
+            sections: [
+              {
+                key: "requirements",
+                label: "Requirements",
+                kind: "json",
+                schemaRef: "#/components/schemas/FeatureRequirementsSection",
+              },
+              { key: "description", label: "Description", kind: "markdown" },
+              { key: "settings", label: "Settings", kind: "json" },
+              { key: "preview", label: "Preview", kind: "html/css" },
+            ],
+          },
         },
-      },
-    ],
-    isLoading: false,
-    error: null,
-  }),
-}));
+      ],
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 vi.mock("../../../data/hooks/useMentionEntitySearch", () => ({
   useMentionEntitySearch: () => ({ searchEntities: vi.fn() }),
 }));

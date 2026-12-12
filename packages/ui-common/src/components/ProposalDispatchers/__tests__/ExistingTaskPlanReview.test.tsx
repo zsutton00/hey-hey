@@ -36,24 +36,31 @@ import {
 vi.mock("../../../contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "reviewer" } }),
 }));
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [],
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: () => ({
-    workItemTypeDefinition: undefined,
-    isLoading: false,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [],
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: () => ({
+      workItemTypeDefinition: undefined,
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 vi.mock("../../../contexts/WebSocketContext", () => ({
   useOptionalWebSocketService: () => null,
 }));

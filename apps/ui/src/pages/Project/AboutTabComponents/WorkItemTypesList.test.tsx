@@ -10,9 +10,17 @@ import { WorkItemTypesList } from "./WorkItemTypesList";
 const mockUseWorkItemTypes = vi.fn();
 const mockUseProjectCapabilities = vi.fn();
 
-vi.mock("@hey-hey/ui-common/data", () => ({
-  useWorkItemTypes: (...args: unknown[]) => mockUseWorkItemTypes(...args),
-}));
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => {
+  const { withTypeReadMocks } =
+    await import("../../../../../../packages/ui-common/src/test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: (...args: unknown[]) => mockUseWorkItemTypes(...args),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("@hey-hey/ui-common/data"),
+  );
+});
 
 vi.mock("@hey-hey/ui-common/hooks", () => ({
   useUserIdentity: () => ({ currentOrgId: "org-1" }),

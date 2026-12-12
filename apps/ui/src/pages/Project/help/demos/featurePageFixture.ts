@@ -201,6 +201,7 @@ export function buildFeaturePageFixture(
   const taskId = task.id;
 
   const base: FeaturePageViewProps = {
+    newChildSectionSelection: { status: "unavailable", reason: "missing-type" },
     organizationId,
     projectId,
     taskId,

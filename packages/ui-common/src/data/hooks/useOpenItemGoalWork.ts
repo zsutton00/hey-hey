@@ -24,7 +24,10 @@ export function useOpenItemGoalWork(
   filter: OpenItemGoalTrackedWorkFilter,
 ) {
   const queryClient = useQueryClient();
-  const goal = useWorkItem(organizationId, "task", goalId, { projectId });
+  const goal = useWorkItem(organizationId, "task", goalId, {
+    projectId,
+    includeTrackedEntities: true,
+  });
   const trackedWork =
     goal.workItem && "trackedEntities" in goal.workItem
       ? (goal.workItem.trackedEntities ?? EMPTY_WORK)

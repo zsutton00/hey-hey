@@ -1,6 +1,6 @@
 import {
   WorkItemTypeLifecycleStatus,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDto,
 } from "@hey-hey/contracts/api";
 import { useWorkItemTypes } from "@hey-hey/ui-common/data";
 import { useMemo } from "react";
@@ -9,7 +9,7 @@ import { getWorkItemTypePluralDisplayName } from "../types/workItemTypes";
 export interface ExplorerWorkItemSection {
   key: string;
   label: string;
-  summary: WorkItemTypeSummaryDto;
+  summary: WorkItemTypeListingDto;
 }
 
 export interface ExplorerSections {

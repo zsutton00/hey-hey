@@ -1,6 +1,7 @@
 import type { TaskResponseDto } from "@hey-hey/contracts/api";
 import type { ContextRelatedEntityDto } from "@hey-hey/contracts/api";
 import { unifiedApiClient } from "@hey-hey/ui-common/clients";
+import { useRelatedWorkItemRecords } from "@hey-hey/ui-common/data";
 import React, { useCallback } from "react";
 import { PaginatedCodingSessionsFeed } from "../../components/Activity/PaginatedCodingSessionsFeed";
 import { TaskScopedAgentSessionsTab } from "../../components/Tabs/TaskScopedAgentSessionsTab";
@@ -35,6 +36,12 @@ export const TaskAgentSessionsTab: React.FC<TaskAgentSessionsTabProps> = ({
   enableFilters = false,
   onTaskStatusChange,
 }) => {
+  // The dependency preflight reads statuses, so they come from the cache.
+  const currentRelatedEntities = useRelatedWorkItemRecords(
+    organizationId,
+    projectId,
+    relatedEntities,
+  );
   const buildSessionPath = useCallback(
     (agentSessionId: string): string =>
       buildTaskAgentSessionPath(
@@ -63,7 +70,7 @@ export const TaskAgentSessionsTab: React.FC<TaskAgentSessionsTabProps> = ({
       projectId={projectId}
       taskId={taskId}
       taskType={taskType}
-      relatedEntities={relatedEntities}
+      relatedEntities={currentRelatedEntities}
       initiativeId={initiativeId}
       taskName={taskName}
       taskStatus={taskStatus}

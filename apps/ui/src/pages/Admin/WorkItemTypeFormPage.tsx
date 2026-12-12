@@ -248,7 +248,6 @@ const resolveWorkItemIconPreview = (iconKey: WorkItemIconKey) =>
     key: "ICON_PREVIEW",
     name: "Icon preview",
     role: WorkItemTypeRole.WorkItem,
-    sections: [],
     statuses: [],
     iconKey,
   });
@@ -1982,7 +1981,6 @@ export const WorkItemTypeFormPage: React.FC = () => {
                         workItemTypeSummary?.definition.key ?? "ICON_PREVIEW",
                       name: "Presentation preview",
                       role,
-                      sections: [],
                       statuses: [],
                       ...(iconKey ? { iconKey } : {}),
                       ...(colorKey ? { colorKey } : {}),

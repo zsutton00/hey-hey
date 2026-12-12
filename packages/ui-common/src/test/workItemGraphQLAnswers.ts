@@ -87,9 +87,14 @@ const ok = (data: unknown) => ({ status: 200, body: { data } });
 
 /** Which items a list read selects, by the filters it passed. */
 function selected(items: FakeWorkItem[], variables: Record<string, unknown>) {
-  const { ids, parentTaskId, parentTaskIds, statuses, type } = variables;
+  const { ids, parentTaskId, parentTaskIds, statuses, type, sort } = variables;
+  const sortedByTitle =
+    isRecord(sort) && sort.field === "title"
+      ? (a: FakeWorkItem, b: FakeWorkItem) =>
+          a.name.localeCompare(b.name) * (sort.direction === "asc" ? 1 : -1)
+      : undefined;
 
-  return items.filter(
+  const found = items.filter(
     (item) =>
       (!Array.isArray(ids) || ids.includes(item.id)) &&
       (parentTaskId === undefined ||
@@ -99,9 +104,24 @@ function selected(items: FakeWorkItem[], variables: Record<string, unknown>) {
       (!Array.isArray(statuses) || statuses.includes(item.status)) &&
       (typeof type !== "string" || item.type === type),
   );
+
+  return sortedByTitle ? found.sort(sortedByTitle) : found;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
 /** Answers one GraphQL operation the way the endpoint does for these items. */
+/** No links, for suites that do not answer the linked-Feature read. */
+export const noRelatedFeatures = (id: unknown) => ({
+  workItem: {
+    __typename: "WorkItem",
+    id,
+    edges: [],
+    linkedItems: { __typename: "LinkedWorkItems", items: [] },
+  },
+});
+
 export function answerWorkItemOperation(
   items: FakeWorkItem[],
   operationName: string,
@@ -112,6 +132,8 @@ export function answerWorkItemOperation(
   switch (operationName) {
     case "GetTasksPage":
     case "GetActivityWorkItems":
+    case "GetFeatureChildCounts":
+    case "GetRelatedWorkItems":
     case "GetWorkItems":
       return ok({
         workItems: selected(items, variables).map((item) =>
@@ -126,6 +148,8 @@ export function answerWorkItemOperation(
           ),
         ),
       });
+    case "GetRelatedFeatures":
+      return ok(noRelatedFeatures(variables.id));
     case "GetProposalGraphTarget":
     case "GetModeAvailability":
     case "GetTaskPickerAncestor":
@@ -139,6 +163,53 @@ export function answerWorkItemOperation(
           ? { ...variables, withEdges: true }
           : variables;
       return item ? ok({ workItem: nodeOf(item, parts) }) : notFound;
+    }
+    case "GetWorkItemPage":
+    case "GetVisualChildren": {
+      const item = find(variables.id);
+      if (!item) {
+        return notFound;
+      }
+      const parent = find(item.parentTaskId);
+      const types = variables.visualTypes as string[];
+      const children = items
+        .filter(
+          (child) =>
+            child.parentTaskId === item.id && types.includes(child.type),
+        )
+        .map(({ id, type, name }) => ({
+          __typename: "WorkItem",
+          id,
+          type,
+          name,
+        }));
+      if (operationName === "GetVisualChildren") {
+        return ok({
+          workItem: { __typename: "WorkItem", id: item.id, children },
+        });
+      }
+
+      return ok({
+        workItem: {
+          ...nodeOf(item, {
+            withSections: true,
+            withServiceRelations: true,
+            withDesignDocCounts: true,
+            withAgentSessionCounts: true,
+          }),
+          parent: parent
+            ? {
+                __typename: "WorkItem",
+                id: parent.id,
+                name: parent.name,
+                type: parent.type,
+                projectId: PROJECT_ID,
+                parentTaskId: parent.parentTaskId ?? null,
+              }
+            : null,
+          children,
+        },
+      });
     }
     case "GetWorkItemHierarchy": {
       const task = find(variables.id);
@@ -187,6 +258,7 @@ export function answerWorkItemOperation(
       return ok({
         references: items
           .filter((item) => item.type === variables.type)
+          .sort((a, b) => a.name.localeCompare(b.name))
           .map(referenceOf),
       });
     case "GetWorkItemReferencePage": {
@@ -224,6 +296,9 @@ export function answerWorkItemOperation(
 /** The operations the work-item reads make. */
 export const WORK_ITEM_OPERATIONS: ReadonlySet<string> = new Set([
   "GetWorkItems",
+  "GetFeatureChildCounts",
+  "GetRelatedWorkItems",
+  "GetRelatedFeatures",
   "GetTasksPage",
   "GetActivityWorkItems",
   "GetProposalGraphTarget",
@@ -232,6 +307,8 @@ export const WORK_ITEM_OPERATIONS: ReadonlySet<string> = new Set([
   "GetWorkItemParent",
   "GetPlanTaskMonitorPage",
   "GetWorkItem",
+  "GetWorkItemPage",
+  "GetVisualChildren",
   "GetWorkItemHierarchy",
   "GetWorkItemGraph",
   "GetAllWorkItemReferences",

@@ -38,9 +38,16 @@ vi.mock("../../data/hooks/useWorkItem", () => ({
 vi.mock("../../data/hooks/useWorkItems", () => ({
   useWorkItems: mocks.useWorkItems,
 }));
-vi.mock("../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: mocks.useWorkItemTypes,
-}));
+vi.mock("../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: mocks.useWorkItemTypes,
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 const organizationId = "org-1";
 const projectId = "project-1";

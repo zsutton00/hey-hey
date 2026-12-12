@@ -41,7 +41,7 @@ import { useInvalidateProposalReview } from "../../data/hooks/useInvalidatePropo
 import { isFutureProposal } from "../ProposalDispatchers/futureAsUpdate";
 import { ManualReconciliationEditor } from "./ManualReconciliationEditor";
 import { AgentFixConfirmDialog } from "./AgentFixConfirmDialog";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { ReconciliationFieldComparison } from "./ReconciliationFieldComparison";
 import {
   reconciliationFieldLabel,
@@ -72,7 +72,7 @@ function CleanMergeNotice({
   state: ProposalReconciliationState;
 }) {
   const paths = usePathService();
-  const registry = useWorkItemTypes(proposal.organizationId, {
+  const registry = useWorkItemTypeDefinitions(proposal.organizationId, {
     projectId: proposal.projectId,
   });
   const type = state.currentBases.find(

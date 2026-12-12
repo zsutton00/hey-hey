@@ -10,7 +10,7 @@ import { useWorkItems } from "./useWorkItems";
 
 // Connected-item selection requires explicit labels. Match the visual selector's
 // exclusion of workflow flow edges without fetching an entire entity context.
-const VISUAL_EDGE_TYPES = Object.values(AgentEdgeType).filter(
+export const VISUAL_EDGE_TYPES = Object.values(AgentEdgeType).filter(
   (type) => !isWorkflowFlowRelationship(type),
 );
 

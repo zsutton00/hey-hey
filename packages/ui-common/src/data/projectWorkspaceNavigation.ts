@@ -2,7 +2,7 @@ import {
   EntityType,
   WorkItemTypeLifecycleStatus,
   WorkItemTypeRole,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDto,
 } from "../api";
 
 export interface ProjectWorkspaceRegistryItem {
@@ -47,7 +47,7 @@ export interface ProjectWorkspaceKnowledgeGroup {
 export interface ProjectWorkspaceNavigation {
   readonly groups: readonly [
     ProjectWorkspaceWorkGroup,
-    ProjectWorkspaceKnowledgeGroup
+    ProjectWorkspaceKnowledgeGroup,
   ];
 }
 
@@ -64,7 +64,7 @@ const PLAN_ITEM: ProjectWorkspacePlanItem = {
 };
 
 const toRegistryItem = (
-  summary: WorkItemTypeSummaryDto
+  summary: WorkItemTypeListingDto,
 ): ProjectWorkspaceRegistryItem => ({
   kind: "registry-work-item",
   typeKey: summary.definition.key,
@@ -72,14 +72,14 @@ const toRegistryItem = (
 });
 
 const isActiveForProject = (
-  summary: WorkItemTypeSummaryDto,
-  projectId: string
+  summary: WorkItemTypeListingDto,
+  projectId: string,
 ): boolean =>
   summary.projectId === projectId &&
   summary.status === WorkItemTypeLifecycleStatus.Active;
 
 const selectNavigationGroup = (
-  role: WorkItemTypeSummaryDto["definition"]["role"]
+  role: WorkItemTypeListingDto["definition"]["role"],
 ): "work" | "knowledge" | null => {
   switch (role) {
     case WorkItemTypeRole.WorkItem:
@@ -103,8 +103,8 @@ const selectNavigationGroup = (
  * snapshot; the two explicit non-registry adapters follow Knowledge items.
  */
 export function buildProjectWorkspaceNavigation(
-  summaries: readonly WorkItemTypeSummaryDto[],
-  projectId: string
+  summaries: readonly WorkItemTypeListingDto[],
+  projectId: string,
 ): ProjectWorkspaceNavigation {
   const work: ProjectWorkspaceRegistryItem[] = [];
   const knowledge: ProjectWorkspaceRegistryItem[] = [];

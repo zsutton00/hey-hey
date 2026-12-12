@@ -11,7 +11,7 @@ import type {
   ProposalResponseDto,
 } from "../../api";
 import { projectCanonicalProposalGroupGraph } from "./canonicalProposalGroupGraph";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import {
   isCreateTaskUpdates,
   isWorkItemGraphProposal,
@@ -69,7 +69,7 @@ const ScreenControls: React.FC<
 /** The authored Diagram determines transitions; group dependencies only govern application. */
 export const ProposalGroupJourneyReview: React.FC<Props> = (props) => {
   const { group } = props;
-  const registry = useWorkItemTypes(group.organizationId, {
+  const registry = useWorkItemTypeDefinitions(group.organizationId, {
     projectId: group.projectId,
   });
   const definition = registry.workItemTypes.find(

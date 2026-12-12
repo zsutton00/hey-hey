@@ -1,7 +1,7 @@
 import type {
   TaskResponseDto,
-  WorkItemTypeDefinitionDto,
-  WorkItemTypeSummaryDto,
+  WorkItemTypeListingDefinitionDto,
+  WorkItemTypeListingDto,
 } from "@hey-hey/contracts/api";
 import { WorkStatus } from "@hey-hey/contracts/api";
 import { useWorkItems } from "@hey-hey/ui-common/data";
@@ -34,8 +34,8 @@ export type ExplorerWorkItemQueryState = {
 export interface ExplorerWorkItemQueryProps {
   organizationId: string;
   projectId: string;
-  definition: WorkItemTypeDefinitionDto;
-  effectiveSource: WorkItemTypeSummaryDto["effectiveSource"];
+  definition: WorkItemTypeListingDefinitionDto;
+  effectiveSource: WorkItemTypeListingDto["effectiveSource"];
   enabled: boolean;
   onStateChange: (typeKey: string, state: ExplorerWorkItemQueryState) => void;
 }
@@ -72,6 +72,7 @@ const OtherWorkItemQuery: React.FC<ExplorerWorkItemQueryProps> = ({
       ...getTypeSpecificFilters(definition.key),
       enabled,
       taskType: definition.key,
+      includeTrackedEntities: false,
       websocketsEnabled: false,
     },
   );

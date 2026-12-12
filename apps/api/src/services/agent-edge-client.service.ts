@@ -26,6 +26,7 @@ import { AgentEdgesService } from 'src/generated/graphs/api/agentEdges.service';
 import type { RelationshipType } from 'src/generated/graphs/model/relationshipType';
 import { OrganizationId, ProjectId } from 'src/types';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { AgentEdgeEventService } from 'src/services/agent-edge-events.service';
 import {
   workflowEdgeActionLabelSchema,
   workflowMessageOrderSchema,
@@ -76,6 +77,9 @@ function toCallerError(error: unknown): unknown {
     : new HttpException(data, status);
 }
 
+const isNotFound = (error: unknown): boolean =>
+  isAxiosError(error) && error.response?.status === 404;
+
 @Injectable()
 export class AgentEdgeClientService {
   private readonly logger = new Logger(AgentEdgeClientService.name);
@@ -83,6 +87,7 @@ export class AgentEdgeClientService {
   constructor(
     private readonly agentEdgesService: AgentEdgesService,
     private readonly prisma: PrismaService,
+    private readonly edgeEvents?: AgentEdgeEventService,
   ) {}
 
   private authHeaders(userToken: string) {
@@ -105,7 +110,16 @@ export class AgentEdgeClientService {
       projectId,
       [dto.sourceNodeId, dto.targetNodeId],
       materializationId,
-      () => this.createGraphEdge(organizationId, projectId, dto, userToken),
+      async () => {
+        const edge = await this.createGraphEdge(
+          organizationId,
+          projectId,
+          dto,
+          userToken,
+        );
+        await this.edgeEvents?.created(organizationId, projectId, edge);
+        return edge;
+      },
     );
   }
 
@@ -142,6 +156,12 @@ export class AgentEdgeClientService {
               offset,
             )),
           );
+        }
+
+        for (const { edge } of results) {
+          if (edge) {
+            await this.edgeEvents?.created(organizationId, projectId, edge);
+          }
         }
         return results;
       },
@@ -618,15 +638,40 @@ export class AgentEdgeClientService {
         (id): id is string => id !== undefined,
       ),
       materializationId,
-      () =>
-        this.updateGraphEdge(
+      async () => {
+        this.validateUpdateDto(dto);
+
+        // A reconnect moves the link off an endpoint whose views must refresh
+        // too, and Graph's answer only names the new endpoints.
+        const reconnects =
+          dto.sourceNodeId !== undefined || dto.targetNodeId !== undefined;
+        const previous = reconnects
+          ? await this.get(
+              organizationId,
+              projectId,
+              agentEdgeId,
+              userToken,
+            ).catch((error: unknown) => {
+              throw toCallerError(error);
+            })
+          : null;
+
+        const edge = await this.updateGraphEdge(
           organizationId,
           projectId,
           agentEdgeId,
           dto,
           userToken,
           expectedUpdatedAt,
-        ),
+        );
+        await this.edgeEvents?.updated(
+          organizationId,
+          projectId,
+          edge,
+          previous,
+        );
+        return edge;
+      },
     );
   }
 
@@ -638,8 +683,6 @@ export class AgentEdgeClientService {
     userToken: string,
     expectedUpdatedAt?: string,
   ): Promise<AgentEdge> {
-    this.validateUpdateDto(dto);
-
     this.logger.log('Updating agent edge', {
       agentEdgeId,
       type: dto.type,
@@ -683,16 +726,57 @@ export class AgentEdgeClientService {
       projectId,
       [],
       materializationId,
-      () =>
-        this.deleteGraphEdge(
+      async () => {
+        // Graph answers a delete with no body, so the link's endpoints are
+        // read first for the live event.
+        const removed = await this.findForDeletion(
+          organizationId,
+          projectId,
+          agentEdgeId,
+          userToken,
+        );
+
+        await this.deleteGraphEdge(
           organizationId,
           projectId,
           agentEdgeId,
           userToken,
           reason,
           expectedUpdatedAt,
-        ),
+        );
+
+        if (removed) {
+          await this.edgeEvents?.deleted(organizationId, projectId, removed);
+        }
+      },
     );
+  }
+
+  /**
+   * The link about to be deleted. Absent when it is already gone, as on a
+   * retried delete: Graph still answers that delete, and the view-refreshing
+   * event belonged to the attempt that removed it.
+   */
+  private async findForDeletion(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    agentEdgeId: string,
+    userToken: string,
+  ): Promise<AgentEdge | null> {
+    try {
+      return await this.get(organizationId, projectId, agentEdgeId, userToken);
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw toCallerError(error);
+      }
+
+      this.logger.warn('Deleting a link Graph no longer holds; no live event', {
+        organizationId,
+        projectId,
+        agentEdgeId,
+      });
+      return null;
+    }
   }
 
   private async deleteGraphEdge(

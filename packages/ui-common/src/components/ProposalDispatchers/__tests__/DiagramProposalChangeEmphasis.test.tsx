@@ -265,6 +265,9 @@ const renderProposal = (
 ) => {
   globalThis.mswServer.use(
     ...workItemHandlers(currentItems),
+    http.get("*/projects/:projectId/work-item-type-summaries", () =>
+      HttpResponse.json({ data: workItemTypes }),
+    ),
     http.get("*/projects/:projectId/work-item-types", () =>
       HttpResponse.json({ data: workItemTypes }),
     ),

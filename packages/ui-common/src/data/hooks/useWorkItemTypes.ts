@@ -5,6 +5,8 @@ import {
 import {
   useQuery as useTanStackQuery,
   useQueryClient,
+  type QueryKey,
+  type UseQueryOptions,
 } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import type {
@@ -15,6 +17,7 @@ import {
   filterWorkItemTypes,
   workItemTypeByKeyQueryOptions,
   workItemTypeCatalogQueryOptions,
+  workItemTypeListingQueryOptions,
 } from "../collections/workItemTypes";
 import { dataLayerQueryPolicy, shouldRetryOnMount } from "../query/queryPolicy";
 import { useCollectionQueryState } from "../query/useCollectionQueryState";
@@ -26,6 +29,8 @@ import type {
   EntityType,
   WorkItemTypeDefinitionDto,
   WorkItemTypeSummaryDto,
+  WorkItemTypeListingDto,
+  WorkItemTypeListingDefinitionDto,
   WorkItemTypeLifecycleStatus,
 } from "../../api";
 import {
@@ -38,27 +43,43 @@ import {
   type WorkItemTypeRelationshipIndex,
 } from "../workItemTypeRelationshipIndex";
 
-export interface UseWorkItemTypesOptions extends CollectionHookOptions<WorkItemTypeSummaryDto> {
+export interface UseWorkItemTypesOptions extends CollectionHookOptions<WorkItemTypeListingDto> {
   projectId?: string;
   status?: WorkItemTypeLifecycleStatus;
 }
 
-export interface UseWorkItemTypesReturn extends DataCollectionHookReturn<WorkItemTypeSummaryDto> {
+export interface UseWorkItemTypesReturn extends DataCollectionHookReturn<WorkItemTypeListingDto> {
+  workItemTypes: WorkItemTypeListingDto[];
+}
+
+export interface UseWorkItemTypeDefinitionsOptions extends CollectionHookOptions<WorkItemTypeSummaryDto> {
+  projectId?: string;
+  status?: WorkItemTypeLifecycleStatus;
+}
+
+export interface UseWorkItemTypeDefinitionsReturn extends DataCollectionHookReturn<WorkItemTypeSummaryDto> {
   workItemTypes: WorkItemTypeSummaryDto[];
 }
 
 const DISABLED_SCOPE = "__noop__";
-const NO_WORK_ITEM_TYPES: WorkItemTypeSummaryDto[] = [];
+const NO_ROWS: never[] = [];
 
-/**
- * Every consumer in a project shares the single catalog read. A `status`
- * option narrows that catalog through `select`; it never issues its own
- * request.
- */
-export function useWorkItemTypes(
+/** Shared behaviour of the two project-wide type reads. */
+function useProjectTypeRead<T extends { status: WorkItemTypeLifecycleStatus }>(
   organizationId: string | undefined,
-  options: UseWorkItemTypesOptions = {},
-): UseWorkItemTypesReturn {
+  options: {
+    projectId?: string;
+    status?: WorkItemTypeLifecycleStatus;
+    enabled?: boolean;
+    refetchOnMount?: boolean;
+    refetchOnWindowFocus?: boolean;
+    staleTimeMs?: number;
+  },
+  buildQueryOptions: (
+    organizationId: string,
+    projectId: string,
+  ) => UseQueryOptions<T[], Error, T[], QueryKey>,
+) {
   const {
     projectId,
     status,
@@ -70,29 +91,26 @@ export function useWorkItemTypes(
 
   const queryClient = useQueryClient();
   const isEnabled = enabled && !!organizationId && !!projectId;
-  const catalogOptions = useMemo(
+  const readOptions = useMemo(
     () =>
-      workItemTypeCatalogQueryOptions(
+      buildQueryOptions(
         organizationId || DISABLED_SCOPE,
         projectId || DISABLED_SCOPE,
       ),
-    [organizationId, projectId],
+    [buildQueryOptions, organizationId, projectId],
   );
   const staleTime = staleTimeMs ?? dataLayerQueryPolicy.staleTime;
   const select = useCallback(
-    (workItemTypes: WorkItemTypeSummaryDto[]) =>
-      filterWorkItemTypes(workItemTypes, { status }),
+    (rows: T[]) => filterWorkItemTypes(rows, { status }),
     [status],
   );
 
   const result = useTanStackQuery({
-    ...catalogOptions,
+    ...readOptions,
     enabled: isEnabled,
     staleTime,
     retryOnMount: shouldRetryOnMount(
-      isEnabled
-        ? queryClient.getQueryState(catalogOptions.queryKey)
-        : undefined,
+      isEnabled ? queryClient.getQueryState(readOptions.queryKey) : undefined,
       staleTime,
     ),
     ...(refetchOnMount ? { refetchOnMount: "always" as const } : {}),
@@ -103,16 +121,79 @@ export function useWorkItemTypes(
   });
   const queryState = useCollectionQueryState(
     result,
-    catalogOptions.queryKey,
+    readOptions.queryKey,
     isEnabled,
   );
 
-  const workItemTypes = result.data ?? NO_WORK_ITEM_TYPES;
+  const workItemTypes: T[] = result.data ?? NO_ROWS;
 
   return {
     ...queryState,
     workItemTypes,
     data: workItemTypes,
+  };
+}
+
+/**
+ * The project's types for listing, labelling and routing. Every consumer shares
+ * the single lightweight read; `status` narrows it through `select`.
+ */
+export function useWorkItemTypes(
+  organizationId: string | undefined,
+  options: UseWorkItemTypesOptions = {},
+): UseWorkItemTypesReturn {
+  return useProjectTypeRead<WorkItemTypeListingDto>(
+    organizationId,
+    options,
+    workItemTypeListingQueryOptions,
+  );
+}
+
+/**
+ * Every complete definition in the project, for screens that need sections or
+ * writing standards from several types at once.
+ */
+export function useWorkItemTypeDefinitions(
+  organizationId: string | undefined,
+  options: UseWorkItemTypeDefinitionsOptions = {},
+): UseWorkItemTypeDefinitionsReturn {
+  return useProjectTypeRead<WorkItemTypeSummaryDto>(
+    organizationId,
+    options,
+    workItemTypeCatalogQueryOptions,
+  );
+}
+
+export interface UseWorkItemTypeListingReturn {
+  workItemTypeListing: WorkItemTypeListingDto | undefined;
+  isFetched: boolean;
+  isReady: boolean;
+  error: Error | null;
+}
+
+/**
+ * One type's listing entry, answered from the shared listing. Use this where
+ * only identity, statuses or capabilities are shown, so that surfaces naming
+ * many types never request each definition.
+ */
+export function useWorkItemTypeListing(
+  organizationId: string | undefined,
+  projectId: string | undefined,
+  typeKey: string | undefined,
+): UseWorkItemTypeListingReturn {
+  const listing = useWorkItemTypes(organizationId, {
+    projectId,
+    enabled: !!typeKey,
+  });
+  const workItemTypeListing = listing.workItemTypes.find(
+    ({ definition }) => definition.key === typeKey,
+  );
+
+  return {
+    workItemTypeListing,
+    isFetched: listing.isFetched,
+    isReady: listing.isReady,
+    error: listing.error,
   };
 }
 
@@ -377,8 +458,8 @@ export function useWorkItemTypeByKey(
 }
 
 export interface UseWorkItemStatusVocabulariesReturn {
-  /** Each type's effective definition by type key; empty until the catalog loads. */
-  definitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  /** Each type's listed definition by type key; empty until the listing loads. */
+  definitions: ReadonlyMap<string, WorkItemTypeListingDefinitionDto>;
   /** Status filter choices for the given items, from their own types. */
   statusOptions: WorkItemStatusFilterOption[];
 }

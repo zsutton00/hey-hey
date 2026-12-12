@@ -5,21 +5,23 @@ import { useRelationshipMutationInvalidation } from "./relationshipMutationInval
 import type { FeatureTreeNode, UseFeatureTreeReturn } from "./useFeatureTree";
 import { useFeatureDocumentContent } from "./useFeatureDocumentContent";
 import { useWorkItemReferences } from "./useWorkItemReferences";
+import type { WorkItemSkeletonEntry } from "../collections/workItemReferences";
 
-const EMPTY_FEATURE_REFERENCES: readonly WorkItemReferenceDto[] = [];
+const EMPTY_FEATURE_REFERENCES: readonly WorkItemSkeletonEntry[] = [];
 
-/** Structural identity intentionally excludes hydrated sections and metadata. */
+/** One Feature of the project skeleton; it carries no sections or counts. */
 export interface FeatureHierarchyNode {
-  feature: Pick<WorkItemReferenceDto, "id" | "name" | "type"> & {
-    parentTaskId?: string | null;
-  };
+  feature: Pick<WorkItemReferenceDto, "id" | "name" | "type"> &
+    Omit<WorkItemSkeletonEntry, keyof WorkItemReferenceDto> & {
+      parentTaskId?: string | null;
+    };
   children: FeatureHierarchyNode[];
 }
 
 /** Tree-only metadata omits section keys: the list provider then loads no sections. */
 export function useFeatureTreePageData(
   organizationId: string,
-  projectId: string
+  projectId: string,
 ): UseFeatureTreeReturn {
   const hierarchy = useFeatureHierarchy(organizationId, projectId);
   const ids = [...hierarchy.nodes.keys()];
@@ -28,7 +30,7 @@ export function useFeatureTreePageData(
     projectId,
     ids,
     undefined,
-    "metadata"
+    "metadata",
   );
   const invalidateRelationships = useRelationshipMutationInvalidation();
   const [moves, setMoves] = useState(new Map<string, string | null>());
@@ -51,7 +53,7 @@ export function useFeatureTreePageData(
         next.delete(id);
         return next;
       }),
-    []
+    [],
   );
   const allFeatures = useMemo(
     () =>
@@ -69,14 +71,14 @@ export function useFeatureTreePageData(
           },
         ];
       }),
-    [hierarchy.nodes, entries, moves]
+    [hierarchy.nodes, entries, moves],
   );
   const roots = useMemo(() => {
     const nodes = new Map(
       allFeatures.map((feature) => [
         feature.id,
         { feature, children: [] as FeatureTreeNode[] },
-      ])
+      ]),
     );
     const result: FeatureTreeNode[] = [];
     for (const node of nodes.values()) {
@@ -120,7 +122,7 @@ export function useFeatureTreePageData(
         (parentId && descendantsMap.get(id)?.has(parentId))
       )
         throw new Error(
-          "Cannot move a feature into itself or its descendants."
+          "Cannot move a feature into itself or its descendants.",
         );
       clearError(id);
       setMoves((previous) => new Map(previous).set(id, parentId));
@@ -141,9 +143,15 @@ export function useFeatureTreePageData(
           });
         } else {
           setMoves((previous) =>
-            new Map(previous).set(id, result.task.parentTaskId ?? null)
+            new Map(previous).set(id, result.task.parentTaskId ?? null),
           );
-          invalidateRelationships({ entityType: "Task", operation: "update", sourceEntity: result.task, organizationId, projectId });
+          invalidateRelationships({
+            entityType: "Task",
+            operation: "update",
+            sourceEntity: result.task,
+            organizationId,
+            projectId,
+          });
         }
       } catch (error) {
         setMoves((previous) => {
@@ -154,8 +162,8 @@ export function useFeatureTreePageData(
         setErrorMap((previous) =>
           new Map(previous).set(
             id,
-            error instanceof Error ? error.message : "Unable to move feature."
-          )
+            error instanceof Error ? error.message : "Unable to move feature.",
+          ),
         );
         throw error;
       }
@@ -167,7 +175,7 @@ export function useFeatureTreePageData(
       organizationId,
       projectId,
       invalidateRelationships,
-    ]
+    ],
   );
   const failure = ids
     .map((id) => entries.get(id))
@@ -190,7 +198,7 @@ export function useFeatureTreePageData(
 }
 
 export function buildFeatureHierarchy(
-  references: readonly WorkItemReferenceDto[]
+  references: readonly WorkItemSkeletonEntry[],
 ) {
   const nodes = new Map<string, FeatureHierarchyNode>();
   for (const feature of references) {
@@ -242,7 +250,7 @@ export function useFeatureHierarchy(organizationId: string, projectId: string) {
     workItemType: "FEATURE",
   });
   const previous = useRef<
-    { scope: string; references: readonly WorkItemReferenceDto[] } | undefined
+    { scope: string; references: readonly WorkItemSkeletonEntry[] } | undefined
   >(undefined);
   const scope = `${organizationId}:${projectId}`;
   if (
@@ -305,7 +313,7 @@ type FeatureHierarchyNodes = ReadonlyMap<string, FeatureHierarchyNode>;
 
 export function getFeatureFromHierarchy(
   nodes: FeatureHierarchyNodes,
-  id: string
+  id: string,
 ): FeatureLookupEntry | undefined {
   const node = nodes.get(id);
   if (!node) return undefined;
@@ -318,14 +326,15 @@ export function getFeatureFromHierarchy(
 
 export function resolveFeatureAncestry(
   nodes: FeatureHierarchyNodes,
-  startId: string | null
+  startId: string | null,
 ): FeatureAncestry {
   const ancestors: FeatureAncestry["ancestors"] = [];
   const visited = new Set<string>();
   let currentId = startId;
   while (currentId) {
     const node = nodes.get(currentId);
-    if (!node || visited.has(currentId)) return { ancestors: [], complete: false };
+    if (!node || visited.has(currentId))
+      return { ancestors: [], complete: false };
     visited.add(currentId);
     ancestors.unshift({ id: node.feature.id, name: node.feature.name });
     currentId = node.feature.parentTaskId ?? null;
@@ -341,18 +350,18 @@ export function resolveFeatureAncestry(
 export function useFeatureLookup(organizationId: string, projectId: string) {
   const { nodes, isReady, isLoading } = useFeatureHierarchy(
     organizationId,
-    projectId
+    projectId,
   );
   const get = useCallback(
     (id: string) => getFeatureFromHierarchy(nodes, id),
-    [nodes]
+    [nodes],
   );
   const resolveAncestry = useCallback(
     (startId: string | null) => resolveFeatureAncestry(nodes, startId),
-    [nodes]
+    [nodes],
   );
   return useMemo(
     () => ({ isReady, isLoading, get, resolveAncestry }),
-    [isReady, isLoading, get, resolveAncestry]
+    [isReady, isLoading, get, resolveAncestry],
   );
 }

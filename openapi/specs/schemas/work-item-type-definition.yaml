@@ -2733,6 +2733,72 @@ WorkItemTypeSummaryDto:
     effectiveSource:
       $ref: "#/WorkItemTypeEffectiveSource"
 
+WorkItemTypeListingDefinitionDto:
+  type: object
+  additionalProperties: false
+  description: >
+    The part of a type definition needed to list, label and route types. It
+    omits content sections, agent guidance and writing standards; read the
+    type by key for the complete definition.
+  required:
+    - key
+    - name
+    - role
+    - statuses
+  properties:
+    key:
+      type: string
+    name:
+      type: string
+    role:
+      $ref: "#/WorkItemTypeRole"
+    iconKey:
+      $ref: "#/WorkItemIconKey"
+    colorKey:
+      $ref: "#/WorkItemColorKey"
+    description:
+      type: string
+      nullable: true
+    statuses:
+      type: array
+      items:
+        $ref: "#/WorkItemTypeStatus"
+    allowedParentTypes:
+      type: array
+      items:
+        $ref: "#/WorkItemTypeKey"
+    allowedParentEntityTypes:
+      type: array
+      items:
+        $ref: "./common.yaml#/EntityType"
+    tracking:
+      $ref: "#/WorkItemTypeTracking"
+    capabilities:
+      $ref: "#/WorkItemTypeCapabilities"
+
+WorkItemTypeListingDto:
+  type: object
+  additionalProperties: false
+  description: One project-effective type in the lightweight type listing.
+  required:
+    - id
+    - definition
+    - status
+    - projectId
+    - effectiveSource
+  properties:
+    id:
+      type: string
+      format: uuid
+    definition:
+      $ref: "#/WorkItemTypeListingDefinitionDto"
+    status:
+      $ref: "#/WorkItemTypeLifecycleStatus"
+    projectId:
+      $ref: "./common.yaml#/ProjectId"
+    effectiveSource:
+      $ref: "#/WorkItemTypeEffectiveSource"
+
 WorkItemTypeCanonicalComparisonDto:
   type: object
   additionalProperties: false

@@ -24,6 +24,7 @@ import type {
   MessageFieldsFragment,
   WorkItemEdgeFieldsFragment,
   WorkItemPartsFragment,
+  WorkItemTrackedEntityFieldsFragment,
   WorkItemReferenceFieldsFragment,
 } from "../../graphql/generated/graphql";
 
@@ -118,6 +119,10 @@ export const statusMeaningName = (
   meaning: RestStatusMeaning,
 ): GraphQLStatusMeaning => graphQLEnumName(RestStatusMeaning, meaning);
 
+/** The REST value of a GraphQL edge type name. */
+export const edgeTypeValue = (name: EdgeType): AgentEdgeType =>
+  toRestEnumValue(AgentEdgeType, name) as AgentEdgeType;
+
 export const endpointEntityTypeName = (
   type: AgentEdgeEndpointEntityType,
 ): EntityType => graphQLEnumName(AgentEdgeEndpointEntityType, type);
@@ -163,6 +168,20 @@ export const toEdgeResponse = (
   } as unknown as AgentEdgeResponseDto;
 };
 
+export const toTrackedEntityResponse = (
+  entity: WorkItemTrackedEntityFieldsFragment,
+) =>
+  scalarsOf(
+    {
+      targetEntityId: entity.entityId,
+      targetEntityType: entity.entityType,
+      title: entity.name,
+      status: entity.status,
+      dueDate: entity.dueDate,
+    },
+    ["dueDate"],
+  );
+
 /** The REST work-item record for a node read with any combination of parts. */
 export const toWorkItemResponse = (
   node: WorkItemPartsFragment,
@@ -188,20 +207,7 @@ export const toWorkItemResponse = (
       ? { serviceRelations: serviceRelations.map((r) => scalarsOf(r)) }
       : {}),
     ...(trackedEntities
-      ? {
-          trackedEntities: trackedEntities.map((entity) =>
-            scalarsOf(
-              {
-                targetEntityId: entity.entityId,
-                targetEntityType: entity.entityType,
-                title: entity.name,
-                status: entity.status,
-                dueDate: entity.dueDate,
-              },
-              ["dueDate"],
-            ),
-          ),
-        }
+      ? { trackedEntities: trackedEntities.map(toTrackedEntityResponse) }
       : {}),
     ...(trackedWorkSummary
       ? { trackedWorkSummary: scalarsOf(trackedWorkSummary) }

@@ -35,27 +35,38 @@ vi.mock("../../../clients/serviceClients", () => ({
   proposalsClient: { getProposalReconciliation: vi.fn() },
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => {
-  const typeDefinition = {
-    ...definition,
-    statuses: legacyStatuses([]),
-  } satisfies WorkItemTypeDefinitionDto;
-  const workItemTypes = [{ definition: typeDefinition }];
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => {
+    const typeDefinition = {
+      ...definition,
+      statuses: legacyStatuses([]),
+    } satisfies WorkItemTypeDefinitionDto;
+    const workItemTypes = [{ definition: typeDefinition }];
 
-  return {
-    useWorkItemTypes: () => ({ workItemTypes, isLoading: false, error: null }),
-    useWorkItemTypeTrackingEligibility: () => ({
-      isAllowed: false,
-      isReady: true,
-      isLoading: false,
-      error: null,
-    }),
-    useWorkItemTypeByKey: () => ({
-      workItemTypeDefinition: typeDefinition,
-      isLoading: false,
-      error: null,
-    }),
+    return {
+      useWorkItemTypes: () => ({
+        workItemTypes,
+        isLoading: false,
+        error: null,
+      }),
+      useWorkItemTypeTrackingEligibility: () => ({
+        isAllowed: false,
+        isReady: true,
+        isLoading: false,
+        error: null,
+      }),
+      useWorkItemTypeByKey: () => ({
+        workItemTypeDefinition: typeDefinition,
+        isLoading: false,
+        error: null,
+      }),
+    };
   };
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
 });
 
 vi.mock("../../../data/hooks/useWorkItemTypeLifecycle", () => ({

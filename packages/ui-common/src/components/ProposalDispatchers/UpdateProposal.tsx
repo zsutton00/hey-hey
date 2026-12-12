@@ -33,7 +33,7 @@ import { ProposalPresentationContext } from "./ProposalPresentationContext";
 import { WorkItemTypeLifecycleRenderer } from "./WorkItemTypeLifecycleRenderer";
 import { useMarkWorkItemTypeDataStale } from "../../data/hooks/useWorkItemTypeLifecycle";
 import { WorkItemGraphProposalRenderer } from "./WorkItemGraphProposalRenderer";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { RejectedProposalCard } from "./RejectedProposalCard";
 import { EdgeOnlyUpdateRenderer } from "./EdgeOnlyUpdateRenderer";
 import { isEdgeOnlyUpdateProposal } from "./types";
@@ -79,7 +79,7 @@ export const UpdateProposal: React.FC<UpdateProposalProps> = ({
     workItemTypes,
     isLoading: workItemTypesLoading,
     error: workItemTypesError,
-  } = useWorkItemTypes(organizationId, { projectId });
+  } = useWorkItemTypeDefinitions(organizationId, { projectId });
   const workItemTypeDefinitionsByKey = useMemo(
     () =>
       new Map<string, WorkItemTypeDefinitionDto>(

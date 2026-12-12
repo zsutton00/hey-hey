@@ -10,7 +10,10 @@ import {
   TrackedEntityResolver,
   WorkItemGraphReferenceResolver,
 } from '../entity-ref.resolver';
-import { WorkItemResolver } from '../work-item.resolver';
+import {
+  WorkItemReferenceResolver,
+  WorkItemResolver,
+} from '../work-item.resolver';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 const PROJECT = '22222222-2222-4222-8222-222222222222';
@@ -52,6 +55,7 @@ describe('WorkItemResolver', () => {
     getGraphAggregates: jest.fn(),
     findHierarchyByOrganization: jest.fn(),
     findReferences: jest.fn(),
+    findReferenceColumns: jest.fn(),
   };
 
   const query = async (body: string) => {
@@ -76,6 +80,7 @@ describe('WorkItemResolver', () => {
       ],
       providers: [
         WorkItemResolver,
+        WorkItemReferenceResolver,
         EntityRefResolver,
         TrackedEntityResolver,
         WorkItemGraphReferenceResolver,
@@ -119,6 +124,27 @@ describe('WorkItemResolver', () => {
       false,
       TOKEN,
     );
+  });
+
+  it('resolves the parent, and null for one that is not readable', async () => {
+    const parentId = SECOND;
+    taskService.findOneByOrganization.mockResolvedValue(
+      workItem({ parentTaskId: parentId }),
+    );
+    taskService.findAllByOrganizationForAdapter.mockResolvedValueOnce([
+      workItem({ id: parentId, type: 'PLAN_STAGE' }),
+    ]);
+    const parentQuery = `{ workItem(id: "${ITEM}") { parent { id type } } }`;
+
+    const found = await query(parentQuery);
+    expect(found.data.workItem.parent).toEqual({
+      id: parentId,
+      type: 'PLAN_STAGE',
+    });
+
+    taskService.findAllByOrganizationForAdapter.mockResolvedValueOnce([]);
+    const absent = await query(parentQuery);
+    expect(absent.data.workItem.parent).toBeNull();
   });
 
   it('never returns a work item from another project', async () => {
@@ -634,6 +660,49 @@ describe('WorkItemResolver', () => {
         'competitor',
         2,
         500,
+      );
+    });
+
+    it('reads display columns once for all references, only when selected', async () => {
+      taskService.findReferences.mockResolvedValue({
+        items: [page.items[0], { ...page.items[0], id: SECOND }],
+        pagination: { ...page.pagination, total: 2 },
+      });
+      const columns = {
+        status: 'RESEARCHING',
+        priority: null,
+        tag: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      };
+      // The second item was removed while the query ran.
+      taskService.findReferenceColumns.mockResolvedValue(
+        new Map([[ITEM, columns]]),
+      );
+
+      await query(`{ allWorkItemReferences(type: "competitor") { id name } }`);
+      expect(taskService.findReferenceColumns).not.toHaveBeenCalled();
+
+      const body = await query(
+        `{ allWorkItemReferences(type: "competitor") { id status priority tag createdAt updatedAt } }`,
+      );
+
+      expect(body.data.allWorkItemReferences).toEqual([
+        { id: ITEM, ...columns },
+        {
+          id: SECOND,
+          status: null,
+          priority: null,
+          tag: null,
+          createdAt: null,
+          updatedAt: null,
+        },
+      ]);
+      expect(taskService.findReferenceColumns).toHaveBeenCalledTimes(1);
+      expect(taskService.findReferenceColumns).toHaveBeenCalledWith(
+        ORG,
+        PROJECT,
+        [ITEM, SECOND],
       );
     });
 

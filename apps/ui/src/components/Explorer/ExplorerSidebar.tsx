@@ -14,8 +14,8 @@ import {
   type ProjectResponseDto,
   type ServiceDto,
   type TaskResponseDto,
-  type WorkItemTypeDefinitionDto,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDefinitionDto,
+  type WorkItemTypeListingDto,
 } from "@hey-hey/contracts/api";
 import {
   hasDemoSandboxSession,
@@ -96,8 +96,8 @@ type ExplorerTaskDto = Pick<
  */
 function workItemToNode(
   workItem: ExplorerTaskDto,
-  definition: WorkItemTypeDefinitionDto,
-  effectiveSource: WorkItemTypeSummaryDto["effectiveSource"],
+  definition: WorkItemTypeListingDefinitionDto,
+  effectiveSource: WorkItemTypeListingDto["effectiveSource"],
 ): ExplorerNode {
   const isFeature = definition.key === WORK_ITEM_TYPE_KEYS.Feature;
   const isTest = isBuiltInTestType(definition.key, effectiveSource);

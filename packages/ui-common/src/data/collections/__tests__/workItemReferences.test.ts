@@ -6,7 +6,6 @@ import {
 } from "../../../api";
 import { FakeWorkItemServer } from "../../../test/workItemGraphQL";
 import {
-  WORK_ITEM_REFERENCE_CACHE_AGE_MS,
   workItemReferencePageRead,
   workItemReferencesRead,
 } from "../workItemReferences";
@@ -55,13 +54,12 @@ describe("work-item reference reads", () => {
     expect(references?.map((reference) => reference.id)).toEqual(
       contracts.map((contract) => contract.id),
     );
-    expect(references?.[1]).toEqual({
+    expect(references?.[1]).toMatchObject({
       id: "contract-2",
       name: "Promise 2",
       type: "CONTRACT",
       parentTaskId: "contract-1",
     });
-    expect(WORK_ITEM_REFERENCE_CACHE_AGE_MS).toBe(24 * 60 * 60 * 1000);
   });
 
   it("reads one filtered page without dropping its pagination", async () => {

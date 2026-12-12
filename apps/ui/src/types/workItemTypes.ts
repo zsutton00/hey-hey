@@ -2,7 +2,8 @@ import {
   WorkItemTypeRole,
   type WorkItemTypeCapabilities,
   type WorkItemTypeDefinitionDto,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 
 export type WorkItemSectionSelection =
@@ -54,11 +55,11 @@ export const getWorkItemTypeLabel = (type: string): string | undefined =>
   WORK_ITEM_TYPE_LABELS[type as KnownWorkItemType];
 
 export const getWorkItemTypeDisplayName = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): string | undefined => definition?.name.trim() || undefined;
 
 export const getWorkItemTypePluralDisplayName = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): string | undefined => {
   const name = getWorkItemTypeDisplayName(definition);
   if (!name) return undefined;
@@ -82,8 +83,8 @@ export const getWorkItemTypePluralDisplayName = (
 };
 
 export const indexWorkItemTypeDefinitions = (
-  summaries: readonly WorkItemTypeSummaryDto[],
-): ReadonlyMap<string, WorkItemTypeDefinitionDto> =>
+  summaries: readonly WorkItemTypeListingDto[],
+): ReadonlyMap<string, WorkItemTypeListingDefinitionDto> =>
   new Map(
     summaries.map((summary) => [summary.definition.key, summary.definition]),
   );
@@ -94,9 +95,9 @@ export const indexWorkItemTypeDefinitions = (
  * being consumed. Missing project context and legacy global rows fail closed.
  */
 export const selectActiveWorkItemTypeDefinitions = (
-  summaries: readonly WorkItemTypeSummaryDto[],
+  summaries: readonly WorkItemTypeListingDto[],
   projectId?: string,
-): ReadonlyMap<string, WorkItemTypeDefinitionDto> =>
+): ReadonlyMap<string, WorkItemTypeListingDefinitionDto> =>
   new Map(
     summaries
       .filter(
@@ -135,23 +136,23 @@ type BooleanWorkItemTypeCapability = {
 }[keyof WorkItemTypeCapabilities];
 
 const hasWorkItemTypeCapability = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
   capability: BooleanWorkItemTypeCapability,
 ): boolean => definition?.capabilities?.[capability] === true;
 
 export const workItemTypeSurfacesLifecycleScalars = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): boolean => hasWorkItemTypeCapability(definition, "planEligible");
 
 export const workItemTypeOffersStatusChoice = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): boolean => (definition?.statuses.length ?? 0) > 1;
 
 export const canWorkItemTypeOwnAgentSessions = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): boolean => definition?.role === WorkItemTypeRole.WorkItem;
 
 /** Knowledge items have versions of their own; tasks and bugs are what other items' revisions wait on. */
 export const workItemTypeListsOwnVersions = (
-  definition: WorkItemTypeDefinitionDto | undefined,
+  definition: WorkItemTypeListingDefinitionDto | undefined,
 ): boolean => definition?.role !== WorkItemTypeRole.WorkItem;

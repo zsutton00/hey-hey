@@ -59,6 +59,7 @@ import {
   WebSocketAgentSessionOutputAttentionChangedEvent,
   WebSocketProposalApprovedEvent,
   WebSocketProposalGroupLifecycleEvent,
+  WebSocketEdgeChangedEvent,
   WebSocketAuthRequest,
   WebSocketAuthResponse,
   WebSocketJoinRoomRequest,
@@ -3116,6 +3117,13 @@ export class WebsocketGateway
       this.server
         .to(`project:${event.projectId}`)
         .emit('proposal_group.lifecycle', event);
+    });
+  }
+
+  /** Link changes go to the project room, which only project members join. */
+  public emitEdgeChanged(event: WebSocketEdgeChangedEvent): void {
+    this.bufferOrEmit(() => {
+      this.server.to(`project:${event.projectId}`).emit(event.type, event);
     });
   }
 

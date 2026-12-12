@@ -33,11 +33,9 @@ const {
   mockCreateTask,
   mockInteractionComponent,
   mockNewTaskModal,
-  mockUseTaskHierarchy,
-  mockUseWorkItem,
+  mockUseWorkItemPage,
 } = vi.hoisted(() => ({
-  mockUseTaskHierarchy: vi.fn(),
-  mockUseWorkItem: vi.fn(),
+  mockUseWorkItemPage: vi.fn(),
   mockChildTabsLogInfo: vi.fn(),
   mockChildTabsLogWarn: vi.fn(),
   mockUpdateTask: vi.fn(),
@@ -284,102 +282,105 @@ let mockVisibleChildren: TaskResponseDto[] = [];
 
 let mockVersionsCount = 0;
 
-vi.mock("@hey-hey/ui-common/data", () => ({
-  useProposals: () => ({ pagination: { total: mockVersionsCount } }),
-  useWorkItemStatusVocabularies: () => ({
-    definitions: new Map(),
-    statusOptions: [],
-  }),
-  usePlatformAdminAccess: () => ({
-    isPlatformAdmin: mockIsPlatformAdmin,
-    isResolved: true,
-  }),
-  // Cached hierarchy unavailable, so pages use the server-derived ancestry.
-  useFeatureLookup: () => ({
-    isReady: false,
-    isLoading: false,
-    get: () => undefined,
-    resolveAncestry: () => ({ ancestors: [], complete: false }),
-  }),
-  useFullEntityContext: () => ({
-    data: null,
-    isLoading: false,
-    isFetched: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-  useInitiative: () => ({
-    data: { id: "initiative-1", name: "Initiative" },
-    isLoading: false,
-    error: null,
-  }),
-  useProject: () => ({
-    data: { id: "project-1", name: "Project" },
-  }),
-  useTaskHierarchy: (...args: unknown[]) => {
-    mockUseTaskHierarchy(...args);
-    return {
-      hierarchy: {
-        task: mockHierarchyTask,
-        parent: mockHierarchyParent,
-        children: [],
-      },
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => {
+  const { withTypeReadMocks } =
+    await import("../../../../../packages/ui-common/src/test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useProposals: () => ({ pagination: { total: mockVersionsCount } }),
+    useWorkItemStatusVocabularies: () => ({
+      definitions: new Map(),
+      statusOptions: [],
+    }),
+    usePlatformAdminAccess: () => ({
+      isPlatformAdmin: mockIsPlatformAdmin,
+      isResolved: true,
+    }),
+    // Cached hierarchy unavailable, so pages use the server-derived ancestry.
+    useFeatureLookup: () => ({
+      isReady: false,
+      isLoading: false,
+      get: () => undefined,
+      resolveAncestry: () => ({ ancestors: [], complete: false }),
+    }),
+    useFullEntityContext: () => ({
+      data: null,
+      isLoading: false,
+      isFetched: false,
+      error: null,
+      refetch: vi.fn(),
+    }),
+    useInitiative: () => ({
+      data: { id: "initiative-1", name: "Initiative" },
       isLoading: false,
       error: null,
-    };
-  },
-  useWorkItem: (...args: unknown[]) => {
-    mockUseWorkItem(...args);
-    return {
-      workItem: mockWorkItemTask,
-      refetch: vi.fn(),
-    };
-  },
-  useWorkItemTypeByKey: () => ({
-    workItemTypeDefinition: mockWorkItemTypeDefinition,
-    isLoading: false,
-    isFetched: true,
-    error: null,
-  }),
-  useAllowedChildWorkItemTypes: (
-    _organizationId: string,
-    projectId: string,
-    parentType: string,
-  ) => ({
-    workItemTypes: mockWorkItemTypes,
-    isLoading: !mockWorkItemTypesFetched,
-    isFetched: mockWorkItemTypesFetched,
-    isReady: mockWorkItemTypesFetched,
-    error: null,
-    allowedChildTypes: mockWorkItemTypesFetched
-      ? mockWorkItemTypes
-          .filter(
-            ({ definition, projectId: definitionProjectId, status }) =>
-              definitionProjectId === projectId &&
-              status === "ACTIVE" &&
-              definition.allowedParentTypes?.includes(parentType) === true,
-          )
-          .map(({ definition }) => definition.key)
-      : undefined,
-  }),
-  useWorkItemTypes: () => ({
-    workItemTypes: mockWorkItemTypes,
-    isLoading: !mockWorkItemTypesFetched,
-    isFetched: mockWorkItemTypesFetched,
-    error: null,
-  }),
-  useWorkItems: (...args: unknown[]) => {
-    mockUseWorkItems(...args);
-    return {
-      createTask: mockCreateTask,
-      remove: vi.fn(),
-      workItems: mockVisibleChildren,
-    };
-  },
-  useWorkItemUpdateMethods: () => ({
-    updateTask: mockUpdateTask,
-  }),
-}));
+    }),
+    useProject: () => ({
+      data: { id: "project-1", name: "Project" },
+    }),
+    useWorkItemPage: (...args: unknown[]) => {
+      mockUseWorkItemPage(...args);
+      return {
+        task: mockHierarchyTask,
+        parent: mockHierarchyParent,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      };
+    },
+    useWorkItemTypeByKey: (_org: string, _project: string, key?: string) => ({
+      workItemTypeDefinition:
+        mockWorkItemTypes.find(
+          ({ definition }) =>
+            definition.key === key && key !== mockWorkItemTypeDefinition?.key,
+        )?.definition ?? mockWorkItemTypeDefinition,
+      isLoading: false,
+      isFetched: true,
+      error: null,
+    }),
+    useAllowedChildWorkItemTypes: (
+      _organizationId: string,
+      projectId: string,
+      parentType: string,
+    ) => ({
+      workItemTypes: mockWorkItemTypes,
+      isLoading: !mockWorkItemTypesFetched,
+      isFetched: mockWorkItemTypesFetched,
+      isReady: mockWorkItemTypesFetched,
+      error: null,
+      allowedChildTypes: mockWorkItemTypesFetched
+        ? mockWorkItemTypes
+            .filter(
+              ({ definition, projectId: definitionProjectId, status }) =>
+                definitionProjectId === projectId &&
+                status === "ACTIVE" &&
+                definition.allowedParentTypes?.includes(parentType) === true,
+            )
+            .map(({ definition }) => definition.key)
+        : undefined,
+    }),
+    useWorkItemTypes: () => ({
+      workItemTypes: mockWorkItemTypes,
+      isLoading: !mockWorkItemTypesFetched,
+      isFetched: mockWorkItemTypesFetched,
+      error: null,
+    }),
+    useWorkItems: (...args: unknown[]) => {
+      mockUseWorkItems(...args);
+      return {
+        createTask: mockCreateTask,
+        remove: vi.fn(),
+        workItems: mockVisibleChildren,
+      };
+    },
+    useWorkItemUpdateMethods: () => ({
+      updateTask: mockUpdateTask,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("@hey-hey/ui-common/data"),
+  );
+});
 
 vi.mock("@hey-hey/ui-common/hooks", () => ({
   useUserIdentity: () => ({
@@ -801,21 +802,12 @@ describe("TaskPage data debug tab", () => {
     expect(screen.queryByTestId("task-detail-sidebar")).not.toBeInTheDocument();
   });
 
-  it("re-reads its own task and hierarchy each time the page opens", () => {
+  it("reads its item through the router's page read without forcing another", () => {
     renderTaskPage("/projects/project-1/initiatives/initiative-1/tasks/task-1");
 
-    expect(mockUseTaskHierarchy).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      "task-1",
-      expect.objectContaining({ refetchOnMount: true }),
-    );
-    expect(mockUseWorkItem).toHaveBeenCalledWith(
-      expect.anything(),
-      "task",
-      "task-1",
-      expect.objectContaining({ refetchOnMount: true }),
-    );
+    for (const call of mockUseWorkItemPage.mock.calls) {
+      expect(call).toEqual([expect.anything(), expect.anything(), "task-1"]);
+    }
   });
 
   it("keeps ordinary work-item context expanded initially", () => {

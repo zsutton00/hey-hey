@@ -13,9 +13,16 @@ vi.mock("../../../clients/serviceClients", () => ({
     createProposalReconciliationCandidate: vi.fn(),
   },
 }));
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({ workItemTypes: [], isLoading: false }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({ workItemTypes: [], isLoading: false }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 vi.mock("../../../data/hooks/useInvalidateProposalReview", () => ({
   useInvalidateProposalReview: () => vi.fn().mockResolvedValue(undefined),
 }));

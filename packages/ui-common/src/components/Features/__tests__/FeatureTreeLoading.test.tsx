@@ -2,15 +2,13 @@ import { beforeEach as beforeEachWorkItemRead } from "vitest";
 import { unifiedApiClient as workItemRestClient } from "../../../clients/serviceClients";
 import { workItemHandlersFromClient } from "../../../test/workItemGraphQLHandlers";
 import React from "react";
+import { http, HttpResponse } from "msw";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskSource, WorkStatus, type TaskResponseDto } from "../../../api";
-import {
-  entityContextClient,
-  unifiedApiClient,
-} from "../../../clients/serviceClients";
+import { unifiedApiClient } from "../../../clients/serviceClients";
 import { PathServiceProvider } from "../../../contexts";
 import type { PathService } from "../../../services/webPathService";
 import { FeatureTreeVisualization } from "../FeatureTreeVisualization";
@@ -21,9 +19,6 @@ vi.mock("../../../clients/serviceClients", () => ({
     getTasks: vi.fn(),
     listWorkItemReferences: vi.fn(),
     updateTask: vi.fn(),
-  },
-  entityContextClient: {
-    getEntityContext: vi.fn(),
   },
 }));
 
@@ -95,13 +90,21 @@ describe("FeatureTreeVisualization loading presentation", () => {
 
   it("keeps one plain loading state mounted until the hierarchy and relationship reads are ready", async () => {
     const featureRead = createDeferred<unknown>();
-    const contextRead = createDeferred<unknown>();
+    const contextRead = createDeferred<void>();
+    globalThis.mswServer.use(
+      http.post("*/graphql", async ({ request }) => {
+        const { operationName } = (await request.clone().json()) as {
+          operationName: string;
+        };
+        // Held until released, then answered by the shared fakes.
+        if (operationName === "GetRelatedFeatures") {
+          await contextRead.promise;
+        }
+      }),
+    );
     mockFeatureMetadata([makeFeature("feature-1", "Ready Feature")]);
     vi.mocked(unifiedApiClient.listWorkItemReferences).mockReturnValue(
       featureRead.promise as never,
-    );
-    vi.mocked(entityContextClient.getEntityContext).mockReturnValue(
-      contextRead.promise as never,
     );
 
     renderTree("feature-1");
@@ -130,9 +133,7 @@ describe("FeatureTreeVisualization loading presentation", () => {
     expect(screen.queryByText("Ready Feature")).not.toBeInTheDocument();
 
     await act(async () => {
-      contextRead.resolve({
-        data: { data: { featureHierarchy: [] } },
-      });
+      contextRead.resolve();
       await contextRead.promise;
     });
 
@@ -163,8 +164,17 @@ describe("FeatureTreeVisualization loading presentation", () => {
       referencesResponse([feature]) as never,
     );
     mockFeatureMetadata([feature]);
-    vi.mocked(entityContextClient.getEntityContext).mockRejectedValue(
-      new Error("Relationship read failed"),
+    globalThis.mswServer.use(
+      http.post("*/graphql", async ({ request }) => {
+        const { operationName } = (await request.clone().json()) as {
+          operationName: string;
+        };
+        if (operationName === "GetRelatedFeatures") {
+          return HttpResponse.json({
+            errors: [{ message: "Relationship read failed" }],
+          });
+        }
+      }),
     );
 
     renderTree("feature-1");

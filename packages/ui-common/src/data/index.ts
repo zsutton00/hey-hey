@@ -8,10 +8,7 @@ export * from "./hooks/useAccountDefaultOrganization";
 export { isInitiative, isTask } from "./collections/workItems";
 export type { WorkItemResponseDto } from "./collections/workItems";
 export * from "./featureReferenceIndex";
-export {
-  workItemReferencesRead,
-  WORK_ITEM_REFERENCE_CACHE_AGE_MS,
-} from "./collections/workItemReferences";
+export { workItemReferencesRead } from "./collections/workItemReferences";
 export type {
   WorkItemReferenceDto,
   WorkItemReferenceScope,
@@ -231,3 +228,6 @@ export {
 } from "./hooks/useVisualArtifacts";
 
 export { openItemsApiKey } from "./openItemsMapping";
+export { useWorkItemPage, useVisualChildren } from "./hooks/useWorkItemPage";
+export { useRelatedWorkItemRecords } from "./hooks/useRelatedWorkItemRecords";
+export type { WorkItemPageParent } from "./collections/workItemPage";

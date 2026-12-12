@@ -15,7 +15,7 @@ import {
   type ProposalReconciliationState,
 } from "../../api";
 import { useMentionEntitySearch } from "../../data/hooks/useMentionEntitySearch";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { ScopedResolutionEditor } from "./ScopedResolutionEditor";
 import { ManualGraphResolutionEditor } from "./ManualGraphResolutionEditor";
 import { isFutureProposal } from "../ProposalDispatchers/futureAsUpdate";
@@ -56,7 +56,7 @@ export function ManualReconciliationEditor({
     workItemTypes,
     isLoading,
     error: registryError,
-  } = useWorkItemTypes(proposal.organizationId, {
+  } = useWorkItemTypeDefinitions(proposal.organizationId, {
     projectId: proposal.projectId,
   });
   const { searchEntities } = useMentionEntitySearch(

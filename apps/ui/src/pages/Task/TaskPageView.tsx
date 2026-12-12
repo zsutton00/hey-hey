@@ -29,6 +29,7 @@ import {
   type PlanContextEntryDto,
   type TaskResponseDto,
   type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 import {
   CapsuleAction,
@@ -51,6 +52,7 @@ import { TrackingProvider } from "@hey-hey/ui-common/context";
 import {
   useProposals,
   useWorkItemStatusVocabularies,
+  type WorkItemPageParent,
 } from "@hey-hey/ui-common/data";
 import { createNavigationLineageEntry, type Stable } from "@hey-hey/ui-common";
 import { WebPathService } from "@hey-hey/ui-common/services";
@@ -131,18 +133,24 @@ export interface TaskPageViewProps {
 
   // task data
   task: TaskResponseDto;
-  parent: TaskResponseDto | null | undefined;
+  parent: WorkItemPageParent | null | undefined;
   children: TaskResponseDto[];
   project: { id: string; name?: string } | null | undefined;
-  taskWithServiceRelations: TaskResponseDto | null;
   taskServiceIds: string[];
   workItemTypeDefinition?: WorkItemTypeDefinitionDto;
   /** The effective type is the built-in Test type, not a project type that reuses its key. */
   isBuiltInTest: boolean;
-  activeChildTypeDefinition?: WorkItemTypeDefinitionDto;
+  activeChildTypeDefinition?: WorkItemTypeListingDefinitionDto;
+  newChildSectionSelection: WorkItemSectionSelection;
   workItemSectionSelection: WorkItemSectionSelection;
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
-  activeWorkItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
+  activeWorkItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
 
   // capability flags / loading
   isPlatformAdmin: boolean;
@@ -224,11 +232,11 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   parent,
   children,
   project,
-  taskWithServiceRelations,
   taskServiceIds,
   workItemTypeDefinition,
   isBuiltInTest,
   activeChildTypeDefinition,
+  newChildSectionSelection,
   workItemSectionSelection,
   workItemTypeDefinitions,
   activeWorkItemTypeDefinitions,
@@ -285,7 +293,6 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   const isTestLayout = isLeafTest || isSuiteTest;
   const showsTestRuns = isTestLayout && !isPreviewPresentation;
 
-  const activeTask = taskWithServiceRelations ?? task;
   const isTypeDefinitionResolved =
     workItemSectionSelection.status === "resolved" &&
     workItemTypeDefinition?.key === task.type;
@@ -562,7 +569,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
           <SetReadyActionCapsule
             organizationId={organizationId}
             projectId={projectId}
-            task={activeTask}
+            task={task}
             pulse
           />
         )}
@@ -672,7 +679,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       organizationId={organizationId}
                       projectId={projectId}
                       taskServices={
-                        surfacesLifecycleScalars && taskWithServiceRelations
+                        surfacesLifecycleScalars
                           ? {
                               serviceIds: taskServiceIds,
                               onChange: onTaskServicesChange,
@@ -1002,10 +1009,10 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       organizationId={organizationId}
                       projectId={projectId}
                       taskId={taskId}
-                      taskType={activeTask.type}
+                      taskType={task.type}
                       relatedEntities={relatedEntities}
-                      taskName={activeTask.name}
-                      taskStatus={activeTask.status}
+                      taskName={task.name}
+                      taskStatus={task.status}
                       initiativeId={initiativeId}
                       onTaskStatusChange={onStatusChange}
                       loading={!organizationId}
@@ -1168,15 +1175,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
               onSubmit={onSubmitNewTask}
               isLoading={isCreatingChildTask}
               initiativeId={initiativeId}
-              sectionSelection={
-                activeChildTypeKey && selectedChildTypeDefinition
-                  ? {
-                      status: "resolved",
-                      typeKey: activeChildTypeKey,
-                      sections: selectedChildTypeDefinition.sections,
-                    }
-                  : { status: "unavailable", reason: "unresolved" }
-              }
+              sectionSelection={newChildSectionSelection}
             />
           )}
           <Dialog
