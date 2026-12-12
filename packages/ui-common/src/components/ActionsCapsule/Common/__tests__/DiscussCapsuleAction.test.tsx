@@ -101,6 +101,12 @@ vi.mock("../../../../data/hooks/useWorkItem", () => ({
   useWorkItem: vi.fn(() => mockWorkItemState.current),
 }));
 
+const mockFetchGoalTrackedEntities = vi.hoisted(() => vi.fn(async () => []));
+
+vi.mock("../../../../data/hooks/useFetchGoalTrackedEntities", () => ({
+  useFetchGoalTrackedEntities: () => mockFetchGoalTrackedEntities,
+}));
+
 vi.mock("../../../InteractionComponent/DiscussModal", () => ({
   DiscussModal: ({
     open,
@@ -201,6 +207,7 @@ const mockUseWorkItem = vi.mocked(useWorkItem);
 beforeEach(() => {
   mockLaunch.mockClear();
   mockClearLaunchError.mockClear();
+  mockFetchGoalTrackedEntities.mockClear();
   mockWorkItemState.current = {
     workItem: {
       id: "task-1",
@@ -368,6 +375,7 @@ describe("DiscussCapsuleAction", () => {
       reasoningEffort: null,
       machineId: "machine-1",
     });
+    expect(mockFetchGoalTrackedEntities).not.toHaveBeenCalled();
   });
 
   it("launches a goal with the description from the loaded work item", async () => {
@@ -412,6 +420,7 @@ describe("DiscussCapsuleAction", () => {
       screen.getByTestId("mock-discuss-submit").click();
     });
 
+    expect(mockFetchGoalTrackedEntities).toHaveBeenCalledWith("goal-1");
     expect(mockLaunch).toHaveBeenCalledWith(
       expect.objectContaining({
         context: {
