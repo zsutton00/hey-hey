@@ -15,14 +15,22 @@ import {
   type CreateAgentSessionConversationDto,
   type CreateAgentSessionDto,
   type ProposalAgentFixRequest,
+  type ProposalItemMergeItem,
+  type RunCreatePayloadProposalItemMerge,
   type RunCreatePayloadProposalRefiner,
+  type SystemMessageData,
 } from '@hey-hey/contracts/api/models';
 import { PrismaService } from 'src/prisma/prisma.service';
 import type { OrganizationId, ProjectId, UserId } from 'src/types';
 import { AgentSessionService } from '../agent-session.service';
+import { MessageService } from '../message.service';
 import { ProposalService } from './proposal.service';
 
 export const AGENT_FIX_HANDLER_PROMPT_TYPE = 'proposal_refiner';
+export const ITEM_MERGE_HANDLER_PROMPT_TYPE = 'proposal_item_merge';
+
+const itemMergeUserMessage = (item: ProposalItemMergeItem) =>
+  `Merge the current version and the proposal for “${item.label}” into one value and return it with submit_item_merge. Keep what each version adds unless they truly conflict; ask me about a real conflict before returning. Never change the proposal yourself.`;
 
 const AGENT_FIX_USER_MESSAGE =
   'This proposal is out of date. Prepare a reconciled result that keeps the intervening changes to current content and carries the proposal’s intent forward. Ask me about any real conflict before submitting, and never apply anything yourself.';
@@ -44,13 +52,20 @@ export class ProposalAgentFixService {
     private readonly prisma: PrismaService,
     private readonly proposals: ProposalService,
     private readonly sessions: AgentSessionService,
+    private readonly messages: MessageService,
   ) {}
 
+  /**
+   * Records an agent request. Without an item it is a full reconciliation; with one, a
+   * single-item merge whose item is recorded as the conversation's opening message, so the
+   * start gate can check the run against it.
+   */
   async record(
     organizationId: OrganizationId,
     projectId: ProjectId,
     userId: UserId,
     proposalId: string,
+    item?: ProposalItemMergeItem,
   ): Promise<ProposalAgentFixRequest> {
     const found = await this.prisma.db.proposal.findFirst({
       where: { id: proposalId, organizationId, projectId },
@@ -68,7 +83,7 @@ export class ProposalAgentFixService {
     ) {
       throw new ConflictException('This proposal does not need reconciliation');
     }
-    const unstarted = await this.prisma.db.agentSession.findFirst({
+    const unstarted = await this.prisma.db.agentSession.findMany({
       where: {
         organizationId,
         projectId,
@@ -83,23 +98,38 @@ export class ProposalAgentFixService {
       orderBy: { createdAt: 'desc' },
       select: { id: true, conversationId: true, createdAt: true },
     });
-    const prepared = unstarted
+    // A retry reuses an unstarted session only for the same request: the same item, or no item.
+    let reusable: (typeof unstarted)[number] | undefined;
+    for (const candidate of unstarted) {
+      const recorded = await this.recordedItem(candidate.conversationId!);
+      if (item ? isDeepStrictEqual(recorded, item) : recorded === null) {
+        reusable = candidate;
+        break;
+      }
+    }
+    const prepared = reusable
       ? {
-          agentSessionId: unstarted.id,
-          conversationId: unstarted.conversationId!,
-          createdAt: unstarted.createdAt,
+          agentSessionId: reusable.id,
+          conversationId: reusable.conversationId!,
+          createdAt: reusable.createdAt,
         }
-      : await this.prepareSession(organizationId, projectId, userId, {
-          ...proposal,
-          id: proposalId,
-        });
+      : await this.prepareSession(
+          organizationId,
+          projectId,
+          userId,
+          { ...proposal, id: proposalId },
+          item,
+        );
+    const target = { ...proposal, id: proposalId };
     return {
       proposalId,
       organizationId,
       projectId,
       agentSessionId: prepared.agentSessionId,
       conversationId: prepared.conversationId,
-      payload: this.payloadFor({ ...proposal, id: proposalId }),
+      payload: item
+        ? this.itemPayloadFor(target, item)
+        : this.payloadFor(target),
       createdAt: prepared.createdAt.toISOString(),
     };
   }
@@ -145,16 +175,25 @@ export class ProposalAgentFixService {
     const proposal = found
       ? await this.proposals.currentReconciliationProposal(found)
       : null;
+    const recordedItem = session.conversationId
+      ? await this.recordedItem(session.conversationId)
+      : null;
+    const expectedHandler = recordedItem
+      ? ITEM_MERGE_HANDLER_PROMPT_TYPE
+      : AGENT_FIX_HANDLER_PROMPT_TYPE;
+    const target = proposal ? { ...proposal, id: session.entityId } : null;
+    const expectedPayload = !target
+      ? null
+      : recordedItem
+        ? this.itemPayloadFor(target, recordedItem)
+        : this.payloadFor(target);
     const mismatches = [
       ['proposal', !!proposal],
       ['user', session.userId === input.userId],
       ['organization', session.organizationId === input.organizationId],
       ['project', session.projectId === input.projectId],
       ['conversation', session.conversationId === input.conversationId],
-      [
-        'handler',
-        requestDto.handlerPromptType === AGENT_FIX_HANDLER_PROMPT_TYPE,
-      ],
+      ['handler', requestDto.handlerPromptType === expectedHandler],
       ['triggersAgent', requestDto.triggersAgent !== false],
       [
         'repository scope',
@@ -164,11 +203,8 @@ export class ProposalAgentFixService {
       ],
       [
         'payload',
-        !!proposal &&
-          isDeepStrictEqual(
-            requestDto.payload,
-            this.payloadFor({ ...proposal, id: session.entityId }),
-          ),
+        !!expectedPayload &&
+          isDeepStrictEqual(requestDto.payload, expectedPayload),
       ],
       [
         'context',
@@ -183,6 +219,8 @@ export class ProposalAgentFixService {
     if (mismatches.length > 0) {
       this.logger.warn('Rejected Agent fix start-run: differs from record', {
         agentSessionId: requestDto.agentSessionId,
+        expectedHandler,
+        requestedHandler: requestDto.handlerPromptType,
         mismatches,
       });
       throw new ConflictException(
@@ -210,11 +248,39 @@ export class ProposalAgentFixService {
     };
   }
 
+  private itemPayloadFor(
+    proposal: Proposal,
+    item: ProposalItemMergeItem,
+  ): RunCreatePayloadProposalItemMerge {
+    const { promptType: _refiner, ...refiner } = this.payloadFor(proposal);
+    return {
+      ...refiner,
+      promptType: ITEM_MERGE_HANDLER_PROMPT_TYPE,
+      payloadVersion: 1,
+      item,
+      userMessage: itemMergeUserMessage(item),
+    };
+  }
+
+  /** The item a single-item merge conversation was opened for, or null for a full reconciliation. */
+  private async recordedItem(
+    conversationId: string,
+  ): Promise<ProposalItemMergeItem | null> {
+    const opening = await this.prisma.db.message.findFirst({
+      where: { conversationId, type: 'SYSTEM' },
+      orderBy: { createdAt: 'asc' },
+      select: { data: true },
+    });
+    const data = opening?.data as SystemMessageData | null | undefined;
+    return data?.proposalItemMergeRequest ?? null;
+  }
+
   private async prepareSession(
     organizationId: OrganizationId,
     projectId: ProjectId,
     userId: UserId,
     proposal: Proposal,
+    item?: ProposalItemMergeItem,
   ): Promise<{
     agentSessionId: string;
     conversationId: string;
@@ -228,7 +294,9 @@ export class ProposalAgentFixService {
       {
         projectId,
         sessionDate: preparedAt.toISOString(),
-        title: `Agent fix: ${(proposal.title ?? 'proposal').slice(0, 120)}`,
+        title: item
+          ? `Ask agent: ${item.label.slice(0, 60)} in ${(proposal.title ?? 'proposal').slice(0, 60)}`
+          : `Agent fix: ${(proposal.title ?? 'proposal').slice(0, 120)}`,
         type: AgentSessionType.ProposalRefining,
         entityType: EntityType.Proposal,
         entityId: proposal.id,
@@ -240,9 +308,25 @@ export class ProposalAgentFixService {
       session.id,
       {
         workflowType: WorkflowName.AgentProposalRefining,
-        title: 'Agent fix',
+        title: item ? 'Ask agent' : 'Agent fix',
       } satisfies CreateAgentSessionConversationDto,
     );
+    if (item) {
+      await this.messages.addMessage(
+        {
+          conversationId: conversation.id,
+          projectId,
+          type: 'SYSTEM',
+          data: {
+            type: 'AGENT',
+            response: `Asked an agent to merge ${item.label}. The merge returns to the editor and is saved only with Update proposal.`,
+            proposalItemMergeRequest: item,
+          } satisfies SystemMessageData,
+        },
+        organizationId,
+        'proposal-item-merge-request',
+      );
+    }
     return {
       agentSessionId: session.id,
       conversationId: conversation.id,

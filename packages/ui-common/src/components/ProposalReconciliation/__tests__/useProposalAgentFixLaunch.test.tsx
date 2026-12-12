@@ -145,4 +145,45 @@ describe("useProposalAgentFixLaunch", () => {
     ).not.toHaveBeenCalled();
     expect(startSession).not.toHaveBeenCalled();
   });
+
+  it("records one item and starts the single-item merge it was recorded as", async () => {
+    const item = {
+      path: "sections.description",
+      label: "Description",
+      current: "Live text",
+      proposal: "Proposed text",
+    };
+    const itemPayload = {
+      ...payload,
+      promptType: "proposal_item_merge",
+      item,
+      userMessage: "Merge Description",
+    };
+    vi.mocked(proposalsClient.createProposalAgentFixRequest).mockResolvedValue({
+      data: { data: { ...recorded, payload: itemPayload } },
+    } as never);
+    startSession
+      .mockResolvedValueOnce({
+        state: "rejected",
+        message: "Invalid enum value. Received 'proposal_item_merge'",
+      })
+      .mockResolvedValueOnce({ state: "accepted" });
+    const { result } = renderHook(() => useProposalAgentFixLaunch());
+    await act(async () => {
+      expect(await result.current.launch(proposal, selection, item)).toBeNull();
+    });
+    expect(proposalsClient.createProposalAgentFixRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ createProposalAgentFixRequest: { item } }),
+    );
+    // An older CLI does not know the run type; the reviewer is told to update it.
+    expect(result.current.error).toMatch(/newer Hey Hey CLI/);
+    await act(async () => {
+      await result.current.launch(proposal, selection, item);
+    });
+    expect(startSession.mock.calls[1]![0].intent).toMatchObject({
+      handlerPromptType: "proposal_item_merge",
+      payload: itemPayload,
+    });
+    expect(result.current.error).toBeNull();
+  });
 });

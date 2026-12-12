@@ -47,6 +47,7 @@ import { projectReportSectionHandler } from './project-report/project-report-sec
 import { projectModeHandler } from './project-mode';
 import { declaresSessionRole, type PromptTypeHandler } from './prompt-type-handler';
 import { proposalRefinerHandler } from './proposal-refiner/proposal-refiner.handler';
+import { proposalItemMergeHandler } from './proposal-item-merge/proposal-item-merge.handler';
 import { reportUpdateHandler } from './report-update/report-update.handler';
 import { researchHandler } from './research';
 import { sessionMessageHandler } from './session-message/session-message.handler';
@@ -154,6 +155,7 @@ const createHandlerBuilders = (
   staticHandler(LocalPromptType.FeatureRefiner, featureRefinerHandler),
   staticHandler(LocalPromptType.DesignDocRefiner, designDocRefinerHandler),
   staticHandler(LocalPromptType.ProposalRefiner, proposalRefinerHandler),
+  staticHandler(LocalPromptType.ProposalItemMerge, proposalItemMergeHandler),
   {
     promptType: LocalPromptType.Commit,
     build: () => new CommitHandler(createReportProxy),

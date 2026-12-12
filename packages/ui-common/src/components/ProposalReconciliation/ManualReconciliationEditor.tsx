@@ -1,9 +1,16 @@
-import { preserveUnaffectedRequirements } from "./scopedResolution";
+import {
+  applyResolutions,
+  initialResolutions,
+  preserveUnaffectedRequirements,
+  scopedResolutionItems,
+  type ResolutionChoices,
+} from "./scopedResolution";
 import { projectThreeWayReview } from "./threeWayProjection";
 import { manualReconciliationContent } from "./manualReconciliationContent";
 import { useCallback, useState } from "react";
 import { Alert, Button, Paper, Stack, Typography } from "@mui/material";
 import {
+  type ProposalAgentFixRequest,
   type ProposalResponseDto,
   type ProposalReconciliationState,
 } from "../../api";
@@ -22,6 +29,7 @@ export function ManualReconciliationEditor({
   error,
   onSave,
   onClose,
+  onShowConversation,
 }: {
   proposal: ProposalResponseDto;
   state: ProposalReconciliationState;
@@ -29,6 +37,7 @@ export function ManualReconciliationEditor({
   error: string | null;
   onSave: (result: Record<string, unknown>) => void;
   onClose: () => void;
+  onShowConversation: (request: ProposalAgentFixRequest) => void;
 }) {
   const original = state.revisions.find(
     (revision) => revision.id === state.candidateRevisionId,
@@ -38,6 +47,10 @@ export function ManualReconciliationEditor({
       manualReconciliationContent(proposal, state),
       projectThreeWayReview(proposal, state),
     ),
+  );
+  const [items] = useState(() => scopedResolutionItems(proposal, state));
+  const [choices, setChoices] = useState<ResolutionChoices>(() =>
+    initialResolutions(items, result),
   );
   const {
     workItemTypes,
@@ -95,7 +108,9 @@ export function ManualReconciliationEditor({
       })),
     [],
   );
-  const save = () => onSave(result);
+  // The chosen versions are written into the content once, when the reviewer saves.
+  const save = () =>
+    onSave(graph ? result : applyResolutions(result, items, choices));
   return (
     <Paper
       variant="outlined"
@@ -104,10 +119,6 @@ export function ManualReconciliationEditor({
     >
       <Typography variant="h6">Edit resolved content</Typography>
       <Stack spacing={2}>
-        <Typography>
-          This replaces the proposal’s current content and clears its approvals.
-          Live content will not change.
-        </Typography>
         {error && <Alert severity="error">{error}</Alert>}
         {registryError && (
           <Alert severity="error">{registryError.message}</Alert>
@@ -132,8 +143,10 @@ export function ManualReconciliationEditor({
           <ScopedResolutionEditor
             proposal={proposal}
             state={state}
-            result={result}
-            onChange={setResult}
+            items={items}
+            choices={choices}
+            onChoicesChange={setChoices}
+            onShowConversation={onShowConversation}
             disabled={busy}
             context={{
               organizationId: proposal.organizationId,
@@ -148,7 +161,16 @@ export function ManualReconciliationEditor({
           />
         )}
       </Stack>
-      <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
+      <Typography
+        variant="body2"
+        color="text.secondary"
+        sx={{ mt: 2 }}
+        data-testid="proposal-reconciliation-manual-warning"
+      >
+        Update proposal replaces this proposal’s current content and clears its
+        approvals. It does not change live content. There is no undo or restore.
+      </Typography>
+      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
         <Button disabled={busy} onClick={onClose}>
           Cancel
         </Button>
@@ -160,6 +182,7 @@ export function ManualReconciliationEditor({
             !!registryError ||
             (!!graph && (!definition || !childDefinition))
           }
+          variant="contained"
           onClick={save}
           data-testid="proposal-reconciliation-manual-save"
         >

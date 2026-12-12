@@ -91,13 +91,17 @@ describe("AgentFixConfirmDialog", () => {
       }),
     );
     expect(navigate).not.toHaveBeenCalled();
-    expect(launch).toHaveBeenCalledWith(proposal, {
-      machineId: "machine",
-      provider: "claude",
-      model: "model",
-      reasoningEffort: "high",
-      fastMode: undefined,
-    });
+    expect(launch).toHaveBeenCalledWith(
+      proposal,
+      {
+        machineId: "machine",
+        provider: "claude",
+        model: "model",
+        reasoningEffort: "high",
+        fastMode: undefined,
+      },
+      undefined,
+    );
     expect(onClose).toHaveBeenCalled();
   });
 

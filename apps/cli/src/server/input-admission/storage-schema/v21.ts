@@ -69,6 +69,7 @@ const PROMPT_TYPES = [
   'feature_refiner',
   'design_doc_refiner',
   'proposal_refiner',
+  'proposal_item_merge',
   'commit',
   'agent_search',
   'report_update',

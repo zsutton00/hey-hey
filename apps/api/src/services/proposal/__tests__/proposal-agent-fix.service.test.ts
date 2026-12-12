@@ -24,9 +24,10 @@ function setup(status = 'RECONCILIATION_REQUIRED') {
     db: {
       proposal: { findFirst: jest.fn().mockResolvedValue(proposal) },
       agentSession: {
-        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn(),
       },
+      message: { findFirst: jest.fn().mockResolvedValue(null) },
     },
   };
   const proposals = {
@@ -42,12 +43,14 @@ function setup(status = 'RECONCILIATION_REQUIRED') {
       .mockResolvedValue({ conversation: { id: 'conversation-1' } }),
     startRun: jest.fn(),
   };
+  const messages = { addMessage: jest.fn().mockResolvedValue({}) };
   const service = new ProposalAgentFixService(
     prisma as never,
     proposals as never,
     sessions as never,
+    messages as never,
   );
-  return { service, prisma, proposals, sessions };
+  return { service, prisma, proposals, sessions, messages };
 }
 
 describe('ProposalAgentFixService.record', () => {
@@ -109,11 +112,13 @@ describe('ProposalAgentFixService.record', () => {
 
   it('reuses the caller’s still-unstarted session on repeat requests', async () => {
     const { service, prisma, sessions } = setup('AGENT_FIX_REQUIRED');
-    prisma.db.agentSession.findFirst.mockResolvedValue({
-      id: 'session-0',
-      conversationId: 'conversation-0',
-      createdAt: new Date('2026-10-23T00:00:00.000Z'),
-    });
+    prisma.db.agentSession.findMany.mockResolvedValue([
+      {
+        id: 'session-0',
+        conversationId: 'conversation-0',
+        createdAt: new Date('2026-10-23T00:00:00.000Z'),
+      },
+    ]);
     const request = await service.record(
       organizationId,
       projectId,
@@ -196,5 +201,136 @@ describe('ProposalAgentFixService.assertStartRun', () => {
         requestDto: { agentSessionId: 'x' } as ConversationStartRunRequestDto,
       }),
     ).resolves.toBe(false);
+  });
+});
+
+describe('single-item merge requests', () => {
+  const item = {
+    path: 'sections.description',
+    label: 'Description',
+    current: 'Live text',
+    proposal: 'Proposed text',
+  };
+  const itemSession = {
+    type: 'PROPOSAL_REFINING',
+    userId,
+    organizationId,
+    projectId,
+    entityType: 'PROPOSAL',
+    entityId: proposalId,
+    conversationId: 'conversation-1',
+  };
+
+  it('records the item as the conversation opening and returns a merge-only run input', async () => {
+    const { service, sessions, messages } = setup();
+    const request = await service.record(
+      organizationId,
+      projectId,
+      userId,
+      proposalId,
+      item,
+    );
+    expect(messages.addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conversation-1',
+        type: 'SYSTEM',
+        data: expect.objectContaining({ proposalItemMergeRequest: item }),
+      }),
+      organizationId,
+      'proposal-item-merge-request',
+    );
+    expect(request.payload).toMatchObject({
+      promptType: 'proposal_item_merge',
+      entity: { entityType: 'PROPOSAL', entityId: proposalId },
+      item,
+      proposal: { id: proposalId },
+    });
+    expect(sessions.startRun).not.toHaveBeenCalled();
+  });
+
+  it('reuses an unstarted session only for the same request', async () => {
+    const { service, prisma, sessions } = setup();
+    prisma.db.agentSession.findMany.mockResolvedValue([
+      {
+        id: 'item-session',
+        conversationId: 'item-conversation',
+        createdAt: new Date('2026-10-23T00:00:00.000Z'),
+      },
+    ]);
+    prisma.db.message.findFirst.mockResolvedValue({
+      data: { type: 'AGENT', proposalItemMergeRequest: item },
+    });
+    const same = await service.record(
+      organizationId,
+      projectId,
+      userId,
+      proposalId,
+      item,
+    );
+    expect(same.agentSessionId).toBe('item-session');
+    const full = await service.record(
+      organizationId,
+      projectId,
+      userId,
+      proposalId,
+    );
+    expect(full.agentSessionId).toBe('session-1');
+    expect(full.payload.promptType).toBe('proposal_refiner');
+    expect(sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  async function startItemSession(
+    overrides: Partial<ConversationStartRunRequestDto>,
+  ) {
+    const { service, prisma } = setup();
+    prisma.db.agentSession.findUnique.mockResolvedValue(itemSession);
+    prisma.db.message.findFirst.mockResolvedValue({
+      data: { type: 'AGENT', proposalItemMergeRequest: item },
+    });
+    const recorded = await service.record(
+      organizationId,
+      projectId,
+      userId,
+      proposalId,
+      item,
+    );
+    return service.assertStartRun({
+      organizationId,
+      projectId,
+      userId,
+      conversationId: 'conversation-1',
+      requestDto: {
+        agentSessionId: 'session-1',
+        handlerPromptType: 'proposal_item_merge',
+        payload: recorded.payload,
+        contextMetadata: {
+          agentSessionId: 'session-1',
+          organizationId,
+          projectId,
+        },
+        ...overrides,
+      } as ConversationStartRunRequestDto,
+    });
+  }
+
+  it('admits a merge start carrying exactly the recorded item', async () => {
+    await expect(startItemSession({})).resolves.toBe(true);
+  });
+
+  it('rejects a full reconciliation started on a single-item session, or a different item', async () => {
+    await expect(
+      startItemSession({ handlerPromptType: 'proposal_refiner' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const { service } = setup();
+    const other = await service.record(
+      organizationId,
+      projectId,
+      userId,
+      proposalId,
+      { ...item, current: 'Something else' },
+    );
+    await expect(
+      startItemSession({ payload: other.payload }),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

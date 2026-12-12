@@ -2,6 +2,7 @@ import isEqual from "lodash/isEqual.js";
 import type {
   FeatureRequirementRecord,
   ProposalReconciliationState,
+  ProposalResponseDto,
 } from "../../api";
 import { readFeatureRequirementsSection } from "../../utils/featureRequirementsSection";
 import { serializeFeatureRequirementsSection } from "../../utils/featureRequirementsEditing";
@@ -10,14 +11,99 @@ import {
   threeWayFields,
   threeWayValue,
   equivalentContent,
+  normalizeReconciliationContent,
+  projectThreeWayReview,
   type ThreeWayProjection,
 } from "./threeWayProjection";
 
 export interface ResolutionItem {
   path: string;
   requirementId?: string;
+  /** The value the proposal was written against, for an agent asked to merge. */
+  original?: unknown;
   current: unknown;
   proposed: unknown;
+}
+
+/** Which version of an item the reviewer has chosen to keep. */
+export type ResolutionChoice = "current" | "proposal" | "merged";
+
+/**
+ * The reviewer's decision for one item. Current and Proposal come from the item itself and
+ * never change; a merge is kept beside them so switching away and back does not lose it.
+ */
+export interface ItemResolution {
+  choice: ResolutionChoice;
+  merged?: { value: unknown };
+}
+
+export type ResolutionChoices = Readonly<Record<string, ItemResolution>>;
+
+export const resolutionKey = (
+  item: Pick<ResolutionItem, "path" | "requirementId">,
+): string => `${item.path}:${item.requirementId ?? ""}`;
+
+/** The item's value inside complete proposal content. */
+export function resolutionValue(
+  content: Record<string, unknown>,
+  item: Pick<ResolutionItem, "path" | "requirementId">,
+): unknown {
+  const value = threeWayValue(
+    normalizeReconciliationContent(content),
+    item.path,
+  );
+  return item.requirementId
+    ? records(value)?.find((record) => record.id === item.requirementId)
+    : value;
+}
+
+/**
+ * Starts each item from the content being edited: a value equal to Current or Proposal selects
+ * that version, and anything else (an earlier saved merge) becomes the selected Merged version.
+ */
+export function initialResolutions(
+  items: readonly ResolutionItem[],
+  start: Record<string, unknown>,
+): Record<string, ItemResolution> {
+  return Object.fromEntries(
+    items.map((item) => {
+      const value = resolutionValue(start, item);
+      if (equivalentContent(value, item.current)) {
+        return [resolutionKey(item), { choice: "current" }];
+      }
+      if (equivalentContent(value, item.proposed)) {
+        return [resolutionKey(item), { choice: "proposal" }];
+      }
+      return [resolutionKey(item), { choice: "merged", merged: { value } }];
+    }),
+  );
+}
+
+export function chosenValue(
+  item: ResolutionItem,
+  resolution: ItemResolution | undefined,
+): unknown {
+  if (resolution?.choice === "merged" && resolution.merged) {
+    return resolution.merged.value;
+  }
+  return resolution?.choice === "current" ? item.current : item.proposed;
+}
+
+/** The content Update proposal saves: each item's chosen version written into the start. */
+export function applyResolutions(
+  start: Record<string, unknown>,
+  items: readonly ResolutionItem[],
+  choices: ResolutionChoices,
+): Record<string, unknown> {
+  return items.reduce(
+    (result, item) =>
+      writeResolution(
+        result,
+        item,
+        chosenValue(item, choices[resolutionKey(item)]),
+      ),
+    start,
+  );
 }
 export function records(
   value: unknown,
@@ -94,6 +180,7 @@ export function resolutionItems(
           .map((id) => ({
             path,
             requirementId: id,
+            original: before.find((r) => r.id === id),
             current: now.find((r) => r.id === id),
             proposed: after.find((r) => r.id === id),
           }));
@@ -104,7 +191,7 @@ export function resolutionItems(
         (conflict) => conflict === path || conflict.startsWith(`${path}.`),
       )
       ? []
-      : [{ path, current, proposed }];
+      : [{ path, original, current, proposed }];
   });
 }
 export function writeResolution(
@@ -195,4 +282,16 @@ export function preserveUnaffectedRequirements(
       );
   }
   return next;
+}
+
+/** The items the editor offers for this proposal: only what it changes or what conflicts. */
+export function scopedResolutionItems(
+  proposal: ProposalResponseDto,
+  state: ProposalReconciliationState,
+): ResolutionItem[] {
+  const projection = projectThreeWayReview(proposal, state);
+  return resolutionItems(
+    projection,
+    resolutionConflictPaths(projection, state),
+  );
 }

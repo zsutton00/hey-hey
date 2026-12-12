@@ -41,6 +41,8 @@ function resolve(
 const candidate = resolve(document.CreateProposalReconciliationCandidate);
 const state = resolve(document.ProposalReconciliationState);
 const reviewNote = resolve(document.ProposalReviewNoteDto);
+const agentFixRequest = resolve(document.CreateProposalAgentFixRequest);
+const itemMergeResult = resolve(document.ProposalItemMergeResult);
 for (const outputPath of process.argv.slice(2)) {
   fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
   fs.writeFileSync(
@@ -48,6 +50,8 @@ for (const outputPath of process.argv.slice(2)) {
     "// Generated from OpenAPI by scripts/generate-proposal-reconciliation-schema.js.\n" +
       `export const proposalReconciliationCandidateSchema = ${JSON.stringify(candidate, null, 2)} as const;\n` +
       `export const proposalReconciliationStateSchema = ${JSON.stringify(state, null, 2)} as const;\n` +
-      `export const proposalReviewNoteSchema = ${JSON.stringify(reviewNote, null, 2)} as const;\n`,
+      `export const proposalReviewNoteSchema = ${JSON.stringify(reviewNote, null, 2)} as const;\n` +
+      `export const createProposalAgentFixRequestSchema = ${JSON.stringify(agentFixRequest, null, 2)} as const;\n` +
+      `export const proposalItemMergeResultSchema = ${JSON.stringify(itemMergeResult, null, 2)} as const;\n`,
   );
 }

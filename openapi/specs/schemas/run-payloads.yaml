@@ -37,6 +37,7 @@ LocalPromptType:
     - feature_refiner
     - design_doc_refiner
     - proposal_refiner
+    - proposal_item_merge
     - commit
     - agent_search
     - report_update
@@ -348,6 +349,7 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadFeatureRefiner"
     - $ref: "#/RunCreatePayloadDesignDocRefiner"
     - $ref: "#/RunCreatePayloadProposalRefiner"
+    - $ref: "#/RunCreatePayloadProposalItemMerge"
     - $ref: "#/RunCreatePayloadAgentSearch"
     - $ref: "#/RunCreatePayloadReportUpdate"
     - $ref: "#/RunCreatePayloadFeatureTreeConversation"
@@ -400,6 +402,7 @@ RunCreatePayload:
       feature_refiner: "#/RunCreatePayloadFeatureRefiner"
       design_doc_refiner: "#/RunCreatePayloadDesignDocRefiner"
       proposal_refiner: "#/RunCreatePayloadProposalRefiner"
+      proposal_item_merge: "#/RunCreatePayloadProposalItemMerge"
       agent_search: "#/RunCreatePayloadAgentSearch"
       report_update: "#/RunCreatePayloadReportUpdate"
       feature_tree_conversation: "#/RunCreatePayloadFeatureTreeConversation"
@@ -686,6 +689,30 @@ RunCreatePayloadProposalRefiner:
         entity:
           $ref: "./run-entity.yaml#/RunEntityReference"
     - $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalProposalRefinerPromptPayload"
+
+RunCreatePayloadProposalItemMerge:
+  # Close the complete wire object; a closed allOf constituent rejects the envelope fields.
+  type: object
+  additionalProperties: false
+  x-heyhey-prompt-payload:
+    $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalProposalItemMergePromptPayload"
+  required: [promptType, entity, payloadVersion, proposal, item, userMessage]
+  properties:
+    promptType:
+      type: string
+      enum:
+        - proposal_item_merge
+    entity:
+      $ref: ./run-entity.yaml#/RunEntityReference
+    payloadVersion:
+      type: integer
+      enum: [1]
+    proposal:
+      $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalPromptProposalInput"
+    item:
+      $ref: "./proposals.yaml#/ProposalItemMergeItem"
+    userMessage:
+      type: string
 
 RunCreatePayloadAgentSearch:
   allOf:

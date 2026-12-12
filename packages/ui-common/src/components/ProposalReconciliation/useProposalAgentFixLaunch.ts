@@ -5,6 +5,7 @@ import type {
   ConversationStartRunRequestDtoProviderEnum,
   ConversationStartRunRequestDtoReasoningEffortEnum,
   ProposalAgentFixRequest,
+  ProposalItemMergeItem,
   ProposalResponseDto,
 } from "../../api";
 import { proposalsClient } from "../../clients/serviceClients";
@@ -20,6 +21,21 @@ export interface AgentFixLaunchSelection {
   model: string;
   reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum;
   fastMode?: boolean;
+}
+
+/** An older CLI rejects the single-item run type it does not know. */
+const ITEM_MERGE_PROMPT_TYPE = "proposal_item_merge";
+
+function launchFailureMessage(caught: unknown, itemMerge: boolean): string {
+  const message = getErrorMessage(
+    caught,
+    "The agent session could not be started.",
+  );
+  if (itemMerge && message.includes(ITEM_MERGE_PROMPT_TYPE)) {
+    return "Ask agent needs a newer Hey Hey CLI on this machine. Update the CLI, then try again.";
+  }
+
+  return message;
 }
 
 /**
@@ -45,6 +61,7 @@ export function useProposalAgentFixLaunch() {
     async (
       proposal: ProposalResponseDto,
       selection: AgentFixLaunchSelection,
+      item?: ProposalItemMergeItem,
     ): Promise<ProposalAgentFixRequest | null> => {
       if (inFlight.current) return null;
       inFlight.current = true;
@@ -59,6 +76,7 @@ export function useProposalAgentFixLaunch() {
             organizationId: proposal.organizationId,
             projectId: proposal.projectId,
             proposalId: proposal.id,
+            ...(item ? { createProposalAgentFixRequest: { item } } : {}),
           })
         ).data.data;
         await bindGraphConversationAgentSessionMachine({
@@ -84,7 +102,7 @@ export function useProposalAgentFixLaunch() {
           conversationId: request.conversationId,
           intent: {
             attachments: [],
-            handlerPromptType: "proposal_refiner",
+            handlerPromptType: request.payload.promptType,
             payload: request.payload,
             provider: selection.provider,
             model: selection.model,
@@ -115,9 +133,7 @@ export function useProposalAgentFixLaunch() {
         });
         return request;
       } catch (caught) {
-        setError(
-          getErrorMessage(caught, "The agent session could not be started."),
-        );
+        setError(launchFailureMessage(caught, !!item));
         return null;
       } finally {
         inFlight.current = false;
