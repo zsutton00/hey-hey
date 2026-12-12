@@ -27,14 +27,22 @@ const mocks = vi.hoisted(() => ({
   freshness: vi.fn(),
   leafFreshness: vi.fn(),
   launch: vi.fn(),
+  navigate: vi.fn(),
   launcher: vi.fn(),
   history: vi.fn(),
   latestReports: vi.fn(),
   workItems: vi.fn(),
   monitorStart: vi.fn(),
   suiteResult: vi.fn(),
+  suiteLeaves: vi.fn(),
+  suiteRuns: vi.fn(),
   statusChange: vi.fn(),
   readServiceNeeds: vi.fn(),
+}));
+
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-router-dom")>()),
+  useNavigate: () => mocks.navigate,
 }));
 
 vi.mock("react-i18next", async (importOriginal) => ({
@@ -140,6 +148,8 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
   useItemMonitorKinds: () => [{ key: "TEST" }],
   useMonitorStart: mocks.monitorStart,
   useSuiteTestResult: mocks.suiteResult,
+  useSuiteLeaves: mocks.suiteLeaves,
+  useSuiteMonitorRuns: mocks.suiteRuns,
 }));
 
 vi.mock("@hey-hey/ui-common/data", () => ({
@@ -459,6 +469,11 @@ describe("Test and suite pages", () => {
       leaves: [],
       notRunTests: [],
     });
+    mocks.suiteLeaves.mockReturnValue({
+      data: { ids: [], names: new Map() },
+      isError: false,
+    });
+    mocks.suiteRuns.mockReturnValue({ data: [], isError: false });
   });
 
   it("shows a never-run leaf with only its result and script state in the header, and status on Admin", async () => {
@@ -525,9 +540,11 @@ describe("Test and suite pages", () => {
       serviceIds: ["e2e", "web"],
       launchServiceId: "e2e",
     });
-    expect(
-      await within(dialog).findByTestId("test-run-session-link"),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        expect.stringContaining("/resolve-agent-session-by-id/"),
+      ),
+    );
   });
 
   it("checks a behind Test in the Run dialog and runs anyway with the reviewed comparison", async () => {
@@ -730,56 +747,32 @@ describe("Test and suite pages", () => {
     },
   );
 
-  it("pages through a suite's runs, newest first, while older runs remain", () => {
-    const monitorsOnPage = (page: number, count: number) =>
-      Array.from({ length: count }, (_, index) =>
-        workItem({
-          id: `run-${page}-${index}`,
-          name: `Run ${page}-${index}`,
-          type: "TASK_MONITOR",
-        }),
-      );
-    const pages: Record<number, ReturnType<typeof workItem>[]> = {
-      1: monitorsOnPage(1, 50),
-      2: monitorsOnPage(2, 3),
-    };
-    mocks.workItems.mockImplementation(
-      (
-        _org,
-        _kind,
-        _project,
-        _conversation,
-        options: { taskType: string; page?: number },
-      ) => ({
-        workItems:
-          options.taskType === "TASK_MONITOR"
-            ? (pages[options.page ?? 1] ?? [])
-            : [],
-        isLoading: false,
-      }),
-    );
+  it("lists the monitors that covered a suite, newest first, from its Tests", () => {
+    mocks.suiteLeaves.mockReturnValue({
+      data: { ids: ["suite", "test-a", "test-b"], names: new Map() },
+    });
+    mocks.suiteRuns.mockReturnValue({
+      data: [
+        workItem({ id: "run-2", name: "Run 2", type: "TASK_MONITOR" }),
+        workItem({ id: "run-1", name: "Run 1", type: "TASK_MONITOR" }),
+      ],
+    });
     view(workItem({ id: "suite", name: "Placing Tests", isTestSuite: true }));
 
     openTab("runs");
-    expect(mocks.workItems).toHaveBeenCalledWith(
-      "organization",
-      "task",
-      "project",
-      undefined,
+
+    // The suite's own ID is not one of its Tests.
+    expect(mocks.suiteRuns).toHaveBeenCalledWith(
       expect.objectContaining({
-        parentTaskId: "suite",
-        page: 1,
-        limit: 50,
-        sortBy: "createdAt",
-        sortDir: "desc",
+        suiteId: "suite",
+        leafIds: ["test-a", "test-b"],
       }),
     );
-
-    fireEvent.click(screen.getByTestId("suite-runs-load-older"));
-
-    expect(screen.getByText("Run 2-2")).toBeVisible();
-    expect(screen.getByText("Run 1-0")).toBeVisible();
-    expect(screen.queryByTestId("suite-runs-load-older")).toBeNull();
+    expect(
+      within(screen.getByTestId("suite-runs-list"))
+        .getAllByText(/^Run \d$/)
+        .map((run) => run.textContent),
+    ).toEqual(["Run 2", "Run 1"]);
   });
 
   it("keeps a plain Task's header status and adds no screen buttons", () => {

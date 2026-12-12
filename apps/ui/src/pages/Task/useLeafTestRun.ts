@@ -27,8 +27,10 @@ import {
   useTestRunFreshness,
   useTestRunServiceNeedsReader,
 } from "@hey-hey/ui-common/data";
+import { WebPathService } from "@hey-hey/ui-common/services";
 import { TEST_HISTORY_PAGE_SIZE } from "@hey-hey/ui-common/utils";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { selectTestRunServices } from "./testRunServices";
 
 export interface UseLeafTestRunOptions {
@@ -58,6 +60,7 @@ export function useLeafTestRun({
   preferredServiceIds,
 }: UseLeafTestRunOptions) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [guidance, setGuidance] = useState("");
   const [launching, setLaunching] = useState(false);
@@ -311,6 +314,12 @@ export function useLeafTestRun({
       if (started.ok) {
         setSessionId(started.session.id);
         launcher.resetLaunch();
+        navigate(
+          WebPathService.agentSession({
+            projectId,
+            agentSessionId: started.session.id,
+          }),
+        );
       } else {
         setError(started.error);
         if (started.operation) {

@@ -138,18 +138,6 @@ export function TestRunDialog({
                 {t("testRun.openUpdate")}
               </Link>
             )}
-            {run.sessionId && (
-              <Link
-                component={RouterLink}
-                data-testid="test-run-session-link"
-                to={WebPathService.agentSession({
-                  projectId,
-                  agentSessionId: run.sessionId,
-                })}
-              >
-                {t("testRun.openSession")}
-              </Link>
-            )}
           </Stack>
         </DialogContent>
       )}
