@@ -1018,9 +1018,16 @@ describe("same-page staged recovery", () => {
         "This content requires its specialized presentation.",
       ),
     ).toHaveLength(2);
-    expect(
+    fireEvent.click(
       settings.getByRole("button", { name: "Edit", exact: true }),
-    ).toBeDisabled();
+    );
+    const json = screen.getByRole("textbox", { name: "Merged JSON" });
+    fireEvent.change(json, { target: { value: "{" } });
+    expect(screen.getByRole("button", { name: "Save edit" })).toBeDisabled();
+    fireEvent.change(json, { target: { value: '{"mode":"merged"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(settings.getByRole("radio", { name: "Use merged" })).toBeChecked();
     const preview = within(item("Preview"));
     fireEvent.click(preview.getByRole("button", { name: "Edit", exact: true }));
     fireEvent.click(
@@ -1049,6 +1056,7 @@ describe("same-page staged recovery", () => {
           createProposalReconciliationCandidate: expect.objectContaining({
             proposedResult: expect.objectContaining({
               sections: expect.objectContaining({
+                settings: { mode: "merged" },
                 preview: expect.objectContaining({
                   html: "<main>Merged</main>",
                   css: "",

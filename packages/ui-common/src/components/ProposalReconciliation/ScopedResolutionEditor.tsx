@@ -114,7 +114,7 @@ function sectionEditor(section: WorkItemTypeSectionDefinition | undefined) {
     case TEST_REQUIREMENT_CITATIONS_SCHEMA_REF:
       return "test-citations";
     default:
-      return undefined;
+      return section.kind === "json" && !section.schemaRef ? "json" : undefined;
   }
 }
 
@@ -276,9 +276,31 @@ export function ScopedResolutionEditor({
     projectId: proposal.projectId,
   };
   const sectionDraft = editing?.sectionDraft ?? "";
+  let jsonError: string | undefined;
+  if (editingSection && sectionEditor(editingSection) === "json") {
+    try {
+      JSON.parse(sectionDraft);
+    } catch (error) {
+      jsonError = error instanceof Error ? error.message : "Invalid JSON";
+    }
+  }
   const sectionProps = { disabled, onChange: setSectionDraft };
   const renderSectionEditor = (section: WorkItemTypeSectionDefinition) => {
     switch (sectionEditor(section)) {
+      case "json":
+        return (
+          <TextField
+            label="Merged JSON"
+            multiline
+            fullWidth
+            disabled={disabled}
+            value={sectionDraft}
+            error={Boolean(jsonError)}
+            helperText={jsonError}
+            onChange={(event) => setSectionDraft(event.target.value)}
+            data-testid="resolution-json-editor"
+          />
+        );
       case "html/css":
         return (
           <HtmlCssSectionEditor
@@ -609,6 +631,7 @@ export function ScopedResolutionEditor({
           <Button
             disabled={
               disabled ||
+              Boolean(jsonError) ||
               (editing?.item.path === "status" &&
                 presentation.kind === "work-item" &&
                 !statusChoices.includes(String(editing.value)))
