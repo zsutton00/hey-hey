@@ -3474,6 +3474,8 @@ components:
 
     UpdateAgentEdgeDto:
       type: object
+      required:
+        - lastModifiedBySessionId
       properties:
         sourceNodeId:
           type: string
