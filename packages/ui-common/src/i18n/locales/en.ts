@@ -1965,18 +1965,12 @@ export const en = {
   [KEYS.services.lifecycle.archivedTab]: "Archived",
   [KEYS.services.testing.testedBy]: "Tested by",
   [KEYS.services.testing.tests]: "Tests",
-  [KEYS.services.testing.add]: "Add testing Service",
-  [KEYS.services.testing.edit]: "Edit description",
-  [KEYS.services.testing.remove]: "Remove",
-  [KEYS.services.testing.confirmRemove]: "Remove this testing relationship?",
-  [KEYS.services.testing.testingService]: "Testing Service",
-  [KEYS.services.testing.description]: "What the tests cover and how they run",
   [KEYS.services.testing.unavailableService]: "Service unavailable",
   [KEYS.services.testing.loadError]: "Could not load testing information.",
-  [KEYS.services.testing.saveError]:
-    "Could not save the testing relationship change.",
-  [KEYS.services.testing.cancel]: "Cancel",
-  [KEYS.services.testing.save]: "Save",
+  [KEYS.services.testing.empty]:
+    "No Services are recorded as testing this Service yet.",
+  [KEYS.services.testing.note]:
+    "Agents record these when writing or running Tests, through proposals you review.",
   [KEYS.services.lifecycle.archivedBadge]: "Archived",
   [KEYS.services.lifecycle.archivedEmpty]: "No archived services",
   [KEYS.services.lifecycle.error]: "Couldn't complete the action: {{message}}",
