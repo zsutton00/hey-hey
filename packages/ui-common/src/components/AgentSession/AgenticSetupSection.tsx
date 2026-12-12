@@ -104,7 +104,6 @@ export const AgenticSetupSection = ({
     organizationId,
     projectId,
     workItem: offersDesign ? taskData : null,
-    focalFeatures,
   });
   const {
     setup,
