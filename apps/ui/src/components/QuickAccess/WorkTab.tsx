@@ -1,4 +1,4 @@
-import type { WorkItemTypeSummaryDto } from "@hey-hey/contracts/api";
+import type { WorkItemTypeListingDto } from "@hey-hey/contracts/api";
 import { ToggleButton, ToggleButtonGroup } from "@mui/material";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,7 +7,7 @@ import { BrowseList } from "../SearchBrowseTab";
 export interface WorkType {
   key: string;
   label: string;
-  summary: WorkItemTypeSummaryDto;
+  summary: WorkItemTypeListingDto;
 }
 
 export interface WorkTabProps {

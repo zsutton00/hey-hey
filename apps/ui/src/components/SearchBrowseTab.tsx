@@ -1,4 +1,4 @@
-import type { WorkItemTypeDefinitionDto } from "@hey-hey/contracts/api";
+import type { WorkItemTypeListingDefinitionDto } from "@hey-hey/contracts/api";
 import {
   EntityIcon,
   EntityNodeStatusChip,
@@ -21,7 +21,7 @@ export type SearchBrowseTarget =
       kind: "work-item";
       typeKey: string;
       label: string;
-      definition: WorkItemTypeDefinitionDto;
+      definition: WorkItemTypeListingDefinitionDto;
       /** List items under a parent too, not only the top level. */
       includeNested?: boolean;
     }

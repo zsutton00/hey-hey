@@ -15,7 +15,7 @@ import {
   OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortByEnum,
   OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortOrderEnum,
   type WorkItemReferenceDto,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
   type WorkItemTypeEffectiveSource,
 } from "../../../api";
 import { usePreviewHost } from "../../../contexts/PreviewHostContext";
@@ -79,7 +79,7 @@ const useDebouncedValue = (value: string): string => {
 interface WorkItemReferencePickerDialogProps {
   organizationId: string;
   projectId: string;
-  definition: WorkItemTypeDefinitionDto;
+  definition: WorkItemTypeListingDefinitionDto;
   effectiveSource?: WorkItemTypeEffectiveSource;
   onClose: () => void;
   onSelect: (reference: WorkItemReferenceDto) => void;
