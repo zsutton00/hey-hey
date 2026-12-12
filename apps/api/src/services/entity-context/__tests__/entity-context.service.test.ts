@@ -1212,6 +1212,80 @@ describe('EntityContextService', () => {
       expect(explicitlyIncludedResult.featureHierarchy).toBeUndefined();
     });
 
+    it('places a subtask of a stage task in that Plan stage', async () => {
+      const planId = '123e4567-e89b-42d3-a456-426614174800';
+      const stageId = '123e4567-e89b-42d3-a456-426614174801';
+      const stageTaskId = '123e4567-e89b-42d3-a456-426614174806';
+      const subtaskId = '123e4567-e89b-42d3-a456-426614174807';
+      const stage = {
+        id: stageId,
+        name: 'Discovery',
+        status: 'REFINING',
+        type: 'PLAN_STAGE',
+        parentTaskId: planId,
+      };
+      const plan = {
+        id: planId,
+        name: 'Pricing Revamp',
+        status: 'ACTIVE',
+        type: 'PLAN',
+        parentTaskId: null,
+      };
+      const stageTask = {
+        id: stageTaskId,
+        name: 'Update checkout',
+        status: 'ACTIVE',
+        type: WORK_ITEM_TYPE_KEYS.Standard,
+        parentTaskId: stageId,
+      };
+      const rows: Record<string, unknown> = {
+        [subtaskId]: {
+          id: subtaskId,
+          name: 'Fix rounding in checkout',
+          createdAt: entityCreatedAt,
+          status: 'BACKLOG',
+          priority: 'MEDIUM',
+          assigneeId: null,
+          dueDate: null,
+          type: WORK_ITEM_TYPE_KEYS.Bug,
+          parentTaskId: stageTaskId,
+          sections: [],
+          subTasks: [],
+          parentTask: { ...stageTask, parentTask: stage },
+        },
+        [stageTaskId]: {
+          ...stageTask,
+          parentTask: { ...stage, parentTask: plan },
+        },
+      };
+      mockTaskService.findPersistedByOrganization.mockResolvedValueOnce(
+        makeSeedRow({ id: subtaskId, name: 'Fix rounding in checkout' }),
+      );
+      (mockPrisma.db.task.findUnique as jest.Mock).mockImplementation(
+        ({ where }: { where: { id: string } }) =>
+          Promise.resolve(rows[where.id] ?? null),
+      );
+      (mockPrisma.db.task.findMany as jest.Mock).mockResolvedValue([
+        { ...stage, createdAt: new Date('2026-01-01T00:00:00Z') },
+      ]);
+
+      const result = await service.getFullEntityContext(
+        testIds.organization,
+        testIds.project,
+        'TASK' as EntityType,
+        subtaskId,
+        'test-token',
+        testIds.user,
+        { includeRelatedEntities: false, includeFeatureHierarchy: false },
+      );
+
+      expect(result.planContext?.parentPlan).toMatchObject({ id: planId });
+      expect(result.planContext?.parentStage).toMatchObject({ id: stageId });
+      expect(result.planContext?.siblingStages).toEqual([
+        expect.objectContaining({ id: stageId }),
+      ]);
+    });
+
     it('omits Plan placement but keeps lightweight Plan pivots for other projections', async () => {
       const planId = '123e4567-e89b-42d3-a456-426614174800';
       const stageId = '123e4567-e89b-42d3-a456-426614174801';

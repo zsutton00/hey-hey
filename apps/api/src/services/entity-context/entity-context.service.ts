@@ -30,6 +30,7 @@ import {
   readCanonicalFeatureRequirementsContent,
   readFeatureRequirementsSection,
 } from '../tasks/feature-requirements-reader';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { withApiSpan } from '../../telemetry/api-tracing';
 import type { OrganizationId, ProjectId, TaskId } from 'src/types';
@@ -301,6 +302,40 @@ interface BuildPlanPivotsResult {
   planPivotEntityIds: Set<string>;
   planResidentFeatureSeedId: string | null;
 }
+
+const PLAN_ANCESTRY_ROW_SELECT = {
+  id: true,
+  name: true,
+  status: true,
+  type: true,
+  parentTaskId: true,
+} as const;
+
+/** A Task with its parent and grandparent: enough to see a stage and its Plan. */
+const PLAN_ANCESTRY_SELECT = {
+  ...PLAN_ANCESTRY_ROW_SELECT,
+  parentTask: {
+    select: {
+      ...PLAN_ANCESTRY_ROW_SELECT,
+      parentTask: { select: PLAN_ANCESTRY_ROW_SELECT },
+    },
+  },
+} as const;
+
+type PlanAncestryNode = Prisma.TaskGetPayload<{
+  select: typeof PLAN_ANCESTRY_SELECT;
+}>;
+type PlanAncestryRow = Prisma.TaskGetPayload<{
+  select: typeof PLAN_ANCESTRY_ROW_SELECT;
+}>;
+
+interface PlanStageAncestry {
+  stage: PlanAncestryRow;
+  plan: PlanAncestryRow;
+}
+
+/** Bounds the subtask walk against cyclic or pathologically deep parent chains. */
+const MAX_PLAN_WORK_NESTING = 50;
 
 /**
  * The TASK row already authorized for this request (org-scoped, unarchived,
@@ -2567,21 +2602,7 @@ export class EntityContextService {
 
     const task = await this.prisma.db.task.findUnique({
       where: { id: entityId },
-      select: {
-        id: true,
-        type: true,
-        parentTaskId: true,
-        parentTask: {
-          select: {
-            id: true,
-            type: true,
-            parentTaskId: true,
-            parentTask: {
-              select: { id: true, type: true, parentTaskId: true },
-            },
-          },
-        },
-      },
+      select: PLAN_ANCESTRY_SELECT,
     });
     if (!task) return empty;
 
@@ -2625,14 +2646,9 @@ export class EntityContextService {
       };
     }
 
-    if (
-      isPlanStageWorkType(task.type) &&
-      task.parentTask?.type === 'PLAN_STAGE' &&
-      task.parentTask.parentTask?.type === 'PLAN'
-    ) {
-      const stage = task.parentTask;
-      const plan = stage.parentTask;
-      if (!plan || plan.type !== 'PLAN') return empty;
+    const ancestry = await this.findPlanStageAncestry(task);
+    if (ancestry) {
+      const { stage, plan } = ancestry;
       const planPivotEntityIds = includeNeighborhoodPivots
         ? await loadStageIds(plan.id)
         : new Set<string>();
@@ -2793,13 +2809,9 @@ export class EntityContextService {
         };
       }
 
-      if (
-        task?.type != null &&
-        isPlanStageWorkType(task.type) &&
-        task.parentTask?.type === 'PLAN_STAGE' &&
-        task.parentTask.parentTask?.type === 'PLAN'
-      ) {
-        const plan = task.parentTask.parentTask;
+      const ancestry = await this.findPlanStageAncestry(task);
+      if (task && ancestry) {
+        const { stage, plan } = ancestry;
         const siblingRows = await this.prisma.db.task.findMany({
           where: {
             parentTaskId: plan.id,
@@ -2818,23 +2830,49 @@ export class EntityContextService {
           this.planDependencies,
           task.organizationId,
           task.projectId,
-          siblingRows.filter((stage) => stage.type === 'PLAN_STAGE'),
+          siblingRows.filter((row) => row.type === 'PLAN_STAGE'),
         );
         return {
           planContext: {
             parentPlan: canonicalTaskEntry({ ...plan, type: 'PLAN' }),
-            parentStage: canonicalTaskEntry({
-              ...task.parentTask,
-              type: 'PLAN_STAGE',
-            }),
-            siblingStages: stages.map((stage) =>
-              canonicalTaskEntry({ ...stage, type: 'PLAN_STAGE' }),
+            parentStage: canonicalTaskEntry({ ...stage, type: 'PLAN_STAGE' }),
+            siblingStages: stages.map((sibling) =>
+              canonicalTaskEntry({ ...sibling, type: 'PLAN_STAGE' }),
             ),
           },
           planResidentFeatureSeedId: plan.parentTaskId,
         };
       }
     }
+    return null;
+  }
+
+  /**
+   * The Plan stage a Standard Task or Bug belongs to, directly or through
+   * parent Tasks and Bugs (a subtask of a stage's task). Null when the walk
+   * reaches anything other than a stage under a Plan.
+   */
+  private async findPlanStageAncestry(
+    task: PlanAncestryNode | null,
+  ): Promise<PlanStageAncestry | null> {
+    let node = task;
+    for (let depth = 0; node && depth < MAX_PLAN_WORK_NESTING; depth += 1) {
+      const parent = node.parentTask;
+      if (!isPlanStageWorkType(node.type) || !parent) {
+        return null;
+      }
+
+      if (parent.type === 'PLAN_STAGE') {
+        const plan = parent.parentTask;
+        return plan?.type === 'PLAN' ? { stage: parent, plan } : null;
+      }
+
+      node = await this.prisma.db.task.findUnique({
+        where: { id: parent.id },
+        select: PLAN_ANCESTRY_SELECT,
+      });
+    }
+
     return null;
   }
 

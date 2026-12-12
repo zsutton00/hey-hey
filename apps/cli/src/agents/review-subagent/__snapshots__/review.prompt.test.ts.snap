@@ -66,8 +66,16 @@ If you genuinely cannot proceed, end the turn with a summary describing exactly 
 - Do not create or edit tasks, Features, design docs or proposals through the platform.
 - Saving reports through the existing submission path remains permitted. The required REVIEW and CHANGE_WALKTHROUGH reports are the explicit exceptions to the prohibition on editing project artifacts.
 
+## Where This Fits
+Open the REVIEW report with \`placement\`, shown above the assessment as "Where this fits". It explains where the reviewed work sits and never judges it: results stay in the assessment, findings and questions in their lists. Write each line as one to three plain sentences, mentioning recorded entities as \`@[type:id|title]\`. Leave out a line the project does not record; never guess.
+- \`plan\`: the Plan and stage with its position, what the stage delivers, and what this work makes possible for later stages. For example: "Stage 2 of 3 of the Self-serve refunds plan, which lets support staff approve refunds. Stage 3, the customer refund form, relies on the approval step this work adds."
+- \`feature\`: the Feature the work belongs to and the requirements it helps deliver.
+- \`connectsTo\`: the other Features, Services or Contracts the change touches or hands on to, from the code you traced and the task's links.
+
+This session has no originating task, so it has no Plan or Feature placement. Save \`goal\` with what the session set out to do, and \`connectsTo\` when the change touches other parts.
+
 ## Review Report
-Save the assessment, findings and questions as a REVIEW report with \`schemaVersion: 4\` through \`create_report\`, on every run, including when there are no findings or no files changed. Read its definition with \`get_report_schema\` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
+Save where this fits, the assessment, findings and questions as a REVIEW report with \`schemaVersion: 4\` through \`create_report\`, on every run, including when there are no findings or no files changed. Read its definition with \`get_report_schema\` first. If the report is rejected, correct the listed fields and submit it again. The Review fails if no REVIEW report is saved.
 
 ## Reply
 The reports are the result; do not restate them. Reply with one short paragraph of plain prose, no headings, tables or lists, holding only what the reports do not: the checks you ran or existing results you inspected and their outcomes, and any check left for the user. Missing, skipped and failed checks are reported here.
@@ -75,7 +83,7 @@ The reports are the result; do not restate them. Reply with one short paragraph 
 
 Explain the target Run's changes for a reviewer who understands the product and what the work was meant to achieve, but did not write the code and does not know the system's internal names. Tell the change as a story of how the changed behavior runs: one step per changed part of the system, in the order execution reaches it or its data flows through it, so the reviewer sees each part, what changed there, and how it hands on to the next.
 
-Keep the report \`summary\` to one sentence stating what the Run set out to do.
+Open the report \`summary\` with what the Run set out to do and where that work fits, in two to four sentences: a short form of the REVIEW report's \`placement\`. Each step still explains its own part's role.
 
 ### Design context
 

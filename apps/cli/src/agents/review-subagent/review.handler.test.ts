@@ -195,7 +195,9 @@ describe('reviewHandler', () => {
       await reviewHandler.prepare!(run, { includeWalkthrough: false }, deps);
       expect(links).not.toHaveBeenCalled();
       expect(list).not.toHaveBeenCalled();
-      expect(context).not.toHaveBeenCalled();
+      // Only Review's placement read remains; it runs with or without the walkthrough.
+      expect(context).toHaveBeenCalledTimes(1);
+      expect(context).toHaveBeenCalledWith(expect.objectContaining({ includePlan: true }));
     } finally {
       links.mockRestore();
       requirements.mockRestore();
