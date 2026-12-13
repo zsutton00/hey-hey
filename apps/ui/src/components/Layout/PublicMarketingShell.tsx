@@ -3,7 +3,23 @@ import type { ReactNode } from "react";
 import { landingPageCopy } from "../Homepage/landingPageCopy";
 import { LegalDocumentLinks } from "../LegalDocumentLinks";
 
-const { sourceLink } = landingPageCopy;
+const { helpLink, sourceLink } = landingPageCopy;
+
+const topLinkSx = {
+  display: "flex",
+  alignItems: "center",
+  gap: "6px",
+  px: 1,
+  py: 0.5,
+  borderRadius: "4px",
+  // Every public page opens on this dark surface; carrying it keeps the
+  // links readable while a page is still loading.
+  bgcolor: "#333",
+  color: "common.white",
+  fontSize: "0.875rem",
+  lineHeight: "20px",
+  "&:focus-visible": { outline: "3px solid #087e8b", outlineOffset: 2 },
+} as const;
 
 interface PublicMarketingShellProps {
   children: ReactNode;
@@ -23,10 +39,9 @@ export const PublicMarketingShell = ({
       bgcolor: "background.default",
     }}
   >
-    <Link
-      href={sourceLink.href}
-      underline="hover"
-      data-testid="public-source-link"
+    <Box
+      component="nav"
+      aria-label="Hey Hey resources"
       sx={{
         position: "absolute",
         top: { xs: 4, sm: 16 },
@@ -34,24 +49,29 @@ export const PublicMarketingShell = ({
         zIndex: 1,
         display: "flex",
         alignItems: "center",
-        gap: "6px",
-        px: 1,
-        py: 0.5,
-        borderRadius: "4px",
-        // Every public page opens on this dark surface; carrying it keeps the
-        // link readable while a page is still loading.
-        bgcolor: "#333",
-        color: "common.white",
-        fontSize: "0.875rem",
-        lineHeight: "20px",
-        "&:focus-visible": { outline: "3px solid #087e8b", outlineOffset: 2 },
+        gap: 0.5,
       }}
     >
-      <SvgIcon sx={{ fontSize: 20 }}>
-        <path d={sourceLink.iconPath} />
-      </SvgIcon>
-      {sourceLink.label}
-    </Link>
+      <Link
+        href={helpLink.href}
+        underline="hover"
+        data-testid="public-help-link"
+        sx={topLinkSx}
+      >
+        {helpLink.label}
+      </Link>
+      <Link
+        href={sourceLink.href}
+        underline="hover"
+        data-testid="public-source-link"
+        sx={topLinkSx}
+      >
+        <SvgIcon sx={{ fontSize: 20 }}>
+          <path d={sourceLink.iconPath} />
+        </SvgIcon>
+        {sourceLink.label}
+      </Link>
+    </Box>
     <Box
       data-testid="public-marketing-content"
       sx={{

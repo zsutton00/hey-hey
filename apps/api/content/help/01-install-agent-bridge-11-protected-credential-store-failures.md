@@ -30,4 +30,4 @@ The CLI uses Windows Credential Manager. Confirm you are signed in as the same W
 
 ## Still failing
 
-Run `heyhey local troubleshoot` to print a ready-to-use troubleshooting prompt for the newest failed attempt. It names the safe error code and the saved diagnostic files, and you can give it to your own coding agent. See also Local startup troubleshooting.
+Run `heyhey local troubleshoot` to print a ready-to-use troubleshooting prompt for the newest failed attempt. It names the safe error code and the saved diagnostic files, and you can give it to your own coding agent. See also [Local startup troubleshooting](#help-topic-install-agent-bridge--local-startup-troubleshooting).

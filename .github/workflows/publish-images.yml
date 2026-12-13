@@ -128,6 +128,11 @@ jobs:
           done
           curl -fsS http://127.0.0.1:5173/ | grep -q '<div id="root">'
           curl -fsS http://127.0.0.1:5173/runtime-config.js -o /dev/null
+          # Public Help is packaged: an article resolves with its canonical ID,
+          # search ships, and a missing Help page is a real 404.
+          curl -fsS http://127.0.0.1:5173/help/create-a-task/ | grep -q 'name="heyhey:help-node-id"'
+          curl -fsS http://127.0.0.1:5173/help/pagefind/pagefind.js -o /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/help/no-such-article/)" = 404
 
       - name: Check API runtime
         if: matrix.image == 'api'

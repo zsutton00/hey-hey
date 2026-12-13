@@ -45,17 +45,22 @@ describe("PublicMarketingShell", () => {
     expect(window.getComputedStyle(footer).position).toBe("static");
   });
 
-  it("links to the source repository outside the footer", () => {
+  it("links to Help and the source repository outside the footer", () => {
     renderShell(<main>Public page</main>);
 
-    const link = screen.getByRole("link", { name: "GitHub" });
+    const links = screen.getByRole("navigation", { name: "Hey Hey resources" });
+    const help = screen.getByRole("link", { name: "Help" });
+    const source = screen.getByRole("link", { name: "GitHub" });
 
-    expect(link).toHaveAttribute(
+    expect(help).toHaveAttribute("href", "/help/");
+    expect(source).toHaveAttribute(
       "href",
       "https://github.com/zsutton00/hey-hey",
     );
-    expect(screen.getByTestId("site-legal-footer")).not.toContainElement(link);
-    expect(window.getComputedStyle(link).position).toBe("absolute");
+    expect(links).toContainElement(help);
+    expect(links).toContainElement(source);
+    expect(screen.getByTestId("site-legal-footer")).not.toContainElement(links);
+    expect(window.getComputedStyle(links).position).toBe("absolute");
   });
 
   it.each([375, 768, 1280])(

@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { SHOW_ME_HOW_ENABLED } from "../../../packages/ui-common/src/components/Help/helpFeatureFlags.ts";
+import {
+  HEY_HEY_APP_PATH,
+  loadHelpCorpus,
+  publicHelpPath,
+  toPublicMarkdown,
+} from "./helpCorpus.ts";
+
+// Runs against the shipped Help source, the same files the API publishes.
+const corpus = await loadHelpCorpus();
+
+test("each public page keeps its canonical article and follows the Help slug path", () => {
+  const child = corpus.articles.find(
+    (article) => article.node.slug === "pair-agent-bridge",
+  );
+  assert.ok(child);
+
+  const parent = corpus.byId.get(child.node.parentId ?? "");
+  assert.ok(parent);
+  assert.equal(
+    publicHelpPath(child),
+    `/help/${parent.node.slug}/${child.node.slug}/`,
+  );
+  assert.equal(corpus.byId.get(child.node.id), child);
+
+  const siblingOrder = parent.children.map((article) => article.node.ordering);
+  assert.deepEqual(
+    siblingOrder,
+    siblingOrder.map((_ordering, index) => index + 1),
+  );
+});
+
+const articleAt = (slugPath: string) => {
+  const article = corpus.articles.find((entry) => entry.slugPath === slugPath);
+  assert.ok(article, `no Help article at ${slugPath}`);
+  return article;
+};
+
+test("an article's link to another article's in-app topic opens that article's public page", () => {
+  const source = articleAt(
+    "install-agent-bridge/protected-credential-store-failures",
+  );
+  const target = articleAt(
+    "install-agent-bridge/local-startup-troubleshooting",
+  );
+
+  assert.ok(
+    source.node.body.includes(
+      `See also [${target.node.title}](#help-topic-install-agent-bridge--local-startup-troubleshooting).`,
+    ),
+  );
+  assert.ok(
+    toPublicMarkdown(source, corpus).includes(
+      `See also [${target.node.title}](/help/install-agent-bridge/local-startup-troubleshooting/).`,
+    ),
+  );
+});
+
+test("a link to a topic anchor that names no article fails the build", () => {
+  const source = articleAt(
+    "install-agent-bridge/protected-credential-store-failures",
+  );
+  const broken = {
+    ...source,
+    node: {
+      ...source.node,
+      body: "See also [Gone](#help-topic-install-agent-bridge--gone).",
+    },
+  };
+
+  assert.throws(
+    () => toPublicMarkdown(broken, corpus),
+    /protected-credential-store-failures\.md: links to #help-topic-install-agent-bridge--gone, which names no Help article/,
+  );
+});
+
+test("public pages resolve packaged images", () => {
+  const withImage = corpus.articles.find((article) =>
+    article.node.body.includes("](assets/"),
+  );
+  assert.ok(withImage);
+  assert.match(toPublicMarkdown(withImage, corpus), /\]\(\/help\/assets\//);
+  assert.match(withImage.node.body, /\]\(assets\//);
+});
+
+const withDemo = corpus.articles.find(
+  (article) => article.node.slug === "create-a-task",
+);
+
+test("a demo-backed article keeps its procedure and captions, and only sends readers into Hey Hey when Show me how is available", () => {
+  assert.ok(withDemo && withDemo.node.demos.length > 0);
+  const appLink = `](${HEY_HEY_APP_PATH})`;
+
+  for (const available of [false, true]) {
+    const markdown = toPublicMarkdown(withDemo, corpus, available);
+    assert.ok(markdown.startsWith(withDemo.node.body));
+    for (const demo of withDemo.node.demos) {
+      assert.ok(markdown.includes(demo.caption));
+    }
+    assert.equal(markdown.includes(appLink), available);
+    assert.equal(markdown.includes("Show me how"), available);
+  }
+
+  // The published site follows the app's real playback state.
+  assert.equal(
+    toPublicMarkdown(withDemo, corpus),
+    toPublicMarkdown(withDemo, corpus, SHOW_ME_HOW_ENABLED),
+  );
+});

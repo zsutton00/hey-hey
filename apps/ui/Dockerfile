@@ -36,6 +36,30 @@ RUN HEY_HEY_OPENAPI_ROOT=/workspace/openapi node scripts/generate-contracts.mjs 
 RUN pnpm --filter @hey-hey/contracts build:unlocked
 RUN NODE_OPTIONS="--max-old-space-size=4096" pnpm --filter hey-hey build:unlocked
 
+# Public Help (Starlight) is served by this image under /help/. It reads the
+# same Markdown and parser the API publishes from, so only those inputs are
+# copied. The hoisted layout lets the parser's own imports resolve without
+# installing the API.
+FROM node:24.16.0-bookworm-slim AS help-build
+
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+ENV ASTRO_TELEMETRY_DISABLED=1
+
+RUN corepack enable && corepack prepare pnpm@10.18.1 --activate
+
+WORKDIR /workspace
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/help-site/package.json apps/help-site/
+RUN pnpm install --frozen-lockfile --filter @hey-hey/help-site --config.node-linker=hoisted
+
+COPY apps/help-site apps/help-site
+COPY apps/api/content/help apps/api/content/help
+COPY apps/api/src/services/help-content-source.ts apps/api/src/services/
+COPY packages/ui-common/src/components/Help/helpFeatureFlags.ts packages/ui-common/src/components/Help/
+RUN pnpm --filter @hey-hey/help-site build
+
 FROM node:24.16.0-bookworm-slim AS runtime
 
 ARG APP_VERSION
@@ -53,6 +77,7 @@ LABEL org.opencontainers.image.version="${APP_VERSION}"
 LABEL org.opencontainers.image.revision="${SOURCE_REVISION}"
 
 COPY --from=build /workspace/apps/ui/dist ./dist
+COPY --from=help-build /workspace/apps/help-site/dist ./dist/help
 COPY apps/ui/docker/server.mjs ./docker/server.mjs
 
 EXPOSE 5173

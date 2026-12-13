@@ -58,6 +58,11 @@ export interface LandingHeroView extends LandingProofSectionCopy {
 }
 
 export const landingPageCopy = {
+  // Public Help is a static site served beside the app; a full page load, not an app route.
+  helpLink: {
+    label: "Help",
+    href: "/help/",
+  },
   sourceLink: {
     label: "GitHub",
     href: "https://github.com/zsutton00/hey-hey",
