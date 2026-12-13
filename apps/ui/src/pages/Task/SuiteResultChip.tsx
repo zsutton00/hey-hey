@@ -30,6 +30,13 @@ const suiteResultLabel = (
             notRun: result.notRun,
           })
         : t("testSuite.chipFailed", { failed: result.failed });
+    case "SETUP_NEEDED":
+      return result.notRun > 0
+        ? t("testSuite.chipSetupNeededNotRun", {
+            setupNeeded: result.setupNeeded,
+            notRun: result.notRun,
+          })
+        : t("testSuite.chipSetupNeeded", { setupNeeded: result.setupNeeded });
     case "INCOMPLETE":
       return t("testSuite.chipIncomplete", {
         notRun: result.notRun,
@@ -43,6 +50,7 @@ const suiteResultLabel = (
 const outcomeColor = {
   PASSED: "success",
   FAILED: "error",
+  SETUP_NEEDED: "warning",
   INCOMPLETE: "default",
   EMPTY: "default",
 } as const;

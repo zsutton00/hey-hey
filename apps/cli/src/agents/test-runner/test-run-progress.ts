@@ -71,16 +71,22 @@ export const testRunConclusion = z.object({
   evidence: z.array(z.strictObject({ label: text, url: z.url({ protocol: /^https?$/ }) })),
 });
 
+/**
+ * The saved conclusion. Only the host sets `setupNeeded`, when the person answers that tests still
+ * need setting up; the agent's submission cannot.
+ */
+const savedConclusion = testRunConclusion.extend({ setupNeeded: text.optional() });
+
 const checklistEntry = z.strictObject({ id: text, text });
 const progressSchema = z.strictObject({
   version: z.literal(1),
   test: testSnapshot,
   checklist: z.array(checklistEntry),
   results: z.array(testCheckResult),
-  conclusion: testRunConclusion.nullable(),
+  conclusion: savedConclusion.nullable(),
 });
 export type TestRunProgress = z.infer<typeof progressSchema>;
-export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof testRunConclusion> };
+export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof savedConclusion> };
 
 const normalizeWhitespace = (value: string) => value.trim().replace(/\s+/gu, ' ');
 
@@ -177,6 +183,23 @@ export class TestRunProgressStore {
       return captured.conclusion ? captured : { ...captured, conclusion };
     });
     return { ...run, conclusion: run.conclusion ?? conclusion };
+  }
+
+  /**
+   * Fixes the run's result as Setup needed with the reason, unless a result is already fixed. The
+   * agent's later report submission then persists this result.
+   */
+  async markSetupNeeded(runId: string, reason: string): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const captured = this.requireCaptured(current);
+      if (captured.conclusion) {
+        return captured;
+      }
+      return {
+        ...captured,
+        conclusion: { target: null, failureReason: null, evidence: [], setupNeeded: reason },
+      };
+    });
   }
 
   private requireCaptured(current: TestRunProgress | null): TestRunProgress {

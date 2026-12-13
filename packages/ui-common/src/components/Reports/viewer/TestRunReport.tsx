@@ -9,6 +9,12 @@ const stepLabels = {
   NOT_RUN: "testRun.stepNotRun",
 } as const;
 
+const outcomeLabels = {
+  PASSED: "testRun.stepPassed",
+  FAILED: "testRun.stepFailed",
+  SETUP_NEEDED: "testRun.outcomeSetupNeeded",
+} as const;
+
 export function TestRunReport({ payload }: { payload: TestReportPayload }) {
   const { t } = useTranslation();
   return (
@@ -40,7 +46,9 @@ export function TestRunReport({ payload }: { payload: TestReportPayload }) {
               )}
           </Alert>
         )}
-      <Typography fontWeight={600}>{t(stepLabels[payload.outcome])}</Typography>
+      <Typography fontWeight={600}>
+        {t(outcomeLabels[payload.outcome])}
+      </Typography>
       <ReportLabeledText
         label={t("testRun.version")}
         value={payload.testVersion}
@@ -62,7 +70,11 @@ export function TestRunReport({ payload }: { payload: TestReportPayload }) {
       )}
       {payload.failureReason && (
         <ReportLabeledText
-          label={t("testRun.failure")}
+          label={t(
+            payload.outcome === "SETUP_NEEDED"
+              ? "testRun.setupMissing"
+              : "testRun.failure",
+          )}
           value={payload.failureReason}
           testId="test-run-report-failure"
         />

@@ -1,5 +1,9 @@
 import { Chip, Stack } from "@mui/material";
 import { WebPathService } from "@hey-hey/ui-common/services";
+import {
+  latestTestOutcomeLabel,
+  testOutcomeColor,
+} from "@hey-hey/ui-common/utils";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
@@ -30,17 +34,12 @@ export function LeafTestHeaderChips({ projectId }: { projectId: string }) {
           clickable
           component={RouterLink}
           to={WebPathService.report({ projectId, reportId: latest.id })}
-          color={result.outcome === "PASSED" ? "success" : "error"}
-          label={t(
-            result.outcome === "PASSED"
-              ? "testPage.latestPassed"
-              : "testPage.latestFailed",
-            {
-              when: formatDistanceToNow(new Date(latest.createdAt), {
-                addSuffix: true,
-              }),
-            },
-          )}
+          color={testOutcomeColor[result.outcome]}
+          label={t(latestTestOutcomeLabel[result.outcome], {
+            when: formatDistanceToNow(new Date(latest.createdAt), {
+              addSuffix: true,
+            }),
+          })}
           data-testid="test-latest-result"
           data-outcome={result.outcome}
         />

@@ -1,7 +1,11 @@
 import { Chip } from "@mui/material";
 import { ReportRelatedEntityType, ReportType } from "@hey-hey/ui-common/api";
 import { useReports } from "@hey-hey/ui-common/data";
-import { readTestReport } from "@hey-hey/ui-common/utils";
+import {
+  latestTestOutcomeLabel,
+  readTestReport,
+  testOutcomeColor,
+} from "@hey-hey/ui-common/utils";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslation } from "react-i18next";
 
@@ -64,17 +68,12 @@ export function LeafResultChip({
   return (
     <Chip
       size="small"
-      color={payload.outcome === "PASSED" ? "success" : "error"}
-      label={t(
-        payload.outcome === "PASSED"
-          ? "testPage.latestPassed"
-          : "testPage.latestFailed",
-        {
-          when: formatDistanceToNow(new Date(report.createdAt), {
-            addSuffix: true,
-          }),
-        },
-      )}
+      color={testOutcomeColor[payload.outcome]}
+      label={t(latestTestOutcomeLabel[payload.outcome], {
+        when: formatDistanceToNow(new Date(report.createdAt), {
+          addSuffix: true,
+        }),
+      })}
       data-testid="test-row-result"
       data-outcome={payload.outcome}
     />

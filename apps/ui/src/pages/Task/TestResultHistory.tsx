@@ -14,6 +14,12 @@ import { buildTestHistory } from "@hey-hey/ui-common/utils";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 
+const historyOutcomeLabel = {
+  PASSED: "testRun.historyPassed",
+  FAILED: "testRun.historyFailed",
+  SETUP_NEEDED: "testRun.historySetupNeeded",
+} as const;
+
 interface TestResultHistoryProps {
   projectId: string;
   /** The Test's Test reports loaded so far, as listed by the API. */
@@ -58,11 +64,7 @@ export function TestResultHistory({
               <Stack gap={0.25}>
                 <Stack direction="row" gap={1} alignItems="center">
                   <Typography variant="body2" fontWeight={600}>
-                    {t(
-                      entry.outcome === "PASSED"
-                        ? "testRun.historyPassed"
-                        : "testRun.historyFailed",
-                    )}
+                    {t(historyOutcomeLabel[entry.outcome])}
                   </Typography>
                   <Typography variant="body2">
                     {new Date(entry.ranAt).toLocaleString()}

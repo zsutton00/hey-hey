@@ -54,7 +54,8 @@ export const buildTestHistory = (
   return entries.sort((a, b) => millis(b.ranAt) - millis(a.ranAt));
 };
 
-export type SuiteTestOutcome = "PASSED" | "FAILED" | "INCOMPLETE" | "EMPTY";
+export type SuiteTestOutcome =
+  "PASSED" | "FAILED" | "SETUP_NEEDED" | "INCOMPLETE" | "EMPTY";
 
 /** A suite's result, derived from the latest result of each of its leaves. */
 export interface SuiteTestResult {
@@ -62,25 +63,31 @@ export interface SuiteTestResult {
   total: number;
   passed: number;
   failed: number;
+  /** Leaves whose latest result is Setup needed. */
+  setupNeeded: number;
   /** Leaves with no recorded result. */
   notRun: number;
 }
 
 /**
  * A suite fails when any leaf's latest result failed and passes only when every
- * leaf's latest result passed. Otherwise it is incomplete, counting the leaves
- * that have no result. A suite with no leaves has no result to show.
+ * leaf's latest result passed. Otherwise it needs setup when any leaf needs
+ * setup, or is incomplete, counting the leaves that have no result. A suite
+ * with no leaves has no result to show.
  */
 export const deriveSuiteTestResult = (
   leafIds: readonly string[],
   latestOutcomeByLeaf: ReadonlyMap<string, TestReportPayload["outcome"]>,
 ): SuiteTestResult => {
   const outcomes = leafIds.map((id) => latestOutcomeByLeaf.get(id));
-  const passed = outcomes.filter((outcome) => outcome === "PASSED").length;
-  const failed = outcomes.filter((outcome) => outcome === "FAILED").length;
+  const count = (outcome: TestReportPayload["outcome"]) =>
+    outcomes.filter((leaf) => leaf === outcome).length;
+  const passed = count("PASSED");
+  const failed = count("FAILED");
+  const setupNeeded = count("SETUP_NEEDED");
   const total = leafIds.length;
-  const notRun = total - passed - failed;
-  const counts = { total, passed, failed, notRun };
+  const notRun = total - passed - failed - setupNeeded;
+  const counts = { total, passed, failed, setupNeeded, notRun };
 
   if (total === 0) {
     return { outcome: "EMPTY", ...counts };
@@ -94,5 +101,23 @@ export const deriveSuiteTestResult = (
     return { outcome: "PASSED", ...counts };
   }
 
+  if (setupNeeded > 0) {
+    return { outcome: "SETUP_NEEDED", ...counts };
+  }
+
   return { outcome: "INCOMPLETE", ...counts };
 };
+
+/** Translation key for a Test's latest result chip, given its outcome. */
+export const latestTestOutcomeLabel = {
+  PASSED: "testPage.latestPassed",
+  FAILED: "testPage.latestFailed",
+  SETUP_NEEDED: "testPage.latestSetupNeeded",
+} as const satisfies Record<TestReportPayload["outcome"], string>;
+
+/** Chip colour for a Test result. Setup needed is never shown as a pass or a failure. */
+export const testOutcomeColor = {
+  PASSED: "success",
+  FAILED: "error",
+  SETUP_NEEDED: "warning",
+} as const satisfies Record<TestReportPayload["outcome"], string>;

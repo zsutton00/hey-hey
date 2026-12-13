@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ExtendedUIFieldType,
   RequirementTestSetupChoice,
+  type RequirementTestSetupGuide,
   type RequirementTestSetupPayload,
   type RequirementTestSetupService,
   type WorkItemMetaRelationshipCreateOperation,
@@ -36,6 +37,26 @@ const setupAnswer = z.discriminatedUnion('choice', [
 
 type SetupAnswer = z.infer<typeof setupAnswer>;
 
+/**
+ * The fixed explanation shown on the setup card after "Tests still need setting up".
+ * The agent receives the same text, so the card and the conversation never drift.
+ */
+export const buildTestSetupGuide = (testedServiceName: string): RequirementTestSetupGuide => ({
+  heading: 'Setting up tests',
+  intro:
+    "Tests are plain-language checks that run with your project's own test runner. Hey Hey needs to know which Service holds those tests.",
+  steps: [
+    'Pick the Service where tests will live. It can be an existing Service or a new one.',
+    'Set up a test runner there that can open the app and sign in.',
+    `Record that this Service tests ${testedServiceName}.`,
+    'Run the Test again.',
+  ],
+  note: 'Nothing has been recorded yet.',
+});
+
+const NEEDS_SETUP_NEXT_STEP =
+  'The person can already see these steps on the setup card, so do not repeat them. Offer to help with them, starting with where the tests should live. If they decline, leave it there and carry on with your work.';
+
 interface PendingSetup {
   payload: RequirementTestSetupPayload;
   resolve: (accepted: AcceptedSetup | undefined) => void;
@@ -50,6 +71,8 @@ interface AcceptedSetup {
 
 export const offerTestSetupTool = (
   targetOf: (run: Run) => string | null,
+  /** Runs before the agent sees a "tests still need setting up" answer. */
+  onNeedsSetup?: (run: Run, testedService: RequirementTestSetupService) => Promise<void>,
 ): PassThroughSubmissionToolDeclaration => ({
   kind: 'pass_through',
   name: 'offer_requirement_test_setup',
@@ -67,6 +90,10 @@ export const offerTestSetupTool = (
       throw new Error('Test setup requires a proposal target in this session.');
     }
     const result = await run.offerRequirementTestSetup(serviceId, targetId);
+    // Only a needs-setup answer carries the setup guide.
+    if (result.setupGuide && onNeedsSetup) {
+      await onNeedsSetup(run, result.testedService);
+    }
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   },
 });
@@ -224,12 +251,17 @@ export class RequirementTestSetup {
           this.logger.error('test_setup.proposal_failed', { requestId, reason: proposalError });
         }
       }
+      const setupGuide =
+        answer?.choice === RequirementTestSetupChoice.NeedsSetup
+          ? buildTestSetupGuide(testedService.name)
+          : undefined;
       const update = {
         status: MessageStatus.Completed,
         data: systemData({
           ...payload,
           ...(answer ? { answer } : {}),
           ...(proposalId ? { proposalId } : {}),
+          ...(setupGuide ? { setupGuide } : {}),
         }),
       };
       if (accepted) {
@@ -240,7 +272,13 @@ export class RequirementTestSetup {
         await this.poster.complete(organizationId, projectId, messageId, update, null);
       }
       signal.throwIfAborted();
-      return { ...answer, proposalId, proposalError };
+      return {
+        ...answer,
+        testedService,
+        proposalId,
+        proposalError,
+        ...(setupGuide ? { setupGuide, nextStep: NEEDS_SETUP_NEXT_STEP } : {}),
+      };
     } finally {
       signal.removeEventListener('abort', abort);
       if (this.pending === pending) {

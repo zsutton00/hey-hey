@@ -2647,11 +2647,18 @@ TestReportPayload:
                 minLength: 1
         outcome:
           type: string
-          enum: [PASSED, FAILED]
+          enum: [PASSED, FAILED, SETUP_NEEDED]
+          description: >
+            PASSED and FAILED mean the Test ran. SETUP_NEEDED means it could
+            not run because tests for what it checks are not set up yet; it is
+            never a pass.
         failureReason:
           type: string
           minLength: 1
           nullable: true
+          description: >
+            Why the run failed, or for SETUP_NEEDED what setup is missing.
+            Null only when the run passed.
         evidence:
           type: array
           items:

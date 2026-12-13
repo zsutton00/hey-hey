@@ -201,6 +201,7 @@ describe("a suite's result", () => {
       total: 3,
       passed: 1,
       failed: 1,
+      setupNeeded: 0,
       notRun: 1,
     });
   });
@@ -229,6 +230,34 @@ describe("a suite's result", () => {
       notRun: 2,
       total: 3,
     });
+  });
+
+  it("needs setup, never passes, when a leaf needs setup and none failed", () => {
+    const result = deriveSuiteTestResult(
+      leaves,
+      new Map([
+        ["login", "PASSED"],
+        ["checkout", "SETUP_NEEDED"],
+      ]),
+    );
+
+    expect(result).toMatchObject({
+      outcome: "SETUP_NEEDED",
+      setupNeeded: 1,
+      notRun: 1,
+    });
+  });
+
+  it("fails when any leaf failed, even with leaves that need setup", () => {
+    const result = deriveSuiteTestResult(
+      leaves,
+      new Map([
+        ["login", "SETUP_NEEDED"],
+        ["checkout", "FAILED"],
+      ]),
+    );
+
+    expect(result.outcome).toBe("FAILED");
   });
 
   it("has no result to show when it has no leaves", () => {
