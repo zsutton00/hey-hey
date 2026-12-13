@@ -1,7 +1,12 @@
-import type { WorkItemTypeDefinitionDto } from "@hey-hey/contracts/api";
+import type {
+  AgentEdgeType,
+  TaskResponseDto,
+  WorkItemTypeDefinitionDto,
+} from "@hey-hey/contracts/api";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildGraphInput,
   INSTALLED_GRAPH_EDITOR_KEY,
   INSTALLED_GRAPH_RENDERER_KEY,
   selectGraphWorkItemRoute,
@@ -153,5 +158,34 @@ describe("selectGraphWorkItemRoute", () => {
         isFetched: true,
       }),
     ).toMatchObject({ status: "unsupported-editor" });
+  });
+});
+
+describe("buildGraphInput", () => {
+  it("keeps a saved sequence message's label, reply role and order", () => {
+    const edge = {
+      id: "edge-1",
+      type: "RELATED_TO",
+      sourceNodeId: "a",
+      targetNodeId: "b",
+      category: "flow",
+      actionLabel: "Returns the created session id",
+      transitionRole: "RETURN",
+      messageOrder: 3,
+    };
+    const root = { id: "root", edges: [edge] } as unknown as TaskResponseDto;
+
+    const input = buildGraphInput(
+      root,
+      [],
+      definition("DIAGRAM", validGraph),
+      new Set<AgentEdgeType>(["RELATED_TO" as AgentEdgeType]),
+    );
+
+    expect(input.incidentRelationships[0]).toMatchObject({
+      actionLabel: "Returns the created session id",
+      transitionRole: "RETURN",
+      messageOrder: 3,
+    });
   });
 });
