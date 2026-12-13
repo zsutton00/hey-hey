@@ -1,7 +1,13 @@
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PromptTypeRegistry } from '../prompt-type-registry';
+import { PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES } from '../prompt-type-registry.test-support';
+import { resolveRunWorkspace } from '../run-scope';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 import type { RunCreatePayloadTestAuthoring } from '@hey-hey/contracts/agent-bridge';
-import { createTestRun } from '../../run/run.test-support';
+import { createTestRun, createTestRepoMappingStore } from '../../run/run.test-support';
 import { resolveMcpToolNames } from '../mcp-server-config';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { parseRequirementRecords } from '../entity-context/feature-requirements';
@@ -523,4 +529,62 @@ describe('Test authoring', () => {
     expect(handler.builtinTools).toEqual([]);
     expect(handler.eligibleWorkItemTypeKeys).toEqual(['FEATURE', 'TEST']);
   });
+});
+
+it('keeps drafting isolated and hands requested edits only to the admitted testing Service', async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(join(tmpdir(), 'runner-setup-'));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const testing = { id: 'testing', path: join(root, 'testing') };
+  await mkdir(testing.path);
+  const registry = new PromptTypeRegistry(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES);
+  const { handler, run } = await startAuthoring();
+  run.session.services = [{ id: 'app', path: root }];
+  run.session.launchServiceId = 'app';
+  const launchRegistered = vi
+    .fn<PromptTypeHandlerDeps['childAgentLauncher']['launchRegistered']>()
+    .mockImplementation(async (id, { parentSession }) => {
+      const config = registry.getChildHandler(id)?.childConfig;
+      expect(config?.builtinAllowedTools).toContain('Write');
+      expect(config?.codexSandboxMode).toBe('workspace-write');
+      const workspace = await resolveRunWorkspace({
+        session: parentSession,
+        repoStore: createTestRepoMappingStore(),
+      });
+      if (!workspace.ok) {
+        throw new Error(workspace.message);
+      }
+      expect(workspace.cwd).toBe(testing.path);
+      await writeFile(join(workspace.cwd, 'runner.config.json'), '{}');
+      return { assistantCompleted: true, outputText: 'Added runner configuration', usage: {} };
+    });
+  vi.spyOn(run, 'childAgentLauncher', 'get').mockReturnValue({
+    launchRegistered,
+    resolveChildHandler: vi.fn(),
+  });
+  expect(handler.builtinTools).toEqual([]);
+  expect(handler.submissionTools.map((tool) => tool.name)).toContain(
+    'request_agent_session_service_scope',
+  );
+  const tool = handler.submissionTools.find((tool) => tool.name === 'setup_test_runner')!;
+  const args = { serviceId: 'testing', editInstructions: 'Add the runner configuration' };
+  const execute = () => tool.execute({ run, runId: run.runId, args });
+  await expect(execute()).rejects.toThrow();
+  expect(launchRegistered).not.toHaveBeenCalled();
+
+  run.session.services.push(testing);
+  await execute();
+  expect(await readFile(join(testing.path, 'runner.config.json'), 'utf8')).toBe('{}');
+  await expect(readFile(join(root, 'runner.config.json'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+  expect(launchRegistered).toHaveBeenCalledWith(
+    'setup_test_runner',
+    expect.objectContaining({
+      payload: args,
+      parentSession: expect.objectContaining({ launchServiceId: 'testing', services: [testing] }),
+    }),
+  );
+  expect(run.session.services).toHaveLength(2);
 });

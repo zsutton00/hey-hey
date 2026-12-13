@@ -1,3 +1,4 @@
+import { requestAgentSessionServiceScopeTool } from '../service-scope-request/service-scope-tool';
 import { z } from 'zod/v4';
 import {
   LocalPromptType,
@@ -7,6 +8,7 @@ import {
 import type { AgenticSession } from '../../session/types';
 import {
   defaultAddUserMessage,
+  type PromptTypeHandler,
   type PrepareResult,
   type ResolveAdditionalAllowedToolsArgs,
   type PromptTypeHandlerContext,
@@ -23,6 +25,35 @@ import {
   type TestAuthoringScope,
 } from './test-authoring-context';
 import { checkTestDrafts, checkTestDraftsInput } from './test-drafts';
+
+const setupInput = z.strictObject({
+  serviceId: z.string().trim().min(1),
+  editInstructions: z.string().trim().min(1),
+});
+
+export const runnerSetupHandler: PromptTypeHandler<z.infer<typeof setupInput>> = {
+  id: 'setup_test_runner',
+  sessionRole: SessionRole.Implementation,
+  promptType: LocalPromptType.TestAuthoring,
+  service: 'required',
+  launchEntity: 'none',
+  implementationReadiness: 'none',
+  runnerKind: 'provider_session',
+  providerSessionCountsForContext: false,
+  reports: [],
+  replaceProviderSystemPrompt: true,
+  childConfig: {
+    adapterId: 'test-runner-setup',
+    mcpAllowedTools: [],
+    builtinAllowedTools: ['Read', 'Glob', 'Grep', 'Edit', 'Write'],
+    submissionTools: 'none',
+    codexSandboxMode: 'workspace-write',
+    includePriorReports: false,
+  },
+  buildPrompt: ({ serviceId, editInstructions }) =>
+    `Set up the project test runner only in the current repository (Service ${serviceId}). Make only the file changes requested below. Leave Test drafts and Service relationships to the authoring agent. Report changes and any remaining setup.
+${editInstructions}`,
+};
 
 interface PreparedAuthoring {
   reader: TestAuthoringContextReader;
@@ -90,6 +121,64 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
       },
     },
     offerTestSetupTool((run) => run.taskId),
+    requestAgentSessionServiceScopeTool,
+    {
+      kind: 'pass_through',
+      name: runnerSetupHandler.id,
+      description:
+        'Hand off runner setup only after the person explicitly requests file edits in the chosen testing Service. Supply their edit instructions.',
+      inputSchema: z.toJSONSchema(setupInput),
+      execute: async ({ run, args }) => {
+        const signal = run?.abortSignal;
+        if (!run || !signal || signal.aborted) {
+          throw new Error('Runner setup requires an active authoring turn.');
+        }
+        const payload = setupInput.parse(args);
+        const { serviceId } = payload;
+        const session = run.session;
+        const service = session.services.find(({ id }) => id === serviceId);
+        if (!service) {
+          throw new Error('Runner setup requires approved access to the chosen Service.');
+        }
+
+        // Resolve the admitted place even when the testing Service is not the launch Service.
+        const worktree = session.worktreeState?.[serviceId];
+        const parentSession = {
+          ...session,
+          services: [service],
+          launchServiceId: serviceId,
+        };
+        if (session.servicePlaceChoices) {
+          parentSession.servicePlaceChoices = session.servicePlaceChoices.filter(
+            (choice) => choice.serviceId === serviceId,
+          );
+        }
+        if (worktree) {
+          parentSession.worktreeState = { [serviceId]: worktree };
+        } else {
+          delete parentSession.worktreeState;
+        }
+        delete parentSession.scope;
+        const result = await run.childAgentLauncher.launchRegistered(runnerSetupHandler.id, {
+          parentSession,
+          payload,
+          signal,
+        });
+        if (!result.assistantCompleted) {
+          throw new Error('Runner setup interrupted. Check for partial changes before retrying.');
+        }
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                result.outputText ||
+                'No setup report returned. Verify runner setup before recording it.',
+            },
+          ],
+        };
+      },
+    },
   ];
 
   public resolveAdditionalAllowedTools({

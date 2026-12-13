@@ -955,6 +955,10 @@ export class Run {
   private readonly broadcaster: RunEventPublisher;
   readonly sessionRoleGuidance: SessionRoleGuidance;
   private readonly handlerDeps: PromptTypeHandlerDeps;
+
+  public get childAgentLauncher() {
+    return this.handlerDeps.childAgentLauncher;
+  }
   /** Latest authoritative entity startup projection for the current Turn. */
   private startupPromptInputResult: AgentStartupPromptInputResult | null = null;
   /** Effective template configuration reused while entity Context is refreshed. */
