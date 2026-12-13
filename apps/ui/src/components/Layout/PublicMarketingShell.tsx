@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { landingPageCopy } from "../Homepage/landingPageCopy";
 import { LegalDocumentLinks } from "../LegalDocumentLinks";
 
-const { helpLink, sourceLink } = landingPageCopy;
+const { helpLink, blogLink, sourceLink } = landingPageCopy;
 
 const topLinkSx = {
   display: "flex",
@@ -59,6 +59,14 @@ export const PublicMarketingShell = ({
         sx={topLinkSx}
       >
         {helpLink.label}
+      </Link>
+      <Link
+        href={blogLink.href}
+        underline="hover"
+        data-testid="public-blog-link"
+        sx={topLinkSx}
+      >
+        {blogLink.label}
       </Link>
       <Link
         href={sourceLink.href}

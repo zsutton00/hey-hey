@@ -50,9 +50,12 @@ describe("PublicMarketingShell", () => {
 
     const links = screen.getByRole("navigation", { name: "Hey Hey resources" });
     const help = screen.getByRole("link", { name: "Help" });
+    const blog = screen.getByRole("link", { name: "Blog" });
     const source = screen.getByRole("link", { name: "GitHub" });
 
     expect(help).toHaveAttribute("href", "/help/");
+    expect(blog).toHaveAttribute("href", "/blog/");
+    expect(links).toContainElement(blog);
     expect(source).toHaveAttribute(
       "href",
       "https://github.com/zsutton00/hey-hey",

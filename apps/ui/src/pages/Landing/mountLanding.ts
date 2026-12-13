@@ -29,9 +29,7 @@ const escapeHtml = (value: string) =>
   );
 
 type LandingEntry = (typeof landingCtaByState)["signed-out"][
-  | "primary"
-  | "demo"
-  | "secondary"];
+  "primary" | "demo" | "secondary"];
 
 const entryCard = (
   entry: LandingEntry,
@@ -88,7 +86,8 @@ const showProjectEntry = (root: HTMLElement) => {
 };
 
 export function mountLanding(root: HTMLElement) {
-  const { helpLink, sourceLink, hero, capabilities, beta } = landingPageCopy;
+  const { helpLink, blogLink, sourceLink, hero, capabilities, beta } =
+    landingPageCopy;
   const cta = landingCtaByState["signed-out"];
   root.innerHTML = `
     <main class="landing" data-testid="landing-page">
@@ -96,6 +95,7 @@ export function mountLanding(root: HTMLElement) {
         <div class="landing-molecule" aria-hidden="true">${landingMoleculeMarkup}</div>
         <nav class="landing-top-links" aria-label="Hey Hey resources">
           <a class="landing-top-link" href="${helpLink.href}">${escapeHtml(helpLink.label)}</a>
+          <a class="landing-top-link" href="${blogLink.href}">${escapeHtml(blogLink.label)}</a>
           <a class="landing-top-link" href="${sourceLink.href}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${sourceLink.iconPath}"/></svg>
             ${escapeHtml(sourceLink.label)}
