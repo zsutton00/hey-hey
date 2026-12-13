@@ -69,10 +69,20 @@ interface AcceptedSetup {
   confirm?: () => Promise<void>;
 }
 
+/** The person's answer to the setup card, as the caller's callback sees it. */
+export interface TestSetupAnswered {
+  choice: SetupAnswer['choice'];
+  testedService: RequirementTestSetupService;
+  /** The Service the person chose to hold the tests, for an existing-Service answer. */
+  testingService?: RequirementTestSetupService;
+  /** The proposal recording that choice, when it was created. */
+  proposalId?: string;
+}
+
 export const offerTestSetupTool = (
   targetOf: (run: Run) => string | null,
-  /** Runs before the agent sees a "tests still need setting up" answer. */
-  onNeedsSetup?: (run: Run, testedService: RequirementTestSetupService) => Promise<void>,
+  /** Runs before the agent sees any answer to the setup card. */
+  onAnswer?: (run: Run, answered: TestSetupAnswered) => Promise<void>,
 ): PassThroughSubmissionToolDeclaration => ({
   kind: 'pass_through',
   name: 'offer_requirement_test_setup',
@@ -90,9 +100,13 @@ export const offerTestSetupTool = (
       throw new Error('Test setup requires a proposal target in this session.');
     }
     const result = await run.offerRequirementTestSetup(serviceId, targetId);
-    // Only a needs-setup answer carries the setup guide.
-    if (result.setupGuide && onNeedsSetup) {
-      await onNeedsSetup(run, result.testedService);
+    if ('choice' in result && result.choice && onAnswer) {
+      await onAnswer(run, {
+        choice: result.choice,
+        testedService: result.testedService,
+        ...(result.testingService ? { testingService: result.testingService } : {}),
+        ...(result.proposalId ? { proposalId: result.proposalId } : {}),
+      });
     }
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   },
@@ -251,6 +265,10 @@ export class RequirementTestSetup {
           this.logger.error('test_setup.proposal_failed', { requestId, reason: proposalError });
         }
       }
+      const testingService =
+        answer?.choice === RequirementTestSetupChoice.Existing
+          ? services.find(({ id }) => id === answer.testingServiceId)
+          : undefined;
       const setupGuide =
         answer?.choice === RequirementTestSetupChoice.NeedsSetup
           ? buildTestSetupGuide(testedService.name)
@@ -275,6 +293,7 @@ export class RequirementTestSetup {
       return {
         ...answer,
         testedService,
+        ...(testingService ? { testingService } : {}),
         proposalId,
         proposalError,
         ...(setupGuide ? { setupGuide, nextStep: NEEDS_SETUP_NEXT_STEP } : {}),

@@ -9,6 +9,7 @@ const OUTCOME_LABELS: Record<
 > = {
   ACCEPTED: "Accepted",
   FAILED: "Failed",
+  SETUP_NEEDED: "Setup needed",
 };
 
 export const MonitorNodeResultReport: ReportRenderer<

@@ -74,9 +74,9 @@ export function TaskMonitorNodeOutcomes({
     if (monitorShowsVerdicts(display)) {
       return `${monitorVerdictLabel(display, outcome.status)}.`;
     }
-    return outcome.status === "FAILED"
-      ? `${monitorVerdictLabel(display, outcome.status)}. ${outcome.reason}`
-      : `was ${monitorVerdictLabel(display, outcome.status)} by ${describeNode(outcome.failedTaskId)}. ${outcome.reason}`;
+    return outcome.status === "BLOCKED"
+      ? `was ${monitorVerdictLabel(display, outcome.status)} by ${describeNode(outcome.failedTaskId)}. ${outcome.reason}`
+      : `${monitorVerdictLabel(display, outcome.status)}. ${outcome.reason}`;
   };
 
   const send = async (command: TaskMonitorContinueCommand) => {

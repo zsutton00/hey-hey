@@ -234,6 +234,12 @@ const monitorItemSourceSchema: z.ZodType<WorkItemTypeMonitorItemSource> = z
   })
   .strict();
 
+const REQUIRED_MONITOR_VERDICTS = [
+  WorkItemTypeMonitorNodeVerdict.Accepted,
+  WorkItemTypeMonitorNodeVerdict.Failed,
+  WorkItemTypeMonitorNodeVerdict.Blocked,
+];
+
 const monitorKindDisplaySchema: z.ZodType<WorkItemTypeMonitorKindDisplay> = z
   .object({
     itemName: z.string().min(1),
@@ -259,13 +265,17 @@ const monitorKindDisplaySchema: z.ZodType<WorkItemTypeMonitorKindDisplay> = z
   })
   .strict()
   .superRefine(({ verdicts }, context) => {
-    const declared = verdicts.map(({ verdict }) => verdict).sort();
-    const required = Object.values(WorkItemTypeMonitorNodeVerdict).sort();
-    if (declared.join() !== required.join()) {
+    // SETUP_NEEDED is optional: only a kind whose nodes can report it declares it, so kinds
+    // stored before it existed stay valid.
+    const declared = verdicts.map(({ verdict }) => verdict);
+    const missing = REQUIRED_MONITOR_VERDICTS.filter(
+      (verdict) => !declared.includes(verdict),
+    );
+    if (missing.length > 0 || new Set(declared).size !== declared.length) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['verdicts'],
-        message: `verdicts must declare ${required.join(', ')} exactly once`,
+        message: `verdicts must declare ${REQUIRED_MONITOR_VERDICTS.join(', ')} exactly once, may declare ${WorkItemTypeMonitorNodeVerdict.SetupNeeded} once, and must not declare any verdict twice`,
       });
     }
 

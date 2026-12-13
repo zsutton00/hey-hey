@@ -69,11 +69,16 @@ export const testRunConclusion = z.object({
   target: text.nullable(),
   failureReason: text.nullable(),
   evidence: z.array(z.strictObject({ label: text, url: z.url({ protocol: /^https?$/ }) })),
+  /**
+   * Why the recorded test setup cannot be used, for example its runner is not installed. Accepted
+   * only while no check has run; once anything ran, the result is a real pass or fail.
+   */
+  setupNeeded: text.nullable().optional(),
 });
 
 /**
- * The saved conclusion. Only the host sets `setupNeeded`, when the person answers that tests still
- * need setting up; the agent's submission cannot.
+ * The saved conclusion. `setupNeeded` is set by the host from the setup card answer, or from the
+ * agent's submission when the recorded setup cannot be used and nothing has run.
  */
 const savedConclusion = testRunConclusion.extend({ setupNeeded: text.optional() });
 
@@ -87,6 +92,21 @@ const progressSchema = z.strictObject({
 });
 export type TestRunProgress = z.infer<typeof progressSchema>;
 export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof savedConclusion> };
+
+/** Setup needed means nothing ran: a run with an executed check is a real pass or fail. */
+function assertSetupNeededAllowed(run: TestRunProgress, failureReason: string | null): void {
+  if (failureReason !== null) {
+    throw new Error(
+      'Submit either setupNeeded or failureReason, not both: setupNeeded when the recorded test setup cannot be used and nothing ran, failureReason when the run itself failed.',
+    );
+  }
+  const executed = run.results.find(({ outcome }) => outcome !== 'NOT_RUN');
+  if (executed) {
+    throw new Error(
+      `setupNeeded is only for a run where nothing ran, but ${executed.checkId} was recorded as ${executed.outcome}. Submit failureReason instead.`,
+    );
+  }
+}
 
 const normalizeWhitespace = (value: string) => value.trim().replace(/\s+/gu, ' ');
 
@@ -178,11 +198,19 @@ export class TestRunProgressStore {
     runId: string,
     conclusion: z.infer<typeof testRunConclusion>,
   ): Promise<FinishedTestRun> {
+    const { setupNeeded, ...rest } = conclusion;
+    const saved = setupNeeded ? { ...rest, setupNeeded } : rest;
     const run = await this.update(runId, (current) => {
       const captured = this.requireCaptured(current);
-      return captured.conclusion ? captured : { ...captured, conclusion };
+      if (captured.conclusion) {
+        return captured;
+      }
+      if (setupNeeded) {
+        assertSetupNeededAllowed(captured, rest.failureReason);
+      }
+      return { ...captured, conclusion: saved };
     });
-    return { ...run, conclusion: run.conclusion ?? conclusion };
+    return { ...run, conclusion: run.conclusion ?? saved };
   }
 
   /**

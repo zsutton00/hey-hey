@@ -22,12 +22,14 @@ export interface TaskMonitorNodeResultScope {
 }
 
 /**
- * A node's durable normalized result: accepted, failed with a reason, or not available. Only an
- * `ACCEPTED` result counts as done; anything else, including a missing result, never does.
+ * A node's durable normalized result: accepted, failed with a reason, needing setup with a reason,
+ * or not available. Only an `ACCEPTED` result counts as done; anything else, including a missing
+ * result, never does.
  */
 export type TaskMonitorNodeResult =
   | { readonly outcome: 'ACCEPTED'; readonly reportId: string }
   | { readonly outcome: 'FAILED'; readonly reportId: string; readonly reason: string }
+  | { readonly outcome: 'SETUP_NEEDED'; readonly reportId: string; readonly reason: string }
   | { readonly outcome: 'MISSING'; readonly reason: string };
 
 export interface TaskMonitorNodeResultReaderDependencies {
@@ -93,9 +95,14 @@ export class TaskMonitorNodeResultReader {
         reportId: report.id,
         outcome: payload.data.outcome,
       });
-      return payload.data.outcome === MonitorNodeResultOutcome.Accepted
-        ? { outcome: 'ACCEPTED', reportId: report.id }
-        : { outcome: 'FAILED', reportId: report.id, reason: payload.data.reason };
+      switch (payload.data.outcome) {
+        case MonitorNodeResultOutcome.Accepted:
+          return { outcome: 'ACCEPTED', reportId: report.id };
+        case MonitorNodeResultOutcome.SetupNeeded:
+          return { outcome: 'SETUP_NEEDED', reportId: report.id, reason: payload.data.reason };
+        case MonitorNodeResultOutcome.Failed:
+          return { outcome: 'FAILED', reportId: report.id, reason: payload.data.reason };
+      }
     }
 
     this.dependencies.logger.warn('task_monitor.kind.node_result.missing', {

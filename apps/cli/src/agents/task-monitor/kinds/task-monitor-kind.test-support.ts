@@ -6,6 +6,8 @@ import { parseEffectiveWorkItemTypeDefinition } from '../../prompts/work-item-ty
 
 const API_FLYWAY_DIR = resolve(__dirname, '../../../../../api/db/flyway');
 const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
+const TEST_SETUP_NEEDED_MIGRATION =
+  'V2026.12.13.072231__declare_test_monitor_setup_needed_verdict.sql';
 
 const dollarQuotedJson = <T = Record<string, unknown>>(file: string, tag: string): T => {
   const sql = readFileSync(resolve(API_FLYWAY_DIR, file), 'utf8');
@@ -40,10 +42,23 @@ export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
 
 /** The Test kind the shipped migrations publish, read as the CLI reads it. */
 export const shippedTestMonitorKind = (): WorkItemTypeMonitorKind => {
-  const published = dollarQuotedJson(TEST_KIND_MIGRATION, 'kind');
+  const base = dollarQuotedJson<{ display: { verdicts: unknown[] } }>(TEST_KIND_MIGRATION, 'kind');
+  const published = {
+    ...base,
+    display: {
+      ...base.display,
+      verdicts: [
+        ...base.display.verdicts,
+        dollarQuotedJson(TEST_SETUP_NEEDED_MIGRATION, 'verdict'),
+      ],
+    },
+  };
   const kind = parseEffectiveWorkItemTypeDefinition(taskMonitorTypeBody('project', [published]))
     .capabilities?.monitorKinds?.[0];
   if (kind === undefined) throw new Error('shipped migrations publish no Test monitor kind');
+  if (kind.display?.verdicts.length !== published.display.verdicts.length) {
+    throw new Error('registry parsing dropped a shipped Test monitor verdict');
+  }
   return kind;
 };
 
@@ -104,7 +119,7 @@ export interface ServedNodeResult {
 
 export const nodeResultPayload = (
   nodeId: string,
-  outcome: 'ACCEPTED' | 'FAILED',
+  outcome: 'ACCEPTED' | 'FAILED' | 'SETUP_NEEDED',
   reason = outcome === 'ACCEPTED' ? 'All requirement checks passed.' : 'Requirement check failed.',
 ) => ({
   reportType: 'MONITOR_NODE_RESULT',

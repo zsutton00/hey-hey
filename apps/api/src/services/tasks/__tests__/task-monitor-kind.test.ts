@@ -9,6 +9,7 @@ import type {
 import {
   shippedTaskMonitorKind,
   shippedTaskMonitorKinds,
+  shippedTestMonitorKind,
 } from '../../../../test/setup/shipped-task-monitor-kind';
 import { workItemTypeCapabilitiesSchema } from '../work-item-type-capabilities.schema';
 import { assertTaskMonitorMatchesKind } from '../task-monitor-kind';
@@ -194,6 +195,50 @@ describe('task monitor kind', () => {
       ).toBe(false);
     },
   );
+
+  it('accepts the shipped Task kind without Setup needed and the shipped Test kind with it', () => {
+    const parsed = workItemTypeCapabilitiesSchema.parse({
+      monitorKinds: shippedTaskMonitorKinds(),
+    });
+    const verdictsOf = (key: string) =>
+      parsed.monitorKinds
+        ?.find((kind) => kind.key === key)
+        ?.display?.verdicts.map(({ verdict }) => verdict);
+
+    expect(verdictsOf('task')).toEqual(['ACCEPTED', 'FAILED', 'BLOCKED']);
+    expect(verdictsOf('test')).toEqual([
+      'ACCEPTED',
+      'FAILED',
+      'BLOCKED',
+      'SETUP_NEEDED',
+    ]);
+  });
+
+  it('rejects a kind declaring a verdict twice', () => {
+    const test = shippedTestMonitorKind() as {
+      display: { verdicts: Array<Record<string, unknown>> };
+    };
+    const parsed = workItemTypeCapabilitiesSchema.safeParse({
+      monitorKinds: [
+        shippedTaskMonitorKind(),
+        {
+          ...test,
+          display: {
+            ...test.display,
+            verdicts: test.display.verdicts.map((declared) =>
+              declared.verdict === 'SETUP_NEEDED'
+                ? { ...declared, verdict: 'FAILED', reportOutcome: 'ERROR' }
+                : declared,
+            ),
+          },
+        },
+      ],
+    });
+
+    expect(parsed.error?.issues[0]?.message).toMatch(
+      /must not declare any verdict twice/,
+    );
+  });
 
   it('accepts a type declaring the Task kind beside a complete non-Task kind', () => {
     const parsed = workItemTypeCapabilitiesSchema.parse({

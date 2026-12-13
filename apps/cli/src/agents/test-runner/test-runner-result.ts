@@ -31,9 +31,8 @@ function checkScriptProvenance(run: FinishedTestRun): string | null {
 }
 
 /**
- * A run the person said still needs test setup never executed, so its Test result is Setup needed.
- * The monitor verdict stays a failure with the same reason until the Test kind declares a
- * Setup needed verdict.
+ * A run that could not start because tests aren't set up never executed, so both its Test result
+ * and its node result are Setup needed, never a pass or a failure.
  */
 function buildSetupNeededReports(run: FinishedTestRun, reason: string) {
   const { testId, testVersion, requirements, guidance } = run.test;
@@ -56,8 +55,8 @@ function buildSetupNeededReports(run: FinishedTestRun, reason: string) {
     reportType: 'MONITOR_NODE_RESULT',
     summary,
     nodeId: testId,
-    outcome: 'FAILED',
-    reason: summary,
+    outcome: 'SETUP_NEEDED',
+    reason,
   } satisfies MonitorNodeResultReportPayload;
 
   return { report, verdict };

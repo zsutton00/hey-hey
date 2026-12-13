@@ -9,13 +9,7 @@ import {
   type WorkItemTypeMonitorVerdict,
 } from "../../api";
 export type MonitorPhase =
-  | "setup"
-  | "running"
-  | "paused"
-  | "attention"
-  | "done"
-  | "halted"
-  | "unknown";
+  "setup" | "running" | "paused" | "attention" | "done" | "halted" | "unknown";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 /** The words shared monitor screens use for a kind's nodes. */
@@ -229,25 +223,87 @@ export const monitorVerdictLabel = (
   display?.verdicts.find((declared) => declared.verdict === verdict)?.label ??
   verdict.toLowerCase();
 
-/** How a run that did not fully succeed is described when it finishes. */
+/**
+ * The verdicts a finished run names when it fell short, in meaning order
+ * (failure, needs attention, blocked). Before the kind has loaded, the
+ * platform's own failed and blocked words stand in.
+ */
+const shortfallVerdicts = (
+  display: WorkItemTypeMonitorKindDisplay | undefined,
+): Array<Pick<WorkItemTypeMonitorVerdict, "verdict" | "meaning">> =>
+  display
+    ? MEANING_ORDER.flatMap((meaning) =>
+        display.verdicts.filter(
+          (declared) =>
+            declared.meaning === meaning &&
+            meaning !== WorkItemTypeMonitorVerdictMeaning.Success,
+        ),
+      )
+    : [
+        {
+          verdict: WorkItemTypeMonitorNodeVerdict.Failed,
+          meaning: WorkItemTypeMonitorVerdictMeaning.Failure,
+        },
+        {
+          verdict: WorkItemTypeMonitorNodeVerdict.Blocked,
+          meaning: WorkItemTypeMonitorVerdictMeaning.Blocked,
+        },
+      ];
+
+/**
+ * How a run that did not fully succeed is described when it finishes:
+ * "Done with 1 setup needed and 1 blocked".
+ */
 export const monitorShortfallSummary = (
   display: WorkItemTypeMonitorKindDisplay | undefined,
-  outcomes: readonly WorkItemTypeMonitorNodeVerdict[],
+  outcomes: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
 ): string => {
-  const parts = [
-    WorkItemTypeMonitorNodeVerdict.Failed,
-    WorkItemTypeMonitorNodeVerdict.Blocked,
-  ]
-    .map((verdict) => ({
+  const parts = shortfallVerdicts(display)
+    .map(({ verdict, meaning }) => ({
       verdict,
+      meaning,
       count: outcomes.filter((outcome) => outcome === verdict).length,
     }))
-    // A verdict list names only what happened; the work-item layout keeps both.
-    .filter(({ count }) => count > 0 || !monitorShowsVerdicts(display))
+    // A verdict list names only what happened; the work-item layout always
+    // keeps failed and blocked.
+    .filter(
+      ({ count, meaning }) =>
+        count > 0 ||
+        (!monitorShowsVerdicts(display) &&
+          meaning !== WorkItemTypeMonitorVerdictMeaning.NeedsAttention),
+    )
     .map(
       ({ verdict, count }) =>
         `${count} ${monitorVerdictLabel(display, verdict)}`,
     );
 
   return `Done with ${parts.join(" and ")}`;
+};
+
+/** Whether a finished run has any node whose verdict is not a success. */
+export const monitorFellShort = (
+  display: WorkItemTypeMonitorKindDisplay,
+  verdicts: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
+): boolean =>
+  countedVerdicts(display, verdicts).some(
+    ({ meaning, count }) =>
+      count > 0 && meaning !== WorkItemTypeMonitorVerdictMeaning.Success,
+  );
+
+/**
+ * Every declared verdict with its count, for a finished run:
+ * "7 Tests: 5 passed, 0 failed, 1 setup needed, 1 blocked".
+ */
+export const monitorRunCounts = (
+  display: WorkItemTypeMonitorKindDisplay,
+  verdicts: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
+): string => {
+  const counts = countedVerdicts(display, verdicts).map(
+    ({ count, label }) => `${count} ${label}`,
+  );
+  const items = upperFirst(
+    verdicts.length === 1 ? display.itemName : display.itemPluralName,
+  );
+
+  return `${verdicts.length} ${items}: ${counts.join(", ")}`;
 };

@@ -158,6 +158,7 @@ export function TaskMonitorVerdictList({
                 state={state}
                 setup={setup}
                 names={names}
+                stateById={stateById}
                 selected={node.taskId === selectedTaskId}
                 onSelect={() => onSelectTask(node.taskId)}
                 runtime={
@@ -231,6 +232,21 @@ function NodeRuntime({
   );
 }
 
+/** Why a blocked node did not run, naming the node it was waiting on. */
+function describeBlocked(
+  rootName: string | undefined,
+  rootStatus:
+    NonNullable<MonitorNodeState["entry"]["outcome"]>["status"] | undefined,
+  reason: string,
+): string {
+  if (rootStatus === "SETUP_NEEDED") {
+    return rootName
+      ? `Waiting on ${rootName}, which needs setup.`
+      : `Waiting on an earlier item that needs setup. ${reason}`;
+  }
+  return `Blocked by ${rootName ?? "an earlier failure"}. ${reason}`;
+}
+
 function VerdictRow({
   organizationId,
   projectId,
@@ -238,6 +254,7 @@ function VerdictRow({
   state,
   setup,
   names,
+  stateById,
   selected,
   onSelect,
   runtime,
@@ -248,6 +265,7 @@ function VerdictRow({
   state: MonitorNodeState;
   setup: boolean;
   names: ReadonlyMap<string, string>;
+  stateById: ReadonlyMap<string, MonitorNodeState>;
   selected: boolean;
   onSelect: () => void;
   runtime: ReactNode;
@@ -311,7 +329,11 @@ function VerdictRow({
           data-testid="task-monitor-verdict-reason"
         >
           {outcome.status === "BLOCKED"
-            ? `Blocked by ${names.get(outcome.failedTaskId) ?? "an earlier failure"}. ${outcome.reason}`
+            ? describeBlocked(
+                names.get(outcome.failedTaskId),
+                stateById.get(outcome.failedTaskId)?.entry.outcome?.status,
+                outcome.reason,
+              )
             : outcome.reason}
         </Typography>
       ) : null}

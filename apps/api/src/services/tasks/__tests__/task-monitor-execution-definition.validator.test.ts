@@ -292,6 +292,28 @@ describe('task monitor execution definition validation', () => {
     );
   });
 
+  it('accepts a finished run holding a setup-needed node and the dependent it blocked', () => {
+    const definition = clone(fixture.notStarted);
+    const [needsSetup, dependent] = definition.executionPlan as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ];
+    needsSetup.outcome = {
+      status: 'SETUP_NEEDED',
+      reason: 'No Service is recorded as testing Web.',
+    };
+    dependent.outcome = {
+      status: 'BLOCKED',
+      reason: 'No Service is recorded as testing Web.',
+      failedTaskId: needsSetup.taskId,
+    };
+    definition.cursor = 2;
+
+    expect(validateTaskMonitorExecutionDefinitionContent(definition)).toEqual(
+      expect.objectContaining({ success: true }),
+    );
+  });
+
   it.each([-1, 3])('rejects an invalid cursor value %s', (cursor) => {
     const definition = clone(fixture.notStarted);
     definition.cursor = cursor;

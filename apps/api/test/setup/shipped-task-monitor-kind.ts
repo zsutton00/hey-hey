@@ -3,6 +3,8 @@ import { resolve } from 'path';
 
 const FLYWAY_DIR = resolve(__dirname, '../../db/flyway');
 const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
+const TEST_SETUP_NEEDED_MIGRATION =
+  'V2026.12.13.072231__declare_test_monitor_setup_needed_verdict.sql';
 
 function dollarQuotedJson(file: string, tag: string): unknown {
   const sql = readFileSync(resolve(FLYWAY_DIR, file), 'utf8');
@@ -57,10 +59,19 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
 
 /** The `test` monitor kind the shipped migrations publish beside Task. */
 export function shippedTestMonitorKind(): Record<string, unknown> {
-  return dollarQuotedJson(TEST_KIND_MIGRATION, 'kind') as Record<
-    string,
-    unknown
-  >;
+  const kind = dollarQuotedJson(TEST_KIND_MIGRATION, 'kind') as {
+    display: { verdicts: unknown[] };
+  };
+  return {
+    ...kind,
+    display: {
+      ...kind.display,
+      verdicts: [
+        ...kind.display.verdicts,
+        dollarQuotedJson(TEST_SETUP_NEEDED_MIGRATION, 'verdict'),
+      ],
+    },
+  };
 }
 
 /** The monitor kinds the shipped migrations publish, in declared order. */

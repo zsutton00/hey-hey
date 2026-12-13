@@ -17,6 +17,7 @@ import {
   type TaskMonitorStateProjection,
   type TestRunFreshness,
   type WorkItemTypeMonitorKind,
+  type WorkItemTypeMonitorVerdict,
 } from "../../../api";
 import { createApiRuntime, registerApiRuntime } from "../../../clients";
 import type { WorkItemExecutionStateResult } from "../../../data/hooks/useWorkItemExecutionState";
@@ -31,20 +32,37 @@ import {
 import type { TaskMonitorProjectedNode } from "../useTaskMonitorProjection";
 import { createSession } from "./taskMonitorTestFixtures";
 
-/** The Test kind exactly as the shipped migration publishes it. */
-const testKind = (() => {
+const publishedJson = (migration: string, tag: string): unknown => {
   const sql = readFileSync(
-    resolve(
-      __dirname,
-      "../../../../../../apps/api/db/flyway/V2026.11.29.204257__publish_test_monitor_kind.sql",
-    ),
+    resolve(__dirname, "../../../../../../apps/api/db/flyway", migration),
     "utf8",
   );
-  const literal = /\$kind\$([\s\S]*?)\$kind\$/.exec(sql)?.[1];
+  const literal = new RegExp(`\\$${tag}\\$([\\s\\S]*?)\\$${tag}\\$`).exec(
+    sql,
+  )?.[1];
   if (!literal) {
-    throw new Error("The migration publishes no Test kind.");
+    throw new Error(`${migration} publishes no $${tag}$ literal.`);
   }
-  return JSON.parse(literal) as WorkItemTypeMonitorKind;
+  return JSON.parse(literal);
+};
+
+/** The Test kind exactly as the shipped migrations publish it. */
+const testKind = (() => {
+  const kind = publishedJson(
+    "V2026.11.29.204257__publish_test_monitor_kind.sql",
+    "kind",
+  ) as WorkItemTypeMonitorKind;
+  const setupNeeded = publishedJson(
+    "V2026.12.13.072231__declare_test_monitor_setup_needed_verdict.sql",
+    "verdict",
+  ) as WorkItemTypeMonitorVerdict;
+  return {
+    ...kind,
+    display: {
+      ...kind.display!,
+      verdicts: [...kind.display!.verdicts, setupNeeded],
+    },
+  };
 })();
 
 const ORGANIZATION_ID = "org-1";
@@ -561,7 +579,10 @@ describe("Test monitor", () => {
     );
 
     expect(screen.getByTestId("task-monitor-run-summary")).toHaveTextContent(
-      "3 run, 1 reproduced, 2 unexpected",
+      "Done with 2 unexpected",
+    );
+    expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
+      "3 Tests: 1 reproduced, 2 unexpected, 0 setup needed, 0 blocked.",
     );
     await waitFor(() =>
       expect(
@@ -622,9 +643,11 @@ describe("Test monitor", () => {
     );
 
     expect(screen.getByTestId("task-monitor-run-summary")).toHaveTextContent(
-      "3 run, 2 passed, 1 failed",
+      "Done with 1 failed",
     );
-    expect(screen.getByText("Done with 1 failed")).toBeInTheDocument();
+    expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
+      "3 Tests: 2 passed, 1 failed, 0 setup needed, 0 blocked.",
+    );
     expect(rows().map((row) => row.dataset.verdict)).toEqual([
       "ACCEPTED",
       "FAILED",
@@ -648,5 +671,52 @@ describe("Test monitor", () => {
           .map((line) => line.textContent),
       ).toEqual(["Checkout: 1 of 2 passed", "Login: 1 of 1 passed"]),
     );
+  });
+
+  it("finishes with a Setup needed Test and the Test that was waiting on it", async () => {
+    const reason = "No Service is recorded as testing Web.";
+    renderWorkspace(
+      definition(
+        (_taskId, index) => ({
+          agentSessionId: index === 2 ? null : sessionIds[index],
+          ...(index === 1
+            ? { outcome: { status: "SETUP_NEEDED", reason } }
+            : index === 2
+              ? {
+                  outcome: {
+                    status: "BLOCKED",
+                    reason,
+                    failedTaskId: EXPIRED_CARD,
+                  },
+                }
+              : {}),
+        }),
+        3,
+      ),
+      { executionState: executionState("DONE_WITH_FAILURES") },
+    );
+
+    expect(screen.getByTestId("task-monitor-run-summary")).toHaveTextContent(
+      "Done with 1 setup needed and 1 blocked",
+    );
+    expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
+      "3 Tests: 1 passed, 0 failed, 1 setup needed, 1 blocked.",
+    );
+    expect(rows().map((row) => row.dataset.verdict)).toEqual([
+      "ACCEPTED",
+      "SETUP_NEEDED",
+      "BLOCKED",
+    ]);
+    const needsSetup = within(rows()[1]);
+    expect(needsSetup.getByTestId("task-monitor-verdict")).toHaveTextContent(
+      "Setup needed",
+    );
+    expect(needsSetup.getByText(reason)).toBeInTheDocument();
+    expect(
+      await needsSetup.findByRole("link", { name: "Test report" }),
+    ).toBeInTheDocument();
+    expect(
+      within(rows()[2]).getByTestId("task-monitor-verdict-reason"),
+    ).toHaveTextContent(/^Waiting on .+, which needs setup\.$/);
   });
 });

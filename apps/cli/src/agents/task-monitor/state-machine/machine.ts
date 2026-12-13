@@ -205,6 +205,7 @@ const launchConfigSchema = z
   .strict() satisfies z.ZodType<TaskMonitorRequestedLaunchConfig>;
 const nodeFailureOutcomeSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('FAILED'), reason: z.string().min(1) }).strict(),
+  z.object({ status: z.literal('SETUP_NEEDED'), reason: z.string().min(1) }).strict(),
   z
     .object({ status: z.literal('BLOCKED'), reason: z.string().min(1), failedTaskId: z.string() })
     .strict(),
@@ -269,12 +270,14 @@ const planGuidanceSchema = z
     step: planGuidanceStepSchema,
   })
   .strict()
-  .transform((value): TaskMonitorPlanGuidanceProjection => ({
-    plan: value.plan,
-    ...(value.designDoc === undefined ? {} : { designDoc: value.designDoc }),
-    stage: value.stage,
-    step: value.step,
-  })) satisfies z.ZodType<TaskMonitorPlanGuidanceProjection>;
+  .transform(
+    (value): TaskMonitorPlanGuidanceProjection => ({
+      plan: value.plan,
+      ...(value.designDoc === undefined ? {} : { designDoc: value.designDoc }),
+      stage: value.stage,
+      step: value.step,
+    }),
+  ) satisfies z.ZodType<TaskMonitorPlanGuidanceProjection>;
 const launchDeclarationSchema = z
   .object({
     authorityCommandId: z.string().optional(),

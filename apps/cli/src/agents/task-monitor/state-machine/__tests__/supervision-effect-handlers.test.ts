@@ -254,12 +254,13 @@ describe('Task Monitor settled-Run evaluation', () => {
         source: TaskMonitorStartMonitor,
         taskId: string,
         reason: string,
+        status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
       ): Promise<TaskMonitorStartMonitor> => ({
         ...source,
         definition: {
           ...source.definition,
           executionPlan: source.definition.executionPlan.map((node) =>
-            node.taskId === taskId ? { ...node, outcome: { status: 'FAILED', reason } } : node,
+            node.taskId === taskId ? { ...node, outcome: { status, reason } } : node,
           ),
         },
       }),
@@ -667,6 +668,20 @@ describe('Task Monitor settled-Run evaluation', () => {
         reason: 'Requirement check 3 failed.',
       },
       {
+        case: 'a setup-needed result',
+        nodeResults: [
+          turnResult(
+            nodeResultPayload(
+              settledNode,
+              'SETUP_NEEDED',
+              'No Service is recorded as testing Web.',
+            ),
+          ),
+        ],
+        reason: 'No Service is recorded as testing Web.',
+        status: 'SETUP_NEEDED',
+      },
+      {
         case: 'a result for another node',
         nodeResults: [turnResult(nodeResultPayload(nextNode, 'ACCEPTED'))],
         reason: `No valid MONITOR_NODE_RESULT report for node ${settledNode}`,
@@ -692,7 +707,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       { case: 'no result', nodeResults: [], reason: 'No valid MONITOR_NODE_RESULT report' },
     ])(
       'records the reason and continues without a coordinator run on $case',
-      async ({ nodeResults, reason }) => {
+      async ({ nodeResults, reason, status = 'FAILED' }) => {
         const { handler, runTaskMonitor, completeMonitor, haltMonitor } = await decisionHarness(
           TaskMonitorReviewMode.AgentDecides,
           { action: 'WAIT', rationale: 'unused' },
@@ -706,7 +721,7 @@ describe('Task Monitor settled-Run evaluation', () => {
             executionPlan: [
               expect.objectContaining({
                 taskId: settledNode,
-                outcome: { status: 'FAILED', reason: expect.stringContaining(reason) },
+                outcome: { status, reason: expect.stringContaining(reason) },
               }),
             ],
           },

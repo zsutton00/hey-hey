@@ -520,7 +520,8 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
         for (const dependencyId of entry.dependsOnTaskIds) {
           const failure = failureOf(dependencyId);
           if (!failure) continue;
-          const failedTaskId = failure.status === 'FAILED' ? dependencyId : failure.failedTaskId;
+          // A failed or setup-needed node is the root cause; a blocked one names its own root.
+          const failedTaskId = failure.status === 'BLOCKED' ? failure.failedTaskId : dependencyId;
           blocked.set(entry.taskId, {
             status: 'BLOCKED',
             reason: failure.reason,

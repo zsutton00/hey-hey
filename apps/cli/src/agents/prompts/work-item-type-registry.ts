@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ServerLogger } from '../../server/logger';
 
 import { extractOrganizationIdFromToken } from '../../auth/index';
 import {
@@ -414,6 +415,70 @@ const monitorVerdictShape = {
   meaning: z.nativeEnum(WorkItemTypeMonitorVerdictMeaning),
   reportOutcome: z.string().min(1).optional(),
 } satisfies ZodShapeFor<WorkItemTypeMonitorVerdict>;
+const knownMonitorVerdicts: ReadonlySet<unknown> = new Set(
+  Object.values(WorkItemTypeMonitorNodeVerdict),
+);
+
+/**
+ * Drops monitor verdicts this CLI does not know, so a verdict a newer platform adds never makes
+ * the whole type list unreadable. Each dropped entry is logged with its type, kind and value.
+ */
+function dropUnknownMonitorVerdicts(definition: unknown, logger?: Pick<ServerLogger, 'warn'>) {
+  const parsed = unknownVerdictCarrier.safeParse(definition);
+  const capabilities = parsed.success ? parsed.data.capabilities : undefined;
+  if (!parsed.success || !capabilities?.monitorKinds) {
+    return definition;
+  }
+
+  const typeKey = parsed.data.key;
+  const monitorKinds = capabilities.monitorKinds.map((kind) => {
+    if (!kind.display) {
+      return kind;
+    }
+    const verdicts = kind.display.verdicts.filter((entry) => {
+      const declared = z.object({ verdict: z.unknown() }).safeParse(entry);
+      const verdict = declared.success ? declared.data.verdict : undefined;
+      // An entry with no readable verdict is left for the strict parse to reject.
+      if (!declared.success || knownMonitorVerdicts.has(verdict)) {
+        return true;
+      }
+      logger?.warn('work_item_types.monitor_verdict.unknown_skipped', {
+        typeKey,
+        kindKey: kind.key,
+        verdict: String(verdict),
+      });
+      return false;
+    });
+    return { ...kind, display: { ...kind.display, verdicts } };
+  });
+  return { ...parsed.data, capabilities: { ...capabilities, monitorKinds } };
+}
+
+/** Just enough shape to reach declared verdicts; everything else passes through unchanged. */
+const unknownVerdictCarrier = z
+  .object({
+    key: z.unknown(),
+    capabilities: z
+      .object({
+        monitorKinds: z
+          .array(
+            z
+              .object({
+                key: z.unknown(),
+                display: z
+                  .object({ verdicts: z.array(z.unknown()) })
+                  .passthrough()
+                  .optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
 const monitorVerdictSchema = z
   .object(monitorVerdictShape)
   .strict()
@@ -662,6 +727,7 @@ const summariesSchema = z.array(summarySchema);
 export const readActiveWorkItemTypeDefinitions = async (
   accessToken: string,
   projectId: string,
+  logger?: Pick<ServerLogger, 'warn'>,
 ): Promise<WorkItemTypeDefinitionDto[]> => {
   const organizationId = extractOrganizationIdFromToken(accessToken);
   if (!organizationId) {
@@ -681,7 +747,10 @@ export const readActiveWorkItemTypeDefinitions = async (
     status: WorkItemTypeLifecycleStatus.Active,
   });
 
-  const summaries = summariesSchema.parse(response.data.data);
+  const entries = Array.isArray(response.data.data)
+    ? response.data.data.map((summary: unknown) => withKnownVerdicts(summary, logger))
+    : response.data.data;
+  const summaries = summariesSchema.parse(entries);
 
   return summaries.map((summary) => summary.definition);
 };
@@ -694,5 +763,22 @@ const summaryEnvelopeSchema = z.object({ data: summarySchema }).passthrough();
  * resolved canonical inheritance, any complete project override and legacy
  * omissions, so callers use the result as-is and never merge it locally.
  */
-export const parseEffectiveWorkItemTypeDefinition = (payload: unknown): WorkItemTypeDefinitionDto =>
-  summaryEnvelopeSchema.parse(payload).data.definition;
+export const parseEffectiveWorkItemTypeDefinition = (
+  payload: unknown,
+  logger?: Pick<ServerLogger, 'warn'>,
+): WorkItemTypeDefinitionDto => {
+  const envelope = z.object({ data: z.unknown() }).passthrough().safeParse(payload);
+  const tolerant = envelope.success
+    ? { ...envelope.data, data: withKnownVerdicts(envelope.data.data, logger) }
+    : payload;
+  return summaryEnvelopeSchema.parse(tolerant).data.definition;
+};
+
+/** Applies {@link dropUnknownMonitorVerdicts} to one type summary's definition. */
+function withKnownVerdicts(summary: unknown, logger?: Pick<ServerLogger, 'warn'>): unknown {
+  const parsed = z.object({ definition: z.unknown() }).passthrough().safeParse(summary);
+  if (!parsed.success) {
+    return summary;
+  }
+  return { ...parsed.data, definition: dropUnknownMonitorVerdicts(parsed.data.definition, logger) };
+}

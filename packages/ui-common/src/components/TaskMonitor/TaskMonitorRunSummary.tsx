@@ -6,9 +6,12 @@ import {
   type WorkItemTypeMonitorKindDisplay,
 } from "../../api";
 import {
+  monitorFellShort,
   monitorNodeStates,
   monitorProgressSummary,
+  monitorRunCounts,
   monitorRunSummary,
+  monitorShortfallSummary,
   monitorSuiteSummary,
 } from "./monitorKindDisplay";
 import { useMonitorSuites } from "./useMonitorSuites";
@@ -38,6 +41,7 @@ export function TaskMonitorRunSummary({
   const groups = useMonitorSuites({ organizationId, projectId, kind, nodes });
   const states = monitorNodeStates({ definition, nodes, phase, finished });
   const verdicts = states.map((state) => state.verdict);
+  const fellShort = monitorFellShort(display, verdicts);
   const verdictByTaskId = new Map(
     states.map((state) => [state.node.taskId, state.verdict]),
   );
@@ -63,16 +67,27 @@ export function TaskMonitorRunSummary({
           fontWeight={600}
           data-testid="task-monitor-run-summary"
         >
-          {finished
-            ? monitorRunSummary(display, verdicts)
-            : monitorProgressSummary(
+          {!finished
+            ? monitorProgressSummary(
                 display,
                 verdicts,
                 states.flatMap((state) =>
                   state.pending ? [state.pending] : [],
                 ),
-              )}
+              )
+            : fellShort
+              ? monitorShortfallSummary(display, verdicts)
+              : monitorRunSummary(display, verdicts)}
         </Typography>
+        {finished && fellShort ? (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            data-testid="task-monitor-run-counts"
+          >
+            {monitorRunCounts(display, verdicts)}.
+          </Typography>
+        ) : null}
       </Paper>
       {suites.length > 0 ? (
         <Paper variant="outlined" sx={{ p: 1.5 }}>

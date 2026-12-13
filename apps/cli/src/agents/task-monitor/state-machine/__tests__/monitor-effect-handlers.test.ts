@@ -406,6 +406,33 @@ describe('Task Monitor coordination with a configured normalized-result kind', (
     });
   });
 
+  it('blocks the dependents of a node that needs setup and carries on with independent work', async () => {
+    const TASK_C_ID = 'c0000000-0000-4000-8000-00000000000c';
+    const reason = 'No Service is recorded as testing Web.';
+    const runtime = makeDirectResultRuntime([]);
+    const persisted = vi
+      .spyOn(runtime, 'persistFailureProgress')
+      .mockResolvedValue(monitor(2, 'ACTIVE', null, DIRECT_KIND_KEY));
+    const plan = [
+      {
+        ...executionPlan[0]!,
+        agentSessionId: SESSION_A_ID,
+        outcome: { status: 'SETUP_NEEDED' as const, reason },
+      },
+      { ...executionPlan[1]!, agentSessionId: null },
+      { ...executionPlan[0]!, taskId: TASK_C_ID, agentSessionId: null },
+    ];
+
+    await expect(coordinate(runtime, plan)).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_SELECTED', taskId: TASK_C_ID, cursor: 2 },
+    });
+    const [, outcomes] = persisted.mock.calls[0]!;
+    expect(Object.fromEntries(outcomes)).toEqual({
+      [TASK_B_ID]: { status: 'BLOCKED', reason, failedTaskId: TASK_A_ID },
+    });
+  });
+
   it('fails only the monitor whose own kind cannot run, while a Task monitor in the project proceeds', async () => {
     const brokenDirectKind = {
       ...directResultKind(),

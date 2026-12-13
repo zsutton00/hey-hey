@@ -971,11 +971,13 @@ TaskMonitorExecutionPlanNode:
 TaskMonitorNodeFailureOutcome:
   oneOf:
     - $ref: "#/TaskMonitorFailedNode"
+    - $ref: "#/TaskMonitorSetupNeededNode"
     - $ref: "#/TaskMonitorBlockedNode"
   discriminator:
     propertyName: status
     mapping:
       FAILED: "#/TaskMonitorFailedNode"
+      SETUP_NEEDED: "#/TaskMonitorSetupNeededNode"
       BLOCKED: "#/TaskMonitorBlockedNode"
 
 TaskMonitorFailedNode:
@@ -986,6 +988,21 @@ TaskMonitorFailedNode:
     status:
       type: string
       enum: [FAILED]
+    reason:
+      type: string
+      minLength: 1
+
+TaskMonitorSetupNeededNode:
+  type: object
+  additionalProperties: false
+  description: >
+    The node did not run because what it needs isn't set up. It is never done,
+    so nodes that depend on it are blocked.
+  required: [status, reason]
+  properties:
+    status:
+      type: string
+      enum: [SETUP_NEEDED]
     reason:
       type: string
       minLength: 1
@@ -1004,7 +1021,9 @@ TaskMonitorBlockedNode:
     failedTaskId:
       type: string
       format: uuid
-      description: The failed prerequisite reached through direct or transitive dependencies.
+      description: >
+        The prerequisite that failed or needs setup, reached through direct or
+        transitive dependencies.
 
 TaskMonitorOperationEvidence:
   type: object

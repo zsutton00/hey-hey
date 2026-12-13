@@ -61,10 +61,17 @@ export type TaskMonitorAcceptanceResult =
   | { readonly accepted: true }
   | { readonly accepted: false; readonly reason: string };
 
-/** What direct acceptance hands the monitor: accept the node, or fail it with a reason. */
+/**
+ * What direct acceptance hands the monitor: accept the node, or record it as failed or needing
+ * setup with a reason. Neither of the latter is done.
+ */
 export type TaskMonitorDirectVerdict =
   | { readonly accept: true }
-  | { readonly accept: false; readonly reason: string };
+  | {
+      readonly accept: false;
+      readonly outcome: 'FAILED' | 'SETUP_NEEDED';
+      readonly reason: string;
+    };
 
 /** A kind whose every policy is declared and whose policies form a supported combination. */
 export type TaskMonitorKindConfiguration = Required<
@@ -127,7 +134,7 @@ export function taskMonitorKindConfiguration(
 
 /** Reads current project policy without consumer defaults or policy pinning. */
 export async function resolveTaskMonitorKindConfiguration(
-  deps: { apiBaseUrl: string; fetchImpl: typeof fetch },
+  deps: { apiBaseUrl: string; fetchImpl: typeof fetch; logger?: Pick<ServerLogger, 'warn'> },
   scope: { organizationId: string; projectId: string; kindKey: string; accessToken: string },
 ): Promise<TaskMonitorKindConfiguration> {
   const response = await deps.fetchImpl(
@@ -137,7 +144,7 @@ export async function resolveTaskMonitorKindConfiguration(
   if (!response.ok) {
     throw new Error(`Task Monitor type definition read failed (${response.status}).`);
   }
-  const definition = parseEffectiveWorkItemTypeDefinition(await response.json());
+  const definition = parseEffectiveWorkItemTypeDefinition(await response.json(), deps.logger);
   return taskMonitorKindConfiguration(
     scope.kindKey,
     definition.capabilities?.monitorKinds?.find((kind) => kind.key === scope.kindKey),
@@ -298,14 +305,20 @@ export class TaskMonitorKind {
 
   /**
    * Direct acceptance's verdict on a node: its durable normalized result. At settlement, pass the
-   * Turn's report IDs so only a result that Turn produced can settle it. A missing, failed or
-   * malformed result fails the node.
+   * Turn's report IDs so only a result that Turn produced can settle it. A setup-needed result
+   * keeps that outcome; a missing, failed or malformed result fails the node.
    */
   public async judgeSettled(scope: TaskMonitorNodeResultScope): Promise<TaskMonitorDirectVerdict> {
     const result = await this.dependencies.results.read(scope);
-    return result.outcome === 'ACCEPTED'
-      ? { accept: true }
-      : { accept: false, reason: result.reason };
+    switch (result.outcome) {
+      case 'ACCEPTED':
+        return { accept: true };
+      case 'SETUP_NEEDED':
+        return { accept: false, outcome: 'SETUP_NEEDED', reason: result.reason };
+      case 'FAILED':
+      case 'MISSING':
+        return { accept: false, outcome: 'FAILED', reason: result.reason };
+    }
   }
 
   /**

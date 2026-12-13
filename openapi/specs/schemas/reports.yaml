@@ -2535,9 +2535,13 @@ MonitorNodeResultOutcome:
   enum:
     - ACCEPTED
     - FAILED
+    - SETUP_NEEDED
   description: >
-    The normalized verdict on one monitor node: accept it, or fail it. Only
-    ACCEPTED makes the node done under a normalized-result monitor kind.
+    The normalized verdict on one monitor node: accept it, fail it, or record
+    that it could not run because what it needs isn't set up. Only ACCEPTED
+    makes the node done under a normalized-result monitor kind; SETUP_NEEDED
+    carries a reason the same way FAILED does and never satisfies a
+    dependency.
 
 MonitorNodeResultReportPayload:
   description: >
@@ -2571,8 +2575,8 @@ MonitorNodeResultReportPayload:
           type: string
           minLength: 1
           description: >
-            Why the node was accepted or failed. A failure's reason is shown
-            when the monitor halts.
+            Why the node was accepted, failed or needs setup. A failure's or
+            setup-needed reason is shown on the node's row.
 
 TestReportPayload:
   description: The observed result of one run of one version of a requirement Test.

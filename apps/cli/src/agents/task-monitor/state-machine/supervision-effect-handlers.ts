@@ -571,7 +571,11 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
           organizationId: effect.organizationId,
         });
         const node = monitor.definition.executionPlan[monitor.definition.cursor];
-        if (node?.agentSessionId === effect.agentSessionId && node.outcome?.status === 'FAILED') {
+        const recorded = node?.outcome?.status;
+        if (
+          node?.agentSessionId === effect.agentSessionId &&
+          (recorded === 'FAILED' || recorded === 'SETUP_NEEDED')
+        ) {
           return this.continueAfterNodeFailure(effect, monitor);
         }
       } catch (error) {
@@ -1005,9 +1009,10 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
         turnId: effect.turnId,
         kind: kind.key,
         nodeId,
+        outcome: verdict.outcome,
         reason: verdict.reason,
       });
-      return this.recordFailedNode(effect, nodeId, verdict.reason);
+      return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome);
     }
 
     this.dependencies.logger.info('task_monitor.supervision.direct.accepted', {
@@ -1024,15 +1029,17 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     effect: EvaluateTaskMonitorSettledRunEffect,
     taskId: string,
     reason: string,
+    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
   ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
     const runtime = this.dependencies.taskMonitorStartRuntime;
     const monitor = await runtime.readMonitor({ ...effect, monitorId: effect.taskMonitorId });
-    const updated = await runtime.persistNodeFailure(monitor, taskId, reason);
+    const updated = await runtime.persistNodeFailure(monitor, taskId, reason, status);
     this.dependencies.logger.warn('task_monitor.node.failed', {
       monitorId: effect.taskMonitorId,
       taskId,
       agentSessionId: effect.agentSessionId,
       turnId: effect.turnId,
+      status,
       reason,
     });
     return this.continueAfterNodeFailure(effect, updated);

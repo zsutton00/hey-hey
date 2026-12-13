@@ -935,6 +935,8 @@ export class TaskMonitorStartRuntime {
     monitor: TaskMonitorStartMonitor,
     taskId: string,
     reason: string,
+    /** SETUP_NEEDED records that the node could not run because what it needs isn't set up. */
+    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
   ): Promise<TaskMonitorStartMonitor> {
     return this.persistDefinition(
       monitor,
@@ -947,11 +949,13 @@ export class TaskMonitorStartRuntime {
           ...current,
           cursor,
           executionPlan: current.executionPlan.map((entry) =>
-            entry.taskId === taskId ? { ...entry, outcome: { status: 'FAILED', reason } } : entry,
+            entry.taskId === taskId ? { ...entry, outcome: { status, reason } } : entry,
           ),
         };
       },
-      'Record the selected monitor node failure.',
+      status === 'SETUP_NEEDED'
+        ? 'Record that the selected monitor node needs setup.'
+        : 'Record the selected monitor node failure.',
     );
   }
 
