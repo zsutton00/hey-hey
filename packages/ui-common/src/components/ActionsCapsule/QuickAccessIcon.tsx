@@ -1,16 +1,19 @@
 import { createSvgIcon } from "@mui/material";
 
-/** A lightning bolt in a rounded square, in the style of a slash-command key. */
+/** Solid light amber, matching the theme's warning hue. */
+const AMBER_BACKGROUND = "#FFE0B2";
+
+/** A speed-dial gauge: an open ring with tick marks over an amber disc. */
 export const QuickAccessIcon = createSvgIcon(
-  <g
-    fill="none"
-    stroke="currentColor"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    strokeWidth="1.5"
-  >
-    <path d="M21 3.6v16.8a.6.6 0 0 1-.6.6H3.6a.6.6 0 0 1-.6-.6V3.6a.6.6 0 0 1 .6-.6h16.8a.6.6 0 0 1 .6.6" />
-    <path d="M13.2 6.5 8.5 13H12l-1.2 4.5 4.7-6.5H12z" />
+  <g fill="none">
+    <circle cx="12" cy="13.4" r="8.82" fill={AMBER_BACKGROUND} />
+    <path
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.5"
+      d="M12 22.22a8.82 8.82 0 1 0-8.82-8.82M16.74 1.79H7.26m8.28 7.86l-4.13 4.13m-4.66 3.2H1.54m7.52 3.15h-5.2"
+    />
   </g>,
   "QuickAccess",
 );
