@@ -48,7 +48,10 @@ import { useWorkItemGraphProposalReview } from "./useWorkItemGraphProposalReview
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { ProposalTitle } from "./ProposalTitle";
 import { getProposalDisplayTitle } from "./getProposalDisplayTitle";
-import { staticProposalTypePresentation } from "./proposalHeaderType";
+import {
+  resolveWorkItemTypePresentation,
+  staticProposalTypePresentation,
+} from "./proposalHeaderType";
 import type { DiffViewMode } from "../SuggestedContent";
 import { WorkItemGraphChangeSummary } from "./WorkItemGraphChangeSummary";
 import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
@@ -842,8 +845,12 @@ export const WorkItemGraphProposalRenderer: FC<
             existingRoot.workItem?.name?.trim() ||
             getProposalDisplayTitle(proposal)
           }
-          typePresentation={staticProposalTypePresentation("Graph Change Set")}
-          hideTypeChip={overrides?.hideTypeChip}
+          typePresentation={
+            rootTypeKey
+              ? resolveWorkItemTypePresentation(rootTypeKey, rootTypeDefinition)
+              : staticProposalTypePresentation("Diagram")
+          }
+          hideTypeChip={overrides?.hideTypeChip || !rootTypeKey}
           titleSx={
             overrides?.titleFontSize
               ? { fontSize: overrides.titleFontSize }
