@@ -39,8 +39,19 @@ export function FunctionalDialog({
     workTitle,
     props["aria-labelledby"],
   );
-  const { hidden, visible, minimize, rememberFocus, childrenHidden } =
-    useModalPresentation(open, title || workTitle || "Dialog", root, ownerKey);
+  const {
+    instanceId,
+    hidden,
+    visible,
+    minimize,
+    rememberFocus,
+    childrenHidden,
+  } = useModalPresentation(
+    open,
+    title || workTitle || "Dialog",
+    root,
+    ownerKey,
+  );
 
   return (
     <HostedModalContext.Provider value={null}>
@@ -50,6 +61,7 @@ export function FunctionalDialog({
             <Dialog
               {...props}
               ref={setRoot}
+              data-modal-instance={instanceId ?? undefined}
               inert={hidden}
               onFocusCapture={(event) => {
                 props.onFocusCapture?.(event);
