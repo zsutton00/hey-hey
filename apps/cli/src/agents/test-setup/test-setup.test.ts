@@ -426,11 +426,45 @@ describe('requirement test setup', () => {
     expect(await result).toMatchObject({ testingServiceId: browserTestsId, proposalId });
   });
 
-  it.each(['skipped', 'needs_setup'])('returns %s without authoring a proposal', async (choice) => {
-    const { waitForPrompt, result, requests } = startSetup();
+  it('returns a skip without a setup guide or a proposal', async () => {
+    const { waitForPrompt, result, requests, updateMessage } = startSetup();
     const { answer } = await waitForPrompt();
-    expect(await answer({ choice })).toEqual({ outcome: 'delivered' });
-    expect(await result).toMatchObject({ choice });
+    expect(await answer({ choice: 'skipped' })).toEqual({ outcome: 'delivered' });
+    const returned = await result;
+    expect(returned).toMatchObject({ choice: 'skipped' });
+    expect(returned).not.toHaveProperty('setupGuide');
+    expect(returned).not.toHaveProperty('nextStep');
+    await vi.waitFor(() => expect(updateMessage).toHaveBeenCalled());
+    const [update] = updateMessage.mock.calls[0]!;
+    expect(update).toMatchObject({
+      updateMessageDto: { data: { uiElements: [{ payload: { answer: { choice: 'skipped' } } }] } },
+    });
+    expect(JSON.stringify(update)).not.toContain('setupGuide');
+    expect(requests).toEqual([]);
+  });
+
+  it('gives the person and the agent the same setup guide when tests need setting up', async () => {
+    const { waitForPrompt, result, requests, updateMessage } = startSetup();
+    const { answer } = await waitForPrompt();
+    expect(await answer({ choice: 'needs_setup' })).toEqual({ outcome: 'delivered' });
+
+    const returned = await result;
+    expect(returned).toMatchObject({ choice: 'needs_setup', nextStep: expect.any(String) });
+    expect(returned.proposalId).toBeUndefined();
+    const guide = returned.setupGuide;
+    expect(guide?.steps).toHaveLength(4);
+    expect(guide?.steps[2]).toContain('Billing API');
+
+    await vi.waitFor(() => expect(updateMessage).toHaveBeenCalled());
+    const [update] = updateMessage.mock.calls[0]!;
+    expect(update).toMatchObject({
+      updateMessageDto: {
+        status: 'completed',
+        data: {
+          uiElements: [{ payload: { answer: { choice: 'needs_setup' }, setupGuide: guide } }],
+        },
+      },
+    });
     expect(requests).toEqual([]);
   });
 

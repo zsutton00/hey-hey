@@ -6927,6 +6927,26 @@ RequirementTestSetupPayload:
     proposalId:
       type: string
       format: uuid
+    setupGuide:
+      $ref: "#/RequirementTestSetupGuide"
+
+RequirementTestSetupGuide:
+  type: object
+  description: >
+    Fixed explanation of how to set up tests, shown after a person says tests
+    still need setting up. The agent is given the same text.
+  required: [heading, intro, steps, note]
+  properties:
+    heading:
+      type: string
+    intro:
+      type: string
+    steps:
+      type: array
+      items:
+        type: string
+    note:
+      type: string
 
 RequirementTestSetupAnswer:
   type: object

@@ -15,6 +15,7 @@ import { useId, useState } from "react";
 import {
   MessageStatus,
   RequirementTestSetupChoice,
+  type RequirementTestSetupGuide,
   type RequirementTestSetupPayload,
 } from "../../../api";
 import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
@@ -172,6 +173,9 @@ export function RequirementTestSetupField({
                   <Alert severity="error">Could not propose this setup.</Alert>
                 )}
               </>
+            ) : answeredChoice === RequirementTestSetupChoice.NeedsSetup &&
+              payload.setupGuide ? (
+              <SetupGuide guide={payload.setupGuide} />
             ) : (
               <Typography variant="body2">
                 {answeredChoice === RequirementTestSetupChoice.Skipped
@@ -310,5 +314,30 @@ export function RequirementTestSetupField({
         )}
       </Stack>
     </ConversationCard>
+  );
+}
+
+function SetupGuide({ guide }: { guide: RequirementTestSetupGuide }) {
+  return (
+    <Stack
+      spacing={1}
+      sx={{ pt: 0.5 }}
+      data-testid="requirement-test-setup-guide"
+    >
+      <Typography variant="body2">Tests still need setting up.</Typography>
+      <Divider />
+      <Typography variant="subtitle2">{guide.heading}</Typography>
+      <Typography variant="body2">{guide.intro}</Typography>
+      <Stack component="ol" spacing={0.75} sx={{ m: 0, pl: 2.5 }}>
+        {guide.steps.map((step) => (
+          <Typography key={step} component="li" variant="body2">
+            {step}
+          </Typography>
+        ))}
+      </Stack>
+      <Typography variant="body2" color="text.secondary">
+        {guide.note}
+      </Typography>
+    </Stack>
   );
 }

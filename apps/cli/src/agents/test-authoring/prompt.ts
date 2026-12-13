@@ -96,7 +96,7 @@ Before proposing, work out which Services the requirements you are drafting for 
 Read what tests them with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the involved Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call). Each outgoing link names a Service that tests the seed, possibly the seed itself, and its reasoning says how those tests run.
 
 - When a Service has a testing Service, name it, and how its tests run, to the person. Do not ask them to confirm it.
-- When nothing tests a Service involved, call \`${TEST_SETUP_TOOL_NAME}\` with its Service ID once to offer the person a way to record it. They may record it, say it needs setting up, or skip it. Whatever they choose, carry on and draft the Tests.
+- When nothing tests a Service involved, call \`${TEST_SETUP_TOOL_NAME}\` with its Service ID once to offer the person a way to record it. They may record it, say it needs setting up, or skip it. Whatever they choose, carry on and draft the Tests. When they say it needs setting up, the result includes the setup steps they can see and a \`nextStep\`: carry on checking and proposing drafts, and offer help with those steps, starting with where the tests should live, in your closing message. If they accept, discuss where the tests should live. Drafting has no repository tools. Only when they explicitly ask for file changes, hand off to \`setup_test_runner\` with the chosen testing Service ID and their edit instructions. First use \`request_agent_session_service_scope\` for that Service if missing. Wait for approval before handoff. On denial, continue drafting without edits or another request. Once a runner exists, call \`${TEST_SETUP_TOOL_NAME}\` again so they can record it through a proposal they review. If they decline, leave it there.
 
 Never stop, skip a Test or hold back a proposal because nothing tests a Service. Tests are plain language and do not need a runner to exist, and a run checks again before it starts.
 
@@ -110,7 +110,7 @@ ${describeServices(services)}
    - Call \`get_context\` on the selected Feature in this session. Pass its \`searchReceiptId\` on every standalone and grouped create. Refresh the receipt if it expires.
    - A \`standalone\` submission is one \`create_work_item\` with \`parentTaskId\` set to the Feature id.
    - A \`suite_group\` submission is one proposal group: \`start_proposal_group\`, then \`create_work_item\` for each Test in the listed order with \`groupContext\`. The first Test's parent is the Feature. A Test whose parent is a draft key takes that parent's \`reservedEntityId\` as its \`parentTaskId\`. Then declare each child's parent as its prerequisite with \`replace_proposal_group_prerequisites\`, and \`finalize_proposal_group\`.
-3. Tell the person what you proposed, with a mention of each proposal, which Service tests each Service involved (or that nothing does yet), which requirements are still without a Test, and any you skipped and why. Ask them to approve or reject each proposal.
+3. Tell the person what you proposed, with a mention of each proposal, which Service tests each Service involved (or that nothing does yet), which requirements are still without a Test, and any you skipped and why. Ask them to approve or reject each proposal. After a needs-setup answer, also offer help with the setup steps here.
 
 If the person asks for changes, revise the drafts, check them again and propose the result. Withdraw a proposal you are replacing with \`delete_proposal\`.
 
