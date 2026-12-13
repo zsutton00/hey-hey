@@ -1438,27 +1438,19 @@ export class UnifiedSearchService {
     entityType: ApiEntityType,
     status: string,
   ): string | undefined {
-    const normalized = status.trim().toUpperCase();
-    if (normalized.length === 0) {
+    const trimmed = status.trim();
+    if (trimmed.length === 0) {
       return undefined;
     }
 
     switch (entityType) {
       case ApiEntityType.Task:
       case ApiEntityType.Initiative:
-        return this.canonicalizeWorkItemStatus(normalized);
       case ApiEntityType.DesignDoc:
-        return normalized;
+        return trimmed;
       default:
         return undefined;
     }
-  }
-
-  private canonicalizeWorkItemStatus(status: string): string {
-    if (this.isWorkStatus(status)) {
-      return status;
-    }
-    return status;
   }
 
   private ensureUnifiedEntry(
@@ -2497,7 +2489,7 @@ export class UnifiedSearchService {
     }
 
     const normalized = statuses
-      .map((status) => status.trim().toUpperCase())
+      .map((status) => status.trim())
       .filter((status) => status.length > 0);
     return normalized.length > 0 ? Array.from(new Set(normalized)) : undefined;
   }
