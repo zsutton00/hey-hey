@@ -77,6 +77,56 @@ describe("shared modal shell eligibility", () => {
     render(<ModalRestoreControls />);
     expect(screen.queryByTestId("modal-restore")).not.toBeInTheDocument();
   });
+  it("previews minimized work on hover and focus without restoring it", async () => {
+    const user = userEvent.setup();
+    const close = vi.fn();
+    render(
+      <HostedModalFixture>
+        <FunctionalDialog open onClose={close}>
+          <DialogTitle>Compose</DialogTitle>
+          <DialogContent>
+            <Draft mount={vi.fn()} />
+          </DialogContent>
+        </FunctionalDialog>
+        <ModalRestoreControls />
+      </HostedModalFixture>,
+    );
+    await user.type(screen.getByLabelText("Draft"), "Keep my draft");
+    await user.click(screen.getByTestId("modal-minimize"));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    const restore = screen.getByRole("button", { name: "Restore Compose" });
+
+    await user.hover(restore);
+    const preview = await screen.findByTestId("modal-restore-preview");
+    expect(preview).toHaveAttribute("aria-hidden", "true");
+    expect(preview.querySelector("[inert]")).not.toBeNull();
+    expect(preview.querySelector("input")).toHaveAttribute(
+      "value",
+      "Keep my draft",
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.unhover(restore);
+    expect(
+      screen.queryByTestId("modal-restore-preview"),
+    ).not.toBeInTheDocument();
+
+    await user.tab();
+    restore.focus();
+    expect(await screen.findByTestId("modal-restore-preview")).toBeVisible();
+    restore.blur();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("modal-restore-preview"),
+      ).not.toBeInTheDocument(),
+    );
+
+    expect(close).not.toHaveBeenCalled();
+    await user.click(restore);
+    expect(await screen.findByLabelText("Draft")).toHaveValue("Keep my draft");
+  });
   it("hides pending nested confirmations with the eligible parent and restores parent first", async () => {
     const user = userEvent.setup();
     const close = vi.fn();
