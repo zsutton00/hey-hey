@@ -17,6 +17,9 @@ const APP_SHELL = '<!doctype html><div id="root"></div>';
 const HELP_NOT_FOUND =
   "<!doctype html><title>Page not found | Hey Hey Help</title>";
 
+const BLOG_NOT_FOUND =
+  "<!doctype html><title>Page not found | Hey Hey Blog</title>";
+
 async function freePort() {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -34,7 +37,7 @@ async function writeFiles(root, files) {
 }
 
 /** Starts the real server over an app build and, optionally, a Help build laid out as Starlight emits it. */
-async function serve(t, { withHelp }) {
+async function serve(t, { withHelp, withBlog = false }) {
   const root = await mkdtemp(path.join(tmpdir(), "hey-hey-ui-server-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -51,6 +54,16 @@ async function serve(t, { withHelp }) {
       "pagefind/pagefind.js": "export {}",
       "pagefind/pagefind-entry.json": "{}",
       "pagefind/fragment/en_1a2b3c.pf_fragment": "x",
+    });
+  }
+
+  if (withBlog) {
+    await writeFiles(path.join(dist, "blog"), {
+      "index.html": "<!doctype html><title>Hey Hey Blog</title>",
+      "404.html": BLOG_NOT_FOUND,
+      "first-post/index.html": "<!doctype html><h1>First post</h1>",
+      "rss.xml":
+        '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Hey Hey Blog</title><item><title>First post</title><link>https://heyhey.dev/blog/first-post/</link></item></channel></rss>',
     });
   }
 
@@ -149,6 +162,40 @@ test("without a packaged Help build, Help paths are 404 rather than the app", as
   const get = await serve(t, { withHelp: false });
 
   const response = await get("/help/");
+  assert.equal(response.status, 404);
+  assert.notEqual(await response.text(), APP_SHELL);
+});
+
+test("the blog serves posts and its feed, and an unknown blog path is the blog's own 404", async (t) => {
+  const get = await serve(t, { withHelp: false, withBlog: true });
+
+  const post = await get("/blog/first-post/");
+  assert.equal(post.status, 200);
+  assert.match(await post.text(), /First post/);
+
+  const feed = await get("/blog/rss.xml");
+  assert.equal(feed.status, 200);
+  assert.match(feed.headers.get("content-type"), /^application\/rss\+xml/);
+  const feedItems = [
+    ...(await feed.text()).matchAll(
+      /<item>.*?<title>(.*?)<\/title>.*?<\/item>/gs,
+    ),
+  ];
+  assert.deepEqual(
+    feedItems.map((item) => item[1]),
+    ["First post"],
+  );
+  assert.equal((await get("/blog/first-post")).status, 308);
+
+  const missing = await get("/blog/no-such-post/");
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), BLOG_NOT_FOUND);
+});
+
+test("without a packaged blog build, blog paths are 404 rather than the app", async (t) => {
+  const get = await serve(t, { withHelp: false });
+
+  const response = await get("/blog/");
   assert.equal(response.status, 404);
   assert.notEqual(await response.text(), APP_SHELL);
 });

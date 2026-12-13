@@ -46,10 +46,15 @@ export const TARGETS = [
     checks: ["pnpm --filter @hey-hey/help-site test"],
   },
   {
+    id: "blog",
+    directory: "apps/blog",
+    checks: ["pnpm --filter @hey-hey/blog test"],
+  },
+  {
     id: "ui",
     directory: "apps/ui",
-    // The UI image packages and serves the public Help build.
-    sourceDependencies: ["help-site"],
+    // The UI image packages and serves the public Help and blog builds.
+    sourceDependencies: ["help-site", "blog"],
     checks: ["pnpm --filter hey-hey type-check", "pnpm --filter hey-hey test"],
     image: "ui-service",
   },

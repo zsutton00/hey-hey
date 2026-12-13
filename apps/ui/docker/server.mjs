@@ -234,7 +234,7 @@ async function writeRuntimeConfig() {
   });
 }
 
-// Static sites published beside the app on the same origin (public Help today).
+// Static sites published beside the app on the same origin (public Help and the blog).
 // Each is served only from its own build: a missing page answers with the
 // site's own 404 page and status, never the app shell. A site that was not
 // packaged (desktop, development) answers 404 for its whole path.
@@ -243,6 +243,11 @@ const staticSites = [
     name: "help",
     pathPrefix: "/help/",
     directory: process.env.HELP_DIST_DIR || path.join(distDir, "help"),
+  },
+  {
+    name: "blog",
+    pathPrefix: "/blog/",
+    directory: process.env.BLOG_DIST_DIR || path.join(distDir, "blog"),
   },
 ];
 
@@ -354,6 +359,10 @@ async function resolvePathToServe(requestPath) {
 }
 
 function getContentType(filePath) {
+  if (path.basename(filePath) === "rss.xml") {
+    return "application/rss+xml; charset=utf-8";
+  }
+
   const extension = path.extname(filePath).toLowerCase();
   return contentTypes[extension] || "application/octet-stream";
 }

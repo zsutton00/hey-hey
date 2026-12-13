@@ -15,6 +15,7 @@ const script = path.join(
 const ALL = [
   "ui-common",
   "help-site",
+  "blog",
   "ui",
   "api",
   "cli",
@@ -43,6 +44,12 @@ test("a Help article change rebuilds the API and the UI image that serves public
   );
   assert.deepEqual(result.targets, ["help-site", "ui", "api"]);
   assert.deepEqual(result.images, ["ui", "api"]);
+});
+
+test("a blog post change runs the blog checks and rebuilds the UI image that serves it", () => {
+  const result = select("apps/blog/src/content/posts/a-new-post.md");
+  assert.deepEqual(result.targets, ["blog", "ui"]);
+  assert.deepEqual(result.images, ["ui"]);
 });
 
 test("other API changes leave the UI image alone", () => {
@@ -105,6 +112,7 @@ test("dependents include workspace packages and declared source consumers", () =
     });
     write("apps/api", { name: "hey-hey-api" });
     write("apps/help-site", { name: "@hey-hey/help-site" });
+    write("apps/blog", { name: "@hey-hey/blog" });
     // Source consumers remain selected without an npm workspace dependency.
     write("apps/cli", { name: "@hey-hey/cli" });
     write("apps/graph-search", { name: "@hey-hey/graph-search" });

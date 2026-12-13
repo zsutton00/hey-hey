@@ -133,6 +133,11 @@ jobs:
           curl -fsS http://127.0.0.1:5173/help/create-a-task/ | grep -q 'name="heyhey:help-node-id"'
           curl -fsS http://127.0.0.1:5173/help/pagefind/pagefind.js -o /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/help/no-such-article/)" = 404
+          # The public blog is packaged: the list shows the first post, the feed
+          # ships, and a missing blog page is a real 404.
+          curl -fsS http://127.0.0.1:5173/blog/ | grep -q 'Introducing the Hey Hey engineering blog'
+          curl -fsS http://127.0.0.1:5173/blog/rss.xml -o /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/blog/no-such-post/)" = 404
 
       - name: Check API runtime
         if: matrix.image == 'api'

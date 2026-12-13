@@ -1,0 +1,186 @@
+/*
+ * Copied from the public marketing look so the blog needs no app code:
+ * apps/ui/src/pages/Landing/landing.css (fonts, colours, top links, footer)
+ * and apps/ui/src/components/Layout/PublicMarketingShell.tsx (legal footer).
+ * Carry later changes to the landing look over by hand. Light mode only.
+ */
+html {
+  background: #fff;
+  color-scheme: light;
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  font-family: "Atkinson Hyperlegible", sans-serif;
+  color: #1d1d1f;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+a:focus-visible {
+  outline: 3px solid #087e8b;
+  outline-offset: 4px;
+}
+.blog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+}
+.blog-brand {
+  font:
+    400 1.75rem "Monoton",
+    sans-serif;
+  letter-spacing: 0.05em;
+  color: #1d1d1f;
+  text-decoration: none;
+}
+.blog-brand span {
+  color: rgb(8, 126, 139);
+}
+.blog-top-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.blog-top-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: inherit;
+  font-size: 0.875rem;
+  line-height: 20px;
+  text-decoration: none;
+}
+.blog-top-link:hover {
+  text-decoration: underline;
+}
+.blog-top-link svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+.blog-main {
+  flex: 1;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 32px 24px 72px;
+}
+.blog-main h1,
+.blog-main h2,
+.blog-main h3 {
+  font-family: "Work Sans", sans-serif;
+  font-weight: 900;
+  line-height: 1.15;
+  margin: 0 0 16px;
+}
+.blog-main h1 {
+  font-size: 2.5rem;
+  text-transform: uppercase;
+}
+.blog-main h2 {
+  font-size: 1.5rem;
+  margin-top: 40px;
+}
+.blog-main p,
+.blog-main li {
+  line-height: 1.7;
+}
+.blog-main a {
+  color: rgb(8, 126, 139);
+}
+.blog-main img {
+  max-width: 100%;
+  height: auto;
+}
+.blog-main pre {
+  overflow-x: auto;
+  padding: 16px;
+  border-radius: 8px;
+  background: #f5f5f7;
+}
+.blog-main code {
+  font-size: 0.9em;
+}
+.blog-post-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.blog-post-list li {
+  padding: 24px 0;
+  border-top: 1px solid #ddd;
+}
+.blog-post-list h2 {
+  margin: 0 0 4px;
+  font-size: 1.5rem;
+  text-transform: none;
+}
+.blog-post-list h2 a {
+  color: #1d1d1f;
+  text-decoration: none;
+}
+.blog-post-list h2 a:hover {
+  text-decoration: underline;
+}
+.blog-meta {
+  margin: 0 0 8px;
+  color: #515154;
+  font-size: 0.875rem;
+}
+.blog-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.blog-tags a {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px solid #ddd;
+  border-radius: 999px;
+  color: #515154;
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+.blog-tags a:hover {
+  border-color: rgb(8, 126, 139);
+  color: rgb(8, 126, 139);
+}
+.blog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 24px;
+  border-top: 1px solid #ddd;
+  font-size: 0.8rem;
+  color: #515154;
+}
+.blog-footer nav {
+  display: flex;
+  gap: 12px;
+}
+.blog-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+.blog-footer a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 599.95px) {
+  .blog-main h1 {
+    font-size: 2rem;
+  }
+}
