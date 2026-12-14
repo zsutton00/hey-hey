@@ -122,35 +122,55 @@ export const scaleInVariants: Variants = {
   },
 };
 
-// ActionsCapsule expansion animation - springs from bottom-right corner
+// ActionsCapsule expansion animation - springs from bottom-right corner.
+// Only the shell's width and corners animate here; the expanded panel animates
+// its own height (see capsulePanelVariants) so the toolbar never gets clipped.
 export const capsuleExpandVariants: Variants = {
   inactive: {
     width: "auto",
-    maxHeight: 82,
     borderRadius: 32,
     scale: shouldReduceMotion() ? 1 : 0.95,
     transition: transitions.fast,
   },
   drag: {
     width: "auto",
-    maxHeight: 200,
     borderRadius: 16,
     scale: 1,
     transition: transitions.fast,
   },
   active: {
     width: 800,
-    maxHeight: 620,
     borderRadius: 16,
     scale: 1,
     transition: transitions.spring,
   },
   "full-size": {
     width: "calc(100vw - 300px)",
-    maxHeight: "calc(100vh - 150px)",
     borderRadius: 16,
     scale: 1,
     transition: transitions.spring,
+  },
+};
+
+// ActionsCapsule expanded panel: grows upward out of the toolbar to its
+// measured content height, fades its content in once it has room, and
+// reverses on close.
+export const capsulePanelVariants: Variants = {
+  closed: {
+    height: 0,
+    opacity: 0,
+    transition: {
+      height: transitions.medium,
+      opacity: transitions.fast,
+    },
+  },
+  open: {
+    height: "auto",
+    opacity: 1,
+    transition: {
+      height: transitions.spring,
+      opacity: withSpeed({ duration: 0.2, delay: 0.08 }) as Transition,
+    },
   },
 };
 
@@ -269,8 +289,8 @@ export const createSafeVariants = (variants: Variants) => {
         typeof variant === "function"
           ? 1
           : "opacity" in variant
-          ? (variant.opacity as number | undefined) ?? 1
-          : 1;
+            ? ((variant.opacity as number | undefined) ?? 1)
+            : 1;
       safeVariants[key] = {
         opacity: resolvedOpacity,
         transition: withSpeed({ duration: 0.1 }),
