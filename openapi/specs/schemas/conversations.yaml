@@ -7987,6 +7987,34 @@ PlanShapingFeatureSyncReviewDismissedWorkflowAnswer:
     payload:
       $ref: "#/PlanShapingFeatureSyncReviewDismissedAnswerPayload"
 
+ImplementationReadinessDismissWorkflowAnswer:
+  type: object
+  additionalProperties: false
+  required: [action, payload]
+  description: >-
+    The confirmed Dismiss of a displayed implementation-readiness finding,
+    sent to the readiness review step of a CLI-sequenced Coding Plan. It names
+    the Run and source revision of the finding it accepts; the workflow
+    refuses it for any other finding.
+  properties:
+    action:
+      type: string
+      enum: [implementation_readiness_dismiss]
+    payload:
+      type: object
+      additionalProperties: false
+      required: [runId, sourceRevision, confirmed]
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        sourceRevision:
+          type: string
+          minLength: 1
+        confirmed:
+          type: boolean
+          enum: [true]
+
 PlanShapingFeatureSyncReviewRefineWorkflowAnswer:
   type: object
   additionalProperties: false

@@ -15,6 +15,7 @@ import {
 } from '@hey-hey/contracts/api/models';
 import {
   CodingPlanWorkflowAnswerSchema,
+  ImplementationReadinessDismissWorkflowAnswerSchema,
   PlanShapingFeatureSyncReviewDismissedWorkflowAnswerSchema,
   PlanShapingFeatureSyncReviewRefineWorkflowAnswerSchema,
 } from '../../generated/workflow-review.schemas';
@@ -127,6 +128,9 @@ function responseFromSnapshot(
 }
 
 const EXECUTABLE_USER_MESSAGE_FIELDS = new Set(['agentInput', 'triggersAgent']);
+/** The CLI Coding Plan step that answers a readiness finding; Dismiss is its only action. */
+const IMPLEMENTATION_READINESS_REVIEW_STEP =
+  'feature-sync-implementation-readiness-review';
 const DESIGN_DOC_REVIEW_NODES = new Set<string>([
   PLAN_SHAPING_NODES.FEATURE_SYNC_REVIEW,
   PLAN_SHAPING_NODES.FEATURE_SYNC_ITERATE,
@@ -428,6 +432,32 @@ export class AgentOperationWorkflowAnswerService {
               message: 'Invalid Design Doc review action or payload.',
             });
           }
+        }
+      }
+
+      if (request.input.nodeId === IMPLEMENTATION_READINESS_REVIEW_STEP) {
+        const parsed =
+          ImplementationReadinessDismissWorkflowAnswerSchema.safeParse({
+            action: request.input.action,
+            payload: request.input.payload,
+          });
+        if (!parsed.success) {
+          this.logger.warn(
+            'Implementation-readiness workflow answer rejected',
+            {
+              code: 'IMPLEMENTATION_READINESS_ANSWER_INVALID',
+              conversationId: request.conversationId,
+              action: request.input.action,
+              issues: parsed.error.issues.map(({ code, path }) => ({
+                code,
+                path,
+              })),
+            },
+          );
+          throw new BadRequestException({
+            code: 'IMPLEMENTATION_READINESS_ANSWER_INVALID',
+            message: 'Invalid implementation-readiness action or payload.',
+          });
         }
       }
 

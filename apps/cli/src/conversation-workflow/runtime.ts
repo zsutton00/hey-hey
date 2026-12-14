@@ -19,6 +19,7 @@ import {
   conversationWorkflowInputId,
   type ConversationWorkflowLaunchEntity,
   type DeliveredConversationWorkflowEvent,
+  READINESS_DISMISS_ACTION,
 } from './events';
 import { ConversationWorkflowRegistry } from './registry';
 import {
@@ -506,6 +507,11 @@ export class ConversationWorkflowRuntime {
       }
       event = pending.event;
     }
+    if (event.type === 'review_answer' && event.action === READINESS_DISMISS_ACTION) {
+      // The workflow keeps only which card is open; the finding is read from the Run.
+      const run = await this.requireRun(workflow.runId);
+      event = { ...event, readinessOnRun: run.readImplementationReadiness() };
+    }
     const definition = this.registry.require(workflow.workflowType);
     const next = applyWorkflowEvent(definition, workflow.routing, event);
     if (!next) {
@@ -678,8 +684,16 @@ export class ConversationWorkflowRuntime {
       };
       try {
         const run = await this.requireRun(binding.runId);
-        await run.postWorkflowNotice(notice.text);
-        this.logger.info('local.conversation_workflow.notice.posted', context);
+        if ('implementationReadinessReview' in notice) {
+          const { disposition, step } = notice.implementationReadinessReview;
+          await run.postImplementationReadinessReview(disposition, step);
+        } else {
+          await run.postWorkflowNotice(notice.text);
+        }
+        this.logger.info('local.conversation_workflow.notice.posted', {
+          ...context,
+          kind: 'implementationReadinessReview' in notice ? 'implementation_readiness' : 'text',
+        });
       } catch (error) {
         this.logger.error('local.conversation_workflow.notice.failed', { ...context, error });
       }

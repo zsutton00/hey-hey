@@ -41,6 +41,7 @@ const generatedSchemaNames = [
   'OnboardingFeatureListReviewUserSubmission',
   'OnboardingPlanStageProposalReviewUserSubmission',
   'ImplementationReadinessOutcomeWorkflowAnswer',
+  'ImplementationReadinessDismissWorkflowAnswer',
 ];
 
 const referencedNames = new Set();

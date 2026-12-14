@@ -1,4 +1,5 @@
 import type { ImplementRuntimeSelection, LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import type { ImplementationReadinessDisposition } from '@hey-hey/contracts/api/models';
 import {
   initialTransition,
   setup,
@@ -21,10 +22,18 @@ export interface ConversationWorkflowTurnRequest {
   readonly payload: LocalAnyPromptPayload;
 }
 
-/** Text a step shows the person in the conversation, such as why it cannot go on. */
-export interface ConversationWorkflowNotice {
-  readonly text: string;
-}
+/**
+ * What a step shows the person in the conversation: text, such as why it cannot
+ * go on, or the readiness review card for a finding, answered at `step`.
+ */
+export type ConversationWorkflowNotice =
+  | { readonly text: string }
+  | {
+      readonly implementationReadinessReview: {
+        readonly disposition: ImplementationReadinessDisposition;
+        readonly step: string;
+      };
+    };
 
 /**
  * Definitions are built from this setup. Each top-level state is a step; the

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { SubmitWorkflowAnswerRequestDto } from '@hey-hey/contracts/api/models';
 import { WorkflowName } from '@hey-hey/contracts/api/models';
 import {
@@ -965,6 +966,79 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
     expect(addMessageInTransaction).not.toHaveBeenCalled();
     expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
     expect(dispatchService.nudge).not.toHaveBeenCalled();
+  });
+
+  describe('dismissing an implementation-readiness finding the CLI sequences', () => {
+    const readinessStep = 'feature-sync-implementation-readiness-review';
+    const dismiss = {
+      runId: 'run-1',
+      sourceRevision: 'revision-1',
+      confirmed: true,
+    };
+
+    it('sends a confirmed Dismiss to the CLI readiness step', async () => {
+      const { service, addMessageInTransaction } = buildCliService({
+        workflowName: WorkflowName.FeatureSync,
+        workflowId: null,
+      });
+
+      await service.admit({
+        request: answer({
+          nodeId: readinessStep,
+          action: 'implementation_readiness_dismiss',
+          payload: dismiss,
+        }),
+        principal,
+        admission,
+        executionOwner: 'owner-1',
+      });
+
+      expect(addMessageInTransaction).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({
+            triggersAgent: expect.objectContaining({
+              payload: expect.objectContaining({
+                input: {
+                  kind: 'review_answer',
+                  nodeId: readinessStep,
+                  action: 'implementation_readiness_dismiss',
+                  payload: dismiss,
+                },
+              }),
+            }),
+          }),
+        }),
+        'organization-1',
+        'workflowAnswer:trigger',
+        { executableOperationId: 'operation-1' },
+      );
+    });
+
+    it('refuses an unconfirmed Dismiss before saving or sending it', async () => {
+      const { service, tx, addMessageInTransaction, dispatchService } =
+        buildCliService({
+          workflowName: WorkflowName.FeatureSync,
+          workflowId: null,
+        });
+
+      await expect(
+        service.admit({
+          request: answer({
+            nodeId: readinessStep,
+            action: 'implementation_readiness_dismiss',
+            payload: { runId: 'run-1', sourceRevision: 'revision-1' },
+          }),
+          principal,
+          admission,
+          executionOwner: 'owner-1',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(addMessageInTransaction).not.toHaveBeenCalled();
+      expect(tx.agentOperationDispatch.create).not.toHaveBeenCalled();
+      expect(dispatchService.nudge).not.toHaveBeenCalled();
+    });
   });
 
   describe('approving a Coding Plan the CLI sequences', () => {

@@ -30934,6 +30934,8 @@ components:
       $ref: "../schemas/conversations.yaml#/PlanShapingFeatureSyncReviewDismissedWorkflowAnswer"
     PlanShapingFeatureSyncReviewRefineWorkflowAnswer:
       $ref: "../schemas/conversations.yaml#/PlanShapingFeatureSyncReviewRefineWorkflowAnswer"
+    ImplementationReadinessDismissWorkflowAnswer:
+      $ref: "../schemas/conversations.yaml#/ImplementationReadinessDismissWorkflowAnswer"
     UIElement:
       $ref: "../schemas/conversations.yaml#/UIElement"
     TaskStubReview:

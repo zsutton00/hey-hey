@@ -10,6 +10,7 @@ import {
 } from '@hey-hey/contracts/agent-bridge';
 import {
   ConversationWorkflowOwner,
+  MessageStatus,
   WorkflowName,
   type AgentTrigger,
   type StartRunPromptPayload,
@@ -181,7 +182,8 @@ const handler = (promptType: LocalPromptType): PromptTypeHandler<unknown> => ({
   promptType,
   service: 'required',
   launchEntity: promptType === LocalPromptType.FeatureSyncAnalyze ? 'required' : 'none',
-  implementationReadiness: 'none',
+  // The planner is held to readiness, as the shipped Coding Plan handler is.
+  implementationReadiness: promptType === LocalPromptType.StartupSession ? 'gated' : 'none',
   sessionRole: SessionRole.Implementation,
   runnerKind: 'provider_session',
   providerSessionCountsForContext: true,
@@ -828,19 +830,74 @@ describe('Coding Plan on the CLI workflow', () => {
     expect(await cli.step()).toBe(CODING_PLAN_STEPS.PLANNER);
   });
 
-  it('asks the specific readiness question and rechecks the task with the reply', async () => {
+  const reviewRequired = {
+    ...clearReadiness,
+    state: 'REVIEW_REQUIRED',
+    finding: homePageBlockedFinding,
+  };
+
+  /** The open readiness review cards the workflow has posted, oldest first. */
+  const readinessCards = (cli: Awaited<ReturnType<typeof startCli>>) =>
+    vi
+      .mocked(cli.poster.createOutOfBand)
+      .mock.calls.map(([call]) => call.dto)
+      .filter((dto) => dto.data.detectedIntent === 'implementation_readiness_review');
+
+  const signedDismiss = (
+    sourceRevision: string,
+    step: string = CODING_PLAN_STEPS.READINESS_REVIEW,
+  ) =>
+    ({
+      ...operation(),
+      promptType: 'workflow_input',
+      payload: {
+        agentSessionId: RUN_ID,
+        workflowName: WorkflowName.FeatureSync,
+        input: {
+          kind: 'review_answer',
+          nodeId: step,
+          action: 'implementation_readiness_dismiss',
+          payload: { runId: RUN_ID, sourceRevision, confirmed: true },
+        },
+      },
+    }) satisfies AgentTrigger;
+
+  it('shows the readiness card and rechecks the task with a composer reply', async () => {
     const cli = await startCli();
     await cli.launch();
-    await cli.callTool(submitReadinessTool.name, {
-      disposition: { ...clearReadiness, state: 'REVIEW_REQUIRED', finding: homePageBlockedFinding },
-    });
+    await cli.callTool(submitReadinessTool.name, { disposition: reviewRequired });
     await cli.finishTurn();
 
     expect(await cli.step()).toBe(CODING_PLAN_STEPS.READINESS_REVIEW);
     expect(cli.turns).toHaveLength(1);
-    expect(cli.notices()).toContainEqual(
-      expect.stringContaining(homePageBlockedFinding.userRequest),
-    );
+    const [card] = readinessCards(cli);
+    expect(card).toMatchObject({
+      status: MessageStatus.Open,
+      data: {
+        type: 'QUESTIONS',
+        nodeId: CODING_PLAN_STEPS.READINESS_REVIEW,
+        uiElements: [
+          {
+            type: 'implementation_readiness',
+            payload: {
+              disposition: {
+                state: 'REVIEW_REQUIRED',
+                finding: homePageBlockedFinding,
+                sourceSnapshot: { runId: RUN_ID },
+              },
+            },
+          },
+        ],
+        secondaryActions: [
+          { label: 'Clarify', handler: 'implementation_readiness_reply' },
+          {
+            label: 'Dismiss',
+            handler: 'implementation_readiness_dismiss',
+            payload: { runId: RUN_ID, confirmed: true },
+          },
+        ],
+      },
+    });
 
     const userMessage = 'Use the same browser-recognition method as the login page.';
     const { deliver } = cli.startSignedIngress();
@@ -852,6 +909,55 @@ describe('Coding Plan on the CLI workflow', () => {
     await cli.callTool(submitReadinessTool.name, { disposition: clearReadiness });
     await cli.finishTurn();
     expect(await cli.step()).toBe(CODING_PLAN_STEPS.PLANNER);
+  });
+
+  it('plans after a confirmed Dismiss of the shown finding, once, across a restart, and refuses one for an older finding', async () => {
+    const first = await startCli();
+    await first.launch();
+    await first.callTool(submitReadinessTool.name, { disposition: reviewRequired });
+    await first.finishTurn();
+    const shownRevision = readinessCards(first)[0]!.data.uiElements![0]!.payload as {
+      disposition: { sourceSnapshot: { sourceRevision: string } };
+    };
+    const { sourceRevision } = shownRevision.disposition.sourceSnapshot;
+
+    // While it waits, the workflow saves which card is open, never the finding.
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const db = new DatabaseSync(path.join(dataDirectory, CONVERSATION_WORKFLOW_DATABASE_FILE));
+    const saved = JSON.stringify(db.prepare('SELECT * FROM workflows').all());
+    db.close();
+    expect(saved).toContain(sourceRevision);
+    expect(saved).not.toContain(homePageBlockedFinding.requestedOutcome);
+
+    first.workflows.close();
+    const cli = await startCli({ seedRun: false });
+    const { deliver } = cli.startSignedIngress();
+    expect(await cli.step()).toBe(CODING_PLAN_STEPS.READINESS_REVIEW);
+
+    // A Dismiss for another source revision changes nothing and starts nothing.
+    await deliver(signedDismiss(`${sourceRevision}-older`));
+    expect(await cli.step()).toBe(CODING_PLAN_STEPS.READINESS_REVIEW);
+    expect(cli.turns).toHaveLength(0);
+    expect(
+      (await runStore.getRun(RUN_ID))?.sessionContext?.['implementationReadiness'],
+    ).toMatchObject({ state: 'REVIEW_REQUIRED' });
+
+    const dismiss = signedDismiss(sourceRevision);
+    await expect(deliver(dismiss)).resolves.toMatchObject({ status: 'ACCEPTED' });
+    await expect(deliver(dismiss)).resolves.toMatchObject({ status: 'ACCEPTED', replayed: true });
+
+    expect(await cli.step()).toBe(CODING_PLAN_STEPS.PLANNER);
+    expect(cli.turns).toHaveLength(1);
+    expect(cli.turns[0]!.handler.promptType).toBe(LocalPromptType.StartupSession);
+    await vi.waitFor(async () =>
+      expect(
+        (await runStore.getRun(RUN_ID))?.sessionContext?.['implementationReadiness'],
+      ).toMatchObject({
+        state: 'DISMISSED',
+        resolution: { kind: 'DISMISSED', runId: RUN_ID, sourceRevision },
+      }),
+    );
+    await cli.finishTurn();
   });
 
   it('never starts Implement from an approval that names a different plan version', async () => {

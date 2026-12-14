@@ -32,7 +32,10 @@ import type { SecondaryActionSubmitOptions } from "../../LlmForms/Registry/types
 import { submitControllerAuthorizedWorkflowAnswer } from "../../../data/hooks/submitControllerAuthorizedWorkflowAnswer";
 import { useConversationMessages } from "../../../data/hooks/useConversationMessages";
 import { isQuestionsGroupPayload } from "../../LlmForms/Registry/QuestionGroupField";
-import { classifyWorkflowSubmission } from "../utils/conversationFormHelpers";
+import {
+  classifyWorkflowSubmission,
+  getStructuredWorkflowSubmission,
+} from "../utils/conversationFormHelpers";
 import {
   projectOnboardingReviewAnswers,
   projectRepositoryImportReviewAnswers,
@@ -85,6 +88,17 @@ const findMessageById = (
     if (nested) return nested;
   }
   return undefined;
+};
+
+/** The workflow step a SYSTEM message was posted for, when it names one. */
+const getSystemMessageNodeId = (
+  messages: readonly MessageResponseDto[],
+  messageId: string,
+): string | null => {
+  const message = findMessageById(messages, messageId);
+  if (message?.type !== MessageType.System) return null;
+
+  return message.data.nodeId?.trim() || null;
 };
 
 /**
@@ -343,13 +357,24 @@ export const useConversationSubmission = ({
               data[enrichmentElement.id] as QuestionsGroupUserMessage,
             )
           : null;
-      const workflowSubmission =
+      const isOrdinaryWorkflowReply =
         questionGroupReply === null &&
         !isOnboardingConversation &&
-        !isRepositoryImportConversation &&
-        activeConversation.workflowId
+        !isRepositoryImportConversation;
+      // A workflow the CLI runs has no workflow service run. Its review card
+      // names the step waiting for the answer, so an explicit action on that
+      // card, such as the readiness Dismiss, is a workflow answer to that step;
+      // text replies keep their own path.
+      const cliAnswerStep = activeConversation.workflowId
+        ? null
+        : getSystemMessageNodeId(conversationMessages.data, parentMessageId);
+      const workflowSubmission = !isOrdinaryWorkflowReply
+        ? null
+        : activeConversation.workflowId
           ? classifyWorkflowSubmission(data)
-          : null;
+          : cliAnswerStep
+            ? getStructuredWorkflowSubmission(data)
+            : null;
       const messageData =
         questionGroupReply !== null
           ? addWorkflowFollowupInput(data, questionGroupReply)
@@ -414,6 +439,7 @@ export const useConversationSubmission = ({
                 }
                 const nodeId =
                   options?.nodeId?.trim() ||
+                  cliAnswerStep ||
                   getLatestSystemNodeId(conversationMessages.orderedData);
                 if (!nodeId) {
                   throw new Error(

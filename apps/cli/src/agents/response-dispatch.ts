@@ -423,6 +423,83 @@ const goalPmRoutingEntry: RegistryEntry<LocalGoalPmRoutingResponse> = {
   }),
 };
 
+/**
+ * The open review card for a REVIEW_REQUIRED finding: the finding, Clarify, which
+ * focuses the composer, and a confirmed Dismiss bound to the finding's Run and
+ * source revision. `nodeId` is the step a Dismiss answers.
+ */
+export const buildImplementationReadinessReviewMessage = (
+  disposition: ImplementationReadinessPayload['disposition'],
+  response: string,
+  nodeId: string | null,
+): UpdateMessageDto => {
+  const fieldId = randomUUID();
+  const payload: ImplementationReadinessPayload = {
+    responseType: 'implementation_readiness_v1',
+    disposition,
+  };
+  const { runId, sourceRevision } = disposition.sourceSnapshot;
+  const replyPayload = {
+    handlerType: SecondaryActionPayloadHandlerTypeEnum.ImplementationReadinessReply,
+    runId,
+    sourceRevision,
+  } satisfies ImplementationReadinessReplyActionPayload;
+  const dismissPayload = {
+    handlerType: SecondaryActionPayloadHandlerTypeEnum.ImplementationReadinessDismiss,
+    runId,
+    sourceRevision,
+    confirmed: true,
+  } satisfies ImplementationReadinessDismissActionPayload;
+  const secondaryActions: SecondaryActionConfig[] = [
+    {
+      id: randomUUID(),
+      type: SecondaryActionConfigTypeEnum.FieldAction,
+      presentation: SecondaryActionConfigPresentationEnum.Button,
+      label: 'Clarify',
+      handler: SecondaryActionHandler.ImplementationReadinessReply,
+      fieldId,
+      disabled: false,
+      payload: replyPayload,
+    },
+    {
+      id: randomUUID(),
+      type: SecondaryActionConfigTypeEnum.FieldAction,
+      presentation: SecondaryActionConfigPresentationEnum.Button,
+      label: 'Dismiss',
+      handler: SecondaryActionHandler.ImplementationReadinessDismiss,
+      fieldId,
+      disabled: false,
+      payload: dismissPayload,
+    },
+  ];
+
+  return {
+    status: MessageStatus.Open,
+    data: {
+      type: SystemMessageDataTypeEnum.Questions,
+      title: 'Implementation readiness review',
+      response:
+        response ||
+        'Implementation needs one consequential decision before it can continue. Review the finding below.',
+      detectedIntent: 'implementation_readiness_review',
+      intentConfidence: 1,
+      processResponseType: 'implementation_readiness_v1',
+      ...(nodeId ? { nodeId } : {}),
+      uiElements: [
+        {
+          id: fieldId,
+          type: ExtendedUIFieldType.ImplementationReadiness,
+          label: 'Implementation readiness review',
+          required: false,
+          influences: [],
+          payload,
+        },
+      ],
+      secondaryActions,
+    },
+  };
+};
+
 const implementationReadinessEntry: RegistryEntry<ImplementationReadinessPayload> = {
   parse: parseImplementationReadinessResponseFromText,
   buildMessage: (parsed, rawSummary, context) => {
@@ -440,71 +517,11 @@ const implementationReadinessEntry: RegistryEntry<ImplementationReadinessPayload
       };
     }
 
-    const fieldId = randomUUID();
-    const payload: ImplementationReadinessPayload = {
-      responseType: 'implementation_readiness_v1',
+    return buildImplementationReadinessReviewMessage(
       disposition,
-    };
-    const { runId, sourceRevision } = disposition.sourceSnapshot;
-    const replyPayload = {
-      handlerType: SecondaryActionPayloadHandlerTypeEnum.ImplementationReadinessReply,
-      runId,
-      sourceRevision,
-    } satisfies ImplementationReadinessReplyActionPayload;
-    const dismissPayload = {
-      handlerType: SecondaryActionPayloadHandlerTypeEnum.ImplementationReadinessDismiss,
-      runId,
-      sourceRevision,
-      confirmed: true,
-    } satisfies ImplementationReadinessDismissActionPayload;
-    const secondaryActions: SecondaryActionConfig[] = [
-      {
-        id: randomUUID(),
-        type: SecondaryActionConfigTypeEnum.FieldAction,
-        presentation: SecondaryActionConfigPresentationEnum.Button,
-        label: 'Clarify',
-        handler: SecondaryActionHandler.ImplementationReadinessReply,
-        fieldId,
-        disabled: false,
-        payload: replyPayload,
-      },
-      {
-        id: randomUUID(),
-        type: SecondaryActionConfigTypeEnum.FieldAction,
-        presentation: SecondaryActionConfigPresentationEnum.Button,
-        label: 'Dismiss',
-        handler: SecondaryActionHandler.ImplementationReadinessDismiss,
-        fieldId,
-        disabled: false,
-        payload: dismissPayload,
-      },
-    ];
-
-    return {
-      status: MessageStatus.Open,
-      data: {
-        type: SystemMessageDataTypeEnum.Questions,
-        title: 'Implementation readiness review',
-        response:
-          response ||
-          'Implementation needs one consequential decision before it can continue. Review the finding below.',
-        detectedIntent: 'implementation_readiness_review',
-        intentConfidence: 1,
-        processResponseType: 'implementation_readiness_v1',
-        ...(context.currentWorkflowNodeId ? { nodeId: context.currentWorkflowNodeId } : {}),
-        uiElements: [
-          {
-            id: fieldId,
-            type: ExtendedUIFieldType.ImplementationReadiness,
-            label: 'Implementation readiness review',
-            required: false,
-            influences: [],
-            payload,
-          },
-        ],
-        secondaryActions,
-      },
-    };
+      response,
+      context.currentWorkflowNodeId ?? null,
+    );
   },
 };
 

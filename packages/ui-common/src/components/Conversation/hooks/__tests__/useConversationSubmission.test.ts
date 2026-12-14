@@ -842,6 +842,96 @@ describe("useConversationSubmission", () => {
     );
   });
 
+  describe("CLI-run Plan Mode", () => {
+    // The CLI sequences Plan Mode, so there is no workflow service run.
+    const cliPlanMode: ConversationResponseDto = {
+      restricted: true,
+      ...mockConversation,
+      workflowName: "feature-sync",
+    };
+    const readinessStep = "feature-sync-implementation-readiness-review";
+
+    beforeEach(() => {
+      mockSubmitWorkflowAnswer.mockResolvedValue(undefined);
+      mockRetryWithBackoff.mockImplementation((operation) => operation());
+      // The readiness card names the step that waits for its answer.
+      const card = {
+        id: "readiness-card",
+        type: MessageType.System,
+        data: { nodeId: readinessStep },
+      };
+      const laterNotice = {
+        id: "later-notice",
+        type: MessageType.System,
+        data: { nodeId: "another-step" },
+      };
+      mockUseConversationMessages.mockReturnValue({
+        data: [card, laterNotice],
+        orderedData: [card, laterNotice],
+      });
+    });
+
+    it("sends the readiness Dismiss to the readiness step as a workflow answer", async () => {
+      const { result } = renderHook(() =>
+        useConversationSubmission({
+          ...defaultProps,
+          activeConversation: cliPlanMode,
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleNext(
+          {
+            readinessField: {
+              action: "implementation_readiness_dismiss",
+              payload: {
+                runId: "run-1",
+                sourceRevision: "revision-1",
+                confirmed: true,
+              },
+            },
+          },
+          "readiness-card",
+        );
+      });
+
+      expect(mockSubmitWorkflowAnswer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: "conv-1",
+          workflowName: "feature-sync",
+          nodeId: readinessStep,
+          parentMessageId: "readiness-card",
+          action: "implementation_readiness_dismiss",
+          payload: {
+            runId: "run-1",
+            sourceRevision: "revision-1",
+            confirmed: true,
+          },
+        }),
+      );
+      expect(mockPersistMessage).not.toHaveBeenCalled();
+    });
+
+    it("keeps a composer reply on the ordinary message path", async () => {
+      const { result } = renderHook(() =>
+        useConversationSubmission({
+          ...defaultProps,
+          activeConversation: cliPlanMode,
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleNext(
+          { reply: "Use the login page method." },
+          "readiness-card",
+        );
+      });
+
+      expect(mockSubmitWorkflowAnswer).not.toHaveBeenCalled();
+      expect(mockPersistMessage).toHaveBeenCalled();
+    });
+  });
+
   it("sends the selected workflow field payload instead of the field-keyed form state", async () => {
     const workflowConversation: ConversationResponseDto = {
       restricted: true,

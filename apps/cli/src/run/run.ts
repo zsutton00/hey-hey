@@ -217,6 +217,7 @@ import {
   parseImplementationReadinessDisposition,
 } from '../agents/implementation-readiness/readiness-disposition';
 import { createReadinessSourceSnapshotFromStartupInput } from '../agents/implementation-readiness/source-snapshot';
+import { buildImplementationReadinessReviewMessage } from '../agents/response-dispatch';
 import { Turn, type Runner } from '../turn/turn';
 import { resolveTurnEffective } from '../turn/turn-effective';
 import { AgentSessionCurrentStateOwner } from './agent-session-current-state';
@@ -1902,6 +1903,52 @@ export class Run {
   /** Tells the person, in the conversation, why a CLI workflow could not continue. */
   async postWorkflowNotice(text: string): Promise<void> {
     await this.postAgentSystemMessage(text, this.session, 'warning');
+  }
+
+  /** The readiness disposition this Run currently records, if any. */
+  readImplementationReadiness(): ImplementationReadinessDisposition | null {
+    return this.implementationReadinessOwner.read(this.session);
+  }
+
+  /**
+   * Shows a CLI workflow's readiness finding as the open review card, answered at
+   * `step`. It is posted on its own, never as a Turn's completed response.
+   */
+  async postImplementationReadinessReview(
+    disposition: ImplementationReadinessDisposition,
+    step: string,
+  ): Promise<void> {
+    // The Run is the finding's record; the waiting workflow keeps only which card is open.
+    await this.implementationReadinessOwner.persist(this.runId, disposition);
+    const sessionContext = {
+      ...(this.session.sessionContext ?? {}),
+      ...this.implementationReadinessOwner.toSessionContext(disposition),
+    };
+    this.refreshSessionFields({ sessionContext });
+    const session = this.session;
+    const card = buildImplementationReadinessReviewMessage(disposition, '', step);
+    if (!card.data) {
+      throw new Error('The readiness review card has no content.');
+    }
+    const messageId = await this.poster.createOutOfBand({
+      organizationId: session.contextMetadata.organizationId,
+      projectId: session.contextMetadata.projectId,
+      conversationId: session.conversationId,
+      dto: {
+        type: MessageType.System,
+        status: MessageStatus.Open,
+        projectId: toOpenApiProjectId(session.contextMetadata.projectId),
+        data: card.data,
+        createdAt: new Date().toISOString(),
+      },
+      stamp: null,
+    });
+    this.logger.info('local.run.implementation_readiness.review_posted', {
+      runId: this.runId,
+      messageId,
+      step,
+      sourceRevision: disposition.sourceSnapshot.sourceRevision,
+    });
   }
 
   async notePermissionDecisionRefused(requestId: string, reason: string): Promise<void> {
