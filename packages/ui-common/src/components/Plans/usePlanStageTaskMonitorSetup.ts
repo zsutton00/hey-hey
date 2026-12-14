@@ -274,6 +274,11 @@ export const usePlanStageTaskMonitorSetup = ({
       organizationId,
       projectId,
       ...sourceResult.source,
+      // Only items whose project-effective type the Task kind allows (the
+      // work-item role) are offered; a Plan-stage child retyped away is not.
+      tasks: sourceResult.source.tasks.filter((task) =>
+        taskKind.allowedNodeTypes.includes(task.type),
+      ),
       preparedAt,
       launchConfiguration: {
         method: TaskMonitorLaunchMethod.Quick,

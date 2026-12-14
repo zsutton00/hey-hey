@@ -456,6 +456,36 @@ describe('task monitor kind', () => {
     );
   });
 
+  it('accepts a custom work-item-role type and rejects a project-info item, naming node, type and role', async () => {
+    // The kind as the registry completes it for a project with a custom executable type.
+    const kinds = [
+      { ...TASK_KIND, allowedNodeTypes: ['BUG', 'CHANGE_REQUEST', 'STANDARD'] },
+    ];
+    const roleByTypeKey = new Map([
+      ['STANDARD', 'work-item'],
+      ['CHANGE_REQUEST', 'work-item'],
+      ['CONTRACT', 'project-info'],
+    ]);
+    const run = (typeOf: (id: string) => string) =>
+      assertTaskMonitorMatchesKind({
+        db: dbWithNodeTypes(typeOf),
+        organizationId: 'org',
+        projectId: 'project',
+        kinds,
+        roleByTypeKey,
+        executionDefinitionContent: JSON.stringify(populatedMonitor),
+      });
+
+    await expect(run(() => 'CHANGE_REQUEST')).resolves.toBeUndefined();
+    await expect(
+      run((id) => (id === secondNode.taskId ? 'CONTRACT' : 'STANDARD')),
+    ).rejects.toThrow(
+      new RegExp(
+        `${secondNode.taskId}.*"CONTRACT" \\(role project-info\\).*"task" monitor kind does not allow`,
+      ),
+    );
+  });
+
   it('rejects a node that is not a work item in the project', async () => {
     await expect(
       check(populatedMonitor, (id) =>

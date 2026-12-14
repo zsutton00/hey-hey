@@ -38,6 +38,7 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
     ) as Record<string, unknown>),
     ...policies,
     ...kind,
+    allowedNodeRoles: ['work-item'],
     allowedRuntimeProviders: [
       ...kind.allowedRuntimeProviders,
       ...(dollarQuotedJson(

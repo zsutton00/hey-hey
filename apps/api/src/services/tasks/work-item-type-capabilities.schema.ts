@@ -28,6 +28,7 @@ import {
   WorkItemTypeMonitorSetupSettingKey,
 } from '@hey-hey/contracts/api/models';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
+import { WorkItemTypeRole } from '@hey-hey/contracts/api/models';
 import {
   TaskMonitorLaunchMethod,
   WorkItemTypeMonitorFixedAgentMode,
@@ -301,6 +302,7 @@ const monitorKindShapeSchema = z
   .object({
     key: z.string().min(1),
     allowedNodeTypes: z.array(z.string()).min(1),
+    allowedNodeRoles: z.array(z.nativeEnum(WorkItemTypeRole)).min(1).optional(),
     allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)),
     fixedAgentMode: z.nativeEnum(WorkItemTypeMonitorFixedAgentMode).optional(),
     allowedRuntimeProviders: z

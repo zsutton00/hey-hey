@@ -718,6 +718,8 @@ export class WorkItemTypeRegistryService
       }
     }
 
+    this.resolveRoleDeclaredNodeTypes(nextProjectSummaries);
+
     this.validateGraphReadExpansionSnapshots(
       nextProjectRules,
       nextProjectActivity,
@@ -1501,6 +1503,67 @@ export class WorkItemTypeRegistryService
       ...definition,
       capabilities: { ...definition.capabilities, monitorKinds },
     };
+  }
+
+  /**
+   * A monitor kind that declares `allowedNodeRoles` allows every active
+   * project-effective type with one of those roles. The keys replace
+   * `allowedNodeTypes` and the role field is dropped, so every reader (API,
+   * CLI, web app, and CLIs that predate roles) sees the plain key list.
+   */
+  private resolveRoleDeclaredNodeTypes(
+    summariesByProject: Map<string, WorkItemTypeSummaryDto[]>,
+  ): void {
+    for (const [projectId, summaries] of summariesByProject) {
+      const monitorIndex = summaries.findIndex(
+        (summary) => summary.definition.key === WORK_ITEM_TYPE_KEYS.TaskMonitor,
+      );
+      const monitor = summaries[monitorIndex];
+      const kinds = monitor?.definition.capabilities?.monitorKinds;
+      if (
+        monitor === undefined ||
+        kinds === undefined ||
+        !kinds.some((kind) => kind.allowedNodeRoles !== undefined)
+      ) {
+        continue;
+      }
+
+      const resolved = kinds.map((kind) => {
+        const { allowedNodeRoles, ...rest } = kind;
+        if (allowedNodeRoles === undefined) {
+          return kind;
+        }
+        const keys = summaries
+          .filter(
+            (summary) =>
+              summary.status === WorkItemTypeLifecycleStatus.Active &&
+              allowedNodeRoles.includes(summary.definition.role),
+          )
+          .map((summary) => summary.definition.key)
+          .sort((a, b) => a.localeCompare(b));
+        if (keys.length === 0) {
+          this.logger.error(
+            `Project ${projectId} has no active work-item type with role ${allowedNodeRoles.join(', ')}; monitor kind "${kind.key}" keeps its declared allowedNodeTypes`,
+            { projectId, kind: kind.key },
+          );
+          return rest;
+        }
+        this.logger.debug(
+          `Project ${projectId} monitor kind "${kind.key}" allows node types ${keys.join(', ')} by role ${allowedNodeRoles.join(', ')}`,
+        );
+        return { ...rest, allowedNodeTypes: keys };
+      });
+      summaries[monitorIndex] = {
+        ...monitor,
+        definition: {
+          ...monitor.definition,
+          capabilities: {
+            ...monitor.definition.capabilities,
+            monitorKinds: resolved,
+          },
+        },
+      };
+    }
   }
 
   /** Wrap a reconstructed definition with the registry metadata the form reads. */

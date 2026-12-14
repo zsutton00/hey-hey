@@ -6760,6 +6760,11 @@ export class TaskService {
       projectId: params.projectId,
       monitorId: params.monitorId,
       kinds: effectiveKinds,
+      roleByTypeKey: new Map(
+        this.workItemTypeRegistry
+          .getDefinitions(params.projectId)
+          .map((summary) => [summary.definition.key, summary.definition.role]),
+      ),
       executionDefinitionContent: params.executionDefinitionContent,
       storedExecutionDefinitionContent: params.storedExecutionDefinitionContent,
       storedStatus: params.storedStatus,

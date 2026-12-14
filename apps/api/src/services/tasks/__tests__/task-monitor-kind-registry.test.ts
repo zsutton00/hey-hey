@@ -1,5 +1,8 @@
 import type { WorkItemType } from '@prisma/client';
-import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
+import {
+  WorkItemTypeEffectiveSource,
+  WorkItemTypeLifecycleStatus,
+} from '@hey-hey/contracts/api/models';
 import { InMemoryMessageBus } from '../../../core/events/in-memory-message-bus.service';
 import type { PrismaService } from '../../../prisma/prisma.service';
 import { buildBuiltInWorkItemTypeRows } from '../../../../test/setup/work-item-type-registry.fixture';
@@ -155,6 +158,34 @@ function effective(registry: WorkItemTypeRegistryService, projectId: string) {
   return detail;
 }
 
+/** Keys of the project's active types whose role is `work-item`. */
+function workItemRoleTypeKeys(
+  registry: WorkItemTypeRegistryService,
+  projectId: string,
+) {
+  return registry
+    .getDefinitions(projectId, WorkItemTypeLifecycleStatus.Active)
+    .filter((summary) => summary.definition.role === 'work-item')
+    .map((summary) => summary.definition.key);
+}
+
+describe('Task kind allowed node types by role', () => {
+  it('allows every active work-item-role type, hides the role field, and keeps keys-only overrides as declared', async () => {
+    const registry = await registryWithMonitorOverrides();
+    const taskKind = canonicalTaskKind(registry);
+    const keys = workItemRoleTypeKeys(registry, CANONICAL_PROJECT);
+
+    expect(keys).toEqual(expect.arrayContaining(['STANDARD', 'BUG']));
+    expect(keys).not.toContain('CONTRACT');
+    expect(taskKind.allowedNodeTypes).toEqual(keys);
+    // Released CLIs parse kinds strictly: the role field is never sent.
+    expect(taskKind).not.toHaveProperty('allowedNodeRoles');
+    expect(
+      onlyKind(registry, PRE_POLICY_OVERRIDE_PROJECT).allowedNodeTypes,
+    ).toEqual(['STANDARD']);
+  });
+});
+
 describe('effective monitor kind for the TASK_MONITOR type', () => {
   it('publishes the Task kind and its policies on the canonical definition', async () => {
     const registry = await registryWithMonitorOverrides();
@@ -167,7 +198,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
       {
         key: 'task',
         acceptance: { type: 'COMPLETE_ITEM' },
-        allowedNodeTypes: ['STANDARD'],
+        allowedNodeTypes: workItemRoleTypeKeys(registry, CANONICAL_PROJECT),
         allowedLaunchMethods: ['plan', 'open', 'quick'],
         allowedRuntimeProviders: shipped['allowedRuntimeProviders'],
         allowedReasoningEfforts: shipped['allowedReasoningEfforts'],

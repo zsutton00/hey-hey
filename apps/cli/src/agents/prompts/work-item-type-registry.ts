@@ -520,6 +520,7 @@ const monitorKindDisplaySchema = z
 const monitorKindShape = {
   key: z.string().min(1),
   allowedNodeTypes: z.array(z.string()).min(1),
+  allowedNodeRoles: z.array(z.nativeEnum(WorkItemTypeRole)).min(1).optional(),
   allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)),
   fixedAgentMode: z.nativeEnum(WorkItemTypeMonitorFixedAgentMode).optional(),
   allowedRuntimeProviders: z.array(z.nativeEnum(TaskMonitorLaunchProvider)).min(1),
@@ -543,6 +544,7 @@ const monitorKindSchema = z
     (value): WorkItemTypeMonitorKind => ({
       key: value.key,
       allowedNodeTypes: value.allowedNodeTypes,
+      ...(value.allowedNodeRoles !== undefined ? { allowedNodeRoles: value.allowedNodeRoles } : {}),
       allowedLaunchMethods: value.allowedLaunchMethods,
       ...(value.fixedAgentMode === undefined ? {} : { fixedAgentMode: value.fixedAgentMode }),
       allowedRuntimeProviders: value.allowedRuntimeProviders,

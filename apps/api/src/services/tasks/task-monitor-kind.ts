@@ -155,6 +155,7 @@ export function taskMonitorKindIssues(
   definition: TaskMonitorExecutionDefinition,
   kind: WorkItemTypeMonitorKind,
   nodeTypesByTaskId: ReadonlyMap<string, string>,
+  roleByTypeKey: ReadonlyMap<string, string> = new Map(),
 ): string[] {
   const issues: string[] = [];
 
@@ -167,8 +168,10 @@ export function taskMonitorKindIssues(
         `${nodeLabel} does not identify a work item in this project, so its type cannot be checked against the "${kind.key}" monitor kind`,
       );
     } else if (!kind.allowedNodeTypes.includes(nodeType)) {
+      const role = roleByTypeKey.get(nodeType);
+      const roleNote = role === undefined ? '' : ` (role ${role})`;
       issues.push(
-        `${nodeLabel} has work-item type "${nodeType}", which the "${kind.key}" monitor kind does not allow (allowed: ${kind.allowedNodeTypes.join(', ')})`,
+        `${nodeLabel} has work-item type "${nodeType}"${roleNote}, which the "${kind.key}" monitor kind does not allow (allowed: ${kind.allowedNodeTypes.join(', ')})`,
       );
     }
 
@@ -227,6 +230,8 @@ export async function assertTaskMonitorMatchesKind(params: {
   projectId: string;
   monitorId?: string;
   kinds: readonly WorkItemTypeMonitorKind[] | undefined;
+  /** Project-effective role of each type key, named in node-type rejections. */
+  roleByTypeKey?: ReadonlyMap<string, string>;
   executionDefinitionContent: unknown;
   storedExecutionDefinitionContent?: unknown;
   storedStatus?: string;
@@ -360,7 +365,12 @@ export async function assertTaskMonitorMatchesKind(params: {
   });
   const nodeTypesByTaskId = new Map(nodes.map((node) => [node.id, node.type]));
 
-  const issues = taskMonitorKindIssues(parsed.value, kind, nodeTypesByTaskId);
+  const issues = taskMonitorKindIssues(
+    parsed.value,
+    kind,
+    nodeTypesByTaskId,
+    params.roleByTypeKey,
+  );
   if (issues.length === 0) {
     return;
   }

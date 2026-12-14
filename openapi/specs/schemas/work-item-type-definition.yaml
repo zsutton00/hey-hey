@@ -1859,6 +1859,17 @@ WorkItemTypeMonitorKind:
       description: Work-item type keys a node of a monitor of this kind may be.
       items:
         $ref: "#/WorkItemTypeKey"
+    allowedNodeRoles:
+      type: array
+      minItems: 1
+      description: >
+        Roles whose types a node of a monitor of this kind may be. When set on
+        a declared kind, the registry replaces `allowedNodeTypes` with the keys
+        of every active project-effective type that has one of these roles
+        (`allowedNodeTypes` stays as the fallback when none has). The completed
+        kind sent to readers leaves this field out.
+      items:
+        $ref: "#/WorkItemTypeRole"
     allowedLaunchMethods:
       type: array
       description: Coding session methods this kind offers. Empty when fixedAgentMode is set.
