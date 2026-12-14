@@ -1,4 +1,5 @@
 import type { ReviewedCodingPlan } from '@hey-hey/contracts/agent-bridge';
+import type { ImplementationReadinessDisposition } from '@hey-hey/contracts/api/models';
 
 import type { SubmissionToolAction } from '../agents/submission-tools/types';
 import type { WorkflowTurnSettlement } from './turn-boundary';
@@ -8,6 +9,9 @@ export interface ConversationWorkflowLaunchEntity {
   readonly entityType: string;
   readonly entityId: string;
 }
+
+/** The review answer that dismisses the open readiness finding. */
+export const READINESS_DISMISS_ACTION = 'implementation_readiness_dismiss';
 
 /** Everything that can move a conversation workflow. */
 export type ConversationWorkflowEvent =
@@ -26,6 +30,8 @@ export type ConversationWorkflowEvent =
       readonly payload?: SubmissionToolAction['payload'];
       /** The reviewed plan the API resolved for an accepted Coding Plan approval. */
       readonly reviewedCodingPlan?: ReviewedCodingPlan;
+      /** For a readiness Dismiss: the disposition the Run currently records, read at delivery. */
+      readonly readinessOnRun?: ImplementationReadinessDisposition | null;
     }
   | ({ readonly type: 'turn_outcome' } & WorkflowTurnSettlement);
 
