@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import axios from "axios";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AgentSessionStatus,
@@ -30,6 +31,7 @@ import {
   type TaskMonitorWorkspaceProps,
 } from "../TaskMonitorWorkspace";
 import type { TaskMonitorProjectedNode } from "../useTaskMonitorProjection";
+import { excludeTask, includeTask } from "../taskMonitorSelection";
 import { createSession } from "./taskMonitorTestFixtures";
 
 const publishedJson = (migration: string, tag: string): unknown => {
@@ -269,6 +271,8 @@ const workspace = (
       savedStatus={WorkStatus.Active}
       definition={executionDefinition}
       nodes={nodesFor(executionDefinition)}
+      excludedNodes={[]}
+      onSetTaskIncluded={vi.fn()}
       executionState={{ status: "missing", delivery: "LIVE" }}
       commandInFlight={null}
       startAccepted={false}
@@ -449,6 +453,75 @@ describe("Test monitor", () => {
     );
 
     await userEvent.click(screen.getByTestId("task-monitor-ready-start"));
+    await waitFor(() => expect(onStart).toHaveBeenCalled());
+  });
+
+  it("leaves a Test out of the run, keeps it across reopening, and brings it back before Start", async () => {
+    let saved = definition(() => ({}), 0);
+    const onStart = vi.fn().mockResolvedValue(true);
+    const excludedNodesFor = (
+      executionDefinition: TaskMonitorExecutionDefinition,
+    ): TaskMonitorProjectedNode[] =>
+      (executionDefinition.excludedTasks ?? []).map((entry) => ({
+        ...nodesFor({
+          ...executionDefinition,
+          executionPlan: [{ ...entry, launchConfiguration }],
+        })[0],
+        position: entry.position,
+        isCursor: false,
+      }));
+    const SavedMonitor = () => {
+      const [current, setCurrent] = useState(saved);
+      return workspace(current, {
+        savedStatus: WorkStatus.Backlog,
+        onCommand: onStart,
+        excludedNodes: excludedNodesFor(current),
+        onSetTaskIncluded: async (taskId, included) => {
+          saved = included
+            ? includeTask(current, taskId)
+            : excludeTask(current, taskId);
+          setCurrent(saved);
+        },
+      });
+    };
+    const user = userEvent.setup();
+    const rowOf = (taskId: string) =>
+      rows().find((row) => row.dataset.taskId === taskId)!;
+    const includeBox = (taskId: string) =>
+      within(rowOf(taskId)).getByTestId("task-monitor-task-include");
+
+    const first = render(<SavedMonitor />);
+    await screen.findAllByTestId("task-monitor-suite-heading");
+    expect(includeBox(EXPIRED_CARD)).toBeChecked();
+
+    await user.click(includeBox(EXPIRED_CARD));
+
+    await waitFor(() => expect(includeBox(EXPIRED_CARD)).not.toBeChecked());
+    expect(
+      within(rowOf(EXPIRED_CARD)).getByTestId("task-monitor-task-not-included"),
+    ).toBeInTheDocument();
+    expect(saved.executionPlan.map((node) => node.taskId)).toEqual([
+      SAVED_CARD,
+      SIGN_IN,
+    ]);
+
+    // Reopening reads the saved selection back, still grouped by suite.
+    first.unmount();
+    render(<SavedMonitor />);
+    expect(
+      (await screen.findAllByTestId("task-monitor-suite-heading")).map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Checkout", "Login"]);
+    expect(rows().map((row) => row.dataset.taskId)).toEqual(leafIds);
+    expect(includeBox(EXPIRED_CARD)).not.toBeChecked();
+
+    await user.click(includeBox(EXPIRED_CARD));
+    await waitFor(() => expect(includeBox(EXPIRED_CARD)).toBeChecked());
+    expect(saved.executionPlan.map((node) => node.taskId)).toEqual(leafIds);
+    expect(saved.excludedTasks ?? []).toEqual([]);
+
+    await user.click(screen.getByTestId("task-monitor-ready-start"));
     await waitFor(() => expect(onStart).toHaveBeenCalled());
   });
 

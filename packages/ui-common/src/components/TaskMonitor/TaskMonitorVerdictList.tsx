@@ -1,5 +1,12 @@
 import { TestFreshnessIndicator } from "./TestFreshnessIndicator";
-import { ButtonBase, Button, Chip, Stack, Typography } from "@mui/material";
+import {
+  ButtonBase,
+  Button,
+  Checkbox,
+  Chip,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { useState, type ReactNode } from "react";
 import {
   WorkItemTypeMonitorVerdictMeaning,
@@ -24,6 +31,7 @@ import {
   type TaskMonitorTaskSetupContext,
 } from "./TaskMonitorTaskSetup";
 import { useMonitorSuites } from "./useMonitorSuites";
+import { fullTaskOrder } from "./taskMonitorSelection";
 import type { MonitorPhase } from "./monitorKindDisplay";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
@@ -63,7 +71,12 @@ export interface TaskMonitorVerdictListProps {
   kind: WorkItemTypeMonitorKind;
   display: WorkItemTypeMonitorKindDisplay;
   definition: TaskMonitorExecutionDefinition;
+  /** The items the run will start. */
   nodes: readonly TaskMonitorProjectedNode[];
+  /** Items left out of the run, shown dimmed in their place. */
+  excludedNodes?: readonly TaskMonitorProjectedNode[];
+  /** Includes or leaves out an item; null once the monitor can no longer change. */
+  onSetTaskIncluded?: ((taskId: string, included: boolean) => void) | null;
   phase: MonitorPhase;
   finished: boolean;
   selectedTaskId: string | null;
@@ -84,6 +97,8 @@ export function TaskMonitorVerdictList({
   display,
   definition,
   nodes,
+  excludedNodes = [],
+  onSetTaskIncluded = null,
   phase,
   finished,
   selectedTaskId,
@@ -92,13 +107,25 @@ export function TaskMonitorVerdictList({
   header,
 }: TaskMonitorVerdictListProps) {
   const words = monitorWords(display);
-  const groups = useMonitorSuites({ organizationId, projectId, kind, nodes });
+  const nodesById = new Map(
+    [...nodes, ...excludedNodes].map((node) => [node.taskId, node]),
+  );
+  const orderedNodes = fullTaskOrder(definition).flatMap(({ taskId }) => {
+    const node = nodesById.get(taskId);
+    return node ? [node] : [];
+  });
+  const groups = useMonitorSuites({
+    organizationId,
+    projectId,
+    kind,
+    nodes: orderedNodes,
+  });
   const states = monitorNodeStates({ definition, nodes, phase, finished });
   const stateById = new Map(states.map((state) => [state.node.taskId, state]));
   const sharedRuntime = sharedRuntimeKey(nodes);
   const setup = phase === "setup";
   const names = new Map(
-    nodes.flatMap((node) =>
+    orderedNodes.flatMap((node) =>
       node.task.kind === "loaded"
         ? [[node.taskId, node.task.task.name] as const]
         : [],
@@ -142,7 +169,15 @@ export function TaskMonitorVerdictList({
           {group.nodes.map((node) => {
             const state = stateById.get(node.taskId);
             if (!state) {
-              return null;
+              return (
+                <ExcludedRow
+                  key={node.taskId}
+                  node={node}
+                  name={names.get(node.taskId)}
+                  itemWord={words.item}
+                  onSetTaskIncluded={onSetTaskIncluded}
+                />
+              );
             }
             const editable =
               taskSetup.editable &&
@@ -157,6 +192,7 @@ export function TaskMonitorVerdictList({
                 display={display}
                 state={state}
                 setup={setup}
+                onSetTaskIncluded={onSetTaskIncluded}
                 names={names}
                 stateById={stateById}
                 selected={node.taskId === selectedTaskId}
@@ -189,6 +225,63 @@ export function TaskMonitorVerdictList({
           })}
         </Stack>
       ))}
+    </Stack>
+  );
+}
+
+const includeInputAttributes = (taskId: string, name: string | undefined) => ({
+  "aria-label": `Include ${name ?? "this item"}`,
+  "data-testid": "task-monitor-task-include",
+  "data-task-id": taskId,
+});
+
+/** An item left out of the run, kept in its place so it can be brought back. */
+function ExcludedRow({
+  node,
+  name,
+  itemWord,
+  onSetTaskIncluded,
+}: {
+  node: TaskMonitorProjectedNode;
+  name: string | undefined;
+  itemWord: string;
+  onSetTaskIncluded: ((taskId: string, included: boolean) => void) | null;
+}) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      data-testid="task-monitor-verdict-row"
+      data-task-id={node.taskId}
+      data-included="false"
+      sx={{
+        p: 1.25,
+        border: 1,
+        borderStyle: "dashed",
+        borderRadius: 1,
+        borderColor: "divider",
+        bgcolor: "background.default",
+      }}
+    >
+      {onSetTaskIncluded ? (
+        <Checkbox
+          size="small"
+          checked={false}
+          onChange={() => onSetTaskIncluded(node.taskId, true)}
+          slotProps={{ input: includeInputAttributes(node.taskId, name) }}
+          sx={{ p: 0 }}
+        />
+      ) : null}
+      <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
+        {name ?? `This ${itemWord} could not be loaded.`}
+      </Typography>
+      <Chip
+        size="small"
+        label="Not included"
+        data-testid="task-monitor-task-not-included"
+        sx={{ bgcolor: "grey.300", color: "text.primary" }}
+      />
     </Stack>
   );
 }
@@ -253,6 +346,7 @@ function VerdictRow({
   display,
   state,
   setup,
+  onSetTaskIncluded,
   names,
   stateById,
   selected,
@@ -264,6 +358,7 @@ function VerdictRow({
   display: WorkItemTypeMonitorKindDisplay;
   state: MonitorNodeState;
   setup: boolean;
+  onSetTaskIncluded: ((taskId: string, included: boolean) => void) | null;
   names: ReadonlyMap<string, string>;
   stateById: ReadonlyMap<string, MonitorNodeState>;
   selected: boolean;
@@ -294,6 +389,15 @@ function VerdictRow({
       }}
     >
       <Stack direction="row" alignItems="flex-start" spacing={1}>
+        {onSetTaskIncluded ? (
+          <Checkbox
+            size="small"
+            checked
+            onChange={() => onSetTaskIncluded(node.taskId, false)}
+            slotProps={{ input: includeInputAttributes(node.taskId, name) }}
+            sx={{ p: 0 }}
+          />
+        ) : null}
         <Typography variant="body2" color="text.secondary">
           {node.position + 1}.
         </Typography>
