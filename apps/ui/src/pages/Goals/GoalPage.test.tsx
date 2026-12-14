@@ -139,8 +139,17 @@ vi.mock("motion/react", () => ({
   },
 }));
 
+vi.mock("./GoalAutomateAction", () => ({
+  GoalAutomateAction: ({ goal }: { goal: { id: string } }) => (
+    <div data-testid="goal-automate-action" data-goal-id={goal.id} />
+  ),
+}));
+
 vi.mock("@hey-hey/ui-common/components", () => ({
   activateCapabilityCatalogMachine: vi.fn(),
+  GoalAutomationCard: ({ goalId }: { goalId: string }) => (
+    <div data-testid="goal-automation-card" data-goal-id={goalId} />
+  ),
   Card: ({
     title,
     action,
@@ -1756,6 +1765,49 @@ describe("GoalPage tabs", () => {
         updatedDescription,
       );
     });
+  });
+
+  it("offers Automate and lists the goal's monitors while the goal is open", () => {
+    mockWorkItemTypes = [
+      createTypeSummary(
+        createTypeDefinition("GOAL", "Goal", [
+          WorkStatus.Active,
+          WorkStatus.Completed,
+        ]),
+      ),
+    ];
+    mockGoalWorkItem = createGoalTask({ status: WorkStatus.Active });
+
+    renderGoalPage();
+
+    expect(screen.getByTestId("goal-automate-action")).toHaveAttribute(
+      "data-goal-id",
+      "goal-task-1",
+    );
+    expect(screen.getByTestId("goal-automation-card")).toHaveAttribute(
+      "data-goal-id",
+      "goal-task-1",
+    );
+  });
+
+  it("does not offer Automate once the goal is finished", () => {
+    mockWorkItemTypes = [
+      createTypeSummary(
+        createTypeDefinition("GOAL", "Goal", [
+          WorkStatus.Active,
+          WorkStatus.Completed,
+        ]),
+      ),
+    ];
+    mockGoalWorkItem = createGoalTask({ status: WorkStatus.Completed });
+
+    renderGoalPage();
+
+    expect(
+      screen.queryByTestId("goal-automate-action"),
+    ).not.toBeInTheDocument();
+    // Monitors started earlier stay reachable from the goal.
+    expect(screen.getByTestId("goal-automation-card")).toBeInTheDocument();
   });
 
   it("publishes the loaded goal label in canonical presentation", () => {

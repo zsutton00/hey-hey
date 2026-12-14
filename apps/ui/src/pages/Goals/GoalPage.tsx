@@ -36,6 +36,7 @@ import {
   planAdapter,
   EntityListItem,
   formatStatus,
+  GoalAutomationCard,
   getCapabilityCatalogLoadState,
   getGoalConversationSurfaceId,
   InteractionComponent,
@@ -76,6 +77,7 @@ import { getPathService, WebPathService } from "@hey-hey/ui-common/services";
 import {
   deriveGoalStatus,
   goalStatusChipDescriptor,
+  isFinishedMeaning,
 } from "@hey-hey/ui-common/utils";
 import {
   Alert,
@@ -108,6 +110,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { GoalPrimaryConversation } from "../../components/Conversation";
 import { GoalDescriptionEditor } from "./GoalDescriptionEditor";
 import { GoalConversationToc } from "./GoalConversationToc";
+import { GoalAutomateAction } from "./GoalAutomateAction";
 import {
   SegmentedToggle,
   type Segment,
@@ -987,6 +990,16 @@ export const GoalPage: React.FC<GoalPageProps> = ({
     () => indexWorkItemTypeDefinitions(workItemTypes),
     [workItemTypes],
   );
+  const goalStatus = goalTask?.status;
+  const isGoalOpen =
+    goalStatus !== undefined &&
+    goalStatus !== "ARCHIVED" &&
+    goalStatus !== "SUPERSEDED" &&
+    !isFinishedMeaning(
+      workItemTypeDefinitions
+        .get(WORK_ITEM_TYPE_KEYS.Goal)
+        ?.statuses.find((status) => status.name === goalStatus)?.meaning,
+    );
   const trackedStatusOptions = useMemo(() => {
     const options = new Set<TaskResponseDto["status"]>();
     for (const entity of trackedEntities) {
@@ -1369,6 +1382,17 @@ export const GoalPage: React.FC<GoalPageProps> = ({
         </Card>
       )}
 
+      {!preview && (
+        <GoalAutomationCard
+          organizationId={organizationId}
+          projectId={projectId}
+          goalId={taskId}
+          buildMonitorPath={(monitorId) =>
+            WebPathService.task({ projectId, taskId: monitorId })
+          }
+        />
+      )}
+
       <Card
         title={t("goals.trackedEntities", "Tracked work")}
         dataTestId="goal-tracked-entities"
@@ -1587,6 +1611,18 @@ export const GoalPage: React.FC<GoalPageProps> = ({
               : {}),
           }}
         >
+          {!preview && isGoalOpen && (
+            <GoalAutomateAction
+              organizationId={organizationId}
+              projectId={projectId}
+              goal={{ id: goalTask.id, name: goalTask.name }}
+              trackedEntities={trackedEntities}
+              trackedTasks={hydratedTrackedTasks}
+              isTrackedWorkLoading={
+                trackedTaskIds.length > 0 && isTrackedTasksLoading
+              }
+            />
+          )}
           {newConversationError ? (
             <Alert
               severity="error"

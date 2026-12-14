@@ -70,6 +70,7 @@ export type {
   GoalStatusChipColor,
   GoalStatusChipDescriptor,
 } from "./goalStatus";
+export { isFinishedMeaning } from "./workItemStatusMeaning";
 export { buildEntityHref } from "./buildEntityHref";
 export type { EntityHrefTarget } from "./buildEntityHref";
 export { resolvePrismLanguage } from "./prismLanguage";

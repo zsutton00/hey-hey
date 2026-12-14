@@ -3,18 +3,16 @@ import { useMemo, useState } from "react";
 import {
   TaskMonitorReviewMode,
   type TaskMonitorExecutionDefinition,
-  type TaskMonitorExecutionNodeLaunchConfiguration,
   type WorkItemTypeMonitorKind,
 } from "../../api";
 import { useWorkItems } from "../../data/hooks/useWorkItems";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { getErrorMessage } from "../../utils/errorUtils";
-import { supportsFastMode } from "../AgentSession/capabilityCatalog";
 import { useMachineResolution } from "../AgentSession/runtime/coding/useMachineResolution";
-import { buildDefaultSurfaceSelection } from "../AgentSession/surfaceSelectionMemory";
 import { useRuntimeModelCatalog } from "../AgentSession/useRuntimeModelCatalog";
 import { monitorWords } from "./monitorKindDisplay";
 import { expandMonitorItems, relateMonitorToItem } from "./monitorItemSource";
+import { defaultLaunchConfiguration } from "./taskMonitorLaunchDefaults";
 import { TASK_MONITOR_TYPE_KEY } from "./useMonitorKind";
 
 export interface MonitorStartItem {
@@ -22,27 +20,6 @@ export interface MonitorStartItem {
   name: string;
   type: string;
 }
-
-/** The runtime every new node starts with, limited to what the kind allows. */
-const defaultLaunchConfiguration = (
-  kind: WorkItemTypeMonitorKind,
-): TaskMonitorExecutionNodeLaunchConfiguration | null => {
-  const selection = buildDefaultSurfaceSelection(undefined, kind);
-  if (!selection?.reasoningEffort) {
-    return null;
-  }
-
-  const [method] = kind.allowedLaunchMethods;
-  return {
-    ...(kind.fixedAgentMode === undefined && method ? { method } : {}),
-    provider: selection.provider,
-    model: selection.model,
-    reasoningEffort: selection.reasoningEffort,
-    ...(supportsFastMode(selection.provider, selection.model)
-      ? { fastMode: selection.fastMode ?? false }
-      : {}),
-  };
-};
 
 /** Every declared monitor kind that takes this type of item as its source. */
 export function useItemMonitorKinds(
