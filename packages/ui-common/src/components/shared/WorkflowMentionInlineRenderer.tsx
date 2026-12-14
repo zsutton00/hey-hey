@@ -7,7 +7,9 @@ import {
   SequenceCanvas,
   SequenceLegend,
   getSequenceGeometry,
+  getSequenceGeometryFor,
   getSequenceParticipantRects,
+  type SequenceParticipantsAccess,
 } from "./SequenceCanvas";
 import {
   buildSequenceModel,
@@ -7818,6 +7820,63 @@ const buildSequenceModelFor = (
     groups: getDiagramGroups(graphData),
   });
 
+/**
+ * What each participant opens and shows, as other Diagram elements do: its
+ * element page, its direct links, and the Diagram a linked-Diagram
+ * participant stands for. Unsaved participants and disabled links have no
+ * page to open.
+ */
+const buildSequenceParticipantsAccess = (
+  graphData: WorkflowGraphSurfaceData,
+  directEntityLinks: readonly WorkflowGraphDirectEntityLink[],
+  disableLinks: boolean,
+): SequenceParticipantsAccess => {
+  const { workflow, steps, edges, workflowTypeDefinition } = graphData;
+  const linksByStepId = getDirectEntityLinksByNodeId(
+    steps,
+    edges,
+    directEntityLinks,
+    workflow.projectId,
+    undefined,
+  );
+  const byParticipantId = new Map(
+    steps.map((step) => {
+      const canOpen = !disableLinks && !step.id.startsWith("temporary:");
+      const reference = getDiagramElementMetadata(step);
+      const isDiagramReference = reference?.role === "DIAGRAM_REFERENCE";
+      const target = reference?.canonicalReference;
+      const linkedDiagramHref =
+        canOpen &&
+        isDiagramReference &&
+        target?.entityType === TargetEntityType.Task &&
+        !target.entityId.startsWith("temporary:")
+          ? getPathService().task({
+              projectId: step.projectId,
+              taskId: target.entityId,
+            })
+          : undefined;
+      return [
+        step.id,
+        {
+          href: canOpen ? buildWorkflowStepHref(step) : undefined,
+          linkedDiagramHref,
+          links: arrangeCardEntityLinks(
+            linksByStepId.get(step.id) ?? [],
+            false,
+          ),
+        },
+      ] as const;
+    }),
+  );
+
+  return {
+    organizationId: workflow.organizationId,
+    projectId: workflow.projectId,
+    byParticipantId,
+    DiagramIcon: resolveWorkItemIcon("DIAGRAM", workflowTypeDefinition),
+  };
+};
+
 /** The Sequence model of a saved Diagram. */
 export const buildSurfaceSequenceModel = (
   graphData: WorkflowGraphSurfaceData,
@@ -7992,6 +8051,7 @@ export const SequenceDiagramLoading: React.FC = () => (
 
 type SequenceFlowNodeData = {
   model: SequenceModel;
+  participantAccess?: SequenceParticipantsAccess;
   highlightedIds: ReadonlySet<string>;
   selectedMessageId: string | null;
   onSelectMessage?: (messageId: string) => void;
@@ -8003,6 +8063,7 @@ const SequenceFlowNode: React.FC<
 > = ({ data }) => (
   <SequenceCanvas
     model={data.model}
+    participantAccess={data.participantAccess}
     highlightedIds={data.highlightedIds}
     selectedMessageId={data.selectedMessageId}
     onSelectMessage={data.onSelectMessage}
@@ -8034,12 +8095,13 @@ const SequenceViewportPane: React.FC<
   testIdPrefix,
   onOpenFullscreen,
   model,
+  participantAccess,
   highlightedIds,
   selectedMessageId,
   onSelectMessage,
 }) => {
   const [flow, setFlow] = useState<ReactFlowInstance | null>(null);
-  const geometry = getSequenceGeometry(model);
+  const geometry = getSequenceGeometryFor(model, participantAccess);
   const hasParticipants = model.participants.length > 0;
   const nodes = useMemo(
     (): Node<SequenceFlowNodeData, "sequence">[] => [
@@ -8054,13 +8116,20 @@ const SequenceViewportPane: React.FC<
         // Message rows stay clickable inside a node that is neither dragged
         // nor selected.
         style: { pointerEvents: "all" },
-        data: { model, highlightedIds, selectedMessageId, onSelectMessage },
+        data: {
+          model,
+          participantAccess,
+          highlightedIds,
+          selectedMessageId,
+          onSelectMessage,
+        },
       },
     ],
     [
       geometry.width,
       geometry.height,
       model,
+      participantAccess,
       highlightedIds,
       selectedMessageId,
       onSelectMessage,
@@ -8492,6 +8561,11 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         variant={sizing === "container" ? "fill" : "inline"}
         allowFullscreen={allowFullscreen && sizing !== "container"}
         selectedMessageId={null}
+        participantAccess={buildSequenceParticipantsAccess(
+          hydratedGraphData,
+          directEntityLinks ?? [],
+          disableLinks,
+        )}
         model={buildSequenceModelFor(
           {
             ...hydratedGraphData,

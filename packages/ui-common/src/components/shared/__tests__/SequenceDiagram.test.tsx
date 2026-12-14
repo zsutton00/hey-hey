@@ -615,6 +615,93 @@ describe("Sequence Diagram presentation", () => {
   });
 });
 
+describe("Sequence participants behave like other Diagram elements", () => {
+  const withParticipantLinks = () => {
+    const graph = savedGraph();
+    return {
+      ...graph,
+      steps: graph.steps.map((step) =>
+        step.id === "store"
+          ? {
+              ...step,
+              sections: [
+                section("diagramElementMetadata", {
+                  role: "DIAGRAM_REFERENCE",
+                  canonicalReference: {
+                    entityType: "TASK",
+                    entityId: "payments-diagram",
+                  },
+                }),
+              ],
+            }
+          : step,
+      ),
+      edges: [
+        ...graph.edges,
+        {
+          ...graph.edges[0]!,
+          id: "service-contract",
+          sourceNodeId: "service",
+          targetNodeId: "access-contract",
+          targetEntityType: AgentEdgeEndpointEntityType.Task,
+          targetNodeName: "Report access contract",
+          targetNodeType: "CONTRACT",
+          category: AgentEdgeCategory.Reference,
+          type: AgentEdgeType.RelatedTo,
+          actionLabel: undefined,
+          messageOrder: undefined,
+        },
+      ],
+    };
+  };
+
+  it("opens the element page, shows linked items and leads to a linked Diagram", () => {
+    render(
+      inLightTheme(<WorkflowGraphSurface graphData={withParticipantLinks()} />),
+    );
+
+    const names = screen.getAllByTestId("sequence-participant-name");
+    expect(names.map((name) => name.getAttribute("href"))).toEqual([
+      expect.stringContaining("/reviewer"),
+      expect.stringContaining("/service"),
+      expect.stringContaining("/store"),
+    ]);
+
+    const service = screen
+      .getAllByTestId("sequence-participant")
+      .find((node) => node.dataset.participantId === "service")!;
+    const link = within(service).getByTestId("diagram-element-direct-link");
+    expect(link).toHaveAttribute("data-target-entity-id", "access-contract");
+    expect(link).toHaveAccessibleName(
+      "Preview Report access contract; Related to",
+    );
+
+    const open = screen.getByTestId("sequence-participant-open-diagram");
+    expect(open.getAttribute("href")).toContain("/payments-diagram");
+    expect(
+      screen.getAllByTestId("sequence-participant-open-diagram"),
+    ).toHaveLength(1);
+  });
+
+  it("offers no page to open where links are disabled", () => {
+    render(
+      inLightTheme(
+        <WorkflowGraphSurface
+          graphData={withParticipantLinks()}
+          disableLinks
+        />,
+      ),
+    );
+
+    for (const name of screen.getAllByTestId("sequence-participant-name")) {
+      expect(name).not.toHaveAttribute("href");
+    }
+    expect(
+      screen.queryByTestId("sequence-participant-open-diagram"),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("Sequence Diagram miniatures", () => {
   beforeEach(() => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(320);
