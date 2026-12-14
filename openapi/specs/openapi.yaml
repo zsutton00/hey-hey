@@ -364,6 +364,8 @@ components:
       $ref: "./schemas/work-items.yaml#/TaskMonitorRuntimeSelection"
     TaskMonitorExecutionPlanNode:
       $ref: "./schemas/work-items.yaml#/TaskMonitorExecutionPlanNode"
+    TaskMonitorExcludedTask:
+      $ref: "./schemas/work-items.yaml#/TaskMonitorExcludedTask"
     TaskMonitorLaunchPolicy:
       $ref: "./schemas/work-items.yaml#/TaskMonitorLaunchPolicy"
     TaskMonitorLaunchMethod:

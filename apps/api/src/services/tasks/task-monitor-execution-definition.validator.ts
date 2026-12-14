@@ -114,6 +114,18 @@ function taskMonitorInvariantIssues(
     }
   });
 
+  const excludedIds = new Set<string>();
+  definition.excludedTasks?.forEach((entry, index) => {
+    if (taskIndexes.has(entry.taskId)) {
+      issues.push(
+        `excludedTasks[${index}] is also in executionPlan; a task is either included or not included`,
+      );
+    } else if (excludedIds.has(entry.taskId)) {
+      issues.push('excludedTasks taskId values must be unique');
+    }
+    excludedIds.add(entry.taskId);
+  });
+
   // A cursor equal to the plan length means the monitor has passed every node.
   if (definition.cursor > definition.executionPlan.length) {
     issues.push('cursor must not exceed the executionPlan length');

@@ -571,6 +571,40 @@ describe('Task Monitor persisted execution definition boundary', () => {
     ).resolves.toMatchObject({ definition: definition() });
   });
 
+  it('reads a monitor that keeps not-included tasks and runs only the included ones', async () => {
+    const included = definition();
+    const excludedTaskId = '99999999-9999-4999-8999-999999999999';
+    const withExcluded = {
+      ...included,
+      excludedTasks: [
+        {
+          taskId: excludedTaskId,
+          dependsOnTaskIds: [],
+          dependentTaskIds: [],
+          launchConfiguration: included.executionPlan[0]!.launchConfiguration,
+          position: 1,
+        },
+      ],
+    };
+    const runtime = new TaskMonitorStartRuntime({
+      apiBaseUrl: 'https://api.example.test',
+      fetchImpl: vi.fn(() => Promise.resolve(workItemResponse(withExcluded))),
+      authContext: createTestPlatformAuthContext(null, 'token'),
+      logger: NOOP_LOGGER,
+    });
+
+    const monitor = await runtime.readMonitor({
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      monitorId: MONITOR_ID,
+    });
+
+    expect(monitor.definition.executionPlan.map((node) => node.taskId)).toEqual(
+      included.executionPlan.map((node) => node.taskId),
+    );
+    expect(monitor.definition.excludedTasks?.[0]?.taskId).toBe(excludedTaskId);
+  });
+
   it('defaults omitted Fast mode to false for a supported Codex cursor launch', async () => {
     const logger: ServerLogger = {
       trace: NOOP_LOGGER.trace.bind(NOOP_LOGGER),

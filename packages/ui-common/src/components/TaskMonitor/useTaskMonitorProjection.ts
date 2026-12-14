@@ -24,6 +24,7 @@ import { agentSessionListQueryOptions } from "../../data/collections/agentSessio
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useAgentSessions, useWorkItem, useWorkItems } from "../../data/hooks";
 import { parseTaskMonitorExecutionDefinition } from "./taskMonitorSchema";
+import { excludeTask, includeTask } from "./taskMonitorSelection";
 
 const TASK_MONITOR_TYPE = "TASK_MONITOR";
 /** How often a save is reapplied when another writer saved first. */
@@ -31,8 +32,7 @@ const MAX_DEFINITION_SAVE_ATTEMPTS = 3;
 const EXECUTION_DEFINITION_SECTION = "executionDefinition";
 
 export type TaskMonitorProjectedTask =
-  | { kind: "loaded"; task: WorkItemResponseDto }
-  | { kind: "missing" };
+  { kind: "loaded"; task: WorkItemResponseDto } | { kind: "missing" };
 
 /**
  * A linked session's read is scoped to that session: "loading" and "failed"
@@ -46,12 +46,7 @@ export type TaskMonitorProjectedSession =
   | { kind: "missing" };
 
 export type TaskMonitorNodeVisualStatus =
-  | "idle"
-  | "active"
-  | "blocked"
-  | "completed"
-  | "stopped"
-  | "errored";
+  "idle" | "active" | "blocked" | "completed" | "stopped" | "errored";
 
 export interface TaskMonitorProjectedNode {
   position: number;
@@ -73,7 +68,10 @@ export interface UseTaskMonitorProjectionOptions {
 export interface UseTaskMonitorProjectionResult {
   monitor: WorkItemResponseDto | null;
   definition: TaskMonitorExecutionDefinition | null;
+  /** The tasks the run will start; tasks that are not included are not here. */
   nodes: readonly TaskMonitorProjectedNode[];
+  /** Tasks left out of the run, kept so they can be included again before Start. */
+  excludedNodes: readonly TaskMonitorProjectedNode[];
   isLoading: boolean;
   isFetched: boolean;
   errorMessage: string | null;
@@ -90,6 +88,8 @@ export interface UseTaskMonitorProjectionResult {
     taskId: string,
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
   ) => Promise<void>;
+  /** Includes or leaves out a task before Start; its own setup is kept either way. */
+  setTaskIncluded: (taskId: string, included: boolean) => Promise<void>;
   saveTestDecisions: (
     decisions: Map<
       string,
@@ -256,7 +256,11 @@ export const useTaskMonitorProjection = ({
 
   const taskIds = useMemo(
     () =>
-      unique(parsed.definition?.executionPlan.map((node) => node.taskId) ?? []),
+      unique([
+        ...(parsed.definition?.executionPlan.map((node) => node.taskId) ?? []),
+        ...(parsed.definition?.excludedTasks?.map((entry) => entry.taskId) ??
+          []),
+      ]),
     [parsed.definition],
   );
   const sessionIds = useMemo(
@@ -338,6 +342,28 @@ export const useTaskMonitorProjection = ({
       };
     });
   }, [parsed.definition, sessionsById, sessionsRead, tasksQuery.workItems]);
+
+  const excludedNodes = useMemo<readonly TaskMonitorProjectedNode[]>(() => {
+    const tasksById = new Map(
+      tasksQuery.workItems.map((task) => [task.id, task]),
+    );
+    return (parsed.definition?.excludedTasks ?? []).map((entry) => {
+      const canonicalTask = tasksById.get(entry.taskId);
+      const task: TaskMonitorProjectedTask = canonicalTask
+        ? { kind: "loaded", task: canonicalTask }
+        : { kind: "missing" };
+      return {
+        position: entry.position,
+        taskId: entry.taskId,
+        dependsOnTaskIds: entry.dependsOnTaskIds,
+        isCursor: false,
+        task,
+        session: { kind: "none" },
+        visualStatus: visualStatusFor(task, { kind: "none" }),
+        launchConfiguration: entry.launchConfiguration,
+      };
+    });
+  }, [parsed.definition, tasksQuery.workItems]);
 
   const tasksRequired = Boolean(parsed.definition && taskIds.length > 0);
   // Only the first session read holds the workspace; later reads, and any
@@ -489,6 +515,11 @@ export const useTaskMonitorProjection = ({
       taskId: string,
       launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration,
     ) => {
+      // A task that was left out comes back in its own place, not appended.
+      if (parsed.definition?.excludedTasks?.some((e) => e.taskId === taskId)) {
+        await saveDefinition((current) => includeTask(current, taskId));
+        return;
+      }
       await saveDefinition(
         (current) => {
           if (current.executionPlan.some((node) => node.taskId === taskId)) {
@@ -506,6 +537,13 @@ export const useTaskMonitorProjection = ({
         taskId,
       );
     },
+    [parsed.definition, saveDefinition],
+  );
+  const setTaskIncluded = useCallback(
+    (taskId: string, included: boolean): Promise<void> =>
+      saveDefinition((current) =>
+        included ? includeTask(current, taskId) : excludeTask(current, taskId),
+      ),
     [saveDefinition],
   );
   const saveLaunchConfiguration = useCallback(
@@ -529,6 +567,15 @@ export const useTaskMonitorProjection = ({
               ? { ...node, launchConfiguration: configuration }
               : node,
           ),
+          ...(current.excludedTasks
+            ? {
+                excludedTasks: current.excludedTasks.map((entry) =>
+                  entry.taskId === taskId
+                    ? { ...entry, launchConfiguration: configuration }
+                    : entry,
+                ),
+              }
+            : {}),
         };
       }),
     [saveDefinition],
@@ -634,6 +681,7 @@ export const useTaskMonitorProjection = ({
     monitor: monitorQuery.workItem,
     definition: parsed.definition,
     nodes,
+    excludedNodes,
     isLoading:
       enabled &&
       (monitorQuery.isLoading ||
@@ -655,6 +703,7 @@ export const useTaskMonitorProjection = ({
     reconcileAfterCommand,
     appendItem,
     saveLaunchConfiguration,
+    setTaskIncluded,
     saveTestDecisions,
     saveCoordinatorRuntime,
     saveReviewRuntime,

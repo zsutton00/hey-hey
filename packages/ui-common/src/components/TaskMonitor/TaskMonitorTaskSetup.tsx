@@ -94,12 +94,15 @@ export function TaskMonitorTaskSetup({
   projectId,
   setup,
   initiallyEditing = false,
+  included = true,
   onOpenSession,
 }: {
   node: TaskMonitorProjectedNode;
   projectId: string;
   setup: TaskMonitorTaskSetupContext;
   initiallyEditing?: boolean;
+  /** A task left out of the run never asks for a Service. */
+  included?: boolean;
   onOpenSession: () => void;
 }) {
   const [editing, setEditing] = useState(initiallyEditing);
@@ -119,7 +122,10 @@ export function TaskMonitorTaskSetup({
   const editable = setup.editable && node.session.kind === "none";
   const showsEditor = editable && editing;
   const needsService =
-    showsServiceSetup && setup.editable && needsServiceBeforeStart(node);
+    included &&
+    showsServiceSetup &&
+    setup.editable &&
+    needsServiceBeforeStart(node);
   const summary = [
     ...(showsServiceSetup ? [serviceSummary(serviceIds, serviceList)] : []),
     ...launchSummary(node.launchConfiguration),

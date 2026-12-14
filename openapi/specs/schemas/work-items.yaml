@@ -968,6 +968,40 @@ TaskMonitorExecutionPlanNode:
     outcome:
       $ref: "#/TaskMonitorNodeFailureOutcome"
 
+TaskMonitorExcludedTask:
+  type: object
+  additionalProperties: false
+  required:
+    - taskId
+    - dependsOnTaskIds
+    - dependentTaskIds
+    - launchConfiguration
+    - position
+  properties:
+    taskId:
+      type: string
+      format: uuid
+    dependsOnTaskIds:
+      type: array
+      description: The task's own dependencies as they were when it was left out, unpruned.
+      items:
+        type: string
+        format: uuid
+    dependentTaskIds:
+      type: array
+      description: >
+        Included tasks whose dependency on this task was removed when it was
+        left out. Including the task again restores those dependencies.
+      items:
+        type: string
+        format: uuid
+    launchConfiguration:
+      $ref: "#/TaskMonitorExecutionNodeLaunchConfiguration"
+    position:
+      type: integer
+      minimum: 0
+      description: Index of the task in the full ordered list of included and not-included tasks.
+
 TaskMonitorNodeFailureOutcome:
   oneOf:
     - $ref: "#/TaskMonitorFailedNode"
@@ -1283,6 +1317,14 @@ TaskMonitorExecutionDefinition:
         monitor saved before follow-ups existed.
       items:
         $ref: "#/TaskMonitorFollowUp"
+    excludedTasks:
+      type: array
+      description: >
+        The not-included tasks, kept so they can be shown and included again
+        before Start. They are not run and are not part of executionPlan.
+        Absent means none, including on every monitor saved before this existed.
+      items:
+        $ref: "#/TaskMonitorExcludedTask"
 
 # =============================================
 # Work Item Refinement Schema Definitions

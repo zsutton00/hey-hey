@@ -98,6 +98,7 @@ import {
   type TaskMonitorWorkspaceChoices,
   type TaskMonitorWorkspaceState,
 } from "./taskMonitorWorkspaceState";
+import { fullTaskOrder, monitorHasStarted } from "./taskMonitorSelection";
 import { useMonitorKind } from "./useMonitorKind";
 import { useTaskMonitorDockMotion } from "./useTaskMonitorDockMotion";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
@@ -123,6 +124,9 @@ export interface TaskMonitorWorkspaceProps {
   savedStatus: TaskResponseDto["status"];
   definition: TaskMonitorExecutionDefinition;
   nodes: readonly TaskMonitorProjectedNode[];
+  /** Tasks left out of the run; shown dimmed and can be included before Start. */
+  excludedNodes: readonly TaskMonitorProjectedNode[];
+  onSetTaskIncluded: (taskId: string, included: boolean) => Promise<void>;
   executionState: WorkItemExecutionStateResult;
   /** A lifecycle command the container is submitting, if any. */
   commandInFlight: TaskMonitorLifecycleCommand | null;
@@ -369,6 +373,8 @@ export const TaskMonitorWorkspace = ({
   onSaveReviewRuntime,
   onSaveLaunchPolicy,
   onAppendItem,
+  excludedNodes,
+  onSetTaskIncluded,
   onApplyToUnstartedTasks,
   startMessage,
   onChangeStartMessage,
@@ -1216,7 +1222,7 @@ export const TaskMonitorWorkspace = ({
               )}
               {monitorKind &&
               monitorShowsVerdicts(display) &&
-              nodes.length > 0 ? (
+              nodes.length + excludedNodes.length > 0 ? (
                 <TaskMonitorVerdictList
                   organizationId={organizationId}
                   projectId={projectId}
@@ -1224,6 +1230,12 @@ export const TaskMonitorWorkspace = ({
                   display={display}
                   definition={definition}
                   nodes={nodes}
+                  excludedNodes={excludedNodes}
+                  onSetTaskIncluded={
+                    editableSetup && !monitorHasStarted(definition)
+                      ? onSetTaskIncluded
+                      : null
+                  }
                   phase={displayPhase}
                   finished={finished}
                   selectedTaskId={choices.clickedTaskId}
@@ -1236,6 +1248,13 @@ export const TaskMonitorWorkspace = ({
               ) : (
                 <TaskMonitorStepsPane
                   nodes={nodes}
+                  excludedNodes={excludedNodes}
+                  order={fullTaskOrder(definition)}
+                  onSetTaskIncluded={
+                    editableSetup && !monitorHasStarted(definition)
+                      ? onSetTaskIncluded
+                      : null
+                  }
                   results={results}
                   organizationId={organizationId}
                   projectId={projectId}

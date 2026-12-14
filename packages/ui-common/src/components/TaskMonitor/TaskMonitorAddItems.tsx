@@ -93,9 +93,10 @@ export const TaskMonitorAddItems = ({
   const client = useApolloClient();
   const selected = options.find((type) => type.definition.key === selectedType);
   const configuration = launchSeed(kind, definition);
-  const existingIds = new Set(
-    definition.executionPlan.map((node) => node.taskId),
-  );
+  const existingIds = new Set([
+    ...definition.executionPlan.map((node) => node.taskId),
+    ...(definition.excludedTasks ?? []).map((entry) => entry.taskId),
+  ]);
 
   /** Appends the chosen item's nodes one at a time, in order, skipping repeats. */
   const addItem = async (

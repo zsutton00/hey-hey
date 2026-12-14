@@ -32,6 +32,44 @@ vi.mock("../../../contexts", async (importOriginal) => ({
   TrackingProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
+// The project's monitor type declares the plain task kind this monitor runs.
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../data/hooks/useWorkItemTypes")
+  >()),
+  useWorkItemTypeByKey: () => ({
+    workItemTypeDefinition: {
+      capabilities: {
+        monitorKinds: [
+          {
+            key: "task",
+            allowedNodeTypes: ["STANDARD"],
+            allowedLaunchMethods: ["plan", "open", "quick"],
+            allowedRuntimeProviders: ["claude", "codex"],
+            allowedReasoningEfforts: ["medium", "high"],
+            start: { type: "STATUS_TRANSITION", status: "ACTIVE" },
+            done: { type: "ITEM_STATUS", status: "COMPLETED" },
+            supervision: { type: "COORDINATOR_REVIEW" },
+            setupSettings: [
+              { setting: "machine", required: true },
+              { setting: "review", required: false },
+              { setting: "runMethod", required: false },
+              { setting: "runProvider", required: false },
+              { setting: "runModel", required: false },
+              { setting: "runEffort", required: false },
+            ],
+          },
+        ],
+      },
+    },
+  }),
+}));
+
+// The launch catalog comes from the machine, which this flow does not exercise.
+vi.mock("../../AgentSession/useRuntimeModelCatalog", () => ({
+  useRuntimeModelCatalog: () => ({ status: "ready", catalog: [] }),
+}));
+
 const ORGANIZATION_ID = "org-1";
 const PROJECT_ID = "project-1";
 const MONITOR_ID = "66666666-6666-4666-8666-666666666666";
@@ -171,11 +209,9 @@ describe("Task Monitor Service readiness", () => {
         "*/organizations/:organizationId/projects/:projectId/work-items/execution-state\\:batch",
         () => ok({ items: [{ workItemId: MONITOR_ID, result: "MISSING" }] }),
       ),
-      // The project's monitor type is not what this flow is about; without it
-      // each task offers only the launch method it already has.
       http.get(
-        "*/organizations/:organizationId/projects/:projectId/work-item-types/:typeKey",
-        () => HttpResponse.json({ message: "Not found" }, { status: 404 }),
+        "*/organizations/:organizationId/projects/:projectId/work-item-type-summaries",
+        () => ok([]),
       ),
       // The coordinator exists but has no conversation until Start.
       http.post(
@@ -308,6 +344,91 @@ describe("Task Monitor Service readiness", () => {
       expect(screen.getByRole("button", { name: "Start" })).toBeEnabled(),
     );
     expect(screen.getByTestId("task-monitor-ready-start")).toBeEnabled();
+  });
+
+  it("leaves a task out of the run, keeps it across reopening, and brings it back in place", async () => {
+    const saveDefinitions = () =>
+      globalThis.mswServer.use(
+        http.patch(
+          "*/organizations/:organizationId/projects/:projectId/work-items/:taskId",
+          async ({ request }) => {
+            const body = (await request.json()) as {
+              sections: { content: TaskMonitorExecutionDefinition }[];
+            };
+            const { content } = body.sections[0];
+            items = items.map((item) =>
+              item.id === MONITOR_ID
+                ? {
+                    ...item,
+                    sections: [
+                      {
+                        id: "section-1",
+                        key: "executionDefinition",
+                        order: 0,
+                        materializedMarkdown: JSON.stringify(content),
+                      },
+                    ],
+                  }
+                : item,
+            );
+            return ok({});
+          },
+        ),
+      );
+    saveDefinitions();
+    const first = renderMonitor();
+    const user = userEvent.setup();
+    const includeBox = (taskId: string) =>
+      within(cardOf(taskId)).getByTestId("task-monitor-task-include");
+
+    // The task without a Service blocks Start until it is left out.
+    expect(
+      await screen.findByTestId("task-monitor-ready-start"),
+    ).toBeDisabled();
+    expect(includeBox(taskIds[0])).toBeChecked();
+
+    await user.click(includeBox(unservedTaskId));
+
+    await waitFor(() => expect(includeBox(unservedTaskId)).not.toBeChecked());
+    expect(
+      within(cardOf(unservedTaskId)).getByTestId(
+        "task-monitor-task-not-included",
+      ),
+    ).toHaveTextContent("Not included");
+    expect(
+      screen.queryByTestId("task-monitor-task-missing-service"),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("task-monitor-ready-start")).toBeEnabled(),
+    );
+    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+
+    // Reopening reads the saved selection back.
+    first.unmount();
+    renderMonitor();
+    await waitFor(() => expect(includeBox(unservedTaskId)).not.toBeChecked());
+    expect(
+      screen
+        .getAllByTestId("task-monitor-task-card")
+        .map((card) => card.dataset.taskId),
+    ).toEqual([...taskIds]);
+
+    // Checking it again returns it to its place and holds Start again.
+    await user.click(includeBox(unservedTaskId));
+    await waitFor(() => expect(includeBox(unservedTaskId)).toBeChecked());
+    await waitFor(() =>
+      expect(screen.getByTestId("task-monitor-ready-start")).toBeDisabled(),
+    );
+
+    // With every task left out, neither Start button is available.
+    await user.click(includeBox(taskIds[2]));
+    await waitFor(() => expect(includeBox(taskIds[2])).not.toBeChecked());
+    await user.click(includeBox(taskIds[1]));
+    await waitFor(() => expect(includeBox(taskIds[1])).not.toBeChecked());
+    await user.click(includeBox(taskIds[0]));
+    await waitFor(() => expect(includeBox(taskIds[0])).not.toBeChecked());
+    expect(screen.getByTestId("task-monitor-ready-start")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
   });
 
   it("opens and saves a monitor saved with the retired full-verification choice, with no control for it", async () => {
