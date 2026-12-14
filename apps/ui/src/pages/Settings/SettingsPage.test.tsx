@@ -183,26 +183,22 @@ describe("SettingsPage", () => {
     expect(heading).toHaveTextContent("Settings");
   });
 
-  it("renders the machines section slot", () => {
-    renderPage();
-    expect(screen.getByTestId("settings-machines-section")).toBeInTheDocument();
-  });
-
-  it("renders the Password section separately from Agent Bridges", () => {
+  it("opens on Password and shows only that item's content", () => {
     renderPage();
 
-    expect(screen.getByTestId("settings-password-section")).toHaveTextContent(
-      "Password",
-    );
+    expect(screen.getByTestId("settings-password-section")).toBeInTheDocument();
     expect(
       screen.getByTestId("settings-change-password-button"),
     ).toHaveTextContent("Change Password");
-    expect(screen.getByTestId("settings-machines-section")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-machines-heading")).toHaveTextContent(
-      "Agent Bridges",
-    );
-    expect(screen.getByTestId("settings-machines-section")).toHaveTextContent(
-      "Hey Hey CLIs",
+    expect(
+      screen.queryByTestId("settings-passkeys-section"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("settings-machines-section"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("settings-menu-password")).toHaveAttribute(
+      "aria-current",
+      "page",
     );
   });
 
@@ -220,13 +216,58 @@ describe("SettingsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders the Agent Bridge list and Pair action without the claim journey", () => {
-    renderPage();
-    const section = screen.getByTestId("settings-machines-section");
-    expect(screen.getByTestId("settings-machines-empty")).toBeInTheDocument();
+  it("switches items from the menu with their own address, keeping other query state", () => {
+    renderPage("/projects/project-1/settings?source=account-menu");
+
+    fireEvent.click(screen.getByTestId("settings-menu-passkeys"));
+
+    expect(screen.getByTestId("settings-passkeys-section")).toBeInTheDocument();
     expect(
-      screen.getByTestId("settings-pair-machine-button"),
-    ).toHaveTextContent("Pair an Agent Bridge");
+      screen.queryByTestId("settings-password-section"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("settings-menu-passkeys")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByTestId("location-state")).toHaveTextContent(
+      "/projects/project-1/settings?source=account-menu&section=passkeys",
+    );
+
+    fireEvent.click(screen.getByTestId("settings-menu-agent-bridges"));
+
+    expect(screen.getByTestId("settings-machines-section")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("settings-passkeys-section"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-state")).toHaveTextContent(
+      "section=agent-bridges",
+    );
+  });
+
+  it("opens each item directly from its section value", () => {
+    renderPage("/settings?section=passkeys");
+    expect(screen.getByTestId("settings-passkeys-section")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-passkeys-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("breadcrumbs-item-1")).toHaveTextContent(
+      "Passkeys",
+    );
+  });
+
+  it("asks for account proof before adding an account passkey", () => {
+    renderPage("/settings?section=passkeys");
+
+    fireEvent.click(screen.getByTestId("settings-add-passkey-button"));
+    expect(screen.getByTestId("account-proof-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("account-proof-use-password")).toBeDisabled();
+  });
+
+  it("renders the Agent Bridge list and Pair action below it without the claim journey", () => {
+    renderPage("/settings?section=agent-bridges");
+    const section = screen.getByTestId("settings-machines-section");
+    expect(screen.getByTestId("settings-machines-heading")).toHaveTextContent(
+      "Agent Bridges",
+    );
+    expect(screen.getByTestId("settings-machines-empty")).toBeInTheDocument();
     expect(section).toContainElement(
       screen.getByTestId("settings-pair-machine-button"),
     );
@@ -235,24 +276,25 @@ describe("SettingsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("opens the focused Pairing journey from the Machines action", () => {
-    renderPage("/projects/project-1/settings?source=settings");
+  it("opens the focused Pairing journey from the Agent Bridges action", () => {
+    renderPage("/projects/project-1/settings?section=agent-bridges");
 
     fireEvent.click(screen.getByTestId("settings-pair-machine-button"));
 
     expect(screen.getByTestId("settings-pairing-view")).toBeInTheDocument();
     expect(screen.getByTestId("settings-machine-claim")).toBeInTheDocument();
     expect(screen.getByTestId("location-state")).toHaveTextContent(
-      "/projects/project-1/settings?source=settings&section=pairing",
+      "/projects/project-1/settings?section=pairing",
     );
   });
 
-  it("renders breadcrumbs with Settings marked as the current crumb", () => {
+  it("renders breadcrumbs ending in the selected item", () => {
     renderPage();
-    const breadcrumbs = screen.getByTestId("breadcrumbs");
-    expect(breadcrumbs).toBeInTheDocument();
-    const currentCrumb = screen.getByTestId("breadcrumbs-item-0");
-    expect(currentCrumb).toHaveTextContent("Settings");
+    expect(screen.getByTestId("breadcrumbs-item-0")).toHaveTextContent(
+      "Settings",
+    );
+    const currentCrumb = screen.getByTestId("breadcrumbs-item-1");
+    expect(currentCrumb).toHaveTextContent("Password");
     expect(currentCrumb).toHaveAttribute("data-current", "true");
   });
 
@@ -279,59 +321,41 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("returns to the Settings landing while preserving unrelated query state", () => {
+  it("returns to Agent Bridges from Back, dropping only authorize parameters", () => {
     renderPage(
-      "/projects/project-1/settings?section=pairing&source=account-menu",
+      "/projects/project-1/settings?section=pairing&source=account-menu&intent=authorize-browser&machineId=m1&machineName=Mac",
     );
 
     fireEvent.click(screen.getByTestId("settings-pairing-back"));
 
-    expect(screen.getByTestId("settings-page")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-machines-section")).toBeInTheDocument();
     expect(
       screen.queryByTestId("settings-pairing-view"),
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("location-state")).toHaveTextContent(
-      "/projects/project-1/settings?source=account-menu",
+      "/projects/project-1/settings?section=agent-bridges&source=account-menu",
     );
   });
 
-  it("returns to Settings from the pairing completion action", () => {
+  it("returns to Agent Bridges from the pairing completion action", () => {
     renderPage(
       "/projects/project-1/settings?section=pairing&source=account-menu",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Return to settings" }));
 
-    expect(screen.getByTestId("settings-page")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-machines-section")).toBeInTheDocument();
     expect(screen.getByTestId("location-state")).toHaveTextContent(
-      "/projects/project-1/settings?source=account-menu",
+      "section=agent-bridges&source=account-menu",
     );
   });
 
-  it("treats unknown sections as the Settings landing", () => {
+  it("treats unknown sections as Password", () => {
     renderPage("/projects/project-1/settings?section=unknown");
 
-    expect(screen.getByTestId("settings-page")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-password-section")).toBeInTheDocument();
     expect(
       screen.queryByTestId("settings-pairing-view"),
     ).not.toBeInTheDocument();
-  });
-
-  it("shows account passkeys separately from Agent Bridges and asks for account proof before adding", () => {
-    render(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>,
-    );
-
-    const passkeys = screen.getByTestId("settings-passkeys-section");
-    expect(passkeys).not.toContainElement(
-      screen.getByTestId("settings-machines-section"),
-    );
-    expect(screen.getByTestId("settings-passkeys-empty")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("settings-add-passkey-button"));
-    expect(screen.getByTestId("account-proof-dialog")).toBeInTheDocument();
-    expect(screen.getByTestId("account-proof-use-password")).toBeDisabled();
   });
 });

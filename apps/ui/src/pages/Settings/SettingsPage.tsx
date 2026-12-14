@@ -1,9 +1,7 @@
-import { CurrentPasswordChangeForm } from "@hey-hey/ui-common/components";
 import { useAuth } from "@hey-hey/ui-common/context";
 import { KEYS } from "@hey-hey/ui-common/i18n";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import { Box, Button, Typography } from "@mui/material";
-import { useState } from "react";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -11,21 +9,35 @@ import {
   DetailPageHeader,
   PageBreadcrumbs,
 } from "../../components/Layout";
+import { PasswordSection } from "./PasswordSection";
+import { SettingsMenu, type SettingsItem } from "./SettingsMenu";
 import { ClaimMachine } from "./ClaimMachine";
 import { MachinesList } from "./MachinesList";
 import { AccountPasskeysSection } from "./AccountPasskeysSection";
 
-type SettingsView = "landing" | "pairing";
+const ITEMS: Record<SettingsItem, string> = {
+  password: "Password",
+  passkeys: "Passkeys",
+  "agent-bridges": "Agent Bridges",
+};
 
-const resolveSettingsView = (section: string | null): SettingsView =>
-  section === "pairing" ? "pairing" : "landing";
+type SettingsView = SettingsItem | "pairing";
+
+const isSettingsItem = (section: string | null): section is SettingsItem =>
+  section !== null && section in ITEMS;
+
+const resolveSettingsView = (section: string | null): SettingsView => {
+  if (section === "pairing") {
+    return "pairing";
+  }
+  return isSettingsItem(section) ? section : "password";
+};
 
 export const SettingsPage: React.FC = () => {
   const { t } = useTranslation();
   const { changeCurrentPassword } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const settingsLabel = t(KEYS.navigation.settings);
-  const [showPasswordChangeForm, setShowPasswordChangeForm] = useState(false);
   const view = resolveSettingsView(searchParams.get("section"));
   const authorizationTarget =
     searchParams.get("intent") === "authorize-browser" &&
@@ -37,15 +49,21 @@ export const SettingsPage: React.FC = () => {
         }
       : undefined;
 
-  const returnToLanding = (): void => {
+  const returnToAgentBridges = (): void => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      next.delete("section");
+      next.set("section", "agent-bridges");
       next.delete("intent");
       next.delete("machineId");
       next.delete("machineName");
       return next;
     });
+  };
+
+  const searchFor = (item: SettingsItem): string => {
+    const next = new URLSearchParams(searchParams);
+    next.set("section", item);
+    return next.toString();
   };
 
   const openPairing = (): void => {
@@ -79,7 +97,7 @@ export const SettingsPage: React.FC = () => {
             <Button
               type="button"
               startIcon={<ArrowBackIcon />}
-              onClick={returnToLanding}
+              onClick={returnToAgentBridges}
               data-testid="settings-pairing-back"
               sx={{ mb: 2 }}
             >
@@ -89,7 +107,7 @@ export const SettingsPage: React.FC = () => {
               initialCode={null}
               authorizationTarget={authorizationTarget}
               completionActionLabel="Return to settings"
-              onCompletionAction={returnToLanding}
+              onCompletionAction={returnToAgentBridges}
             />
           </Box>
         </DetailPageContainer>
@@ -99,8 +117,13 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <Box data-testid="settings-page">
-      <PageBreadcrumbs items={[{ label: settingsLabel, isCurrent: true }]} />
-      <DetailPageContainer maxWidth="md">
+      <PageBreadcrumbs
+        items={[
+          { label: settingsLabel, to: ".", isCurrent: false },
+          { label: ITEMS[view], isCurrent: true },
+        ]}
+      />
+      <DetailPageContainer maxWidth="lg">
         <DetailPageHeader
           title={
             <Typography
@@ -112,66 +135,51 @@ export const SettingsPage: React.FC = () => {
             </Typography>
           }
         />
-        <Box sx={{ px: 1.5, pb: 3 }}>
-          <Box
-            component="section"
-            data-testid="settings-password-section"
-            sx={{ mb: 4 }}
-          >
-            <Typography
-              variant="h6"
-              component="h2"
-              data-testid="settings-password-heading"
-              gutterBottom
-            >
-              Password
-            </Typography>
-            <Button
-              type="button"
-              variant="outlined"
-              data-testid="settings-change-password-button"
-              onClick={() => setShowPasswordChangeForm(true)}
-            >
-              Change Password
-            </Button>
-            {showPasswordChangeForm && (
-              <Box sx={{ mt: 2 }}>
-                <CurrentPasswordChangeForm
-                  onSubmit={({ currentPassword, newPassword }) =>
-                    changeCurrentPassword(currentPassword, newPassword).then(
-                      () => undefined,
-                    )
-                  }
-                />
+        <Stack
+          direction={{ xs: "column", md: "row" }}
+          spacing={{ xs: 1, md: 4 }}
+          sx={{ px: 1.5, pb: 3 }}
+        >
+          <Box sx={{ width: { xs: "auto", md: 220 }, flexShrink: 0 }}>
+            <SettingsMenu selected={view} searchFor={searchFor} />
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }} data-testid="settings-content">
+            {view === "password" && (
+              <PasswordSection onChangePassword={changeCurrentPassword} />
+            )}
+            {view === "passkeys" && <AccountPasskeysSection />}
+            {view === "agent-bridges" && (
+              <Box component="section" data-testid="settings-machines-section">
+                <Typography
+                  variant="h6"
+                  component="h2"
+                  data-testid="settings-machines-heading"
+                  gutterBottom
+                >
+                  Agent Bridges
+                </Typography>
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{ mb: 2 }}
+                >
+                  Agent Bridges are Hey Hey CLIs that connect your computers so
+                  they can run work. Passkeys authorize each Agent Bridge.
+                </Typography>
+                <MachinesList />
+                <Button
+                  type="button"
+                  variant="outlined"
+                  onClick={openPairing}
+                  data-testid="settings-pair-machine-button"
+                  sx={{ mt: 2 }}
+                >
+                  Pair an Agent Bridge
+                </Button>
               </Box>
             )}
           </Box>
-          <AccountPasskeysSection />
-          <Box component="section" data-testid="settings-machines-section">
-            <Typography
-              variant="h6"
-              component="h2"
-              data-testid="settings-machines-heading"
-              gutterBottom
-            >
-              Agent Bridges
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Agent Bridges are Hey Hey CLIs that connect your computers so they
-              can run work. Passkeys authorize each Agent Bridge.
-            </Typography>
-            <MachinesList />
-            <Button
-              type="button"
-              variant="outlined"
-              onClick={openPairing}
-              data-testid="settings-pair-machine-button"
-              sx={{ mt: 2 }}
-            >
-              Pair an Agent Bridge
-            </Button>
-          </Box>
-        </Box>
+        </Stack>
       </DetailPageContainer>
     </Box>
   );
