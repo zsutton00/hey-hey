@@ -61,7 +61,7 @@ export const featureSyncAnalyzeHandler: UserLaunchablePromptTypeHandler<LocalFea
     reports: [
       {
         reportType: ReportType.FeatureSync,
-        audience: ReportAudience.ProjectVisible,
+        audience: ReportAudience.WorkflowOnly,
         required: true,
       },
       {

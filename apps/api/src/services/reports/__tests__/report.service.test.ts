@@ -3195,6 +3195,115 @@ describe('ReportService', () => {
     );
   });
 
+  it('saves new FEATURE_SYNC reports workflow-only even when submitted as visible', async () => {
+    const payload = VALID_PAYLOAD_BY_TYPE.FEATURE_SYNC as any;
+    (prisma.db.report.create as jest.Mock).mockResolvedValue({
+      id: 'report-fs-1',
+      organizationId: 'org-1',
+      projectId: 'project-1',
+      reportType: 'FEATURE_SYNC',
+      audience: 'WORKFLOW_ONLY',
+      payload,
+      version: 1,
+      schemaVersion: 1,
+      createdAt: new Date('2026-02-16T22:30:00.000Z'),
+      expiresAt: null,
+      reportEntities: [],
+    });
+
+    await service.create('org-1' as any, {
+      projectId: 'project-1',
+      reportType: ReportType.FeatureSync,
+      audience: ReportAudience.ProjectVisible,
+      payload,
+    });
+
+    expect(prisma.db.report.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          reportType: 'FEATURE_SYNC',
+          audience: 'WORKFLOW_ONLY',
+        }),
+      }),
+    );
+  });
+
+  it('does not hide a FEATURE_SYNC report saved visible earlier when it is updated', async () => {
+    (prisma.db.report.findFirst as jest.Mock).mockResolvedValue({
+      id: 'report-fs-old',
+      reportType: 'FEATURE_SYNC',
+      schemaVersion: 1,
+      payload: VALID_PAYLOAD_BY_TYPE.FEATURE_SYNC,
+    });
+    (prisma.db.report.update as jest.Mock).mockResolvedValue({
+      id: 'report-fs-old',
+      organizationId: 'org-1',
+      projectId: 'project-1',
+      reportType: 'FEATURE_SYNC',
+      audience: 'PROJECT_VISIBLE',
+      payload: VALID_PAYLOAD_BY_TYPE.FEATURE_SYNC,
+      version: 2,
+      schemaVersion: 1,
+      createdAt: new Date('2026-02-16T22:30:00.000Z'),
+      expiresAt: null,
+      reportEntities: [],
+    });
+
+    await service.update('org-1' as any, 'report-fs-old', {
+      audience: ReportAudience.ProjectVisible,
+      payload: VALID_PAYLOAD_BY_TYPE.FEATURE_SYNC as any,
+    });
+
+    expect(prisma.db.report.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ audience: 'PROJECT_VISIBLE' }),
+      }),
+    );
+  });
+
+  it('lists a task report chain oldest first with workflow-only reports and summaries', async () => {
+    (prisma.db.report.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'r3',
+        reportType: 'FEATURE_SYNC_HANDOFF',
+        audience: 'WORKFLOW_ONLY',
+        createdAt: new Date('2026-02-03T00:00:00.000Z'),
+        payload: { summary: 'handoff' },
+      },
+      {
+        id: 'r2',
+        reportType: 'FEATURE_SYNC',
+        audience: 'WORKFLOW_ONLY',
+        createdAt: new Date('2026-02-02T00:00:00.000Z'),
+        payload: { summary: 'final' },
+      },
+      {
+        id: 'r1',
+        reportType: 'CODING_RESEARCH',
+        audience: 'PROJECT_VISIBLE',
+        createdAt: new Date('2026-02-01T00:00:00.000Z'),
+        payload: {},
+      },
+    ]);
+
+    const chain = await service.listTaskReportChain(
+      'org-1' as any,
+      'project-1',
+      'task-1',
+    );
+
+    expect(
+      chain.map((entry) => [entry.id, entry.audience, entry.summary]),
+    ).toEqual([
+      ['r1', 'PROJECT_VISIBLE', ''],
+      ['r2', 'WORKFLOW_ONLY', 'final'],
+      ['r3', 'WORKFLOW_ONLY', 'handoff'],
+    ]);
+    const where = (prisma.db.report.findMany as jest.Mock).mock.calls[0][0]
+      .where;
+    expect(JSON.stringify(where)).not.toContain('"audience"');
+  });
+
   it('keeps PHASE_GROUNDING reports workflow-only across updates', async () => {
     const createdAt = new Date('2026-02-16T22:30:00.000Z');
     const expiresAt = new Date('2026-03-18T22:30:00.000Z');

@@ -108,6 +108,7 @@ import {
   ReportSummaryDto,
   ReportType,
   SessionMonitorReportGuidance,
+  TaskReportChainEntryDto,
   UpdateReportDto,
 } from '@hey-hey/contracts/api/models';
 import { AnyTransactionClient, PrismaService } from 'src/prisma/prisma.service';
@@ -120,6 +121,13 @@ import {
   toReportAudience,
   USER_VISIBLE_PERSISTED_REPORT_AUDIENCES,
 } from './report-audience';
+
+const ALWAYS_WORKFLOW_ONLY_REPORT_TYPES: ReadonlySet<ReportType> = new Set([
+  ReportType.PhaseGrounding,
+  ReportType.FeatureSync,
+]);
+
+const TASK_REPORT_CHAIN_LIMIT = 200;
 
 type ReportWithEntities = Prisma.ReportGetPayload<{
   include: { reportEntities: true };
@@ -407,10 +415,12 @@ export class ReportService {
     conversationId?: string,
     callerUserId?: UserId,
   ): Promise<CreateReportResponseDto> {
-    const audience =
-      dto.reportType === ReportType.PhaseGrounding
-        ? ReportAudience.WorkflowOnly
-        : dto.audience;
+    // Enforced here, not by callers, so an older CLI asking for a visible
+    // report still gets a hidden one. `update` never applies this, so
+    // reports saved visible earlier stay visible.
+    const audience = ALWAYS_WORKFLOW_ONLY_REPORT_TYPES.has(dto.reportType)
+      ? ReportAudience.WorkflowOnly
+      : dto.audience;
     this.validateReportType(dto.reportType);
     const schemaVersion = this.resolveSchemaVersion(dto.schemaVersion);
     this.assertValidReportPayload(organizationId, {
@@ -1285,6 +1295,55 @@ export class ReportService {
 
     const nameMap = await this.resolveEntityNames(organizationId, reports);
     return reports.map((report) => this.toDto(report, nameMap));
+  }
+
+  /**
+   * Agent-only read of a task's reports, workflow-only included, used to seed
+   * a new Run. Never expose through a user-facing list.
+   */
+  async listTaskReportChain(
+    organizationId: OrganizationId,
+    projectId: string,
+    taskId: string,
+  ): Promise<TaskReportChainEntryDto[]> {
+    const reports = await this.prisma.db.report.findMany({
+      where: restrictReportWhere({
+        organizationId,
+        projectId,
+        reportEntities: {
+          some: { entityType: PrismaEntityType.TASK, entityId: taskId },
+        },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      }),
+      select: {
+        id: true,
+        reportType: true,
+        audience: true,
+        createdAt: true,
+        payload: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: TASK_REPORT_CHAIN_LIMIT,
+    });
+
+    this.logger.log('Listed task report chain', {
+      organizationId,
+      projectId,
+      taskId,
+      count: reports.length,
+    });
+
+    return reports.reverse().map((report) => {
+      const payload = report.payload as { summary?: unknown } | null;
+
+      return {
+        id: report.id,
+        reportType: report.reportType as ReportType,
+        audience: toReportAudience(report.audience),
+        createdAt: report.createdAt.toISOString(),
+        summary: typeof payload?.summary === 'string' ? payload.summary : '',
+      };
+    });
   }
 
   private continueAfterWhere(

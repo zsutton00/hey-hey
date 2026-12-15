@@ -307,14 +307,14 @@ After ordinary proposals are accepted, call a terminal: \`submit_no_discrepancy\
 
 const ANALYZE_REPORTS = `## Persist FEATURE_SYNC and FEATURE_SYNC_HANDOFF reports at completion (internal mechanics)
 
-Before any terminal turn — that is, before you call \`submit_no_discrepancy\`, \`submit_discrepancies\`, or \`submit_implementation_readiness\` — persist two queryable reports so the next phase has both a faithful record of the user-facing table and the internal context you discovered during the walk.
+Before any terminal turn — that is, before you call \`submit_no_discrepancy\`, \`submit_discrepancies\`, or \`submit_implementation_readiness\` — persist two queryable reports so the next phase has both a faithful record of the table you showed the user and the internal context you discovered during the walk.
 
-### 1. \`FEATURE_SYNC\` (external, user-facing)
+### 1. \`FEATURE_SYNC\` (internal record of the walk; users do not see it)
 
 1. Call \`get_report_schema\` with \`reportType: "FEATURE_SYNC"\` to retrieve the canonical payload shape.
 2. Call \`create_report\` with:
    - \`reportType: "FEATURE_SYNC"\`
-   - \`audience: "PROJECT_VISIBLE"\`
+   - \`audience: "WORKFLOW_ONLY"\`
    - \`payload\` — match the schema returned in step 1. Set \`reportType: "FEATURE_SYNC"\`. \`discrepancies\` must mirror exactly the rows of the markdown table you rendered to the user — one entry per row, each with \`sourceType\` (\`feature\` or \`task\`), \`source\` (\`{ entityType, entityId, title }\` matching the entity you mentioned in the Source column), and \`description\` (the same one-sentence product-language description you put in the Description column). \`reconciliationOptions\` must mirror exactly the numbered list you rendered under the table — one entry per option, each with \`description\` prefixed by the same stable 1-based option number shown to the user (for example, \`"1. Update the task scope to ..."\`) and \`discrepancyIndices\` (0-based indices into the \`discrepancies\` array indicating which row(s) the option would resolve). Both arrays must be empty (\`[]\`) on terminal turns where nothing was flagged.
    - \`entities\` — \`[{ entityType: "TASK", entityId: <current task id>, relation: "PRIMARY" }]\` using the task id from the session context appended below.
 

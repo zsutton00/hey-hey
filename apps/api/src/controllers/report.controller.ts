@@ -51,6 +51,7 @@ import {
   ReportUsageTrendGranularity,
   ReportUsageTrendKind,
   ReportUsageTrends,
+  TaskReportChainEntryDto,
   UpdateReportDto,
 } from '@hey-hey/contracts/api/models';
 import {
@@ -484,6 +485,26 @@ export class ProjectReportsController {
     };
 
     return this.reportService.findAll(organizationId, filters);
+  }
+
+  @Get('task-chain/:taskId')
+  @ApiOperation({
+    operationId: 'listTaskReportChain',
+    summary: "List a task's reports for agent Runs",
+    description:
+      'Agent report-chain read: every unexpired report on the task, ' +
+      'workflow-only included, oldest first. Not a user-facing list.',
+  })
+  async listTaskReportChain(
+    @CurrentOrganization() organizationId: OrganizationId,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('taskId', ParseUUIDPipe) taskId: string,
+  ): Promise<TaskReportChainEntryDto[]> {
+    return this.reportService.listTaskReportChain(
+      organizationId,
+      projectId,
+      taskId,
+    );
   }
 
   @Get('changes')
