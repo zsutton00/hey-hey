@@ -126,16 +126,16 @@ jobs:
             curl -fsS http://127.0.0.1:5173/ -o /dev/null && break
             sleep 1
           done
-          curl -fsS http://127.0.0.1:5173/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:5173/ | grep -F '<div id="root">' > /dev/null
           curl -fsS http://127.0.0.1:5173/runtime-config.js -o /dev/null
           # Public Help is packaged: an article resolves with its canonical ID,
           # search ships, and a missing Help page is a real 404.
-          curl -fsS http://127.0.0.1:5173/help/create-a-task/ | grep -q 'name="heyhey:help-node-id"'
+          curl -fsS http://127.0.0.1:5173/help/create-a-task/ | grep -F 'name="heyhey:help-node-id"' > /dev/null
           curl -fsS http://127.0.0.1:5173/help/pagefind/pagefind.js -o /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/help/no-such-article/)" = 404
           # The public blog is packaged: the list shows the first post, the feed
           # ships, and a missing blog page is a real 404.
-          curl -fsS http://127.0.0.1:5173/blog/ | grep -q 'Introducing the Hey Hey engineering blog'
+          curl -fsS http://127.0.0.1:5173/blog/ | grep -F 'Introducing the Hey Hey engineering blog' > /dev/null
           curl -fsS http://127.0.0.1:5173/blog/rss.xml -o /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/blog/no-such-post/)" = 404
 
