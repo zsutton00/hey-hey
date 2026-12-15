@@ -229,6 +229,19 @@ const getMessageContent = (message: MessageResponseDto): string => {
   return serialized && serialized !== "{}" ? truncateText(serialized) : "";
 };
 
+// A side preview that fits on neither side of a narrow layout is shifted
+// horizontally to stay inside the viewport instead of being clipped.
+const SIDE_PLACEMENT_MODIFIERS = [
+  {
+    name: "flip",
+    options: { fallbackPlacements: ["left-start", "bottom-start"] },
+  },
+  {
+    name: "preventOverflow",
+    options: { altAxis: true, padding: 8 },
+  },
+];
+
 export interface EntityHoverCardProps {
   entityId: string;
   entityType: string;
@@ -444,7 +457,7 @@ export const EntityHoverCard: React.FC<EntityHoverCardProps> = ({
       }
       data-testid="entity-hover-card"
       sx={{
-        maxWidth: 400,
+        maxWidth: "min(400px, calc(100vw - 16px))",
         maxHeight: 300,
         overflow: "auto",
         mt: 1,
@@ -475,6 +488,7 @@ export const EntityHoverCard: React.FC<EntityHoverCardProps> = ({
       open={Boolean(anchorEl)}
       anchorEl={anchorEl}
       placement={placement}
+      modifiers={placement === "right-start" ? SIDE_PLACEMENT_MODIFIERS : []}
       sx={{ zIndex: (theme) => theme.zIndex.tooltip }}
     >
       {onClose ? (
