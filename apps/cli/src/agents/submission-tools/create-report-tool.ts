@@ -1,5 +1,5 @@
 import { buildTestRunReports } from '../test-runner/test-runner-result';
-import { readPreparedTest, testRunProgress } from '../test-runner/test-runner.handler';
+import { readTestRun, testRunProgress } from '../test-runner/test-runner.handler';
 import { testRunConclusion } from '../test-runner/test-run-progress';
 import type { Turn } from '../../turn/turn';
 import { ReportUsageSnapshotter } from '../../provider-usage/report-usage-snapshotter';
@@ -479,7 +479,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
           'A Test runner submits TEST_REPORT. The runtime derives MONITOR_NODE_RESULT.',
         );
       }
-      const { runId, progress } = readPreparedTest(turn.payload);
+      const { runId, progress } = await readTestRun(run);
       const saved = this.testSubmissions.get(turn) ?? {};
       if (!saved.inFlight) {
         const conclusion = testRunConclusion.parse(args['payload']);
