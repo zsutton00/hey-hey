@@ -1,6 +1,6 @@
 import { Box } from "@mui/material";
 import React, { useEffect, useRef, useState } from "react";
-import { EntityHoverCard } from "./EntityHoverCard";
+import { EntityHoverCard, type EntityHoverCardProps } from "./EntityHoverCard";
 
 const OPEN_DELAY_MS = 300;
 const CLOSE_DELAY_MS = 150;
@@ -15,12 +15,15 @@ export interface HoverPreviewTarget {
 export interface WithHoverPreviewProps {
   /** Without it the row renders on its own. */
   target?: HoverPreviewTarget;
+  /** Where the preview opens relative to the row. */
+  placement?: EntityHoverCardProps["placement"];
   children: React.ReactNode;
 }
 
 /** A list row that shows the Entity Hover Preview when the mouse rests on it. */
 export const WithHoverPreview: React.FC<WithHoverPreviewProps> = ({
   target,
+  placement = "bottom-start",
   children,
 }) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -57,8 +60,9 @@ export const WithHoverPreview: React.FC<WithHoverPreviewProps> = ({
         <EntityHoverCard
           {...target}
           anchorEl={anchor}
-          placement="bottom-start"
+          placement={placement}
           onPopoverMouseEnter={() => window.clearTimeout(timer.current)}
+          onPopoverMouseLeave={handlePointerLeave}
         />
       )}
     </Box>

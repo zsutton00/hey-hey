@@ -70,15 +70,6 @@ export const ChangesTab: React.FC<ChangesTabProps> = ({
                 itemId={report.id}
                 testId="quick-access-change-row"
                 href={href}
-                preview={
-                  focal && {
-                    entityId: focal.entityId,
-                    entityType:
-                      focal.entityType === "DESIGN_DOC" ? "design_doc" : "task",
-                    organizationId,
-                    projectId,
-                  }
-                }
                 onNavigated={onNavigated}
               >
                 <ListItemText

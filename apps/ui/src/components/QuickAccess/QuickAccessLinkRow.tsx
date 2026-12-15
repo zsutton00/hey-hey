@@ -46,7 +46,7 @@ export const QuickAccessLinkRow: React.FC<QuickAccessLinkRowProps> = ({
   };
 
   return (
-    <WithHoverPreview target={preview}>
+    <WithHoverPreview target={preview} placement="right-start">
       <ListItemButton
         component="a"
         href={href}
