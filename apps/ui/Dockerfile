@@ -38,8 +38,8 @@ RUN NODE_OPTIONS="--max-old-space-size=4096" pnpm --filter hey-hey build:unlocke
 
 # Public Help (Starlight) is served by this image under /help/. It reads the
 # same Markdown and parser the API publishes from, so only those inputs are
-# copied. The hoisted layout lets the parser's own imports resolve without
-# installing the API.
+# copied. Expose only the parser's dependencies at the workspace root so
+# Astro's prerender bundle cannot pick up an unrelated version of cookie.
 FROM node:24.16.0-bookworm-slim AS help-build
 
 ENV PNPM_HOME="/pnpm"
@@ -52,7 +52,8 @@ WORKDIR /workspace
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/help-site/package.json apps/help-site/
-RUN pnpm install --frozen-lockfile --filter @hey-hey/help-site --config.node-linker=hoisted
+RUN printf 'public-hoist-pattern[]=js-yaml\npublic-hoist-pattern[]=uuid\n' > .npmrc \
+    && pnpm install --frozen-lockfile --filter @hey-hey/help-site
 
 COPY apps/help-site apps/help-site
 COPY apps/api/content/help apps/api/content/help

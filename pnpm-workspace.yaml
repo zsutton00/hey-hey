@@ -35,9 +35,6 @@ overrides:
   csstype: 3.2.3
   # Vite and its Rollup plugins must share the same plugin type contract.
   rollup: 4.60.4
-  # Astro needs the ESM-only cookie 2.x named exports; the hoisted Docker
-  # install otherwise resolves a CommonJS cookie for it.
-  "astro>cookie": 2.0.2
 
 # Native builds run only where an owning package already allowed them.
 allowBuilds:
