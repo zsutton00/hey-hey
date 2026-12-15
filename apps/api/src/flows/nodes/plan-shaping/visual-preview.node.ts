@@ -17,6 +17,7 @@ import {
   ExternalAgentTriggerMessage,
   FlowUserMessage,
   PlanFromDesignDocFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { MutableContextHandle } from 'src/utils/mutable-context';
@@ -59,6 +60,8 @@ const findMissingIds = (
 
 @Injectable()
 export class PlanShapingVisualPreviewNode extends ExternalAgentNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.VISUAL_PREVIEW;
   readonly title = 'Plan Shaping — Visual Preview';
   readonly promptType = LocalPromptType.plan_shaping_visual_preview;

@@ -23,6 +23,7 @@ import { featureSyncDiscrepancySchema } from '../../server/conversation-dispatch
 import type { LocalImplementPromptPayload } from '../../shared/agent-bridge-contract/runtime-types';
 import {
   conversationWorkflowSetup,
+  type ConversationWorkflowDecisionAnswer,
   type ConversationWorkflowDefinition,
   type ConversationWorkflowReferences,
   type ConversationWorkflowTurnRequest,
@@ -296,8 +297,26 @@ const approvalNamesReviewedPlan = ({ event }: { event: CodingPlanEvent }): boole
  * checked again. While planning, replies go to the planner and never approve.
  * Only an accepted approval of the current plan starts Implement, in this Run.
  */
+type CodingPlanStep = (typeof CODING_PLAN_STEPS)[keyof typeof CODING_PLAN_STEPS];
+
+/**
+ * Every step that takes a reply takes a decision report answer as the same
+ * plain-text reply the report always sent; Feature Sync's agent decides what
+ * it means.
+ */
+const CODING_PLAN_DECISION_ANSWERS = {
+  [CODING_PLAN_STEPS.STARTING]: 'notAnswerable',
+  [CODING_PLAN_STEPS.ANALYZE]: 'asChatReply',
+  [CODING_PLAN_STEPS.ITERATE]: 'asChatReply',
+  [CODING_PLAN_STEPS.READINESS_REVIEW]: 'asChatReply',
+  [CODING_PLAN_STEPS.PLANNER]: 'asChatReply',
+  [CODING_PLAN_STEPS.IMPLEMENT]: 'asChatReply',
+  [CODING_PLAN_STEPS.FINISHED]: 'notAnswerable',
+} as const satisfies Record<CodingPlanStep, ConversationWorkflowDecisionAnswer>;
+
 export const codingPlanWorkflow: ConversationWorkflowDefinition = {
   workflowType: WorkflowName.FeatureSync,
+  decisionAnswers: CODING_PLAN_DECISION_ANSWERS,
   // Before the approval is accepted, the Run takes the plan's Services and the chosen runtime.
   approvalHandoff: (event, next) => {
     if (

@@ -4,6 +4,9 @@ import {
   HostAffectingActionType,
   type HostActionPreparation,
   type AgentSessionsApiSubmitWorkflowAnswerRequest,
+  type DecisionReportAnswer,
+  type DecisionReportAnswerInput,
+  DecisionReportAnswerInputKindEnum,
   type SubmitWorkflowAnswerRequestDto,
   type WorkflowAnswerInput,
   WorkflowAnswerInputKindEnum,
@@ -33,36 +36,64 @@ export interface WorkflowAnswerPoster {
   ) => Promise<unknown>;
 }
 
-export interface SubmitControllerAuthorizedWorkflowAnswerInput {
-  apiClient?: WorkflowAnswerPoster;
+interface WorkflowAnswerTarget {
   operationId: string;
   organizationId: string;
   projectId: string;
   agentSessionId: string;
   conversationId: string;
   workflowName: WorkflowAnswerInput["workflowName"];
-  nodeId: string;
   parentMessageId: string;
-  action: string;
-  payload: Record<string, unknown>;
-  evidence?: WorkflowAnswerInput["evidence"];
 }
 
-export const fingerprintWorkflowAnswer = (
-  input: Omit<
-    SubmitControllerAuthorizedWorkflowAnswerInput,
-    "apiClient" | "evidence"
-  > & { evidence?: WorkflowAnswerInput["evidence"] },
-): Promise<string> => {
-  const workflowInput: WorkflowAnswerInput = {
-    kind: WorkflowAnswerInputKindEnum.WorkflowAnswer,
+/** A workflow control's own action, or a decision report answer as the user gave it. */
+type WorkflowAnswerContent =
+  | {
+      nodeId: string;
+      action: string;
+      payload: Record<string, unknown>;
+      evidence?: WorkflowAnswerInput["evidence"];
+    }
+  | {
+      /** Omitted for a CLI-run workflow, whose waiting step only the CLI knows. */
+      nodeId?: string;
+      decisionReportAnswer: DecisionReportAnswer;
+    };
+
+export type SubmitControllerAuthorizedWorkflowAnswerInput =
+  WorkflowAnswerTarget &
+    WorkflowAnswerContent & { apiClient?: WorkflowAnswerPoster };
+
+const buildWorkflowAnswerInput = (
+  input: WorkflowAnswerTarget & WorkflowAnswerContent,
+): WorkflowAnswerInput | DecisionReportAnswerInput => {
+  const target = {
     workflowName: input.workflowName,
-    nodeId: input.nodeId,
     parentMessageId: toOpenApiMessageId(input.parentMessageId),
+  };
+  if ("decisionReportAnswer" in input) {
+    return {
+      kind: DecisionReportAnswerInputKindEnum.DecisionReportAnswer,
+      ...target,
+      ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+      answer: input.decisionReportAnswer,
+    };
+  }
+
+  return {
+    kind: WorkflowAnswerInputKindEnum.WorkflowAnswer,
+    ...target,
+    nodeId: input.nodeId,
     action: input.action,
     payload: input.payload,
     ...(input.evidence ? { evidence: input.evidence } : {}),
   };
+};
+
+export const fingerprintWorkflowAnswer = (
+  input: WorkflowAnswerTarget & WorkflowAnswerContent,
+): Promise<string> => {
+  const workflowInput = buildWorkflowAnswerInput(input);
   return fingerprintAgentOperation({
     kind: "WORKFLOW_ANSWER",
     organizationId: input.organizationId,
@@ -77,15 +108,7 @@ export const fingerprintWorkflowAnswer = (
 export async function submitControllerAuthorizedWorkflowAnswer(
   input: SubmitControllerAuthorizedWorkflowAnswerInput,
 ): Promise<void> {
-  const workflowInput: WorkflowAnswerInput = {
-    kind: WorkflowAnswerInputKindEnum.WorkflowAnswer,
-    workflowName: input.workflowName,
-    nodeId: input.nodeId,
-    parentMessageId: toOpenApiMessageId(input.parentMessageId),
-    action: input.action,
-    payload: input.payload,
-    ...(input.evidence ? { evidence: input.evidence } : {}),
-  };
+  const workflowInput = buildWorkflowAnswerInput(input);
   const operationFingerprint = await fingerprintWorkflowAnswer(input);
   const [statusResponse, machinesResponse] = await Promise.all([
     unifiedApiClient.getConversationCliStatus({

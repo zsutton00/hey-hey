@@ -5,6 +5,7 @@ import {
   NodeType,
   OnboardingFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { SHARED_NODES } from '../../constants/node-ids';
 
@@ -16,6 +17,8 @@ import { SHARED_NODES } from '../../constants/node-ids';
  */
 @Injectable()
 export class SharedSetupIntegrationsNode extends QuestionsNodeBase<OnboardingFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = SHARED_NODES.SETUP_INTEGRATIONS;
   readonly title = 'Connect Integrations';
   readonly skippable = true;

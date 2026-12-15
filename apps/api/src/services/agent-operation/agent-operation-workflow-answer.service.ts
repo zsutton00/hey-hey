@@ -10,6 +10,8 @@ import {
   REPOSITORY_IMPORT_NODES,
 } from '../../flows/constants';
 import {
+  DecisionReportAnswerInput,
+  WorkflowAnswerInput,
   WorkflowName,
   WorkflowReviewAction,
 } from '@hey-hey/contracts/api/models';
@@ -73,6 +75,8 @@ import {
 import { CreateMessageInput, MessageService } from '../message.service';
 import { AgentOperationRegistryService } from './agent-operation-registry.service';
 import { ConversationWorkflowOwnership } from '../workflows/conversation-workflow-ownership';
+import { NodeRegistry } from '../../flows/nodes/node-registry.service';
+import { isWaitingNode } from '../../types/flow-internal.types';
 
 export interface WorkflowAnswerPrincipal {
   organizationId: OrganizationId;
@@ -171,14 +175,24 @@ function nonEmptyComment(comment: string | undefined): string | undefined {
 
 export function buildWorkflowAnswerEvidenceData(
   request: SubmitWorkflowAnswerRequestDto,
+  review: WorkflowAnswerInput | null,
 ): UserMessageData {
-  const comment = nonEmptyComment(request.input.evidence?.comment);
+  const { input } = request;
+  const decisionReportAnswer =
+    input.kind === DecisionReportAnswerInput.KindEnum.DecisionReportAnswer
+      ? input.answer
+      : undefined;
+  const evidence =
+    input.kind === WorkflowAnswerInput.KindEnum.WorkflowAnswer
+      ? input.evidence
+      : undefined;
+  const comment = nonEmptyComment(evidence?.comment);
   return {
-    ...nonExecutableFields(request.input.payload),
-    ...nonExecutableFields(request.input.evidence?.fields),
-    action: request.input.action,
-    payload: request.input.payload,
-    nodeId: request.input.nodeId,
+    ...nonExecutableFields(review?.payload),
+    ...nonExecutableFields(evidence?.fields),
+    ...(review ? { action: review.action, payload: review.payload } : {}),
+    ...(decisionReportAnswer ? { decisionReportAnswer } : {}),
+    ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     workflowAnswerOperationId: request.operationId,
     ...(comment !== undefined ? { comment } : {}),
   } satisfies UserMessageData;
@@ -199,24 +213,33 @@ function buildCliWorkflowAnswerTrigger({
   /** The plan an approval names, as resolved from the persisted conversation. */
   reviewedCodingPlan: ReviewedCodingPlan | null;
 }): AgentTriggerWorkflowInput {
-  const { nodeId, action, payload } = request.input;
+  const { input } = request;
+  const { nodeId } = input;
   return {
     operationId: operation.operationId,
     operationFingerprint: operation.fingerprint,
     promptType: AgentTriggerWorkflowInput.PromptTypeEnum.WorkflowInput,
-    nodeId,
+    ...(nodeId ? { nodeId } : {}),
     triggerMessageId,
     sourceUserMessageId: answerMessageId,
     payload: {
       agentSessionId: request.agentSessionId,
-      workflowName: request.input.workflowName,
-      input: {
-        kind: 'review_answer',
-        nodeId,
-        action,
-        ...(payload !== undefined ? { payload } : {}),
-        ...(reviewedCodingPlan ? { reviewedCodingPlan } : {}),
-      },
+      workflowName: input.workflowName,
+      input:
+        input.kind === DecisionReportAnswerInput.KindEnum.DecisionReportAnswer
+          ? // Forwarded unchanged: the waiting CLI step declares how it takes it.
+            {
+              kind: 'decision_report_answer',
+              ...(nodeId ? { nodeId } : {}),
+              answer: input.answer,
+            }
+          : {
+              kind: 'review_answer',
+              nodeId: input.nodeId,
+              action: input.action,
+              payload: input.payload,
+              ...(reviewedCodingPlan ? { reviewedCodingPlan } : {}),
+            },
     },
   };
 }
@@ -236,7 +259,91 @@ export class AgentOperationWorkflowAnswerService {
     @Inject(forwardRef(() => AgentOperationDispatchService))
     private readonly dispatchService: AgentOperationDispatchService,
     private readonly workflowOwnership: ConversationWorkflowOwnership,
+    private readonly nodeRegistry: NodeRegistry,
   ) {}
+
+  /**
+   * The waiting step's own answer for a decision report answer, produced by
+   * the step's declared translation. Rejects, with its cause logged, when
+   * the step takes no report answer.
+   */
+  private async translateDecisionReportAnswer(
+    tx: AnyTransactionClient,
+    input: DecisionReportAnswerInput,
+    conversationId: string,
+    scope: { organizationId: string; projectId: string },
+  ): Promise<WorkflowAnswerInput> {
+    const { nodeId } = input;
+    if (!nodeId) {
+      this.logger.warn('Decision report answer rejected', {
+        code: 'DECISION_REPORT_ANSWER_STEP_MISSING',
+        conversationId,
+      });
+      throw new BadRequestException({
+        code: 'DECISION_REPORT_ANSWER_STEP_MISSING',
+        message: 'The answer does not name the step that is waiting.',
+      });
+    }
+    const node = this.nodeRegistry.has(nodeId)
+      ? this.nodeRegistry.get(nodeId)
+      : undefined;
+    if (
+      !node ||
+      !isWaitingNode(node) ||
+      node.decisionAnswer.kind === 'notAnswerable'
+    ) {
+      this.logger.warn('Decision report answer rejected', {
+        code: 'DECISION_REPORT_ANSWER_NOT_ACCEPTED',
+        conversationId,
+        nodeId,
+        reason: !node
+          ? 'unknown_step'
+          : !isWaitingNode(node)
+            ? 'step_does_not_wait'
+            : 'step_not_answerable',
+      });
+      throw new UnprocessableEntityException({
+        code: 'DECISION_REPORT_ANSWER_NOT_ACCEPTED',
+        message: 'The waiting step does not take a decision report answer.',
+      });
+    }
+
+    // The report may sit on its own host message, so the step it names is
+    // checked against the step the workflow is actually waiting at.
+    const execution = await tx.flowExecution.findFirst({
+      where: { conversationId, ...scope },
+      orderBy: { startedAt: 'desc' },
+      select: { currentNode: true },
+    });
+    if (execution?.currentNode !== nodeId) {
+      this.logger.warn('Decision report answer rejected', {
+        code: 'DECISION_REPORT_ANSWER_STEP_MISMATCH',
+        conversationId,
+        nodeId,
+        waitingNodeId: execution?.currentNode,
+      });
+      throw new ConflictException({
+        code: 'DECISION_REPORT_ANSWER_STEP_MISMATCH',
+        message: 'The answer is not for the step that is waiting.',
+      });
+    }
+
+    const translated = node.decisionAnswer.translate(input.answer);
+    this.logger.debug('Decision report answer translated', {
+      conversationId,
+      nodeId,
+      action: translated.action,
+      selectionCount: input.answer.selections.length,
+    });
+    return {
+      kind: WorkflowAnswerInput.KindEnum.WorkflowAnswer,
+      workflowName: input.workflowName,
+      nodeId,
+      parentMessageId: input.parentMessageId,
+      action: translated.action,
+      payload: translated.payload,
+    };
+  }
 
   fingerprint(
     request: Omit<
@@ -309,6 +416,25 @@ export class AgentOperationWorkflowAnswerService {
           message: 'The answer does not match an active workflow conversation.',
         });
       }
+
+      // The answer the step will act on. A decision report answer becomes the
+      // step's own answer here for workflows the workflow service runs; for a
+      // CLI-run workflow it is forwarded unchanged and the CLI step decides.
+      const { input } = request;
+      const review: WorkflowAnswerInput | null =
+        input.kind === WorkflowAnswerInput.KindEnum.WorkflowAnswer
+          ? input
+          : cliSequenced
+            ? null
+            : await this.translateDecisionReportAnswer(
+                tx,
+                input,
+                request.conversationId,
+                {
+                  organizationId: principal.organizationId,
+                  projectId: principal.projectId,
+                },
+              );
 
       if (localImport) {
         const { organizationId, projectId } = principal;
@@ -387,8 +513,11 @@ export class AgentOperationWorkflowAnswerService {
         });
       }
 
-      if (conversation.workflowName === WorkflowName.PlanFromDesignDoc) {
-        const { nodeId, action, payload } = request.input;
+      if (
+        review &&
+        conversation.workflowName === WorkflowName.PlanFromDesignDoc
+      ) {
+        const { nodeId, action, payload } = review;
         const data = parentMessage.data;
         const parentNodeId =
           data &&
@@ -401,7 +530,11 @@ export class AgentOperationWorkflowAnswerService {
           DESIGN_DOC_REVIEW_NODES.has(nodeId) ||
           (parentNodeId && DESIGN_DOC_REVIEW_NODES.has(parentNodeId))
         ) {
-          if (parentNodeId && parentNodeId !== nodeId) {
+          if (
+            input.kind === WorkflowAnswerInput.KindEnum.WorkflowAnswer &&
+            parentNodeId &&
+            parentNodeId !== nodeId
+          ) {
             this.logger.warn('Design Doc workflow answer rejected', {
               code: 'WORKFLOW_ANSWER_REVIEW_STEP_MISMATCH',
               conversationId: request.conversationId,
@@ -435,11 +568,11 @@ export class AgentOperationWorkflowAnswerService {
         }
       }
 
-      if (request.input.nodeId === IMPLEMENTATION_READINESS_REVIEW_STEP) {
+      if (review && review.nodeId === IMPLEMENTATION_READINESS_REVIEW_STEP) {
         const parsed =
           ImplementationReadinessDismissWorkflowAnswerSchema.safeParse({
-            action: request.input.action,
-            payload: request.input.payload,
+            action: review.action,
+            payload: review.payload,
           });
         if (!parsed.success) {
           this.logger.warn(
@@ -447,7 +580,7 @@ export class AgentOperationWorkflowAnswerService {
             {
               code: 'IMPLEMENTATION_READINESS_ANSWER_INVALID',
               conversationId: request.conversationId,
-              action: request.input.action,
+              action: review.action,
               issues: parsed.error.issues.map(({ code, path }) => ({
                 code,
                 path,
@@ -462,10 +595,10 @@ export class AgentOperationWorkflowAnswerService {
       }
 
       let reviewedCodingPlan: ReviewedCodingPlan | null = null;
-      if (request.input.nodeId === 'feature-sync-coding-plan') {
+      if (review && review.nodeId === 'feature-sync-coding-plan') {
         const parsedAnswer = CodingPlanWorkflowAnswerSchema.safeParse({
-          action: request.input.action,
-          payload: request.input.payload,
+          action: review.action,
+          payload: review.payload,
         });
         if (!parsedAnswer.success)
           throw new BadRequestException(
@@ -506,7 +639,7 @@ export class AgentOperationWorkflowAnswerService {
           conversationId: request.conversationId as ConversationId,
           parentMessageId: parentMessage.id as MessageId,
           userId: principal.userId,
-          data: buildWorkflowAnswerEvidenceData(request),
+          data: buildWorkflowAnswerEvidenceData(request, review),
         },
         principal.organizationId,
         'workflowAnswer:evidence',
@@ -555,8 +688,9 @@ export class AgentOperationWorkflowAnswerService {
           conversationId: request.conversationId,
           agentSessionId: request.agentSessionId,
           workflowName: conversation.workflowName,
-          nodeId: request.input.nodeId,
-          action: request.input.action,
+          nodeId: input.nodeId,
+          inputKind: input.kind,
+          action: review?.action,
         });
         const dispatched = await tx.agentOperation.findUnique({
           where: { operationId: request.operationId },
@@ -566,17 +700,22 @@ export class AgentOperationWorkflowAnswerService {
         return { snapshot: this.registry.toSnapshot(dispatched), cliSequenced };
       }
 
+      if (!review) {
+        // Unreachable: only CLI-run workflows forward an untranslated answer.
+        throw new ConflictException({
+          code: 'WORKFLOW_ANSWER_UNTRANSLATED',
+          message: 'The answer has no step action to deliver.',
+        });
+      }
       await tx.agentOperationWorkflowInputDelivery.create({
         data: {
           operationId: request.operationId,
           kind: 'WORKFLOW_ANSWER',
           workflowId: conversation.workflowId,
-          workflowName: request.input.workflowName,
-          nodeId: request.input.nodeId,
-          action: request.input.action,
-          answer: JSON.parse(
-            JSON.stringify(request.input),
-          ) as Prisma.InputJsonValue,
+          workflowName: review.workflowName,
+          nodeId: review.nodeId,
+          action: review.action,
+          answer: JSON.parse(JSON.stringify(review)) as Prisma.InputJsonValue,
         },
       });
       const admittedOperation =

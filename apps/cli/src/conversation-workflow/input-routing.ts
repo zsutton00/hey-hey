@@ -11,7 +11,7 @@ export interface ConversationWorkflowInput {
   readonly operation: ConversationWorkflowOperation;
   readonly event: Extract<
     DeliveredConversationWorkflowEvent,
-    { type: 'text_reply' | 'review_answer' }
+    { type: 'text_reply' | 'review_answer' | 'decision_report_answer' }
   >;
 }
 

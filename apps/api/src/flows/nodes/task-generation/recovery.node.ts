@@ -4,6 +4,7 @@ import {
   FlowContext,
   NodeResult,
   NodeType,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { TASK_GENERATION_NODES } from '../../constants/node-ids';
 
@@ -17,6 +18,8 @@ import { TASK_GENERATION_NODES } from '../../constants/node-ids';
  */
 @Injectable()
 export class TaskGenerationRecoveryNode extends QuestionsNodeBase<FlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = TASK_GENERATION_NODES.RECOVERY;
   readonly title = 'Task Generation';
 

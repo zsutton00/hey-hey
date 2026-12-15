@@ -6,6 +6,7 @@ import {
   NodeResult,
   NodeType,
   TaskRefinementFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { QuestionsNodeBase } from '../base/';
 import { TASK_REFINEMENT_NODES } from '../../constants/node-ids';
@@ -19,6 +20,8 @@ import { getTaskCurrentRefinementLevel } from 'src/utils/task-refinement-profile
  */
 @Injectable()
 export class TaskRefinementRecoveryNode extends QuestionsNodeBase<TaskRefinementFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = TASK_REFINEMENT_NODES.RECOVERY;
   readonly title = 'Task Refinement Recovery';
 

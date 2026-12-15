@@ -16,6 +16,7 @@ import {
   NodeType,
   RepositoryImportFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MachineExecutionReadinessService } from '../../../services/machine-pairing/machine-execution-readiness.service';
 import { MachinePairingService } from '../../../services/machine-pairing/machine-pairing.service';
@@ -33,6 +34,8 @@ import {
 
 @Injectable()
 export class OnboardingRepositoryGroundingPrerequisitesNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.PREREQUISITES;
   readonly title = 'Repository analysis prerequisites';
 

@@ -7,11 +7,14 @@ import {
   NodeType,
   QuestionsNodeBase,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 
 @Injectable()
 export class RepositoryImportFirstWorkRecoveryNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.FIRST_WORK_RECOVERY;
   private readonly logger = new Logger(
     RepositoryImportFirstWorkRecoveryNode.name,

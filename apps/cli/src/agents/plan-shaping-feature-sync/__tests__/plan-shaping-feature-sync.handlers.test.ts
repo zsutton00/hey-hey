@@ -314,6 +314,36 @@ describe('planShapingFeatureSyncIterateHandler', () => {
       expect(prompt).not.toContain('## Your choices');
     });
 
+    it('tells the agent exactly which report option the user picked for each question', () => {
+      const prompt = planShapingFeatureSyncIterateHandler.buildPrompt(
+        makeIteratePayload({
+          reportSelections: [
+            {
+              groupId: 'export-access',
+              groupTitle: 'Who can export',
+              choiceId: 'keep',
+              choiceLabel: 'Keep current wording',
+              isNoChange: true,
+            },
+            {
+              groupId: 'retention-wording',
+              groupTitle: 'Retention wording',
+              choiceId: 'shorten',
+              choiceLabel: 'Shorten to 30 days',
+              choiceDescription: 'Exports older than 30 days are deleted',
+              isNoChange: false,
+            },
+          ],
+        }),
+      );
+      expect(prompt).toContain(
+        '- Question `export-access`: Who can export\n  Picked `keep`: Keep current wording (no change)',
+      );
+      expect(prompt).toContain(
+        '- Question `retention-wording`: Retention wording\n  Picked `shorten`: Shorten to 30 days\n  Exports older than 30 days are deleted',
+      );
+    });
+
     it('snapshots the complete iterate prompt contract', () => {
       expect(
         planShapingFeatureSyncIterateHandler.buildPrompt(makeIteratePayload()),

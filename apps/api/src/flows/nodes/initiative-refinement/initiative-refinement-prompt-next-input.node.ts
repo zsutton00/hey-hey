@@ -3,6 +3,7 @@ import {
   NodeResult,
   InitiativeRefinementFlowContext,
   NodeType,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { MutableContextHandle } from '../../../utils/mutable-context';
 import { Influence } from '@hey-hey/contracts/api/models';
@@ -44,6 +45,8 @@ function getMessage(
  */
 @Injectable()
 export class InitiativeRefinementPromptNextInputNode extends QuestionsNodeBase<InitiativeRefinementFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = INITIATIVE_REFINEMENT_NODES.PROMPT_INPUT;
   readonly title = 'Gather Initiative Feedback';
 

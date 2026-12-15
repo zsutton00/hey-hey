@@ -7,6 +7,7 @@ import {
   NodeType,
   RepositoryImportFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 import {
@@ -19,6 +20,8 @@ import {
 
 @Injectable()
 export class OnboardingRepositoryGroundingStartNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.START;
   readonly title = 'Start repository analysis';
 

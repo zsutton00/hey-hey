@@ -21,6 +21,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
 import {
   PlanShapingFeatureSyncReviewRevisionPayload,
+  planShapingFeatureSyncDecisionAnswer,
   planShapingFeatureSyncReviewActions,
 } from './schemas';
 
@@ -55,6 +56,8 @@ export class PlanShapingFeatureSyncReviewNode extends QuestionsNodeBase<PlanFrom
   readonly title = 'Plan Shaping — Feature Sync Review';
 
   readonly actions = planShapingFeatureSyncReviewActions;
+
+  readonly decisionAnswer = planShapingFeatureSyncDecisionAnswer;
 
   private readonly logger = new Logger(PlanShapingFeatureSyncReviewNode.name);
 
@@ -162,9 +165,11 @@ export class PlanShapingFeatureSyncReviewNode extends QuestionsNodeBase<PlanFrom
       const payload =
         validated.payload as PlanShapingFeatureSyncReviewRevisionPayload;
       const decisions = payload.decisions ?? [];
+      const reportSelections = payload.reportSelections ?? [];
       tracker.mutate((draft) => {
         draft.featureSyncPendingUserReply = payload.feedback;
         draft.featureSyncPendingDecisions = decisions;
+        draft.featureSyncPendingReportSelections = reportSelections;
       });
       this.logger.debug(
         'Feature-sync-review: stashed user reply for the first iterate turn',
@@ -172,6 +177,7 @@ export class PlanShapingFeatureSyncReviewNode extends QuestionsNodeBase<PlanFrom
           conversationId: tracker.getContext().core.conversationId,
           feedbackLength: payload.feedback.length,
           decisionCount: decisions.length,
+          reportSelectionCount: reportSelections.length,
         },
       );
     }

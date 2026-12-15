@@ -2389,8 +2389,8 @@ FeatureSyncDecisionReportPayloadV2:
   description: >
     Independent ordered decisions for new asks. The report is the sole structured
     presentation; chat references it without repeating choices. Set schemaVersion
-    to 2 on the envelope, never inside the payload. A selection is an ordinary
-    response, not proposal approval or a workflow action.
+    to 2 on the envelope, never inside the payload. Answering it records a
+    DecisionReportAnswer, which never approves a proposal.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -3372,6 +3372,24 @@ UpdateReportDtoFeatureSyncDecisionV2:
         schemaVersion:
           type: integer
           enum: [2]
+
+TaskReportChainEntryDto:
+  type: object
+  required: [id, reportType, audience, createdAt, summary]
+  properties:
+    id:
+      type: string
+      format: uuid
+    reportType:
+      $ref: "#/ReportType"
+    audience:
+      $ref: "#/ReportAudience"
+    createdAt:
+      type: string
+      format: date-time
+    summary:
+      type: string
+      description: The report's handoff summary, or an empty string when its payload has none.
 
 ReportDto:
   type: object

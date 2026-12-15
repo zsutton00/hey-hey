@@ -3,6 +3,7 @@ import {
   taskMonitorLaunchConfigSchema,
   startRunWorktreePayloadSchema,
 } from '../trigger-verification/task-monitor-launch-config';
+import { decisionReportSelectionSchema } from '../trigger-verification/protocol-v2';
 import { servicePlaceChoicesSchema } from '../service-place-choice-schema';
 import { ImplementPromptPayloadSchema } from '../../generated/coding-plan.schemas';
 /**
@@ -140,6 +141,7 @@ const planShapingFeatureSyncIteratePayloadFields = {
   designDocId: z.string().min(1),
   discrepancies: z.array(featureSyncDiscrepancySchema),
   decisions: z.array(planShapingFeatureSyncItemDecisionSchema),
+  reportSelections: z.array(decisionReportSelectionSchema).optional(),
   userMessage: z.string().optional(),
 } satisfies Record<keyof PlanShapingFeatureSyncIteratePromptPayload, z.ZodTypeAny>;
 

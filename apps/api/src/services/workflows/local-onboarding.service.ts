@@ -345,7 +345,7 @@ export class LocalOnboardingService {
           await this.publish(
             state,
             node,
-            convertNodeResultToSystemMessage(result, node.type, node.id),
+            convertNodeResultToSystemMessage(result, node),
             tx,
           );
           if (!this.waiting(state)) {

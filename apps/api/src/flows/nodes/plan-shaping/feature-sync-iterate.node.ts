@@ -23,6 +23,7 @@ import { assignDiscrepancyIds } from '../shared/feature-sync-discrepancy';
 import {
   FEATURE_SYNC_ACTIONS,
   PlanShapingFeatureSyncReviewRevisionPayload,
+  planShapingFeatureSyncDecisionAnswer,
   planShapingFeatureSyncIterateActions,
   planShapingRevisedDiscrepancyListPayloadSchema,
 } from './schemas';
@@ -73,6 +74,8 @@ export class PlanShapingFeatureSyncIterateNode extends ExternalAgentNodeBase<Pla
 
   readonly actions: ExternalAgentActionSchemas =
     planShapingFeatureSyncIterateActions;
+
+  readonly decisionAnswer = planShapingFeatureSyncDecisionAnswer;
 
   private readonly logger = new Logger(PlanShapingFeatureSyncIterateNode.name);
 
@@ -133,9 +136,16 @@ export class PlanShapingFeatureSyncIterateNode extends ExternalAgentNodeBase<Pla
     if (context.featureSyncPendingUserReply) {
       triggerPayload.userMessage = context.featureSyncPendingUserReply;
     }
+
+    const reportSelections = context.featureSyncPendingReportSelections ?? [];
+    if (reportSelections.length > 0) {
+      triggerPayload.reportSelections = reportSelections;
+    }
+
     tracker.mutate((draft) => {
       delete draft.featureSyncPendingUserReply;
       delete draft.featureSyncPendingDecisions;
+      delete draft.featureSyncPendingReportSelections;
     });
 
     if (triggerPayload.discrepancies.length === 0) {
@@ -151,6 +161,7 @@ export class PlanShapingFeatureSyncIterateNode extends ExternalAgentNodeBase<Pla
         conversationId: context.core.conversationId,
         itemIds: triggerPayload.discrepancies.map((item) => item.id),
         decisionCount: triggerPayload.decisions.length,
+        reportSelectionCount: reportSelections.length,
         carriedUserMessage: triggerPayload.userMessage !== undefined,
       },
     );
@@ -222,11 +233,15 @@ export class PlanShapingFeatureSyncIterateNode extends ExternalAgentNodeBase<Pla
     // mutation. (The gate hand-parses because QUESTIONS nodes self-validate; an
     // EXTERNAL_AGENT node gets engine validation for free.)
     if (data.action === WorkflowReviewAction.Refine) {
-      const { feedback, decisions = [] } =
-        data.payload as PlanShapingFeatureSyncReviewRevisionPayload;
+      const {
+        feedback,
+        decisions = [],
+        reportSelections = [],
+      } = data.payload as PlanShapingFeatureSyncReviewRevisionPayload;
       tracker.mutate((draft) => {
         draft.featureSyncPendingUserReply = feedback;
         draft.featureSyncPendingDecisions = decisions;
+        draft.featureSyncPendingReportSelections = reportSelections;
       });
       this.logger.debug(
         'Plan-shaping feature-sync iterate stashed Continue Revising feedback',
@@ -234,6 +249,7 @@ export class PlanShapingFeatureSyncIterateNode extends ExternalAgentNodeBase<Pla
           conversationId: tracker.getContext().core.conversationId,
           feedbackLength: feedback.length,
           decisionCount: decisions.length,
+          reportSelectionCount: reportSelections.length,
         },
       );
       return;
@@ -251,6 +267,7 @@ export class PlanShapingFeatureSyncIterateNode extends ExternalAgentNodeBase<Pla
         tracker.mutate((draft) => {
           draft.featureSyncPendingUserReply = reply;
           draft.featureSyncPendingDecisions = [];
+          delete draft.featureSyncPendingReportSelections;
         });
         this.logger.debug(
           'Plan-shaping feature-sync iterate captured free-text user reply',

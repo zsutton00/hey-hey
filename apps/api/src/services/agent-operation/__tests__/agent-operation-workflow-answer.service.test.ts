@@ -1,5 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
-import { SubmitWorkflowAnswerRequestDto } from '@hey-hey/contracts/api/models';
+import {
+  SubmitWorkflowAnswerRequestDto,
+  WorkflowAnswerInput,
+} from '@hey-hey/contracts/api/models';
 import { WorkflowName } from '@hey-hey/contracts/api/models';
 import {
   AgentOperationWorkflowAnswerService,
@@ -11,6 +14,8 @@ import { MessageService } from '../../message.service';
 import { ExecutionGrantService } from '../../controller-authorization/execution-grant.service';
 import { AgentOperationDispatchService } from '../../../core/websockets/agent-operation-dispatch.service';
 import { ConversationWorkflowOwnership } from '../../workflows/conversation-workflow-ownership';
+import { QuestionsNodeBase } from '../../../types/flow-internal.types';
+import { NodeRegistry } from '../../../flows/nodes/node-registry.service';
 import {
   ConversationId,
   MessageId,
@@ -30,6 +35,7 @@ const buildService = (): AgentOperationWorkflowAnswerService =>
     {} as ExecutionGrantService,
     {} as AgentOperationDispatchService,
     new ConversationWorkflowOwnership(),
+    new NodeRegistry(),
   );
 
 const triggerMessage = {
@@ -121,6 +127,7 @@ const buildBindingService = (operation: BindingOperation) => {
     {} as ExecutionGrantService,
     dispatchService as unknown as AgentOperationDispatchService,
     new ConversationWorkflowOwnership(),
+    new NodeRegistry(),
   );
   return {
     service,
@@ -195,6 +202,7 @@ describe('AgentOperationWorkflowAnswerService', () => {
       executionGrantService,
       {} as AgentOperationDispatchService,
       new ConversationWorkflowOwnership(),
+      new NodeRegistry(),
     );
     const request = {
       operationId: 'operation-1',
@@ -356,6 +364,7 @@ describe('AgentOperationWorkflowAnswerService', () => {
         executionGrantService,
         {} as AgentOperationDispatchService,
         new ConversationWorkflowOwnership(),
+        new NodeRegistry(),
       );
       const request = {
         operationId: 'operation-1',
@@ -473,7 +482,7 @@ describe('AgentOperationWorkflowAnswerService', () => {
       },
     } satisfies SubmitWorkflowAnswerRequestDto;
 
-    expect(buildWorkflowAnswerEvidenceData(request)).toEqual({
+    expect(buildWorkflowAnswerEvidenceData(request, request.input)).toEqual({
       decision: 'approve',
       rationale: 'Looks good',
       action: 'APPROVED',
@@ -510,7 +519,7 @@ describe('AgentOperationWorkflowAnswerService', () => {
       },
     } satisfies SubmitWorkflowAnswerRequestDto;
 
-    expect(buildWorkflowAnswerEvidenceData(request)).toEqual({
+    expect(buildWorkflowAnswerEvidenceData(request, request.input)).toEqual({
       ...payload,
       action: 'REFINE',
       payload,
@@ -551,7 +560,10 @@ describe('AgentOperationWorkflowAnswerService', () => {
           },
         } satisfies SubmitWorkflowAnswerRequestDto;
 
-        const evidence = buildWorkflowAnswerEvidenceData(request);
+        const evidence = buildWorkflowAnswerEvidenceData(
+          request,
+          request.input,
+        );
 
         expect(evidence).toEqual(
           expect.objectContaining({
@@ -584,7 +596,7 @@ describe('AgentOperationWorkflowAnswerService', () => {
       },
     } satisfies SubmitWorkflowAnswerRequestDto;
 
-    expect(buildWorkflowAnswerEvidenceData(request)).toEqual({
+    expect(buildWorkflowAnswerEvidenceData(request, request.input)).toEqual({
       action: 'approve_all',
       approval: true,
       payload: { approval: true },
@@ -757,6 +769,147 @@ describe('AgentOperationWorkflowAnswerService', () => {
   });
 });
 
+describe('AgentOperationWorkflowAnswerService decision report answer for a server-run workflow', () => {
+  const reportAnswer = {
+    reportId: '33333333-3333-4333-8333-333333333333',
+    notes: '',
+    selections: [
+      {
+        groupId: 'scope',
+        groupTitle: 'Scope',
+        choiceId: 'none',
+        choiceLabel: 'No change',
+        isNoChange: true,
+      },
+    ],
+  };
+
+  const admitAgainstWaitingStep = async (waitingNode: string) => {
+    const reviewStep = Object.assign(
+      Object.create(QuestionsNodeBase.prototype),
+      {
+        id: 'FEATURE_SYNC_REVIEW',
+        decisionAnswer: {
+          kind: 'translate',
+          translate: () => ({ action: 'DISMISSED', payload: {} }),
+        },
+      },
+    );
+    const nodeRegistry = new NodeRegistry();
+    nodeRegistry.register(reviewStep);
+    const tx = {
+      $executeRaw: jest.fn(),
+      agentOperation: {
+        findUnique: jest.fn().mockResolvedValue({
+          operationId: 'operation-1',
+          executionOwner: 'owner-1',
+          state: AgentOperationState.SUBMITTING,
+        }),
+        update: jest.fn(),
+      },
+      conversation: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'conversation-1',
+          workflowId: 'workflow-1',
+          workflowName: WorkflowName.PlanFromDesignDoc,
+        }),
+      },
+      flowExecution: {
+        findFirst: jest.fn().mockResolvedValue({ currentNode: waitingNode }),
+      },
+      message: { findFirst: jest.fn().mockResolvedValue({ id: 'host-1' }) },
+      agentOperationWorkflowInputDelivery: { create: jest.fn() },
+    };
+    const prisma = {
+      db: {
+        $transaction: jest.fn(
+          async (callback: (client: typeof tx) => Promise<unknown>) =>
+            callback(tx),
+        ),
+      },
+    } as unknown as PrismaService;
+    const messageService = {
+      addMessageInTransaction: jest.fn().mockResolvedValue({ id: 'answer-1' }),
+    };
+    const registry = {
+      reservedMessageIds: jest.fn().mockReturnValue({ messageId: 'answer-1' }),
+      recordAuthorizationInTransaction: jest.fn(),
+      markRoutingPendingInTransaction: jest
+        .fn()
+        .mockResolvedValue({ state: AgentOperationState.ROUTING_PENDING }),
+      toSnapshot: jest.fn((snapshot) => snapshot),
+    } as unknown as AgentOperationRegistryService;
+    const service = new AgentOperationWorkflowAnswerService(
+      prisma,
+      registry,
+      messageService as unknown as MessageService,
+      {
+        deriveInteractiveGrantInTransaction: jest.fn().mockResolvedValue({
+          grant: { id: 'grant-1' },
+        }),
+      } as unknown as ExecutionGrantService,
+      {} as AgentOperationDispatchService,
+      new ConversationWorkflowOwnership(),
+      nodeRegistry,
+    );
+    const admitted = service.admit({
+      request: {
+        operationId: 'operation-1',
+        operationFingerprint: 'f'.repeat(64),
+        agentSessionId: 'agent-session-1',
+        conversationId: 'conversation-1' as ConversationId,
+        authorization: { kind: 'bounded_grant', grantId: 'grant-1' },
+        input: {
+          kind: 'DECISION_REPORT_ANSWER',
+          workflowName: WorkflowName.PlanFromDesignDoc,
+          nodeId: 'FEATURE_SYNC_REVIEW',
+          parentMessageId: 'host-1' as MessageId,
+          answer: reportAnswer,
+        },
+      } satisfies SubmitWorkflowAnswerRequestDto,
+      principal: {
+        organizationId: 'organization-1' as OrganizationId,
+        projectId: 'project-1' as ProjectId,
+        userId: 'user-1' as never,
+      },
+      admission: {
+        authorizationId: 'authorization-1',
+        envelopeAuthorization: {
+          kind: AgentOperationAuthorizationKind.BOUNDED_GRANT,
+        },
+      } as never,
+      executionOwner: 'owner-1',
+    });
+    return { admitted, tx, messageService };
+  };
+
+  it('refuses a report answer for a step the workflow is not waiting at, saving and delivering nothing', async () => {
+    const { admitted, tx, messageService } = await admitAgainstWaitingStep(
+      'PROPOSED_STAGES_FEEDBACK',
+    );
+
+    await expect(admitted).rejects.toMatchObject({
+      response: { code: 'DECISION_REPORT_ANSWER_STEP_MISMATCH' },
+    });
+    expect(messageService.addMessageInTransaction).not.toHaveBeenCalled();
+    expect(
+      tx.agentOperationWorkflowInputDelivery.create,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('delivers a report answer for the step the workflow is waiting at', async () => {
+    const { admitted, tx, messageService } = await admitAgainstWaitingStep(
+      'FEATURE_SYNC_REVIEW',
+    );
+
+    await admitted;
+    expect(messageService.addMessageInTransaction).toHaveBeenCalled();
+    expect(tx.agentOperationWorkflowInputDelivery.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'DISMISSED' }),
+    });
+  });
+});
+
 describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences', () => {
   const principal = {
     organizationId: 'organization-1' as OrganizationId,
@@ -770,7 +923,7 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
     },
   } as never;
   const answer = (
-    input: Partial<SubmitWorkflowAnswerRequestDto['input']> = {},
+    input: Partial<WorkflowAnswerInput> = {},
   ): SubmitWorkflowAnswerRequestDto => ({
     operationId: 'operation-1',
     operationFingerprint: 'f'.repeat(64),
@@ -872,6 +1025,7 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
       } as unknown as ExecutionGrantService,
       dispatchService as unknown as AgentOperationDispatchService,
       new ConversationWorkflowOwnership(new Set([WorkflowName.FeatureSync])),
+      new NodeRegistry(),
     );
     return { service, tx, addMessageInTransaction, dispatchService };
   };
@@ -941,6 +1095,66 @@ describe('AgentOperationWorkflowAnswerService for a workflow the CLI sequences',
       }),
     });
     expect(dispatchService.nudge).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a Plan Mode report answer as given and hands it to the CLI to translate', async () => {
+    const { service, addMessageInTransaction } = buildCliService({
+      workflowName: WorkflowName.FeatureSync,
+      workflowId: null,
+    });
+    const reportAnswer = {
+      reportId: '33333333-3333-4333-8333-333333333333',
+      notes: 'Keep exports admin-only',
+      selections: [
+        {
+          groupId: 'schedule-scope',
+          groupTitle: 'Schedule scope',
+          choiceId: 'weekly',
+          choiceLabel: 'Weekly digest',
+          isNoChange: false,
+        },
+      ],
+    };
+
+    await service.admit({
+      request: {
+        ...answer(),
+        input: {
+          kind: 'DECISION_REPORT_ANSWER',
+          workflowName: WorkflowName.FeatureSync,
+          parentMessageId: 'report-message-1' as MessageId,
+          answer: reportAnswer,
+        },
+      },
+      principal,
+      admission,
+      executionOwner: 'owner-1',
+    });
+
+    expect(addMessageInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: 'USER',
+        data: expect.objectContaining({ decisionReportAnswer: reportAnswer }),
+      }),
+      'organization-1',
+      'workflowAnswer:evidence',
+    );
+    expect(addMessageInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          triggersAgent: expect.objectContaining({
+            payload: expect.objectContaining({
+              input: { kind: 'decision_report_answer', answer: reportAnswer },
+            }),
+          }),
+        }),
+      }),
+      'organization-1',
+      'workflowAnswer:trigger',
+      { executableOperationId: 'operation-1' },
+    );
   });
 
   it('rejects a Coding Plan answer whose action does not match its schema before saving or sending it', async () => {

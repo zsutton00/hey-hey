@@ -368,13 +368,15 @@ export const useConversationSubmission = ({
       const cliAnswerStep = activeConversation.workflowId
         ? null
         : getSystemMessageNodeId(conversationMessages.data, parentMessageId);
-      const workflowSubmission = !isOrdinaryWorkflowReply
-        ? null
-        : activeConversation.workflowId
-          ? classifyWorkflowSubmission(data)
-          : cliAnswerStep
-            ? getStructuredWorkflowSubmission(data)
-            : null;
+      const decisionReportAnswer = options?.decisionReportAnswer;
+      const workflowSubmission =
+        decisionReportAnswer || !isOrdinaryWorkflowReply
+          ? null
+          : activeConversation.workflowId
+            ? classifyWorkflowSubmission(data)
+            : cliAnswerStep
+              ? getStructuredWorkflowSubmission(data)
+              : null;
       const messageData =
         questionGroupReply !== null
           ? addWorkflowFollowupInput(data, questionGroupReply)
@@ -393,10 +395,18 @@ export const useConversationSubmission = ({
 
       setIsSubmitting(true);
       setAwaitingParentMessageId(null);
-      const workflowAnswerOperationId =
-        workflowSubmission?.kind === "structured-answer"
-          ? crypto.randomUUID()
+      // A control's own action, or a report answer the waiting step translates.
+      const structuredAnswer = decisionReportAnswer
+        ? { decisionReportAnswer }
+        : workflowSubmission?.kind === "structured-answer"
+          ? {
+              action: workflowSubmission.action,
+              payload: workflowSubmission.payload,
+            }
           : null;
+      const workflowAnswerOperationId = structuredAnswer
+        ? crypto.randomUUID()
+        : null;
 
       try {
         try {
@@ -422,7 +432,7 @@ export const useConversationSubmission = ({
               expectedConversationVersion: activeConversation.version,
               answers: projectRepositoryImportReviewAnswers(data),
             });
-          } else if (workflowSubmission?.kind === "structured-answer") {
+          } else if (structuredAnswer) {
             // Workflow answers reuse the operation identity allocated above, so
             // transport retries remain safe on their dedicated durable rail.
             await retryWithBackoff(
@@ -437,26 +447,40 @@ export const useConversationSubmission = ({
                     "Agent session is required before submitting a workflow answer.",
                   );
                 }
-                const nodeId =
-                  options?.nodeId?.trim() ||
-                  cliAnswerStep ||
-                  getLatestSystemNodeId(conversationMessages.orderedData);
-                if (!nodeId) {
-                  throw new Error(
-                    "The workflow answer is missing the source message nodeId.",
-                  );
-                }
-                await submitControllerAuthorizedWorkflowAnswer({
+                const target = {
                   operationId: workflowAnswerOperationId,
                   organizationId: project.organizationId,
                   projectId: project.id,
                   agentSessionId,
                   conversationId: activeConversation.id,
                   workflowName: activeConversation.workflowName,
-                  nodeId,
                   parentMessageId,
-                  action: workflowSubmission.action,
-                  payload: workflowSubmission.payload,
+                };
+                const nodeId =
+                  options?.nodeId?.trim() ||
+                  cliAnswerStep ||
+                  getLatestSystemNodeId(conversationMessages.orderedData);
+                if (structuredAnswer.decisionReportAnswer) {
+                  // Only the CLI knows which of its steps is waiting.
+                  await submitControllerAuthorizedWorkflowAnswer({
+                    ...target,
+                    ...(activeConversation.workflowId && nodeId
+                      ? { nodeId }
+                      : {}),
+                    decisionReportAnswer: structuredAnswer.decisionReportAnswer,
+                  });
+                  return;
+                }
+                if (!nodeId) {
+                  throw new Error(
+                    "The workflow answer is missing the source message nodeId.",
+                  );
+                }
+                await submitControllerAuthorizedWorkflowAnswer({
+                  ...target,
+                  nodeId,
+                  action: structuredAnswer.action,
+                  payload: structuredAnswer.payload,
                 });
               },
               { maxRetries: 3, baseDelay: 1000, maxDelay: 5000 },

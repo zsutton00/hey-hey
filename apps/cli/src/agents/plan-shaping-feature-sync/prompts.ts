@@ -25,6 +25,7 @@ import { futureRevisionAuthoring } from '../prompts/common';
  */
 
 import type {
+  DecisionReportSelection,
   FeatureSyncDiscrepancy,
   PlanShapingFeatureSyncItemDecision,
 } from '@hey-hey/contracts/agent-bridge';
@@ -159,7 +160,7 @@ The rest of this prompt describes how you do your work internally — these mech
 
 ## Internal mechanics
 
-Process the user's revision request against the "Outstanding items" list. A bare number or list of numbers in the user's message (for example "6" or "1,2,3") refers to the items with those positions in the list; an item id such as \`fs-6\` refers to that item. Never ask the user what an item number means when the list answers it. When "Your choices" is present, read each choice as the user's direction for that item: accept means draft the item's proposed remediation, amend means draft it adjusted by the user's note, dismiss means the user wants that item dropped. Choices are guidance for this pass only — they never approve or apply a proposal.
+Process the user's revision request against the "Outstanding items" list. A bare number or list of numbers in the user's message (for example "6" or "1,2,3") refers to the items with those positions in the list; an item id such as \`fs-6\` refers to that item. Never ask the user what an item number means when the list answers it. When "Your choices" is present, read each choice as the user's direction for that item: accept means draft the item's proposed remediation, amend means draft it adjusted by the user's note, dismiss means the user wants that item dropped. When "Your report answers" is present, each entry is the option the user picked for one question on the decision report, identified by question id and choice id: draft the update the picked option describes, and leave questions answered with no change alone. Choices and report answers are guidance for this pass only — they never approve or apply a proposal.
 
 For each item the request or choices ask to accept or amend, draft the concrete remediation using the future-versus-immediate routing below. Then emit the **full revised discrepancy list** via \`submit_revised({ discrepancies: [...] })\`. Each remaining entry needs \`summary\` and \`rationale\`; include \`entityType\`, \`entityId\`, and \`proposal\` where they apply. Copy the \`id\` of every item you carry forward, even when you reword it; omit \`id\` only for a genuinely new item.
 
@@ -262,17 +263,44 @@ const insertChoices = (
   return `${prompt}\n\n${block.trimEnd()}`;
 };
 
+/** One entry per report question, with ids so repeated labels stay distinct. */
+const insertReportAnswers = (prompt: string, selections: DecisionReportSelection[]): string => {
+  if (selections.length === 0) {
+    return prompt;
+  }
+  const rows = selections.map((selection) => {
+    const lines = [
+      `- Question \`${selection.groupId}\`: ${selection.groupTitle}`,
+      `  Picked \`${selection.choiceId}\`: ${selection.choiceLabel}${selection.isNoChange ? ' (no change)' : ''}`,
+    ];
+    if (selection.choiceDescription) {
+      lines.push(`  ${selection.choiceDescription}`);
+    }
+    return lines.join('\n');
+  });
+  const block = `## Your report answers\n\n${rows.join('\n')}\n\n`;
+  const marker = '## Internal mechanics';
+  if (prompt.includes(marker)) {
+    return prompt.replace(marker, `${block}${marker}`);
+  }
+  return `${prompt}\n\n${block.trimEnd()}`;
+};
+
 export interface PlanShapingIteratePromptInput {
   provider?: AgentProviderId | undefined;
   planId: string;
   designDocId: string;
   discrepancies: FeatureSyncDiscrepancy[];
   decisions: PlanShapingFeatureSyncItemDecision[];
+  reportSelections?: DecisionReportSelection[] | undefined;
 }
 
 export const buildPlanShapingIteratePrompt = (input: PlanShapingIteratePromptInput): string => {
   const withItems = insertOutstandingItems(ITERATE_SYSTEM_PROMPT, input.discrepancies);
-  const withChoices = insertChoices(withItems, input.discrepancies, input.decisions);
+  const withChoices = insertReportAnswers(
+    insertChoices(withItems, input.discrepancies, input.decisions),
+    input.reportSelections ?? [],
+  );
   return withSubmissionToolTerminationSuffix(
     appendPlanContext(
       `${withChoices}\n\n${futureRevisionAuthoring}\n\n${PLANNED_KNOWLEDGE_REVIEW}`,

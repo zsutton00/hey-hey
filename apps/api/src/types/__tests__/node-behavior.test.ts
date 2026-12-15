@@ -25,6 +25,7 @@ import {
   FlowUserMessage,
   NodeResult,
   type MutableContextHandle,
+  notAnswerable,
 } from '../flow-internal.types';
 import { createMutableContextHandle } from '../../utils/mutable-context';
 import { MessageStatus } from '../../constants/message-status.constants';
@@ -32,6 +33,7 @@ import { MessageStatus } from '../../constants/message-status.constants';
 const { testIds } = TestUtils;
 
 class TestQuestionsNode extends QuestionsNodeBase<FlowContext> {
+  readonly decisionAnswer = notAnswerable;
   readonly id: string;
   readonly title: string;
   private readonly result: NodeResult;
@@ -92,6 +94,7 @@ class ContextPromptLlmQuestionsNode extends LlmQuestionsNodeBase<FlowContext> {
 }
 
 class TestExternalAgentNode extends ExternalAgentNodeBase<FlowContext> {
+  readonly decisionAnswer = notAnswerable;
   readonly id: string;
   readonly title: string;
   readonly promptType = LocalPromptType.startup_session;

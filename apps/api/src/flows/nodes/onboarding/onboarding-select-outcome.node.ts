@@ -11,6 +11,7 @@ import {
   NodeType,
   OnboardingFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { MutableContextHandle } from '../../../utils/mutable-context';
 import { SHARED_NODES } from '../../constants/node-ids';
@@ -20,6 +21,8 @@ const OUTCOME_FIELD_ID = 'onboarding_output_path';
 
 @Injectable()
 export class OnboardingSelectOutcomeNode extends QuestionsNodeBase<OnboardingFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = SHARED_NODES.SELECT_ONBOARDING_OUTCOME;
   readonly title = 'Choose What To Generate';
 

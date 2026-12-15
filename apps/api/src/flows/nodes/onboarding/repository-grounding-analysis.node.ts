@@ -15,6 +15,7 @@ import {
   FlowUserMessage,
   MutableContextHandle,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import {
   REPOSITORY_IMPORT_NODES,
@@ -62,6 +63,8 @@ function invalidSuccessCompletionReason(
 
 @Injectable()
 export class OnboardingRepositoryGroundingAnalysisNode extends ExternalAgentNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.ANALYSIS;
   readonly title = 'Repository capability analysis';
   readonly promptType = LocalPromptType.repository_grounding;

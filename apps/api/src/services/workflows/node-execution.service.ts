@@ -516,8 +516,7 @@ export class NodeExecutionService implements OnModuleInit {
     } as unknown as NodeResult;
     const systemMessageData = convertNodeResultToSystemMessage(
       nodeResultShape,
-      params.node.type,
-      params.node.id,
+      params.node,
     );
 
     const baseMessage = {

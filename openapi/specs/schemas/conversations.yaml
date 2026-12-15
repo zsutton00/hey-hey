@@ -4682,6 +4682,8 @@ SystemMessageData:
     nodeId:
       type: string
       description: ID of the specific node/step within the flow
+    decisionReportAnswer:
+      $ref: "#/DecisionReportAnswerAcceptance"
     response:
       type: string
       description: Human-readable response message from the system
@@ -7928,7 +7930,7 @@ PlanShapingFeatureSyncItemDecision:
     note:
       type: string
 
-PlanShapingFeatureSyncReportSelection:
+DecisionReportSelection:
   type: object
   additionalProperties: false
   required:
@@ -7938,9 +7940,9 @@ PlanShapingFeatureSyncReportSelection:
     - choiceLabel
     - isNoChange
   description: >
-    The choice the user picked for one question on the Feature Sync
-    decision report. Directs the next revision pass only; it never
-    approves a proposal.
+    The choice the user picked for one question on a decision report, copied
+    from the report so the pick stays readable on its own. It never approves
+    a proposal.
   properties:
     groupId:
       type: string
@@ -7952,9 +7954,44 @@ PlanShapingFeatureSyncReportSelection:
       minLength: 1
     choiceLabel:
       type: string
+    choiceDescription:
+      type: string
     isNoChange:
       type: boolean
       description: True when the picked choice is the question's "no change" option.
+
+DecisionReportAnswer:
+  type: object
+  additionalProperties: false
+  required:
+    - reportId
+    - selections
+    - notes
+  description: >
+    What the user decided on one decision report: one pick per question, in
+    report order, plus their notes. It carries no workflow action; the step
+    waiting for the user declares how it turns this answer into its own input.
+  properties:
+    reportId:
+      type: string
+      format: uuid
+    selections:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/DecisionReportSelection"
+    notes:
+      type: string
+
+DecisionReportAnswerAcceptance:
+  type: string
+  enum:
+    - ACCEPTED
+    - NOT_ACCEPTED
+  description: >
+    Stamped on the message a waiting workflow step writes. Whether that step
+    takes a decision report answer. When it is NOT_ACCEPTED, a report shown
+    while the step waits offers no Submit.
 
 PlanShapingFeatureSyncReviewRefineAnswerPayload:
   type: object
@@ -7970,7 +8007,7 @@ PlanShapingFeatureSyncReviewRefineAnswerPayload:
     reportSelections:
       type: array
       items:
-        $ref: "#/PlanShapingFeatureSyncReportSelection"
+        $ref: "#/DecisionReportSelection"
       description: >
         The choice the user picked for each question on the Feature Sync
         decision report, in report order.
@@ -9213,6 +9250,12 @@ UserMessageData:
     comment:
       type: string
       description: Optional general comment from the user
+    decisionReportAnswer:
+      $ref: "#/DecisionReportAnswer"
+      description: >
+        The decision report answer exactly as the user gave it. Saved on the
+        reply that answers the report so a reopened report shows only these
+        picks.
     triggersAgent:
       $ref: "#/AgentTrigger"
       description: >-

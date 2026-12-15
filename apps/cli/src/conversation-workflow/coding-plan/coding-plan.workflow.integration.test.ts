@@ -629,6 +629,45 @@ describe('Coding Plan on the CLI workflow', () => {
     await cli.finishTurn();
   });
 
+  it('gives the planner a decision report answer as the same reply the report used to send', async () => {
+    const cli = await startCli();
+    await reachPlanning(cli);
+
+    await expect(
+      cli.send({
+        type: 'decision_report_answer',
+        messageId: randomUUID(),
+        answer: {
+          reportId: randomUUID(),
+          notes: '  Keep exports admin-only.  ',
+          selections: [
+            {
+              groupId: 'schedule-scope',
+              groupTitle: 'Schedule scope',
+              choiceId: 'weekly',
+              choiceLabel: 'Weekly digest',
+              choiceDescription: 'One email every Monday',
+              isNoChange: false,
+            },
+            {
+              groupId: 'retention-wording',
+              groupTitle: 'Retention wording',
+              choiceId: 'keep',
+              choiceLabel: 'Keep current wording',
+              isNoChange: true,
+            },
+          ],
+        },
+      }),
+    ).resolves.toEqual({ status: 'delivered', replayed: false });
+
+    expect(cli.turns[2]!.input.payload).toMatchObject({
+      userMessage:
+        'Schedule scope: Weekly digest\nRetention wording: Keep current wording\n\nGeneral notes:\nKeep exports admin-only.',
+    });
+    expect(await cli.step()).toBe(CODING_PLAN_STEPS.PLANNER);
+  });
+
   const operation = () => ({
     operationId: randomUUID(),
     triggerMessageId: randomUUID(),

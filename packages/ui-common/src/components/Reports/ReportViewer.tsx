@@ -75,7 +75,10 @@ import {
   narrowFeatureSyncDecisionReport,
   type FeatureSyncDecisionReportDto,
 } from "./viewer/rendererContract";
-import type { FeatureSyncDecisionReportInteractionContext } from "./viewer/FeatureSyncDecisionReport";
+import type {
+  FeatureSyncDecisionRecordedAnswer,
+  FeatureSyncDecisionReportInteractionContext,
+} from "./viewer/FeatureSyncDecisionReport";
 import { Alert, Box, type SxProps, type Theme } from "@mui/material";
 import { EvaluationOutputBadge } from "../ProposalDispatchers/EvaluationOutputBadge";
 import { log } from "../../utils/logger";
@@ -100,7 +103,7 @@ export interface ReportViewerProps {
   /** Conversation-only response context for grouped Feature Sync decisions. */
   featureSyncDecisionInteraction?: FeatureSyncDecisionReportInteractionContext;
   /** The user's persisted reply to a Feature Sync decision, used to restore the chosen options. */
-  featureSyncDecisionRecordedResponse?: string;
+  featureSyncDecisionRecorded?: FeatureSyncDecisionRecordedAnswer;
   /**
    * Saved eval attempt output: marked with the evaluation badge and shown
    * from its saved payload with no response controls. Display only.
@@ -120,7 +123,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
   sx,
   planInteraction,
   featureSyncDecisionInteraction,
-  featureSyncDecisionRecordedResponse,
+  featureSyncDecisionRecorded,
   evaluationOutput = false,
   renderOpenQuestions = true,
   renderUpdates = true,
@@ -185,7 +188,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
         evaluationOutput ? undefined : planInteraction,
         evaluationOutput ? undefined : featureSyncDecisionInteraction,
         evaluationOutput,
-        featureSyncDecisionRecordedResponse,
+        featureSyncDecisionRecorded,
         renderUpdates,
       )}
     </ReportViewerFrame>
@@ -229,7 +232,7 @@ const renderReportBody = (
   planInteraction?: PlanReportInteractionContext,
   featureSyncDecisionInteraction?: FeatureSyncDecisionReportInteractionContext,
   evaluationOutput = false,
-  featureSyncDecisionRecordedResponse?: string,
+  featureSyncDecisionRecorded?: FeatureSyncDecisionRecordedAnswer,
   renderUpdates = true,
 ): React.ReactElement => {
   if (report.reportType === ReportType.ProjectReport) {
@@ -346,7 +349,7 @@ const renderReportBody = (
         narrowFeatureSyncDecisionReport(report),
         reportTestId,
         featureSyncDecisionInteraction,
-        featureSyncDecisionRecordedResponse,
+        featureSyncDecisionRecorded,
       );
     case ReportType.DecisionNeeded:
       return (
@@ -568,7 +571,7 @@ const renderFeatureSyncDecisionReport = (
   report: FeatureSyncDecisionReportDto,
   reportTestId: string,
   interaction?: FeatureSyncDecisionReportInteractionContext,
-  recordedResponse?: string,
+  recorded?: FeatureSyncDecisionRecordedAnswer,
 ): React.ReactElement => {
   if (report.schemaVersion === 1) {
     return (
@@ -587,7 +590,7 @@ const renderFeatureSyncDecisionReport = (
       report={report}
       reportTestId={reportTestId}
       interaction={interaction}
-      recordedResponse={recordedResponse}
+      recorded={recorded}
     />
   );
 };

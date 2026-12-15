@@ -764,8 +764,7 @@ export class ConversationWorkflowService {
 
     const systemMessageData = convertNodeResultToSystemMessage(
       result,
-      openerData.node.type,
-      openerData.node.id,
+      openerData.node,
     );
 
     if (!hasUiElements(systemMessageData)) {

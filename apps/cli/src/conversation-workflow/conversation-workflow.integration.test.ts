@@ -37,6 +37,7 @@ const WORKFLOW_TYPE = 'test_review';
 
 const reviewWorkflow: ConversationWorkflowDefinition = {
   workflowType: WORKFLOW_TYPE,
+  decisionAnswers: {},
   machine: conversationWorkflowSetup.createMachine({
     context: {},
     initial: 'starting',

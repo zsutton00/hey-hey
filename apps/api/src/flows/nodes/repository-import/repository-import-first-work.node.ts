@@ -18,6 +18,7 @@ import {
   FlowUserMessage,
   MutableContextHandle,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 import { createOpenApiRuntimeSchema } from '../shared/openapi-runtime-schema';
@@ -88,6 +89,8 @@ function findParentTaskIds(value: unknown, found = new Set<string>()) {
 
 @Injectable()
 export class RepositoryImportFirstWorkNode extends ExternalAgentNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.FIRST_WORK;
   readonly promptType = LocalPromptType.repository_first_work;
   readonly actions = repositoryFirstWorkActions;

@@ -7,6 +7,7 @@ import {
   NodeType,
   OnboardingFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { ONBOARDING_NODES } from '../../constants/node-ids';
 import {
@@ -21,6 +22,8 @@ import {
 
 @Injectable()
 export class OnboardingRepositoryGroundingIntentNode extends QuestionsNodeBase<OnboardingFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = ONBOARDING_NODES.REPOSITORY_GROUNDING_INTENT;
   readonly title = 'Existing project material';
 

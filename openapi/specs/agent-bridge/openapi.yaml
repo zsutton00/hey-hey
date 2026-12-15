@@ -414,6 +414,16 @@ components:
       $ref: ../schemas/trigger-payloads.yaml#/UserMessagePromptPayload
     WorkflowInputPromptPayload:
       $ref: ../schemas/trigger-payloads.yaml#/WorkflowInputPromptPayload
+    DecisionReportSelection:
+      $ref: ../schemas/conversations.yaml#/DecisionReportSelection
+    DecisionReportAnswer:
+      $ref: ../schemas/conversations.yaml#/DecisionReportAnswer
+    WorkflowInput:
+      $ref: ../schemas/trigger-payloads.yaml#/WorkflowInput
+    WorkflowInputReviewAnswer:
+      $ref: ../schemas/trigger-payloads.yaml#/WorkflowInputReviewAnswer
+    WorkflowInputDecisionReportAnswer:
+      $ref: ../schemas/trigger-payloads.yaml#/WorkflowInputDecisionReportAnswer
     ReviewedCodingPlan:
       $ref: ../schemas/trigger-payloads.yaml#/ReviewedCodingPlan
     RepositoryFeatureEnrichmentPromptPayload:

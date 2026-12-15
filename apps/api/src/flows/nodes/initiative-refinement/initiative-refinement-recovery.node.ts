@@ -5,6 +5,7 @@ import {
   NodeResult,
   InitiativeRefinementFlowContext,
   NodeType,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { MutableContextHandle } from '../../../utils/mutable-context';
 import { QuestionsNodeBase } from '../base/';
@@ -21,6 +22,8 @@ import { INITIATIVE_REFINEMENT_NODES } from '../../constants/node-ids';
  */
 @Injectable()
 export class InitiativeRefinementRecoveryNode extends QuestionsNodeBase<InitiativeRefinementFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = INITIATIVE_REFINEMENT_NODES.RECOVERY;
   readonly title = 'Initiative Refinement Recovery';
 

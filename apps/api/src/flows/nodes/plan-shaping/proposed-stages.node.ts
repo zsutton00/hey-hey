@@ -9,6 +9,7 @@ import {
   ExternalAgentNodeBase,
   ExternalAgentTriggerMessage,
   PlanFromDesignDocFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PlanFromDesignDocSeedService } from 'src/services/plan/plan-from-design-doc-seed.service';
@@ -36,6 +37,8 @@ import {
  */
 @Injectable()
 export class PlanShapingProposedStagesNode extends ExternalAgentNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.PROPOSED_STAGES;
   readonly title = 'Plan Shaping — Proposed Stages';
 

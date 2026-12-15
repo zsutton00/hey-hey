@@ -12,6 +12,7 @@ import {
   FlowUserMessage,
   MutableContextHandle,
   WorkTrackerImportFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { WORK_TRACKER_IMPORT_NODES } from '../../constants/node-ids';
 import {
@@ -42,6 +43,8 @@ function readCompletion(
  */
 @Injectable()
 export class WorkTrackerImportConnectNode extends ExternalAgentNodeBase<WorkTrackerImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = WORK_TRACKER_IMPORT_NODES.CONNECT;
   readonly title = 'Check work-tracker access';
   readonly promptType = LocalPromptType.work_tracker_connect;
@@ -115,6 +118,8 @@ export class WorkTrackerImportConnectNode extends ExternalAgentNodeBase<WorkTrac
  */
 @Injectable()
 export class WorkTrackerImportImportNode extends ExternalAgentNodeBase<WorkTrackerImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = WORK_TRACKER_IMPORT_NODES.IMPORT;
   readonly title = 'Read work-tracker capabilities';
   readonly promptType = LocalPromptType.work_tracker_import;
