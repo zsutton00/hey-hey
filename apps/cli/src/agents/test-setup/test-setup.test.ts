@@ -1,10 +1,13 @@
 import { AxiosHeaders } from 'axios';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createTestOAuthClient } from '../../auth/oauth-client.test-support';
 import { makeTestTurn } from '../../run/handlers/__test-utils';
 import { MessagePoster } from '../../run/message-poster';
+import { PendingQuestionStore } from '../../run/pending-question-store';
 import { RunRegistry } from '../../run/run-registry';
 import type { MessagePosterApiClient } from '../../run/types';
 import {
@@ -33,7 +36,11 @@ const testId = 'b26fa546-dcb7-46b3-a549-f85418c85b6c';
 const organizationId = '0c178769-4dcf-4870-867c-401a3fc81e00';
 const conversationId = '9095d2db-fa25-4d18-b6d0-6cef573e010f';
 
-function startSetup({ largeProject = false } = {}) {
+/** A CLI process: its own registry, poster and platform connection over shared disk state. */
+function startCli({
+  largeProject = false,
+  questionsDirectory = mkdtempSync(join(tmpdir(), 'pending-questions-')),
+} = {}) {
   const broadcaster = createTestRunEventPublisher();
   const updateMessage = vi
     .fn<MessagePosterApiClient['updateMessage']>()
@@ -47,7 +54,6 @@ function startSetup({ largeProject = false } = {}) {
     dataDir: tmpdir(),
   });
   vi.spyOn(poster, 'createOutOfBand');
-  const completeConfirmed = vi.spyOn(poster, 'completeConfirmed');
   const requests: JsonRpcRequest[] = [];
   const platform = new PlatformMcpForwarder({
     oauthClient: createTestOAuthClient(),
@@ -92,7 +98,7 @@ function startSetup({ largeProject = false } = {}) {
       poster,
       logger: NOOP_LOGGER,
       requirementTestSetup: {
-        confirmations: new Map(),
+        questions: new PendingQuestionStore(() => questionsDirectory),
         platform,
         services: {
           listServices: async (_scope, options) => ({
@@ -136,65 +142,73 @@ function startSetup({ largeProject = false } = {}) {
     },
   } satisfies Parameters<RunRegistry['create']>[0];
   const run = registry.create(runArgs);
-  const turn = makeTestTurn();
-  const recordCreatedProposal = vi.spyOn(turn, 'recordCreatedProposal');
-  run.setActiveTurn(turn);
-  const result = run.offerRequirementTestSetup(billingId, testId);
-
-  const waitForPrompt = async () => {
-    await vi.waitFor(() =>
-      expect(broadcaster.emitAgentSessionCurrentStateObservation).toHaveBeenLastCalledWith(
-        expect.objectContaining({ currentState: 'AWAITING_APPROVAL' }),
-      ),
-    );
-    const [post] = vi.mocked(poster.createOutOfBand).mock.calls[0]!;
-    expect(post.conversationId).toBe(conversationId);
-    // The schema discriminates this payload by its UI element type.
-    const field = post.dto.data?.uiElements?.[0];
-    expect(field?.type).toBe('requirement_test_setup');
-    const payload = field?.payload as RequirementTestSetupPayload;
-    expect(payload.sessionId).toBe(run.providerSessionId);
-    const answer = (answers: Record<string, string>) =>
-      registry.submitQuestionAnswer(runId, {
-        requestId: payload.requestId,
-        idempotencyToken: payload.idempotencyToken,
-        answers,
-      });
-    return { answer, payload };
-  };
+  const answer =
+    (input: { requestId: string; idempotencyToken: string }) => (answers: Record<string, string>) =>
+      registry.submitQuestionAnswer(runId, { ...input, answers, userId: 'user-1' });
+  /** The agent's next turns, admitted through the durable follow-up queue. */
+  const admittedTurns = () => vi.mocked(ownership.runFollowUpAdmission.admit).mock.calls;
   return {
-    waitForPrompt,
-    result,
-    requests,
-    recordCreatedProposal,
-    updateMessage,
-    completeConfirmed,
-    broadcaster,
     run,
+    poster,
     registry,
     runStore,
-    restoreRun: () => registry.create(runArgs),
+    requests,
+    updateMessage,
+    answer,
+    admittedTurns,
+    questionsDirectory,
   };
 }
 
+/** Starts a CLI and has its agent show the setup card for Billing API. */
+async function showSetupCard(options: { largeProject?: boolean } = {}) {
+  const cli = startCli(options);
+  const turn = makeTestTurn();
+  cli.run.setActiveTurn(turn);
+  const result = await cli.run.offerRequirementTestSetup(billingId, testId);
+  const [post] = vi.mocked(cli.poster.createOutOfBand).mock.calls[0]!;
+  expect(post.conversationId).toBe(conversationId);
+  // The schema discriminates this payload by its UI element type.
+  const field = post.dto.data?.uiElements?.[0];
+  expect(field?.type).toBe('requirement_test_setup');
+  const payload = field?.payload as RequirementTestSetupPayload;
+  expect(payload.sessionId).toBe(cli.run.providerSessionId);
+  return { ...cli, turn, result, payload, answer: cli.answer(payload) };
+}
+
+/** The message that starts the agent's next turn, with the answer's JSON parsed. */
+const answerTurn = (call: unknown) => {
+  const { stableKey, payload } = call as {
+    stableKey: string;
+    payload: { agentInput: { userMessage: string } };
+  };
+  const message = payload.agentInput.userMessage;
+  return { stableKey, message, result: JSON.parse(message.slice(message.indexOf('{'))) };
+};
+
+const cardUpdate = (updateMessage: ReturnType<typeof startCli>['updateMessage'], index = 0) =>
+  updateMessage.mock.calls[index]![0];
+
 describe('requirement test setup', () => {
+  it('shows the card and returns without waiting for an answer', async () => {
+    const { result, updateMessage, admittedTurns, requests } = await showSetupCard();
+
+    expect(result.testedService).toMatchObject({ id: billingId, name: 'Billing API' });
+    expect(updateMessage).not.toHaveBeenCalled();
+    expect(admittedTurns()).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
   it.each([billingId, browserTestsId])(
-    'proposes the chosen tester %s through edit_work_item',
+    'proposes the chosen tester %s, closes the card and starts the next turn once',
     async (testingServiceId) => {
-      const { waitForPrompt, result, requests, recordCreatedProposal, updateMessage, broadcaster } =
-        startSetup();
-      const answers = {
-        choice: 'existing',
-        testingServiceId,
-        description: 'Run the billing checks.',
-      };
-      const { answer } = await waitForPrompt();
-      expect(answer(answers)).toEqual({ outcome: 'delivered' });
-      expect(answer(answers)).toEqual({ outcome: 'duplicate' });
-      expect(broadcaster.emitAgentSessionCurrentStateObservation).toHaveBeenLastCalledWith(
-        expect.objectContaining({ currentState: 'THINKING' }),
-      );
-      expect(await result).toMatchObject({ ...answers, proposalId });
+      const { answer, requests, updateMessage, admittedTurns, payload } = await showSetupCard();
+      const answers = { choice: 'existing', testingServiceId, description: 'Run the checks.' };
+
+      expect(await answer(answers)).toEqual({ outcome: 'delivered' });
+      expect(await answer(answers)).toEqual({ outcome: 'duplicate' });
+      await vi.waitFor(() => expect(admittedTurns().length).toBeGreaterThan(0));
+
       expect(requests.map(({ params }) => params?.['name'])).toEqual([
         'get_authoring_guidance',
         'edit_work_item',
@@ -214,208 +228,107 @@ describe('requirement test setup', () => {
           },
         ],
       });
-      expect(recordCreatedProposal).toHaveBeenCalledExactlyOnceWith(proposalId);
-      expect(updateMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: 'setup-message',
-          updateMessageDto: expect.objectContaining({
-            status: 'completed',
-            data: expect.objectContaining({
-              uiElements: [
-                expect.objectContaining({
-                  payload: expect.objectContaining({ answer: answers, proposalId }),
-                }),
-              ],
-            }),
-          }),
-        }),
-      );
-    },
-  );
-
-  it.each([
-    [
-      { choice: 'existing', testingServiceId: browserTestsId, description: 'Run browser checks.' },
-      1,
-    ],
-    [{ choice: 'skipped' }, 0],
-  ] as const)(
-    'retries %j in the same Run after the selected socket disconnects',
-    async (answers, proposalCount) => {
-      const {
-        waitForPrompt,
-        result,
-        requests,
-        updateMessage,
-        broadcaster,
-        run,
-        registry,
-        runStore,
-      } = startSetup();
-      const { payload } = await waitForPrompt();
-      vi.spyOn(runStore, 'lookupByConversationId').mockImplementation((id) =>
-        id === conversationId ? run.runId : null,
-      );
-      const restore = new RunReadRestoreCoordinator({
-        runStore,
-        runRegistry: registry,
-        logger: NOOP_LOGGER,
-      });
-      const dispatcher = new QuestionAnswerControlDispatcher(
-        runStore,
-        registry,
-        restore,
-        NOOP_LOGGER,
-      );
-      const room = new EventEmitter();
-      const receive = dispatcher.dispatch.bind(dispatcher);
-      room.on('trigger.control', receive);
-      const selectedRoom = room;
-      const input = {
-        conversationId,
-        requestId: payload.requestId,
-        sessionId: payload.sessionId,
-        agentType: payload.agentType,
-        idempotencyToken: payload.idempotencyToken,
-        answers,
-        userId: 'user-1',
-      };
-
-      // The server has already selected the recipient when its socket leaves the room.
-      room.off('trigger.control', receive);
-      selectedRoom.emit('trigger.control', { ...input, nonce: 'first-delivery' });
-      expect(updateMessage).not.toHaveBeenCalled();
-      expect(requests).toEqual([]);
-      expect(broadcaster.emitAgentSessionCurrentStateObservation).toHaveBeenLastCalledWith(
-        expect.objectContaining({ currentState: 'AWAITING_APPROVAL' }),
-      );
-
-      room.on('trigger.control', receive);
-      selectedRoom.emit('trigger.control', { ...input, nonce: 'retry' });
-      selectedRoom.emit('trigger.control', { ...input, nonce: 'replay' });
-      expect(await result).toMatchObject(answers);
-      expect(registry.get(run.runId)).toBe(run);
-      expect(run.providerSessionId).toBe(payload.sessionId);
-      expect(broadcaster.emitAgentSessionCurrentStateObservation).toHaveBeenLastCalledWith(
-        expect.objectContaining({ currentState: 'THINKING' }),
-      );
-      expect(requests.filter(({ params }) => params?.['name'] === 'edit_work_item')).toHaveLength(
-        proposalCount,
-      );
-      expect(updateMessage).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          id: 'setup-message',
-          updateMessageDto: expect.objectContaining({
-            data: expect.objectContaining({
-              uiElements: [
-                expect.objectContaining({
-                  payload: expect.objectContaining({
-                    requestId: payload.requestId,
-                    idempotencyToken: payload.idempotencyToken,
-                    answer: answers,
-                  }),
-                }),
-              ],
-            }),
-          }),
-        }),
-      );
-    },
-  );
-
-  it.each([
-    [
-      { choice: 'existing', testingServiceId: billingId, description: 'Run billing checks.' },
-      proposalId,
-      false,
-    ],
-    [{ choice: 'skipped' }, undefined, true],
-  ] as const)(
-    'recovers the card for %j after the message update fails',
-    async (answers, expectedProposalId, evictAfterFailure) => {
-      const {
-        waitForPrompt,
-        result,
-        requests,
-        updateMessage,
-        completeConfirmed,
-        broadcaster,
-        run,
-        registry,
-        restoreRun,
-      } = startSetup();
-      const savedUpdates: Parameters<MessagePosterApiClient['updateMessage']>[0][] = [];
-      const failure = new Error('Message update unavailable');
-      let failUpdate!: (error: Error) => void;
-      const firstUpdate = new Promise<never>((_resolve, reject) => {
-        failUpdate = reject;
-      });
-      updateMessage.mockReturnValueOnce(firstUpdate);
-      updateMessage.mockImplementation(async (update) => {
-        savedUpdates.push(update);
-      });
-
-      const { answer, payload } = await waitForPrompt();
-      expect(answer(answers)).toEqual({ outcome: 'delivered' });
-      expect(await result).toMatchObject({ ...answers, proposalId: expectedProposalId });
-      expect(updateMessage).toHaveBeenCalledTimes(1);
-      expect(savedUpdates).toEqual([]);
-      failUpdate(failure);
-      await expect(completeConfirmed.mock.results[0]?.value).rejects.toBe(failure);
-
-      if (evictAfterFailure) {
-        run.setActiveTurn(null);
-        expect(registry.claimAndEvict(run)).toBe(true);
-        expect(restoreRun()).not.toBe(run);
-      }
-      const input = { requestId: payload.requestId, idempotencyToken: payload.idempotencyToken };
-      expect(
-        registry.submitQuestionAnswer(run.runId, {
-          ...input,
-          idempotencyToken: 'wrong-token',
-          answers,
-        }),
-      ).toMatchObject({ outcome: 'stale' });
-      expect(updateMessage).toHaveBeenCalledTimes(1);
-      expect(answer({ choice: 'needs_setup' })).toEqual({ outcome: 'duplicate' });
-      expect(answer(answers)).toEqual({ outcome: 'duplicate' });
-      await vi.waitFor(() => expect(savedUpdates).toHaveLength(1));
-      await completeConfirmed.mock.results[1]?.value;
-      expect(answer(answers)).toMatchObject({ outcome: 'stale' });
-      expect(updateMessage).toHaveBeenCalledTimes(2);
-      expect(updateMessage.mock.calls[1]).toEqual(updateMessage.mock.calls[0]);
-      expect(savedUpdates[0]).toMatchObject({
+      expect(updateMessage).toHaveBeenCalledOnce();
+      expect(cardUpdate(updateMessage)).toMatchObject({
         id: 'setup-message',
         updateMessageDto: {
           status: 'completed',
-          data: {
-            uiElements: [
-              {
-                payload: {
-                  requestId: payload.requestId,
-                  idempotencyToken: payload.idempotencyToken,
-                  answer: answers,
-                  ...(expectedProposalId ? { proposalId: expectedProposalId } : {}),
-                },
-              },
-            ],
-          },
+          data: { uiElements: [{ payload: { answer: answers, proposalId } }] },
         },
       });
-      expect(
-        vi
-          .mocked(broadcaster.emitAgentSessionCurrentStateObservation)
-          .mock.calls.filter(([state]) => state.currentState === 'THINKING'),
-      ).toHaveLength(1);
-      expect(requests.filter(({ params }) => params?.['name'] === 'edit_work_item')).toHaveLength(
-        expectedProposalId ? 1 : 0,
-      );
+      const turns = admittedTurns().map(([call]) => answerTurn(call));
+      expect(new Set(turns.map(({ stableKey }) => stableKey)).size).toBe(1);
+      expect(turns[0]!.stableKey).toContain(payload.requestId);
+      expect(turns[0]!.result).toMatchObject({
+        ...answers,
+        testedService: { id: billingId },
+        testingService: { id: testingServiceId },
+        proposalId,
+      });
     },
   );
 
+  it('accepts an answer given after the CLI restarts', async () => {
+    const before = await showSetupCard();
+    before.run.setActiveTurn(null);
+    expect(before.registry.claimAndEvict(before.run)).toBe(true);
+
+    // A new CLI process reads the shown card from disk.
+    const after = startCli({ questionsDirectory: before.questionsDirectory });
+    const answer = after.answer(before.payload);
+    expect(await answer({ choice: 'skipped' })).toEqual({ outcome: 'delivered' });
+    await vi.waitFor(() => expect(after.admittedTurns()).toHaveLength(1));
+
+    expect(cardUpdate(after.updateMessage)).toMatchObject({
+      id: 'setup-message',
+      updateMessageDto: {
+        status: 'completed',
+        data: { uiElements: [{ payload: { answer: { choice: 'skipped' } } }] },
+      },
+    });
+    expect(answerTurn(after.admittedTurns()[0]![0]).result).toMatchObject({ choice: 'skipped' });
+    expect(
+      await answer({ choice: 'existing', testingServiceId: billingId, description: 'Late.' }),
+    ).toEqual({ outcome: 'duplicate' });
+    expect(after.requests).toEqual([]);
+  });
+
+  it('finishes closing the card on a repeated delivery after the update failed', async () => {
+    const { answer, updateMessage, admittedTurns, requests } = await showSetupCard();
+    updateMessage.mockRejectedValueOnce(new Error('Message update unavailable'));
+    const answers = { choice: 'existing', testingServiceId: billingId, description: 'Checks.' };
+
+    // The agent's next turn does not wait for the card.
+    expect(await answer(answers)).toEqual({ outcome: 'delivered' });
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
+    expect(updateMessage).toHaveBeenCalledOnce();
+
+    expect(await answer({ choice: 'needs_setup' })).toEqual({ outcome: 'duplicate' });
+    await vi.waitFor(() => expect(updateMessage).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(2));
+
+    // The repeat re-sends the same turn key, so the queue still starts only one turn.
+    const keys = admittedTurns().map(([call]) => answerTurn(call).stableKey);
+    expect(new Set(keys).size).toBe(1);
+    expect(cardUpdate(updateMessage, 1)).toMatchObject({
+      updateMessageDto: { data: { uiElements: [{ payload: { answer: answers, proposalId } }] } },
+    });
+    expect(requests.filter(({ params }) => params?.['name'] === 'edit_work_item')).toHaveLength(1);
+  });
+
+  it('delivers an answer through the signed control', async () => {
+    const { payload, run, registry, runStore, admittedTurns } = await showSetupCard();
+    vi.spyOn(runStore, 'lookupByConversationId').mockImplementation((id) =>
+      id === conversationId ? run.runId : null,
+    );
+    const dispatcher = new QuestionAnswerControlDispatcher(
+      runStore,
+      registry,
+      new RunReadRestoreCoordinator({ runStore, runRegistry: registry, logger: NOOP_LOGGER }),
+      NOOP_LOGGER,
+    );
+    const room = new EventEmitter();
+    room.on('trigger.control', dispatcher.dispatch.bind(dispatcher));
+    const input = {
+      conversationId,
+      requestId: payload.requestId,
+      sessionId: payload.sessionId,
+      agentType: payload.agentType,
+      idempotencyToken: payload.idempotencyToken,
+      answers: { choice: 'skipped' },
+      userId: 'user-1',
+    };
+
+    room.emit('trigger.control', { ...input, nonce: 'first-delivery' });
+    room.emit('trigger.control', { ...input, nonce: 'replay' });
+    await vi.waitFor(() => expect(admittedTurns().length).toBeGreaterThan(0));
+
+    const keys = admittedTurns().map(([call]) => answerTurn(call).stableKey);
+    expect(new Set(keys).size).toBe(1);
+  });
+
   it('offers Services from later pages in a large project', async () => {
-    const { waitForPrompt, result } = startSetup({ largeProject: true });
-    const { answer } = await waitForPrompt();
+    const { answer, admittedTurns } = await showSetupCard({ largeProject: true });
     expect(
       await answer({
         choice: 'existing',
@@ -423,41 +336,38 @@ describe('requirement test setup', () => {
         description: 'Run the browser tests.',
       }),
     ).toEqual({ outcome: 'delivered' });
-    expect(await result).toMatchObject({ testingServiceId: browserTestsId, proposalId });
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
+    expect(answerTurn(admittedTurns()[0]![0]).result).toMatchObject({
+      testingServiceId: browserTestsId,
+      proposalId,
+    });
   });
 
-  it('returns a skip without a setup guide or a proposal', async () => {
-    const { waitForPrompt, result, requests, updateMessage } = startSetup();
-    const { answer } = await waitForPrompt();
+  it('passes on a skip without a setup guide or a proposal', async () => {
+    const { answer, requests, updateMessage, admittedTurns } = await showSetupCard();
     expect(await answer({ choice: 'skipped' })).toEqual({ outcome: 'delivered' });
-    const returned = await result;
-    expect(returned).toMatchObject({ choice: 'skipped' });
-    expect(returned).not.toHaveProperty('setupGuide');
-    expect(returned).not.toHaveProperty('nextStep');
-    await vi.waitFor(() => expect(updateMessage).toHaveBeenCalled());
-    const [update] = updateMessage.mock.calls[0]!;
-    expect(update).toMatchObject({
-      updateMessageDto: { data: { uiElements: [{ payload: { answer: { choice: 'skipped' } } }] } },
-    });
-    expect(JSON.stringify(update)).not.toContain('setupGuide');
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
+
+    const { result } = answerTurn(admittedTurns()[0]![0]);
+    expect(result).toMatchObject({ choice: 'skipped' });
+    expect(result).not.toHaveProperty('setupGuide');
+    expect(result).not.toHaveProperty('nextStep');
+    expect(JSON.stringify(cardUpdate(updateMessage))).not.toContain('setupGuide');
     expect(requests).toEqual([]);
   });
 
   it('gives the person and the agent the same setup guide when tests need setting up', async () => {
-    const { waitForPrompt, result, requests, updateMessage } = startSetup();
-    const { answer } = await waitForPrompt();
+    const { answer, requests, updateMessage, admittedTurns } = await showSetupCard();
     expect(await answer({ choice: 'needs_setup' })).toEqual({ outcome: 'delivered' });
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
 
-    const returned = await result;
-    expect(returned).toMatchObject({ choice: 'needs_setup', nextStep: expect.any(String) });
-    expect(returned.proposalId).toBeUndefined();
-    const guide = returned.setupGuide;
-    expect(guide?.steps).toHaveLength(4);
-    expect(guide?.steps[2]).toContain('Billing API');
-
-    await vi.waitFor(() => expect(updateMessage).toHaveBeenCalled());
-    const [update] = updateMessage.mock.calls[0]!;
-    expect(update).toMatchObject({
+    const { result } = answerTurn(admittedTurns()[0]![0]);
+    expect(result).toMatchObject({ choice: 'needs_setup', nextStep: expect.any(String) });
+    expect(result).not.toHaveProperty('proposalId');
+    const guide = result.setupGuide;
+    expect(guide.steps).toHaveLength(4);
+    expect(guide.steps[2]).toContain('Billing API');
+    expect(cardUpdate(updateMessage)).toMatchObject({
       updateMessageDto: {
         status: 'completed',
         data: {
@@ -469,13 +379,24 @@ describe('requirement test setup', () => {
   });
 
   it('rejects a tester outside the choices and accepts a subsequent skip', async () => {
-    const { waitForPrompt, result, requests } = startSetup();
-    const { answer } = await waitForPrompt();
+    const { answer, requests, admittedTurns } = await showSetupCard();
     expect(
       await answer({ choice: 'existing', testingServiceId: testId, description: 'Run checks.' }),
     ).toMatchObject({ outcome: 'failed' });
     expect(await answer({ choice: 'skipped' })).toEqual({ outcome: 'delivered' });
-    expect(await result).toMatchObject({ choice: 'skipped' });
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
     expect(requests).toEqual([]);
+  });
+
+  it('rejects an answer with the wrong token', async () => {
+    const { payload, registry, run } = await showSetupCard();
+    expect(
+      await registry.submitQuestionAnswer(run.runId, {
+        requestId: payload.requestId,
+        idempotencyToken: 'wrong-token',
+        answers: { choice: 'skipped' },
+        userId: 'user-1',
+      }),
+    ).toMatchObject({ outcome: 'stale' });
   });
 });

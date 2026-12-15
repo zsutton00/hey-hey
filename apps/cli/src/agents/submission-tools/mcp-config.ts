@@ -39,4 +39,15 @@ export const buildSubmissionToolsMcpConfig = (
   };
 };
 
+/**
+ * The longest single call any of these tools may take, or null when none waits on long work.
+ * Providers raise their MCP tool-call timeout to this so a waiting tool is not cut off early.
+ */
+export const longestSubmissionToolDurationMs = (
+  tools: ReadonlyArray<SubmissionToolDeclaration>,
+): number | null => {
+  const longest = Math.max(0, ...tools.map((tool) => tool.maxDurationMs ?? 0));
+  return longest > 0 ? longest : null;
+};
+
 const SUBMISSION_TOOLS_MCP_SERVER_NAME = SUBMISSION_TOOLS_MCP_NAME;

@@ -58,7 +58,10 @@ import {
   type CodexPermissionPlan,
 } from '../agents/providers/codex/codex-permissions';
 import { emitNormalizedSubagentEvent } from '../agents/subagent-event-pipe';
-import { buildSubmissionToolsMcpConfig } from '../agents/submission-tools/mcp-config';
+import {
+  buildSubmissionToolsMcpConfig,
+  longestSubmissionToolDurationMs,
+} from '../agents/submission-tools/mcp-config';
 import { summarizeClaudeInitToolExposure } from '../agents/providers/claude/init-tool-exposure';
 import type { PassThroughSubmissionToolDeclaration } from '../agents/submission-tools/types';
 import type { SubmissionToolRegistry } from '../agents/submission-tools/registry';
@@ -684,6 +687,7 @@ export class SubAgent {
     const runRegistration = submissionToolRegistry.getByRunId(runId);
     const cliBaseUrl = localAgentEndpoint.get();
     let submissionAllowedTools: readonly string[] = [];
+    let mcpToolTimeoutMs: number | null = null;
     let mcpServers: Record<string, unknown> = mcpConfig.mcpServers;
     if (useScopedMcpProxy && mcpAllowedShortNames.length > 0) {
       if (!cliBaseUrl) {
@@ -740,11 +744,13 @@ export class SubAgent {
       });
       mcpServers = { ...mcpServers, [submissionConfig.serverName]: submissionConfig.serverEntry };
       submissionAllowedTools = submissionConfig.allowedTools;
+      mcpToolTimeoutMs = longestSubmissionToolDurationMs(childTools);
       requestContext.log(logger, 'info', 'local.subagent.submission_tools.attached', {
         runId,
         adapterId: config.adapterId,
         toolCount: childTools.length,
         allowedTools: submissionConfig.allowedTools,
+        mcpToolTimeoutMs,
       });
     } else {
       requestContext.log(logger, 'info', 'local.subagent.submission_tools.not_attached', {
@@ -791,6 +797,7 @@ export class SubAgent {
           ? { appendSystemPrompt: delivery.appendedSystemPrompt }
           : {}),
       mcpServers,
+      ...(mcpToolTimeoutMs === null ? {} : { mcpToolTimeoutMs }),
       allowedTools,
       ...(session.inert || config.mcpOnly
         ? { builtinTools: [...config.builtinAllowedTools], strictMcpConfig: true }

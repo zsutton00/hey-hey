@@ -56,6 +56,16 @@ const runFollowUpPayloadSchema = z.discriminatedUnion('origin', [
       userMessage: z.string().optional(),
     }),
   }),
+  // A person's answer to a question a Hey Hey tool showed; it starts the agent's next turn.
+  z.object({
+    kind: z.literal('run_follow_up'),
+    origin: z.literal('question_answer'),
+    requestId: z.string().min(1),
+    agentInput: z.object({
+      promptType: z.literal(LocalPromptType.CodingFreeform),
+      userMessage: z.string().min(1),
+    }),
+  }),
 ]);
 export type RunFollowUpPayload = z.infer<typeof runFollowUpPayloadSchema>;
 

@@ -1,5 +1,6 @@
 import { buildMcpEndpointUrl } from '../agents/mcp-server-config';
 import { PlatformMcpForwarder } from '../agents/platform-mcp-proxy/forwarder';
+import { pendingQuestions } from '../run/pending-question-store';
 import { RunAttachmentStore } from './run-attachment-store';
 import { EvalAttemptExecution } from '../agents/run-eval/eval-attempt-execution';
 import { EvalWorkspaces } from '../agents/run-eval/eval-workspace';
@@ -507,7 +508,7 @@ export class RunApplicationRuntime {
       repoStore: dependencies.repoStore,
       poster: this.messagePoster,
       requirementTestSetup: {
-        confirmations: new Map(),
+        questions: pendingQuestions,
         services: dependencies.apiRuntime.clients.services,
         platform: new PlatformMcpForwarder({
           endpointUrl: buildMcpEndpointUrl(dependencies.apiBaseUrl),

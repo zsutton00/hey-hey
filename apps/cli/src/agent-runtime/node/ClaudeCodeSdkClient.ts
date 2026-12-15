@@ -53,6 +53,12 @@ export interface ClaudeCodeSessionConfig {
    */
   reasoningEffort?: string | undefined;
   mcpServers?: Record<string, unknown> | undefined;
+  /**
+   * Longest MCP tool call to wait for, for sessions with tools that wait on a person or long work.
+   * Claude otherwise ends every MCP tool call after 60 seconds. Its only setting that works for
+   * `--mcp-config` servers is the process-wide `MCP_TOOL_TIMEOUT`, so this applies to every server.
+   */
+  mcpToolTimeoutMs?: number | undefined;
   allowedTools?: string[] | undefined;
   /** Ignore MCP servers from user and project configuration. */
   strictMcpConfig?: boolean;
@@ -205,6 +211,22 @@ const SIGTERM_GRACE_MS = 3_000;
 // because compaction runs inside the child's model loop — a wedged provider
 // must not let the request hang forever.
 const COMPACT_DEFAULT_TIMEOUT_MS = 5 * 60_000;
+
+/** Raises Claude's MCP tool-call timeout to `timeoutMs`, keeping a longer one the user set. */
+function mcpToolTimeoutEnvironment(
+  inherited: NodeJS.ProcessEnv,
+  timeoutMs: number | undefined,
+): NodeJS.ProcessEnv {
+  if (timeoutMs === undefined) {
+    return {};
+  }
+
+  const userTimeoutMs = Number(inherited['MCP_TOOL_TIMEOUT']);
+  if (Number.isFinite(userTimeoutMs) && userTimeoutMs >= timeoutMs) {
+    return {};
+  }
+  return { MCP_TOOL_TIMEOUT: String(timeoutMs) };
+}
 
 /** Pending compact() wait exceeded its bounded timeout. */
 export class CompactTimeoutError extends Error {
@@ -671,6 +693,7 @@ export class ClaudeCodeSdkClient {
     const env: NodeJS.ProcessEnv = {
       ...inherited,
       ...config.toolExecutionHooks?.environment,
+      ...mcpToolTimeoutEnvironment(inherited, config.mcpToolTimeoutMs),
     };
     delete env['CLAUDECODE'];
 

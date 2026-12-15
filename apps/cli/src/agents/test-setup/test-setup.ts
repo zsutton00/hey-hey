@@ -10,6 +10,14 @@ import {
 import { z } from 'zod/v4';
 import type { Run } from '../../run/run';
 import type { MessagePoster } from '../../run/message-poster';
+import {
+  closeQuestionCard,
+  type PendingQuestion,
+  type PendingQuestionStore,
+  type PendingTestSetupQuestion,
+  type QuestionAcceptance,
+  type QuestionAnswerInput,
+} from '../../run/pending-question-store';
 import type { ServerLogger } from '../../server/logger';
 import { MessageStatus, MessageType, SystemMessageDataTypeEnum } from '../../shared/api/index';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
@@ -35,7 +43,18 @@ const setupAnswer = z.discriminatedUnion('choice', [
   }),
 ]);
 
-type SetupAnswer = z.infer<typeof setupAnswer>;
+/** An answer is valid when it parses and any chosen Service was one of the card's choices. */
+const isValidAnswer = (question: PendingTestSetupQuestion, answers: Record<string, string>) => {
+  const answer = setupAnswer.safeParse(answers);
+  if (!answer.success) {
+    return false;
+  }
+  if (answer.data.choice !== RequirementTestSetupChoice.Existing) {
+    return true;
+  }
+  const { testingServiceId } = answer.data;
+  return question.services.some(({ id }) => id === testingServiceId);
+};
 
 /**
  * The fixed explanation shown on the setup card after "Tests still need setting up".
@@ -57,134 +76,79 @@ export const buildTestSetupGuide = (testedServiceName: string): RequirementTestS
 const NEEDS_SETUP_NEXT_STEP =
   'The person can already see these steps on the setup card, so do not repeat them. Offer to help with them, starting with where the tests should live. If they decline, leave it there and carry on with your work.';
 
-interface PendingSetup {
-  payload: RequirementTestSetupPayload;
-  resolve: (accepted: AcceptedSetup | undefined) => void;
-}
-
-interface AcceptedSetup {
-  runId: string;
-  idempotencyToken: string;
-  answer: SetupAnswer;
-  confirm?: () => Promise<void>;
-}
-
-/** The person's answer to the setup card, as the caller's callback sees it. */
-export interface TestSetupAnswered {
-  choice: SetupAnswer['choice'];
-  testedService: RequirementTestSetupService;
-  /** The Service the person chose to hold the tests, for an existing-Service answer. */
-  testingService?: RequirementTestSetupService;
-  /** The proposal recording that choice, when it was created. */
-  proposalId?: string;
-}
+/** What the agent is told when the card is shown. */
+const CARD_SHOWN =
+  'The question is shown to the person. Do not wait for it: their answer, whenever they give it, arrives as a later message.';
 
 export const offerTestSetupTool = (
-  targetOf: (run: Run) => string | null,
-  /** Runs before the agent sees any answer to the setup card. */
-  onAnswer?: (run: Run, answered: TestSetupAnswered) => Promise<void>,
+  targetOf: (run: Run) => string | null | Promise<string | null>,
+  /** Runs before the card is shown, so its effect holds whether or not the person answers. */
+  onOffered?: (run: Run, testedService: RequirementTestSetupService) => Promise<void>,
 ): PassThroughSubmissionToolDeclaration => ({
   kind: 'pass_through',
   name: 'offer_requirement_test_setup',
   description:
-    'Optionally ask where tests for a named project Service live when it has no recorded testing Service. Pass its Service ID. Waits for the person’s choice in this conversation. Choosing an existing Service creates a proposal for review. Continue your current work after any choice.',
+    'Optionally ask where tests for a named project Service live when it has no recorded testing Service. Pass its Service ID. Shows the question and returns at once; the person’s answer arrives as a later message. Choosing an existing Service creates a proposal for review.',
   inputSchema: z.toJSONSchema(toolInput),
-  maxDurationMs: 60 * 60 * 1000,
   async execute({ run, args }) {
     if (!run) {
       throw new Error('Test setup requires an active Run.');
     }
     const { serviceId } = toolInput.parse(args);
-    const targetId = targetOf(run);
+    const targetId = await targetOf(run);
     if (!targetId) {
       throw new Error('Test setup requires a proposal target in this session.');
     }
-    const result = await run.offerRequirementTestSetup(serviceId, targetId);
-    if ('choice' in result && result.choice && onAnswer) {
-      await onAnswer(run, {
-        choice: result.choice,
-        testedService: result.testedService,
-        ...(result.testingService ? { testingService: result.testingService } : {}),
-        ...(result.proposalId ? { proposalId: result.proposalId } : {}),
-      });
-    }
-    return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    const { testedService } = await run.offerRequirementTestSetup(
+      serviceId,
+      targetId,
+      onOffered ? (service) => onOffered(run, service) : undefined,
+    );
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ testedService, next: CARD_SHOWN }) }],
+    };
   },
 });
 
 export interface RequirementTestSetupDependencies {
   services: Pick<ApiClientSet['services'], 'listServices'>;
   platform: PlatformMcpForwarder;
-  /** Shared across Run instances so an idle eviction cannot lose a pending confirmation. */
-  confirmations: Map<string, AcceptedSetup>;
+  /** Shown cards waiting for an answer, kept across CLI restarts. */
+  questions: PendingQuestionStore;
 }
 
-export class RequirementTestSetup {
-  private pending: PendingSetup | undefined;
+/** The Run a setup card answer is applied to. */
+type AnsweringRun = Pick<
+  Run,
+  'organizationId' | 'projectId' | 'mcpSessionContext' | 'recordProposal' | 'admitQuestionAnswer'
+>;
 
+/** Answers being applied, so a repeated delivery waits instead of applying them twice. */
+const applying = new Map<string, Promise<void>>();
+
+export class RequirementTestSetup {
   constructor(
     private readonly dependencies: RequirementTestSetupDependencies,
-    private readonly poster: Pick<
-      MessagePoster,
-      'createOutOfBand' | 'complete' | 'completeConfirmed'
-    >,
+    private readonly poster: Pick<MessagePoster, 'createOutOfBand' | 'completeConfirmed'>,
     private readonly logger: ServerLogger,
     private readonly runId: string,
   ) {}
 
-  accept(input: { requestId: string; idempotencyToken: string; answers: Record<string, string> }) {
-    const { requestId, idempotencyToken } = input;
-    const accepted = this.dependencies.confirmations.get(requestId);
-    if (accepted?.runId === this.runId) {
-      if (accepted.idempotencyToken !== idempotencyToken) {
-        return { outcome: 'stale', reason: 'test_setup_token_mismatch' } as const;
-      }
-      void this.confirmAnswer(requestId, accepted);
-      return { outcome: 'duplicate' } as const;
-    }
-
-    const pending = this.pending;
-    if (pending?.payload.requestId !== requestId) {
-      return { outcome: 'stale', reason: 'test_setup_request_not_pending' } as const;
-    }
-    if (pending.payload.idempotencyToken !== idempotencyToken) {
-      return { outcome: 'stale', reason: 'test_setup_token_mismatch' } as const;
-    }
-    const answer = setupAnswer.safeParse(input.answers);
-    if (
-      !answer.success ||
-      (answer.data.choice === RequirementTestSetupChoice.Existing &&
-        !pending.payload.services.some(({ id }) => id === input.answers['testingServiceId']))
-    ) {
-      return { outcome: 'failed', reason: 'invalid_test_setup_answer' } as const;
-    }
-
-    const confirmation = { runId: this.runId, idempotencyToken, answer: answer.data };
-    this.dependencies.confirmations.set(requestId, confirmation);
-    this.pending = undefined;
-    pending.resolve(confirmation);
-    return { outcome: 'delivered' } as const;
-  }
-
+  /**
+   * Shows the setup card and returns without waiting for an answer. The card stays answerable
+   * until the person answers it; their answer starts the agent's next turn.
+   */
   async offer(
     run: Pick<
       Run,
-      | 'providerSessionId'
-      | 'provider'
-      | 'organizationId'
-      | 'projectId'
-      | 'conversationId'
-      | 'observeProviderPhase'
+      'providerSessionId' | 'provider' | 'organizationId' | 'projectId' | 'conversationId'
     > & {
-      activeTurn: Pick<
-        NonNullable<Run['activeTurn']>,
-        'abortSignal' | 'recordCreatedProposal'
-      > | null;
+      activeTurn: Pick<NonNullable<Run['activeTurn']>, 'abortSignal'> | null;
     },
     serviceId: string,
     targetEntityId: string,
-    context: McpSessionContext,
-  ) {
+    onOffered?: (testedService: RequirementTestSetupService) => Promise<void>,
+  ): Promise<{ testedService: RequirementTestSetupService }> {
     const turn = run.activeTurn;
     const sessionId = run.providerSessionId;
     if (!turn || !sessionId) {
@@ -197,133 +161,180 @@ export class RequirementTestSetup {
     if (!testedService) {
       throw new Error('The Service under test was not found in this project.');
     }
-    signal.throwIfAborted();
-    if (this.pending) {
-      throw new Error('This conversation already has a test setup question awaiting an answer.');
-    }
 
-    const requestId = TEST_SETUP_REQUEST_PREFIX + randomUUID();
-    const payload: RequirementTestSetupPayload = {
+    signal.throwIfAborted();
+    await onOffered?.(testedService);
+    signal.throwIfAborted();
+
+    const question: PendingTestSetupQuestion = {
+      kind: 'test_setup',
+      targetEntityId,
       testedService,
       services,
-      requestId,
-      agentType: run.provider,
       sessionId,
-      idempotencyToken: randomUUID(),
+      agentType: run.provider,
     };
-    let resolve!: PendingSetup['resolve'];
-    const promise = new Promise<AcceptedSetup | undefined>((settle) => {
-      resolve = settle;
+    const requestId = TEST_SETUP_REQUEST_PREFIX + randomUUID();
+    const idempotencyToken = randomUUID();
+    const messageId = await this.poster.createOutOfBand({
+      organizationId,
+      projectId,
+      conversationId,
+      dto: {
+        type: MessageType.System,
+        status: MessageStatus.Open,
+        projectId: toOpenApiProjectId(projectId),
+        data: cardData(cardPayload(requestId, idempotencyToken, question)),
+      },
+      stamp: null,
     });
-    const pending = { payload, resolve };
-    this.pending = pending;
-    const abort = () => resolve(undefined);
-    signal.addEventListener('abort', abort, { once: true });
-    const systemData = (value: RequirementTestSetupPayload) => ({
-      type: SystemMessageDataTypeEnum.Questions,
-      response: `Where do tests for ${testedService.name} live?`,
-      ragEnabled: false,
-      detectedIntent: 'requirement_test_setup',
-      intentConfidence: 1,
-      triggerNotification: true,
-      uiElements: [
-        {
-          id: requestId,
-          type: ExtendedUIFieldType.RequirementTestSetup,
-          label: 'Test setup',
-          payload: value,
-        },
-      ],
+    await this.dependencies.questions.save({
+      version: 1,
+      requestId,
+      runId: this.runId,
+      idempotencyToken,
+      messageId,
+      askedAt: new Date().toISOString(),
+      question,
     });
-
-    try {
-      const messageId = await this.poster.createOutOfBand({
-        organizationId,
-        projectId,
-        conversationId,
-        dto: {
-          type: MessageType.System,
-          status: MessageStatus.Open,
-          projectId: toOpenApiProjectId(projectId),
-          data: systemData(payload),
-        },
-        stamp: null,
-      });
-      if (this.pending === pending && !signal.aborted) {
-        run.observeProviderPhase('awaiting_approval');
-      }
-      const accepted = await promise;
-      const answer = accepted?.answer;
-      let proposalId: string | undefined;
-      let proposalError: string | undefined;
-      if (answer?.choice === RequirementTestSetupChoice.Existing && !signal.aborted) {
-        try {
-          proposalId = await this.propose(context, targetEntityId, serviceId, answer, signal);
-          turn.recordCreatedProposal(proposalId);
-        } catch (error) {
-          proposalError = error instanceof Error ? error.message : String(error);
-          this.logger.error('test_setup.proposal_failed', { requestId, reason: proposalError });
-        }
-      }
-      const testingService =
-        answer?.choice === RequirementTestSetupChoice.Existing
-          ? services.find(({ id }) => id === answer.testingServiceId)
-          : undefined;
-      const setupGuide =
-        answer?.choice === RequirementTestSetupChoice.NeedsSetup
-          ? buildTestSetupGuide(testedService.name)
-          : undefined;
-      const update = {
-        status: MessageStatus.Completed,
-        data: systemData({
-          ...payload,
-          ...(answer ? { answer } : {}),
-          ...(proposalId ? { proposalId } : {}),
-          ...(setupGuide ? { setupGuide } : {}),
-        }),
-      };
-      if (accepted) {
-        accepted.confirm = () =>
-          this.poster.completeConfirmed(organizationId, projectId, messageId, update);
-        void this.confirmAnswer(requestId, accepted);
-      } else {
-        await this.poster.complete(organizationId, projectId, messageId, update, null);
-      }
-      signal.throwIfAborted();
-      return {
-        ...answer,
-        testedService,
-        ...(testingService ? { testingService } : {}),
-        proposalId,
-        proposalError,
-        ...(setupGuide ? { setupGuide, nextStep: NEEDS_SETUP_NEXT_STEP } : {}),
-      };
-    } finally {
-      signal.removeEventListener('abort', abort);
-      if (this.pending === pending) {
-        this.pending = undefined;
-      }
-    }
+    this.logger.info('test_setup.card_shown', {
+      requestId,
+      runId: this.runId,
+      testedServiceId: testedService.id,
+    });
+    return { testedService };
   }
 
-  private async confirmAnswer(requestId: string, accepted: AcceptedSetup): Promise<void> {
-    const confirm = accepted.confirm;
-    if (!confirm) {
+  /**
+   * Accepts an answer to a card this Run showed, at any time after it was shown. Records it,
+   * then closes the card and starts the agent's next turn with it.
+   */
+  async accept(run: AnsweringRun, input: QuestionAnswerInput): Promise<QuestionAcceptance> {
+    const { requestId, idempotencyToken } = input;
+    const saved = await this.dependencies.questions.read(requestId).catch((error: unknown) => {
+      this.logger.error('test_setup.question_unreadable', { requestId, runId: this.runId, error });
+      return undefined;
+    });
+    if (saved === undefined) {
+      return { outcome: 'failed', reason: 'test_setup_question_unreadable' };
+    }
+    if (saved?.runId !== this.runId || saved.question.kind !== 'test_setup') {
+      return { outcome: 'stale', reason: 'test_setup_request_not_pending' };
+    }
+    if (saved.idempotencyToken !== idempotencyToken) {
+      return { outcome: 'stale', reason: 'test_setup_token_mismatch' };
+    }
+    if (saved.answer) {
+      // A repeated delivery finishes whatever the first one could not.
+      void this.apply(run, saved, input.userId);
+      return { outcome: 'duplicate' };
+    }
+
+    if (!isValidAnswer(saved.question, input.answers)) {
+      return { outcome: 'failed', reason: 'invalid_test_setup_answer' };
+    }
+
+    const answer = { answers: input.answers, answeredAt: new Date().toISOString() };
+    const answered = await this.dependencies.questions.update(requestId, (current) =>
+      current?.answer ? current : { ...(current ?? saved), answer },
+    );
+    void this.apply(run, answered, input.userId);
+    // Only the delivery whose answer was saved is the first; a racing one finds it already set.
+    return answered.answer === answer ? { outcome: 'delivered' } : { outcome: 'duplicate' };
+  }
+
+  /** Applies a recorded answer once, step by step, so a retry resumes where it stopped. */
+  private apply(run: AnsweringRun, record: PendingQuestion, userId: string): Promise<void> {
+    const inFlight = applying.get(record.requestId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const work = this.applySteps(run, record, userId)
+      .catch((error: unknown) => {
+        this.logger.error('test_setup.answer_apply_failed', {
+          requestId: record.requestId,
+          runId: this.runId,
+          error,
+        });
+      })
+      .finally(() => applying.delete(record.requestId));
+    applying.set(record.requestId, work);
+    return work;
+  }
+
+  private async applySteps(
+    run: AnsweringRun,
+    initial: PendingQuestion,
+    userId: string,
+  ): Promise<void> {
+    const { questions } = this.dependencies;
+    let record = initial;
+    const { question } = record;
+    const answer = setupAnswer.parse(record.answer?.answers);
+    if (question.kind !== 'test_setup') {
       return;
     }
 
-    delete accepted.confirm;
-    try {
-      await confirm();
-      this.dependencies.confirmations.delete(requestId);
-    } catch (error) {
-      accepted.confirm = confirm;
-      this.logger.error('test_setup.message_completion_failed', {
-        requestId,
-        runId: this.runId,
-        error,
-      });
+    if (
+      answer.choice === RequirementTestSetupChoice.Existing &&
+      !record.proposalId &&
+      !record.proposalError
+    ) {
+      const proposal = await this.propose(run.mcpSessionContext(), question, answer).then(
+        (proposalId) => ({ proposalId }),
+        (error: unknown) => {
+          const proposalError = error instanceof Error ? error.message : String(error);
+          this.logger.error('test_setup.proposal_failed', {
+            requestId: record.requestId,
+            reason: proposalError,
+          });
+          return { proposalError };
+        },
+      );
+      if ('proposalId' in proposal) {
+        run.recordProposal(proposal.proposalId);
+      }
+      record = await questions.update(record.requestId, (current) => ({
+        ...(current ?? record),
+        ...proposal,
+      }));
     }
+
+    const testingService =
+      answer.choice === RequirementTestSetupChoice.Existing
+        ? question.services.find(({ id }) => id === answer.testingServiceId)
+        : undefined;
+    const setupGuide =
+      answer.choice === RequirementTestSetupChoice.NeedsSetup
+        ? buildTestSetupGuide(question.testedService.name)
+        : undefined;
+
+    await closeQuestionCard(
+      { questions, poster: this.poster, logger: this.logger },
+      run,
+      record,
+      cardData({
+        ...cardPayload(record.requestId, record.idempotencyToken, question),
+        answer,
+        ...(record.proposalId ? { proposalId: record.proposalId } : {}),
+        ...(setupGuide ? { setupGuide } : {}),
+      }),
+    );
+
+    const result = {
+      ...answer,
+      testedService: question.testedService,
+      ...(testingService ? { testingService } : {}),
+      ...(record.proposalId ? { proposalId: record.proposalId } : {}),
+      ...(record.proposalError ? { proposalError: record.proposalError } : {}),
+      ...(setupGuide ? { setupGuide, nextStep: NEEDS_SETUP_NEXT_STEP } : {}),
+    };
+    await run.admitQuestionAnswer({
+      requestId: record.requestId,
+      userId,
+      userMessage: `I answered your test setup question about ${question.testedService.name}:\n\n${JSON.stringify(result)}`,
+    });
   }
 
   private async readServices(organizationId: string, projectId: string, signal: AbortSignal) {
@@ -358,10 +369,8 @@ export class RequirementTestSetup {
 
   private async propose(
     context: McpSessionContext,
-    targetEntityId: string,
-    serviceId: string,
+    question: PendingTestSetupQuestion,
     answer: z.infer<typeof existingAnswer>,
-    signal: AbortSignal,
   ) {
     const guidance = await this.call(context, 'get_authoring_guidance', {});
     const { authoringRootProof } = z
@@ -372,16 +381,15 @@ export class RequirementTestSetup {
     const relationship = {
       op: 'relationship.create',
       ref: { refType: 'temporary', tempId: 'tested-by' },
-      source: { refType: 'existing', id: serviceId },
+      source: { refType: 'existing', id: question.testedService.id },
       sourceEntityType: 'SERVICE',
       target: { refType: 'existing', id: answer.testingServiceId },
       targetEntityType: 'SERVICE',
       edgeType: 'TESTED_BY',
       reasoning: answer.description,
     } satisfies WorkItemMetaRelationshipCreateOperation;
-    signal.throwIfAborted();
     const response = await this.call(context, 'edit_work_item', {
-      targetEntityId,
+      targetEntityId: question.targetEntityId,
       authoringRootProof,
       eli5: 'Record which Service owns the tests and how they run.',
       operations: [relationship],
@@ -403,3 +411,33 @@ export class RequirementTestSetup {
     return proposalId;
   }
 }
+
+const cardPayload = (
+  requestId: string,
+  idempotencyToken: string,
+  { testedService, services, sessionId, agentType }: PendingTestSetupQuestion,
+): RequirementTestSetupPayload => ({
+  testedService,
+  services,
+  requestId,
+  agentType,
+  sessionId,
+  idempotencyToken,
+});
+
+const cardData = (payload: RequirementTestSetupPayload) => ({
+  type: SystemMessageDataTypeEnum.Questions,
+  response: `Where do tests for ${payload.testedService.name} live?`,
+  ragEnabled: false,
+  detectedIntent: 'requirement_test_setup',
+  intentConfidence: 1,
+  triggerNotification: true,
+  uiElements: [
+    {
+      id: payload.requestId,
+      type: ExtendedUIFieldType.RequirementTestSetup,
+      label: 'Test setup',
+      payload,
+    },
+  ],
+});

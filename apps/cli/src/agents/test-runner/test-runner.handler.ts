@@ -10,14 +10,15 @@ import {
 import {
   ReportAudience,
   ReportType,
-  RequirementTestSetupChoice,
+  type RequirementTestSetupService,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from '../../server/logger';
 import type { PromptTypeHandler } from '../prompt-type-handler';
 import { codingWorktreeAttachGuidance } from '../prompts/common';
 import { requestAgentSessionServiceScopeTool } from '../service-scope-request/service-scope-tool';
 import { requestAgentSessionWorktreeAttachTool } from '../worktree-attach-request/worktree-attach-tool';
-import { offerTestSetupTool, type TestSetupAnswered } from '../test-setup/test-setup';
+import { offerTestSetupTool } from '../test-setup/test-setup';
+import type { Run } from '../../run/run';
 import { askTestRunnerQuestionTool } from './ask-test-runner-question-tool';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import {
@@ -100,29 +101,37 @@ const readLinkedServiceIds = async (
   }
 };
 
-/** Every answer to the setup card leaves this run unable to start, so its result is Setup needed. */
-const describeSetupNeeded = ({
-  choice,
-  testedService,
-  testingService,
-  proposalId,
-}: TestSetupAnswered): string => {
-  const missing = `No Service is recorded as testing ${testedService.name}.`;
-  if (choice === RequirementTestSetupChoice.NeedsSetup) {
-    return `No Service is recorded as testing ${testedService.name}, and tests for it still need setting up.`;
+const describeMissingTester = (testedService: RequirementTestSetupService): string =>
+  `No Service is recorded as testing ${testedService.name}.`;
+
+/**
+ * The Test run a tool call belongs to. Found from the Run rather than the turn, because a later
+ * turn, such as the one a setup answer starts, carries the person's reply instead of the Test.
+ */
+const testRunIdOf = (run: Pick<Run, 'session'> | null | undefined): string => {
+  if (!run) {
+    throw new Error('Test results require an active Run.');
   }
-  if (choice === RequirementTestSetupChoice.Existing && testingService && proposalId) {
-    return `${missing} A proposal to record ${testingService.name} as testing it is waiting for review; approve it and run the Test again.`;
-  }
-  return missing;
+  return run.session.agentic_session_id;
 };
 
+/** This run's saved Test progress. */
+export async function readTestRun(run: Pick<Run, 'session'> | null | undefined) {
+  const runId = testRunIdOf(run);
+  const progress = await testRunProgress.read(runId);
+  if (!progress) {
+    throw new Error('Test result submission requires a prepared Test run.');
+  }
+  return { runId, progress };
+}
+
 const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
+  // Nothing tests the Service once the card is shown, so the result is Setup needed whether or
+  // not the person ever answers.
   offerTestSetupTool(
-    (run) => readPreparedTest(run.activeTurn?.payload).progress.test.testId,
-    async (run, answered) => {
-      const { runId } = readPreparedTest(run.activeTurn?.payload);
-      await testRunProgress.markSetupNeeded(runId, describeSetupNeeded(answered));
+    async (run) => (await readTestRun(run)).progress.test.testId,
+    async (run, testedService) => {
+      await testRunProgress.markSetupNeeded(testRunIdOf(run), describeMissingTester(testedService));
     },
   ),
   requestAgentSessionServiceScopeTool,
@@ -135,7 +144,7 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
       'Before running the Test, copy its full written steps in order into separate checklist entries. Returns the fixed check IDs, including the expected outcome.',
     inputSchema: z.toJSONSchema(testChecklistInput),
     async execute(ctx) {
-      const { runId } = readPreparedTest(ctx.run?.activeTurn?.payload);
+      const runId = testRunIdOf(ctx.run);
       const { steps } = testChecklistInput.parse(ctx.args);
       const { checklist } = await testRunProgress.register(runId, steps);
       return { content: [{ type: 'text', text: JSON.stringify(checklist) }] };
@@ -148,7 +157,7 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
       'Save the observed outcome for one registered check, including the final assertion. Use the exact check ID returned by register_test_checklist.',
     inputSchema: z.toJSONSchema(testCheckResult),
     async execute(ctx) {
-      const { runId } = readPreparedTest(ctx.run?.activeTurn?.payload);
+      const runId = testRunIdOf(ctx.run);
       const result = testCheckResult.parse(ctx.args);
       await testRunProgress.record(runId, result);
       return { content: [{ type: 'text', text: `Recorded ${result.checkId}.` }] };
@@ -319,12 +328,12 @@ Run this one Test and verify its written expected outcome with the test runner t
 
 1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed.
 2. The tested-by relationships recorded for the listed Services are below. Each names a Service that holds tests for another, possibly the same Service, and its description says what those tests are and how they run, including the runner (Playwright, Cypress, Vitest or any other). For a Service the Test checks that is not listed, read what tests it with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call).
-3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner, then continue the run with the answer.
+3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose.
 4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration, authentication and fixtures. Do not search or use other repositories. The run is given only the Services it is expected to need; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. If it is still not admitted, record a failure naming it.
 
-When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once so the person can record what tests it. Whatever they answer, Hey Hey fixes this run's result as Setup needed with a reason naming the Service. Call \`create_report\` straight away, with failureReason null and an empty evidence array, to save it. If they chose an existing Service, mention the proposal they created so they can approve it and run the Test again. Never record a pass for this Test in this run.
+When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once so the person can record what tests it. From the moment the question is shown, Hey Hey fixes this run's result as Setup needed with a reason naming the Service. Then call \`create_report\` straight away, with failureReason null and an empty evidence array, to save it, and finish your turn: the person may answer much later. Never record a pass for this Test in this run.
 
-When they answer that tests still need setting up, the result includes the setup steps they can see and a \`nextStep\`. After saving the report, follow \`nextStep\`: offer help in your closing message, and keep helping in later messages if they accept. Help setting up a runner happens only in the repository of the Service they choose to hold the tests. If that Service is not admitted, call \`request_agent_session_service_scope\` with its ID and wait for the decision before touching it. Change files there only when the person asks you to. Once a runner exists, offer to record that this Service tests the one being checked by calling \`offer_requirement_test_setup\` again, so they can choose it and review the proposal.
+Their answer arrives as your next message. If they chose an existing Service, mention the proposal it created so they can approve it and run the Test again. When they answer that tests still need setting up, the answer includes the setup steps they can see and a \`nextStep\`; follow it, and keep helping in later messages if they accept. Help setting up a runner happens only in the repository of the Service they choose to hold the tests. If that Service is not admitted, call \`request_agent_session_service_scope\` with its ID and wait for the decision before touching it. Change files there only when the person asks you to. Once a runner exists, offer to record that this Service tests the one being checked by calling \`offer_requirement_test_setup\` again, so they can choose it and review the proposal.
 
 When the chosen relationship cannot be used before any check runs, for example its runner is not installed, the application is not reachable or sign-in fails, the result is Setup needed, not a failure. Do not record any check. Call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the testing Service, the relationship's description and exactly what is missing, so the person can fix the setup or correct the relationship. Once any check has run, the result is a pass or a failure: use failureReason instead.
 

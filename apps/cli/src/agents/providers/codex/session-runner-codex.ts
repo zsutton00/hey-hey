@@ -73,7 +73,10 @@ import type { OAuthClient } from '../../../auth/index';
 import type { LocalContextData } from '../../../shared/agent-bridge-contract/contract';
 import type { ProviderPhase } from '../../../run/types';
 import type { SubmissionToolRegistry } from '../../submission-tools/registry';
-import { buildSubmissionToolsMcpConfig } from '../../submission-tools/mcp-config';
+import {
+  buildSubmissionToolsMcpConfig,
+  longestSubmissionToolDurationMs,
+} from '../../submission-tools/mcp-config';
 import type { LocalAgentEndpoint } from '../../../server/local-base-url';
 import { buildMcpServerConfig, resolveHintPromptAccess } from '../../mcp-server-config';
 import { buildPlatformMcpProxyMcpConfig } from '../../platform-mcp-proxy/mcp-config';
@@ -1858,15 +1861,12 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
         });
         // Codex applies one tool timeout per MCP server (60s by default), so a
         // long-running submission tool raises it for the whole server.
-        const longestToolDurationMs = Math.max(
-          0,
-          ...runRegistration.tools.map((tool) => tool.maxDurationMs ?? 0),
-        );
+        const longestToolDurationMs = longestSubmissionToolDurationMs(runRegistration.tools);
         submissionToolsConfig = {
           mcp_servers: {
             [submissionConfig.serverName]: {
               url: submissionConfig.serverEntry.url,
-              ...(longestToolDurationMs > 0
+              ...(longestToolDurationMs !== null
                 ? { tool_timeout_sec: Math.ceil(longestToolDurationMs / 1000) }
                 : {}),
               ...(largeToolResults ? toCodexLargeResultToolsConfig(activeSubmissionToolNames) : {}),

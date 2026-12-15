@@ -246,6 +246,52 @@ createInterface({ input: process.stdin }).on("line", () => {
     }
   });
 
+  // Claude ends MCP tool calls after 60 seconds unless MCP_TOOL_TIMEOUT is raised; a per-server
+  // timeout in --mcp-config is ignored. A user's longer setting is kept.
+  it.each([
+    ['no user setting', undefined, '3600000'],
+    ['a shorter user setting', '120000', '3600000'],
+    ['a longer user setting', '7200000', '7200000'],
+  ])(
+    'raises the MCP tool-call timeout for tools that wait, with %s',
+    async (_name, userTimeout, expected) => {
+      if (userTimeout === undefined) {
+        vi.stubEnv('MCP_TOOL_TIMEOUT', undefined);
+      } else {
+        vi.stubEnv('MCP_TOOL_TIMEOUT', userTimeout);
+      }
+      const recordDirectory = mkdtempSync(join(tmpdir(), 'claude-mcp-timeout-'));
+      tempDirs.push(recordDirectory);
+      const recordPath = join(recordDirectory, 'env.json');
+      const providerPath = createMockScript(`
+import { createInterface } from "node:readline";
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({ MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT ?? null }));
+createInterface({ input: process.stdin }).on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "s" }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, session_id: "s" }) + "\\n");
+});
+`);
+      const client = new ClaudeCodeSdkClient();
+      client.setCommand(providerPath);
+
+      try {
+        await client.startSession({
+          fastMode: false,
+          prompt: 'go',
+          cwd: process.cwd(),
+          mcpToolTimeoutMs: 60 * 60 * 1000,
+        });
+        const seen = JSON.parse(readFileSync(recordPath, 'utf8')) as Record<string, string | null>;
+
+        expect(seen['MCP_TOOL_TIMEOUT']).toBe(expected);
+      } finally {
+        await client.disconnect();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('can be instantiated', () => {
     const client = new ClaudeCodeSdkClient();
     expect(client.getSessionId()).toBeNull();

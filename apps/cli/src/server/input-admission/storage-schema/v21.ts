@@ -624,6 +624,15 @@ const storedRunFollowUpPayloadV21Schema = z.discriminatedUnion('origin', [
       userMessage: z.string().optional(),
     }),
   }),
+  z.object({
+    kind: z.literal('run_follow_up'),
+    origin: z.literal('question_answer'),
+    requestId: z.string().min(1),
+    agentInput: z.object({
+      promptType: z.literal('coding_freeform'),
+      userMessage: z.string().min(1),
+    }),
+  }),
 ]);
 
 const storedInputKindV21Schema = z.enum(['trigger_frame', 'session_message', 'run_follow_up']);

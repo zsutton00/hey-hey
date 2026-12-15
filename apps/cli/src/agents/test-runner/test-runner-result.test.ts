@@ -16,7 +16,7 @@ import { MessagePoster } from '../../run/message-poster';
 import type { MessagePosterApiClient } from '../../run/types';
 import { createTestRun, createTestSession } from '../../run/run.test-support';
 import { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
-import type { RequirementTestSetupPayload } from '@hey-hey/contracts/api/models';
+import { PendingQuestionStore } from '../../run/pending-question-store';
 import { Turn } from '../../turn/turn';
 import { NOOP_LOGGER } from '../../server/logger';
 import type { RunCreatePayloadTestRunner } from '@hey-hey/contracts/agent-bridge';
@@ -446,20 +446,9 @@ it.each([
   },
 );
 
-it.each([
-  { answer: 'needs_setup', answers: { choice: 'needs_setup' } },
-  { answer: 'skipped', answers: { choice: 'skipped' } },
-  {
-    answer: 'existing',
-    answers: {
-      choice: 'existing',
-      testingServiceId: '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1',
-      description: 'Playwright end-to-end tests.',
-    },
-  },
-])(
-  'records Setup needed with its reason for a $answer answer to the setup card',
-  async ({ answers }) => {
+it.each(['the turn that showed the setup card', 'the turn the answer starts'])(
+  'records Setup needed from the moment the setup card is shown, saved in %s',
+  async (savedIn) => {
     storage = await mkdtemp(join(tmpdir(), 'heyhey-test-setup-needed-'));
     vi.stubEnv('HEYHEY_SESSION_DIR', storage);
     const billingId = '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1';
@@ -484,7 +473,7 @@ it.each([
       {
         poster,
         requirementTestSetup: {
-          confirmations: new Map(),
+          questions: new PendingQuestionStore(() => storage!),
           platform: new PlatformMcpForwarder({
             oauthClient: createTestOAuthClient(),
             endpointUrl: 'https://platform.example/mcp',
@@ -561,41 +550,38 @@ it.each([
       { promptType: 'test_runner', testRun: { targetItemId: test.testId } },
       config,
     );
-    run.setActiveTurn(
-      new Turn({
-        turnId: 'setup-turn',
-        runId: run.runId,
-        handler: testRunnerHandler,
-        payload: prepared.payload,
-        resolvedPrompt: testRunnerHandler.buildPrompt(prepared.payload),
-        externalAgentNodeId: null,
-        triggerMessageId: null,
-        runner: { run: async () => {} },
-        platformMcpProxy: null,
-        abortController: new AbortController(),
-        logger: NOOP_LOGGER,
-        owner: run,
-        effectiveRole: 'implementation',
-        effectiveModel: null,
-        effectiveReasoningEffort: null,
-      }),
-    );
+    const startTurn = (turnId: string, payload: object, resolvedPrompt: string) =>
+      run.setActiveTurn(
+        new Turn({
+          turnId,
+          runId: run.runId,
+          handler: testRunnerHandler,
+          payload,
+          resolvedPrompt,
+          externalAgentNodeId: null,
+          triggerMessageId: null,
+          runner: { run: async () => {} },
+          platformMcpProxy: null,
+          abortController: new AbortController(),
+          logger: NOOP_LOGGER,
+          owner: run,
+          effectiveRole: 'implementation',
+          effectiveModel: null,
+          effectiveReasoningEffort: null,
+        }),
+      );
+    startTurn('setup-turn', prepared.payload, testRunnerHandler.buildPrompt(prepared.payload));
 
     const offer = testRunnerHandler.submissionTools.find(
       (tool) => tool.name === 'offer_requirement_test_setup',
     );
-    const offered = offer!.execute({ run, runId: run.runId, args: { serviceId: billingId } });
-    await vi.waitFor(() => expect(posted).toHaveBeenCalled());
-    const card = posted.mock.calls[0]![0].dto.data?.uiElements?.[0]
-      ?.payload as RequirementTestSetupPayload;
-    expect(
-      run.requirementTestSetup!.accept({
-        requestId: card.requestId,
-        idempotencyToken: card.idempotencyToken,
-        answers,
-      }),
-    ).toEqual({ outcome: 'delivered' });
-    await offered;
+    await offer!.execute({ run, runId: run.runId, args: { serviceId: billingId } });
+    expect(posted).toHaveBeenCalledOnce();
+
+    if (savedIn === 'the turn the answer starts') {
+      // That turn carries the person's reply, not the prepared Test.
+      startTurn('answer-turn', { promptType: 'coding_freeform', userMessage: 'I answered.' }, '');
+    }
 
     // The agent submits an ordinary conclusion; the result fixed at the card wins.
     const proxy = makeCreateReportProxy();
@@ -622,6 +608,7 @@ it.each([
       reportType: 'MONITOR_NODE_RESULT',
       payload: { nodeId: test.testId, outcome: 'SETUP_NEEDED', reason },
     });
+    run.activeTurn?.abort();
   },
 );
 

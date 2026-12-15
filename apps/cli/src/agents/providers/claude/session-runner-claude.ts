@@ -70,7 +70,10 @@ import { buildPlatformMcpProxyMcpConfig } from '../../platform-mcp-proxy/mcp-con
 import type { LocalAgentEndpoint } from '../../../server/local-base-url';
 import type { SubmissionToolRegistry } from '../../submission-tools/registry';
 import type { ProviderPhase } from '../../../run/types';
-import { buildSubmissionToolsMcpConfig } from '../../submission-tools/mcp-config';
+import {
+  buildSubmissionToolsMcpConfig,
+  longestSubmissionToolDurationMs,
+} from '../../submission-tools/mcp-config';
 import { buildPlatformSystemPrompt } from '../../prompts/common';
 import {
   readSessionStartContext,
@@ -1871,6 +1874,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       let allowedTools: string[] | undefined;
       let platformAllowedTools: readonly string[] | undefined;
       let activeSubmissionToolNames: readonly string[] | undefined;
+      let mcpToolTimeoutMs: number | null = null;
       let browserAllowedTools: readonly string[] | undefined;
       const researchBuiltinTools = repositoryResearch
         ? resolveClaudeRepositoryResearchTools(repositoryResearch.delegation)
@@ -1978,6 +1982,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           allowedTools = [...(allowedTools ?? []), ...submissionConfig.allowedTools];
           activeSubmissionToolNames =
             runRegistration.activeToolNames ?? runRegistration.tools.map((tool) => tool.name);
+          mcpToolTimeoutMs = longestSubmissionToolDurationMs(runRegistration.tools);
           requestContext.log(
             this.logger,
             'debug',
@@ -1987,6 +1992,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               sessionId: session.agentic_session_id,
               toolCount: runRegistration.tools.length,
               allowedTools: submissionConfig.allowedTools,
+              mcpToolTimeoutMs,
             },
           );
         } else if (runRegistration && cliBaseUrl === null) {
@@ -2219,6 +2225,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               : {}),
             ...(leanMode ? { strictMcpConfig: true } : {}),
             ...(mcpServers ? { mcpServers } : {}),
+            ...(mcpToolTimeoutMs === null ? {} : { mcpToolTimeoutMs }),
             ...(allowedTools ? { allowedTools } : {}),
             ...(resolvedBuiltins === undefined ? {} : { builtinTools: resolvedBuiltins }),
             ...((model ?? session.model) ? { model: (model ?? session.model) as string } : {}),

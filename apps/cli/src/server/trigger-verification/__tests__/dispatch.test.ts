@@ -2782,6 +2782,7 @@ describe('createTestRouter', () => {
     // Saves the kickoff it was launched with and waits, so the saved position shows it.
     const launchRecordingWorkflow: ConversationWorkflowDefinition = {
       workflowType: WorkflowName.FeatureSync,
+      decisionAnswers: {},
       machine: conversationWorkflowSetup.createMachine({
         context: {},
         initial: 'starting',
@@ -2953,6 +2954,7 @@ describe('createTestRouter', () => {
     // Waits at a review; APPROVED moves on, DISMISSED finishes it, and a text reply is kept as a reference.
     const reviewWorkflow: ConversationWorkflowDefinition = {
       workflowType: WorkflowName.FeatureSync,
+      decisionAnswers: {},
       machine: conversationWorkflowSetup.createMachine({
         context: {},
         initial: 'starting',
@@ -4597,6 +4599,7 @@ describe('TriggerFrameRouter trigger.control question_answer', () => {
       requestId: 'claude_question_1',
       idempotencyToken: 'idem-q-1',
       answers: { 'Which colour?': 'Teal' },
+      userId: 'u-1',
     });
   });
 

@@ -133,6 +133,7 @@ import {
 import { ToolQuestion } from './tool-question';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
 import type { McpSessionContext } from '../agents/mcp-server-config';
+import { pendingQuestions, type QuestionAnswerInput } from './pending-question-store';
 import type { RepoMappingStore } from '../repo/index';
 import { KeyPairStore } from '../credentials/keypair';
 import type { RunStore } from '../run-store/run-store';
@@ -151,7 +152,10 @@ import type {
   CommitOutcomeMarker,
   ImplementationReadinessDisposition,
 } from '@hey-hey/contracts/api/models';
-import { CommitOutcomeMarkerStatusEnum } from '@hey-hey/contracts/api/models';
+import {
+  CommitOutcomeMarkerStatusEnum,
+  type RequirementTestSetupService,
+} from '@hey-hey/contracts/api/models';
 import {
   MessageType,
   MessageStatus,
@@ -1027,7 +1031,10 @@ export class Run {
     this.requirementTestSetup = testSetup
       ? new RequirementTestSetup(testSetup, this.poster, collaborators.logger, this.runId)
       : undefined;
-    this.toolQuestion = new ToolQuestion({ poster: this.poster, logger: collaborators.logger });
+    this.toolQuestion = new ToolQuestion(
+      { poster: this.poster, logger: collaborators.logger },
+      testSetup?.questions ?? pendingQuestions,
+    );
     this.submissionActionPoster = new SubmissionActionPoster(this.poster);
     this.broadcaster = collaborators.broadcaster;
     const sessionReviewReportReader = collaborators.handlerDeps.sessionReviewReportReader;
@@ -2835,20 +2842,67 @@ export class Run {
     this.permissionRequestMessages.set(requestId, entry);
   }
 
-  async offerRequirementTestSetup(serviceId: string, targetId: string) {
+  async offerRequirementTestSetup(
+    serviceId: string,
+    targetId: string,
+    onOffered?: (testedService: RequirementTestSetupService) => Promise<void>,
+  ) {
     if (!this.requirementTestSetup) {
       throw new Error('Test setup is unavailable in this Run.');
     }
-    const outcome = await this.requirementTestSetup.offer(
-      this,
-      serviceId,
-      targetId,
-      buildRunMcpSessionContext(this.session),
-    );
-    if (outcome.proposalId) {
-      this.proposalTracker.record(outcome.proposalId);
+    return this.requirementTestSetup.offer(this, serviceId, targetId, onOffered);
+  }
+
+  /** Accepts a person's answer to a test setup card this Run showed. */
+  answerRequirementTestSetup(input: QuestionAnswerInput) {
+    if (!this.requirementTestSetup) {
+      return Promise.resolve({ outcome: 'dropped', reason: 'test_setup_unavailable' } as const);
     }
-    return outcome;
+    return this.requirementTestSetup.accept(this, input);
+  }
+
+  /** The platform tools context for work done on this Run's behalf outside a Turn. */
+  mcpSessionContext(): McpSessionContext {
+    return buildRunMcpSessionContext(this.session);
+  }
+
+  /** Records a proposal created for this Run outside a Turn, such as from a question's answer. */
+  recordProposal(proposalId: string): void {
+    this.proposalTracker.record(proposalId);
+  }
+
+  /**
+   * Starts the agent's next turn with a person's answer to a question a Hey Hey tool showed. The
+   * answer arrives as an ordinary reply to the agent that owns the session. The question's ID is
+   * the admission key, so repeated deliveries and restarts start at most one turn.
+   */
+  async admitQuestionAnswer(input: {
+    requestId: string;
+    userId: string;
+    userMessage: string;
+  }): Promise<void> {
+    const { replayed } = await this.runFollowUpAdmission.admit({
+      stableKey: `question-answer:${input.requestId}`,
+      agentSessionId: this.agentSessionId,
+      runId: this.runId,
+      organizationId: this.organizationId,
+      projectId: this.projectId,
+      userId: input.userId,
+      payload: {
+        kind: 'run_follow_up',
+        origin: 'question_answer',
+        requestId: input.requestId,
+        agentInput: {
+          promptType: LocalPromptType.CodingFreeform,
+          userMessage: input.userMessage,
+        },
+      },
+    });
+    this.logger.info('local.run.question_answer.turn_admitted', {
+      runId: this.runId,
+      requestId: input.requestId,
+      replayed,
+    });
   }
 
   recordQuestionMessage(requestId: string, messageId: string, data: SystemMessageData): void {

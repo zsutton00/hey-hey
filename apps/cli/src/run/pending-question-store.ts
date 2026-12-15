@@ -1,0 +1,189 @@
+/**
+ * Questions a Hey Hey tool showed to the person, kept on disk until they are answered.
+ *
+ * Asking a question ends the agent's turn; the person's answer starts the next one. The answer can
+ * arrive at any time, including after the CLI restarts or the Run is cleared from memory, so
+ * everything needed to accept it and close the card is saved here. The answer's turn goes through
+ * the Run's durable follow-up queue, keyed by the question, so it starts at most once.
+ */
+
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod/v4';
+import { writeJsonFileAtomic } from '../agent-runtime/credentials/storage/fileUtils';
+import type { ServerLogger } from '../server/logger';
+import { MessageStatus, type SystemMessageData } from '../shared/api/index';
+import { resolveBaseDir } from '../session/paths';
+import type { MessagePoster } from './message-poster';
+
+const text = z.string().trim().min(1);
+const service = z.strictObject({ id: z.uuid(), name: z.string() });
+const agentType = z.enum(['claude', 'codex', 'opencode', 'antigravity']);
+
+const testSetupQuestion = z.strictObject({
+  kind: z.literal('test_setup'),
+  /** The work item a chosen testing Service is proposed on. */
+  targetEntityId: z.uuid(),
+  testedService: service,
+  services: z.array(service),
+  sessionId: text,
+  agentType,
+});
+
+const toolQuestion = z.strictObject({
+  kind: z.literal('tool_question'),
+  sessionId: text,
+  agentType,
+  question: z.strictObject({
+    question: text,
+    header: z.string(),
+    multiSelect: z.boolean(),
+    options: z.array(z.strictObject({ label: text, description: z.string() })).min(1),
+  }),
+});
+
+const pendingQuestion = z.strictObject({
+  version: z.literal(1),
+  requestId: text,
+  /** The Run that asked; only it accepts the answer. */
+  runId: text,
+  idempotencyToken: text,
+  /** The question card's message. */
+  messageId: text,
+  askedAt: z.iso.datetime({ offset: true }),
+  question: z.discriminatedUnion('kind', [testSetupQuestion, toolQuestion]),
+  /** Set once, by the first valid answer. Later deliveries are duplicates. */
+  answer: z
+    .strictObject({
+      answers: z.record(z.string(), z.string()),
+      answeredAt: z.iso.datetime({ offset: true }),
+    })
+    .optional(),
+  /** The tested-by proposal an existing-Service setup answer created. */
+  proposalId: z.string().optional(),
+  /** Why that proposal could not be created. */
+  proposalError: z.string().optional(),
+  /** The card shows the answer and offers no more choices. */
+  cardClosed: z.boolean().optional(),
+});
+
+/** One delivery of a person's answer to a question card. */
+export interface QuestionAnswerInput {
+  requestId: string;
+  idempotencyToken: string;
+  answers: Record<string, string>;
+  /** The person who answered; their answer starts the next turn on their behalf. */
+  userId: string;
+}
+
+/** What one answer delivery achieved; never throws. */
+export type QuestionAcceptance =
+  | { outcome: 'delivered' }
+  | { outcome: 'duplicate' }
+  | { outcome: 'stale'; reason: string }
+  | { outcome: 'dropped'; reason: string }
+  | { outcome: 'failed'; reason: string };
+
+export type PendingQuestion = z.infer<typeof pendingQuestion>;
+export type PendingTestSetupQuestion = z.infer<typeof testSetupQuestion>;
+export type PendingToolQuestion = z.infer<typeof toolQuestion>;
+
+export class PendingQuestionStore {
+  private readonly writes = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly dataDirectory: () => string = resolveBaseDir) {}
+
+  private pathFor(requestId: string): string {
+    const key = createHash('sha256').update(requestId).digest('hex');
+    return join(this.dataDirectory(), 'pending-questions', `${key}.json`);
+  }
+
+  async read(requestId: string): Promise<PendingQuestion | null> {
+    try {
+      return pendingQuestion.parse(JSON.parse(await readFile(this.pathFor(requestId), 'utf8')));
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async save(record: PendingQuestion): Promise<void> {
+    await this.update(record.requestId, () => record);
+  }
+
+  /** Applies `apply` to the saved record, one write at a time per question. */
+  async update(
+    requestId: string,
+    apply: (current: PendingQuestion | null) => PendingQuestion,
+  ): Promise<PendingQuestion> {
+    const path = this.pathFor(requestId);
+    const previous = this.writes.get(path);
+    const write = (async () => {
+      // A failed write must not block the next one.
+      await previous?.catch(() => undefined);
+      const current = await this.read(requestId);
+      const next = apply(current);
+      if (next !== current) {
+        await writeJsonFileAtomic(path, pendingQuestion.parse(next));
+      }
+      return next;
+    })();
+    this.writes.set(path, write);
+    try {
+      return await write;
+    } finally {
+      if (this.writes.get(path) === write) {
+        this.writes.delete(path);
+      }
+    }
+  }
+}
+
+/** Shared so writes to one question from different Run instances stay ordered. */
+export const pendingQuestions = new PendingQuestionStore();
+
+/**
+ * Shows the answer on the question card and marks it closed once the platform stored it. A failure
+ * is logged and left for the next delivery of the same answer to retry; it never holds back the
+ * agent's next turn.
+ */
+export async function closeQuestionCard(
+  dependencies: {
+    questions: PendingQuestionStore;
+    poster: Pick<MessagePoster, 'completeConfirmed'>;
+    logger: ServerLogger;
+  },
+  scope: { organizationId: string; projectId: string },
+  record: PendingQuestion,
+  data: SystemMessageData,
+): Promise<void> {
+  if (record.cardClosed) {
+    return;
+  }
+
+  try {
+    await dependencies.poster.completeConfirmed(
+      scope.organizationId,
+      scope.projectId,
+      record.messageId,
+      {
+        status: MessageStatus.Completed,
+        data,
+      },
+    );
+    await dependencies.questions.update(record.requestId, (current) => ({
+      ...(current ?? record),
+      cardClosed: true,
+    }));
+  } catch (error) {
+    dependencies.logger.error('local.question_card.close_failed', {
+      requestId: record.requestId,
+      runId: record.runId,
+      messageId: record.messageId,
+      error,
+    });
+  }
+}
