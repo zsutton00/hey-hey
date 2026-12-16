@@ -1,12 +1,8 @@
 import { createSvgIcon } from "@mui/material";
 
-/** Solid light amber, matching the theme's warning hue. */
-const AMBER_BACKGROUND = "#FFE0B2";
-
-/** A speed-dial gauge: an open ring with tick marks over an amber disc. */
+/** A speed-dial gauge: an open ring with tick marks, drawn on a solid chip. */
 export const QuickAccessIcon = createSvgIcon(
   <g fill="none">
-    <circle cx="12" cy="13.4" r="8.82" fill={AMBER_BACKGROUND} />
     <path
       stroke="currentColor"
       strokeLinecap="round"
