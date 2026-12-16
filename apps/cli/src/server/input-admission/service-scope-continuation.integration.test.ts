@@ -8,7 +8,8 @@ import { InputAdmissionOwner } from './input-admission-owner';
 import { InputAdmissionLifecycle } from './admission-lifecycle';
 import type { RunFollowUpPayload } from './input-admission-payload';
 import { RunStore } from '../../run-store/run-store';
-import { Run } from '../../run/run';
+import { Run, type RunCollaborators } from '../../run/run';
+import { PendingQuestionStore } from '../../run/pending-question-store';
 import type { RunRegistry } from '../../run/run-registry';
 import {
   createTestMessagePoster,
@@ -134,7 +135,11 @@ describe('durable input with agent-requested Service approval', () => {
   }
 
   /** One CLI process over the shared durable directories. */
-  async function boot(env: Environment, sessions: readonly AgenticSession[]) {
+  async function boot(
+    env: Environment,
+    sessions: readonly AgenticSession[],
+    requirementTestSetup?: RunCollaborators['requirementTestSetup'],
+  ) {
     const runStore = new RunStore({
       paths: {
         baseDir: join(directory, 'runs-base'),
@@ -207,6 +212,7 @@ describe('durable input with agent-requested Service approval', () => {
           durableInputReady: () => lifecycle.durableInputReady(session.agentic_session_id),
           runnerPicker,
           logger: env.logger,
+          ...(requirementTestSetup ? { requirementTestSetup } : {}),
         },
       );
       // Rotating the provider session on scope change belongs to the provider boundary.
@@ -314,6 +320,63 @@ describe('durable input with agent-requested Service approval', () => {
 
     return { runs, owner, transitions, admit, settled, decide, stop };
   }
+
+  it('launches the same Test once for each answer to its setup card', async () => {
+    const env = environment();
+    const session = await newSession();
+    const service = { id: shared.launchServiceId, name: 'CLI' };
+    const questions = new PendingQuestionStore(() => join(directory, 'questions'));
+    const process = await boot(env, [session], {
+      questions,
+      platform: {} as never,
+      services: { listServices: async () => ({ data: { data: [service] } }) as never },
+    });
+    const run = process.runs.get(session.agentic_session_id)!;
+    const { requestId } = await run.requirementTestSetup!.offer(
+      {
+        providerSessionId: 'provider-session',
+        provider: 'claude',
+        organizationId: shared.organizationId,
+        projectId: shared.projectId,
+        conversationId: session.conversationId!,
+        activeTurn: { abortSignal: new AbortController().signal },
+      },
+      service.id,
+      randomUUID(),
+      () => 'Nothing is recorded yet.',
+    );
+    const testId = randomUUID();
+    // Each answer starts one turn that launches the proof run, and that run is blocked.
+    env.scripts.set(run.runId, async (execution) => {
+      if (execution % 2 === 0) {
+        await run.requirementTestSetup!.conclude(run, requestId, {
+          outcome: 'SETUP_NEEDED',
+          testName: 'Checkout',
+          detail: 'Sign-in failed.',
+        });
+        return;
+      }
+      const { round } = (await run.requirementTestSetup!.selection(requestId))!;
+      const launch = { requestId, round, testId, userId: shared.userId, guidance: 'Sign in.' };
+      await run.admitTestSetupRun(launch);
+      await run.admitTestSetupRun(launch);
+    });
+
+    for (const executions of [2, 4]) {
+      const { idempotencyToken } = (await questions.read(requestId))!;
+      await run.answerRequirementTestSetup({
+        requestId,
+        idempotencyToken,
+        userId: shared.userId,
+        answers: { choice: 'needs_setup' },
+      });
+      await vi.waitFor(() => expect(env.executions).toHaveLength(executions));
+      await process.settled(run.runId);
+    }
+
+    expect(env.executions).toHaveLength(4);
+    expect(startupFailures(env)).toEqual([]);
+  });
 
   /** The agent asks for the API Service in its first execution; the Run pauses that Turn. */
   function requestScopeOnFirstExecution(env: Environment, run: Run) {
