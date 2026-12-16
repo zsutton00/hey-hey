@@ -32,6 +32,7 @@ import Brightness4Icon from "@mui/icons-material/Brightness4";
 import Brightness7Icon from "@mui/icons-material/Brightness7";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import CheckIcon from "@mui/icons-material/Check";
+import CloseIcon from "@mui/icons-material/Close";
 import DevicesIcon from "@mui/icons-material/Devices";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import {
@@ -231,6 +232,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const [demoLogoutOpen, setDemoLogoutOpen, demoLogoutOpenOwnerKey] =
     useModalState(false);
   const userMenuButtonRef = useRef<HTMLButtonElement>(null);
+
+  // On desktop the open menu covers the whole sidebar; the mobile drawer keeps
+  // its inline section. The covered content stays mounted but hidden.
+  const isFullHeightMenu = isUserMenuOpen && !isMobileDrawer;
 
   // URL state for persistence
   const [urlSearchTerm, setUrlSearchTerm] = useQueryState(
@@ -478,6 +483,22 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const handleUserMenuClose = useCallback(() => {
     setIsUserMenuOpen(false);
   }, []);
+
+  // Closing from inside the menu unmounts the focused control, so return focus
+  // to the account row.
+  const handleUserMenuDismiss = useCallback(() => {
+    handleUserMenuClose();
+    userMenuButtonRef.current?.focus();
+  }, [handleUserMenuClose]);
+
+  const handleSidebarKeyDown = useCallback(
+    (event: React.KeyboardEvent) => {
+      if (event.key === "Escape" && isFullHeightMenu) {
+        handleUserMenuDismiss();
+      }
+    },
+    [handleUserMenuDismiss, isFullHeightMenu],
+  );
 
   const handleUserMenuNavigation = useCallback(
     (path: string) => {
@@ -778,7 +799,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
   return (
     <Box
+      onKeyDown={handleSidebarKeyDown}
       sx={{
+        position: "relative",
         height: "100%",
         display: "flex",
         flexDirection: "column",
@@ -799,7 +822,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           />
         ))}
 
-      <Box sx={{ flexShrink: 0, borderBottom: 1, borderColor: "divider" }}>
+      <Box
+        sx={{
+          flexShrink: 0,
+          borderBottom: 1,
+          borderColor: "divider",
+          visibility: isFullHeightMenu ? "hidden" : undefined,
+        }}
+      >
         <Box sx={{ px: 1.5, pt: 1.25, pb: 1 }}>
           <Box
             component="button"
@@ -842,6 +872,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             px: 1,
             pt: 0.5,
             pb: 1,
+            visibility: isFullHeightMenu ? "hidden" : undefined,
           }}
         >
           {isGlobalLoading ? (
@@ -893,6 +924,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         <Box
           data-testid="organization-projects"
           sx={{
+            visibility: isFullHeightMenu ? "hidden" : undefined,
             flexGrow: 1,
             overflow: "auto",
             px: 1,
@@ -1085,24 +1117,63 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           pb: isMobileDrawer
             ? `calc(${MOBILE_ACTIONS_CAPSULE_CLEARANCE}px + env(safe-area-inset-bottom))`
             : 1,
+          ...(isFullHeightMenu && {
+            position: "absolute",
+            inset: 0,
+            justifyContent: "flex-end",
+            bgcolor: "background.paper",
+            borderTop: 0,
+          }),
         }}
       >
         {isAuthenticated ? (
           <>
+            {isFullHeightMenu && (
+              <Box
+                sx={{
+                  order: 0,
+                  flexShrink: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  px: 1,
+                  pb: 1,
+                  borderBottom: 1,
+                  borderColor: "divider",
+                }}
+              >
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  Account
+                </Typography>
+                <Button
+                  aria-label="Close menu"
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  startIcon={<CloseIcon />}
+                  onClick={handleUserMenuDismiss}
+                >
+                  {t("common.close", "Close")}
+                </Button>
+              </Box>
+            )}
             <Collapse
               id="account-actions"
               in={isUserMenuOpen}
               role="group"
               aria-label="Account actions"
               tabIndex={0}
-              timeout="auto"
+              // Height cannot animate while the menu flexes to fill the sidebar.
+              timeout={isMobileDrawer ? "auto" : 0}
               unmountOnExit
               sx={{
                 minHeight: 0,
                 order: 1,
-                maxHeight: isMobileDrawer
-                  ? `calc(100dvh - ${MOBILE_ACTIONS_CAPSULE_CLEARANCE}px - 60px - env(safe-area-inset-bottom))`
-                  : "min(50vh, 480px)",
+                ...(isMobileDrawer
+                  ? {
+                      maxHeight: `calc(100dvh - ${MOBILE_ACTIONS_CAPSULE_CLEARANCE}px - 60px - env(safe-area-inset-bottom))`,
+                    }
+                  : { flex: "1 1 0" }),
                 maxWidth: "100%",
                 overflowY: "auto",
                 overflowX: "hidden",

@@ -911,7 +911,7 @@ describe("ExplorerSidebar", () => {
     expect(screen.queryByTestId("settings-page")).not.toBeInTheDocument();
   });
 
-  it("uses one persistent desktop disclosure that toggles inline above the account row", async () => {
+  it("uses one persistent desktop disclosure that fills the sidebar above the account row", async () => {
     const user = userEvent.setup();
 
     render(
@@ -950,7 +950,6 @@ describe("ExplorerSidebar", () => {
     expect(accountButton).toHaveAttribute("aria-expanded", "true");
     expect(accountActions).toHaveAttribute("id", "account-actions");
     expect(accountActions).toHaveStyle({
-      maxHeight: "min(50vh, 480px)",
       maxWidth: "100%",
       overflowX: "hidden",
       overflowY: "auto",
@@ -972,6 +971,44 @@ describe("ExplorerSidebar", () => {
     expect(screen.getByTestId("explorer-tree")).toBeInTheDocument();
     expect(accountContainer).toBeInTheDocument();
   });
+
+  it.each(["the Close button", "Escape"])(
+    "closes the full-height desktop menu with %s and restores the sidebar",
+    async (method) => {
+      const user = userEvent.setup();
+
+      render(
+        <MemoryRouter initialEntries={["/projects/project-1"]}>
+          <Routes>
+            <Route element={<ProjectSidebar />} path="/projects/:projectId" />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      const accountButton = screen.getByRole("button", {
+        name: "Account menu",
+      });
+      await user.click(accountButton);
+
+      expect(screen.getByTestId("explorer-tree")).not.toBeVisible();
+
+      if (method === "Escape") {
+        await user.keyboard("{Escape}");
+      } else {
+        screen.getByRole("button", { name: "Close menu" }).focus();
+        await user.keyboard("{Enter}");
+      }
+
+      await waitFor(() =>
+        expect(accountButton).toHaveAttribute("aria-expanded", "false"),
+      );
+      expect(accountButton).toHaveFocus();
+      expect(screen.getByTestId("explorer-tree")).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Close menu" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("renders the account actions inline inside the mobile drawer", async () => {
     const onMobileNavigate = vi.fn();
@@ -1037,6 +1074,9 @@ describe("ExplorerSidebar", () => {
     expect(accountActions).toBeInTheDocument();
     expect(accountActions).toHaveAttribute("id", "account-actions");
     expect(accountActions).toHaveAttribute("tabindex", "0");
+    expect(
+      screen.queryByRole("button", { name: "Close menu" }),
+    ).not.toBeInTheDocument();
     expect(accountActions).toHaveStyle({
       maxHeight: "calc(100dvh - 56px - 60px - env(safe-area-inset-bottom))",
       maxWidth: "100%",
