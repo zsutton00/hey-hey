@@ -153,6 +153,8 @@ export interface AgentConversationViewProps {
   scrollable?: boolean;
   /** An embedding surface's explicitly owned scrollport. */
   scrollPolicy?: ConversationScrollPolicy;
+  /** How many of the newest messages show on open. Unset shows everything. */
+  maxVisibleMessages?: number;
   onProposalsAccepted?: ProposalsAcceptedHandler;
   /**
    * When the conversation is backed by an active agent-session run, the
@@ -218,6 +220,7 @@ const AgentConversationViewInner = ({
   agentSessionMetadata,
   newConversationModelSelector,
   scrollPolicy: suppliedScrollPolicy,
+  maxVisibleMessages,
   attachedAgent,
 }: AgentConversationViewProps) => {
   const { t } = useTranslation();
@@ -610,6 +613,7 @@ const AgentConversationViewInner = ({
                 renderTimestamp
                 showNavigation={false}
                 scrollPolicy={scrollPolicy}
+                maxVisibleMessages={maxVisibleMessages}
                 readOnly={readOnly}
                 hideAnalysisAction
                 hideProcessingPlaceholder

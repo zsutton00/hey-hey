@@ -18,6 +18,7 @@ import {
   isMachineExecutionReady,
   resolveEntityConversationRuntimeSelection,
   updateAgentSessionRecord,
+  type ConversationScrollPolicy,
   type GoalPmConversationLink,
   type ModelSelectorMachineSelectionProps,
   type SurfaceSelection,
@@ -43,6 +44,8 @@ export interface GoalPrimaryConversationProps {
   onRuntimeSelectionChange: (selection: SurfaceSelection) => void;
   machineSelection: ModelSelectorMachineSelectionProps;
   selectedAgentSessionId?: string | null;
+  /** The page's scroll area, which the conversation may move on send. */
+  scrollPolicy: ConversationScrollPolicy;
   initialDraft?: string;
   goalPm?: {
     conversationInventory: LocalGoalPmConversationInventoryItem[];
@@ -56,6 +59,8 @@ export interface GoalPrimaryConversationProps {
   onGoalPmRequestSubmitted?: (request: string) => void;
   goalPmConversationLink?: GoalPmConversationLink;
 }
+
+const GOAL_VISIBLE_MESSAGES = 2;
 
 const extractDescription = (goalTask: TaskResponseDto): string => {
   const section = goalTask.sections?.find((s) => s.key === "description");
@@ -88,6 +93,7 @@ export const GoalPrimaryConversation: React.FC<
   onGoalPmAction,
   onGoalPmRequestSubmitted,
   goalPmConversationLink,
+  scrollPolicy,
 }) => {
   const goalDescription = extractDescription(goalTask);
   const goalSnapshot = React.useMemo(
@@ -306,7 +312,7 @@ export const GoalPrimaryConversation: React.FC<
     return (
       <Stack spacing={2}>
         <ChatSessionPendingPlaceholder
-          message={`Ready to get started on your goal, ${goalTask.name}? I can help create tasks, answers questions, and start new conversations. All new conversations will be in the table of contents and you can always return here to start new ones`}
+          message={`Ready to get started on your goal, ${goalTask.name}? I can help create tasks, answers questions, and start new conversations. All new conversations will be in the conversation list and you can always return here to start new ones`}
           onSubmit={handleFirstSubmit}
         />
         {!runtimeSelection && (
@@ -360,7 +366,8 @@ export const GoalPrimaryConversation: React.FC<
           agentSession={sessionForChat}
           entityId={goalId}
           entityType="task"
-          scrollable
+          scrollPolicy={scrollPolicy}
+          maxVisibleMessages={GOAL_VISIBLE_MESSAGES}
           entityName={goalTask.name}
           entitySummary={goalDescription || undefined}
           goalSnapshot={goalSnapshot}

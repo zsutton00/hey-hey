@@ -102,6 +102,9 @@ interface ConversationContextValue {
   messages: MessageResponseDto[];
   messagesError: Error | null;
   messagesReady: boolean;
+  messagesRefreshed: boolean;
+  /** The message awaiting a reply through its form or the composer. */
+  responseTargetMessageId: string | undefined;
   initialScrollReady: boolean;
   hasOlderMessages: boolean;
   isLoadingOlderMessages: boolean;
@@ -829,6 +832,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
         messages,
         messagesError: messageQuery.error,
         messagesReady: messageQuery.isFetched,
+        messagesRefreshed: messageQuery.isRefreshed,
+        responseTargetMessageId: targetMessageId,
         initialScrollReady,
         hasOlderMessages: messageQuery.hasOlder,
         isLoadingOlderMessages: messageQuery.isLoadingOlder,
@@ -884,6 +889,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       messages,
       messagesError: messageQuery.error,
       messagesReady: messageQuery.isFetched,
+      messagesRefreshed: messageQuery.isRefreshed,
+      responseTargetMessageId: targetMessageId,
       initialScrollReady,
       hasOlderMessages: messageQuery.hasOlder,
       isLoadingOlderMessages: messageQuery.isLoadingOlder,
@@ -942,6 +949,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
     responseModel,
     messageQuery.error,
     messageQuery.isFetched,
+    messageQuery.isRefreshed,
+    targetMessageId,
     messageQuery.hasOlder,
     messageQuery.isLoadingOlder,
     messageQuery.olderError,

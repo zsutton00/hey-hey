@@ -178,6 +178,9 @@ export interface PersistedConversationViewerProps {
    */
   className?: string;
 
+  /** How many of the newest messages show on open. Unset shows everything. */
+  maxVisibleMessages?: number;
+
   /** Declares the sole element this viewer may move, or disables automatic scrolling. */
   scrollPolicy: ConversationScrollPolicy;
 
@@ -362,6 +365,7 @@ const ConversationViewerContent: React.FC<{
   combineSameSections?: boolean;
   timelineAnimationMode?: ConversationTimelineAnimationMode;
   renderTimestamp?: boolean;
+  maxVisibleMessages?: number;
   onCreateNewConversation?: (draftText: string) => Promise<void>;
   confirmBeforeNewConversation?: boolean;
   hideRetryButton?: boolean;
@@ -385,6 +389,7 @@ const ConversationViewerContent: React.FC<{
   combineSameSections = false,
   timelineAnimationMode = "all",
   renderTimestamp = false,
+  maxVisibleMessages,
   onCreateNewConversation,
   confirmBeforeNewConversation = false,
   hideRetryButton = false,
@@ -760,6 +765,7 @@ const ConversationViewerContent: React.FC<{
                 data-testid="conversation-timeline"
                 messageAnimationMode={timelineAnimationMode}
                 renderTimestamp={renderTimestamp}
+                maxVisibleMessages={maxVisibleMessages}
                 lastMessageRef={lastMessageRef}
               />
             ) : null
@@ -933,6 +939,7 @@ const PersistedConversationViewer: React.FC<
   timelineAnimationMode = "all",
   renderNestedUserMessages = false,
   renderTimestamp = false,
+  maxVisibleMessages,
   hideAnalysisAction = false,
   hideProcessingPlaceholder = false,
   agentSessionId,
@@ -1072,6 +1079,7 @@ const PersistedConversationViewer: React.FC<
           combineSameSections={combineSameSections}
           timelineAnimationMode={timelineAnimationMode}
           renderTimestamp={renderTimestamp}
+          maxVisibleMessages={maxVisibleMessages}
           onCreateNewConversation={onCreateNewConversation}
           confirmBeforeNewConversation={confirmBeforeNewConversation}
           hideRetryButton={hideRetryButton}
