@@ -9355,6 +9355,208 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
 
+  /me/settings/{family}:
+    parameters:
+      - name: family
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        description: Stable key of the settings family.
+
+    get:
+      tags: [UserSettings]
+      summary: Get your account-wide settings
+      description: >-
+        Read the signed-in person's own account-wide value for one settings family.
+        With nothing saved, the defaults are returned at revision zero.
+      operationId: getAccountPersonalSettings
+      responses:
+        "200":
+          description: Effective settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: The saved value cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+    put:
+      tags: [UserSettings]
+      summary: Replace your account-wide settings
+      description: >-
+        Atomically replace the signed-in person's own account-wide value for one
+        settings family, using the revision the caller read.
+      operationId: replaceAccountPersonalSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSettingsReplacementRequest"
+      responses:
+        "200":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: Expected persistence revision is stale
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsRevisionConflictResponse"
+        "422":
+          description: Invalid replacement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsValidationErrorResponse"
+
+  /organizations/{organizationId}/projects/{projectId}/me/settings/{family}:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Organization ID
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Project ID
+      - name: family
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        description: Stable key of the settings family.
+
+    get:
+      tags: [UserSettings]
+      summary: Get your project settings
+      description: >-
+        Read the signed-in person's own project value for one settings family.
+        With nothing saved, the defaults are returned at revision zero.
+      operationId: getProjectPersonalSettings
+      responses:
+        "200":
+          description: Effective settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: No access to the organization or project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: The saved value cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+    put:
+      tags: [UserSettings]
+      summary: Replace your project settings
+      description: >-
+        Atomically replace the signed-in person's own project value for one
+        settings family, using the revision the caller read.
+      operationId: replaceProjectPersonalSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSettingsReplacementRequest"
+      responses:
+        "200":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: No access to the organization or project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: Expected persistence revision is stale
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsRevisionConflictResponse"
+        "422":
+          description: Invalid replacement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsValidationErrorResponse"
+
   /organizations/{organizationId}/projects/{projectId}/entity-prompt-templates:
     parameters:
       - name: organizationId
@@ -27486,6 +27688,18 @@ components:
       $ref: "../schemas/user-settings.yaml#/UserSettingsValidationErrorResponse"
     UserSettingsRevisionConflictResponse:
       $ref: "../schemas/user-settings.yaml#/UserSettingsRevisionConflictResponse"
+    PersonalSettingsAccountScope:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsAccountScope"
+    PersonalSettingsProjectScope:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsProjectScope"
+    PersonalSettingsScope:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsScope"
+    PersonalSettingsResource:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsResource"
+    PersonalSettingsReplacementRequest:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsReplacementRequest"
+    PersonalSettingsResponse:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsResponse"
     EntityPromptTemplateKey:
       $ref: "../schemas/entity-prompt-template.yaml#/EntityPromptTemplateKey"
     EntityPromptTemplateSyntaxVersion:
