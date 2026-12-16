@@ -30,6 +30,11 @@ export interface UseTaskMonitorStartOptions {
   userMessage?: string | null;
   testNodes?: readonly TaskMonitorExecutionPlanNode[];
   launchNode: TaskMonitorExecutionPlanNode | null;
+  /**
+   * The run skips the cursor task, so its saved setup need not be launchable.
+   * START still names it: the CLI matches the command against the cursor.
+   */
+  launchNodeSkipped?: boolean;
   launchPolicy: TaskMonitorLaunchPolicy | null;
   coordinatorRuntime: TaskMonitorRuntimeSelection | null;
   reconcileProjection: () => Promise<void>;
@@ -101,6 +106,7 @@ const buildLaunchConfig = (
   launchNode: TaskMonitorExecutionPlanNode | null,
   launchPolicy: TaskMonitorLaunchPolicy | null,
   catalogState: CapabilityCatalogLoadState,
+  launchNodeSkipped: boolean,
 ): TaskMonitorLaunchConfig => {
   if (!launchNode || !launchPolicy) {
     throw new Error("The Task Monitor has no saved launch configuration.");
@@ -118,7 +124,7 @@ const buildLaunchConfig = (
     configuration,
     "The saved Task Monitor",
   );
-  if (catalogIssue) {
+  if (catalogIssue && !launchNodeSkipped) {
     throw new Error(catalogIssue);
   }
   const worktree = resolveWorktree(launchPolicy);
@@ -145,6 +151,7 @@ export const useTaskMonitorStart = ({
   userMessage,
   testNodes,
   launchNode,
+  launchNodeSkipped = false,
   launchPolicy,
   coordinatorRuntime,
   reconcileProjection,
@@ -207,7 +214,12 @@ export const useTaskMonitorStart = ({
       }
       const command: TaskMonitorStartCommand = {
         cause: "START",
-        launchConfig: buildLaunchConfig(launchNode, launchPolicy, catalogState),
+        launchConfig: buildLaunchConfig(
+          launchNode,
+          launchPolicy,
+          catalogState,
+          launchNodeSkipped,
+        ),
         ...(userMessage?.trim() ? { userMessage: userMessage.trim() } : {}),
       };
       const outcome = await submitMonitorCommand.mutate({
@@ -260,6 +272,7 @@ export const useTaskMonitorStart = ({
     isCatalogLoading,
     isSubmitting,
     launchNode,
+    launchNodeSkipped,
     launchPolicy,
     machineId,
     monitorId,

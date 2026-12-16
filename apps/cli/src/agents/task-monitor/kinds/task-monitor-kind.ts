@@ -15,6 +15,7 @@ import type { TaskMonitorPlanGuidance } from '@hey-hey/contracts/agent-bridge';
 import { taskMonitorConversationWorkflow } from '../../../commands/agent-session-starter';
 import {
   isDeliveredStatus,
+  isSettledForRun,
   resolveCompletionStatus,
   workItemTypeStatusesEnvelopeSchema,
 } from '../task-finished-status';
@@ -280,7 +281,7 @@ export class TaskMonitorKind {
       if (this.configuration.acceptance.type === 'COMPLETE_ITEM' && node.status !== undefined) {
         const accessToken = await this.dependencies.authContext.getAccessToken();
         const statuses = await this.readTypeStatuses({ ...scope, accessToken }, node.type);
-        return isDeliveredStatus(statuses, node.status);
+        return isSettledForRun(statuses, node.status);
       }
       return node.status === done.status;
     }
@@ -293,7 +294,7 @@ export class TaskMonitorKind {
     if (done.type === 'ITEM_STATUS') {
       const item = await this.readItemStatus(auth, recorded.nodeId);
       if (this.configuration.acceptance.type === 'COMPLETE_ITEM') {
-        return isDeliveredStatus(await this.readTypeStatuses(auth, item.type), item.status);
+        return isSettledForRun(await this.readTypeStatuses(auth, item.type), item.status);
       }
       return item.status === done.status;
     }

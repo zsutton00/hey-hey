@@ -551,6 +551,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
             monitorId: effect.taskMonitorId,
             taskId: entry.taskId,
             cursor,
+            status: task.status,
             reason: 'node is already done by its kind',
           });
           continue;

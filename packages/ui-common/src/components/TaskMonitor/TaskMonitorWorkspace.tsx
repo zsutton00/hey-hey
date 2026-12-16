@@ -771,7 +771,17 @@ export const TaskMonitorWorkspace = ({
           settings.has(setting.RunMethod)
         }
         catalogSource={catalogSource}
-        onApply={onApplyToUnstartedTasks}
+        onApply={async (configuration) => {
+          const result = await onApplyToUnstartedTasks(configuration);
+          // The server also skips the settled tasks setup hides; report only
+          // skipped tasks the user can see.
+          return {
+            ...result,
+            skippedTaskIds: result.skippedTaskIds.filter((taskId) =>
+              nodes.some((node) => node.taskId === taskId),
+            ),
+          };
+        }}
       />
     ) : null;
   const settingsContent = (

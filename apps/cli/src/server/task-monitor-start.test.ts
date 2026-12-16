@@ -292,6 +292,42 @@ describe('Task Monitor persisted execution definition boundary', () => {
     });
   });
 
+  it('skips a Superseded task and starts the task that depends on it', async () => {
+    const [a, b] = TASK_IDS;
+    const source = definition(0);
+    const executionPlan = [
+      { ...source.executionPlan[0]!, taskId: a, dependsOnTaskIds: [] },
+      { ...source.executionPlan[1]!, taskId: b, dependsOnTaskIds: [a] },
+    ];
+    const { runtime } = servedMonitor(
+      { ...source, executionPlan },
+      new Map([
+        [a, 'SUPERSEDED'],
+        [b, 'BACKLOG'],
+      ]),
+    );
+    const loaded = await runtime.readMonitor({
+      monitorId: MONITOR_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+    });
+
+    await expect(
+      new TaskMonitorCoordinationEffectHandler(runtime, NOOP_LOGGER).execute({
+        type: 'COORDINATE_TASK_MONITOR_WORK',
+        taskMonitorId: MONITOR_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        kindKey: 'task',
+        executionPlan: toExecutionPlan(loaded),
+        cursor: 0,
+      }),
+    ).resolves.toMatchObject({
+      status: 'succeeded',
+      outcome: { type: 'WORK_SELECTED', taskId: b, cursor: 1 },
+    });
+  });
+
   it('keeps an accepted node passed when the next launch is refused', async () => {
     const [a, b] = TASK_IDS;
     const source = definition(0);

@@ -1,3 +1,4 @@
+import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { z } from 'zod';
 
 export const statusMeaningSchema = z.object({
@@ -28,6 +29,13 @@ export const isDeliveredStatus = (
   statusName: string,
 ): boolean =>
   statuses.some(({ name, meaning }) => name === statusName && meaning.kind === 'COMPLETED');
+
+/**
+ * True when the run has nothing left to do on a task: it was delivered, or it was replaced.
+ * Superseded is the platform's own status and is in no type's list.
+ */
+export const isSettledForRun = (statuses: readonly TaskTypeStatus[], statusName: string): boolean =>
+  statusName === WorkStatus.Superseded || isDeliveredStatus(statuses, statusName);
 
 export type FinishedStatusResolution =
   | { readonly ok: true; readonly status: string }

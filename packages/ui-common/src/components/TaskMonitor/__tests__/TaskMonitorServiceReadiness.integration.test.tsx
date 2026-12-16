@@ -50,6 +50,7 @@ vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => ({
             start: { type: "STATUS_TRANSITION", status: "ACTIVE" },
             done: { type: "ITEM_STATUS", status: "COMPLETED" },
             supervision: { type: "COORDINATOR_REVIEW" },
+            acceptance: { type: "COMPLETE_ITEM" },
             setupSettings: [
               { setting: "machine", required: true },
               { setting: "review", required: false },
@@ -211,6 +212,11 @@ describe("Task Monitor Service readiness", () => {
       ),
       http.get(
         "*/organizations/:organizationId/projects/:projectId/work-item-type-summaries",
+        () => ok([]),
+      ),
+      // Setup reads each type's statuses to know which mean Completed.
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/work-item-types",
         () => ok([]),
       ),
       // The coordinator exists but has no conversation until Start.
@@ -429,6 +435,134 @@ describe("Task Monitor Service readiness", () => {
     await waitFor(() => expect(includeBox(taskIds[0])).not.toBeChecked());
     expect(screen.getByTestId("task-monitor-ready-start")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  });
+
+  it("hides Completed and Superseded tasks and brings a reopened one back as it was", async () => {
+    const [shipped, replaced, replacedUnchecked, dropped, open] = [
+      1, 2, 3, 4, 5,
+    ]
+      .map(String)
+      .map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`);
+    const launchConfiguration = definition.executionPlan[0].launchConfiguration;
+    const node = (taskId: string, dependsOnTaskIds: string[] = []) => ({
+      taskId,
+      dependsOnTaskIds,
+      launchConfiguration,
+    });
+    const settled: TaskMonitorExecutionDefinition = {
+      ...definition,
+      executionPlan: [
+        node(shipped),
+        node(replaced, [shipped]),
+        node(dropped),
+        node(open, [replaced]),
+      ],
+      excludedTasks: [
+        {
+          taskId: replacedUnchecked,
+          position: 2,
+          dependsOnTaskIds: [],
+          dependentTaskIds: [],
+          launchConfiguration: { ...launchConfiguration, method: "plan" },
+        },
+      ],
+    };
+    const task = (id: string, status: string, served = true): FakeWorkItem => ({
+      id,
+      name: `Task ${id.slice(0, 1)}`,
+      type: "STANDARD",
+      status,
+      serviceRelations: served ? [relationTo(id)] : [],
+    });
+    const monitorItem: FakeWorkItem = {
+      ...initialItems()[0],
+      sections: [
+        {
+          id: "section-1",
+          key: "executionDefinition",
+          order: 0,
+          materializedMarkdown: JSON.stringify(settled),
+        },
+      ],
+    };
+    const tasks = (replacedUncheckedStatus: string, openStatus: string) => [
+      monitorItem,
+      // This type calls its Completed status SHIPPED.
+      task(shipped, "SHIPPED", false),
+      task(replaced, WorkStatus.Superseded, false),
+      task(replacedUnchecked, replacedUncheckedStatus),
+      task(dropped, openStatus === "SHIPPED" ? "SHIPPED" : "CANCELLED"),
+      task(open, openStatus, false),
+    ];
+    items = tasks(WorkStatus.Superseded, WorkStatus.Backlog);
+    globalThis.mswServer.use(
+      http.get(
+        "*/organizations/:organizationId/projects/:projectId/work-item-types",
+        () =>
+          ok([
+            {
+              status: "ACTIVE",
+              definition: {
+                key: "STANDARD",
+                name: "Task",
+                role: "work-item",
+                sections: [],
+                statuses: [
+                  { name: "BACKLOG", meaning: { kind: "CUSTOM" } },
+                  { name: "SHIPPED", meaning: { kind: "COMPLETED" } },
+                  { name: "CANCELLED", meaning: { kind: "CANCELLED" } },
+                ],
+              },
+            },
+          ]),
+      ),
+    );
+    const shownTaskIds = () =>
+      screen
+        .getAllByTestId("task-monitor-task-card")
+        .map((card) => card.dataset.taskId);
+
+    const first = renderMonitor();
+
+    await screen.findByTestId("task-monitor-ready-start");
+    expect(shownTaskIds()).toEqual([dropped, open]);
+    expect(
+      await screen.findByTestId("task-monitor-apply-unstarted-submit"),
+    ).toHaveTextContent("Apply to 2 tasks");
+    expect(
+      screen
+        .getAllByTestId("task-monitor-task-missing-service")
+        .map((row) => row.dataset.taskId),
+    ).toEqual([open]);
+
+    // Nothing left to run.
+    first.unmount();
+    items = tasks(WorkStatus.Superseded, "SHIPPED");
+    const second = renderMonitor();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("task-monitor-task-card"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      await screen.findByTestId("task-monitor-ready-start"),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+
+    // Reopened: still unchecked, with its own launch setup.
+    second.unmount();
+    items = tasks(WorkStatus.Backlog, "SHIPPED");
+    renderMonitor();
+    await waitFor(() => expect(shownTaskIds()).toEqual([replacedUnchecked]));
+    const card = within(cardOf(replacedUnchecked));
+    expect(
+      await card.findByTestId("task-monitor-task-include"),
+    ).not.toBeChecked();
+    await waitFor(() =>
+      expect(
+        card.getByTestId("task-monitor-task-setup-summary"),
+      ).toHaveTextContent(/· Plan/),
+    );
   });
 
   it("opens and saves a monitor saved with the retired full-verification choice, with no control for it", async () => {
