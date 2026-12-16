@@ -8,6 +8,7 @@ import {
   type FakeWorkItem,
 } from "../../../test/workItemGraphQL";
 import { entityContextKeys } from "../../collections/entityContext";
+import { serviceTestingRelationshipKeys } from "../../collections/services";
 import { featureContentKeys } from "../../collections/featureDocumentContent";
 import { useTaskHierarchy } from "../../hooks/useTaskHierarchy";
 import { useWorkItem } from "../../hooks/useWorkItem";
@@ -726,6 +727,44 @@ describe("link events over GraphQL", () => {
     await waitFor(() =>
       expect(views.result.current.linked.workItem?.edges).toEqual([]),
     );
+  });
+
+  it("refreshes an open Service page's testing relationships when one is recorded", async () => {
+    const reads = { tested: 0, other: 0 };
+    const testing = (serviceId: "tested" | "other") =>
+      useQuery({
+        queryKey: serviceTestingRelationshipKeys.forService(
+          ORG,
+          PROJECT,
+          serviceId,
+        ),
+        queryFn: () => {
+          reads[serviceId] += 1;
+          return [];
+        },
+      });
+    const views = renderHook(
+      () => ({ tested: testing("tested"), other: testing("other") }),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() => {
+      expect(views.result.current.tested.isSuccess).toBe(true);
+      expect(views.result.current.other.isSuccess).toBe(true);
+    });
+
+    act(() =>
+      handler.handleEvent({
+        type: "edge.created",
+        ...scope,
+        edgeId: "testing-1",
+        edgeType: "TESTED_BY",
+        source: { entityId: "tested", entityType: "SERVICE" },
+        target: { entityId: "tester", entityType: "SERVICE" },
+      }),
+    );
+
+    await waitFor(() => expect(reads.tested).toBe(2));
+    expect(reads.other).toBe(1);
   });
 
   it("refreshes the endpoint a reconnected link moved away from", async () => {

@@ -82,7 +82,10 @@ import {
   createInitiativeInvalidator,
   initiativeKeys,
 } from "../collections/initiatives";
-import { createServiceInvalidator } from "../collections/services";
+import {
+  createServiceInvalidator,
+  serviceTestingRelationshipKeys,
+} from "../collections/services";
 import { createWorkItemInvalidator } from "../collections/workItemLists";
 import { graphqlWorkItemRefresh } from "../hooks/relationshipMutationInvalidation";
 import { entityContextKeys } from "../collections/entityContext";
@@ -956,6 +959,11 @@ export class WebSocketHandler {
     this.invalidateQueryFilters({
       queryKey: entityContextKeys.all(organizationId, projectId),
       predicate: ({ queryKey }) => endpointIds.some((id) => queryKey[4] === id),
+    });
+    // Service page testing relationships are keyed [root, org, project, serviceId].
+    this.invalidateQueryFilters({
+      queryKey: serviceTestingRelationshipKeys.all(organizationId, projectId),
+      predicate: ({ queryKey }) => endpointIds.some((id) => queryKey[3] === id),
     });
 
     this.debugger.logQueryInvalidation(

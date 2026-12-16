@@ -3,6 +3,7 @@ import {
   type AgentEdgeResponseDto,
 } from "@hey-hey/contracts/api";
 import { agentEdgesClient } from "@hey-hey/ui-common/clients";
+import { serviceTestingRelationshipKeys } from "@hey-hey/ui-common/data";
 import { useQuery } from "@tanstack/react-query";
 
 export function useServiceTestingRelationships(
@@ -13,12 +14,11 @@ export function useServiceTestingRelationships(
   const scope = { organizationId, projectId };
 
   return useQuery({
-    queryKey: [
-      "service-testing-relationships",
+    queryKey: serviceTestingRelationshipKeys.forService(
       organizationId,
       projectId,
       serviceId,
-    ],
+    ),
     queryFn: async () => {
       const groups = await Promise.all(
         [{ sourceNodeId: serviceId }, { targetNodeId: serviceId }].map(
