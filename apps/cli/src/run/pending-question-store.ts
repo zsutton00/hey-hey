@@ -29,6 +29,17 @@ const testSetupQuestion = z.strictObject({
   services: z.array(service),
   sessionId: text,
   agentType,
+  /** Why the card appeared. */
+  lead: text.optional(),
+});
+
+/** The latest run of a Test with the setup chosen on a test setup card. */
+const testSetupRun = z.strictObject({
+  outcome: z.enum(['PASSED', 'FAILED', 'SETUP_NEEDED']),
+  testName: z.string(),
+  testingServiceId: z.uuid().optional(),
+  command: text.optional(),
+  detail: text.optional(),
 });
 
 const toolQuestion = z.strictObject({
@@ -58,9 +69,15 @@ const pendingQuestion = z.strictObject({
     .strictObject({
       answers: z.record(z.string(), z.string()),
       answeredAt: z.iso.datetime({ offset: true }),
+      userId: text.optional(),
     })
     .optional(),
-  /** The tested-by proposal an existing-Service setup answer created. */
+  testRun: testSetupRun.optional(),
+  /** The setup a passed or failed run proved, kept so a failed proposal can be retried. */
+  provenSetup: z.strictObject({ testingServiceId: z.uuid(), description: text }).optional(),
+  /** A blocked run asked the question again, so its next answer starts another turn. */
+  reopened: z.boolean().optional(),
+  /** The tested-by proposal made after a run proved the setup. */
   proposalId: z.string().optional(),
   /** Why that proposal could not be created. */
   proposalError: z.string().optional(),

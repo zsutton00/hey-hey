@@ -2844,12 +2844,16 @@ export class Run {
   async offerRequirementTestSetup(
     serviceId: string,
     targetId: string,
-    onOffered?: (testedService: RequirementTestSetupService) => Promise<void>,
+    lead: (testedServiceName: string) => string,
   ) {
     if (!this.requirementTestSetup) {
       throw new Error('Test setup is unavailable in this Run.');
     }
-    return this.requirementTestSetup.offer(this, serviceId, targetId, onOffered);
+    const offered = await this.requirementTestSetup.offer(this, serviceId, targetId, lead);
+    if (this.activeTurn) {
+      this.activeTurn.repliesWithCard = true;
+    }
+    return offered;
   }
 
   /** Accepts a person's answer to a test setup card this Run showed. */
@@ -2879,9 +2883,11 @@ export class Run {
     requestId: string;
     userId: string;
     userMessage: string;
+    /** Set when the same question was asked again, so its new answer starts a new turn. */
+    round?: string;
   }): Promise<void> {
     const { replayed } = await this.runFollowUpAdmission.admit({
-      stableKey: `question-answer:${input.requestId}`,
+      stableKey: `question-answer:${[input.requestId, input.round].filter(Boolean).join(':')}`,
       agentSessionId: this.agentSessionId,
       runId: this.runId,
       organizationId: this.organizationId,
@@ -2900,6 +2906,44 @@ export class Run {
     this.logger.info('local.run.question_answer.turn_admitted', {
       runId: this.runId,
       requestId: input.requestId,
+      replayed,
+    });
+  }
+
+  /** Starts the next turn as the general Test runner, to prove a setup chosen while authoring. */
+  async admitTestSetupRun(input: {
+    requestId: string;
+    userId: string;
+    testId: string;
+    guidance: string;
+    /** The card answer being proven. A corrected answer runs the same Test again. */
+    round: string;
+  }): Promise<void> {
+    const { replayed } = await this.runFollowUpAdmission.admit({
+      stableKey: `test-setup-run:${input.requestId}:${input.round}:${input.testId}`,
+      agentSessionId: this.agentSessionId,
+      runId: this.runId,
+      organizationId: this.organizationId,
+      projectId: this.projectId,
+      userId: input.userId,
+      payload: {
+        kind: 'run_follow_up',
+        origin: 'question_answer',
+        requestId: input.requestId,
+        agentInput: {
+          promptType: LocalPromptType.TestRunner,
+          testRun: {
+            targetItemId: input.testId,
+            guidance: input.guidance,
+            setupRequestId: input.requestId,
+          },
+        },
+      },
+    });
+    this.logger.info('local.run.test_setup_run.turn_admitted', {
+      runId: this.runId,
+      requestId: input.requestId,
+      testId: input.testId,
       replayed,
     });
   }

@@ -96,12 +96,14 @@ const buildCompletionTailDto = (
 };
 
 export const handleAssistantComplete = async (
-  event: AssistantCompleteEvent,
+  completion: AssistantCompleteEvent,
   ctx: Run,
   deps: HandlerDeps,
   eventTurn: Turn | null,
   activeDispatchId?: symbol,
 ): Promise<void> => {
+  // The turn still completes, carrying any proposals and reports, but says nothing.
+  const event = eventTurn?.repliesWithCard ? { ...completion, summary: '' } : completion;
   const turnPromptType = eventTurn?.handler?.promptType ?? null;
   const stamp: MessageStamp | null = eventTurn ? buildTurnMessageStamp(ctx, eventTurn) : null;
 
@@ -445,7 +447,7 @@ export const handleAssistantComplete = async (
       await ctx.recordFinalAssistantMessage({
         turnId: eventTurn.turnId,
         messageId: completionMessageId,
-        text: ctx.lastProviderStreamMessage ?? event.summary,
+        text: eventTurn.repliesWithCard ? '' : (ctx.lastProviderStreamMessage ?? event.summary),
         committedAt: new Date().toISOString(),
       });
     } catch (error) {

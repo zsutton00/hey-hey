@@ -138,6 +138,9 @@ TestRunStartInput:
     guidance:
       type: string
       description: Optional free text passed to the runner agent unchanged.
+    setupRequestId:
+      type: string
+      description: The test setup card this run is proving, when Test authoring handed it over.
     acceptedFreshnessRevision:
       type: string
       description: The behind comparison the user chose to run anyway.

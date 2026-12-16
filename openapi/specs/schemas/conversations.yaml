@@ -6931,6 +6931,36 @@ RequirementTestSetupPayload:
       format: uuid
     setupGuide:
       $ref: "#/RequirementTestSetupGuide"
+    lead:
+      type: string
+      description: Why the card appeared. Absent on cards shown before it was recorded.
+    run:
+      $ref: "#/RequirementTestSetupRun"
+    proposalError:
+      type: string
+      description: Why the tested-by proposal could not be created after a run.
+
+RequirementTestSetupRun:
+  type: object
+  description: >
+    The latest run of a Test with the setup chosen on the card. Passed and Failed
+    both prove the setup. Setup needed means the run could not start.
+  required: [outcome, testName]
+  properties:
+    outcome:
+      type: string
+      enum: [PASSED, FAILED, SETUP_NEEDED]
+    testName:
+      type: string
+    testingServiceId:
+      type: string
+      format: uuid
+    command:
+      type: string
+      description: The command that ran the Test.
+    detail:
+      type: string
+      description: The failed check, or what blocks the run.
 
 RequirementTestSetupGuide:
   type: object

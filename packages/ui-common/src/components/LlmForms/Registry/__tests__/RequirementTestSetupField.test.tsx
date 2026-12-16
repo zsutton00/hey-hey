@@ -39,6 +39,12 @@ const billing = {
 };
 const payload: RequirementTestSetupPayload = {
   testedService: billing,
+  setupGuide: {
+    heading: "What setting up involves",
+    intro: "Intro.",
+    steps: ["Run a Test there."],
+    note: "Note.",
+  },
   services: [
     billing,
     { id: "7c1cbbf6-7234-4573-a0af-544ba14b403a", name: "Browser tests" },
@@ -126,6 +132,7 @@ it("keeps a self-testing answer available through a lost delivery until the Run 
     screen.getByRole("textbox", { name: "How do the tests run?" }),
     "Run pnpm test.",
   );
+  expect(next).toHaveTextContent("Run it there");
   await user.click(next);
 
   expect(await screen.findByRole("status")).toHaveTextContent(
@@ -170,7 +177,10 @@ it.each(["needs_setup", "skipped"] as const)(
       await user.click(
         screen.getByRole("radio", { name: /Tests still need setting up/ }),
       );
-      await user.click(screen.getByRole("button", { name: "Continue" }));
+      expect(screen.getByRole("listitem")).toHaveTextContent("Run a Test");
+      await user.click(
+        screen.getByRole("button", { name: "Help me set it up" }),
+      );
     } else {
       await user.click(screen.getByRole("button", { name: "Skip for now" }));
     }
@@ -230,7 +240,7 @@ it.each([
       name: "How do the tests run?",
     });
     await user.type(description, "Run pnpm test.");
-    const next = screen.getByRole("button", { name: "Continue" });
+    const next = screen.getByRole("button", { name: "Run it there" });
     const skip = screen.getByRole("button", { name: "Skip for now" });
     await user.click(next);
     expect(skip).toBeDisabled();
@@ -251,3 +261,62 @@ it.each([
     expect(submit).toHaveBeenNthCalledWith(2, submit.mock.calls[0]?.[0]);
   },
 );
+
+it("shows a proven run with its command and outcome, and offers to keep fixing a blocked one", async () => {
+  const Field =
+    FIELD_REGISTRY[getRegistryType("requirement_test_setup")].Component;
+  const card = (changes: Partial<RequirementTestSetupPayload>) => (
+    <ThemeProvider theme={createHeyTheme("light")}>
+      <Field
+        config={{
+          field: "setup",
+          type: "requirement_test_setup",
+          description: "Test setup",
+          payload: { ...payload, lead: "Nothing is recorded.", ...changes },
+        }}
+        context={{
+          organizationId: "org",
+          projectId: "project",
+          conversationId: "conversation",
+          agentSessionId: "session",
+        }}
+        isSubmitted={false}
+      />
+    </ThemeProvider>
+  );
+  const user = userEvent.setup();
+  const run = { testName: "Invoices", testingServiceId: billing.id };
+  const { rerender } = render(
+    card({
+      idempotencyToken: "asked-again",
+      run: {
+        ...run,
+        outcome: "SETUP_NEEDED",
+        detail: "Automatic sign-in failed.",
+      },
+    }),
+  );
+  expect(screen.getByText("Automatic sign-in failed.")).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "Keep fixing it with me" }),
+  );
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyToken: "asked-again",
+        answers: { choice: "needs_setup" },
+      }),
+    ),
+  );
+
+  rerender(
+    card({
+      answer: { choice: "needs_setup" },
+      run: { ...run, outcome: "FAILED", command: "pnpm cy:run" },
+      proposalId: "8d9cd25f-b667-4ca9-996d-83b611133822",
+    }),
+  );
+  expect(screen.getByText("pnpm cy:run")).toBeInTheDocument();
+  expect(screen.getByText("failed")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+});

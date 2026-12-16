@@ -1,6 +1,8 @@
+import { RequirementTestSetupChoice } from '@hey-hey/contracts/api/models';
+import type { FinishedTestRun, TestRunProgress } from '../test-runner/test-run-progress';
 import { buildTestRunReports } from '../test-runner/test-runner-result';
 import { readTestRun, testRunProgress } from '../test-runner/test-runner.handler';
-import { testRunConclusion } from '../test-runner/test-run-progress';
+import { hasExecuted, testRunConclusion } from '../test-runner/test-run-progress';
 import type { Turn } from '../../turn/turn';
 import { ReportUsageSnapshotter } from '../../provider-usage/report-usage-snapshotter';
 import {
@@ -483,6 +485,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       const saved = this.testSubmissions.get(turn) ?? {};
       if (!saved.inFlight) {
         const conclusion = testRunConclusion.parse(args['payload']);
+        await this.checkTestSetup(run, runId, progress, conclusion);
         this.testSubmissions.set(turn, saved);
         const entities = [
           {
@@ -520,6 +523,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
           const { report, verdict } = buildTestRunReports(result);
           saved.testReport ??= await persist(report, ReportAudience.ProjectVisible);
           await persist(verdict, ReportAudience.WorkflowOnly);
+          await this.concludeTestSetup(run, result, report);
           return saved.testReport;
         })().catch((error: unknown) => {
           if (saved.testReport) {
@@ -538,6 +542,78 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
         reason: error instanceof Error ? error.message : String(error),
       });
       throw error;
+    }
+  }
+
+  /** Refuses a result while the setup card still waits, or one that cannot prove the setup. */
+  private async checkTestSetup(
+    run: Run,
+    runId: string,
+    { setupRequestId, conclusion: fixed }: TestRunProgress,
+    conclusion: ReturnType<typeof testRunConclusion.parse>,
+  ): Promise<void> {
+    const setup = run.requirementTestSetup;
+    if (!setupRequestId || !setup || fixed?.setupNeeded) {
+      return;
+    }
+    const state = await setup.state(setupRequestId);
+    if (state === 'unanswered') {
+      throw new Error(
+        'The setup card is still waiting for the person. End your turn without recording a result.',
+      );
+    }
+    if (conclusion.setupNeeded) {
+      return;
+    }
+    if (state === 'skipped') {
+      throw new Error(
+        'Setup was skipped, so nothing can run. Submit setupNeeded naming the Service nothing tests.',
+      );
+    }
+    const selection = await setup.selection(setupRequestId);
+    const proof = conclusion.setup;
+    const needsTester = selection?.answer.choice === RequirementTestSetupChoice.NeedsSetup;
+    const testerKnown = selection?.services.some(({ id }) => id === proof?.testingServiceId);
+    if (!proof || (needsTester && (!testerKnown || !proof.description))) {
+      this.logger.warn('test_runner.report.setup_missing', { runId, requestId: setupRequestId });
+      throw new Error(
+        needsTester
+          ? 'Add setup with command, the testingServiceId of a project Service and a description.'
+          : 'Add setup with the command that ran the Test.',
+      );
+    }
+  }
+
+  /** The saved Test result stands even when the setup card or its proposal cannot be updated. */
+  private async concludeTestSetup(
+    run: Run,
+    result: FinishedTestRun,
+    report: ReturnType<typeof buildTestRunReports>['report'],
+  ): Promise<void> {
+    const { setupRequestId, conclusion } = result;
+    if (!setupRequestId || !run.requirementTestSetup) {
+      return;
+    }
+    // Only executed checks prove a setup; a run that never started does not.
+    const ran = !conclusion.setupNeeded && result.results.some(hasExecuted);
+    const detail = report.failureReason;
+    try {
+      await run.requirementTestSetup.conclude(run, setupRequestId, {
+        testName: result.test.name,
+        outcome: ran ? (report.outcome === 'PASSED' ? 'PASSED' : 'FAILED') : 'SETUP_NEEDED',
+        ...(detail ? { detail } : {}),
+        ...(conclusion.setup ? { command: conclusion.setup.command } : {}),
+        ...(conclusion.setup?.testingServiceId
+          ? { testingServiceId: conclusion.setup.testingServiceId }
+          : {}),
+        ...(conclusion.setup?.description ? { description: conclusion.setup.description } : {}),
+      });
+    } catch (error) {
+      this.logger.error('test_runner.setup_card.conclude_failed', {
+        runId: run.runId,
+        requestId: setupRequestId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 

@@ -25,6 +25,7 @@ import { RunReadRestoreCoordinator } from '../../server/restore-persisted-runs';
 import { RunLifecycleEvents } from '../../server/run-lifecycle-events';
 import { QuestionAnswerControlDispatcher } from '../../server/trigger-verification/question-answer-control-dispatcher';
 import { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
+import { TestAuthoringHandler } from '../test-authoring/test-authoring.handler';
 import type { JsonRpcRequest } from '../platform-mcp-proxy/session';
 import type { RequirementTestSetupPayload } from '@hey-hey/contracts/api/models';
 
@@ -165,7 +166,11 @@ async function showSetupCard(options: { largeProject?: boolean } = {}) {
   const cli = startCli(options);
   const turn = makeTestTurn();
   cli.run.setActiveTurn(turn);
-  const result = await cli.run.offerRequirementTestSetup(billingId, testId);
+  const result = await cli.run.offerRequirementTestSetup(
+    billingId,
+    testId,
+    (name) => `Nothing is recorded as testing ${name} yet.`,
+  );
   const [post] = vi.mocked(cli.poster.createOutOfBand).mock.calls[0]!;
   expect(post.conversationId).toBe(conversationId);
   // The schema discriminates this payload by its UI element type.
@@ -200,7 +205,7 @@ describe('requirement test setup', () => {
   });
 
   it.each([billingId, browserTestsId])(
-    'proposes the chosen tester %s, closes the card and starts the next turn once',
+    'starts the next turn with chosen tester %s once, and proposes nothing before a run',
     async (testingServiceId) => {
       const { answer, requests, updateMessage, admittedTurns, payload } = await showSetupCard();
       const answers = { choice: 'existing', testingServiceId, description: 'Run the checks.' };
@@ -209,31 +214,12 @@ describe('requirement test setup', () => {
       expect(await answer(answers)).toEqual({ outcome: 'duplicate' });
       await vi.waitFor(() => expect(admittedTurns().length).toBeGreaterThan(0));
 
-      expect(requests.map(({ params }) => params?.['name'])).toEqual([
-        'get_authoring_guidance',
-        'edit_work_item',
-      ]);
-      expect(requests[1]?.params?.['arguments']).toMatchObject({
-        targetEntityId: testId,
-        authoringRootProof: 'returned-proof',
-        operations: [
-          {
-            op: 'relationship.create',
-            edgeType: 'TESTED_BY',
-            source: { refType: 'existing', id: billingId },
-            sourceEntityType: 'SERVICE',
-            target: { refType: 'existing', id: testingServiceId },
-            targetEntityType: 'SERVICE',
-            reasoning: answers.description,
-          },
-        ],
-      });
-      expect(updateMessage).toHaveBeenCalledOnce();
+      expect(requests).toEqual([]);
       expect(cardUpdate(updateMessage)).toMatchObject({
         id: 'setup-message',
         updateMessageDto: {
           status: 'completed',
-          data: { uiElements: [{ payload: { answer: answers, proposalId } }] },
+          data: { uiElements: [{ payload: { answer: answers } }] },
         },
       });
       const turns = admittedTurns().map(([call]) => answerTurn(call));
@@ -243,7 +229,6 @@ describe('requirement test setup', () => {
         ...answers,
         testedService: { id: billingId },
         testingService: { id: testingServiceId },
-        proposalId,
       });
     },
   );
@@ -291,9 +276,9 @@ describe('requirement test setup', () => {
     const keys = admittedTurns().map(([call]) => answerTurn(call).stableKey);
     expect(new Set(keys).size).toBe(1);
     expect(cardUpdate(updateMessage, 1)).toMatchObject({
-      updateMessageDto: { data: { uiElements: [{ payload: { answer: answers, proposalId } }] } },
+      updateMessageDto: { data: { uiElements: [{ payload: { answer: answers } }] } },
     });
-    expect(requests.filter(({ params }) => params?.['name'] === 'edit_work_item')).toHaveLength(1);
+    expect(requests).toEqual([]);
   });
 
   it('delivers an answer through the signed control', async () => {
@@ -339,7 +324,6 @@ describe('requirement test setup', () => {
     await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
     expect(answerTurn(admittedTurns()[0]![0]).result).toMatchObject({
       testingServiceId: browserTestsId,
-      proposalId,
     });
   });
 
@@ -352,29 +336,17 @@ describe('requirement test setup', () => {
     expect(result).toMatchObject({ choice: 'skipped' });
     expect(result).not.toHaveProperty('setupGuide');
     expect(result).not.toHaveProperty('nextStep');
-    expect(JSON.stringify(cardUpdate(updateMessage))).not.toContain('setupGuide');
     expect(requests).toEqual([]);
   });
 
-  it('gives the person and the agent the same setup guide when tests need setting up', async () => {
-    const { answer, requests, updateMessage, admittedTurns } = await showSetupCard();
+  it('shows the setup steps before the answer and gives the agent the same ones', async () => {
+    const { payload, answer, requests, admittedTurns } = await showSetupCard();
     expect(await answer({ choice: 'needs_setup' })).toEqual({ outcome: 'delivered' });
     await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
 
     const { result } = answerTurn(admittedTurns()[0]![0]);
     expect(result).toMatchObject({ choice: 'needs_setup', nextStep: expect.any(String) });
-    expect(result).not.toHaveProperty('proposalId');
-    const guide = result.setupGuide;
-    expect(guide.steps).toHaveLength(4);
-    expect(guide.steps[2]).toContain('Billing API');
-    expect(cardUpdate(updateMessage)).toMatchObject({
-      updateMessageDto: {
-        status: 'completed',
-        data: {
-          uiElements: [{ payload: { answer: { choice: 'needs_setup' }, setupGuide: guide } }],
-        },
-      },
-    });
+    expect(result.setupGuide).toEqual(payload.setupGuide);
     expect(requests).toEqual([]);
   });
 
@@ -386,6 +358,34 @@ describe('requirement test setup', () => {
     expect(await answer({ choice: 'skipped' })).toEqual({ outcome: 'delivered' });
     await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
     expect(requests).toEqual([]);
+  });
+
+  it('hands a setup chosen while authoring to the Test runner in the same session', async () => {
+    const { run, answer, payload, admittedTurns } = await showSetupCard();
+    await answer({ choice: 'existing', testingServiceId: browserTestsId, description: 'Run it.' });
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
+    const prove = new TestAuthoringHandler().submissionTools.find(
+      (tool) => tool.name === 'run_test_to_prove_setup',
+    )!;
+
+    await prove.execute({
+      run,
+      runId: run.runId,
+      args: { requestId: payload.requestId, testId },
+    });
+
+    expect(admittedTurns()[1]![0]).toMatchObject({
+      payload: {
+        agentInput: {
+          promptType: 'test_runner',
+          testRun: {
+            targetItemId: testId,
+            setupRequestId: payload.requestId,
+            guidance: expect.stringContaining(browserTestsId),
+          },
+        },
+      },
+    });
   });
 
   it('rejects an answer with the wrong token', async () => {

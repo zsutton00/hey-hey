@@ -5,6 +5,7 @@ import {
   SessionRole,
   type RunCreatePayloadTestAuthoring,
 } from '@hey-hey/contracts/agent-bridge';
+import { RequirementTestSetupChoice } from '@hey-hey/contracts/api/models';
 import type { AgenticSession } from '../../session/types';
 import {
   defaultAddUserMessage,
@@ -17,7 +18,11 @@ import {
 } from '../prompt-type-handler';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import { offerTestSetupTool } from '../test-setup/test-setup';
-import { CHECK_TEST_DRAFTS_TOOL_NAME, buildTestAuthoringPrompt } from './prompt';
+import {
+  CHECK_TEST_DRAFTS_TOOL_NAME,
+  PROVE_TEST_SETUP_TOOL_NAME,
+  buildTestAuthoringPrompt,
+} from './prompt';
 import {
   TestAuthoringContextReader,
   type InvolvedService,
@@ -25,6 +30,13 @@ import {
   type TestAuthoringScope,
 } from './test-authoring-context';
 import { checkTestDrafts, checkTestDraftsInput } from './test-drafts';
+
+const proveSetupInput = z.strictObject({
+  requestId: z.string().trim().min(1),
+  testId: z.uuid(),
+  testingServiceId: z.uuid().optional(),
+  description: z.string().trim().min(1).optional(),
+});
 
 const setupInput = z.strictObject({
   serviceId: z.string().trim().min(1),
@@ -120,7 +132,42 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       },
     },
-    offerTestSetupTool((run) => run.taskId),
+    offerTestSetupTool((run) => run.taskId, {
+      lead: (serviceName) => `Nothing is recorded as testing ${serviceName} yet.`,
+    }),
+    {
+      kind: 'pass_through',
+      name: PROVE_TEST_SETUP_TOOL_NAME,
+      description:
+        'After the person answers a test setup card, run one approved leaf Test with that setup using the general Test runner. Supply the card requestId and the Test. When they asked for help, also supply the testing Service and how its tests run. Finish your turn without writing anything about the run.',
+      inputSchema: z.toJSONSchema(proveSetupInput),
+      execute: async ({ run, args }) => {
+        if (!run?.requirementTestSetup) {
+          throw new Error('Running a Test requires an active authoring Run.');
+        }
+        const input = proveSetupInput.parse(args);
+        const selection = await run.requirementTestSetup.selection(input.requestId);
+        if (!selection?.userId) {
+          throw new Error('That card has no chosen setup to run.');
+        }
+        const { answer, services } = selection;
+        const setup = answer.choice === RequirementTestSetupChoice.Existing ? answer : input;
+        const testingService = services.find(({ id }) => id === setup.testingServiceId);
+        if (!testingService || !setup.description) {
+          throw new Error('Name the testing Service in this project and how its tests run.');
+        }
+        await run.admitTestSetupRun({
+          requestId: input.requestId,
+          userId: selection.userId,
+          round: selection.round,
+          testId: input.testId,
+          guidance: `Use the tests in Service "${testingService.name}" (${testingService.id}): ${setup.description}`,
+        });
+        return {
+          content: [{ type: 'text', text: 'The Test runs next. Finish your turn now.' }],
+        };
+      },
+    },
     requestAgentSessionServiceScopeTool,
     {
       kind: 'pass_through',

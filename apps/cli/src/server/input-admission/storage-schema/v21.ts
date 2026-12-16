@@ -629,10 +629,20 @@ const storedRunFollowUpPayloadV21Schema = z.discriminatedUnion('origin', [
     kind: z.literal('run_follow_up'),
     origin: z.literal('question_answer'),
     requestId: z.string().min(1),
-    agentInput: z.object({
-      promptType: z.literal('coding_freeform'),
-      userMessage: z.string().min(1),
-    }),
+    agentInput: z.union([
+      z.object({
+        promptType: z.literal('coding_freeform'),
+        userMessage: z.string().min(1),
+      }),
+      z.object({
+        promptType: z.literal('test_runner'),
+        testRun: z.object({
+          targetItemId: z.string(),
+          guidance: z.string(),
+          setupRequestId: z.string(),
+        }),
+      }),
+    ]),
   }),
 ]);
 

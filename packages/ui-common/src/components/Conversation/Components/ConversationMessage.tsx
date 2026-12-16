@@ -100,6 +100,16 @@ const isTaskMonitorInterventionMessage = (
 ): message is TaskMonitorInterventionMessageType =>
   message.type === MessageType.System &&
   message.data.type === SystemMessageDataTypeEnum.TaskMonitorIntervention;
+/** A turn that replied with a card completes with no words, proposals or reports of its own. */
+const isSilentCompletion = (message: ConversationMessageType["message"]) =>
+  message.type === MessageType.System &&
+  message.data?.type === "AGENT" &&
+  message.data.actionHint === "task_complete" &&
+  message.data.response === "" &&
+  !getNoticeSeverity(message.data) &&
+  !message.proposals?.length &&
+  !message.reports?.length;
+
 const toUserMessageDisplayText = (
   message: ConversationMessageType["message"],
 ): string | null => {
@@ -189,15 +199,16 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
         conversationMessage.message.data as
           QuestionsSystemMessageData | undefined
       )?.uiElements;
-      if (!uiElements?.length) return false;
+      if (!uiElements?.length) {
+        return isSilentCompletion(conversationMessage.message);
+      }
       return uiElements.some((el) => {
         const type = getRegistryType(el);
         const entry = type ? FIELD_REGISTRY[type] : undefined;
         return entry?.hideSystemMessage === true;
       });
     }, [
-      conversationMessage.message.data,
-      conversationMessage.message.responses,
+      conversationMessage.message,
       conversationMessage.state,
       hideProcessingPlaceholder,
     ]);

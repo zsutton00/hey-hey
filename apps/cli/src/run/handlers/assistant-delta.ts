@@ -74,6 +74,15 @@ export const handleAssistantDelta = async (
     return;
   }
 
+  if (eventTurn?.repliesWithCard) {
+    deps.logger.debug('local.handler.assistant_delta.card_is_reply', {
+      runId: ctx.runId,
+      turnId: eventTurn.turnId,
+      summaryLength: event.summary.length,
+    });
+    return;
+  }
+
   const dispatchResult = dispatchResponseType(
     event.summary,
     {

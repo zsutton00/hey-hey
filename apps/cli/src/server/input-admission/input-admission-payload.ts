@@ -61,10 +61,21 @@ const runFollowUpPayloadSchema = z.discriminatedUnion('origin', [
     kind: z.literal('run_follow_up'),
     origin: z.literal('question_answer'),
     requestId: z.string().min(1),
-    agentInput: z.object({
-      promptType: z.literal(LocalPromptType.CodingFreeform),
-      userMessage: z.string().min(1),
-    }),
+    agentInput: z.union([
+      z.object({
+        promptType: z.literal(LocalPromptType.CodingFreeform),
+        userMessage: z.string().min(1),
+      }),
+      // A setup chosen while authoring is proven by the general Test runner.
+      z.object({
+        promptType: z.literal(LocalPromptType.TestRunner),
+        testRun: z.object({
+          targetItemId: z.string().min(1),
+          guidance: z.string().min(1),
+          setupRequestId: z.string().min(1),
+        }),
+      }),
+    ]),
   }),
 ]);
 export type RunFollowUpPayload = z.infer<typeof runFollowUpPayloadSchema>;

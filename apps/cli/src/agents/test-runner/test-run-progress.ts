@@ -74,6 +74,14 @@ export const testRunConclusion = z.object({
    * only while no check has run; once anything ran, the result is a real pass or fail.
    */
   setupNeeded: text.nullable().optional(),
+  /** How the setup chosen on a setup card ran. Required while such a card is being proven. */
+  setup: z
+    .strictObject({
+      command: text,
+      testingServiceId: z.uuid().optional(),
+      description: text.optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -89,9 +97,13 @@ const progressSchema = z.strictObject({
   checklist: z.array(checklistEntry),
   results: z.array(testCheckResult),
   conclusion: savedConclusion.nullable(),
+  /** The test setup card this run is proving. */
+  setupRequestId: text.optional(),
 });
 export type TestRunProgress = z.infer<typeof progressSchema>;
 export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof savedConclusion> };
+
+export const hasExecuted = ({ outcome }: z.infer<typeof testCheckResult>) => outcome !== 'NOT_RUN';
 
 /** Setup needed means nothing ran: a run with an executed check is a real pass or fail. */
 function assertSetupNeededAllowed(run: TestRunProgress, failureReason: string | null): void {
@@ -100,13 +112,23 @@ function assertSetupNeededAllowed(run: TestRunProgress, failureReason: string | 
       'Submit either setupNeeded or failureReason, not both: setupNeeded when the recorded test setup cannot be used and nothing ran, failureReason when the run itself failed.',
     );
   }
-  const executed = run.results.find(({ outcome }) => outcome !== 'NOT_RUN');
+  const executed = run.results.find(hasExecuted);
   if (executed) {
     throw new Error(
       `setupNeeded is only for a run where nothing ran, but ${executed.checkId} was recorded as ${executed.outcome}. Submit failureReason instead.`,
     );
   }
 }
+
+/** A run that never started can still run once its setup is fixed. */
+const reopenBlocked = (run: TestRunProgress): TestRunProgress =>
+  run.conclusion?.setupNeeded
+    ? {
+        ...run,
+        results: run.results.filter(({ outcome }) => outcome !== 'NOT_RUN'),
+        conclusion: null,
+      }
+    : run;
 
 const normalizeWhitespace = (value: string) => value.trim().replace(/\s+/gu, ' ');
 
@@ -146,7 +168,7 @@ export class TestRunProgressStore {
 
   async register(runId: string, steps: string[]): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
-      const run = this.requireCaptured(current);
+      const run = reopenBlocked(this.requireCaptured(current));
       if (!run.test.steps.trim() || !run.test.expectedOutcome.trim()) {
         throw new Error('The Test must have written steps and an expected outcome.');
       }
@@ -177,7 +199,7 @@ export class TestRunProgressStore {
 
   async record(runId: string, result: z.infer<typeof testCheckResult>): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
-      const run = this.requireCaptured(current);
+      const run = reopenBlocked(this.requireCaptured(current));
       if (!run.checklist.some(({ id }) => id === result.checkId)) {
         throw new Error(
           `Unknown Test check ${result.checkId}. Use the IDs from the registered checklist.`,
@@ -199,14 +221,22 @@ export class TestRunProgressStore {
     conclusion: z.infer<typeof testRunConclusion>,
   ): Promise<FinishedTestRun> {
     const { setupNeeded, ...rest } = conclusion;
-    const saved = setupNeeded ? { ...rest, setupNeeded } : rest;
+    let saved = setupNeeded ? { ...rest, setupNeeded } : rest;
     const run = await this.update(runId, (current) => {
       const captured = this.requireCaptured(current);
-      if (captured.conclusion) {
+      if (captured.conclusion && !(setupNeeded && captured.conclusion.setupNeeded)) {
         return captured;
       }
       if (setupNeeded) {
         assertSetupNeededAllowed(captured, rest.failureReason);
+      } else if (!captured.results.some(hasExecuted)) {
+        // Nothing ran, so this is a blocked start, however it was submitted: never a pass or a fail.
+        if (!rest.failureReason) {
+          throw new Error(
+            'No check ran, so there is no pass or fail. Submit setupNeeded with the specific safe cause that stopped the run.',
+          );
+        }
+        saved = { ...rest, failureReason: null, setupNeeded: rest.failureReason };
       }
       return { ...captured, conclusion: saved };
     });
@@ -227,6 +257,23 @@ export class TestRunProgressStore {
         ...captured,
         conclusion: { target: null, failureReason: null, evidence: [], setupNeeded: reason },
       };
+    });
+  }
+
+  async linkSetup(runId: string, setupRequestId: string): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const captured = this.requireCaptured(current);
+      return captured.setupRequestId === setupRequestId
+        ? captured
+        : { ...captured, setupRequestId };
+    });
+  }
+
+  /** Readies a blocked run to run again with the person's corrected setup. */
+  async retryBlocked(runId: string, guidance: string | null): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const run = reopenBlocked(this.requireCaptured(current));
+      return { ...run, test: { ...run.test, guidance } };
     });
   }
 

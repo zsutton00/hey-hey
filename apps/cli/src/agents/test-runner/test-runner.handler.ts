@@ -13,7 +13,8 @@ import {
   type RequirementTestSetupService,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from '../../server/logger';
-import type { PromptTypeHandler } from '../prompt-type-handler';
+import type { LocalCodingFreeformPromptPayload } from '../../shared/agent-bridge-contract/runtime-types';
+import { turnUserMessageBlock, type PromptTypeHandler } from '../prompt-type-handler';
 import { codingWorktreeAttachGuidance } from '../prompts/common';
 import { requestAgentSessionServiceScopeTool } from '../service-scope-request/service-scope-tool';
 import { requestAgentSessionWorktreeAttachTool } from '../worktree-attach-request/worktree-attach-tool';
@@ -42,6 +43,7 @@ const preparedTests = new WeakMap<
     repositories: { serviceId: string; path: string }[];
     /** Services the Test likely checks and what tests them; null when they could not be read. */
     needs: TestRunServiceNeeds | null;
+    reply: string | null;
   }
 >();
 
@@ -128,12 +130,20 @@ export async function readTestRun(run: Pick<Run, 'session'> | null | undefined) 
 const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
   // Nothing tests the Service once the card is shown, so the result is Setup needed whether or
   // not the person ever answers.
-  offerTestSetupTool(
-    async (run) => (await readTestRun(run)).progress.test.testId,
-    async (run, testedService) => {
-      await testRunProgress.markSetupNeeded(testRunIdOf(run), describeMissingTester(testedService));
+  offerTestSetupTool(async (run) => (await readTestRun(run)).progress.test.testId, {
+    lead: (serviceName) =>
+      `I couldn't run this Test: nothing is recorded as testing ${serviceName} yet.`,
+    async onOffered(run, testedService, requestId) {
+      const runId = testRunIdOf(run);
+      await testRunProgress.linkSetup(runId, requestId);
+      // A Test monitor carries on unattended, so it cannot wait for the answer.
+      if (run.taskMonitorId) {
+        await testRunProgress.markSetupNeeded(runId, describeMissingTester(testedService));
+        return 'This Test monitor run is recorded as Setup needed. Call create_report now with failureReason null and an empty evidence array, then finish without writing anything.';
+      }
+      return 'The card is your whole reply. Record nothing, call no report tool and write nothing: end your turn now. Their answer arrives as your next message.';
     },
-  ),
+  }),
   requestAgentSessionServiceScopeTool,
   requestAgentSessionWorktreeAttachTool,
   askTestRunnerQuestionTool,
@@ -165,6 +175,26 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
   },
 ];
 
+// After idle eviction a reply carries only the new message.
+function restoreTestLaunch(stored: TestRunProgress | null): RunCreatePayloadTestRunner {
+  if (!stored) {
+    throw new Error('The Test ID is required.');
+  }
+
+  const { test } = stored;
+  return {
+    promptType: LocalPromptType.TestRunner,
+    testRun: {
+      targetItemId: test.testId,
+      ...(test.guidance != null && { guidance: test.guidance }),
+      ...(stored.setupRequestId && { setupRequestId: stored.setupRequestId }),
+      ...(test.regenerate && { scriptAction: 'REGENERATE' }),
+      ...(test.ranAnyway &&
+        test.freshness && { acceptedFreshnessRevision: test.freshness.revision }),
+    },
+  };
+}
+
 export const testRunnerHandler = {
   id: 'test_runner',
   promptType: LocalPromptType.TestRunner,
@@ -191,17 +221,28 @@ export const testRunnerHandler = {
     },
   ],
 
-  async prepare(run, payload, deps) {
+  async prepare(run, input: RunCreatePayloadTestRunner | LocalCodingFreeformPromptPayload, deps) {
     const { organizationId, projectId } = run.contextMetadata;
-    const taskId = payload.testRun?.targetItemId;
+    const runId = run.agentic_session_id;
+    let taskId: string | undefined;
     try {
+      let stored = await testRunProgress.read(runId);
+      const payload = 'testRun' in input ? input : restoreTestLaunch(stored);
+      taskId = payload.testRun?.targetItemId;
+      if ('userMessage' in input) {
+        deps.logger.debug('test_runner.follow_up.restored', { runId, taskId });
+      }
       if (!taskId) {
         throw new Error('The Test ID is required.');
       }
-      if (run.entity && (run.entity.entityType !== 'TASK' || run.entity.entityId !== taskId)) {
+      // Test authoring hands a chosen setup to the runner within its own session on the Feature.
+      if (
+        !payload.testRun?.setupRequestId &&
+        run.entity &&
+        (run.entity.entityType !== 'TASK' || run.entity.entityId !== taskId)
+      ) {
         throw new Error('The Test ID does not match the session’s work item.');
       }
-      const runId = run.agentic_session_id;
       const repositories = run.services.map(({ id, path }) => ({ serviceId: id, path }));
       const preparedPayload = { ...payload };
       const configuration = new Configuration({
@@ -215,12 +256,28 @@ export const testRunnerHandler = {
         deps.logger,
       );
       const testScope = { organizationId, projectId, taskId };
-      const prepare = async (progress: TestRunProgress, linkedServiceIds: string[]) => {
+      // A setup run launched after a blocked one carries the corrected setup; a reply does not.
+      if (
+        'testRun' in input &&
+        stored?.conclusion?.setupNeeded &&
+        stored.test.testId === taskId &&
+        stored.setupRequestId &&
+        stored.setupRequestId === payload.testRun.setupRequestId
+      ) {
+        stored = await testRunProgress.retryBlocked(runId, payload.testRun.guidance ?? null);
+        deps.logger.debug('test_runner.setup_run.reopened', { runId, taskId });
+      }
+      const prepare = async (saved: TestRunProgress, linkedServiceIds: string[]) => {
+        const setupRequestId = payload.testRun.setupRequestId;
+        const progress = setupRequestId
+          ? await testRunProgress.linkSetup(runId, setupRequestId)
+          : saved;
         const needs = await services.read(
-          { organizationId, projectId, testId: taskId },
+          { organizationId, projectId, testId: progress.test.testId },
           { serviceIds: linkedServiceIds, requirements: progress.test.requirements },
         );
-        preparedTests.set(preparedPayload, { runId, progress, repositories, needs });
+        const reply = 'userMessage' in input ? turnUserMessageBlock(input.userMessage) : null;
+        preparedTests.set(preparedPayload, { runId, progress, repositories, needs, reply });
         deps.logger.debug('test_runner.prepared', {
           runId,
           taskId,
@@ -229,7 +286,6 @@ export const testRunnerHandler = {
         });
         return { payload: preparedPayload };
       };
-      const stored = await testRunProgress.read(runId);
       if (stored) {
         if (
           stored.test.testId !== taskId ||
@@ -317,7 +373,7 @@ export const testRunnerHandler = {
   },
 
   buildPrompt(payload) {
-    const { progress, repositories, needs } = readPreparedTest(payload);
+    const { progress, repositories, needs, reply } = readPreparedTest(payload);
     const newScript =
       (progress.test.regenerate ?? false) || progress.test.freshness?.scriptState === 'NONE';
     return `# Test runner
@@ -329,13 +385,19 @@ Run this one Test and verify its written expected outcome with the test runner t
 1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed.
 2. The tested-by relationships recorded for the listed Services are below. Each names a Service that holds tests for another, possibly the same Service, and its description says what those tests are and how they run, including the runner (Playwright, Cypress, Vitest or any other). For a Service the Test checks that is not listed, read what tests it with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call).
 3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose.
-4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration, authentication and fixtures. Do not search or use other repositories. The run is given only the Services it is expected to need; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. If it is still not admitted, record a failure naming it.
+4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration, authentication and fixtures. Do not search or use other repositories. The run is given only the Services it is expected to need; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. If it is still not admitted and no check has run, submit \`setupNeeded\` naming it.
 
-When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once so the person can record what tests it. From the moment the question is shown, Hey Hey fixes this run's result as Setup needed with a reason naming the Service. Then call \`create_report\` straight away, with failureReason null and an empty evidence array, to save it, and finish your turn: the person may answer much later. Never record a pass for this Test in this run.
+When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once, before writing anything to the person and before recording any check. The card is your whole reply: end your turn without recording a result, unless the tool tells you this is a Test monitor run. The person may answer much later.
 
-Their answer arrives as your next message. If they chose an existing Service, mention the proposal it created so they can approve it and run the Test again. When they answer that tests still need setting up, the answer includes the setup steps they can see and a \`nextStep\`; follow it, and keep helping in later messages if they accept. Help setting up a runner happens only in the repository of the Service they choose to hold the tests. If that Service is not admitted, call \`request_agent_session_service_scope\` with its ID and wait for the decision before touching it. Change files there only when the person asks you to. Once a runner exists, offer to record that this Service tests the one being checked by calling \`offer_requirement_test_setup\` again, so they can choose it and review the proposal.
+Their answer arrives as your next message and nothing has been recorded yet. A Service is recorded as testing another only after this Test has run with that setup and reached a pass or a fail; a fail still proves it. Never tell the person to run the Test again.
+- They chose existing tests: run this Test now in the chosen Service, using their description as the command to follow.
+- They asked for help: help in the Service that will hold the tests, asking with them if it is not yet clear which. If it is not admitted, call \`request_agent_session_service_scope\` with its ID and wait. Install missing dependencies with that project's own install command, run the Test and fix what stops it. Edit files only when the person asks you to. End with a run, not with instructions.
+- They skipped or declined: record Setup needed, naming the Service nothing tests.
+Sign-in belongs to the project's own setup: if it does not sign in on its own, that is the blocker. Never ask the person for credentials.
 
-When the chosen relationship cannot be used before any check runs, for example its runner is not installed, the application is not reachable or sign-in fails, the result is Setup needed, not a failure. Do not record any check. Call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the testing Service, the relationship's description and exactly what is missing, so the person can fix the setup or correct the relationship. Once any check has run, the result is a pass or a failure: use failureReason instead.
+After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are and how to run them. Hey Hey then proposes the relationship and shows the outcome on the card, so do not describe the card or the proposal yourself.
+
+When the chosen relationship cannot be used before any check runs, for example its runner is not installed, the application is not reachable or sign-in fails, the result is Setup needed, not a failure. Do not record any check. Call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the testing Service, its description and the specific safe cause, so the person can fix the setup or correct the relationship. Once any check has run, the result is a pass or a failure: use failureReason instead.
 
 ${describeNeeds(needs)}
 
@@ -364,10 +426,10 @@ Before executing the script, call register_test_checklist. Split the written ste
 
 Only run from the admitted repositories listed below. If the list is empty, report that no project repository is available on this machine. If the Test has no written steps or expected outcome, report a failure naming the missing input. If execution fails, identify the step and the cause. Call record_test_check as each check finishes. Use PASSED only for executed checks observed to pass, including the separate expected-outcome check after verifying the entire written outcome. Never record a pass for a check you could not execute. Record the actual target you observed. Use a null target if none was reached. Include accessible links to available screenshots, traces or other evidence.
 
-Finish with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. Supply payload fields target, failureReason and evidence, and setupNeeded only for a setup that cannot be used as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
+Finish with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. Supply payload fields target, failureReason and evidence, setupNeeded only for a setup that cannot be used as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
 
 Captured Test, run guidance and admitted repositories:
-${JSON.stringify({ ...progress, repositories }, null, 2)}`;
+${JSON.stringify({ ...progress, repositories }, null, 2)}${reply ?? ''}`;
   },
 
   buildStartingMessage: () => 'Running Test…',
