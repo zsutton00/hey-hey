@@ -214,8 +214,6 @@ export interface LocalCommitPromptPayload {
   taskId?: string;
   codingSessionId?: string;
   userMessage?: string;
-  /** Limits the commit to one Service and the place the user confirmed for it. */
-  commitScope?: import('@hey-hey/contracts/api/models').CommitTargetScope;
 }
 
 export interface LocalCodeReviewPromptPayload {

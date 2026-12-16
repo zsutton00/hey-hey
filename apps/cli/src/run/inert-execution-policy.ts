@@ -8,6 +8,7 @@ const INERT_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'get_report_body',
   'get_report_schema',
   'list_reports_by_entity',
+  'get_changes',
   'list_features',
   'get_recently_viewed',
   'get_recently',

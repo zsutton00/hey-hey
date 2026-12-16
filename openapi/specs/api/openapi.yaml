@@ -4135,6 +4135,20 @@ paths:
           description: A key from listProjectChangePlaces. Matches records with an edit in that place; the not-recorded key matches records with no recorded place. An unknown key returns an empty page.
           schema:
             type: string
+        - name: createdAfter
+          in: query
+          required: false
+          description: Only records created at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: createdBefore
+          in: query
+          required: false
+          description: Only records created before this time.
+          schema:
+            type: string
+            format: date-time
         - name: limit
           in: query
           schema:
@@ -4235,15 +4249,13 @@ paths:
         "403":
           description: Project access denied.
 
-  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-targets:
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-places:
     get:
-      operationId: listProjectChangeCommitTargets
-      summary: List the sessions and Services a bulk commit would commit
+      operationId: listProjectChangeCommitPlaces
+      summary: List the checkouts on a machine that a Changes page commit can run in
       description: >-
-        Session and Service pairs with uncommitted IMPLEMENT records matching
-        the same filters as listProjectChanges, across all pages. Each pair
-        describes all of its uncommitted records. committed=true returns no
-        targets.
+        Service and place pairs with uncommitted change records made by sessions bound to the machine, with
+        record and session counts.
       tags: [Reports]
       parameters:
         - name: organizationId
@@ -4258,42 +4270,15 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: agentSessionId
+        - name: machineId
           in: query
-          required: false
+          required: true
           schema:
             type: string
             format: uuid
-        - name: serviceId
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-        - name: taskId
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-        - name: featureId
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-        - name: committed
-          in: query
-          schema:
-            type: boolean
-        - name: placeKey
-          in: query
-          required: false
-          schema:
-            type: string
       responses:
         "200":
-          description: The commit targets.
+          description: The places.
           content:
             application/json:
               schema:
@@ -4303,72 +4288,65 @@ paths:
                     required: [data]
                     properties:
                       data:
-                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitTargets"
-        "400":
-          description: Invalid filters.
-        "401":
-          description: Authentication required.
-        "403":
-          description: Project access denied.
-
-  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-outcome:
-    get:
-      operationId: getProjectChangeCommitOutcome
-      summary: Read the outcome of one commit request from the Changes page
-      tags: [Reports]
-      parameters:
-        - name: organizationId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: projectId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: agentSessionId
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: serviceId
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: requestId
-          in: query
-          required: true
-          description: The `CommitTargetScope.requestId` the requester chose for the commit.
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: The outcome so far.
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ApiResponse"
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitOutcome"
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitPlaces"
         "400":
           description: Invalid parameters.
         "401":
           description: Authentication required.
         "403":
           description: Project access denied.
-        "404":
-          description: The session or request message was not found in the project.
+
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-requests:
+    get:
+      operationId: listProjectChangeCommitRequests
+      summary: List recent Changes page commit requests with their current results
+      description: The caller's newest Changes page commit requests in the project, newest first.
+      tags: [Reports]
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+        - name: requestId
+          in: query
+          description: Return only this request, however many newer ones exist.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitRequests"
+        "400":
+          description: Invalid parameters.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Project access denied.
 
   /organizations/{organizationId}/projects/{projectId}/reports/usage-trends:
     parameters:
@@ -27365,6 +27343,8 @@ components:
       $ref: "../schemas/project-reports.yaml#/ProjectReportLaunchPayload"
     AgentSessionConfigProjectReportV1:
       $ref: "../schemas/project-reports.yaml#/AgentSessionConfigProjectReportV1"
+    AgentSessionConfigChangesCommitV1:
+      $ref: "../schemas/coding-sessions.yaml#/AgentSessionConfigChangesCommitV1"
     # =============================================
     # Shared Schema References
     # =============================================

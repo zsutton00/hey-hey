@@ -75,6 +75,7 @@ LocalPromptType:
     - project_mode
     - project_report
     - release_notes
+    - changes_commit
   description: |
     Discriminator for typed prompt payloads.
 
@@ -345,6 +346,7 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadDailySession"
     - $ref: "#/RunCreatePayloadProjectReport"
     - $ref: "#/RunCreatePayloadReleaseNotes"
+    - $ref: "#/RunCreatePayloadChangesCommit"
     - $ref: "#/RunCreatePayloadTaskRefiner"
     - $ref: "#/RunCreatePayloadFeatureRefiner"
     - $ref: "#/RunCreatePayloadDesignDocRefiner"
@@ -398,6 +400,7 @@ RunCreatePayload:
       daily_session: "#/RunCreatePayloadDailySession"
       project_report: "#/RunCreatePayloadProjectReport"
       release_notes: "#/RunCreatePayloadReleaseNotes"
+      changes_commit: "#/RunCreatePayloadChangesCommit"
       task_refiner: "#/RunCreatePayloadTaskRefiner"
       feature_refiner: "#/RunCreatePayloadFeatureRefiner"
       design_doc_refiner: "#/RunCreatePayloadDesignDocRefiner"
@@ -1259,6 +1262,24 @@ RunCreatePayloadReleaseNotes:
   description: >-
     Launches a RELEASE_NOTES project report request. Unlike project_report, the run is bound to every active
     project Service repository and has read-only git and file access to them.
+
+RunCreatePayloadChangesCommit:
+  type: object
+  additionalProperties: false
+  required:
+    - promptType
+    - request
+  properties:
+    promptType:
+      type: string
+      enum:
+        - changes_commit
+    request:
+      $ref: ./reports.yaml#/ChangesCommitRequest
+  description: >-
+    Starts one Changes page commit request: a commit agent that reads every changed, staged and untracked file in
+    one Service checkout, groups the work into commits, links the change records each commit includes, and never
+    pushes. The session's AgentSessionConfig is CHANGES_COMMIT v1 carrying the same request.
 
 RunCreatePayloadLocalOnboarding:
   type: object

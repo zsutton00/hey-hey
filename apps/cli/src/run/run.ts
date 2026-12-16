@@ -3,8 +3,7 @@ import {
   declaresInlineResultAllowance,
   raisesCodexToolOutputLimit,
 } from '../agents/inline-result-allowance';
-import { CommitScopeChangedError, NothingToCommitError } from '../agents/commit/commit-git-error';
-import { readCommitScope } from '../agents/commit/commit-scope';
+import { readChangesCommitRequest } from '../agents/changes-commit/changes-commit-request';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
@@ -5297,26 +5296,25 @@ export class Run {
   private readonly terminalAuthoredFailures = new Map<string, AuthoredTurnFailure>();
 
   /**
-   * A scoped commit Turn that did not commit says so in a structured outcome on
-   * its notice, stamped with the request and Service it answers.
+   * A Changes page commit request that failed says so in a structured outcome
+   * on its notice, stamped with the request and Service it answers.
    */
   private commitOutcomeFor(
     promptType: LocalPromptType,
     payload: unknown,
-    error: unknown,
+    _error: unknown,
   ): CommitOutcomeMarker | undefined {
-    const scope = promptType === LocalPromptType.Commit ? readCommitScope(payload) : undefined;
-    if (!scope) {
+    const request =
+      promptType === LocalPromptType.ChangesCommit ? readChangesCommitRequest(payload) : undefined;
+    if (!request) {
       return undefined;
     }
 
-    const status =
-      error instanceof NothingToCommitError
-        ? CommitOutcomeMarkerStatusEnum.Skipped
-        : error instanceof CommitScopeChangedError
-          ? CommitOutcomeMarkerStatusEnum.Changed
-          : CommitOutcomeMarkerStatusEnum.Failed;
-    return { status, requestId: scope.requestId, serviceId: scope.serviceId };
+    return {
+      status: CommitOutcomeMarkerStatusEnum.Failed,
+      requestId: request.requestId,
+      serviceId: request.serviceId,
+    };
   }
 
   private readonly terminalFailureReasons = new Map<string, FailureReason>();

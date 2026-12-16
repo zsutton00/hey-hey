@@ -4,151 +4,239 @@ import { http, HttpResponse } from "msw";
 import { I18nextProvider } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@hey-hey/ui-common/i18n";
-import {
-  AgentOperationProvider,
-  type AgentOperationDependencies,
+import type {
+  AgentSessionDto,
+  ProjectChangeCommitPlace,
+  ProjectChangeCommitRequest,
+} from "@hey-hey/contracts/api";
+import type {
+  AgentSessionLaunchBinding,
+  AgentSessionLaunchRequest,
+  BoundStartSessionInput,
 } from "@hey-hey/ui-common/components";
 import {
-  AuthorizationProtocolVersion,
-  CurrentControllerMachineEligibilityState,
-  MachineExecutionReadinessState,
-  type MachineDto,
-  type ProjectChangeCommitTarget,
-} from "@hey-hey/contracts/api";
+  isControllerActionInputs,
+  startControllerInputs as apiStartControllerInputs,
+} from "../../../../api/src/generated/controller-action-contract";
+import { startControllerInputs as uiStartControllerInputs } from "../../../../../packages/ui-common/src/generated/controller-action-inputs";
+import {
+  launchAgentSession,
+  newAgentSessionLaunchAttempt,
+} from "../../../../../packages/ui-common/src/components/AgentSession/operations/launchAgentSession";
 import { fetchRuntimeModelCatalog } from "../../../../../packages/ui-common/src/data/collections/runtimeModelCatalog";
 import { renderWithQueryClient } from "../../test/renderWithQueryClient";
 import {
   serveTriageMachines,
   triageCatalog,
+  triageMachine,
 } from "../../test/openItemsTriageStart";
 import { CommitChangesModal } from "./CommitChangesModal";
 
-// The CLI catalog read and the operation transport are the boundaries; the
-// machine list, outcome reads, pickers and partition logic are real.
+// The CLI catalog read and the session launch transport are the boundaries.
+// The launch runs the real start-request builder with fake platform calls, so
+// the start it would send is checked against the API's own validator.
 vi.mock(
   "../../../../../packages/ui-common/src/data/collections/runtimeModelCatalog",
   () => ({ fetchRuntimeModelCatalog: vi.fn() }),
 );
 
-const machine = (
-  machineId: string,
-  name: string,
-  pairedAt: string,
-  executionReadiness: MachineExecutionReadinessState = MachineExecutionReadinessState.Ready,
-): MachineDto => ({
-  machineId,
-  name,
-  pairedAt,
-  active: true,
-  authorizationProtocolVersion: AuthorizationProtocolVersion.NUMBER_2,
-  executionReadiness,
-  currentControllerCredentialId: null,
-  currentControllerEligibility:
-    CurrentControllerMachineEligibilityState.Eligible,
-});
-
-const studio = machine("machine-studio", "Studio Mac", "2026-11-20T00:00:00Z");
-const macbook = machine(
-  "machine-macbook",
-  "MacBook Pro",
-  "2026-01-01T00:00:00Z",
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/runtime/hooks/readServicePlaces",
+  () => ({
+    readServicePlaces: async ({
+      machine,
+      serviceIds,
+    }: {
+      machine: { machineId: string };
+      serviceIds: string[];
+    }) =>
+      machine.machineId === triageMachine.machineId &&
+      serviceIds.includes(serviceId)
+        ? new Map([
+            ...catalog.otherServices.map(
+              ({ id }) =>
+                [
+                  id,
+                  {
+                    serviceId: id,
+                    status: "ok",
+                    mainFolder: { path: "/repos/web", branch: "dev" },
+                    worktrees: [],
+                  },
+                ] as const,
+            ),
+            [
+              serviceId,
+              {
+                serviceId,
+                status: "ok",
+                mainFolder: { path: "/repos/api", branch: "dev" },
+                worktrees: [
+                  worktree,
+                  { branch: null, worktreePath: "/repos/detached" },
+                ],
+              },
+            ],
+          ])
+        : new Map(),
+  }),
 );
-const offline = machine(
-  "machine-offline",
-  "Old Mac",
-  "2026-02-01T00:00:00Z",
-  MachineExecutionReadinessState.Disconnected,
-);
+vi.mock("../../../../../packages/ui-common/src/data/hooks/useServices", () => ({
+  useServices: () => ({
+    services: [...catalog.otherServices, { id: serviceId, name: "api" }],
+    isLoading: false,
+    error: null,
+  }),
+}));
 
-const dev = { kind: "MAIN_FOLDER", branch: "dev" } as const;
-const myBranch = { kind: "MAIN_FOLDER", branch: "my-branch" } as const;
+const catalog = vi.hoisted(() => ({
+  otherServices: [] as { id: string; name: string }[],
+}));
 
-const target = (
-  id: string,
-  overrides: Partial<ProjectChangeCommitTarget>,
-): ProjectChangeCommitTarget => ({
-  agentSessionId: `session-${id}`,
-  serviceId: "service-hey-hey",
-  serviceName: "hey-hey",
-  subject: "TASK",
-  title: `Task ${id}`,
-  machineId: macbook.machineId,
+const launched = vi.hoisted(() => ({
+  starts: [] as BoundStartSessionInput[],
+}));
+
+vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@hey-hey/ui-common/components")>()),
+  useLaunchAgentSession: () => ({
+    launch: (
+      request: AgentSessionLaunchRequest,
+      binding: AgentSessionLaunchBinding,
+    ) =>
+      launchAgentSession(
+        {
+          getAccess: () => ({
+            isDeviceEnabled: true,
+            unavailable: null,
+            interactions: {
+              startSession: async (input) => {
+                launched.starts.push(input);
+                return {
+                  state: "accepted",
+                  messageId: "message-1",
+                  triggerMessageId: "trigger-1",
+                } as const;
+              },
+              submitMessage: vi.fn(),
+              requestSubagent: vi.fn(),
+            },
+          }),
+          pingMachine: async () => ({ ok: true, acknowledged: true }),
+          createSession: async () =>
+            ({ id: "11111111-1111-4111-8111-111111111111" }) as AgentSessionDto,
+          bindMachine: async () => ({
+            ok: true,
+            session: {
+              id: "11111111-1111-4111-8111-111111111111",
+            } as AgentSessionDto,
+          }),
+          readSession: vi.fn(),
+          reconcileStart: vi.fn(),
+          createConversation: async () => ({
+            conversation: { id: "22222222-2222-4222-8222-222222222222" },
+            agentSession: {
+              id: "11111111-1111-4111-8111-111111111111",
+            } as AgentSessionDto,
+          }),
+        } as unknown as Parameters<typeof launchAgentSession>[0],
+        binding,
+        request,
+        newAgentSessionLaunchAttempt(),
+      ),
+    prepareRetry: vi.fn(),
+    retryAfterTerminalOutcome: vi.fn(),
+    resetLaunch: vi.fn(),
+  }),
+}));
+
+const serviceId = "33333333-3333-4333-8333-333333333333";
+const worktree = {
+  kind: "WORKTREE",
+  branch: "feature/billing",
+  worktreePath: "/repos/api/billing",
+} as const;
+const places: ProjectChangeCommitPlace[] = [
+  {
+    serviceId,
+    serviceName: "api",
+    place: { kind: "MAIN_FOLDER", branch: "dev" },
+    uncommittedRecordCount: 6,
+    sessionCount: 4,
+  },
+  {
+    serviceId,
+    serviceName: "api",
+    place: { kind: "MAIN_FOLDER", branch: "stale" },
+    uncommittedRecordCount: 2,
+    sessionCount: 1,
+  },
+];
+
+const commitRequest = (
+  overrides: Partial<ProjectChangeCommitRequest>,
+): ProjectChangeCommitRequest => ({
+  requestId: "44444444-4444-4444-8444-444444444444",
+  agentSessionId: "55555555-5555-4555-8555-555555555555",
+  machineId: triageMachine.machineId,
+  serviceId,
+  serviceName: "api",
+  place: { kind: "MAIN_FOLDER", branch: "dev" },
   provider: "claude",
-  providerRunId: `provider-${id}`,
-  conversationId: `conversation-${id}`,
-  fileCount: 2,
-  implementReportIds: [`report-${id}`],
-  pendingPlace: { status: "recorded", place: dev },
-  activePlace: dev,
+  model: "claude-opus-4-7",
+  createdAt: "2026-12-15T10:00:00.000Z",
+  status: "done",
+  commits: [],
+  leftUncommitted: [],
   ...overrides,
 });
 
-const targets: ProjectChangeCommitTarget[] = [
-  target("task", { title: "Show agent changes as one list" }),
-  target("named", {
-    subject: "CONVERSATION",
-    title: "Tidy CLI help",
-    fileCount: 3,
-  }),
-  target("unnamed", { subject: "CONVERSATION", title: null, fileCount: 1 }),
-  target("branch", {
-    title: "Rework the header",
-    pendingPlace: { status: "recorded", place: myBranch },
-    activePlace: myBranch,
-  }),
-  target("studio", { title: "Studio work", machineId: studio.machineId }),
-  target("offline", { title: "Offline work", machineId: offline.machineId }),
-  target("no-machine", { title: "Unknown machine work", machineId: null }),
-  target("mixed", { title: "Mixed work", pendingPlace: { status: "mixed" } }),
-  target("unknown", {
-    title: "Legacy work",
-    pendingPlace: { status: "unknown" },
-  }),
-  target("moved", { title: "Moved work", activePlace: myBranch }),
-];
+let requests: ProjectChangeCommitRequest[] = [];
 
-const accepted = (messageId: string) =>
-  ({
-    state: "accepted",
-    messageId,
-    triggerMessageId: `trigger-${messageId}`,
-  }) as const;
-
-const renderModal = (
-  submitMessage: AgentOperationDependencies["submitMessage"],
-) => {
-  const dependencies: AgentOperationDependencies = {
-    startSession: vi.fn(),
-    submitMessage,
-    reconcile: vi.fn(),
-    requestSubagent: vi.fn(),
-    fingerprintStart: vi.fn(),
-    fingerprintMessage: async () => "fingerprint",
-  };
-  const onCommitted = vi.fn();
+const renderModal = () => {
   const onClose = vi.fn();
   renderWithQueryClient(
     <I18nextProvider i18n={i18n}>
-      <AgentOperationProvider dependencies={dependencies}>
-        <CommitChangesModal
-          organizationId="org"
-          projectId="project"
-          onClose={onClose}
-          targets={targets}
-          hasMore={false}
-          loadFailed={false}
-          readFreshTargets={async () => targets}
-          onCommitted={onCommitted}
-        />
-      </AgentOperationProvider>
+      <CommitChangesModal
+        organizationId="66666666-6666-4666-8666-666666666666"
+        projectId="77777777-7777-4777-8777-777777777777"
+        onClose={onClose}
+        onCommitted={vi.fn()}
+      />
     </I18nextProvider>,
   );
-  return { onCommitted, onClose };
+  return { onClose };
 };
 
 beforeEach(() => {
   localStorage.clear();
-  serveTriageMachines([studio, macbook, offline]);
+  launched.starts = [];
+  requests = [];
+  catalog.otherServices = [];
+  serveTriageMachines([triageMachine]);
+  globalThis.mswServer.use(
+    http.get("*/reports/changes/commit-places", ({ request }) =>
+      HttpResponse.json({
+        data: {
+          places:
+            new URL(request.url).searchParams.get("machineId") ===
+            triageMachine.machineId
+              ? places
+              : [],
+        },
+      }),
+    ),
+    http.get("*/reports/changes/commit-requests", ({ request }) => {
+      const requestId = new URL(request.url).searchParams.get("requestId");
+      return HttpResponse.json({
+        data: {
+          requests: requestId
+            ? requests.filter((row) => row.requestId === requestId)
+            : requests.slice(0, 10),
+        },
+      });
+    }),
+  );
   vi.mocked(fetchRuntimeModelCatalog).mockResolvedValue({
     id: "catalog",
     response: {
@@ -168,301 +256,266 @@ beforeEach(() => {
   });
 });
 
-const rowTitles = (rows: HTMLElement[]) =>
-  rows.map((row) => within(row).getAllByText(/./)[0]!.textContent);
-
 describe("Commit changes modal", () => {
-  it("previews one machine and one place, with everything else as External work", async () => {
+  it("starts a commit for a worktree with only manual changes and shows its result", async () => {
     const user = userEvent.setup();
-    renderModal(vi.fn());
+    renderModal();
 
-    // The machine that ran the most listed sessions is chosen, not the newest one.
     await waitFor(() =>
-      expect(screen.getAllByTestId("commit-target-row")).toHaveLength(3),
+      expect(screen.getByTestId("changes-commit-hint")).toHaveTextContent(
+        "6 uncommitted change records from 4 sessions are on Branch: dev.",
+      ),
     );
-    expect(screen.getByTestId("bulk-commit-place")).toHaveTextContent("dev");
-    expect(rowTitles(screen.getAllByTestId("commit-target-row"))).toEqual([
-      "Show agent changes as one list",
-      "Tidy CLI help",
-      "Entity Conversation",
-    ]);
-    expect(
-      screen
-        .getAllByTestId("commit-target-detail")
-        .map((node) => node.textContent),
-    ).toEqual(["2 files", "Entity Conversation · 3 files", "1 files"]);
-
-    // External work is collapsed until opened.
-    expect(
-      screen.queryByTestId("commit-external-list"),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByTestId("commit-external-toggle"));
-    const external = within(screen.getByTestId("commit-external-list"));
-    const reasonFor = (title: string) =>
-      external.getByText(title).closest("[data-testid='commit-external-row']")!
-        .textContent;
-    expect(reasonFor("Rework the header")).toContain("Made in ⎇ my-branch");
-    expect(reasonFor("Studio work")).toContain("Another machine: Studio Mac");
-    expect(reasonFor("Offline work")).toContain(
-      "Its machine is not ready: Old Mac",
-    );
-    expect(reasonFor("Unknown machine work")).toContain("was not recorded");
-    expect(reasonFor("Mixed work")).toContain(
-      "span more than one branch or worktree",
-    );
-    expect(reasonFor("Legacy work")).toContain(
-      "have no recorded branch or worktree",
-    );
-    expect(reasonFor("Moved work")).toContain("now works in ⎇ my-branch");
-
-    // Choosing the other branch commits only its work.
     await user.click(
-      within(screen.getByTestId("bulk-commit-place")).getByRole("combobox"),
+      within(screen.getByTestId("changes-commit-place")).getByRole("combobox"),
     );
-    const options = screen.getAllByTestId("bulk-commit-place-option");
-    expect(options.map((option) => option.textContent)).toEqual([
-      "⎇ dev",
-      "⎇ my-branch",
-    ]);
-    await user.click(options[1]!);
-    expect(rowTitles(screen.getAllByTestId("commit-target-row"))).toEqual([
-      "Rework the header",
-    ]);
-  });
-
-  it("commits one target at a time on the chosen machine and reports each outcome", async () => {
-    const user = userEvent.setup();
-    let failedOnce = false;
-    globalThis.mswServer.use(
-      http.get("*/reports/changes/commit-outcome", ({ request }) => {
-        const sessionId = new URL(request.url).searchParams.get(
-          "agentSessionId",
-        );
-        if (sessionId === "session-task") {
-          return HttpResponse.json({
-            data: { status: "committed", hash: "3ab81c9e1234", branch: "dev" },
-          });
-        }
-        if (sessionId === "session-named") {
-          return HttpResponse.json({
-            data: {
-              status: "skipped",
-              reason: "Nothing is left to commit for this Service.",
-            },
-          });
-        }
-        if (!failedOnce) {
-          failedOnce = true;
-          return HttpResponse.json({
-            data: {
-              status: "failed",
-              reason: "The working tree has a merge conflict.",
-            },
-          });
-        }
-        return HttpResponse.json({
-          data: { status: "committed", hash: "7c2f40d1aaaa", branch: "dev" },
-        });
-      }),
+    expect(screen.getAllByTestId("changes-commit-place-option")).toHaveLength(
+      2,
     );
-    const sent: string[] = [];
-    const submitMessage = vi.fn<AgentOperationDependencies["submitMessage"]>(
-      async (operation) => {
-        sent.push(operation.input.agentSessionId);
-        return {
-          operationId: operation.operationId,
-          kind: "submit_message",
-          fingerprint: operation.fingerprint,
-          ...accepted(
-            `request-${operation.input.agentSessionId}-${sent.length}`,
-          ),
-        };
-      },
-    );
-    const { onCommitted } = renderModal(submitMessage);
-
-    await waitFor(() =>
-      expect(screen.getByTestId("bulk-commit-confirm")).toBeEnabled(),
+    await user.click(screen.getAllByTestId("changes-commit-place-option")[1]!);
+    expect(screen.getByTestId("changes-commit-hint")).toHaveTextContent(
+      "0 uncommitted change records from 0 sessions are on Worktree: feature/billing.",
     );
     await user.type(
-      screen.getByTestId("bulk-commit-instructions"),
-      "Mention the task",
+      screen.getByTestId("changes-commit-instructions"),
+      "Keep the generated client in its own commit.",
     );
-    await user.click(screen.getByTestId("bulk-commit-confirm"));
 
     await waitFor(() =>
-      expect(
-        screen
-          .getAllByTestId("commit-result-status")
-          .map((node) => node.dataset.status),
-      ).toEqual(["committed", "skipped", "failed"]),
+      expect(screen.getByTestId("changes-commit-start")).toBeEnabled(),
     );
-    expect(screen.getByTestId("commit-result-hash")).toHaveTextContent(
-      "3ab81c9e",
-    );
-    expect(sent).toEqual(["session-task", "session-named", "session-unnamed"]);
-    for (const [operation] of submitMessage.mock.calls) {
-      expect(operation.input.machineId).toBe(macbook.machineId);
-      expect(operation.input.intent.data.agentInput).toMatchObject({
-        promptType: "commit",
-        userMessage: "Mention the task",
-        scope: { serviceId: "service-hey-hey", place: dev },
-      });
-    }
-    // Each send carries the records the user confirmed and its own request id.
-    const scopes = submitMessage.mock.calls.map(
-      ([operation]) => operation.input.intent.data.agentInput?.scope,
-    );
-    expect(scopes.map((scope) => scope?.implementReportIds)).toEqual([
-      ["report-task"],
-      ["report-named"],
-      ["report-unnamed"],
-    ]);
-    expect(new Set(scopes.map((scope) => scope?.requestId)).size).toBe(3);
-    expect(onCommitted).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByTestId("changes-commit-start"));
 
-    // Retry applies only to the failed row.
-    expect(screen.getAllByTestId("commit-result-retry")).toHaveLength(1);
-    await user.click(screen.getByTestId("commit-result-retry"));
-    await waitFor(() =>
-      expect(
-        screen
-          .getAllByTestId("commit-result-status")
-          .map((node) => node.dataset.status),
-      ).toEqual(["committed", "skipped", "committed"]),
-    );
-    expect(sent).toEqual([
-      "session-task",
-      "session-named",
-      "session-unnamed",
-      "session-unnamed",
-    ]);
-    // A retry is a new request, so it can never read the failed attempt's result.
-    const [, , failedAttempt, retried] = submitMessage.mock.calls.map(
-      ([operation]) => operation.input.intent.data.agentInput?.scope?.requestId,
-    );
-    expect(retried).not.toBe(failedAttempt);
+    await waitFor(() => expect(launched.starts).toHaveLength(1));
+    const [start] = launched.starts;
+    const request = {
+      requestId: expect.any(String),
+      serviceId,
+      place: worktree,
+      instructions: "Keep the generated client in its own commit.",
+    };
+    expect(start!.intent).toMatchObject({
+      handlerPromptType: "changes_commit",
+      payload: { promptType: "changes_commit", request },
+      config: { type: "CHANGES_COMMIT", version: "v1", request },
+      serviceIds: [serviceId],
+      launchServiceId: serviceId,
+      servicePlaceChoices: [
+        {
+          serviceId,
+          kind: "WORKTREE",
+          branch: "feature/billing",
+          newBranch: false,
+        },
+      ],
+    });
+
+    // The platform accepts this start, and the browser signs the same action.
+    const signed = { ...start!.intent, agentSessionId: start!.agentSessionId };
+    const apiInputs = apiStartControllerInputs(signed);
+    expect(isControllerActionInputs(apiInputs)).toBe(true);
+    expect(uiStartControllerInputs(signed)).toEqual(apiInputs);
+
+    // The new request's results follow it from running to its commits.
+    expect(await screen.findByTestId("commit-results")).toBeInTheDocument();
   });
 
-  it("cannot be closed while confirmed commits are still on their way", async () => {
-    const user = userEvent.setup();
-    let firstDone = false;
+  it("recovers a new request's result after its first status read fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderModal();
+    await waitFor(() =>
+      expect(screen.getByTestId("changes-commit-start")).toBeEnabled(),
+    );
+    let failing = true;
     globalThis.mswServer.use(
-      http.get("*/reports/changes/commit-outcome", ({ request }) => {
-        const sessionId = new URL(request.url).searchParams.get(
-          "agentSessionId",
-        );
+      http.get("*/reports/changes/commit-requests", () => {
+        if (failing) {
+          return HttpResponse.error();
+        }
+        const [start] = launched.starts;
+        const { requestId } = start!.intent.payload!.request as {
+          requestId: string;
+        };
         return HttpResponse.json({
-          data:
-            sessionId !== "session-task" || firstDone
-              ? { status: "committed", hash: "3ab81c9e1234", branch: "dev" }
-              : { status: "pending" },
+          data: {
+            requests: [
+              commitRequest({
+                requestId,
+                status: "failed",
+                reason: "Merge conflict.",
+              }),
+            ],
+          },
         });
       }),
     );
-    const submitMessage = vi.fn<AgentOperationDependencies["submitMessage"]>(
-      async (operation) => ({
-        operationId: operation.operationId,
-        kind: "submit_message",
-        fingerprint: operation.fingerprint,
-        ...accepted(`request-${operation.input.agentSessionId}`),
-      }),
+
+    await user.click(screen.getByTestId("changes-commit-start"));
+    // Long enough for the read's own retries to be used up.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(screen.getByTestId("commit-status-error")).toBeInTheDocument();
+    expect(screen.getByTestId("commit-status-retry")).toBeEnabled();
+
+    failing = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(screen.getByTestId("commit-request-failed")).toHaveTextContent(
+      "Merge conflict.",
     );
-    const { onClose } = renderModal(submitMessage);
+    expect(screen.queryByTestId("commit-status-error")).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
 
-    await waitFor(() =>
-      expect(screen.getByTestId("bulk-commit-confirm")).toBeEnabled(),
-    );
-    await user.click(screen.getByTestId("bulk-commit-confirm"));
-    await waitFor(() => expect(submitMessage).toHaveBeenCalledTimes(1));
-
-    // The first commit is waiting and the others are not yet sent: no way out.
-    expect(screen.getByTestId("commit-results-close")).toBeDisabled();
-    await user.keyboard("{Escape}");
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId("commit-results")).toBeInTheDocument();
-
-    firstDone = true;
-    await waitFor(
-      () =>
-        expect(
-          screen
-            .getAllByTestId("commit-result-status")
-            .map((node) => node.dataset.status),
-        ).toEqual(["committed", "committed", "committed"]),
-      { timeout: 10_000 },
-    );
-    // Every confirmed target was sent before the dialog could close.
-    expect(submitMessage).toHaveBeenCalledTimes(3);
-
-    await user.click(screen.getByTestId("commit-results-close"));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  }, 20_000);
-
-  it("says when a result cannot be read and checks again without sending the commit again", async () => {
+  it("lists commits, links to existing history and what was left uncommitted", async () => {
     const user = userEvent.setup();
-    let readable = false;
-    const readRequestIds: string[] = [];
-    globalThis.mswServer.use(
-      http.get("*/reports/changes/commit-outcome", ({ request }) => {
-        readRequestIds.push(
-          new URL(request.url).searchParams.get("requestId") ?? "",
-        );
-        return readable
-          ? HttpResponse.json({
-              data: {
-                status: "committed",
-                hash: "3ab81c9e1234",
-                branch: "dev",
-              },
-            })
-          : HttpResponse.json({ message: "unavailable" }, { status: 500 });
+    requests = [
+      commitRequest({
+        commits: [
+          {
+            reportId: "report-1",
+            hash: "3ab81c9e12345678",
+            branch: "dev",
+            origin: "created",
+            subject: "Show agent changes as one list",
+            implementReportIds: ["record-1", "record-2"],
+            tasks: [{ id: "task-1", title: "Show agent changes" }],
+            agentSessions: [],
+          },
+          {
+            reportId: "report-2",
+            hash: "91e0b2aa12345678",
+            branch: "dev",
+            origin: "created",
+            subject: "Regenerate OpenAPI client",
+            implementReportIds: [],
+            tasks: [],
+            agentSessions: [],
+          },
+          {
+            reportId: "report-3",
+            hash: "5d1c77e012345678",
+            branch: "dev",
+            origin: "existing",
+            subject: "Add Changes page filters",
+            implementReportIds: ["record-3"],
+            tasks: [],
+            agentSessions: [{ id: "session-1", title: "Filters" }],
+          },
+        ],
+        leftUncommitted: [
+          { kind: "file", path: "apps/cli/.env.local", reason: "Credentials." },
+        ],
       }),
-    );
-    const submitMessage = vi.fn<AgentOperationDependencies["submitMessage"]>(
-      async (operation) => ({
-        operationId: operation.operationId,
-        kind: "submit_message",
-        fingerprint: operation.fingerprint,
-        ...accepted(`request-${operation.input.agentSessionId}`),
-      }),
-    );
-    renderModal(submitMessage);
+    ];
+    renderModal();
 
-    await waitFor(() =>
-      expect(screen.getByTestId("bulk-commit-confirm")).toBeEnabled(),
-    );
-    await user.click(screen.getByTestId("bulk-commit-confirm"));
-
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("commit-result-unreadable")).toBeVisible(),
-      { timeout: 10_000 },
-    );
-    const sentScope =
-      submitMessage.mock.calls[0]![0].input.intent.data.agentInput?.scope;
-    expect(readRequestIds.every((id) => id === sentScope?.requestId)).toBe(
-      true,
-    );
-    // A read failure does not mean the commit has finished.
-    expect(submitMessage).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("commit-results-close")).toBeDisabled();
-
-    readable = true;
-    await user.click(screen.getByTestId("commit-result-check-again"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("commit-result-hash")).toHaveTextContent(
-        "3ab81c9e",
-      ),
-    );
-    expect(submitMessage.mock.calls[0]![0].input.agentSessionId).toBe(
-      "session-task",
-    );
+    await user.click(await screen.findByTestId("commit-recent-view"));
+    const rows = screen.getAllByTestId("commit-result-row");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("3ab81c9e");
+    expect(rows[0]).toHaveTextContent("2 cleared");
+    expect(rows[1]).toHaveTextContent("No likely match");
     expect(
-      submitMessage.mock.calls.filter(
-        ([operation]) => operation.input.agentSessionId === "session-task",
+      within(rows[2]!).getByTestId("commit-result-existing"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("commit-left-uncommitted")).getByText(
+        "apps/cli/.env.local",
       ),
-    ).toHaveLength(1);
-  }, 20_000);
+    ).toBeInTheDocument();
+  });
+
+  it("reopens on recent requests and retries a failed one in the same place", async () => {
+    const user = userEvent.setup();
+    requests = [
+      commitRequest({ requestId: "r-running", status: "running" }),
+      commitRequest({
+        requestId: "r-failed",
+        status: "failed",
+        place: worktree,
+        instructions: "Split the tests out.",
+        reason: "The working tree has a merge conflict.",
+      }),
+    ];
+    renderModal();
+
+    const listed = await screen.findAllByTestId("commit-recent-request");
+    expect(listed.map((row) => row.dataset.status)).toEqual([
+      "running",
+      "failed",
+    ]);
+    expect(listed[1]).toHaveTextContent(
+      "The working tree has a merge conflict.",
+    );
+
+    await user.click(screen.getByTestId("commit-recent-retry"));
+    await waitFor(() =>
+      expect(screen.getByTestId("changes-commit-hint")).toHaveTextContent(
+        "Worktree: feature/billing",
+      ),
+    );
+    expect(screen.getByTestId("changes-commit-instructions")).toHaveValue(
+      "Split the tests out.",
+    );
+  });
+
+  it("keeps a selected failure visible behind ten newer requests", async () => {
+    const user = userEvent.setup();
+    const failed = commitRequest({
+      requestId: "r-failed",
+      status: "failed",
+      reason: "Merge conflict.",
+    });
+    requests = [failed];
+    renderModal();
+    await screen.findByTestId("commit-recent-request");
+
+    requests = [
+      ...Array.from({ length: 10 }, (_, index) =>
+        commitRequest({ requestId: `r-newer-${index}` }),
+      ),
+      failed,
+    ];
+    await user.click(screen.getByTestId("commit-recent-view"));
+
+    expect(
+      await screen.findByTestId("commit-request-failed"),
+    ).toHaveTextContent("Merge conflict.");
+  });
+
+  it("does not replace a retried checkout that was removed", async () => {
+    const user = userEvent.setup();
+    catalog.otherServices = [
+      { id: "88888888-8888-4888-8888-888888888888", name: "web" },
+    ];
+    requests = [
+      commitRequest({
+        status: "failed",
+        place: {
+          kind: "WORKTREE",
+          branch: "feature/removed",
+          worktreePath: "/repos/api/removed",
+        },
+      }),
+    ];
+    renderModal();
+
+    await user.click(await screen.findByTestId("commit-recent-retry"));
+    expect(
+      await screen.findByTestId("commit-place-unavailable"),
+    ).toHaveTextContent("api · Worktree: feature/removed");
+    const picker = within(
+      await screen.findByTestId("changes-commit-place"),
+    ).getByRole("combobox");
+    expect(screen.getByTestId("changes-commit-start")).toBeDisabled();
+
+    await user.click(picker);
+    await user.click(screen.getAllByTestId("changes-commit-place-option")[0]!);
+    expect(
+      screen.queryByTestId("commit-place-unavailable"),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("changes-commit-start")).toBeEnabled(),
+    );
+  });
 });

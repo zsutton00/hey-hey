@@ -19,6 +19,7 @@ export {
   invalidateProjectWorkItemQueries,
 } from "./query/dataLayerInvalidation";
 export { GraphQLProvider } from "./graphql/GraphQLProvider";
+export { serviceTestingRelationshipKeys } from "./collections/services";
 export { DataHooksProvider } from "./DataHooksProvider";
 export {
   buildCrossProjectActivityRequest,
@@ -219,8 +220,8 @@ export * from "./hooks/useProviderSessionTranscript";
 export { evalRunStatusLabel } from "./evalRunStatusLabel";
 export * from "./hooks/useProjectChanges";
 export * from "./hooks/useProjectChangePlaces";
-export * from "./hooks/useProjectChangeCommitTargets";
-export * from "./hooks/useProjectChangeCommitOutcome";
+export * from "./hooks/useProjectChangeCommitPlaces";
+export * from "./hooks/useProjectChangeCommitRequests";
 export * from "./hooks/useRecordedEdit";
 export {
   useVisualArtifacts,

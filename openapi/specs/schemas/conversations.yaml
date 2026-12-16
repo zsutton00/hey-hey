@@ -9105,68 +9105,51 @@ UserMessageDataCommit:
             `user_message` trigger payload's `runtime` so the commit sub-agent
             for that one Turn runs on exactly this selection. Absent when the
             user made no selection.
-        scope:
-          $ref: "#/CommitTargetScope"
-          description: >-
-            Limits this commit to one Service of the Run and the place the user
-            confirmed for it. Copied onto the signed trigger payload's
-            `commitScope`, so it is part of the exact authorized action. Absent
-            for a commit of every Service in the Run.
-
-CommitTargetScope:
-  type: object
-  additionalProperties: false
-  required: [requestId, serviceId, place, implementReportIds]
-  description: >-
-    One Service of a Run, the branch or worktree its commit must land in, and
-    the change records the user confirmed. The runtime commits only that
-    Service's canonical Run files, and stops before staging when the
-    Service's active workspace or checked-out branch no longer matches
-    `place`, or when its uncommitted change records are no longer exactly
-    `implementReportIds`.
-  properties:
-    requestId:
-      type: string
-      format: uuid
-      description: >-
-        Chosen by the requester for this one commit request. The runtime
-        stamps it on the COMMIT report hash and on any outcome notice, so the
-        requester reads this request's result and no other.
-    serviceId:
-      type: string
-      format: uuid
-    place:
-      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
-    implementReportIds:
-      type: array
-      minItems: 1
-      uniqueItems: true
-      description: The uncommitted change records (IMPLEMENT reports) the user confirmed.
-      items:
-        type: string
-        format: uuid
 
 CommitOutcomeMarker:
   type: object
   additionalProperties: false
   required: [status, requestId, serviceId]
   description: >-
-    Marks a notice as the outcome of a scoped commit request that did not
-    commit. `skipped` means nothing was left to commit; `changed` means the
-    Service's uncommitted change records differ from the confirmed ones and
-    nothing was staged; `failed` means the commit stopped with the reason in
-    the notice text.
+    Marks a notice as the final outcome of one Changes page commit request. `completed` means the commit agent
+    finished and lists what it left uncommitted; `failed` means the request stopped, with the reason in the notice
+    text. `skipped` and `changed` appear only on notices written by the earlier record-based commit.
   properties:
     status:
       type: string
-      enum: [skipped, changed, failed]
+      enum: [completed, failed, skipped, changed]
     requestId:
       type: string
       format: uuid
-      description: The `CommitTargetScope.requestId` this outcome answers.
+      description: The `ChangesCommitRequest.requestId` this outcome answers.
     serviceId:
       type: string
       format: uuid
+    leftUncommitted:
+      type: array
+      description: Present on `completed`. Change records and files the agent left uncommitted, each with a reason.
+      items:
+        $ref: "#/CommitLeftUncommittedItem"
+
+CommitLeftUncommittedItem:
+  type: object
+  additionalProperties: false
+  required: [kind, reason]
+  description: One change record (`implementReportId`) or file (`path`, relative to the checkout) left uncommitted.
+  properties:
+    kind:
+      type: string
+      enum: [record, file]
+    implementReportId:
+      type: string
+      format: uuid
+    path:
+      type: string
+      minLength: 1
+    reason:
+      type: string
+      minLength: 1
+      maxLength: 500
 
 UserMessageDataCodeReview:
   allOf:

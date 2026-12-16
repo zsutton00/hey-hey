@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useTranslation } from "react-i18next";
 import {
-  useProjectChangeCommitTargets,
   useProjectChangePlaces,
   useProjectChanges,
 } from "@hey-hey/ui-common/data";
@@ -21,7 +20,6 @@ import {
   MenuItem,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import CommitIcon from "@mui/icons-material/Commit";
@@ -77,17 +75,7 @@ export function ChangesView({
   });
   const { places, refetch: refetchPlaces } = useProjectChangePlaces(scope);
   const [commitOpen, setCommitOpen] = useState(false);
-  const commitTargets = useProjectChangeCommitTargets({
-    ...scope,
-    placeKey: filters.placeKey ?? undefined,
-  });
-  const hasCommitTargets = (commitTargets.targets?.length ?? 0) > 0;
-  const refetchCommitTargets = commitTargets.refetch;
   const refetchChanges = state.refetch;
-  const readFreshCommitTargets = useCallback(async () => {
-    const result = await refetchCommitTargets();
-    return result.data?.targets ?? null;
-  }, [refetchCommitTargets]);
   const handleCommitted = useCallback(() => {
     void refetchChanges();
     void refetchPlaces();
@@ -133,23 +121,14 @@ export function ChangesView({
             {t("changes.subtitle")}
           </Typography>
         </Stack>
-        <Tooltip
-          title={
-            hasCommitTargets ? "" : t("changes.bulkCommit.buttonUnavailable")
-          }
+        <Button
+          variant="contained"
+          startIcon={<CommitIcon />}
+          onClick={() => setCommitOpen(true)}
+          data-testid="changes-commit-button"
         >
-          <span>
-            <Button
-              variant="contained"
-              startIcon={<CommitIcon />}
-              disabled={!hasCommitTargets}
-              onClick={() => setCommitOpen(true)}
-              data-testid="changes-commit-button"
-            >
-              {t("changes.bulkCommit.button")}
-            </Button>
-          </span>
-        </Tooltip>
+          {t("changes.bulkCommit.button")}
+        </Button>
       </Stack>
       <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
         <ServiceSelector
@@ -292,14 +271,7 @@ export function ChangesView({
         <CommitChangesModal
           organizationId={organizationId}
           projectId={projectId}
-          onClose={() => {
-            setCommitOpen(false);
-            void refetchCommitTargets();
-          }}
-          targets={commitTargets.targets}
-          hasMore={commitTargets.hasMore}
-          loadFailed={Boolean(commitTargets.error)}
-          readFreshTargets={readFreshCommitTargets}
+          onClose={() => setCommitOpen(false)}
           onCommitted={handleCommitted}
         />
       )}

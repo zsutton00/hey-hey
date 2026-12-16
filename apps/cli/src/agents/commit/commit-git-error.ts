@@ -30,16 +30,6 @@ export class NothingToCommitError extends CommitValidationError {
   }
 }
 
-/** The Service's uncommitted change records are not the ones the user confirmed. */
-export class CommitScopeChangedError extends CommitValidationError {
-  constructor() {
-    super(
-      'Changes were made since you confirmed, so nothing was staged. Refresh the Changes list and confirm again.',
-    );
-    this.name = 'CommitScopeChangedError';
-  }
-}
-
 export class PartialCommitError extends Error {
   constructor(serviceId: string) {
     super(

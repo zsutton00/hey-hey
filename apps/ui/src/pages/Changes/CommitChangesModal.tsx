@@ -1,10 +1,8 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
-  Box,
   Button,
-  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -14,72 +12,81 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import {
   RuntimeModelSelector,
   resolveAgentBridgeRecoveryState,
-  supportsFastMode,
   useMachineResolution,
   useSurfaceSelection,
   writeSurfaceSelection,
   type SurfaceSelection,
 } from "@hey-hey/ui-common/components";
-import type { ProjectChangeCommitTarget } from "@hey-hey/ui-common/api";
 import {
-  commitPlaceOptions,
-  defaultCommitMachineId,
-  partitionCommitTargets,
-  type ExternalReason,
-} from "./commitTargetSelection";
-import { CommitTargetRow } from "./CommitTargetRow";
-import { CommitResultRow } from "./CommitResultRow";
-import { useBulkCommitRun } from "./useBulkCommitRun";
+  ProjectChangeCommitRequestStatusEnum,
+  type AgentSessionServiceLocation,
+  type ProjectChangeCommitPlace,
+  type ProjectChangeCommitRequest,
+} from "@hey-hey/ui-common/api";
+import {
+  useProjectChangeCommitPlaces,
+  useProjectChangeCommitRequests,
+} from "@hey-hey/ui-common/data";
+import { CommitRequestResults } from "./CommitRequestResults";
+import { RecentCommitRequests } from "./RecentCommitRequests";
+import { useChangesCommitLaunch } from "./useChangesCommitLaunch";
 
-const BULK_COMMIT_SURFACE_ID = "bulk-commit";
+const placeKeyOf = (serviceId: string, place: AgentSessionServiceLocation) =>
+  [serviceId, place.kind, place.branch ?? "", place.worktreePath ?? ""].join(
+    "|",
+  );
+
+const COMMIT_SURFACE_ID = "changes-commit";
+const INSTRUCTIONS_MAX_LENGTH = 4000;
+
+type View =
+  | { kind: "recent" }
+  | { kind: "form" }
+  | { kind: "request"; requestId: string };
 
 export interface CommitChangesModalProps {
   organizationId: string;
   projectId: string;
   onClose: () => void;
-  targets: readonly ProjectChangeCommitTarget[] | null;
-  hasMore: boolean;
-  loadFailed: boolean;
-  readFreshTargets: () => Promise<readonly ProjectChangeCommitTarget[] | null>;
   onCommitted: () => void;
 }
 
 /**
- * Previews and runs a bulk commit for one machine and one branch or worktree.
- * Everything else in the list is shown as External work with its reason.
+ * Starts a commit agent for one machine and one branch or worktree, shows what
+ * it committed and left, and lists recent requests when reopened. Closing never
+ * stops a running commit.
  */
 export function CommitChangesModal({
   organizationId,
   projectId,
   onClose,
-  targets,
-  hasMore,
-  loadFailed,
-  readFreshTargets,
   onCommitted,
 }: CommitChangesModalProps) {
   const { t } = useTranslation();
-  const detachedLabel = t("changes.placeDetached");
+  const [view, setView] = useState<View | null>(null);
   const [instructions, setInstructions] = useState("");
-  const [externalOpen, setExternalOpen] = useState(false);
-  const [chosenPlaceKey, setChosenPlaceKey] = useState<string | null>(null);
+  // Null is a fresh selection, the only case that takes the default checkout.
+  const [requestedPlace, setRequestedPlace] = useState<Pick<
+    ProjectChangeCommitPlace,
+    "serviceId" | "serviceName" | "place"
+  > | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
-  const listed = useMemo(() => targets ?? [], [targets]);
-  const pairedMachines = useMachineResolution(null);
-  const preferredMachineId = useMemo(
-    () => defaultCommitMachineId(listed, pairedMachines.executionReadyMachines),
-    [listed, pairedMachines.executionReadyMachines],
-  );
-  const machines = useMachineResolution(preferredMachineId);
+  const machines = useMachineResolution(null);
   const machineId = machines.selectedMachine?.machineId ?? null;
+  const machineName = useCallback(
+    (id: string | null) =>
+      machines.machines.find((machine) => machine.machineId === id)?.name ??
+      t("changes.commitAgent.unknownMachine"),
+    [machines.machines, t],
+  );
 
   const { selection, updateSelection: patchSelection } = useSurfaceSelection({
-    surfaceId: BULK_COMMIT_SURFACE_ID,
+    surfaceId: COMMIT_SURFACE_ID,
     catalogSource: machineId ? { organizationId, projectId, machineId } : null,
     resetKey: machineId,
   });
@@ -87,168 +94,215 @@ export function CommitChangesModal({
     (patch: (current: SurfaceSelection) => SurfaceSelection) =>
       patchSelection((current) => {
         const next = patch(current);
-        writeSurfaceSelection(BULK_COMMIT_SURFACE_ID, next);
+        writeSurfaceSelection(COMMIT_SURFACE_ID, next);
         return next;
       }),
     [patchSelection],
   );
 
-  const placeOptions = useMemo(
-    () => commitPlaceOptions(listed, machineId, detachedLabel),
-    [detachedLabel, listed, machineId],
-  );
-  const place =
-    placeOptions.find((option) => option.key === chosenPlaceKey) ??
-    placeOptions[0] ??
-    null;
-  const partitionSelection = useMemo(
-    () => ({
-      machineId,
-      place,
-      machines: machines.machines,
-      readyMachineIds: new Set(
-        machines.executionReadyMachines.map((machine) => machine.machineId),
-      ),
-      detachedLabel,
-    }),
-    [
-      detachedLabel,
-      machineId,
-      machines.executionReadyMachines,
-      machines.machines,
-      place,
-    ],
-  );
-  const { included, external } = useMemo(
-    () => partitionCommitTargets(listed, partitionSelection),
-    [listed, partitionSelection],
-  );
+  const places = useProjectChangeCommitPlaces({
+    organizationId,
+    projectId,
+    machine: machines.selectedMachine,
+  });
+  const requests = useProjectChangeCommitRequests({
+    organizationId,
+    projectId,
+    enabled: true,
+  });
+  const launch = useChangesCommitLaunch(organizationId, projectId);
 
-  const describeReason = useCallback(
-    (reason: ExternalReason | "already_committed" | "changed"): string => {
-      if (reason === "already_committed") {
-        return t("changes.bulkCommit.reason.alreadyCommitted");
-      }
-      if (reason === "changed") {
-        return t("changes.bulkCommit.reason.changed");
-      }
-      const unknownMachine = t("changes.bulkCommit.reason.unknownMachineName");
-      switch (reason.kind) {
-        case "machine_unknown":
-          return t("changes.bulkCommit.reason.machineUnknown");
-        case "machine_unavailable":
-          return t("changes.bulkCommit.reason.machineUnavailable", {
-            machine: reason.machineName ?? unknownMachine,
-          });
-        case "other_machine":
-          return t("changes.bulkCommit.reason.otherMachine", {
-            machine: reason.machineName ?? unknownMachine,
-          });
-        case "no_conversation":
-          return t("changes.bulkCommit.reason.noConversation");
-        case "place_unknown":
-          return t("changes.bulkCommit.reason.placeUnknown");
-        case "place_mixed":
-          return t("changes.bulkCommit.reason.placeMixed");
-        case "other_place":
-          return t("changes.bulkCommit.reason.otherPlace", {
-            place: reason.placeLabel,
-          });
-        case "active_place_mismatch":
-          return reason.placeLabel
-            ? t("changes.bulkCommit.reason.activePlaceMismatch", {
-                place: reason.placeLabel,
-              })
-            : t("changes.bulkCommit.reason.activePlaceUnknown");
-      }
-    },
+  const placeOptions = places.places;
+  const requestedPlaceKey = requestedPlace
+    ? placeKeyOf(requestedPlace.serviceId, requestedPlace.place)
+    : null;
+  const chosenPlace: ProjectChangeCommitPlace | null =
+    (requestedPlaceKey === null
+      ? placeOptions[0]
+      : placeOptions.find(
+          (option) =>
+            placeKeyOf(option.serviceId, option.place) === requestedPlaceKey,
+        )) ?? null;
+  const unavailablePlace =
+    chosenPlace || places.isLoading || places.error ? null : requestedPlace;
+
+  const placeLabel = useCallback(
+    (place: AgentSessionServiceLocation) =>
+      t(
+        place.kind === "WORKTREE"
+          ? "changes.commitAgent.placeWorktree"
+          : "changes.commitAgent.placeBranch",
+        { branch: place.branch ?? t("changes.placeDetached") },
+      ),
     [t],
   );
-
-  const run = useBulkCommitRun({
-    readFreshTargets,
-    describeReason,
-    onCommitted,
-  });
-  const running = run.rows?.some(
-    (row) =>
-      row.status.kind === "queued" ||
-      row.status.kind === "running" ||
-      row.status.kind === "waiting",
+  const describeRequest = useCallback(
+    (request: ProjectChangeCommitRequest) =>
+      [
+        machineName(request.machineId),
+        request.serviceName,
+        placeLabel(request.place),
+      ].join(" · "),
+    [machineName, placeLabel],
   );
 
-  const handleConfirm = () => {
-    if (!machineId || !selection || included.length === 0) {
+  const recent = requests.requests ?? [];
+  const currentView: View =
+    view ?? (recent.length > 0 ? { kind: "recent" } : { kind: "form" });
+  const shownRequestId =
+    currentView.kind === "request" ? currentView.requestId : undefined;
+  // Read by id: newer requests can push this one off the recent list.
+  const selected = useProjectChangeCommitRequests({
+    organizationId,
+    projectId,
+    requestId: shownRequestId,
+    enabled: !!shownRequestId,
+  });
+  // The recent row stands in until the first read by id answers.
+  const shownRequest =
+    selected.requests?.[0] ??
+    recent.find((request) => request.requestId === shownRequestId) ??
+    null;
+  // A finished result cannot change, so only an unfinished one needs a read.
+  const statusReadFailed =
+    selected.readFailed &&
+    (!shownRequest ||
+      shownRequest.status === ProjectChangeCommitRequestStatusEnum.Running);
+
+  const handleStart = async () => {
+    if (!machineId || !selection || !chosenPlace || starting) {
       return;
     }
-    run.start(included, {
-      organizationId,
-      projectId,
+    setStarting(true);
+    setStartError(null);
+    const trimmed = instructions.trim();
+    const started = await launch({
       machineId,
-      selection: partitionSelection,
-      instructions,
-      runtime: {
-        provider: selection.provider,
-        model: selection.model,
-        reasoningEffort: selection.reasoningEffort,
-        ...(supportsFastMode(selection.provider, selection.model)
-          ? { fastMode: selection.fastMode ?? false }
-          : {}),
+      selection,
+      title: t("changes.commitAgent.sessionTitle", {
+        place: `${chosenPlace.serviceName} · ${placeLabel(chosenPlace.place)}`,
+      }),
+      request: {
+        serviceId: chosenPlace.serviceId,
+        place: chosenPlace.place,
+        ...(trimmed ? { instructions: trimmed } : {}),
       },
     });
-  };
-
-  // Back to the preview only once nothing is still on its way.
-  const handleRefresh = () => {
-    if (running) {
+    setStarting(false);
+    if (!started.ok) {
+      setStartError(started.error);
       return;
     }
-    run.reset();
-    void readFreshTargets();
+    setInstructions("");
+    setRequestedPlace(null);
+    setView({ kind: "request", requestId: started.requestId });
+    onCommitted();
+    void requests.refetch();
   };
 
-  // Closing would drop every target not yet sent, so it waits for the run.
-  const handleResultsClose = () => {
-    if (running) {
-      return;
+  const handleRetry = (request: ProjectChangeCommitRequest) => {
+    if (request.machineId) {
+      machines.setSelectedMachineId(request.machineId);
     }
+    setRequestedPlace(request);
+    setInstructions(request.instructions ?? "");
+    setStartError(null);
+    setView({ kind: "form" });
+  };
+
+  const handleClose = () => {
+    onCommitted();
     onClose();
   };
 
-  if (run.rows) {
+  if (currentView.kind === "request") {
     return (
-      <Dialog open onClose={handleResultsClose} maxWidth="md" fullWidth>
-        <DialogTitle>{t("changes.bulkCommit.resultsTitle")}</DialogTitle>
+      <Dialog open onClose={handleClose} maxWidth="md" fullWidth>
+        <DialogTitle>{t("changes.commitAgent.resultsTitle")}</DialogTitle>
         <DialogContent>
-          <Stack spacing={1} data-testid="commit-results">
-            {run.rows.map((row) => (
-              <CommitResultRow
-                key={row.key}
-                organizationId={organizationId}
-                projectId={projectId}
-                row={row}
-                onResolved={run.resolve}
-                onRetry={run.retry}
-                onRefresh={handleRefresh}
+          <Stack spacing={1.5} data-testid="commit-results">
+            {statusReadFailed ? (
+              <Alert
+                severity="error"
+                data-testid="commit-status-error"
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => void selected.refetch()}
+                    data-testid="commit-status-retry"
+                  >
+                    {t("changes.commitAgent.checkAgain")}
+                  </Button>
+                }
+              >
+                {t("changes.commitAgent.statusLoadFailed")}
+              </Alert>
+            ) : null}
+            {shownRequest ? (
+              <CommitRequestResults
+                request={shownRequest}
+                machineName={machineName(shownRequest.machineId)}
+                placeLabel={`${shownRequest.serviceName} · ${placeLabel(shownRequest.place)}`}
               />
-            ))}
+            ) : statusReadFailed ? null : (
+              <Typography variant="body2" color="text.secondary">
+                {t("changes.commitAgent.running")}
+              </Typography>
+            )}
             <Typography variant="caption" color="text.secondary">
-              {t(
-                running
-                  ? "changes.bulkCommit.resultsInFlightNote"
-                  : "changes.bulkCommit.resultsNote",
-              )}
+              {t("changes.commitAgent.closeHelp")}
             </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button
+            onClick={() => setView({ kind: "recent" })}
+            data-testid="commit-results-back"
+          >
+            {t("changes.commitAgent.recentHeading")}
+          </Button>
+          <Button
             variant="contained"
-            onClick={handleResultsClose}
-            disabled={running}
+            onClick={handleClose}
             data-testid="commit-results-close"
           >
-            {t("changes.bulkCommit.close")}
+            {t("changes.commitAgent.close")}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    );
+  }
+
+  if (currentView.kind === "recent") {
+    return (
+      <Dialog open onClose={handleClose} maxWidth="md" fullWidth>
+        <DialogTitle>{t("changes.commitAgent.title")}</DialogTitle>
+        <DialogContent>
+          {requests.error ? (
+            <Alert severity="error">
+              {t("changes.commitAgent.recentLoadFailed")}
+            </Alert>
+          ) : null}
+          <RecentCommitRequests
+            requests={recent}
+            describeRequest={describeRequest}
+            onView={(request) =>
+              setView({ kind: "request", requestId: request.requestId })
+            }
+            onRetry={handleRetry}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleClose} data-testid="commit-recent-close">
+            {t("changes.commitAgent.close")}
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => setView({ kind: "form" })}
+            data-testid="commit-new"
+          >
+            {t("changes.commitAgent.newCommit")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -256,26 +310,25 @@ export function CommitChangesModal({
   }
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>{t("changes.bulkCommit.title")}</DialogTitle>
+    <Dialog open onClose={handleClose} maxWidth="md" fullWidth>
+      <DialogTitle>{t("changes.commitAgent.title")}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} data-testid="commit-changes-modal">
           <Typography variant="body2" color="text.secondary">
-            {t("changes.bulkCommit.lead")}
+            {t("changes.commitAgent.lead")}
           </Typography>
-          {loadFailed ? (
-            <Alert severity="error">{t("changes.bulkCommit.loadFailed")}</Alert>
-          ) : null}
-          {hasMore ? (
-            <Alert severity="info">{t("changes.bulkCommit.tooMany")}</Alert>
+          {startError ? (
+            <Alert severity="error" data-testid="commit-start-error">
+              {t("changes.commitAgent.startFailed", { reason: startError })}
+            </Alert>
           ) : null}
 
           <Stack spacing={1}>
             <Typography variant="subtitle2">
-              {t("changes.bulkCommit.machineHeading")}
+              {t("changes.commitAgent.machineHeading")}
             </Typography>
             <RuntimeModelSelector
-              testIdPrefix="bulk-commit"
+              testIdPrefix="changes-commit"
               catalogSource={
                 machineId ? { organizationId, projectId, machineId } : null
               }
@@ -300,7 +353,7 @@ export function CommitChangesModal({
                 machineMode: machines.mode,
                 selectedMachineId: machineId,
                 onSelectMachine: (id) => {
-                  setChosenPlaceKey(null);
+                  setRequestedPlace(null);
                   machines.setSelectedMachineId(id);
                 },
                 recoveryState: resolveAgentBridgeRecoveryState({
@@ -315,118 +368,101 @@ export function CommitChangesModal({
 
           <Stack spacing={1}>
             <Typography variant="subtitle2">
-              {t("changes.bulkCommit.placeHeading")}
+              {t("changes.commitAgent.placeHeading")}
             </Typography>
-            {placeOptions.length > 0 ? (
+            {unavailablePlace ? (
+              <Alert severity="warning" data-testid="commit-place-unavailable">
+                {t("changes.commitAgent.placeUnavailable", {
+                  place: `${unavailablePlace.serviceName} · ${placeLabel(unavailablePlace.place)}`,
+                })}
+              </Alert>
+            ) : null}
+            {places.error ? (
+              <Alert severity="error">
+                {t("changes.commitAgent.placesLoadFailed")}
+              </Alert>
+            ) : places.isLoading ? (
+              <Typography>{t("changes.loading")}</Typography>
+            ) : placeOptions.length > 0 ? (
               <TextField
                 select
                 size="small"
-                label={t("changes.bulkCommit.placeLabel")}
-                value={place?.key ?? ""}
-                onChange={(event) => setChosenPlaceKey(event.target.value)}
-                data-testid="bulk-commit-place"
-                sx={{ maxWidth: 360 }}
+                label={t("changes.commitAgent.placeLabel")}
+                value={
+                  chosenPlace
+                    ? placeKeyOf(chosenPlace.serviceId, chosenPlace.place)
+                    : ""
+                }
+                onChange={(event) =>
+                  setRequestedPlace(
+                    placeOptions.find(
+                      (option) =>
+                        placeKeyOf(option.serviceId, option.place) ===
+                        event.target.value,
+                    ) ?? null,
+                  )
+                }
+                data-testid="changes-commit-place"
+                sx={{ maxWidth: 420 }}
               >
-                {placeOptions.map((option) => (
-                  <MenuItem
-                    key={option.key}
-                    value={option.key}
-                    data-testid="bulk-commit-place-option"
-                  >
-                    {option.label}
-                  </MenuItem>
-                ))}
+                {placeOptions.map((option) => {
+                  const key = placeKeyOf(option.serviceId, option.place);
+                  return (
+                    <MenuItem
+                      key={key}
+                      value={key}
+                      data-testid="changes-commit-place-option"
+                    >
+                      {`${option.serviceName} · ${placeLabel(option.place)}`}
+                    </MenuItem>
+                  );
+                })}
               </TextField>
             ) : (
               <Typography variant="body2" color="text.secondary">
-                {t("changes.bulkCommit.noPlaces")}
+                {t("changes.commitAgent.noPlaces")}
               </Typography>
             )}
-          </Stack>
-
-          <Stack spacing={1}>
-            <Typography variant="subtitle2">
-              {t("changes.bulkCommit.targetsHeading")}{" "}
-              <Typography
-                component="span"
-                variant="caption"
-                color="text.secondary"
+            {chosenPlace && places.hasCounts ? (
+              <Stack
+                spacing={0.25}
+                sx={{
+                  border: 1,
+                  borderColor: "divider",
+                  bgcolor: "grey.50",
+                  borderRadius: 1,
+                  px: 1.25,
+                  py: 1,
+                }}
+                data-testid="changes-commit-hint"
               >
-                {t("changes.bulkCommit.sessionCount", {
-                  count: included.length,
-                })}
-              </Typography>
-            </Typography>
-            {included.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                {t("changes.bulkCommit.noTargets")}
-              </Typography>
-            ) : (
-              included.map((target) => (
-                <CommitTargetRow
-                  key={`${target.agentSessionId}:${target.serviceId}`}
-                  target={target}
-                />
-              ))
-            )}
+                <Typography variant="body2">
+                  {t("changes.commitAgent.hint", {
+                    records: t("changes.commitAgent.recordCount", {
+                      count: chosenPlace.uncommittedRecordCount,
+                    }),
+                    sessions: t("changes.commitAgent.sessionCount", {
+                      count: chosenPlace.sessionCount,
+                    }),
+                    place: placeLabel(chosenPlace.place),
+                  })}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {t("changes.commitAgent.hintNote")}
+                </Typography>
+              </Stack>
+            ) : null}
           </Stack>
-
-          {external.length > 0 ? (
-            <Box
-              sx={{
-                border: 1,
-                borderStyle: "dashed",
-                borderColor: "divider",
-                borderRadius: 1,
-                px: 1.25,
-                py: 0.5,
-              }}
-            >
-              <Button
-                size="small"
-                color="inherit"
-                aria-expanded={externalOpen}
-                startIcon={
-                  externalOpen ? <ExpandMoreIcon /> : <ChevronRightIcon />
-                }
-                onClick={() => setExternalOpen((open) => !open)}
-                data-testid="commit-external-toggle"
-              >
-                {t("changes.bulkCommit.externalHeading")}{" "}
-                {t("changes.bulkCommit.externalCount", {
-                  count: external.length,
-                })}
-              </Button>
-              <Collapse in={externalOpen} unmountOnExit>
-                <Stack
-                  spacing={1}
-                  sx={{ py: 1 }}
-                  data-testid="commit-external-list"
-                >
-                  {external.map(({ target, reason }) => (
-                    <CommitTargetRow
-                      key={`${target.agentSessionId}:${target.serviceId}`}
-                      target={target}
-                      externalReason={describeReason(reason)}
-                    />
-                  ))}
-                  <Typography variant="caption" color="text.secondary">
-                    {t("changes.bulkCommit.externalNote")}
-                  </Typography>
-                </Stack>
-              </Collapse>
-            </Box>
-          ) : null}
 
           <Stack spacing={0.5}>
             <Typography variant="subtitle2">
-              {t("changes.bulkCommit.instructionsHeading")}{" "}
+              {t("changes.commitAgent.instructionsHeading")}{" "}
               <Typography
                 component="span"
                 variant="caption"
                 color="text.secondary"
               >
-                {t("changes.bulkCommit.optional")}
+                {t("changes.commitAgent.optional")}
               </Typography>
             </Typography>
             <TextField
@@ -434,28 +470,37 @@ export function CommitChangesModal({
               minRows={3}
               value={instructions}
               onChange={(event) => setInstructions(event.target.value)}
-              placeholder={t("changes.bulkCommit.instructionsPlaceholder")}
-              helperText={t("changes.bulkCommit.instructionsHelp")}
+              placeholder={t("changes.commitAgent.instructionsPlaceholder")}
+              helperText={t("changes.commitAgent.instructionsHelp")}
               slotProps={{
-                htmlInput: { "data-testid": "bulk-commit-instructions" },
+                htmlInput: {
+                  maxLength: INSTRUCTIONS_MAX_LENGTH,
+                  "data-testid": "changes-commit-instructions",
+                },
               }}
             />
           </Stack>
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} data-testid="bulk-commit-cancel">
-          {t("changes.bulkCommit.cancel")}
+        {recent.length > 0 ? (
+          <Button
+            onClick={() => setView({ kind: "recent" })}
+            data-testid="changes-commit-recent"
+          >
+            {t("changes.commitAgent.recentHeading")}
+          </Button>
+        ) : null}
+        <Button onClick={handleClose} data-testid="changes-commit-cancel">
+          {t("changes.commitAgent.cancel")}
         </Button>
         <Button
           variant="contained"
-          disabled={
-            running || !machineId || !selection || included.length === 0
-          }
-          onClick={handleConfirm}
-          data-testid="bulk-commit-confirm"
+          disabled={starting || !machineId || !selection || !chosenPlace}
+          onClick={() => void handleStart()}
+          data-testid="changes-commit-start"
         >
-          {t("changes.bulkCommit.confirm", { count: included.length })}
+          {t("changes.commitAgent.start")}
         </Button>
       </DialogActions>
     </Dialog>

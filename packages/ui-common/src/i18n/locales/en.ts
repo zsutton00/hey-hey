@@ -353,78 +353,81 @@ export const en = {
   "changes.viewSession": "View session",
   "changes.commitHashTooltip": "Git commit hash: {{hash}}",
   "changes.bulkCommit.button": "Commit changes",
-  "changes.bulkCommit.buttonUnavailable":
-    "No uncommitted changes in the current list",
-  "changes.bulkCommit.title": "Commit changes",
-  "changes.bulkCommit.lead":
-    "Commits the uncommitted changes in the current list, one commit per session and Service, for one machine and one branch or worktree.",
-  "changes.bulkCommit.machineHeading": "Machine and commit agent",
-  "changes.bulkCommit.placeHeading": "Branch / worktree",
-  "changes.bulkCommit.placeLabel": "Choose one branch or one worktree",
-  "changes.bulkCommit.noPlaces":
-    "No listed work on this machine has a single recorded branch or worktree.",
-  "changes.bulkCommit.targetsHeading": "Will be committed",
-  "changes.bulkCommit.sessionCount": "{{count}} sessions",
-  "changes.bulkCommit.noTargets":
-    "Nothing in the current list can be committed with this machine and branch or worktree.",
-  "changes.bulkCommit.entityConversation": "Entity Conversation",
-  "changes.bulkCommit.fileCount": "{{count}} files",
-  "changes.bulkCommit.tooMany":
-    "Only the first 200 sessions and Services are shown. Narrow the filters to see the rest.",
-  "changes.bulkCommit.externalHeading": "External work",
-  "changes.bulkCommit.externalCount":
-    "{{count}} sessions, not part of this request",
-  "changes.bulkCommit.externalNote":
-    "These stay uncommitted. Change the machine or branch / worktree above to commit them in another request.",
-  "changes.bulkCommit.reason.machineUnknown":
-    "The machine that ran this session was not recorded",
-  "changes.bulkCommit.reason.machineUnavailable":
-    "Its machine is not ready: {{machine}}",
-  "changes.bulkCommit.reason.otherMachine": "Another machine: {{machine}}",
-  "changes.bulkCommit.reason.unknownMachineName": "unknown machine",
-  "changes.bulkCommit.reason.noConversation":
-    "This session has no conversation to commit through",
-  "changes.bulkCommit.reason.placeUnknown":
-    "Some of its changes have no recorded branch or worktree",
-  "changes.bulkCommit.reason.placeMixed":
-    "Its changes span more than one branch or worktree",
-  "changes.bulkCommit.reason.otherPlace": "Made in {{place}}",
-  "changes.bulkCommit.reason.activePlaceMismatch":
-    "The session now works in {{place}}",
-  "changes.bulkCommit.reason.activePlaceUnknown":
-    "Where the session works now was not recorded",
-  "changes.bulkCommit.reason.alreadyCommitted":
-    "Already committed since the list was shown",
-  "changes.bulkCommit.reason.changed":
-    "Changes were made since you confirmed, so nothing was staged. Refresh and confirm again.",
-  "changes.bulkCommit.instructionsHeading": "Instructions for the commit agent",
-  "changes.bulkCommit.optional": "Optional",
-  "changes.bulkCommit.instructionsPlaceholder":
-    "For example: keep subject lines under 60 characters and mention the task name.",
-  "changes.bulkCommit.instructionsHelp":
-    "Applied to every commit message. It cannot change which files are committed.",
-  "changes.bulkCommit.cancel": "Cancel",
-  "changes.bulkCommit.confirm": "Commit {{count}} sessions",
-  "changes.bulkCommit.resultsTitle": "Commit results",
-  "changes.bulkCommit.resultsNote":
-    "Each session is committed on its own. One skipped or failed session does not stop the others. External work was not committed and remains uncommitted.",
-  "changes.bulkCommit.status.queued": "Waiting",
-  "changes.bulkCommit.status.running": "Committing",
-  "changes.bulkCommit.status.committed": "Committed",
-  "changes.bulkCommit.status.skipped": "Skipped",
-  "changes.bulkCommit.status.failed": "Failed",
-  "changes.bulkCommit.status.changed": "Changed",
-  "changes.bulkCommit.status.unreadable": "Unknown",
-  "changes.bulkCommit.resultUnreadable":
-    "Couldn't read the result. The commit may still be running.",
-  "changes.bulkCommit.checkAgain": "Check again",
-  "changes.bulkCommit.refresh": "Refresh",
-  "changes.bulkCommit.retry": "Retry",
-  "changes.bulkCommit.close": "Close",
-  "changes.bulkCommit.resultsInFlightNote":
-    "Keep this open until every commit has finished. Closing it would stop the remaining commits from being sent.",
-  "changes.bulkCommit.failedUnknown": "The commit did not finish.",
-  "changes.bulkCommit.loadFailed": "Unable to load what would be committed.",
+  "changes.commitAgent.title": "Commit changes",
+  "changes.commitAgent.lead":
+    "An agent reads the changed files in this checkout, groups them into commits, and tags each commit with the task and agent session it most likely belongs to.",
+  "changes.commitAgent.machineHeading": "Machine and commit agent",
+  "changes.commitAgent.placeHeading": "Branch / worktree",
+  "changes.commitAgent.placeLabel": "Choose one branch or one worktree",
+  "changes.commitAgent.placeBranch": "Branch: {{branch}}",
+  "changes.commitAgent.placeWorktree": "Worktree: {{branch}}",
+  "changes.commitAgent.noPlaces": "No branch is checked out on this machine.",
+  "changes.commitAgent.placeUnavailable":
+    "{{place}} is not available on this machine. Choose where to commit instead.",
+  "changes.commitAgent.placesLoadFailed":
+    "Unable to load the branches and worktrees on this machine.",
+  "changes.commitAgent.recordCount_one": "{{count}} uncommitted change record",
+  "changes.commitAgent.recordCount_other":
+    "{{count}} uncommitted change records",
+  "changes.commitAgent.sessionCount_one": "{{count}} session",
+  "changes.commitAgent.sessionCount_other": "{{count}} sessions",
+  "changes.commitAgent.hint": "{{records}} from {{sessions}} are on {{place}}.",
+  "changes.commitAgent.hintNote":
+    "The agent uses them to attribute commits. It also commits changed files no record names.",
+  "changes.commitAgent.instructionsHeading":
+    "Instructions for the commit agent",
+  "changes.commitAgent.optional": "Optional",
+  "changes.commitAgent.instructionsPlaceholder":
+    "For example: keep the generated OpenAPI client in its own commit.",
+  "changes.commitAgent.instructionsHelp":
+    "Can change how work is grouped and which files are included. Ignored files and credentials are never committed, and nothing is pushed.",
+  "changes.commitAgent.cancel": "Cancel",
+  "changes.commitAgent.start": "Start commit",
+  "changes.commitAgent.startFailed":
+    "The commit could not be started: {{reason}}",
+  "changes.commitAgent.sessionTitle": "Commit changes on {{place}}",
+  "changes.commitAgent.resultsTitle": "Commit results",
+  "changes.commitAgent.resultsSummary":
+    "Machine: {{machine}} · {{place}} · {{commits}}",
+  "changes.commitAgent.commitCount_one": "{{count}} commit",
+  "changes.commitAgent.commitCount_other": "{{count}} commits",
+  "changes.commitAgent.running":
+    "The commit agent is working. Commits appear here as it makes them.",
+  "changes.commitAgent.failed": "The commit did not finish.",
+  "changes.commitAgent.noCommitsYet": "No commits yet.",
+  "changes.commitAgent.column.commit": "Commit",
+  "changes.commitAgent.column.attribution": "Task / session",
+  "changes.commitAgent.column.records": "Records",
+  "changes.commitAgent.tag.task": "Task",
+  "changes.commitAgent.tag.session": "Session",
+  "changes.commitAgent.noMatch": "No likely match",
+  "changes.commitAgent.recordsCleared": "{{count}} cleared",
+  "changes.commitAgent.alreadyInHistory": "Already in history",
+  "changes.commitAgent.leftHeading": "Left uncommitted",
+  "changes.commitAgent.left.record": "Record",
+  "changes.commitAgent.left.file": "File",
+  "changes.commitAgent.left.recordName": "Change record",
+  "changes.commitAgent.closeHelp":
+    "Closing this does not stop a running commit. Results show again when you reopen Commit changes.",
+  "changes.commitAgent.close": "Close",
+  "changes.commitAgent.recentHeading": "Recent requests",
+  "changes.commitAgent.recentLoadFailed":
+    "Unable to load recent commit requests.",
+  "changes.commitAgent.statusLoadFailed":
+    "Unable to check this commit's status.",
+  "changes.commitAgent.checkAgain": "Check again",
+  "changes.commitAgent.recentRunning": "Started {{time}} · {{commits}} so far",
+  "changes.commitAgent.recentDone":
+    "{{commits}} · {{records}} records cleared · {{left}} left uncommitted",
+  "changes.commitAgent.status.running": "Running",
+  "changes.commitAgent.status.done": "Done",
+  "changes.commitAgent.status.failed": "Failed",
+  "changes.commitAgent.view": "View",
+  "changes.commitAgent.retry": "Retry",
+  "changes.commitAgent.newCommit": "New commit",
+  "changes.commitAgent.unknownMachine": "Unknown machine",
+  "changes.commitExistingTooltip":
+    "Committed outside Hey Hey, linked by the commit agent: {{hash}}",
   "changes.fileCount_one": "{{count}} file",
   "changes.fileCount_other": "{{count}} files",
   "changes.editCount_one": "{{count}} edit",

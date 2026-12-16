@@ -140,7 +140,12 @@ export const ChangeRecordRow = memo(function ChangeRecordRow({
             {commits.map((commit) => (
               <Tooltip
                 key={`${commit.reportId}:${commit.service}:${commit.hash}`}
-                title={t("changes.commitHashTooltip", { hash: commit.hash })}
+                title={t(
+                  commit.origin === "existing"
+                    ? "changes.commitExistingTooltip"
+                    : "changes.commitHashTooltip",
+                  { hash: commit.hash },
+                )}
               >
                 <Chip
                   size="small"

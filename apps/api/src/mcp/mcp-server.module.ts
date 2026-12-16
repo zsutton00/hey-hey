@@ -38,6 +38,7 @@ import { GetReportSchemaToolsProvider } from './tools/get-report-schema-tools.pr
 import { GetToolGuidanceToolsProvider } from './tools/get-tool-guidance-tools.provider';
 import { GetReportBodyToolsProvider } from './tools/get-report-body-tools.provider';
 import { ListReportsByEntityToolsProvider } from './tools/list-reports-by-entity-tools.provider';
+import { GetChangesToolsProvider } from './tools/get-changes-tools.provider';
 import { RecentlyViewedToolsProvider } from './tools/recently-viewed-tools.provider';
 import { PlanToolsProvider } from './tools/plan-tools.provider';
 import { GetDiagramToolsProvider } from './tools/get-diagram-tools.provider';
@@ -89,6 +90,7 @@ import {
     GetToolGuidanceToolsProvider,
     GetReportBodyToolsProvider,
     ListReportsByEntityToolsProvider,
+    GetChangesToolsProvider,
     RecentlyViewedToolsProvider,
     PlanToolsProvider,
     GetDiagramToolsProvider,

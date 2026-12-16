@@ -25,6 +25,7 @@ import {
   ReportController,
 } from '../report.controller';
 import { ReportService } from '../../services/reports/report.service';
+import { ChangeCommitRequestService } from '../../services/reports/change-commit-request.service';
 
 describe('ReportController', () => {
   let controller: ReportController;
@@ -358,6 +359,7 @@ describe('ProjectReportsController', () => {
           provide: ReportService,
           useValue: mockService,
         },
+        { provide: ChangeCommitRequestService, useValue: {} },
       ],
     }).compile();
 

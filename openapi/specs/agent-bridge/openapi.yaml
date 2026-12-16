@@ -286,6 +286,8 @@ components:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadProjectReport
     RunCreatePayloadReleaseNotes:
       $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadReleaseNotes
+    RunCreatePayloadChangesCommit:
+      $ref: ../schemas/run-payloads.yaml#/RunCreatePayloadChangesCommit
     ProjectReportLaunchPayload:
       $ref: ../schemas/project-reports.yaml#/ProjectReportLaunchPayload
     RunCreatePayloadDailySession:

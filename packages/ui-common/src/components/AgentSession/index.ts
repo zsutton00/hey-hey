@@ -85,5 +85,4 @@ export { OpenItemsTriageResults } from "./OpenItemsTriageResults";
 export { SavedPatchDiffViewer } from "./CollatedFileDiffModal/SavedPatchDiffViewer";
 export type { SavedPatchDiffViewerProps } from "./CollatedFileDiffModal/SavedPatchDiffViewer";
 export { buildDirectTriggerInput } from "./runtime/hooks/directTriggerInput";
-export * from "./scopedCommitRequest";
 export { useSurfaceSelection } from "./useSurfaceSelection";

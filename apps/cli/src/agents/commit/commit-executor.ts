@@ -4,12 +4,9 @@ import { lstat } from 'node:fs/promises';
 import {
   CommitGitError,
   CommitReportError,
-  CommitValidationError,
   NothingToCommitError,
   PartialCommitError,
 } from './commit-git-error';
-import { assertCommitPlace, assertConfirmedRecords } from './commit-scope';
-import { readCheckedOutPlace } from '../../git/worktree';
 import { isEntityConversationRun } from './commit-traceability';
 import { randomUUID } from 'node:crypto';
 import { resolveCommitIntent, type CommitIntent } from './commit-intent';
@@ -399,20 +396,9 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
       : { serviceIds: traceability.serviceIds }),
   });
   const versions = run.captureFileChangeVersions();
-  const commitScope = payload.commitScope;
-  if (commitScope && !run.session.services.some(({ id }) => id === commitScope.serviceId)) {
-    throw new CommitValidationError(
-      `Service ${commitScope.serviceId} is not part of this session, so it cannot be committed here.`,
-    );
-  }
-  const scopes = buildScopes(run, liveFiles, logger).filter(
-    (scope) => !commitScope || scope.serviceId === commitScope.serviceId,
-  );
+  const scopes = buildScopes(run, liveFiles, logger);
   if (scopes.length === 0) {
-    logger.info('local.commit_runtime.nothing_to_commit', {
-      runId: run.runId,
-      scopedServiceId: commitScope?.serviceId ?? null,
-    });
+    logger.info('local.commit_runtime.nothing_to_commit', { runId: run.runId });
     throw new NothingToCommitError();
   }
   logger.info('local.commit_runtime.validation_succeeded', {
@@ -443,14 +429,6 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
         .map((entry) => entry.reportId),
     ),
   ];
-  if (commitScope) {
-    assertConfirmedRecords(
-      commitScope,
-      unclaimedImplementReportIds(commitScope.serviceId),
-      run.runId,
-      logger,
-    );
-  }
   let commitFailure: unknown;
   let currentServiceId = scopes[0]!.serviceId;
   try {
@@ -469,26 +447,6 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
         repositoryRoot: scope.repoPath,
         files: scope.files,
       };
-      if (commitScope) {
-        // Read where the active workspace is checked out right before any git write,
-        // so a workspace move after the preview stops here instead of committing elsewhere.
-        const checkedOut = await runGitOperation(
-          logger,
-          { ...context, operation: 'read_branch' },
-          () => readCheckedOutPlace(scope.repoPath),
-        );
-        try {
-          await assertCommitPlace(commitScope, checkedOut);
-        } catch (error) {
-          logger.warn('local.commit_runtime.place_mismatch', {
-            ...context,
-            expectedPlace: commitScope.place,
-            checkedOutPlace: checkedOut,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-          throw error;
-        }
-      }
       const prefix = await runGitOperation(
         logger,
         { ...context, operation: 'read_workspace_prefix' },
@@ -519,7 +477,6 @@ const executeValidatedCommit = async (input: ExecuteCanonicalCommitInput): Promi
           ]),
         ),
         implementReportIds: unclaimedImplementReportIds(scope.serviceId),
-        ...(commitScope ? { requestId: commitScope.requestId } : {}),
       };
       await run.saveCommitState(intent);
       trailers.push(`Hey-Hey-Commit-Id: ${intent.id}`);

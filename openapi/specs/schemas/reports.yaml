@@ -1215,14 +1215,40 @@ CommitReportPayload:
               implementReportIds:
                 type: array
                 uniqueItems: true
-                description: Previously unclaimed IMPLEMENT reports from this Run and Service. Absent on historical reports.
+                description: >-
+                  The change records (IMPLEMENT reports) this commit includes. A session commit lists the Run's
+                  previously unclaimed records for the Service; a Changes page commit lists the records its agent
+                  reported. Absent on historical reports.
                 items:
                   type: string
                   format: uuid
               requestId:
                 type: string
                 format: uuid
-                description: The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits.
+                description: The Changes page commit request (`ChangesCommitRequest.requestId`) that produced this entry. Absent for session commits.
+              origin:
+                type: string
+                enum: [created, existing]
+                description: >-
+                  `created` for a commit made by this run; `existing` when this entry only links change records to a
+                  commit that was already in the branch's history, which Hey Hey did not make. Absent means created.
+              subject:
+                type: string
+                description: First line of the commit message, read from git.
+              taskIds:
+                type: array
+                uniqueItems: true
+                description: Tasks named by `Task Id <id>` lines in the commit message. Absent when none.
+                items:
+                  type: string
+                  format: uuid
+              agentSessionIds:
+                type: array
+                uniqueItems: true
+                description: Agent sessions named by `Agent Session Id <id>` lines in the commit message. Absent when none.
+                items:
+                  type: string
+                  format: uuid
               service:
                 type: string
                 description: Session service id of the repository this commit landed in.
@@ -4283,6 +4309,12 @@ ChangeRecordCommit:
       type: string
     branch:
       type: string
+    origin:
+      type: string
+      enum: [created, existing]
+      description: >-
+        `existing` when the record was linked to a commit already in the branch's history, which shows as
+        committed outside Hey Hey. Absent means the commit was made through Hey Hey.
 ProjectChangesPage:
   type: object
   required: [records, hasMore]
@@ -4316,126 +4348,183 @@ ProjectChangePlace:
     recordCount:
       type: integer
       minimum: 0
-ProjectChangeCommitTarget:
+ChangesCommitRequest:
   type: object
   additionalProperties: false
+  required: [requestId, serviceId, place]
   description: >-
-    One session and Service with uncommitted change records. A commit takes
-    the whole pending file set of the pair, so `pendingPlace` and the file
-    count cover every uncommitted record of the pair, not only the records
-    the filters matched.
-  required:
-    - agentSessionId
-    - serviceId
-    - serviceName
-    - subject
-    - title
-    - machineId
-    - provider
-    - providerRunId
-    - conversationId
-    - fileCount
-    - implementReportIds
-    - pendingPlace
-    - activePlace
+    One Changes page commit request: the Service and the checkout (main folder or worktree on a branch) whose
+    changed, staged and untracked files the commit agent commits, on the machine the session is bound to.
   properties:
-    agentSessionId:
+    requestId:
       type: string
       format: uuid
+      description: Chosen by the requester. Stamped on every COMMIT entry and on the final notice this request produces.
+    serviceId:
+      type: string
+      format: uuid
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+      description: >-
+        The checkout to commit. A null branch on the main folder accepts whichever branch is checked out there.
+        The run stops without changing anything when git reports a different place.
+    instructions:
+      type: string
+      maxLength: 4000
+      description: Optional guidance that may change grouping, which files are included, and messages.
+
+ProjectChangeCommitPlace:
+  type: object
+  additionalProperties: false
+  required: [serviceId, serviceName, place, uncommittedRecordCount, sessionCount]
+  description: One checkout a Changes page commit can run in, with the uncommitted change records recorded there.
+  properties:
     serviceId:
       type: string
       format: uuid
     serviceName:
       type: string
-    subject:
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+    uncommittedRecordCount:
+      type: integer
+      minimum: 0
+    sessionCount:
+      type: integer
+      minimum: 0
+      description: Distinct agent sessions among those records.
+
+ProjectChangeCommitPlaces:
+  type: object
+  required: [places]
+  properties:
+    places:
+      type: array
+      description: >-
+        Places with uncommitted change records made by sessions on the machine, newest activity first. Services
+        bound on the machine without such records are not listed; their main folder can still be committed.
+      items:
+        $ref: "#/ProjectChangeCommitPlace"
+
+ProjectChangeCommitEntityRef:
+  type: object
+  additionalProperties: false
+  required: [id]
+  properties:
+    id:
       type: string
-      enum: [TASK, CONVERSATION]
-      description: TASK for a coding session on a task; CONVERSATION for an Entity Conversation.
+      format: uuid
     title:
       type: string
       nullable: true
-      description: >-
-        The task name, or the conversation name. Null when an Entity
-        Conversation has no name.
-    machineId:
-      type: string
-      format: uuid
-      nullable: true
-      description: Machine that ran the session. Null when it was not recorded.
-    provider:
-      type: string
-      nullable: true
-    providerRunId:
-      type: string
-      description: Provider session bound to the Run, or the session id when none is bound.
-    conversationId:
-      type: string
-      format: uuid
-      nullable: true
-    fileCount:
-      type: integer
-      minimum: 0
-      description: Distinct files across the pair's uncommitted records.
-    implementReportIds:
-      type: array
-      description: Every uncommitted change record of the pair.
-      items:
-        type: string
-        format: uuid
-    pendingPlace:
-      $ref: "#/ProjectChangeCommitPendingPlace"
-    activePlace:
-      allOf:
-        - $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
-      nullable: true
-      description: Where the Service works in the session now. Null when not recorded.
+      description: Null when the task or session is not readable in this project.
 
-ProjectChangeCommitPendingPlace:
+ProjectChangeCommitRequestCommit:
   type: object
   additionalProperties: false
-  required: [status]
-  description: >-
-    The place saved with the pair's pending edits. `unknown` when any pending
-    edit has no saved place; `mixed` when they span more than one place.
+  required: [reportId, hash, branch, origin, implementReportIds, tasks, agentSessions]
   properties:
-    status:
+    reportId:
       type: string
-      enum: [recorded, unknown, mixed]
-    place:
-      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
-
-ProjectChangeCommitTargets:
-  type: object
-  required: [targets, hasMore]
-  properties:
-    targets:
-      type: array
-      items:
-        $ref: "#/ProjectChangeCommitTarget"
-    hasMore:
-      type: boolean
-      description: True when more pairs match than were returned.
-
-ProjectChangeCommitOutcome:
-  type: object
-  additionalProperties: false
-  required: [status]
-  description: >-
-    What happened to one commit request, matched by its request id only.
-    `committed` once a COMMIT report records a hash for the Service stamped
-    with the request id; `skipped`, `changed` or `failed` once the session
-    posts a commit outcome notice for the request id and Service; `pending`
-    until either.
-  properties:
-    status:
-      type: string
-      enum: [pending, committed, skipped, changed, failed]
+      format: uuid
     hash:
       type: string
     branch:
       type: string
+    origin:
+      type: string
+      enum: [created, existing]
+    subject:
+      type: string
+    implementReportIds:
+      type: array
+      items:
+        type: string
+        format: uuid
+    tasks:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitEntityRef"
+    agentSessions:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitEntityRef"
+
+ProjectChangeCommitRequest:
+  type: object
+  additionalProperties: false
+  required:
+    - requestId
+    - agentSessionId
+    - machineId
+    - serviceId
+    - serviceName
+    - place
+    - provider
+    - model
+    - createdAt
+    - status
+    - commits
+    - leftUncommitted
+  description: >-
+    One Changes page commit request and its current result. `running` while its session has not settled and no
+    final notice exists; `done` on a completed notice; `failed` on a failed notice, or when the session settled
+    or never started without one.
+  properties:
+    requestId:
+      type: string
+      format: uuid
+    agentSessionId:
+      type: string
+      format: uuid
+    machineId:
+      type: string
+      format: uuid
+      nullable: true
+    serviceId:
+      type: string
+      format: uuid
+    serviceName:
+      type: string
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+    instructions:
+      type: string
+    provider:
+      type: string
+    model:
+      type: string
+    effort:
+      type: string
+    fastMode:
+      type: boolean
+    createdAt:
+      type: string
+      format: date-time
+    status:
+      type: string
+      enum: [running, done, failed]
     reason:
       type: string
+      description: Why a failed request failed.
+    commits:
+      type: array
+      description: Commits made, and records linked to existing commits, so far.
+      items:
+        $ref: "#/ProjectChangeCommitRequestCommit"
+    leftUncommitted:
+      type: array
+      items:
+        $ref: "./conversations.yaml#/CommitLeftUncommittedItem"
+
+ProjectChangeCommitRequests:
+  type: object
+  required: [requests]
+  properties:
+    requests:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitRequest"
 
 ProjectChangePlaces:
   type: object

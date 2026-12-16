@@ -108,6 +108,7 @@ const PROMPT_TYPES = [
   'project_report',
   'release_notes',
   'external_record_agent',
+  'changes_commit',
 ] as const;
 const promptType = z.enum(PROMPT_TYPES);
 const PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity'] as const;

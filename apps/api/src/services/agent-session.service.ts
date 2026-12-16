@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { changesCommitConfigSchema } from './reports/changes-commit-config';
 import {
   ExternalRecordService,
   UnsupportedStoredLocatorException,
@@ -544,6 +545,7 @@ const AGENT_SESSION_CONFIG_TYPES = new Set<string>([
   AgentSessionConfigEntityConversationV1.TypeEnum.EntityConversation,
   AgentSessionConfigProjectReportV1.TypeEnum.ProjectReport,
   AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent,
+  'CHANGES_COMMIT',
 ]);
 const ENTITY_CONVERSATION_EFFORT_VALUES = new Set<string>(
   Object.values(AgentSessionConfigEntityConversationV1.EffortEnum),
@@ -4430,6 +4432,16 @@ export class AgentSessionService {
         'config must be an object or null when present',
       );
     }
+    if (config.type === 'CHANGES_COMMIT') {
+      const result = changesCommitConfigSchema.safeParse(config);
+      if (!result.success) {
+        this.logger.warn('Invalid Changes commit config', {
+          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        throw new BadRequestException('Invalid Changes commit config');
+      }
+      return result.data;
+    }
     if (config.type === 'EXTERNAL_RECORD_AGENT') {
       const result = externalRecordConfigSchema.safeParse(config);
       if (!result.success) {
@@ -4815,6 +4827,19 @@ export class AgentSessionService {
     const record = value as Record<string, unknown>;
     const typeRaw = record.type;
     const versionRaw = record.version;
+    if (typeRaw === 'CHANGES_COMMIT') {
+      const result = changesCommitConfigSchema.safeParse(value);
+      if (!result.success) {
+        this.logger.error('Stored Changes commit config is invalid', {
+          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        throw new ServerStateException(
+          'AGENT_SESSION_STATE_INCONSISTENT',
+          'Stored Changes commit config is invalid',
+        );
+      }
+      return result.data;
+    }
     if (typeRaw === 'EXTERNAL_RECORD_AGENT') {
       const result = externalRecordConfigSchema.safeParse(value);
       if (!result.success) {

@@ -8,6 +8,7 @@ import { agentSearchHandler } from './agent-search/agent-search.handler';
 import { childTaskUpdatesHandler } from './child-task-updates/child-task-updates.handler';
 import { codingFreeformHandler, freeFormHandler } from './coding-conversation';
 import { codingPlanHandler } from './coding-plan/coding-plan.handler';
+import { ChangesCommitHandler } from './changes-commit/changes-commit.handler';
 import { CommitHandler } from './commit/commit.handler';
 import { dailySessionCoachHandler } from './daily-session/daily-session-coach.handler';
 import { debugHandler } from './debug';
@@ -159,6 +160,10 @@ const createHandlerBuilders = (
   {
     promptType: LocalPromptType.Commit,
     build: () => new CommitHandler(createReportProxy),
+  },
+  {
+    promptType: LocalPromptType.ChangesCommit,
+    build: () => new ChangesCommitHandler(createReportProxy),
   },
   staticHandler(LocalPromptType.AgentSearch, agentSearchHandler),
   staticHandler(LocalPromptType.ReportUpdate, reportUpdateHandler),
