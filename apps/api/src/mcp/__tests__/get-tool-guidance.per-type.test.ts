@@ -103,11 +103,12 @@ async function guidanceFor(
   provider: GetToolGuidanceToolsProvider,
   toolName: (typeof GENERIC_TOOLS)[number],
   workItemType?: string,
+  projectId = DEFAULT_PROJECT_ID,
 ): Promise<string> {
   const result = await provider.getToolGuidance(
     { toolName, workItemType, authoringRootProof: AUTHORING_ROOT_PROOF } as any,
     {} as any,
-    { headers: { 'x-project-id': DEFAULT_PROJECT_ID } } as any,
+    { headers: { 'x-project-id': projectId } } as any,
   );
   expect((result as { isError?: boolean }).isError).toBeUndefined();
   return getText(result);
@@ -451,6 +452,61 @@ describe('get_tool_guidance per-work-item-type contract', () => {
       expect(text).toContain('same-project CREATE proposal');
       expect(text).not.toContain('sourceRef');
     });
+
+    it.each(['create_work_item', 'edit_work_item'] as const)(
+      '%s teaches how Contract participation and groups are established for a Diagram',
+      async (toolName) => {
+        const graph = {
+          ...GRAPH_CAPABILITY,
+          nodeChildType: 'DIAGRAM_ELEMENT',
+          groups: {
+            sectionKey: 'diagramGroups',
+            schemaRef: '#/components/schemas/DiagramGroupsValue',
+          },
+          editableRelationships: [
+            ...GRAPH_CAPABILITY.editableRelationships,
+            {
+              edgeType: 'GUARANTEES',
+              category: 'meta',
+              sourceEndpoint: {
+                role: 'graphNode',
+                entityTypes: ['TASK'],
+                workItemTypeKeys: ['DIAGRAM_ELEMENT'],
+              },
+              targetEndpoint: {
+                role: 'externalEntity',
+                entityTypes: ['TASK'],
+                workItemTypeKeys: ['CONTRACT'],
+              },
+            },
+          ],
+        };
+        const graphRegistry =
+          await createWarmWorkItemTypeRegistryWithCustomTypes([
+            {
+              typeKey: 'DIAGRAM',
+              projectId: GRAPH_PROJECT_ID,
+              capabilities: { graph },
+            },
+          ]);
+        const text = await guidanceFor(
+          new GetToolGuidanceToolsProvider(graphRegistry),
+          toolName,
+          'DIAGRAM',
+          GRAPH_PROJECT_ID,
+        );
+
+        expect(text).toContain(
+          'Role, shape, source-code location, proximity, or ordinary flow cannot establish provider authority',
+        );
+        expect(text).toContain(
+          'prose mentions materialize no GUARANTEES, IMPLEMENTS or CONSUMES relationship',
+        );
+        expect(text).toContain(
+          'Groups and boundaries are local to this graph\nand never create edges, parentage, or Contract participation.',
+        );
+      },
+    );
 
     it('lists project-effective element link types from the Diagram graph capability', async () => {
       const elementLink = (edgeType: string) => ({

@@ -233,6 +233,12 @@ export const FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE = {
   ].join('\n'),
 };
 
+const CONTRACT_PARTICIPATION_EVIDENCE_GUIDANCE =
+  'Only explicit responsibility establishes Contract participation. Role, ' +
+  'shape, source-code location, proximity, or ordinary flow cannot establish ' +
+  'provider authority, and prose mentions materialize no GUARANTEES, ' +
+  'IMPLEMENTS or CONSUMES relationship; author the link itself.';
+
 const FLOW_RELATIONSHIP_VARIANT_GUIDANCE = [
   '',
   '## Flow relationship variants',
@@ -399,7 +405,8 @@ function buildWorkItemGuidanceBody(
       'members use `{ kind: "persistedWorkItem", workItemId }` or',
       '`{ kind: "temporaryWorkItem", temporaryRef }` and must be elements of',
       'this graph. Group edits never move saved positions; do not send',
-      'coordinates for groups.',
+      'coordinates for groups. Groups and boundaries are local to this graph',
+      'and never create edges, parentage, or Contract participation.',
     ];
   };
 
@@ -507,6 +514,7 @@ function buildWorkItemGuidanceBody(
           'project registry checks each link type against the target type, and',
           'every invalid link is reported by element before the proposal is',
           'saved. The type guidance below explains when each link applies.',
+          CONTRACT_PARTICIPATION_EVIDENCE_GUIDANCE,
           '',
           '## Grouped authoring: Mockups and a Diagram together',
           '',
@@ -700,6 +708,11 @@ function buildWorkItemGuidanceBody(
         ['STANDARD', 'CONDITIONAL', 'LOOP'].includes(relationship.edgeType),
       )
         ? [FLOW_RELATIONSHIP_VARIANT_GUIDANCE]
+        : []),
+      ...(cfg.graph.editableRelationships.some(
+        (relationship) => relationship.edgeType === 'GUARANTEES',
+      )
+        ? ['', CONTRACT_PARTICIPATION_EVIDENCE_GUIDANCE]
         : []),
       '',
       'Layout is stored in the declared `' +

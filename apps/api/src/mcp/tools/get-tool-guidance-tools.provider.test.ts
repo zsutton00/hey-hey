@@ -750,36 +750,28 @@ describe('GetToolGuidanceToolsProvider', () => {
     expect(provider.getAuthoringGuidance()).toEqual(
       provider.getAuthoringGuidance(),
     );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'A durable authoritative producer interface may qualify before a consumer exists.',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'outside a Diagram, use the narrowest authoritative operation',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'Record participant responsibility explicitly: GUARANTEES identifies',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'Diagram participant relationships are distinct',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'Ad hoc interactions, broad channels, reference roll-ups',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'structural parentage is sufficient for its owning feature',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'create `RELATED_TO` for every other feature directly evidenced as providing, consuming, or enforcing',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'prose mentions materialize neither relationship',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'ancestors, incidental implementation features, or every downstream feature',
-    );
-    expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(
-      'do not use feature-level `DEPENDS_ON` without a separately evidenced delivery dependency',
-    );
+  });
+
+  it('keeps the shared topology guidance to rules that apply to every type', () => {
+    for (const crossTypeRule of [
+      'Proposal edges have two endpoint modes.',
+      'Call get_authoring_guidance() once',
+      'Proposal groups are for a real proposal-level enactment prerequisite',
+      'TRACKS attachments must use the central source-eligibility',
+      'naming the exact guidance call to retry',
+    ]) {
+      expect(TOPOLOGY_AUTHORING_GUIDANCE).toContain(crossTypeRule);
+    }
+
+    for (const typeOwnedTerm of [
+      'Contract',
+      'Diagram',
+      'diagramGroups',
+      'GUARANTEES',
+      'color',
+    ]) {
+      expect(TOPOLOGY_AUTHORING_GUIDANCE).not.toContain(typeOwnedTerm);
+    }
   });
 
   describe('typed guidance without a matching root proof', () => {
