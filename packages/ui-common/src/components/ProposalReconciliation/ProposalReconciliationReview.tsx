@@ -167,9 +167,19 @@ export const ProposalReconciliationContext = createContext<{
   submit: () => void;
 } | null>(null);
 
+const hasNothingToReconcile = (proposal: ProposalResponseDto): boolean =>
+  (isFutureProposal(proposal) && proposal.updates.operation === "CANCEL") ||
+  (proposal.status === ProposalStatus.Approved &&
+    (proposal.action !== "VERSIONED_UPDATE" ||
+      proposal.reviewedFuture?.outcome !== "STAGED")) ||
+  proposal.status === ProposalStatus.Rejected;
+
 /**
  * Out-of-date review shared by standalone, grouped and future proposal surfaces.
  * Decided proposals have nothing to reconcile and render their children alone.
+ * The choice is made once per mount: a proposal decided while shown keeps its
+ * wrapper, so the card (and the action area the reader clicked) is not
+ * remounted when the live proposal record turns approved or rejected.
  */
 export function ProposalReconciliationReview(props: {
   proposal: ProposalResponseDto;
@@ -178,15 +188,13 @@ export function ProposalReconciliationReview(props: {
   onApply: (request: ProposalApprovalRequest) => void;
   children: React.ReactNode;
 }) {
-  if (
-    (isFutureProposal(props.proposal) &&
-      props.proposal.updates.operation === "CANCEL") ||
-    (props.proposal.status === ProposalStatus.Approved &&
-      (props.proposal.action !== "VERSIONED_UPDATE" ||
-        props.proposal.reviewedFuture?.outcome !== "STAGED")) ||
-    props.proposal.status === ProposalStatus.Rejected
-  )
+  const [decidedWhenShown] = useState(() =>
+    hasNothingToReconcile(props.proposal),
+  );
+  if (decidedWhenShown) {
     return <>{props.children}</>;
+  }
+
   return <PendingProposalReconciliationReview {...props} />;
 }
 
@@ -261,7 +269,12 @@ function PendingProposalReconciliationReview({
     proposal.projectId,
     proposal.action,
   ]);
+  const decided = hasNothingToReconcile(proposal);
   useEffect(() => {
+    if (decided) {
+      return;
+    }
+
     void refresh();
     const unsubscribe = subscribeProposalReconciliation(
       proposal.id,
@@ -271,7 +284,7 @@ function PendingProposalReconciliationReview({
       ++requestSequence.current;
       unsubscribe();
     };
-  }, [refresh, proposal.id, proposal.updatedAt]);
+  }, [decided, refresh, proposal.id, proposal.updatedAt]);
   const requiresReconciliation =
     state?.status === "RECONCILIATION_REQUIRED" ||
     state?.status === "AGENT_FIX_REQUIRED";

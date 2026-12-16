@@ -27,7 +27,9 @@ type ProposalLike = ProposalResponseDto;
 
 type Action =
   | { type: "RESET"; proposals: ProposalLike[] }
+  | { type: "SYNC"; proposals: ProposalLike[] }
   | { type: "SET_APPLYING"; id: string }
+  | { type: "SET_PENDING"; id: string }
   | { type: "SET_APPLIED"; id: string }
   | { type: "SET_REJECTED"; id: string }
   | {
@@ -41,10 +43,17 @@ function reducer(state: StateMap, action: Action): StateMap {
   switch (action.type) {
     case "RESET":
       return buildInitialState(action.proposals);
+    case "SYNC":
+      return syncTerminalStates(state, action.proposals);
     case "SET_APPLYING":
       return {
         ...state,
         [action.id]: { state: "applying" },
+      };
+    case "SET_PENDING":
+      return {
+        ...state,
+        [action.id]: { state: "pending" },
       };
     case "SET_APPLIED":
       return {
@@ -102,6 +111,32 @@ function buildInitialState(proposals: ProposalLike[]): StateMap {
 }
 
 /**
+ * Moves a still-pending item to the terminal state the server now reports,
+ * so a decision made in another tab or by another user shows here. Local
+ * in-flight and failed states are left alone.
+ */
+function syncTerminalStates(
+  state: StateMap,
+  proposals: ProposalLike[],
+): StateMap {
+  let next = state;
+  for (const proposal of proposals) {
+    const current = state[proposal.id];
+    if (current && current.state !== "pending") {
+      continue;
+    }
+
+    const seeded = seedFromProposal(proposal);
+    if (seeded.state === "pending") {
+      continue;
+    }
+
+    next = { ...next, [proposal.id]: seeded };
+  }
+  return next;
+}
+
+/**
  * Hook that manages per-item proposal application state.
  * Each item tracks independently: pending → applying → applied | rejected | failed.
  * Initialises from a module-level cache first (so a proposal that was
@@ -127,6 +162,11 @@ export function useProposalState(proposals: ProposalLike[]) {
   useEffect(() => {
     dispatch({ type: "RESET", proposals });
   }, [idsKey, adoptionRevisionKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const statusKey = proposals.map((p) => `${p.id}:${p.status}`).join(",");
+  useEffect(() => {
+    dispatch({ type: "SYNC", proposals });
+  }, [statusKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const unsubs = proposals.map((proposal) =>
@@ -195,6 +235,11 @@ export function useProposalState(proposals: ProposalLike[]) {
           !materializationStatus
         ) {
           dispatch({ type: "RESET", proposals: [result] });
+          return;
+        }
+        // A vote below the approval threshold leaves the proposal a draft.
+        if (result && result.status !== ProposalStatus.Approved) {
+          dispatch({ type: "SET_PENDING", id });
           return;
         }
         dispatch({ type: "SET_APPLIED", id });

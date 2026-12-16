@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { MessageType, ProposalStatus, TargetEntityType } from "../../../api";
 import type { MessageResponseDto, ProposalResponseDto } from "../../../api";
+import { useLiveProposals } from "../../../data/hooks/useLiveProposals";
 import {
   getEntry,
   subscribe,
@@ -53,10 +54,13 @@ const getTargetWorkItemType = (
 export const useConversationProposalInteraction = (
   messages: readonly MessageResponseDto[] | undefined,
 ): MessageInteractionContext => {
-  const proposals = useMemo(
+  const messageProposals = useMemo(
     () => collectConversationProposals(messages),
     [messages],
   );
+  // Lifecycle comes from the live proposal record, so decisions made in
+  // another tab or by another user count too.
+  const proposals = useLiveProposals(messageProposals);
   const subscribeToProposals = useCallback(
     (onChange: () => void) => {
       const unsubscribe = proposals.map(({ id }) => subscribe(id, onChange));

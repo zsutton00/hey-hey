@@ -1,7 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { entityContextKeys } from "../entityContext";
-import { messageKeys } from "../messages";
 import { changeProjectApprovalPolicy } from "../projectApprovalPolicy";
 import { proposalKeys } from "../proposals";
 
@@ -14,10 +13,9 @@ vi.mock("../../../clients/serviceClients", () => ({
 }));
 
 const snapshot = { rules: [] };
-const names = ["message", "context", "proposal"] as const;
+const names = ["context", "proposal"] as const;
 
 const keysFor = (org: string, project: string) => ({
-  message: messageKeys.queuedInputs(org, project, "c1"),
   context: entityContextKeys.entity(org, project, "TASK", "t1"),
   proposal: proposalKeys.detail(org, project, "p1"),
 });
@@ -42,7 +40,6 @@ describe("changeProjectApprovalPolicy review refresh", () => {
   async function mountProject(project: string) {
     const keys = keysFor("o", project);
     const reads = {
-      message: vi.fn().mockResolvedValue("before"),
       context: vi.fn().mockResolvedValue("before"),
       proposal: vi.fn().mockResolvedValue("before"),
     };
@@ -105,7 +102,7 @@ describe("changeProjectApprovalPolicy review refresh", () => {
       )
       .mockResolvedValue("post-save");
     const observer = new QueryObserver(client, {
-      queryKey: keys.message,
+      queryKey: keys.proposal,
       queryFn: read,
     });
     unsubscribers.push(observer.subscribe(() => {}));
@@ -115,7 +112,7 @@ describe("changeProjectApprovalPolicy review refresh", () => {
     resolveOld("pre-save");
 
     await vi.waitFor(() =>
-      expect(client.getQueryData(keys.message)).toBe("post-save"),
+      expect(client.getQueryData(keys.proposal)).toBe("post-save"),
     );
   });
 
