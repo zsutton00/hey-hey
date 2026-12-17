@@ -733,6 +733,29 @@ describe("ProposalGroupReview", () => {
       "declined-proposal",
       "Explain how to retry payment",
     );
+    await user.click(within(review).getByTestId("diagram-view-steps"));
+    const stepTitles = within(review).getAllByTestId("journey-step-title");
+    for (const name of ["Payment", "Cart"]) {
+      await user.click(stepTitles.find((t) => t.textContent === name)!);
+      const stepScreen = await screen.findByTestId("journey-step-screen");
+      expect(
+        await within(stepScreen).findByTestId(
+          "structured-mockup-section-renderer",
+        ),
+      ).toHaveAttribute("data-rendering-context", "page");
+      if (name === "Payment") {
+        expect(
+          within(stepScreen).getByTestId("journey-proposed-screen-review"),
+        ).toHaveAttribute("data-proposal-id", "payment-proposal");
+      }
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("journey-step-screen"),
+        ).not.toBeInTheDocument(),
+      );
+    }
+    await user.click(within(review).getByTestId("diagram-view-map"));
     expect(
       screen.queryByTestId("journey-review-send-feedback"),
     ).not.toBeInTheDocument();
