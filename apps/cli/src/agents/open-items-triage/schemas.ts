@@ -103,7 +103,7 @@ export function parseTriageResponse(
     const parsed = triageResponseSchema.safeParse(
       JSON.parse(extractStructuredJsonPayload(text) ?? text),
     );
-    if (!parsed.success) return { ok: false, error: 'Invalid Open Items triage reply.' };
+    if (!parsed.success) return { ok: false, error: 'Invalid Open Items Cleanup reply.' };
     const suggestions = parsed.data.suggestions.map((s) => {
       if (s.kind !== 'promoteGroupToGoal') return s;
       const { targetDate, ...rest } = s;
@@ -114,6 +114,6 @@ export function parseTriageResponse(
       value: { ...parsed.data, suggestions } satisfies LocalOpenItemsTriageResponse,
     };
   } catch {
-    return { ok: false, error: 'Open Items triage reply requires valid JSON.' };
+    return { ok: false, error: 'Open Items Cleanup reply requires valid JSON.' };
   }
 }

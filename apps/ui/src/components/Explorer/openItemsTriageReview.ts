@@ -8,7 +8,10 @@
  * carries them.
  */
 
-import type { OpenItemsTriageRunOptions } from "@hey-hey/ui-common/components";
+import type {
+  OpenItemsTriageResultStatus,
+  OpenItemsTriageRunOptions,
+} from "@hey-hey/ui-common/components";
 
 export type TriageActivity = "running" | "results";
 
@@ -27,12 +30,13 @@ type TriageReviewPhase =
       activity: TriageActivity;
       /** Authoritative: a request is pending or the run is active. */
       runActive: boolean;
+      resultStatus: OpenItemsTriageResultStatus;
     };
 
 export type TriageCloseGate =
   | { kind: "none" }
-  | { kind: "confirmDiscard" }
-  | { kind: "confirmCancel" }
+  /** Closing would lose unapplied suggestions or stop a run. */
+  | { kind: "confirm" }
   /** Stop submitted; `admitted` once the platform accepted it. */
   | { kind: "stopping"; admitted: boolean }
   | { kind: "stopFailed"; message: string };
@@ -59,12 +63,19 @@ export type TriageReviewEvent =
   | { type: "sessionFailed"; message: string }
   | { type: "freshPassSubmitted"; messageId: string }
   | { type: "followUpSubmitted"; messageId: string }
-  | { type: "activity"; activity: TriageActivity; runActive: boolean }
+  | {
+      type: "activity";
+      activity: TriageActivity;
+      runActive: boolean;
+      resultStatus: OpenItemsTriageResultStatus;
+    }
   | { type: "requestClose" }
   | { type: "keepReviewing" }
   | { type: "confirmClose" }
   | { type: "stopAdmitted" }
   | { type: "stopFailed"; message: string };
+
+type TriageActivityEvent = Extract<TriageReviewEvent, { type: "activity" }>;
 
 export type TriageStopResult = { ok: true } | { ok: false; error: string };
 
@@ -83,24 +94,56 @@ const close = (state: TriageReviewState): TriageReviewState => ({
 
 function reduceActivity(
   state: TriageReviewState,
-  activity: TriageActivity,
-  runActive: boolean,
+  { activity, runActive, resultStatus }: TriageActivityEvent,
 ): TriageReviewState {
   if (state.phase.kind !== "session") return state;
-  const next = { ...state, phase: { ...state.phase, activity, runActive } };
+  const next = {
+    ...state,
+    phase: { ...state.phase, activity, runActive, resultStatus },
+  };
   switch (state.gate.kind) {
     case "stopping":
       // Closing waits for authoritative state, never the stop request alone.
       return state.gate.admitted && !runActive ? close(next) : next;
-    case "confirmCancel":
+    case "confirm":
     case "stopFailed":
-      // The run finished on its own: closing now discards results instead.
-      return activity === "results" && !runActive
-        ? { ...next, gate: { kind: "confirmDiscard" } }
+      if (runActive) return next;
+      // Nothing is left to lose. A missing result keeps the warning, so a reply
+      // arriving just after the run ends is not thrown away.
+      if (resultStatus === "applied") return close(next);
+      // The run finished on its own: there is no longer a stop to retry.
+      return activity === "results"
+        ? { ...next, gate: { kind: "confirm" } }
         : next;
     default:
       return next;
   }
+}
+
+/** Whether closing now would lose neither a run nor an unapplied suggestion. */
+function closesWithoutWarning({
+  phase,
+  requestMessageIds,
+}: TriageReviewState): boolean {
+  if (phase.kind !== "session") return true;
+  if (phase.runActive) return false;
+  return (
+    requestMessageIds.length === 0 ||
+    (phase.activity === "results" && phase.resultStatus !== "unapplied")
+  );
+}
+
+/** Whether confirming the current gate has a run to stop first. */
+export function confirmingStopsRun({
+  phase,
+  gate,
+}: TriageReviewState): boolean {
+  return (
+    gate.kind === "stopFailed" ||
+    (gate.kind === "confirm" &&
+      phase.kind === "session" &&
+      phase.activity === "running")
+  );
 }
 
 export function reduceTriageReview(
@@ -141,6 +184,7 @@ export function reduceTriageReview(
               agentSessionId: event.agentSessionId,
               activity: "running",
               runActive: false,
+              resultStatus: "none",
             },
           }
         : state;
@@ -176,32 +220,21 @@ export function reduceTriageReview(
         requestMessageIds: [...state.requestMessageIds, event.messageId],
       };
     case "activity":
-      return reduceActivity(state, event.activity, event.runActive);
+      return reduceActivity(state, event);
     case "requestClose":
       switch (state.gate.kind) {
+        case "none":
+          return closesWithoutWarning(state)
+            ? close(state)
+            : { ...state, gate: { kind: "confirm" } };
+        case "stopFailed":
+          // Dismissing the stop error keeps the review.
+          return { ...state, gate: { kind: "none" } };
+        // Dismissing the warning is `confirmClose`: the owner sends that, since
+        // it may also have a run to stop.
+        case "confirm":
         case "stopping":
           return state;
-        case "confirmDiscard":
-          // Dismissing the discard warning (Escape or close) confirms it.
-          return close(state);
-        case "confirmCancel":
-        case "stopFailed":
-          // Dismissing a stop confirmation keeps the review.
-          return { ...state, gate: { kind: "none" } };
-        case "none":
-          // Nothing submitted and nothing running: there is no review to lose.
-          if (
-            state.phase.kind !== "session" ||
-            (!state.phase.runActive && state.requestMessageIds.length === 0)
-          )
-            return close(state);
-          return {
-            ...state,
-            gate:
-              state.phase.activity === "running"
-                ? { kind: "confirmCancel" }
-                : { kind: "confirmDiscard" },
-          };
       }
       return state;
     case "keepReviewing":
@@ -209,13 +242,9 @@ export function reduceTriageReview(
         ? state
         : { ...state, gate: { kind: "none" } };
     case "confirmClose":
-      if (state.gate.kind === "confirmDiscard") return close(state);
-      if (
-        state.gate.kind === "confirmCancel" ||
-        state.gate.kind === "stopFailed"
-      )
-        return { ...state, gate: { kind: "stopping", admitted: false } };
-      return state;
+      if (!confirmingStopsRun(state))
+        return state.gate.kind === "confirm" ? close(state) : state;
+      return { ...state, gate: { kind: "stopping", admitted: false } };
     case "stopAdmitted":
       if (state.gate.kind !== "stopping") return state;
       // An already-finished run is a no-op stop: close straight away.

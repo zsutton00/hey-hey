@@ -22,6 +22,7 @@ import {
   AgentBridgeRecoveryNotice,
   getAgentSessionCurrentStatePresentation,
   useOpenItemsTriageRuntime,
+  type OpenItemsTriageResultStatus,
   type OpenItemsTriageRunOptions,
 } from "@hey-hey/ui-common/components";
 import {
@@ -74,7 +75,11 @@ export interface OpenItemsTriageReviewBinding {
   onFreshPassSubmitted: (messageId: string) => void;
   onFollowUpSubmitted: (messageId: string) => void;
   /** `runActive`: a request is pending or authoritative state is active. */
-  onActivity: (activity: "running" | "results", runActive: boolean) => void;
+  onActivity: (
+    activity: "running" | "results",
+    runActive: boolean,
+    resultStatus: OpenItemsTriageResultStatus,
+  ) => void;
   /** Whether a correlated result is rendered; drives the modal's full height. */
   onResultPresence: (present: boolean) => void;
   onRunAgain: () => void;
@@ -162,7 +167,9 @@ export function OpenItemsTriagePage({
     getAgentSessionCurrentStatePresentation(state.currentState).isActive;
   const requestMessageIds = review.requestMessageIds;
   const latestRequest = requestMessageIds?.at(-1) ?? null;
-  const [hasResult, setHasResult] = useState(false);
+  const [resultStatus, setResultStatus] =
+    useState<OpenItemsTriageResultStatus>("none");
+  const hasResult = resultStatus !== "none";
   const onResultPresence = review.onResultPresence;
   useEffect(() => {
     onResultPresence(hasResult);
@@ -192,8 +199,8 @@ export function OpenItemsTriagePage({
   const pending = runActive || awaitingReply;
   const onActivity = review.onActivity;
   useEffect(() => {
-    onActivity?.(pending ? "running" : "results", runActive);
-  }, [onActivity, pending, runActive]);
+    onActivity?.(pending ? "running" : "results", runActive, resultStatus);
+  }, [onActivity, pending, runActive, resultStatus]);
   const { ready, send, stopRun } = runtime;
   const onFreshPassSubmitted = review.onFreshPassSubmitted;
   const onFollowUpSubmitted = review.onFollowUpSubmitted;
@@ -214,7 +221,7 @@ export function OpenItemsTriagePage({
             fail(
               t(
                 "triage.launchFailed",
-                "Triage could not start or finish. Try again to start a fresh review.",
+                "Cleanup could not start or finish. Try again to start a fresh review.",
               ),
             );
           return;
@@ -226,7 +233,7 @@ export function OpenItemsTriagePage({
           fail(
             cause instanceof Error
               ? cause.message
-              : t("triage.sessionError", "Unable to open triage."),
+              : t("triage.sessionError", "Unable to open cleanup."),
           );
         throw cause;
       } finally {
@@ -259,7 +266,7 @@ export function OpenItemsTriagePage({
       <Alert severity="error">
         {t(
           "triage.conversationError",
-          "The triage conversation is unavailable.",
+          "The cleanup conversation is unavailable.",
         )}
       </Alert>
     );
@@ -308,7 +315,7 @@ export function OpenItemsTriagePage({
           }
         >
           <Typography variant="h5" id="open-items-triage-title">
-            {t("triage.title", "Open Items triage")}
+            {t("triage.title", "Open Items Cleanup")}
           </Typography>
           <Stack direction="row" alignItems="center" spacing={0.5}>
             <Button
@@ -320,7 +327,7 @@ export function OpenItemsTriagePage({
             </Button>
             {onClose && !inModalShell && (
               <IconButton
-                aria-label={t("triage.close", "Close triage")}
+                aria-label={t("triage.close", "Close cleanup")}
                 data-testid="open-items-triage-close"
                 onClick={onClose}
                 size="small"
@@ -342,7 +349,7 @@ export function OpenItemsTriagePage({
             <Alert severity="error" data-testid="triage-run-error">
               {t(
                 "triage.runError",
-                "Triage could not finish. Run Again to retry.",
+                "Cleanup could not finish. Run Again to retry.",
               )}
             </Alert>
           )}
@@ -374,7 +381,7 @@ export function OpenItemsTriagePage({
             disabled={preview || !runtime.ready}
             onSend={(text) => submit("followUp", text)}
             requestMessageIds={requestMessageIds}
-            onResultPresenceChange={setHasResult}
+            onResultStatusChange={setResultStatus}
             currentState={state.currentState}
           />
           {confirmation.suggestion && confirmation.intent && (

@@ -39,57 +39,41 @@ export function OpenItemsTriageCloseConfirmation({
         </Typography>
       </Stack>
     );
-  const copy =
-    gate.kind === "confirmDiscard"
-      ? {
-          testId: "triage-confirm-discard",
-          message: t(
-            "triage.discard.message",
-            "Closing triage will discard these results. You won’t be able to return to them. Changes you’ve already applied will remain.",
-          ),
-          keep: t("triage.discard.keep", "Keep reviewing"),
-          confirm: t("triage.discard.confirm", "Discard and close"),
-        }
-      : gate.kind === "confirmCancel"
-        ? {
-            testId: "triage-confirm-cancel",
-            message: t(
-              "triage.cancel.message",
-              "Triage is still running. Closing will cancel this run, and you won’t be able to return to it. Changes you’ve already applied will remain.",
-            ),
-            keep: t("triage.cancel.keep", "Keep running"),
-            confirm: t("triage.cancel.confirm", "Cancel and close"),
-          }
-        : {
-            testId: "triage-stop-failed",
-            message: gate.message,
-            keep: t("triage.discard.keep", "Keep reviewing"),
-            confirm: t("triage.cancel.retry", "Try again"),
-          };
+  const failed = gate.kind === "stopFailed";
   return (
-    <Stack spacing={2} data-testid={copy.testId}>
+    <Stack
+      spacing={2}
+      data-testid={failed ? "triage-stop-failed" : "triage-confirm-close"}
+    >
       <Alert
-        severity={gate.kind === "stopFailed" ? "error" : "warning"}
-        role={gate.kind === "stopFailed" ? "alert" : undefined}
+        severity={failed ? "error" : "warning"}
+        role={failed ? "alert" : undefined}
       >
-        {gate.kind === "stopFailed" && (
+        {failed && (
           <AlertTitle>
             {t("triage.cancel.failed", "The run could not be cancelled")}
           </AlertTitle>
         )}
-        {copy.message}
+        {failed
+          ? gate.message
+          : t(
+              "triage.closeWarning.message",
+              "This session will close and cannot be recovered. You can start a new session at any time",
+            )}
       </Alert>
       <Stack direction="row" justifyContent="flex-end" spacing={1}>
         <Button autoFocus data-testid="triage-close-keep" onClick={onKeep}>
-          {copy.keep}
+          {t("triage.closeWarning.cancel", "Cancel")}
         </Button>
         <Button
           data-testid="triage-close-confirm"
           variant="contained"
-          color={gate.kind === "confirmDiscard" ? "primary" : "error"}
+          color={failed ? "error" : "primary"}
           onClick={onConfirm}
         >
-          {copy.confirm}
+          {failed
+            ? t("triage.cancel.retry", "Try again")
+            : t("triage.closeWarning.confirm", "Close")}
         </Button>
       </Stack>
     </Stack>

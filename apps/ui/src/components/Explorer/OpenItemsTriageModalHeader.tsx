@@ -31,11 +31,11 @@ export function OpenItemsTriageModalHeader({
       }}
     >
       <Typography variant="h5" id={TRIAGE_TITLE_ID}>
-        {t("triage.title", "Open Items triage")}
+        {t("triage.title", "Open Items Cleanup")}
       </Typography>
       {!inModalShell && (
         <IconButton
-          aria-label={t("triage.close", "Close triage")}
+          aria-label={t("triage.close", "Close cleanup")}
           data-testid="open-items-triage-close"
           onClick={onClose}
           size="small"

@@ -32,9 +32,12 @@ export function OpenItemsTriageSessionContent({
   const failure = error
     ? error instanceof Error
       ? error.message
-      : t("triage.sessionError", "Unable to open triage.")
+      : t("triage.sessionError", "Unable to open cleanup.")
     : agentSession && !agentSession.conversationId
-      ? t("triage.conversationError", "The triage conversation is unavailable.")
+      ? t(
+          "triage.conversationError",
+          "The cleanup conversation is unavailable.",
+        )
       : null;
   useEffect(() => {
     if (failure) onSessionFailed(failure);

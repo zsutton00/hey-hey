@@ -7,7 +7,7 @@ export function TriageLoading() {
     <Box
       data-testid="open-items-triage-loading"
       role="status"
-      aria-label={t("triage.opening", "Opening triage…")}
+      aria-label={t("triage.opening", "Opening cleanup…")}
       sx={{ display: "flex", justifyContent: "center", py: 4 }}
     >
       <CircularProgress size={24} />

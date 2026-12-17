@@ -163,7 +163,7 @@ vi.mock("./Explorer/OpenItemsTriageContent", () => ({
     }, [review.registerStop]);
     return (
       <>
-        <h2 id="open-items-triage-title">Open Items triage</h2>
+        <h2 id="open-items-triage-title">Open Items Cleanup</h2>
         <output>
           {projectId}:{review.options.guidance}
         </output>
@@ -393,7 +393,7 @@ describe("application-owned modal navigation", () => {
     expect(evidence.pageCleanup).toHaveBeenCalledOnce();
     expect(evidence.triageCleanup).not.toHaveBeenCalled();
     await user.click(
-      screen.getByRole("button", { name: "Restore Open Items triage" }),
+      screen.getByRole("button", { name: "Restore Open Items Cleanup" }),
     );
     expect(screen.getByLabelText("Triage follow-up")).toBe(draft);
     expect(draft).toHaveValue("Keep my follow-up");

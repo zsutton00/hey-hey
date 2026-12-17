@@ -33,7 +33,10 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   stopRun: vi.fn(),
   currentState: "IDLE",
-  reportResult: undefined as ((present: boolean) => void) | undefined,
+  reportResult: undefined as
+    ((status: "none" | "applied" | "unapplied") => void) | undefined,
+  realResults: false,
+  messages: [] as unknown[],
   promote: vi.fn(),
   refresh: vi.fn(),
   track: vi.fn(),
@@ -81,6 +84,7 @@ vi.mock("@hey-hey/ui-common/data", async (original) => ({
     groupExists: () => mocks.groupAvailable,
     target: () => ({ open: true, groupId: "group", pinned: false }),
     promote,
+    remove: vi.fn().mockResolvedValue(undefined),
     revalidateGoals: vi.fn().mockResolvedValue(undefined),
     track: mocks.track,
   }),
@@ -93,55 +97,74 @@ vi.mock("../../contexts/OpenItemsContext", () => ({
     refresh: mocks.refresh,
   }),
 }));
-vi.mock("@hey-hey/ui-common/components", async (original) => ({
-  ...(await original<typeof import("@hey-hey/ui-common/components")>()),
-  useOpenItemsTriageRuntime: (...args: unknown[]) => {
-    mocks.runtime(...args);
-    return {
-      send: mocks.send,
-      pending: false,
+// The real results component reads its conversation through these.
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useConversation",
+  () => ({ useConversation: () => ({ data: undefined }) }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useConversationMessages",
+  () => ({
+    useConversationMessages: () => ({
+      orderedData: mocks.messages,
+      isLoading: false,
       error: null,
-      ready: true,
-      machineState: { type: "ready" },
-      stopRun: mocks.stopRun,
-      stoppingRun: false,
-    };
-  },
-  AgentConversationView: () => {
-    throw new Error("Triage must not mount the agent session interface");
-  },
-  OpenItemsTriageResults: ({
-    onSend,
-    application,
-    disabled,
-    pending,
-    requestMessageIds,
-    onResultPresenceChange,
-  }: {
-    disabled: boolean;
-    pending: boolean;
-    onSend: (text: string) => Promise<void>;
-    application: TriageApplicationCoordinator;
-    requestMessageIds?: readonly string[];
-    onResultPresenceChange?: (present: boolean) => void;
-  }) => {
-    mocks.reportResult = onResultPresenceChange;
-    return (
-      <>
-        {disabled && <span data-testid="conversation-read-only" />}
-        <span
-          data-testid="results-correlation"
-          data-requests={requestMessageIds?.join(",") ?? "all"}
-          data-pending={String(pending)}
-        />
-        <button onClick={() => void onSend("Keep active work")}>Send</button>
-        <button onClick={() => void application.apply("reply", suggestion)}>
-          Apply promotion
-        </button>
-      </>
-    );
-  },
-}));
+      refetch: vi.fn(),
+    }),
+  }),
+);
+vi.mock("@hey-hey/ui-common/components", async (original) => {
+  const actual =
+    await original<typeof import("@hey-hey/ui-common/components")>();
+  return {
+    ...actual,
+    useOpenItemsTriageRuntime: (...args: unknown[]) => {
+      mocks.runtime(...args);
+      return {
+        send: mocks.send,
+        pending: false,
+        error: null,
+        ready: true,
+        machineState: { type: "ready" },
+        stopRun: mocks.stopRun,
+        stoppingRun: false,
+      };
+    },
+    AgentConversationView: () => {
+      throw new Error("Triage must not mount the agent session interface");
+    },
+    OpenItemsTriageResults: (
+      props: React.ComponentProps<typeof actual.OpenItemsTriageResults>,
+    ) => {
+      const {
+        onSend,
+        disabled,
+        pending,
+        requestMessageIds,
+        onResultStatusChange,
+      } = props;
+      const application = props.application as TriageApplicationCoordinator;
+      mocks.reportResult = onResultStatusChange;
+      if (mocks.realResults) {
+        return <actual.OpenItemsTriageResults {...props} />;
+      }
+      return (
+        <>
+          {disabled && <span data-testid="conversation-read-only" />}
+          <span
+            data-testid="results-correlation"
+            data-requests={requestMessageIds?.join(",") ?? "all"}
+            data-pending={String(pending)}
+          />
+          <button onClick={() => void onSend("Keep active work")}>Send</button>
+          <button onClick={() => void application.apply("reply", suggestion)}>
+            Apply promotion
+          </button>
+        </>
+      );
+    },
+  };
+});
 const session = {
   id: "session",
   userId: "user",
@@ -335,7 +358,7 @@ describe("promotion confirmation inside the triage modal", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const triage = screen.getByRole("dialog", { name: "Open Items triage" });
+    const triage = screen.getByRole("dialog", { name: "Open Items Cleanup" });
     const apply = screen.getByText("Apply promotion");
     await userEvent.click(apply);
     const promotion = await screen.findByRole("dialog", {
@@ -355,7 +378,7 @@ describe("promotion confirmation inside the triage modal", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("dialog", { name: "Open Items triage" }),
+      screen.getByRole("dialog", { name: "Open Items Cleanup" }),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(triage).toContainElement(document.activeElement as HTMLElement),
@@ -395,6 +418,8 @@ describe("triage page within a modal review", () => {
     mocks.currentState = "IDLE";
     mocks.send.mockResolvedValue({ messageId: "fresh" });
     mocks.stopRun.mockResolvedValue({ ok: true });
+    mocks.realResults = false;
+    mocks.messages = [];
   });
 
   it.each([
@@ -414,6 +439,55 @@ describe("triage page within a modal review", () => {
       );
     },
   );
+
+  it("reports the real result as applied once every suggestion is applied", async () => {
+    mocks.realResults = true;
+    mocks.messages = [
+      {
+        id: "reply",
+        conversationId: "conversation",
+        type: "SYSTEM",
+        createdAt: "2026-11-14T00:00:00Z",
+        data: {
+          uiElements: [
+            {
+              id: "result",
+              type: "open_items_triage",
+              payload: {
+                summary: "Tidy",
+                suggestions: [
+                  {
+                    suggestionId: "remove",
+                    kind: "removeOpenItems",
+                    items: [{ entityType: "TASK", entityId: "task" }],
+                    rationale: "Done",
+                    evidence: [{ kind: "attention", summary: "Not viewed" }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ];
+    const review = binding({ requestMessageIds: ["fresh"] });
+    mount("IN_PROGRESS", { review });
+    await waitFor(() =>
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "results",
+        false,
+        "unapplied",
+      ),
+    );
+    await userEvent.click(screen.getByTestId("triage-apply-selected"));
+    await waitFor(() =>
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "results",
+        false,
+        "applied",
+      ),
+    );
+  });
 
   it("submits one fresh pass for its new session and records it as the boundary", async () => {
     const review = binding();
@@ -462,15 +536,23 @@ describe("triage page within a modal review", () => {
     const review = binding({ requestMessageIds: ["fresh"] });
     mount("IN_PROGRESS", { review });
     await waitFor(() =>
-      expect(review.onActivity).toHaveBeenLastCalledWith("running", false),
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "running",
+        false,
+        "none",
+      ),
     );
     expect(screen.getByTestId("results-correlation")).toHaveAttribute(
       "data-pending",
       "true",
     );
-    act(() => mocks.reportResult?.(true));
+    act(() => mocks.reportResult?.("unapplied"));
     await waitFor(() =>
-      expect(review.onActivity).toHaveBeenLastCalledWith("results", false),
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "results",
+        false,
+        "unapplied",
+      ),
     );
   });
 
@@ -479,7 +561,11 @@ describe("triage page within a modal review", () => {
     const review = binding({ requestMessageIds: ["fresh"] });
     const view = mount("IN_PROGRESS", { review });
     await waitFor(() =>
-      expect(review.onActivity).toHaveBeenLastCalledWith("running", true),
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "running",
+        true,
+        "none",
+      ),
     );
     mocks.currentState = "IDLE";
     view.rerender(
@@ -493,7 +579,11 @@ describe("triage page within a modal review", () => {
       </QueryClientProvider>,
     );
     await waitFor(() =>
-      expect(review.onActivity).toHaveBeenLastCalledWith("results", false),
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "results",
+        false,
+        "none",
+      ),
     );
   });
 
@@ -501,7 +591,7 @@ describe("triage page within a modal review", () => {
     const review = binding({ requestMessageIds: ["fresh"] });
     mount("IN_PROGRESS", { review });
     await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
-    act(() => mocks.reportResult?.(true));
+    act(() => mocks.reportResult?.("unapplied"));
     mocks.send.mockResolvedValueOnce({ messageId: "follow" });
     await userEvent.click(screen.getByText("Send"));
     await waitFor(() =>
@@ -519,7 +609,11 @@ describe("triage page within a modal review", () => {
     const review = binding({ requestMessageIds: ["fresh"] });
     mount("ERRORED", { review });
     await waitFor(() =>
-      expect(review.onActivity).toHaveBeenLastCalledWith("results", false),
+      expect(review.onActivity).toHaveBeenLastCalledWith(
+        "results",
+        false,
+        "none",
+      ),
     );
     expect(screen.getByTestId("triage-run-error")).toBeInTheDocument();
     expect(screen.getByTestId("results-correlation")).toHaveAttribute(
@@ -566,7 +660,7 @@ describe("triage page within a modal review", () => {
     expect(screen.getByTestId("results-correlation")).toBeInTheDocument();
     expect(screen.getByTestId("triage-run-again")).toBeDisabled();
     expect(
-      screen.getByRole("heading", { name: "Open Items triage" }),
+      screen.getByRole("heading", { name: "Open Items Cleanup" }),
     ).toBeInTheDocument();
   });
 });

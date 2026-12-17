@@ -7,7 +7,10 @@ import { IconButton } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import { useTranslation } from "react-i18next";
 import { useOpenItemsTriageSession } from "@hey-hey/ui-common/data";
-import type { OpenItemsTriageRunOptions } from "@hey-hey/ui-common/components";
+import type {
+  OpenItemsTriageResultStatus,
+  OpenItemsTriageRunOptions,
+} from "@hey-hey/ui-common/components";
 import { PreviewModal } from "../PreviewModal";
 import { type OpenItemsTriageReviewBinding } from "./OpenItemsTriageContent";
 import { TRIAGE_TITLE_ID } from "./OpenItemsTriageModalHeader";
@@ -17,6 +20,7 @@ import {
 } from "./OpenItemsTriageHelp";
 import { OpenItemsTriageCloseConfirmation } from "./OpenItemsTriageCloseConfirmation";
 import {
+  confirmingStopsRun,
   initialTriageReview,
   reduceTriageReview,
   type TriageActivity,
@@ -83,7 +87,7 @@ export function OpenItemsTriageReview({
         message:
           cause instanceof Error
             ? cause.message
-            : t("triage.sessionError", "Unable to open triage."),
+            : t("triage.sessionError", "Unable to open cleanup."),
       });
     }
   }, [mutate, organizationId, projectId, t]);
@@ -98,18 +102,14 @@ export function OpenItemsTriageReview({
     dispatch({ type: "rerun" });
     return resolveSession();
   }, [resolveSession]);
-  const handleRequestClose = useCallback(
-    () => dispatch({ type: "requestClose" }),
-    [],
-  );
   const handleKeepReviewing = useCallback(
     () => dispatch({ type: "keepReviewing" }),
     [],
   );
-  const gateKind = gate.kind;
+  const stopsRun = confirmingStopsRun(state);
   const handleConfirmClose = useCallback(async () => {
     dispatch({ type: "confirmClose" });
-    if (gateKind !== "confirmCancel" && gateKind !== "stopFailed") return;
+    if (!stopsRun) return;
     // Without a mounted page nothing was submitted, so there is nothing to stop.
     const result = stop.current ? await stop.current() : { ok: true as const };
     dispatch(
@@ -117,7 +117,16 @@ export function OpenItemsTriageReview({
         ? { type: "stopAdmitted" }
         : { type: "stopFailed", message: result.error },
     );
-  }, [gateKind]);
+  }, [stopsRun]);
+  const gateKind = gate.kind;
+  const handleRequestClose = useCallback(() => {
+    // Dismissing the warning closes, the same as pressing Close.
+    if (gateKind === "confirm") {
+      void handleConfirmClose();
+      return;
+    }
+    dispatch({ type: "requestClose" });
+  }, [gateKind, handleConfirmClose]);
   const handleSessionFailed = useCallback(
     (message: string) => {
       if (sessionId && currentSessionId.current === sessionId)
@@ -140,9 +149,13 @@ export function OpenItemsTriageReview({
     [sessionId],
   );
   const handleActivity = useCallback(
-    (activity: TriageActivity, runActive: boolean) => {
+    (
+      activity: TriageActivity,
+      runActive: boolean,
+      resultStatus: OpenItemsTriageResultStatus,
+    ) => {
       if (sessionId && currentSessionId.current === sessionId)
-        dispatch({ type: "activity", activity, runActive });
+        dispatch({ type: "activity", activity, runActive, resultStatus });
     },
     [sessionId],
   );
@@ -179,10 +192,10 @@ export function OpenItemsTriageReview({
   return (
     <PreviewModal
       ownerKey={ownerKey}
-      workTitle="Open Items triage"
+      workTitle={t("triage.title", "Open Items Cleanup")}
       closeControl={
         <IconButton
-          aria-label={t("triage.close", "Close triage")}
+          aria-label={t("triage.close", "Close cleanup")}
           data-testid="open-items-triage-close"
           onClick={handleRequestClose}
         >

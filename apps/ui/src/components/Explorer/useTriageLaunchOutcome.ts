@@ -63,7 +63,7 @@ export function useTriageLaunchOutcome({
       fail(
         t(
           "triage.launchFailed",
-          "Triage could not start or finish. Try again to start a fresh review.",
+          "Cleanup could not start or finish. Try again to start a fresh review.",
         ),
       );
   }, [hasResult, runtimeError, sessionErrored, status, fail, t]);
@@ -77,7 +77,7 @@ export function useTriageLaunchOutcome({
         fail(
           t(
             "triage.launchUnconfirmed",
-            "Triage could not be confirmed as started. Try again to start a fresh review. The earlier request has not been cancelled.",
+            "Cleanup could not be confirmed as started. Try again to start a fresh review. The earlier request has not been cancelled.",
           ),
         ),
       TRIAGE_LAUNCH_CONFIRMATION_MS,

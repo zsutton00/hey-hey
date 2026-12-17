@@ -545,7 +545,7 @@ const REGISTRY: { [K in ResponseTypeToken]: RegistryEntry<unknown> } = {
       status: MessageStatus.Open,
       data: {
         type: SystemMessageDataTypeEnum.Questions,
-        title: 'Open Items triage',
+        title: 'Open Items Cleanup',
         response: parsed.summary,
         detectedIntent: 'agent_response',
         intentConfidence: 1,
@@ -554,7 +554,7 @@ const REGISTRY: { [K in ResponseTypeToken]: RegistryEntry<unknown> } = {
           {
             id: randomUUID(),
             type: ExtendedUIFieldType.OpenItemsTriage,
-            label: 'Open Items triage',
+            label: 'Open Items Cleanup',
             promptType: LocalPromptType.OpenItemsTriage,
             payload: mapTriageResponse(parsed),
           },
