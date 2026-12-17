@@ -366,3 +366,98 @@ describe("a user flow with screen, described and decision steps", () => {
     ).toHaveTextContent(/^Step \d of 4$/);
   });
 });
+
+const asDiagramKind = (
+  graphData: ReturnType<typeof orderJourney>,
+  kind: string,
+): ReturnType<typeof orderJourney> => ({
+  ...graphData,
+  workflow: {
+    ...graphData.workflow,
+    sections: [
+      ...(graphData.workflow.sections ?? []).filter(
+        ({ key }) => key !== "diagramMetadata",
+      ),
+      {
+        key: "diagramMetadata",
+        content: JSON.stringify({ kind, level: "OVERVIEW" }),
+        materializedMarkdown: JSON.stringify({ kind, level: "OVERVIEW" }),
+      },
+    ] as never,
+  },
+});
+
+describe("reading a Diagram as steps", () => {
+  it("switches a user flow to Steps and back, and a step opens the same step window as the map", async () => {
+    render(<WorkflowGraphSurface graphData={orderJourney()} />, {
+      wrapper: Wrapper,
+    });
+    await flush();
+
+    fireEvent.click(screen.getByTestId("diagram-view-steps"));
+    const steps = screen.getByTestId("diagram-steps-view");
+    const entries = within(steps).getAllByTestId("diagram-steps-entry");
+    expect(entries.map((node) => node.dataset.stepId)).toEqual([
+      "email",
+      "keep",
+      "refund",
+      "checkout",
+    ]);
+    expect(screen.queryAllByTestId("journey-screen")).toHaveLength(0);
+
+    fireEvent.click(
+      within(
+        within(steps)
+          .getAllByTestId("diagram-steps-entry")
+          .find((node) => node.dataset.stepId === "email")!,
+      ).getByTestId("diagram-steps-open"),
+    );
+    const walkthrough = await screen.findByTestId("ux-flow-walkthrough");
+    expect(
+      within(walkthrough).getByTestId("ux-flow-linked-item"),
+    ).toHaveTextContent("Send the receipt");
+
+    fireEvent.keyDown(walkthrough, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("diagram-view-map"));
+    await flush();
+    expect(screen.getAllByTestId("journey-screen")).toHaveLength(4);
+  });
+
+  it("offers the switch on Process Diagrams and shows no main path when no connection is marked", async () => {
+    const process = asDiagramKind(orderJourney(), "PROCESS");
+    render(
+      <WorkflowGraphSurface
+        graphData={{
+          ...process,
+          edges: process.edges.map((edge) => ({
+            ...edge,
+            transitionRole: undefined,
+          })),
+        }}
+      />,
+      { wrapper: Wrapper },
+    );
+    await flush();
+
+    fireEvent.click(screen.getByTestId("diagram-view-steps"));
+    const steps = screen.getByTestId("diagram-steps-view");
+    expect(within(steps).queryByText("Main path")).toBeNull();
+    expect(within(steps).getByText("Steps")).toBeInTheDocument();
+    expect(within(steps).getAllByTestId("diagram-steps-entry")).toHaveLength(4);
+    expect(within(steps).getAllByTestId("diagram-steps-branch")).toHaveLength(
+      4,
+    );
+  });
+
+  it("offers no switch on other Diagram kinds", async () => {
+    render(
+      <WorkflowGraphSurface
+        graphData={asDiagramKind(orderJourney(), "ARCHITECTURE")}
+      />,
+      { wrapper: Wrapper },
+    );
+    await flush();
+
+    expect(screen.queryByTestId("diagram-view-toggle")).toBeNull();
+  });
+});
