@@ -1,6 +1,6 @@
 import { monitorNodeLaunchIssues } from "@hey-hey/contracts/monitor-kind-policy";
 import type { RuntimeSettingField } from "../AgentSession/ModelSelector";
-import { Alert, Box, Button } from "@mui/material";
+import { Alert, Box, Button, keyframes } from "@mui/material";
 import isEqual from "lodash/isEqual.js";
 import { useState } from "react";
 import type {
@@ -17,6 +17,12 @@ import { launchConfigurationCatalogIssue } from "./taskMonitorLaunchCatalog";
 import { TaskMonitorSettingsSection } from "./TaskMonitorPreStartSettings";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
 import { monitorWords, type MonitorWords } from "./monitorKindDisplay";
+
+const applyPulse = keyframes`
+  0% { box-shadow: 0 0 0 0 rgba(237, 108, 2, 0.55); }
+  70% { box-shadow: 0 0 0 10px rgba(237, 108, 2, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(237, 108, 2, 0); }
+`;
 
 const countLabel = (count: number, words: MonitorWords): string =>
   count === 1 ? `1 ${words.item}` : `${count} ${words.items}`;
@@ -69,6 +75,10 @@ export function TaskMonitorApplyToUnstartedTasks({
   const wouldChangeATask = unstartedConfigurations.some(
     (saved) => !isEqual(normalizeFastMode(saved), selected),
   );
+
+  // Pending changes the user may not have noticed: the button turns amber and
+  // pulses until the change is applied or the choice returns to what is saved.
+  const needsApply = catalogReady && !isApplying && wouldChangeATask;
 
   const apply = async (): Promise<void> => {
     setError(null);
@@ -147,8 +157,16 @@ export function TaskMonitorApplyToUnstartedTasks({
         <Button
           variant="contained"
           size="small"
-          sx={{ alignSelf: "flex-end" }}
+          color={needsApply ? "warning" : "primary"}
+          sx={{
+            alignSelf: "flex-end",
+            ...(needsApply && {
+              animation: `${applyPulse} 1.8s ease-out infinite`,
+              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+            }),
+          }}
           data-testid="task-monitor-apply-unstarted-submit"
+          data-needs-apply={needsApply ? "true" : "false"}
           disabled={!catalogReady || isApplying || !wouldChangeATask}
           onClick={() => void apply()}
         >

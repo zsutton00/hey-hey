@@ -6,7 +6,10 @@ import {
   useTheme,
 } from "@mui/material";
 import type { CapsuleScreenButton } from "./types";
-import { screenButtonColors } from "./capsuleActionButtonColors";
+import {
+  screenButtonColors,
+  screenButtonShades,
+} from "./capsuleActionButtonColors";
 import {
   CAPSULE_CHIP_PADDING,
   CAPSULE_CHIP_SIZE,
@@ -19,11 +22,14 @@ export function CapsuleScreenButtonControl({
   button,
   onClick,
   gridCell = false,
+  colorIndex = 0,
 }: {
   button: CapsuleScreenButton;
   onClick: () => void;
   /** Mobile grid cell: same chip size and padding as the round actions there. */
   gridCell?: boolean;
+  /** Position among the screen buttons; picks the purple shade. */
+  colorIndex?: number;
 }) {
   const theme = useTheme();
   const colors = screenButtonColors[theme.palette.mode];
@@ -31,7 +37,7 @@ export function CapsuleScreenButtonControl({
   const needsAttention = button.status?.state === "needs-you";
   const background = needsAttention
     ? theme.palette.warning.main
-    : colors.background;
+    : screenButtonShades[colorIndex % screenButtonShades.length];
   const foreground = needsAttention
     ? theme.palette.warning.contrastText
     : colors.foreground;

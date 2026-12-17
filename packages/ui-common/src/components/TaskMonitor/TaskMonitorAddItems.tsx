@@ -1,7 +1,8 @@
 import { useApolloClient } from "@apollo/client/react";
+import AddIcon from "@mui/icons-material/Add";
 import { Alert, Button, Stack } from "@mui/material";
 import pluralize from "pluralize";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   WorkItemTypeLifecycleStatus,
   type TaskMonitorExecutionDefinition,
@@ -15,6 +16,8 @@ import {
   type RuntimeModelCatalogSource,
 } from "../AgentSession/useRuntimeModelCatalog";
 import { listEfforts, listModels } from "../AgentSession/capabilityCatalog";
+import { useOptionalActionsCapsule } from "../ActionsCapsule/ActionsCapsuleContext";
+import { useCapsuleScreenButton } from "../ActionsCapsule/useCapsuleScreenButton";
 import { WorkItemReferencePickerDialog } from "../SmarterTextAreaCard/slashCommands/WorkItemReferencePickerDialog";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
 import { expandMonitorItems } from "./monitorItemSource";
@@ -59,6 +62,32 @@ const launchSeed = (
   return undefined;
 };
 
+/** One Action Capsule button that opens the picker for an item type. */
+const AddItemCapsuleButton = ({
+  typeKey,
+  typeName,
+  disabled,
+  onPick,
+}: {
+  typeKey: string;
+  typeName: string;
+  disabled: boolean;
+  onPick: (typeKey: string) => void;
+}) => {
+  const plural = pluralize(typeName);
+  const handleClick = useCallback(() => onPick(typeKey), [onPick, typeKey]);
+  useCapsuleScreenButton({
+    key: `task-monitor-add-item:${typeKey}`,
+    label: plural,
+    icon: AddIcon,
+    accessibleName: `Add ${plural}`,
+    tooltip: `Add ${plural} to this monitor`,
+    disabled,
+    onClick: handleClick,
+  });
+  return null;
+};
+
 export const TaskMonitorAddItems = ({
   organizationId,
   projectId,
@@ -91,6 +120,10 @@ export const TaskMonitorAddItems = ({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const client = useApolloClient();
+  const inCapsule = useOptionalActionsCapsule() !== null;
+  const openPicker = useCallback((typeKey: string) => {
+    setSelectedType(typeKey);
+  }, []);
   const selected = options.find((type) => type.definition.key === selectedType);
   const configuration = launchSeed(kind, definition);
   const existingIds = new Set([
@@ -131,11 +164,22 @@ export const TaskMonitorAddItems = ({
   return (
     <Stack
       spacing={1}
-      sx={{ px: 2, py: 1 }}
+      sx={{ px: inCapsule ? 0 : 2, py: inCapsule ? 0 : 1 }}
       data-testid="task-monitor-add-items"
     >
+      {inCapsule
+        ? options.map(({ definition: type }) => (
+            <AddItemCapsuleButton
+              key={type.key}
+              typeKey={type.key}
+              typeName={type.name}
+              disabled={disabled || adding}
+              onPick={openPicker}
+            />
+          ))
+        : null}
       <Stack direction="row" flexWrap="wrap" gap={1}>
-        {options.map(({ definition: type }) => (
+        {(inCapsule ? [] : options).map(({ definition: type }) => (
           <Button
             key={type.key}
             data-testid="task-monitor-add-item-type"

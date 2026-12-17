@@ -314,10 +314,11 @@ export const ActionsCapsule: React.FC = () => {
                 p: 1.5,
               }}
             >
-              {screenButtons.map((button) => (
+              {screenButtons.map((button, buttonIndex) => (
                 <CapsuleScreenButtonControl
                   key={button.key}
                   button={button}
+                  colorIndex={buttonIndex}
                   gridCell
                   onClick={() => {
                     if (!button.keepMenuOpen) {
@@ -555,10 +556,11 @@ export const ActionsCapsule: React.FC = () => {
             position: "relative",
           }}
         >
-          {screenButtons.map((button) => (
+          {screenButtons.map((button, buttonIndex) => (
             <CapsuleScreenButtonControl
               key={button.key}
               button={button}
+              colorIndex={buttonIndex}
               onClick={button.onClick}
             />
           ))}
