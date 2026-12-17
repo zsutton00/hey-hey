@@ -6,7 +6,10 @@ import {
   ProposalType as ProposalTypeEnum,
   TargetEntityType as TargetEntityTypeEnum,
 } from "@hey-hey/contracts/api";
-import { ProposalList } from "@hey-hey/ui-common/components";
+import {
+  FutureRevisionRowStatus,
+  ProposalList,
+} from "@hey-hey/ui-common/components";
 import {
   Alert,
   Box,
@@ -18,15 +21,26 @@ import {
   Select,
 } from "@mui/material";
 import { parseAsInteger, parseAsStringLiteral, useQueryState } from "nuqs";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { proposalReviewPath } from "../../pages/Proposals/proposalReviewPath";
+import { SegmentedToggle } from "../SegmentedToggle";
 import { TabContainer } from "./TabContainer";
 
 interface ProposalsTabProps {
   organizationId: string;
   projectId: string;
 }
+
+const PROPOSAL_SUB_TABS = ["standard", "future-revisions"] as const;
+type ProposalSubTab = (typeof PROPOSAL_SUB_TABS)[number];
 
 const SORT_OPTIONS = ["newest", "oldest", "status"] as const;
 type SortOption = (typeof SORT_OPTIONS)[number];
@@ -70,17 +84,37 @@ function sortProposals(
 
 const PAGE_SIZE = 20;
 
+/** Approved future revisions show their application state beside the Approved indicator. */
+function renderFutureRevisionStatus(
+  proposal: ProposalResponseDto,
+): React.ReactNode {
+  if (
+    proposal.action !== ProposalActionEnum.VersionedUpdate ||
+    proposal.status !== ProposalStatusEnum.Approved
+  ) {
+    return null;
+  }
+
+  return <FutureRevisionRowStatus proposal={proposal} />;
+}
+
 export const ProposalsTab: React.FC<ProposalsTabProps> = ({
   organizationId,
   projectId,
 }) => {
   const navigate = useNavigate();
+  const { t } = useTranslation();
 
   const [proposals, setProposals] = useState<ProposalResponseDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
 
+  const [subTab, setSubTab] = useQueryState(
+    "proposalSubTab",
+    parseAsStringLiteral(PROPOSAL_SUB_TABS).withDefault("standard"),
+  );
+  const showFutureRevisions = subTab === "future-revisions";
   const [page, setPage] = useQueryState(
     "proposalPage",
     parseAsInteger.withDefault(1),
@@ -107,10 +141,14 @@ export const ProposalsTab: React.FC<ProposalsTabProps> = ({
   );
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const latestRequestId = useRef(0);
 
   const loadProposals = useCallback(async (): Promise<void> => {
     if (!projectId || !organizationId) return;
 
+    const requestId = ++latestRequestId.current;
+    setProposals([]);
+    setTotal(0);
     setLoading(true);
     setError(null);
 
@@ -123,9 +161,12 @@ export const ProposalsTab: React.FC<ProposalsTabProps> = ({
         action: actionFilter || undefined,
         status: statusFilter || undefined,
         targetEntityType: targetTypeFilter || undefined,
+        futureRevision: showFutureRevisions,
         limit: PAGE_SIZE,
         offset,
       });
+
+      if (requestId !== latestRequestId.current) return;
 
       const body = response.data as {
         data?: { data: ProposalResponseDto[]; total: number };
@@ -136,11 +177,15 @@ export const ProposalsTab: React.FC<ProposalsTabProps> = ({
       setProposals(data);
       setTotal(responseTotal);
     } catch (err: unknown) {
+      if (requestId !== latestRequestId.current) return;
+
       const message =
         err instanceof Error ? err.message : "Failed to load proposals";
       setError(message);
     } finally {
-      setLoading(false);
+      if (requestId === latestRequestId.current) {
+        setLoading(false);
+      }
     }
   }, [
     projectId,
@@ -150,10 +195,15 @@ export const ProposalsTab: React.FC<ProposalsTabProps> = ({
     typeFilter,
     actionFilter,
     targetTypeFilter,
+    showFutureRevisions,
   ]);
 
   useEffect(() => {
     void loadProposals();
+
+    return () => {
+      latestRequestId.current += 1;
+    };
   }, [loadProposals]);
 
   useEffect(() => {
@@ -186,8 +236,27 @@ export const ProposalsTab: React.FC<ProposalsTabProps> = ({
     navigate(proposalReviewPath(projectId, proposal));
   };
 
+  const handleSubTabChange = (value: ProposalSubTab): void => {
+    void setSubTab(value, { history: "push" });
+    void setPage(1);
+  };
+
   return (
     <TabContainer>
+      <Box sx={{ mb: 2, maxWidth: "100%", minWidth: 0 }}>
+        <SegmentedToggle
+          segments={[
+            { value: "standard", label: t("proposals.subTabs.standard") },
+            {
+              value: "future-revisions",
+              label: t("proposals.subTabs.futureRevisions"),
+            },
+          ]}
+          value={subTab}
+          onChange={handleSubTabChange}
+          mobileDropdown
+        />
+      </Box>
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box
           sx={{
@@ -339,6 +408,12 @@ export const ProposalsTab: React.FC<ProposalsTabProps> = ({
         loading={loading}
         onClickProposal={handleClickProposal}
         getProposalHref={getProposalHref}
+        emptyMessage={
+          showFutureRevisions
+            ? t("proposals.subTabs.noFutureRevisions")
+            : undefined
+        }
+        renderStatusAdornment={renderFutureRevisionStatus}
       />
 
       {totalPages > 1 && (
