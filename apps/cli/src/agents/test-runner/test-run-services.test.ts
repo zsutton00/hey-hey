@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentEdgesApi, TasksApi } from '@hey-hey/contracts/api';
+import { AgentEdgesApi, ServicesApi, TasksApi } from '@hey-hey/contracts/api';
 import { Configuration } from '@hey-hey/contracts/api/configuration';
 import { createTestRun } from '../../run/run.test-support';
 import { toRepositoryPath } from '../../repo/index';
@@ -36,6 +36,8 @@ interface ProjectOptions {
   directLinkOnly?: boolean;
   /** Reads of the Test itself fail, as when the platform is unreachable on resume. */
   testUnreadable?: boolean;
+  /** `web` has a recorded testing choice. */
+  webTesting?: boolean;
 }
 
 /**
@@ -56,6 +58,20 @@ const respond = (input: Parameters<typeof fetch>[0], options: ProjectOptions) =>
     return Response.json({
       data: { revision: 'r1', wordingFingerprint, changedItems: [], scriptState: 'NONE' },
     });
+  }
+  if (url.pathname.includes('/services/')) {
+    const serviceId = url.pathname.split('/services/')[1]?.split('/')[0];
+    const testing =
+      serviceId === service.web && options.webTesting
+        ? {
+            version: 1,
+            choice: 'not_yet',
+            reason: 'Runner not set up',
+            recordedAt: '2026-11-01T00:00:00.000Z',
+            recordedBy: 'Zac',
+          }
+        : undefined;
+    return Response.json({ data: { id: serviceId, config: testing ? { testing } : undefined } });
   }
   if (url.pathname.endsWith(`/${TEST_ID}`)) {
     if (options.testUnreadable) {
@@ -167,6 +183,8 @@ const monitorNodeServices = (fetchImpl: typeof fetch) =>
     apiRuntime: {
       clients: {
         services: {
+          getService: (parameters: Parameters<ServicesApi['getService']>[0]) =>
+            new ServicesApi(configuration(fetchImpl)).getService(parameters),
           listServices: () =>
             Promise.resolve({
               data: { data: [service.docs, service.web, service.e2e].map((id) => ({ id })) },
@@ -275,4 +293,11 @@ it('keeps a Service the Test links to directly when the run first starts and whe
       `\`${service.web}\` is tested by e2e (\`${service.e2e}\`): ${CYPRESS}`,
     );
   }
+});
+
+it("gives the runner a listed Service's testing choice with its date, even when nothing tests it", async () => {
+  const prompt = await (await testRunner())({ directLinkOnly: true, webTesting: true });
+
+  expect(prompt).toContain('not_yet (Runner not set up');
+  expect(prompt).toContain('recorded 2026-11-01T00:00:00.000Z by Zac');
 });

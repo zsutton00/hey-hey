@@ -1,7 +1,8 @@
 import { z } from 'zod/v4';
-import type { AgentEdgesApi, TasksApi } from '@hey-hey/contracts/api';
+import type { AgentEdgesApi, ServicesApi, TasksApi } from '@hey-hey/contracts/api';
 import {
   AgentEdgeType,
+  type ServiceTestingChoice,
   type TaskResponseDto,
   type TestRequirementCitations,
 } from '@hey-hey/contracts/api/models';
@@ -74,11 +75,21 @@ export interface TestingRelationship {
   description: string;
 }
 
+/** A Service's recorded testing choice, or `unreadable` when it is stored but cannot be read. */
+export type ServiceTestingRecord =
+  | { serviceId: string; unreadable: true }
+  | ({ serviceId: string; unreadable?: false } & Pick<
+      ServiceTestingChoice,
+      'choice' | 'reason' | 'scope' | 'recordedAt' | 'recordedBy'
+    >);
+
 /** What a Test run is likely to need, from data that names it. */
 export interface TestRunServiceNeeds {
   /** Services linked to the Test or to the tasks that fulfil the requirements it cites. */
   underTest: string[];
   testedBy: TestingRelationship[];
+  /** Testing choices recorded on those Services; a Service with none is absent. */
+  testing: ServiceTestingRecord[];
 }
 
 export interface TestRunServiceScope {
@@ -93,7 +104,7 @@ export interface TestRunServiceScope {
  */
 export class TestRunServiceReader {
   public constructor(
-    private readonly clients: { tasks: TasksApi; agentEdges: AgentEdgesApi },
+    private readonly clients: { tasks: TasksApi; agentEdges: AgentEdgesApi; services: ServicesApi },
     private readonly logger: ServerLogger,
   ) {}
 
@@ -107,12 +118,16 @@ export class TestRunServiceReader {
       const testedBy = (
         await Promise.all(underTest.map((serviceId) => this.readTesters(scope, serviceId)))
       ).flat();
+      const testing = (
+        await Promise.all(underTest.map((serviceId) => this.readTesting(scope, serviceId)))
+      ).flat();
       this.logger.debug('test_runner.services.read', {
         testId: scope.testId,
         underTest,
         testerIds: testedBy.map(({ testerId }) => testerId),
+        testingServiceIds: testing.map(({ serviceId }) => serviceId),
       });
-      return { underTest, testedBy };
+      return { underTest, testedBy, testing };
     } catch (error) {
       this.logger.warn('test_runner.services.unreadable', {
         testId: scope.testId,
@@ -175,6 +190,36 @@ export class TestRunServiceReader {
       tasks.push(...(response.data.data ?? []));
     }
     return tasks;
+  }
+
+  /** One Service's choice. A failed read marks only that Service unreadable. */
+  private async readTesting(
+    scope: TestRunServiceScope,
+    serviceId: string,
+  ): Promise<ServiceTestingRecord[]> {
+    try {
+      const { data } = await this.clients.services.getService({
+        organizationId: scope.organizationId,
+        serviceId,
+      });
+      if (data.data?.unreadableConfigEntries?.includes('testing')) {
+        this.logger.warn('test_runner.services.testing_unreadable', { serviceId });
+        return [{ serviceId, unreadable: true }];
+      }
+
+      const choice = data.data?.config?.testing;
+      if (!choice) {
+        return [];
+      }
+
+      return [{ serviceId, ...choice }];
+    } catch (error) {
+      this.logger.warn('test_runner.services.testing_unreadable', {
+        serviceId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return [{ serviceId, unreadable: true }];
+    }
   }
 
   private async readTesters(
