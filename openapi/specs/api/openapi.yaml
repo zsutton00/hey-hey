@@ -7341,17 +7341,17 @@ paths:
           type: string
           format: uuid
     get:
-      summary: List the UX flows that include a work item
+      summary: List the user flows that include a work item
       description: >
-        Returns the live UX flow Diagrams in the project that have an element
-        canonically referencing the work item, with the matching element id.
-        Archived Diagrams and elements are excluded. The result is empty when
-        the work item belongs to no UX flow.
+        Returns the live user flow Diagrams (kind UX_FLOW) in the project that
+        have a step canonically referencing the work item, with the matching
+        element id. Archived Diagrams and elements are excluded. The result is
+        empty when the work item belongs to no user flow.
       operationId: organizationsOrganizationIdProjectsProjectIdWorkItemsWorkItemIdUxFlowsGet
       tags: [Tasks]
       responses:
         "200":
-          description: UX flows that include the work item.
+          description: User flows that include the work item.
           content:
             application/json:
               schema:

@@ -70,12 +70,12 @@ export interface ProposalGroupMemberReviewProps {
   onReject: (proposalId: string, reason: string) => Promise<unknown>;
   isDeciding: boolean;
   content?: React.ReactNode;
-  /** True for the Diagram member that links a UX flow journey's screens. */
+  /** True for the Diagram member that links a user flow journey's steps. */
   journeyFlow: boolean;
 }
 
-const JOURNEY_FLOW_TITLE_PREFIX = "UX flow · links the screens above";
-const JOURNEY_FLOW_TYPE_LABEL = "UX flow";
+const JOURNEY_FLOW_TITLE_PREFIX = "User flow · links the steps above";
+const JOURNEY_FLOW_TYPE_LABEL = "User flow";
 const JOURNEY_FLOW_DECISION_LABELS = {
   approve: "Approve flow",
   reject: "Reject flow",

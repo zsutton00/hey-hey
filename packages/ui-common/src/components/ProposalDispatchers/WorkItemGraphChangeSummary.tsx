@@ -19,6 +19,7 @@ import type {
   WorkItemChangeSetRelationshipIdentity,
 } from "../../api";
 import { DiffRenderer } from "../SuggestedContent";
+import { diagramKindLabel } from "../shared/DiagramFields";
 import type { DiffViewMode } from "../SuggestedContent";
 import type { WorkItemGraphDraftProjection } from "../shared/workItemGraphDraft";
 import {
@@ -77,7 +78,7 @@ const formatSectionContent = (key: string, content: unknown): string => {
     typeof value.kind === "string" &&
     typeof value.level === "string"
   ) {
-    return `Kind: ${humanize(value.kind.toLowerCase())}\nLevel: ${humanize(
+    return `Kind: ${diagramKindLabel(value.kind)}\nLevel: ${humanize(
       value.level.toLowerCase(),
     )}`;
   }

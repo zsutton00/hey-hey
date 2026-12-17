@@ -466,7 +466,15 @@ function touchedDiagramsOfKind(
 const relationshipField = (relationship: ProjectedEdge): string =>
   `relationships.${relationship.identity.refType === 'existing' ? relationship.identity.id : relationship.identity.tempId}`;
 
-/** UX_FLOW is valid only when every screen and transition is explicit. */
+const INVALID_USER_FLOW_STEP =
+  'User flow steps must have valid Diagram Element metadata.';
+
+/**
+ * A user flow (stored kind UX_FLOW) is valid only when every step and
+ * transition is explicit. A step is a screen when it references a Mockup, and
+ * otherwise a described step or, with role DECISION, a decision. A reference,
+ * when present, must be a live Mockup.
+ */
 export const diagramUxFlowRule: ProjectionRule<KindScope> = {
   id: 'diagram.uxFlow',
   appliesTo: (facts) => touchedDiagramsOfKind(facts, DiagramKind.UxFlow),
@@ -505,7 +513,7 @@ export const diagramUxFlowRule: ProjectionRule<KindScope> = {
           ctx.addIssue(
             field,
             'invalid_ux_flow_screen',
-            'UX flow screens must have valid Diagram Element metadata and a canonical Mockup reference.',
+            INVALID_USER_FLOW_STEP,
             REFERENTIAL,
           );
           continue;
@@ -515,33 +523,27 @@ export const diagramUxFlowRule: ProjectionRule<KindScope> = {
           ctx.addIssue(
             field,
             'invalid_ux_flow_screen',
-            'UX flow screens must have valid Diagram Element metadata and a canonical Mockup reference.',
+            INVALID_USER_FLOW_STEP,
             REFERENTIAL,
           );
           continue;
         }
+
         const reference = parsed.data.canonicalReference;
-        if (!reference) {
-          ctx.addIssue(
-            field,
-            'missing_ux_flow_mockup_reference',
-            'Every UX flow screen must canonically reference a Mockup work item.',
-            REFERENTIAL,
-          );
-          continue;
-        }
-        const target = ctx.loaded.diagramTargets.get(reference.entityId);
-        if (
-          reference.entityType !== 'TASK' ||
-          canonicalDiagramType(target?.type ?? '') !== 'mockup'
-        ) {
-          ctx.addIssue(
-            field,
-            'invalid_ux_flow_mockup_reference',
-            'Every UX flow screen must canonically reference a live Mockup work item.',
-            REFERENTIAL,
-          );
-          continue;
+        if (reference) {
+          const target = ctx.loaded.diagramTargets.get(reference.entityId);
+          if (
+            reference.entityType !== 'TASK' ||
+            canonicalDiagramType(target?.type ?? '') !== 'mockup'
+          ) {
+            ctx.addIssue(
+              field,
+              'invalid_ux_flow_mockup_reference',
+              'A user flow step may canonically reference only a live Mockup work item, which makes it a screen. Leave the reference off for a described or decision step and link other items with ordinary links.',
+              REFERENTIAL,
+            );
+            continue;
+          }
         }
 
         try {
@@ -567,7 +569,7 @@ export const diagramUxFlowRule: ProjectionRule<KindScope> = {
             'invalid_ux_flow_screen',
             error instanceof Error
               ? error.message
-              : 'UX flow screen metadata violates the effective Diagram Element policy.',
+              : 'User flow step metadata violates the effective Diagram Element policy.',
             REFERENTIAL,
           );
         }
@@ -589,7 +591,7 @@ export const diagramUxFlowRule: ProjectionRule<KindScope> = {
           ctx.addIssue(
             field,
             'invalid_ux_flow_transition_endpoint',
-            'UX flow transitions must connect two screen elements in the same Diagram.',
+            'User flow transitions must connect two steps in the same Diagram.',
             REFERENTIAL,
           );
           continue;
@@ -598,7 +600,7 @@ export const diagramUxFlowRule: ProjectionRule<KindScope> = {
           ctx.addIssue(
             field,
             'missing_ux_flow_action_label',
-            'Every UX flow transition must have a non-empty triggering-action label.',
+            'Every user flow transition must have a non-empty triggering-action label; from a decision, label it with the choice.',
             STRUCTURAL,
           );
         }
@@ -606,7 +608,7 @@ export const diagramUxFlowRule: ProjectionRule<KindScope> = {
           ctx.addIssue(
             field.replace(/\.actionLabel$/, '.transitionRole'),
             'missing_ux_flow_transition_role',
-            'Every UX flow transition must declare a transition role: PRIMARY_PROGRESSION, ERROR_PATH or RECOVERY.',
+            'Every user flow transition must declare a transition role: PRIMARY_PROGRESSION, ERROR_PATH, RECOVERY or RETURN.',
             STRUCTURAL,
           );
         }

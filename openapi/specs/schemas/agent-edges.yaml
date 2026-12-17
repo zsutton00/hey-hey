@@ -432,7 +432,8 @@ AgentEdgeResponseDto:
       nullable: true
       description: >
         Optional plain-language user action that triggers this flow transition.
-        UX_FLOW Diagrams require it to be non-blank on each flow link.
+        User flows (kind UX_FLOW) require it to be non-blank on each flow link;
+        from a decision step it names the choice.
     transitionRole:
       allOf:
         - $ref: "#/WorkflowTransitionRole"

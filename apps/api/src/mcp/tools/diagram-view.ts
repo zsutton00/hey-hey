@@ -7,6 +7,8 @@ export interface DiagramViewElement {
   canonicalReference: { entityType: string; entityId: string } | null;
   description: string | null;
   groupIds: string[];
+  /** User flows only: whether the step is a screen, a described step or a decision. */
+  stepKind?: string;
 }
 
 export interface DiagramViewGroup {
@@ -22,6 +24,8 @@ export interface DiagramView {
   name: string;
   description: string | null;
   kind: string | null;
+  /** What people call the kind when it differs from the stored value, such as "User flow" for UX_FLOW. */
+  kindDisplayName: string | null;
   level: string | null;
   elements: DiagramViewElement[];
   elementsTruncated: boolean;
@@ -71,7 +75,8 @@ const elementLine = (element: DiagramViewElement): string => {
   const reference = element.canonicalReference
     ? `${element.canonicalReference.entityType}:${element.canonicalReference.entityId}`
     : ABSENT;
-  return `  ${element.id} ${element.role ?? ABSENT} ${quoted(element.name)} ref=${reference} group=${idList(element.groupIds)}`;
+  const step = element.stepKind ? ` step=${element.stepKind}` : '';
+  return `  ${element.id} ${element.role ?? ABSENT} ${quoted(element.name)} ref=${reference} group=${idList(element.groupIds)}${step}`;
 };
 
 const flowLine = (edge: AgentEdge): string => {
@@ -104,6 +109,11 @@ const linkLine = (edge: AgentEdge): string =>
 const groupLine = (group: DiagramViewGroup): string =>
   `  ${group.id} ${quoted(group.label)} ${group.meaning} parent=${group.parentGroupId ?? ABSENT} members=${idList(group.memberIds)}`;
 
+const kindText = (view: DiagramView): string => {
+  const kind = view.kind ?? ABSENT;
+  return view.kindDisplayName ? `${kind} (${view.kindDisplayName})` : kind;
+};
+
 export function renderDiagramView(view: DiagramView): string {
   const elementLines = view.elements.flatMap((element) => [
     elementLine(element),
@@ -115,7 +125,7 @@ export function renderDiagramView(view: DiagramView): string {
     );
   }
   return [
-    `DIAGRAM ${view.id} ${quoted(view.name)} kind=${view.kind ?? ABSENT} level=${view.level ?? ABSENT}`,
+    `DIAGRAM ${view.id} ${quoted(view.name)} kind=${kindText(view)} level=${view.level ?? ABSENT}`,
     ...descriptionLines(view.description),
     ...section('elements', elementLines),
     ...(view.messages

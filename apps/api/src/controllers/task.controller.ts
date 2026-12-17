@@ -646,13 +646,13 @@ export class TaskController {
   }
 
   @Get(':workItemId/ux-flows')
-  @ApiOperation({ summary: 'List the UX flows that include a work item' })
+  @ApiOperation({ summary: 'List the user flows that include a work item' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
   @ApiParam({ name: 'projectId', description: 'Project ID' })
   @ApiParam({ name: 'workItemId', description: 'Work item ID' })
   @ApiResponse({
     status: 200,
-    description: 'UX flows that include the work item.',
+    description: 'User flows that include the work item.',
   })
   @ApiResponse({ status: 401, description: 'Authentication token is required' })
   @ApiResponse({ status: 404, description: 'Work item not found' })

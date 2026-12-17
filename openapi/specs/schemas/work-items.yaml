@@ -1679,6 +1679,11 @@ DiagramKind:
   type: string
   enum: [GENERAL, ARCHITECTURE, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW, SEQUENCE]
   default: GENERAL
+  description: >
+    UX_FLOW is shown to people as "User flow": what a person goes through, step
+    by step. Each of its elements is a screen when it canonically references a
+    Mockup, a decision when it has no reference and role DECISION, and
+    otherwise a described step. PROCESS shows how the system and agents work.
 
 DiagramLevel:
   type: string
@@ -1718,9 +1723,10 @@ DiagramElementRole:
     Project-effective governed role key. Canonical roles are GENERIC, PERSON, AGENT,
     SOFTWARE_SYSTEM, CONTAINER, COMPONENT, CODE, DATABASE, UI, PRODUCT,
     DECISION, EXTERNAL_SYSTEM, DIAGRAM_REFERENCE, START, END and UI_START. UI_START is a UI screen that
-    is the entrance or primary screen of a UX flow; it takes the same canonical
+    is the entrance or primary screen of a user flow (kind UX_FLOW); it takes the same canonical
     Mockup reference as UI and is an optional explicit marker, never inferred
-    from topology. START labels the
+    from topology. In a user flow, START marks a described step (one with no
+    Mockup reference) as the entrance instead. START labels the
     trigger entering a depicted process; END labels the outcome terminating one
     depicted path without implying completion of every parallel path. Both are
     explicit descriptive markers, may occur multiple times, and are never

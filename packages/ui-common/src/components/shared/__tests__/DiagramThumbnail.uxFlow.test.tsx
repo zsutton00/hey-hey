@@ -184,14 +184,16 @@ describe("DiagramThumbnail for a UX flow", () => {
     expect(screen.queryByText("Extra 6")).toBeNull();
   });
 
-  it("names the screen when its Mockup cannot be shown", () => {
+  it("names a screen whose Mockup cannot be shown and draws a step without one as a described step", () => {
     renderThumbnail();
 
     const placeholders = screen.getAllByTestId("journey-screen-placeholder");
     expect(placeholders.map((node) => node.textContent)).toEqual([
       expect.stringContaining("Receipt"),
-      expect.stringContaining("Orphan"),
     ]);
+    const [described] = screen.getAllByTestId("user-flow-step-card");
+    expect(described).toHaveAttribute("data-step-kind", "described");
+    expect(described).toHaveTextContent("Orphan");
     expect(
       screen.getAllByText("Mockup preview unavailable").length,
     ).toBeGreaterThan(0);

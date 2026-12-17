@@ -742,10 +742,10 @@ describe("ProposalGroupReview", () => {
       "journey-member",
     ]);
     const flowCard = flatCards[0];
-    expect(within(flowCard).getByText(/links the screens above/)).toBeVisible();
+    expect(within(flowCard).getByText(/links the steps above/)).toBeVisible();
     expect(
       within(flowCard).getByTestId("proposal-group-member-type"),
-    ).toHaveTextContent("UX flow");
+    ).toHaveTextContent("User flow");
     expect(
       within(flowCard).getByTestId("proposal-group-member-approve"),
     ).toHaveTextContent("Approve flow");
@@ -1025,7 +1025,7 @@ describe("ProposalGroupReview", () => {
     },
   );
 
-  it("keeps the journey view for a UX_FLOW revision whose screens are already accepted", () => {
+  it("keeps the journey view, with every kind of step, for a user flow revision whose screens are already accepted", () => {
     const journey = member("journey-member", 0, {
       ...proposal(
         "journey-proposal",
@@ -1066,6 +1066,32 @@ describe("ProposalGroupReview", () => {
               },
             },
           },
+          {
+            op: "workItem.create",
+            ref: { refType: "temporary", tempId: "email" },
+            parent: { refType: "temporary", tempId: "journey" },
+            type: "DIAGRAM_ELEMENT",
+            name: "Receives receipt email",
+          },
+          {
+            op: "section.replace",
+            ref: { refType: "temporary", tempId: "email" },
+            key: "diagramElementMetadata",
+            content: { role: "GENERIC" },
+          },
+          {
+            op: "workItem.create",
+            ref: { refType: "temporary", tempId: "keep" },
+            parent: { refType: "temporary", tempId: "journey" },
+            type: "DIAGRAM_ELEMENT",
+            name: "Keep the order?",
+          },
+          {
+            op: "section.replace",
+            ref: { refType: "temporary", tempId: "keep" },
+            key: "diagramElementMetadata",
+            content: { role: "DECISION" },
+          },
         ],
       },
     });
@@ -1088,6 +1114,19 @@ describe("ProposalGroupReview", () => {
     expect(
       within(review).getByRole("button", { name: /View .* full size/ }),
     ).toBeInTheDocument();
+    const steps = within(review).getAllByTestId("user-flow-step-card");
+    expect(
+      steps.map((card) => [card.dataset.stepKind, card.textContent]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["decision", expect.stringContaining("Keep the order?")],
+        ["described", expect.stringContaining("Receives receipt email")],
+      ]),
+    );
+    expect(steps).toHaveLength(2);
+    expect(
+      within(review).queryAllByTestId("journey-proposed-screen-review"),
+    ).toHaveLength(0);
   });
 
   it("preserves API member order and renders mixed action content", () => {

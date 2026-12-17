@@ -54,7 +54,7 @@ function warning(
   return { rule, severity: 'warning', path, message, suggestion };
 }
 
-/** A UX flow screen's identity is its canonical Mockup reference, not an implementing task. */
+/** A user flow step's identity is its Mockup or its own description, not an implementing task. */
 function isUxFlowDiagram(node: ProjectedWorkItem): boolean {
   const section = node.sections.find(
     (candidate) => candidate.key === 'diagramMetadata',

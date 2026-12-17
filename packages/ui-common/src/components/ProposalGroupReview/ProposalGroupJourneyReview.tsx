@@ -1,8 +1,13 @@
 import { JourneyCanvas } from "./JourneyCanvas";
-import { JourneyScreen } from "./JourneyScreen";
+import { JourneyScreen, JourneyScreenPlaceholder } from "./JourneyScreen";
 import React from "react";
-import { Alert, Box, CircularProgress, Typography, Stack } from "@mui/material";
+import { Alert, Box, CircularProgress, Stack } from "@mui/material";
 import { SavedJourneyScreen } from "./SavedJourneyScreen";
+import { UserFlowStepCard } from "./UserFlowStepCard";
+import {
+  getUserFlowStepDescription,
+  getUserFlowStepKind,
+} from "../shared/diagramElementMetadata";
 
 import { useAuth } from "../../contexts/AuthContext";
 import type {
@@ -112,6 +117,17 @@ export const ProposalGroupJourneyReview: React.FC<Props> = (props) => {
         edges={surface.edges}
         savedPositions={savedPositions}
         renderScreen={(step) => {
+          const kind = getUserFlowStepKind(step);
+          if (kind !== "screen") {
+            return (
+              <UserFlowStepCard
+                kind={kind}
+                name={step.name}
+                description={getUserFlowStepDescription(step)}
+                size="map"
+              />
+            );
+          }
           const reference = getDiagramElementMetadata(step)?.canonicalReference;
           const member = screens.find(
             ({ reservedEntityId }) => reservedEntityId === reference?.entityId,
@@ -142,13 +158,7 @@ export const ProposalGroupJourneyReview: React.FC<Props> = (props) => {
               />
             );
           }
-          return (
-            <Typography
-              sx={{ p: 2, border: "1px solid", borderColor: "divider" }}
-            >
-              {step.name}
-            </Typography>
-          );
+          return <JourneyScreenPlaceholder name={step.name} />;
         }}
       />
     </Box>

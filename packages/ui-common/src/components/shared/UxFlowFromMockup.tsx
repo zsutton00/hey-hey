@@ -12,7 +12,7 @@ import { WorkflowGraphSurface } from "./WorkflowMentionInlineRenderer";
 const DIAGRAM_ELEMENT_TYPE = "DIAGRAM_ELEMENT";
 const DIAGRAM_TYPE = "DIAGRAM";
 
-/** Loads a UX flow and draws it on the shared flow surface. */
+/** Loads a user flow and draws it on the shared flow surface. */
 const UxFlowSurface: React.FC<{
   organizationId: string;
   projectId: string;
@@ -58,7 +58,7 @@ const UxFlowSurface: React.FC<{
   if (failed) {
     return (
       <Alert severity="error" data-testid="ux-flow-from-mockup-unavailable">
-        This UX flow is unavailable.
+        This user flow is unavailable.
       </Alert>
     );
   }
@@ -77,7 +77,7 @@ const UxFlowSurface: React.FC<{
 };
 
 /**
- * Shows each UX flow a Mockup belongs to as its own block: the flow icon and
+ * Shows each user flow a Mockup belongs to as its own block: the flow icon and
  * title (a link to the full flow) above a preview with this Mockup's screen
  * marked. A Mockup in no flow renders nothing.
  */

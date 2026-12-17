@@ -62,6 +62,29 @@ export function withDiagramDefaults(
     : sections;
 }
 
+/** What people and agents read for a Diagram kind whose stored value reads differently. */
+export const DIAGRAM_KIND_DISPLAY_NAMES: Partial<Record<DiagramKind, string>> =
+  {
+    [DiagramKind.UxFlow]: 'User flow',
+  };
+
+/** The three kinds of step in a user flow (stored kind UX_FLOW). */
+export type UserFlowStepKind = 'screen' | 'described' | 'decision';
+
+/**
+ * A step with a canonical reference (always a Mockup) is a screen; without
+ * one, role DECISION makes it a decision and any other role a described step.
+ */
+export function userFlowStepKind(
+  metadata: Pick<DiagramElementMetadata, 'role' | 'canonicalReference'>,
+): UserFlowStepKind {
+  if (metadata.canonicalReference) {
+    return 'screen';
+  }
+
+  return metadata.role === 'DECISION' ? 'decision' : 'described';
+}
+
 export type DiagramCanonicalReference = NonNullable<
   DiagramElementMetadata['canonicalReference']
 >;

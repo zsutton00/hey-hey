@@ -356,12 +356,25 @@ describe('GetDiagramToolsProvider', () => {
     expect(textOf(result)).toBe(CHECKOUT_TEXT);
   });
 
-  it('identifies UX_FLOW and shows its triggering actions in the compact read', async () => {
+  it('reads a user flow with its screen, described and decision steps told apart', async () => {
+    const DECISION_ID = '99999999-0000-4000-8000-000000000009';
     taskService.findOneByOrganization.mockResolvedValueOnce(
       workItem(DIAGRAM_ID, 'DIAGRAM', 'Checkout', PROJECT_ID, undefined, [
         ...diagramSections(undefined, 'UX_FLOW'),
       ]),
     );
+    taskService.findAll.mockResolvedValueOnce([
+      step(STEP_ONE_ID, 'Receives receipt email', elementSections('START')),
+      step(
+        STEP_TWO_ID,
+        'Checkout',
+        elementSections('UI_START', {
+          entityType: 'TASK',
+          entityId: MOCKUP_ID,
+        }),
+      ),
+      step(DECISION_ID, 'Keep the order?', elementSections('DECISION')),
+    ]);
 
     const result = await provider.getDiagram(
       { workflowId: DIAGRAM_ID },
@@ -371,7 +384,16 @@ describe('GetDiagramToolsProvider', () => {
     const text = textOf(result);
 
     expect(text).toContain(
-      `DIAGRAM ${DIAGRAM_ID} "Checkout" kind=UX_FLOW level=OVERVIEW`,
+      `DIAGRAM ${DIAGRAM_ID} "Checkout" kind=UX_FLOW (User flow) level=OVERVIEW`,
+    );
+    expect(text).toContain(
+      `  ${STEP_ONE_ID} START "Receives receipt email" ref=- group=storefront step=described`,
+    );
+    expect(text).toContain(
+      `  ${STEP_TWO_ID} UI_START "Checkout" ref=TASK:${MOCKUP_ID} group=payments step=screen`,
+    );
+    expect(text).toContain(
+      `  ${DECISION_ID} DECISION "Keep the order?" ref=- group=- step=decision`,
     );
     expect(text).toContain(
       `  edge-standard ${STEP_ONE_ID} -> ${STEP_TWO_ID} STANDARD direction=forward action="tap Continue"`,

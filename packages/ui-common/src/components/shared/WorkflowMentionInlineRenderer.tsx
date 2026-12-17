@@ -43,6 +43,8 @@ import {
 } from "../../clients/contractIdentifierAdapters";
 import { SavedJourneyScreen } from "../ProposalGroupReview/SavedJourneyScreen";
 import { UxFlowScreenWalkthrough } from "../ProposalGroupReview/UxFlowScreenWalkthrough";
+import { UserFlowStepCard } from "../ProposalGroupReview/UserFlowStepCard";
+import { JourneyScreenPlaceholder } from "../ProposalGroupReview/JourneyScreen";
 import { useModalState } from "../Modals/useModalState";
 import { ModalWorkOwner } from "../Modals/ModalWorkOwner";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
@@ -108,6 +110,8 @@ import {
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import {
   getDiagramElementMetadata,
+  getUserFlowStepDescription,
+  getUserFlowStepKind,
   parseJsonSection,
   type GraphWorkItem,
 } from "./diagramElementMetadata";
@@ -146,6 +150,7 @@ import {
   Box,
   Alert,
   Button,
+  ButtonBase,
   CircularProgress,
   DialogContent,
   DialogTitle,
@@ -6918,7 +6923,7 @@ const WorkflowGraphViewportSurface: React.FC<
               <Stack direction="row" spacing={0.5} alignItems="center">
                 <LoginIcon fontSize="small" />
                 <Typography variant="caption">
-                  UI Start: entrance or primary screen of a UX flow
+                  UI Start: entrance or primary screen of a user flow
                 </Typography>
               </Stack>
             ) : null}
@@ -7520,7 +7525,10 @@ const getUxFlowScreenScope = (workflow: GraphWorkItem) => ({
   projectId: toOpenApiProjectId(workflow.projectId),
 });
 
-/** The screen a UX-flow step shows: its linked work item, read live. */
+/**
+ * What a user flow step shows on the map: a screen shows its Mockup, read
+ * live; a described step or decision shows its card.
+ */
 const renderLinkedScreen = ({
   step,
   scope,
@@ -7532,10 +7540,34 @@ const renderLinkedScreen = ({
   fullSize?: boolean;
   onOpenFullSize?: () => void;
 }): React.ReactElement => {
-  const reference = getDiagramElementMetadata(step)?.canonicalReference;
+  const kind = getUserFlowStepKind(step);
+  if (kind !== "screen") {
+    const card = (
+      <UserFlowStepCard
+        kind={kind}
+        name={step.name}
+        description={getUserFlowStepDescription(step)}
+        size="map"
+      />
+    );
 
+    return onOpenFullSize ? (
+      <ButtonBase
+        onClick={onOpenFullSize}
+        aria-label={`Open ${step.name}`}
+        data-testid="user-flow-step-open"
+        sx={{ display: "block", width: "100%", textAlign: "inherit" }}
+      >
+        {card}
+      </ButtonBase>
+    ) : (
+      card
+    );
+  }
+
+  const reference = getDiagramElementMetadata(step)?.canonicalReference;
   if (reference?.entityType !== "TASK") {
-    return <Alert severity="info">Screen unavailable</Alert>;
+    return <JourneyScreenPlaceholder name={step.name} />;
   }
 
   return (
@@ -7557,7 +7589,7 @@ const renderHighlightedScreen = (
   </Box>
 );
 
-/** A saved UX flow as a grid of screens; any screen opens in the one-at-a-time walkthrough. */
+/** A saved user flow as a map of steps; any step opens in the one-at-a-time walkthrough. */
 const UxFlowSavedView: React.FC<{
   graphData: WorkflowGraphSurfaceData;
   savedPositions: ReadonlyMap<string, { x: number; y: number }>;
@@ -7569,6 +7601,7 @@ const UxFlowSavedView: React.FC<{
   createdElements?: WorkflowGraphCreatedElements;
   diffElements?: WorkflowGraphDiffElements;
   presentationState: WorkflowGraphPresentationState;
+  directEntityLinks: readonly WorkflowGraphDirectEntityLink[];
 }> = ({
   graphData: fullGraphData,
   savedPositions,
@@ -7579,6 +7612,7 @@ const UxFlowSavedView: React.FC<{
   createdElements,
   diffElements,
   presentationState,
+  directEntityLinks,
 }) => {
   const highlightedStepIds = toHighlightedIds(highlightedStepId);
   const changes = useMemo(
@@ -7637,6 +7671,31 @@ const UxFlowSavedView: React.FC<{
     null,
   );
   const scope = getUxFlowScreenScope(graphData.workflow);
+  const linkedItemsByStepId = useMemo(() => {
+    const stepIds = new Set(graphData.steps.map(({ id }) => id));
+    const linksByStepId = getDirectEntityLinksByNodeId(
+      graphData.steps,
+      graphData.edges,
+      directEntityLinks,
+      scope.projectId,
+      undefined,
+    );
+
+    // A link to another step of this flow is a move, not a linked item.
+    return new Map(
+      [...linksByStepId].map(([stepId, links]) => [
+        stepId,
+        links
+          .filter(({ targetEntityId }) => !stepIds.has(targetEntityId))
+          .map((link) => ({
+            key: `${link.relationshipType}:${link.targetEntityId}`,
+            title: link.targetTitle,
+            href: link.href,
+            Icon: link.Icon,
+          })),
+      ]),
+    );
+  }, [directEntityLinks, graphData.edges, graphData.steps, scope.projectId]);
   const renderScreen = (step: GraphWorkItem, fullSize = false) => {
     const savedScreen = renderLinkedScreen({
       step,
@@ -7714,6 +7773,17 @@ const UxFlowSavedView: React.FC<{
 
                 return step ? renderScreen(step, true) : null;
               }}
+              stepDetails={(stepId) => {
+                const step = graphData.steps.find(({ id }) => id === stepId);
+
+                return step
+                  ? {
+                      kind: getUserFlowStepKind(step),
+                      description: getUserFlowStepDescription(step),
+                    }
+                  : { kind: "described", description: null };
+              }}
+              linkedItems={(stepId) => linkedItemsByStepId.get(stepId) ?? []}
               screenHref={(screenId) => {
                 const step = graphData.steps.find(({ id }) => id === screenId);
                 const reference = step
@@ -8516,6 +8586,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         createdElements={createdElements}
         diffElements={diffElements}
         presentationState={presentationState}
+        directEntityLinks={directEntityLinks ?? []}
       />
     );
   }
