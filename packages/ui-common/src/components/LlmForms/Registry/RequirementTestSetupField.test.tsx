@@ -15,6 +15,11 @@ vi.mock(
   }),
 );
 
+const conversation = vi.hoisted(() => ({ messages: [] as unknown[] }));
+vi.mock("../../../data/hooks/useConversationMessages", () => ({
+  useConversationMessages: () => ({ orderedData: conversation.messages }),
+}));
+
 // Captured from a completed card the CLI posts after a needs-setup answer.
 const setupGuide = {
   heading: "Setting up tests",
@@ -44,7 +49,7 @@ const basePayload: RequirementTestSetupPayload = {
   ],
 };
 
-const renderCard = (payload: RequirementTestSetupPayload) =>
+const renderCard = (payload: RequirementTestSetupPayload, messageId?: string) =>
   render(
     <ThemeProvider theme={createHeyTheme("light")}>
       <RequirementTestSetupField
@@ -59,6 +64,7 @@ const renderCard = (payload: RequirementTestSetupPayload) =>
           organizationId: "org-1",
           projectId: "project-1",
           agentSessionId: "session-1",
+          messageId,
         }}
         isSubmitted={false}
       />
@@ -66,6 +72,34 @@ const renderCard = (payload: RequirementTestSetupPayload) =>
   );
 
 describe("RequirementTestSetupField", () => {
+  it("lets only the newest copy of a card be answered", () => {
+    const copy = (id: string) => ({
+      id,
+      data: {
+        uiElements: [{ type: "requirement_test_setup", payload: basePayload }],
+      },
+    });
+    conversation.messages = [copy("first"), copy("second")];
+
+    const { unmount } = renderCard(basePayload, "first");
+    expect(
+      screen.getByTestId("requirement-test-setup-superseded"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("requirement-test-setup-continue"),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    renderCard(basePayload, "second");
+    expect(
+      screen.queryByTestId("requirement-test-setup-superseded"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("requirement-test-setup-continue"),
+    ).toBeInTheDocument();
+    conversation.messages = [];
+  });
+
   it("explains the setup steps after a needs-setup answer", () => {
     renderCard({
       ...basePayload,

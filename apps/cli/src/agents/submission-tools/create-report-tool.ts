@@ -558,8 +558,19 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     }
     const state = await setup.state(setupRequestId);
     if (state === 'unanswered') {
+      const shownAgain = await run.showRequirementTestSetupAgain(setupRequestId).then(
+        () => true,
+        (error: unknown) => {
+          this.logger.error('test_runner.report.setup_card_reshow_failed', {
+            runId,
+            requestId: setupRequestId,
+            error,
+          });
+          return false;
+        },
+      );
       throw new Error(
-        'The setup card is still waiting for the person. End your turn without recording a result.',
+        `The setup card is still waiting for the person${shownAgain ? ', so it was posted again at the bottom of the conversation' : ''}. End your turn without recording a result.`,
       );
     }
     if (conclusion.setupNeeded) {

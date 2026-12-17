@@ -191,8 +191,12 @@ const answerTurn = (call: unknown) => {
   return { stableKey, message, result: JSON.parse(message.slice(message.indexOf('{'))) };
 };
 
-const cardUpdate = (updateMessage: ReturnType<typeof startCli>['updateMessage'], index = 0) =>
-  updateMessage.mock.calls[index]![0];
+/** The card copies posted so far, oldest first. A copy is never edited after it is posted. */
+const cardCopies = (poster: ReturnType<typeof startCli>['poster']) =>
+  vi.mocked(poster.createOutOfBand).mock.calls.map(([post]) => ({
+    status: post.dto.status,
+    payload: post.dto.data?.uiElements?.[0]?.payload as RequirementTestSetupPayload,
+  }));
 
 describe('requirement test setup', () => {
   it('shows the card and returns without waiting for an answer', async () => {
@@ -207,7 +211,8 @@ describe('requirement test setup', () => {
   it.each([billingId, browserTestsId])(
     'starts the next turn with chosen tester %s once, and proposes nothing before a run',
     async (testingServiceId) => {
-      const { answer, requests, updateMessage, admittedTurns, payload } = await showSetupCard();
+      const { answer, requests, updateMessage, poster, admittedTurns, payload } =
+        await showSetupCard();
       const answers = { choice: 'existing', testingServiceId, description: 'Run the checks.' };
 
       expect(await answer(answers)).toEqual({ outcome: 'delivered' });
@@ -215,11 +220,15 @@ describe('requirement test setup', () => {
       await vi.waitFor(() => expect(admittedTurns().length).toBeGreaterThan(0));
 
       expect(requests).toEqual([]);
-      expect(cardUpdate(updateMessage)).toMatchObject({
-        id: 'setup-message',
-        updateMessageDto: {
-          status: 'completed',
-          data: { uiElements: [{ payload: { answer: answers } }] },
+      expect(updateMessage).not.toHaveBeenCalled();
+      const copies = cardCopies(poster);
+      expect(copies).toHaveLength(2);
+      expect(copies[1]).toMatchObject({
+        status: 'completed',
+        payload: {
+          answer: answers,
+          requestId: payload.requestId,
+          idempotencyToken: payload.idempotencyToken,
         },
       });
       const turns = admittedTurns().map(([call]) => answerTurn(call));
@@ -244,13 +253,10 @@ describe('requirement test setup', () => {
     expect(await answer({ choice: 'skipped' })).toEqual({ outcome: 'delivered' });
     await vi.waitFor(() => expect(after.admittedTurns()).toHaveLength(1));
 
-    expect(cardUpdate(after.updateMessage)).toMatchObject({
-      id: 'setup-message',
-      updateMessageDto: {
-        status: 'completed',
-        data: { uiElements: [{ payload: { answer: { choice: 'skipped' } } }] },
-      },
-    });
+    expect(after.updateMessage).not.toHaveBeenCalled();
+    expect(cardCopies(after.poster)).toMatchObject([
+      { status: 'completed', payload: { answer: { choice: 'skipped' } } },
+    ]);
     expect(answerTurn(after.admittedTurns()[0]![0]).result).toMatchObject({ choice: 'skipped' });
     expect(
       await answer({ choice: 'existing', testingServiceId: billingId, description: 'Late.' }),
@@ -258,27 +264,50 @@ describe('requirement test setup', () => {
     expect(after.requests).toEqual([]);
   });
 
-  it('finishes closing the card on a repeated delivery after the update failed', async () => {
-    const { answer, updateMessage, admittedTurns, requests } = await showSetupCard();
-    updateMessage.mockRejectedValueOnce(new Error('Message update unavailable'));
+  it('posts the answered card on a repeated delivery after the first post failed', async () => {
+    const { answer, poster, admittedTurns, requests } = await showSetupCard();
+    vi.mocked(poster.createOutOfBand).mockRejectedValueOnce(new Error('Post unavailable'));
     const answers = { choice: 'existing', testingServiceId: billingId, description: 'Checks.' };
 
     // The agent's next turn does not wait for the card.
     expect(await answer(answers)).toEqual({ outcome: 'delivered' });
     await vi.waitFor(() => expect(admittedTurns()).toHaveLength(1));
-    expect(updateMessage).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(poster.createOutOfBand).toHaveBeenCalledTimes(2));
 
     expect(await answer({ choice: 'needs_setup' })).toEqual({ outcome: 'duplicate' });
-    await vi.waitFor(() => expect(updateMessage).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(poster.createOutOfBand).toHaveBeenCalledTimes(3));
     await vi.waitFor(() => expect(admittedTurns()).toHaveLength(2));
 
     // The repeat re-sends the same turn key, so the queue still starts only one turn.
     const keys = admittedTurns().map(([call]) => answerTurn(call).stableKey);
     expect(new Set(keys).size).toBe(1);
-    expect(cardUpdate(updateMessage, 1)).toMatchObject({
-      updateMessageDto: { data: { uiElements: [{ payload: { answer: answers } }] } },
-    });
+    expect(cardCopies(poster)[2]).toMatchObject({ payload: { answer: answers } });
+
+    // Once the answered copy is posted, further deliveries post nothing more.
+    expect(await answer(answers)).toEqual({ outcome: 'duplicate' });
+    await vi.waitFor(() => expect(admittedTurns()).toHaveLength(3));
+    expect(poster.createOutOfBand).toHaveBeenCalledTimes(3);
     expect(requests).toEqual([]);
+  });
+
+  it('posts the open card again without editing the first copy', async () => {
+    const { run, poster, updateMessage, payload } = await showSetupCard();
+
+    await run.showRequirementTestSetupAgain(payload.requestId);
+
+    const copies = cardCopies(poster);
+    expect(copies).toHaveLength(2);
+    expect(copies[1]).toMatchObject({
+      status: 'open',
+      payload: {
+        requestId: payload.requestId,
+        idempotencyToken: payload.idempotencyToken,
+        lead: expect.stringContaining('Still waiting'),
+      },
+    });
+    expect(copies[1]!.payload).not.toHaveProperty('answer');
+    expect(updateMessage).not.toHaveBeenCalled();
+    expect(run.activeTurn?.repliesWithCard).toBe(true);
   });
 
   it('delivers an answer through the signed control', async () => {

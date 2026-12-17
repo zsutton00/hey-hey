@@ -581,7 +581,7 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
   const [post] = posted.mock.calls[0]!;
   const card = post.dto.data?.uiElements?.[0]?.payload as RequirementTestSetupPayload;
   const cardNow = () => {
-    const data = updateMessage.mock.calls.at(-1)![0].updateMessageDto.data as {
+    const data = posted.mock.calls.at(-1)![0].dto.data as {
       uiElements: { payload: RequirementTestSetupPayload }[];
     };
     return data.uiElements[0]!.payload;
@@ -598,7 +598,7 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
       args: { reportType: 'TEST_REPORT', audience: 'PROJECT_VISIBLE', payload },
     });
   const answer = async (answers: Record<string, string>) => {
-    const current = updateMessage.mock.calls.length ? cardNow() : card;
+    const current = cardNow();
     await run.answerRequirementTestSetup({
       requestId: current.requestId,
       idempotencyToken: current.idempotencyToken,
@@ -627,9 +627,29 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
       });
     }
   };
+  const registerChecklist = () =>
+    tool('register_test_checklist').execute({
+      run,
+      runId: run.runId,
+      args: { steps: [...actionTexts] },
+    });
   const reports = () => vi.mocked(proxy.create).mock.calls.map(([input]) => input.args);
 
-  return { run, card, cardNow, proposals, submit, answer, runChecks, reports, config };
+  return {
+    run,
+    card,
+    cardNow,
+    posted,
+    updateMessage,
+    proposals,
+    submit,
+    answer,
+    runChecks,
+    registerChecklist,
+    nextTurn,
+    reports,
+    config,
+  };
 }
 
 const noRun = { target: null, failureReason: null, evidence: [] };
@@ -640,6 +660,17 @@ it('proposes what tests a Service only after a Test has passed or failed with th
   // An unanswered card records nothing.
   await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
   expect(cli.reports()).toEqual([]);
+
+  // The blocked report puts the card back at the bottom instead of leaving it where it was.
+  expect(cli.posted).toHaveBeenCalledTimes(2);
+  expect(cli.cardNow()).toMatchObject({
+    requestId: cli.card.requestId,
+    idempotencyToken: cli.card.idempotencyToken,
+    lead: expect.stringContaining('Still waiting'),
+  });
+  expect(cli.cardNow()).not.toHaveProperty('answer');
+  expect(cli.run.activeTurn?.repliesWithCard).toBe(true);
+  expect(cli.updateMessage).not.toHaveBeenCalled();
 
   await cli.answer({
     choice: 'existing',
@@ -666,6 +697,18 @@ it('proposes what tests a Service only after a Test has passed or failed with th
     { reportType: 'MONITOR_NODE_RESULT', payload: { outcome: 'SETUP_NEEDED', reason } },
   ]);
 
+  // Restarting the checklist and reporting again before answering shows the card again,
+  // still carrying the original blocker so the person can keep fixing or stop.
+  cli.nextTurn();
+  await cli.registerChecklist();
+  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
+  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
+  expect(cli.cardNow()).toMatchObject({
+    lead: expect.stringContaining('Still waiting'),
+    run: { outcome: 'SETUP_NEEDED', detail: reason },
+  });
+  expect(cli.cardNow()).not.toHaveProperty('answer');
+
   // Once it runs, a failed check is still proof.
   await cli.answer({ choice: 'needs_setup' });
   await cli.runChecks('FAILED');
@@ -684,6 +727,8 @@ it('proposes what tests a Service only after a Test has passed or failed with th
     proposalId: expect.any(String),
   });
   expect(cli.reports().at(-2)).toMatchObject({ payload: { outcome: 'FAILED' } });
+  // Every change arrived as a new message; none was edited in place.
+  expect(cli.updateMessage).not.toHaveBeenCalled();
   cli.run.activeTurn?.abort();
 });
 

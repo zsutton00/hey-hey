@@ -69,6 +69,10 @@ export const buildTestSetupGuide = (testedServiceName: string): RequirementTestS
   note: "I can do these with you now. I'll only change files in that Service when you tell me to.",
 });
 
+/** Opens a card posted again because a result was blocked on it. */
+const SHOWN_AGAIN_LEAD =
+  'Still waiting for your answer. This card is shown again here so you do not have to scroll back to find it.';
+
 const nothingRecorded =
   'Nothing is recorded yet: a Test has to run with this setup and pass or fail first. Never tell the person to run it again.';
 
@@ -136,7 +140,12 @@ export interface RequirementTestSetupDependencies {
 /** The Run a setup card answer is applied to. */
 type AnsweringRun = Pick<
   Run,
-  'organizationId' | 'projectId' | 'mcpSessionContext' | 'recordProposal' | 'admitQuestionAnswer'
+  | 'organizationId'
+  | 'projectId'
+  | 'conversationId'
+  | 'mcpSessionContext'
+  | 'recordProposal'
+  | 'admitQuestionAnswer'
 >;
 
 /** Answers being applied, so a repeated delivery waits instead of applying them twice. */
@@ -145,7 +154,7 @@ const applying = new Map<string, Promise<void>>();
 export class RequirementTestSetup {
   constructor(
     private readonly dependencies: RequirementTestSetupDependencies,
-    private readonly poster: Pick<MessagePoster, 'createOutOfBand' | 'completeConfirmed'>,
+    private readonly poster: Pick<MessagePoster, 'createOutOfBand'>,
     private readonly logger: ServerLogger,
     private readonly runId: string,
   ) {}
@@ -191,18 +200,11 @@ export class RequirementTestSetup {
     };
     const requestId = TEST_SETUP_REQUEST_PREFIX + randomUUID();
     const idempotencyToken = randomUUID();
-    const messageId = await this.poster.createOutOfBand({
-      organizationId,
-      projectId,
-      conversationId,
-      dto: {
-        type: MessageType.System,
-        status: MessageStatus.Open,
-        projectId: toOpenApiProjectId(projectId),
-        data: cardData(cardPayload(requestId, idempotencyToken, question)),
-      },
-      stamp: null,
-    });
+    const messageId = await this.postCard(
+      { organizationId, projectId, conversationId },
+      MessageStatus.Open,
+      cardPayload(requestId, idempotencyToken, question),
+    );
     await this.dependencies.questions.save({
       version: 1,
       requestId,
@@ -218,6 +220,33 @@ export class RequirementTestSetup {
       testedServiceId: testedService.id,
     });
     return { testedService, requestId };
+  }
+
+  /**
+   * Posts the still-open card again at the bottom of the conversation, so a person whose answer is
+   * blocking a result finds it without scrolling back. The earlier copy is left as it was.
+   */
+  async showAgain(
+    run: Pick<Run, 'organizationId' | 'projectId' | 'conversationId'>,
+    requestId: string,
+  ): Promise<void> {
+    const saved = await this.dependencies.questions.read(requestId);
+    if (saved?.runId !== this.runId || saved.question.kind !== 'test_setup') {
+      throw new Error('The setup card for this request is not available.');
+    }
+
+    const messageId = await this.postCard(run, MessageStatus.Open, {
+      ...cardPayload(requestId, saved.idempotencyToken, {
+        ...saved.question,
+        lead: SHOWN_AGAIN_LEAD,
+      }),
+      ...(saved.testRun ? { run: toCardRun(saved.testRun) } : {}),
+    });
+    await this.dependencies.questions.update(requestId, (current) => ({
+      ...(current ?? saved),
+      messageId,
+    }));
+    this.logger.info('test_setup.card_shown_again', { requestId, runId: this.runId });
   }
 
   /**
@@ -455,11 +484,12 @@ export class RequirementTestSetup {
   }
 
   /**
-   * Updates the card with its latest state. A failure is logged and left for the next delivery of
-   * the answer to retry; it never holds back the agent.
+   * Posts the card's latest state as a new message at the bottom of the conversation; earlier
+   * copies are never edited. A failure is logged and left for the next delivery of the answer to
+   * retry; it never holds back the agent.
    */
   private async showCard(
-    scope: { organizationId: string; projectId: string },
+    scope: { organizationId: string; projectId: string; conversationId: string },
     record: PendingQuestion,
   ): Promise<void> {
     const { question } = record;
@@ -469,18 +499,21 @@ export class RequirementTestSetup {
 
     const answer = record.answer ? setupAnswer.parse(record.answer.answers) : undefined;
     try {
-      await this.poster.completeConfirmed(scope.organizationId, scope.projectId, record.messageId, {
-        status: answer ? MessageStatus.Completed : MessageStatus.Open,
-        data: cardData({
+      const messageId = await this.postCard(
+        scope,
+        answer ? MessageStatus.Completed : MessageStatus.Open,
+        {
           ...cardPayload(record.requestId, record.idempotencyToken, question),
           ...(answer ? { answer } : {}),
           ...(record.testRun ? { run: toCardRun(record.testRun) } : {}),
           ...(record.proposalId ? { proposalId: record.proposalId } : {}),
           ...(record.proposalError ? { proposalError: record.proposalError } : {}),
-        }),
-      });
+        },
+      );
+      // cardClosed means the latest state has been posted.
       await this.dependencies.questions.update(record.requestId, (current) => ({
         ...(current ?? record),
+        messageId,
         cardClosed: true,
       }));
     } catch (error) {
@@ -491,6 +524,33 @@ export class RequirementTestSetup {
         error,
       });
     }
+  }
+
+  private postCard(
+    {
+      organizationId,
+      projectId,
+      conversationId,
+    }: {
+      organizationId: string;
+      projectId: string;
+      conversationId: string;
+    },
+    status: MessageStatus,
+    payload: RequirementTestSetupPayload,
+  ): Promise<string> {
+    return this.poster.createOutOfBand({
+      organizationId,
+      projectId,
+      conversationId,
+      dto: {
+        type: MessageType.System,
+        status,
+        projectId: toOpenApiProjectId(projectId),
+        data: cardData(payload),
+      },
+      stamp: null,
+    });
   }
 
   private async readServices(organizationId: string, projectId: string, signal: AbortSignal) {

@@ -19,11 +19,17 @@ import {
   type RequirementTestSetupGuide,
   type RequirementTestSetupPayload,
   type RequirementTestSetupRun,
+  type SystemMessageData,
 } from "../../../api";
+import { useConversationMessages } from "../../../data/hooks/useConversationMessages";
 import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
 import { getErrorMessage } from "../../../utils/errorUtils";
 import { ConversationCard } from "../../Conversation/Card/ConversationCard";
-import type { FieldComponentProps, FieldConfig } from "./types";
+import type {
+  FieldComponentContext,
+  FieldComponentProps,
+  FieldConfig,
+} from "./types";
 
 const choices = [
   {
@@ -43,6 +49,37 @@ interface RequirementTestSetupFieldProps extends Omit<
   "config"
 > {
   config: FieldConfig & { payload: RequirementTestSetupPayload };
+}
+
+/**
+ * The CLI posts a new copy of the card whenever its state changes, so only the newest copy of a
+ * request is the one to answer.
+ */
+function useIsSupersededCopy(
+  {
+    organizationId,
+    projectId,
+    conversationId,
+    messageId,
+  }: FieldComponentContext,
+  requestId: string,
+) {
+  const { orderedData } = useConversationMessages(
+    organizationId,
+    projectId,
+    conversationId,
+  );
+  const newest = orderedData
+    .filter((message) =>
+      (message.data as SystemMessageData | undefined)?.uiElements?.some(
+        (element) =>
+          element.type === "requirement_test_setup" &&
+          (element.payload as RequirementTestSetupPayload).requestId ===
+            requestId,
+      ),
+    )
+    .at(-1);
+  return newest !== undefined && newest.id !== messageId;
 }
 
 /** A card asked again carries a new token, so it starts over with no pending answer. */
@@ -73,6 +110,7 @@ function TestSetupCard({
   const [submitting, setSubmitting] = useState(false);
   const [awaitingChoice, setAwaitingChoice] = useState<string>();
   const [error, setError] = useState<string>();
+  const superseded = useIsSupersededCopy(context, payload.requestId);
 
   const { answer, run, testedService } = payload;
   const serviceName = testedService.name;
@@ -87,7 +125,7 @@ function TestSetupCard({
       description.trim() !== "");
   // A settled card still sends its answer again to retry a proposal that failed.
   const unavailable = disabled || isSubmitted || submitting;
-  const locked = unavailable || settled;
+  const locked = unavailable || settled || superseded;
   const awaitingConfirmation = awaitingChoice !== undefined;
   const inputsLocked = locked || awaitingConfirmation;
   const helping = choice === RequirementTestSetupChoice.NeedsSetup;
@@ -143,7 +181,7 @@ function TestSetupCard({
   }
 
   function footer() {
-    if (settled) {
+    if (settled || superseded) {
       return undefined;
     }
     const chosen =
@@ -190,7 +228,15 @@ function TestSetupCard({
       footer={footer()}
     >
       <Stack spacing={1.5} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
-        {blocked && run ? (
+        {superseded ? (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            data-testid="requirement-test-setup-superseded"
+          >
+            A newer copy of this card is further down the conversation.
+          </Typography>
+        ) : blocked && run ? (
           <BlockedRun payload={payload} run={run} />
         ) : settled ? (
           <SettledCard
@@ -336,6 +382,15 @@ function BlockedRun({
   const where = serviceNameOf(payload, run.testingServiceId);
   return (
     <>
+      {payload.lead && (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          data-testid="requirement-test-setup-shown-again"
+        >
+          {payload.lead}
+        </Typography>
+      )}
       <Typography variant="subtitle1" fontWeight={600}>
         {where
           ? `Tests can’t run in ${where} yet, so nothing has been recorded.`

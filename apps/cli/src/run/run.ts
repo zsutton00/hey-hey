@@ -2856,6 +2856,17 @@ export class Run {
     return offered;
   }
 
+  /** Posts an unanswered setup card again at the bottom, as the whole reply for this turn. */
+  async showRequirementTestSetupAgain(requestId: string) {
+    if (!this.requirementTestSetup) {
+      throw new Error('Test setup is unavailable in this Run.');
+    }
+    await this.requirementTestSetup.showAgain(this, requestId);
+    if (this.activeTurn) {
+      this.activeTurn.repliesWithCard = true;
+    }
+  }
+
   /** Accepts a person's answer to a test setup card this Run showed. */
   answerRequirementTestSetup(input: QuestionAnswerInput) {
     if (!this.requirementTestSetup) {
