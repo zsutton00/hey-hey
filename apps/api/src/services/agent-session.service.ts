@@ -3653,7 +3653,10 @@ export class AgentSessionService {
         ...(config.fastMode !== undefined ? { fastMode: config.fastMode } : {}),
       };
     }
-    if (config.type === 'EXTERNAL_RECORD_AGENT') {
+    if (
+      config.type === 'EXTERNAL_RECORD_AGENT' ||
+      config.type === 'CHANGES_COMMIT'
+    ) {
       return { ...config };
     }
     if ('method' in config && config.method !== undefined) {

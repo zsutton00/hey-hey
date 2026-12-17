@@ -29,6 +29,7 @@ import {
   AgentProviderId,
   type AgentRequestWorktreeAttachPayload,
   AgentSessionConfigEntityConversationV1,
+  type AgentSessionConfigChangesCommitV1,
   AgentSessionConfigProjectReportV1,
   AgentSessionConfigV2,
   AgentSessionType,
@@ -1598,46 +1599,73 @@ describe('AgentSessionService', () => {
     expect(result.sessionDate).toBe(now.toISOString());
   });
 
-  it('round-trips the dedicated graph-only project report config', async () => {
-    const config = {
-      type: 'PROJECT_REPORT',
-      version: 'v1',
-      requestId: sessionId2,
-      attemptId: sessionId3,
-      model: 'configured-model',
-      fastMode: false,
-    } satisfies AgentSessionConfigProjectReportV1;
-    prisma.db.project.findFirst.mockResolvedValue({ id: 'proj-1' });
-    prisma.db.agentSession.create.mockImplementation(
-      ({ data }: { data: { config: Prisma.JsonValue } }) =>
-        Promise.resolve(
-          buildAgentSession({
-            type: 'PROJECT_REPORT',
-            config: data.config,
-            entityType: null,
-            entityId: null,
-          }),
-        ),
-    );
-    const result = await service.create(
-      'org-1' as any,
-      'proj-1' as any,
-      'user-1' as any,
-      {
-        projectId: 'proj-1' as any,
-        sessionDate: now.toISOString(),
-        title: 'Project report',
-        type: AgentSessionType.ProjectReport,
-        config,
-      },
-    );
-    expect(result.config).toEqual(config);
-    expect(prisma.db.agentSession.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ config, type: 'PROJECT_REPORT' }),
-      }),
-    );
-  });
+  it.each([
+    {
+      type: AgentSessionType.ProjectReport,
+      config: {
+        type: 'PROJECT_REPORT',
+        version: 'v1',
+        requestId: sessionId2,
+        attemptId: sessionId3,
+        model: 'configured-model',
+        fastMode: false,
+      } satisfies AgentSessionConfigProjectReportV1,
+    },
+    {
+      type: AgentSessionType.Coding,
+      config: {
+        type: 'CHANGES_COMMIT',
+        version: 'v1',
+        model: 'claude-opus-4-7',
+        effort: 'high',
+        fastMode: false,
+        request: {
+          requestId: sessionId2,
+          serviceId: sessionId3,
+          place: {
+            kind: 'WORKTREE',
+            branch: 'feature/billing',
+            worktreePath: '/repos/api/billing',
+          },
+          instructions: 'Commit the billing changes',
+        },
+      } satisfies AgentSessionConfigChangesCommitV1,
+    },
+  ])(
+    'round-trips the $config.type config on creation',
+    async ({ type, config }) => {
+      prisma.db.project.findFirst.mockResolvedValue({ id: 'proj-1' });
+      prisma.db.agentSession.create.mockImplementation(
+        ({ data }: { data: { config: Prisma.JsonValue } }) =>
+          Promise.resolve(
+            buildAgentSession({
+              type,
+              config: data.config,
+              entityType: null,
+              entityId: null,
+            }),
+          ),
+      );
+      const result = await service.create(
+        'org-1' as any,
+        'proj-1' as any,
+        'user-1' as any,
+        {
+          projectId: 'proj-1' as any,
+          sessionDate: now.toISOString(),
+          title: config.type,
+          type,
+          config,
+        },
+      );
+      expect(result.config).toEqual(config);
+      expect(prisma.db.agentSession.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ config, type }),
+        }),
+      );
+    },
+  );
 
   it('atomically binds a new Agent Session when the workflow and execution identities differ', async () => {
     const config = {
