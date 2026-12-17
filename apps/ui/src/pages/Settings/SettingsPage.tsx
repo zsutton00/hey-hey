@@ -10,14 +10,17 @@ import {
   PageBreadcrumbs,
 } from "../../components/Layout";
 import { PasswordSection } from "./PasswordSection";
+import { ConversationsSection } from "./ConversationsSection";
 import { SettingsMenu, type SettingsItem } from "./SettingsMenu";
 import { ClaimMachine } from "./ClaimMachine";
 import { MachinesList } from "./MachinesList";
 import { AccountPasskeysSection } from "./AccountPasskeysSection";
 
+/** Breadcrumb labels; a key is translated where it is shown. */
 const ITEMS: Record<SettingsItem, string> = {
   password: "Password",
   passkeys: "Passkeys",
+  conversations: "transcriptSharing.menuItem",
   "agent-bridges": "Agent Bridges",
 };
 
@@ -120,7 +123,10 @@ export const SettingsPage: React.FC = () => {
       <PageBreadcrumbs
         items={[
           { label: settingsLabel, to: ".", isCurrent: false },
-          { label: ITEMS[view], isCurrent: true },
+          {
+            label: view === "conversations" ? t(ITEMS[view]) : ITEMS[view],
+            isCurrent: true,
+          },
         ]}
       />
       <DetailPageContainer maxWidth="lg">
@@ -148,6 +154,7 @@ export const SettingsPage: React.FC = () => {
               <PasswordSection onChangePassword={changeCurrentPassword} />
             )}
             {view === "passkeys" && <AccountPasskeysSection />}
+            {view === "conversations" && <ConversationsSection />}
             {view === "agent-bridges" && (
               <Box component="section" data-testid="settings-machines-section">
                 <Typography

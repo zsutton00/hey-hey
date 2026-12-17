@@ -933,6 +933,7 @@ export {
 export { useCancelProposalFuture } from "./useCancelProposalFuture";
 
 export { useProjectApprovalPolicy } from "./useProjectApprovalPolicy";
+export { usePersonalProjectSetting } from "./usePersonalProjectSetting";
 
 export { useEvalSessionStatuses } from "./useEvalSessionStatuses";
 

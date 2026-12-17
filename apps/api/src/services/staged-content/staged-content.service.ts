@@ -791,6 +791,7 @@ export class StagedContentService {
         organizationId,
         projectId,
         targetStage,
+        operation.userId,
       );
       this.logAdvancedDebug('design_doc.advance.workflow_triggered', {
         entityId,
@@ -861,6 +862,7 @@ export class StagedContentService {
       organizationId,
       projectId,
       planId,
+      operation.userId,
     );
 
     let conversationRecord = await this.conversationService.getConversation(
@@ -950,6 +952,7 @@ export class StagedContentService {
     organizationId: OrganizationId,
     projectId?: ProjectId,
     planId?: string,
+    userId?: UserId,
   ): Promise<string> {
     const resolvedProjectId = entity.projectId || projectId;
 
@@ -974,6 +977,7 @@ export class StagedContentService {
         organizationId,
         resolvedProjectId,
         planId,
+        userId,
       );
       return created.id;
     } catch (error) {
@@ -1124,11 +1128,14 @@ export class StagedContentService {
     organizationId: OrganizationId,
     projectId: ProjectId,
     targetStage: StageDefinition,
+    userId?: UserId,
   ): Promise<{ conversationId: ConversationId; workflowId: WorkflowId }> {
     const conversationId = await this.ensureDesignDocConversation(
       entity,
       organizationId,
       projectId,
+      undefined,
+      userId,
     );
 
     let conversationRecord = await this.conversationService.getConversation(

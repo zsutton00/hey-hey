@@ -51,6 +51,8 @@ import {
   ExternalRecordService,
   ExternalRecordUpsertInput,
 } from '../external-record.service';
+import { personalSettingsFamilies } from '../../../services/personal-settings/personal-settings.families';
+import { PersonalSettingsService } from '../../../services/personal-settings/personal-settings.service';
 
 // The shipped Flyway migrations on a populated PostgreSQL engine. By default that is the
 // in-process PGlite engine, which serves one connection, so it proves the schema, the
@@ -275,6 +277,7 @@ describe('External Records on PostgreSQL', () => {
       undefined!,
       undefined!,
       registry,
+      new PersonalSettingsService(prisma, personalSettingsFamilies),
     );
     const workflow = new ConversationWorkflowService(
       conversations,

@@ -787,13 +787,14 @@ export const en = {
   "demo.banner.remainingHours": "{{hours}}h {{minutes}}m left",
   "demo.banner.remainingMinutes": "{{minutes}}m left",
 
-  "triage.generating": "Preparing triage suggestions…",
+  "triage.generating": "Preparing cleanup suggestions…",
   "triage.resultsError": "Unable to load suggestions.",
-  "triage.empty": "No suggestions yet. Run triage to review your Open Items.",
+  "triage.empty":
+    "No suggestions yet. Run a cleanup to review your Open Items.",
   "triage.followUp": "Follow-up message",
   "triage.followUpPlaceholder":
     "Ask a question or describe what you want to keep…",
-  "triage.runError": "Triage could not finish. Run Again to retry.",
+  "triage.runError": "Cleanup could not finish. Run Again to retry.",
   "triage.waitingCollection":
     "Open Items must finish loading before suggestions can be applied.",
   "triage.recoverPromotion": "Recover promotion",
@@ -803,19 +804,23 @@ export const en = {
   "triage.createdGoal": "Created Goal",
   "triage.createdGroup": "Created group",
 
-  "triage.open": "Triage Open Items",
-  "triage.title": "Open Items triage",
+  "triage.open": "Open Items Cleanup",
+  "triage.title": "Open Items Cleanup",
   "triage.runAgain": "Run Again",
   "triage.apply": "Apply",
   "triage.applyAll": "Apply all selected",
   "triage.retry": "Retry unfinished work",
   "triage.select": "Select suggestion",
   "triage.unavailable": "Suggestions are unavailable.",
-  "triage.sessionError": "Unable to open triage.",
-  "triage.conversationError": "The triage conversation is unavailable.",
+  "triage.sessionError": "Unable to open cleanup.",
+  "triage.conversationError": "The cleanup conversation is unavailable.",
+  "triage.launchFailed":
+    "Cleanup could not start or finish. Try again to start a fresh review.",
+  "triage.launchUnconfirmed":
+    "Cleanup could not be confirmed as started. Try again to start a fresh review. The earlier request has not been cancelled.",
   "triage.sessionCouldNotOpen": "Session could not be opened",
-  "triage.opening": "Opening triage…",
-  "triage.close": "Close triage",
+  "triage.opening": "Opening cleanup…",
+  "triage.close": "Close cleanup",
   "triage.applyWithConfirmation": "Apply…",
   "triage.applyNote":
     "Each suggestion is applied independently. Promotion asks you to confirm its name and optional date.",
@@ -838,16 +843,12 @@ export const en = {
   "triage.help.groups": "Groups related items together",
   "triage.help.tracks": "Tracks ongoing work on a Goal",
   "triage.help.machinesUnavailable":
-    "Your machines could not be loaded, so triage cannot start. {{cause}}",
+    "Your machines could not be loaded, so cleanup cannot start. {{cause}}",
   "triage.run": "Run",
-  "triage.discard.message":
-    "Closing triage will discard these results. You won’t be able to return to them. Changes you’ve already applied will remain.",
-  "triage.discard.keep": "Keep reviewing",
-  "triage.discard.confirm": "Discard and close",
-  "triage.cancel.message":
-    "Triage is still running. Closing will cancel this run, and you won’t be able to return to it. Changes you’ve already applied will remain.",
-  "triage.cancel.keep": "Keep running",
-  "triage.cancel.confirm": "Cancel and close",
+  "triage.closeWarning.message":
+    "This session will close and cannot be recovered. You can start a new session at any time",
+  "triage.closeWarning.cancel": "Cancel",
+  "triage.closeWarning.confirm": "Close",
   "triage.cancel.stopping": "Cancelling the run…",
   "triage.cancel.failed": "The run could not be cancelled",
   "triage.cancel.retry": "Try again",
@@ -2520,4 +2521,18 @@ export const en = {
     "The agent session saved on this computer couldn’t be read.",
   "agentSession.continuation.reason.PROVIDER_STATE_PRESENT":
     "The original agent session is available on this computer.",
+  "transcriptSharing.menuGroup": "Project",
+  "transcriptSharing.menuItem": "Conversations",
+  "transcriptSharing.description":
+    "Your conversation transcripts are private to you unless you share them.",
+  "transcriptSharing.label":
+    "Make my new conversation transcripts visible to project members",
+  "transcriptSharing.note":
+    "Applies to this project only. Conversations you have already started do not change.",
+  "transcriptSharing.loading": "Loading your setting",
+  "transcriptSharing.loadError": "Could not load your setting.",
+  "transcriptSharing.retry": "Try again",
+  "transcriptSharing.saveError": "Your change was not saved. Try again.",
+  "transcriptSharing.conflict":
+    "Your change was not saved because this setting changed somewhere else. Check it and try again.",
 } as const;

@@ -1,3 +1,4 @@
+import type { UserId } from '../../../types';
 import type { TaskResponseDto } from '@hey-hey/contracts/api/models';
 
 /* eslint-disable @typescript-eslint/unbound-method */
@@ -360,6 +361,31 @@ describe('StagedContentService (design docs)', () => {
         testIds.conversation,
         testIds.workflow,
         testIds.organization,
+      );
+    });
+
+    it('records the requesting person on a conversation it starts', async () => {
+      designDocAdapter.findEntity.mockResolvedValue({ ...designDocEntity });
+      designDocAdapter.findActiveConversation.mockResolvedValue(null);
+      designDocAdapter.createConversation.mockResolvedValue({
+        id: testIds.conversation,
+      });
+      conversationService.getConversation.mockResolvedValue(
+        createConversationRecord(),
+      );
+      workflowRouter.isWorkflowRunning.mockResolvedValue(true);
+
+      await service.processStageOperation({
+        ...baseRefineOperation,
+        userId: testIds.user as UserId,
+      });
+
+      expect(designDocAdapter.createConversation).toHaveBeenCalledWith(
+        designDocEntity.id,
+        testIds.organization,
+        testIds.project,
+        undefined,
+        testIds.user,
       );
     });
 

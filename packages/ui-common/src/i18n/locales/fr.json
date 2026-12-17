@@ -302,8 +302,8 @@
     }
   },
   "triage": {
-    "open": "Trier les éléments ouverts",
-    "title": "Tri des éléments ouverts",
+    "open": "Nettoyage des éléments ouverts",
+    "title": "Nettoyage des éléments ouverts",
     "runAgain": "Relancer",
     "apply": "Appliquer",
     "applyAll": "Appliquer la sélection",
@@ -313,8 +313,8 @@
     "sessionError": "Impossible d’ouvrir la session.",
     "conversationError": "La conversation est indisponible.",
     "sessionCouldNotOpen": "La session n’a pas pu être ouverte",
-    "opening": "Ouverture du tri…",
-    "close": "Fermer le tri",
+    "opening": "Ouverture du nettoyage…",
+    "close": "Fermer le nettoyage",
     "applyWithConfirmation": "Appliquer…",
     "applyNote": "Chaque suggestion est appliquée indépendamment. La transformation vous demande de confirmer son nom et sa date facultative.",
     "kind": {
@@ -349,18 +349,27 @@
       "tracks": "Suit le travail en cours dans un objectif"
     },
     "run": "Lancer",
-    "discard": {
-      "message": "Fermer le tri supprimera ces résultats. Vous ne pourrez pas y revenir. Les modifications déjà appliquées seront conservées.",
-      "keep": "Continuer l’examen",
-      "confirm": "Supprimer et fermer"
-    },
     "cancel": {
-      "message": "Le tri est toujours en cours. Fermer annulera cette exécution et vous ne pourrez pas y revenir. Les modifications déjà appliquées seront conservées.",
-      "keep": "Continuer l’exécution",
-      "confirm": "Annuler et fermer",
       "stopping": "Annulation de l’exécution…",
       "failed": "L’exécution n’a pas pu être annulée",
       "retry": "Réessayer"
+    },
+    "closeWarning": {
+      "message": "Cette session va se fermer et ne pourra pas être récupérée. Vous pouvez démarrer une nouvelle session à tout moment",
+      "cancel": "Annuler",
+      "confirm": "Fermer"
     }
+  },
+  "transcriptSharing": {
+    "menuGroup": "Projet",
+    "menuItem": "Conversations",
+    "description": "Les transcriptions de vos conversations restent privées, sauf si vous les partagez.",
+    "label": "Rendre les transcriptions de mes nouvelles conversations visibles aux membres du projet",
+    "note": "S’applique uniquement à ce projet. Les conversations déjà commencées ne changent pas.",
+    "loading": "Chargement de votre réglage",
+    "loadError": "Impossible de charger votre réglage.",
+    "retry": "Réessayer",
+    "saveError": "Votre modification n’a pas été enregistrée. Réessayez.",
+    "conflict": "Votre modification n’a pas été enregistrée, car ce réglage a été modifié ailleurs. Vérifiez-le et réessayez."
   }
 }

@@ -27688,6 +27688,10 @@ components:
       $ref: "../schemas/user-settings.yaml#/UserSettingsValidationErrorResponse"
     UserSettingsRevisionConflictResponse:
       $ref: "../schemas/user-settings.yaml#/UserSettingsRevisionConflictResponse"
+    ConversationTranscriptSharingSettingsFamily:
+      $ref: "../schemas/user-settings.yaml#/ConversationTranscriptSharingSettingsFamily"
+    ConversationTranscriptSharingSettingsValueV1:
+      $ref: "../schemas/user-settings.yaml#/ConversationTranscriptSharingSettingsValueV1"
     PersonalSettingsAccountScope:
       $ref: "../schemas/user-settings.yaml#/PersonalSettingsAccountScope"
     PersonalSettingsProjectScope:

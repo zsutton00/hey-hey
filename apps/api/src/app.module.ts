@@ -190,11 +190,6 @@ import {
   AccountSettingsController,
   ProjectPersonalSettingsController,
 } from './controllers/personal-settings.controller';
-import { PersonalSettingsService } from './services/personal-settings/personal-settings.service';
-import {
-  PERSONAL_SETTINGS_FAMILIES,
-  personalSettingsFamilies,
-} from './services/personal-settings/personal-settings.families';
 import { EntityPromptTemplateController } from './controllers/entity-prompt-template.controller';
 import { EntityPromptTemplateService } from './services/entity-prompt-template.service';
 import { PrivateBetaAccessController } from './controllers/private-beta-access.controller';
@@ -453,11 +448,6 @@ import { isLocalApplication } from './deployment-environment';
     TaskMonitorJudgmentResponseService,
     ReportBugService,
     UserSettingsService,
-    PersonalSettingsService,
-    {
-      provide: PERSONAL_SETTINGS_FAMILIES,
-      useValue: personalSettingsFamilies,
-    },
     EntityPromptTemplateService,
     PrivateBetaAccessService,
     PrivateBetaAccessReviewService,

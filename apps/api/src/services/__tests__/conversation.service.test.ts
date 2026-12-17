@@ -33,6 +33,7 @@ import { ConversationService } from '../conversation.service';
 import { MessageService } from '../message.service';
 import { ProjectService } from '../project.service';
 import { WorkflowTypeRegistryService } from '../workflows/workflow-type-registry.service';
+import { PersonalSettingsService } from '../personal-settings/personal-settings.service';
 
 const requireNonNull = <T>(value: T | null, label: string): T => {
   if (value === null) {
@@ -137,6 +138,11 @@ describe('ConversationService', () => {
       mockProjectService,
       mockArtifactService as ArtifactService,
       mockWorkflowTypeRegistryService as unknown as WorkflowTypeRegistryService,
+      {
+        get: jest
+          .fn()
+          .mockResolvedValue({ value: { shareNewTranscripts: false } }),
+      } as unknown as PersonalSettingsService,
     );
 
     const setup = await createServiceTestingModule({

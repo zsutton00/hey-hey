@@ -70,6 +70,7 @@ vi.mock("./ClaimMachine", () => ({
 }));
 
 vi.mock("@hey-hey/ui-common/data", () => ({
+  usePersonalProjectSetting: () => ({ isLoading: true }),
   useAccountPasskeys: () => ({
     passkeys: [],
     loadError: null,
@@ -241,6 +242,19 @@ describe("SettingsPage", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("location-state")).toHaveTextContent(
       "section=agent-bridges",
+    );
+  });
+
+  it("gives the project's Conversations item its own address", () => {
+    renderPage("/projects/project-1/settings");
+
+    fireEvent.click(screen.getByTestId("settings-menu-conversations"));
+
+    expect(
+      screen.getByTestId("settings-conversations-section"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("location-state")).toHaveTextContent(
+      "section=conversations",
     );
   });
 

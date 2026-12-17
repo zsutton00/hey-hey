@@ -8,7 +8,7 @@
  * Extends existing RefinableEntity and WorkItemTypeConfig interfaces for compatibility.
  */
 
-import { OrganizationId, ProjectId } from 'src/types';
+import { OrganizationId, ProjectId, UserId } from 'src/types';
 import { RefinementLevel, WorkItemTypeConfig } from './refinable-entity.types';
 import { StagedContentBase } from './staged-content-base.types';
 import type {
@@ -162,6 +162,8 @@ export interface StageOperation<
   entityId: string;
   organizationId: OrganizationId;
   projectId: ProjectId;
+  /** The person asking, recorded as creator of any conversation started. */
+  userId?: UserId;
   operationType: StageOperationType;
   payload: StageOperationPayload<T>;
   metadata?: StageOperationMetadata;

@@ -130,6 +130,8 @@ import { SqlitePrismaWrapper } from '../sqlite-prisma-wrapper';
 import { SqliteOutboxStore } from './sqlite-outbox-store';
 import { FlowContext, INode } from 'src/types/flow-internal.types';
 import { InitiativeRefinementPromptNextInputNode } from 'src/flows/nodes/initiative-refinement/initiative-refinement-prompt-next-input.node';
+import { personalSettingsFamilies } from '../../../services/personal-settings/personal-settings.families';
+import { PersonalSettingsService } from '../../../services/personal-settings/personal-settings.service';
 
 export type NodeResponseMap = Record<
   string,
@@ -676,6 +678,7 @@ export class FunctionalTestRunner {
             projectService,
             artifactService,
             workflowTypeRegistry,
+            new PersonalSettingsService(prisma, personalSettingsFamilies),
           ),
         inject: [
           PrismaService,

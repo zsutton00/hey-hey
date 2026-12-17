@@ -6,6 +6,7 @@
  * should have an adapter that implements this interface.
  */
 
+import type { UserId } from '../types';
 import {
   ContentTypeDefinition,
   StageDefinition,
@@ -53,6 +54,7 @@ export interface StagedContentAdapter<
     organizationId: string,
     projectId: string,
     planId?: string,
+    userId?: UserId,
   ): Promise<{ id: string; workflowId?: string }>;
 
   /**

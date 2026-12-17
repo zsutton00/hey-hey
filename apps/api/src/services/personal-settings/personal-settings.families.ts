@@ -1,6 +1,11 @@
 import type { Prisma } from '@prisma/client';
-import type { PersonalSettingsScope } from '@hey-hey/contracts/api/models';
+import {
+  ConversationTranscriptSharingSettingsFamily,
+  type ConversationTranscriptSharingSettingsValueV1,
+  type PersonalSettingsScope,
+} from '@hey-hey/contracts/api/models';
 import type { SchemaObject } from 'ajv';
+import { conversationTranscriptSharingValueV1Schema } from '../../generated/personal-settings.schema';
 
 export type PersonalSettingsValue = Prisma.JsonObject;
 
@@ -25,4 +30,16 @@ export interface PersonalSettingsFamily {
 
 export const PERSONAL_SETTINGS_FAMILIES = Symbol('PERSONAL_SETTINGS_FAMILIES');
 
-export const personalSettingsFamilies: readonly PersonalSettingsFamily[] = [];
+/** Applied by Conversations when a conversation is created. */
+export const conversationTranscriptSharingFamily: PersonalSettingsFamily = {
+  key: ConversationTranscriptSharingSettingsFamily.ConversationTranscriptSharing,
+  scopes: ['project'],
+  versions: [{ schema: conversationTranscriptSharingValueV1Schema }],
+  defaults: {
+    shareNewTranscripts: false,
+  } satisfies ConversationTranscriptSharingSettingsValueV1,
+};
+
+export const personalSettingsFamilies: readonly PersonalSettingsFamily[] = [
+  conversationTranscriptSharingFamily,
+];

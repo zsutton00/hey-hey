@@ -16,7 +16,10 @@ import addFormats from 'ajv-formats';
 import { PersonalSettingsException } from '../../common/exceptions/personal-settings.exception';
 import { ServerStateException } from '../../common/exceptions/server-state.exceptions';
 import { personalSettingsReplacementSchema } from '../../generated/personal-settings.schema';
-import { PrismaService } from '../../prisma/prisma.service';
+import {
+  AnyTransactionClient,
+  PrismaService,
+} from '../../prisma/prisma.service';
 import { UserId } from '../../types';
 import {
   PERSONAL_SETTINGS_FAMILIES,
@@ -53,13 +56,15 @@ export class PersonalSettingsService {
     );
   }
 
+  /** Pass `client` to read inside the caller's transaction. */
   public async get(
     userId: UserId,
     scope: PersonalSettingsScope,
     familyKey: string,
+    client: AnyTransactionClient = this.prisma.db,
   ): Promise<PersonalSettingsResource> {
     const family = this.requireFamily(familyKey, scope);
-    const row = await this.prisma.db.userSetting.findFirst({
+    const row = await client.userSetting.findFirst({
       where: this.ownRow(userId, scope, family),
     });
     const resource = {

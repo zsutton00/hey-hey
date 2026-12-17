@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { ConversationService } from '../conversation.service';
+import { PersonalSettingsService } from '../personal-settings/personal-settings.service';
 import { MessageService } from '../message.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConversationValidation } from '../../validation/conversation.validation';
@@ -87,6 +88,14 @@ describe('ConversationService - Clone Functionality', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ConversationService,
+        {
+          provide: PersonalSettingsService,
+          useValue: {
+            get: jest
+              .fn()
+              .mockResolvedValue({ value: { shareNewTranscripts: false } }),
+          },
+        },
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: DOMAIN_EVENT_PUBLISHER_TOKEN, useValue: mockEventPublisher },
         {

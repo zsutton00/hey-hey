@@ -9,6 +9,11 @@ import { CoreModule } from '../../core/core.module';
 import { ContextModule } from '../../context/context.module';
 import { ConversationValidation } from '../../validation/conversation.validation';
 import { ConversationService } from '../conversation.service';
+import {
+  PERSONAL_SETTINGS_FAMILIES,
+  personalSettingsFamilies,
+} from '../personal-settings/personal-settings.families';
+import { PersonalSettingsService } from '../personal-settings/personal-settings.service';
 import { IntentDetectorService } from '../intent-detector.service';
 import { DesignDocService } from '../design-doc/design-doc.service';
 import { ConversationWorkflowService } from './conversation-workflow.service';
@@ -99,6 +104,8 @@ import { PlanModule } from '../plan/plan.module';
   providers: [
     // Workflow Services
     ConversationService,
+    PersonalSettingsService,
+    { provide: PERSONAL_SETTINGS_FAMILIES, useValue: personalSettingsFamilies },
     ConversationValidation,
     ConversationWorkflowService,
     DesignDocService,
@@ -130,6 +137,7 @@ import { PlanModule } from '../plan/plan.module';
   exports: [
     // Workflow Services
     ConversationService,
+    PersonalSettingsService,
     ConversationValidation,
     ConversationWorkflowService,
     DesignDocService,

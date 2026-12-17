@@ -262,6 +262,26 @@ UserSettingsRevisionConflictResponse:
           description: Current persisted revision for the settings family.
   description: Explicit stale-writer conflict for a User Settings replacement.
 
+ConversationTranscriptSharingSettingsFamily:
+  type: string
+  enum:
+    - conversation_transcript_sharing
+  description: >-
+    Personal settings family for transcript sharing. Saved per project.
+
+ConversationTranscriptSharingSettingsValueV1:
+  type: object
+  additionalProperties: false
+  required:
+    - shareNewTranscripts
+  properties:
+    shareNewTranscripts:
+      type: boolean
+      description: >-
+        Whether conversations the person starts from now on can be read by
+        others who already have access to the project.
+  description: Version 1 transcript sharing value.
+
 PersonalSettingsAccountScope:
   type: object
   additionalProperties: false
