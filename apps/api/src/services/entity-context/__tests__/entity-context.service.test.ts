@@ -6632,4 +6632,54 @@ describe('EntityContextService', () => {
       expect(result.userId).toBe(callerUserId);
     });
   });
+  describe('getServiceTesting', () => {
+    it('reads only Services of the caller organization and project', async () => {
+      const ownId = 'own-service';
+      const foreignId = 'foreign-service';
+      const config = {
+        testing: {
+          kind: 'testing',
+          version: 1,
+          choice: 'not_wanted',
+          reason: 'private wording',
+          recordedAt: '2026-12-01T00:00:00.000Z',
+          recordedBy: 'someone',
+        },
+      };
+      const rows = [
+        {
+          id: ownId,
+          organizationId: testIds.organization,
+          projectId: testIds.project,
+          config,
+        },
+        {
+          id: foreignId,
+          organizationId: 'other-org',
+          projectId: 'other-project',
+          config,
+        },
+      ];
+      (mockPrisma.db as any).service = {
+        findMany: jest.fn(({ where }: any) =>
+          Promise.resolve(
+            rows.filter(
+              (row) =>
+                where.id.in.includes(row.id) &&
+                row.organizationId === where.organizationId &&
+                row.projectId === where.projectId,
+            ),
+          ),
+        ),
+      };
+
+      const result = await service.getServiceTesting(
+        testIds.organization,
+        testIds.project,
+        [ownId, foreignId],
+      );
+
+      expect(Object.keys(result)).toEqual([ownId]);
+    });
+  });
 });
