@@ -879,7 +879,13 @@ export const editWorkItemParameters = z.object({
         'Service testing relationship, create TESTED_BY from the tested ' +
         'Service to its tester (both endpoint types SERVICE, self allowed) ' +
         'and put the test description in reasoning. Specify edgeType TESTED_BY ' +
-        'with the existing relationship ID on update and delete.',
+        'with the existing relationship ID on update and delete. To suggest ' +
+        'a Service\'s testing choice, add `{ op: "service.testing.update", ' +
+        'serviceId, testing: { choice: "not_wanted" | "not_yet", reason, ' +
+        'scope? } }` (testing: null clears it); `scope` says which parts ' +
+        'it covers and is absent for the whole Service. It takes effect ' +
+        'only when the person approves, who is recorded with the date; ' +
+        'suggest it only after the person said so or you asked them.',
     ),
   layoutBoundary: z
     .array(workItemChangeSetIdentitySchema)
@@ -1668,6 +1674,8 @@ export function validateGraphOperationsAgainstCapability(params: {
         break;
       case 'layout.clear':
         requireAction('clearLayout', operationIndex, operation);
+        break;
+      case 'service.testing.update':
         break;
     }
   });

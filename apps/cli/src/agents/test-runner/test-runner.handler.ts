@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod/v4';
-import { AgentEdgesApi, TasksApi } from '@hey-hey/contracts/api';
+import { AgentEdgesApi, ServicesApi, TasksApi } from '@hey-hey/contracts/api';
 import { Configuration } from '@hey-hey/contracts/api/configuration';
 import {
   LocalPromptType,
@@ -68,6 +68,15 @@ const describeNeeds = (needs: TestRunServiceNeeds | null): string => {
     ({ serviceId, testerId, testerName, description }) =>
       `- \`${serviceId}\` is tested by ${testerName ?? 'Service'} (\`${testerId}\`): ${description}`,
   );
+  const testing = needs.testing.map((record) => {
+    if (record.unreadable) {
+      return `- \`${record.serviceId}\`: the recorded testing choice could not be read, so it is unknown.`;
+    }
+    const covers = record.scope ? `, covering: ${record.scope}` : ', covering the whole Service';
+    return `- \`${record.serviceId}\`: ${record.choice} (${record.reason}${covers}), recorded ${record.recordedAt} by ${record.recordedBy}`;
+  });
+  const testingSection =
+    testing.length > 0 ? `\n\nRecorded testing choices for them:\n\n${testing.join('\n')}` : '';
   return `Services linked to this Test or to the tasks that fulfil the requirements it cites: ${needs.underTest
     .map((serviceId) => `\`${serviceId}\``)
     .join(', ')}.
@@ -76,7 +85,7 @@ ${
   relationships.length > 0
     ? `Recorded tested-by relationships for them:\n\n${relationships.join('\n')}`
     : 'None of them has a recorded tested-by relationship.'
-}`;
+}${testingSection}`;
 };
 
 /**
@@ -252,7 +261,11 @@ export const testRunnerHandler = {
       });
       const api = new TasksApi(configuration);
       const services = new TestRunServiceReader(
-        { tasks: api, agentEdges: new AgentEdgesApi(configuration) },
+        {
+          tasks: api,
+          agentEdges: new AgentEdgesApi(configuration),
+          services: new ServicesApi(configuration),
+        },
         deps.logger,
       );
       const testScope = { organizationId, projectId, taskId };
@@ -386,6 +399,8 @@ Run this one Test and verify its written expected outcome with the test runner t
 2. The tested-by relationships recorded for the listed Services are below. Each names a Service that holds tests for another, possibly the same Service, and its description says what those tests are and how they run, including the runner (Playwright, Cypress, Vitest or any other). For a Service the Test checks that is not listed, read what tests it with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call).
 3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose.
 4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration, authentication and fixtures. Do not search or use other repositories. The run is given only the Services it is expected to need; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. If it is still not admitted and no check has run, submit \`setupNeeded\` naming it.
+
+The listed Services' recorded testing choices are below; for a Service that is not listed, the same \`get_edges\` read returns \`testingByService\`: a Service's recorded testing choice, in the person's words, with the date and who recorded it (\`not_wanted\`, wholly or for the parts its scope names; or \`not_yet\`; \`unreadable\` means unknown). A choice only stops setup offers the person did not ask for. This Test was run on purpose, so a recorded choice does not change what you do when nothing tests a Service the Test checks: show the setup card as below, and say in the card's context that the person recorded "not yet" or "not wanted" and when, so they can answer quickly. Use the wording and date with judgement; it is not a rule.
 
 When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once, before writing anything to the person and before recording any check. The card is your whole reply: end your turn without recording a result, unless the tool tells you this is a Test monitor run. The person may answer much later.
 

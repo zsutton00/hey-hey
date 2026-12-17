@@ -24737,6 +24737,16 @@ paths:
           in: query
           description: Return the latest reviewed proposal of each future revision that will change this entity. These are the entity's upcoming versions.
           schema: { type: string, format: uuid }
+        - name: futureRevision
+          in: query
+          required: false
+          description: >-
+            Split the list by future revision. `true` returns only future
+            revisions (VERSIONED_UPDATE proposals) in every state; `false`
+            returns every other proposal. Omit to return both. Combines with
+            `action`.
+          schema:
+            type: boolean
         - name: targetEntityId
           in: query
           required: false
@@ -28882,6 +28892,16 @@ components:
       $ref: "../schemas/services.yaml#/CreateServiceDto"
     UpdateServiceDto:
       $ref: "../schemas/services.yaml#/UpdateServiceDto"
+    ServiceConfig:
+      $ref: "../schemas/services.yaml#/ServiceConfig"
+    ServiceTestingChoiceKind:
+      $ref: "../schemas/services.yaml#/ServiceTestingChoiceKind"
+    ServiceTestingChoiceInput:
+      $ref: "../schemas/services.yaml#/ServiceTestingChoiceInput"
+    ServiceTestingChoice:
+      $ref: "../schemas/services.yaml#/ServiceTestingChoice"
+    ServiceTestingRead:
+      $ref: "../schemas/services.yaml#/ServiceTestingRead"
     ServiceLinkDto:
       $ref: "../schemas/services.yaml#/ServiceLinkDto"
     ServiceTaskRelation:

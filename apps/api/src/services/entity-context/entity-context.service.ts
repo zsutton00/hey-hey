@@ -79,6 +79,8 @@ import type { EntityContextDto } from '@hey-hey/contracts/api/models';
 import type { FullEntityContextDto } from '@hey-hey/contracts/api/models';
 import type { EntityContentDto } from '@hey-hey/contracts/api/models';
 import type { ContextRelatedEntityDto } from '@hey-hey/contracts/api/models';
+import type { ServiceTestingRead } from '@hey-hey/contracts/api/models';
+import { readServiceConfig, toTestingRead } from '../service/service-config';
 import type { RelatedEntityViaDto } from '@hey-hey/contracts/api/models';
 import type { PlanContextDto } from '@hey-hey/contracts/api/models';
 import type { PlanContextEntryDto } from '@hey-hey/contracts/api/models';
@@ -3137,7 +3139,69 @@ export class EntityContextService {
       relatedEntries.push(entry);
     }
 
+    await this.attachServiceTesting(organizationId, projectId, relatedEntries);
+
     return { relatedEntities: relatedEntries, agentSessions };
+  }
+
+  /**
+   * Reads the testing choice (with its date) for the given Services of one
+   * organization and project, in one query. Services outside that scope are
+   * ignored. A Service with no choice is absent from the result; one whose
+   * stored choice cannot be read maps to `{ unreadable: true }`. Never throws
+   * for bad stored data, so it cannot break the read it rides on.
+   */
+  async getServiceTesting(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    serviceIds: readonly string[],
+  ): Promise<Record<string, ServiceTestingRead>> {
+    const ids = [...new Set(serviceIds)];
+    if (ids.length === 0) {
+      return {};
+    }
+
+    const rows = await this.prisma.db.service.findMany({
+      where: { id: { in: ids }, organizationId, projectId },
+      select: { id: true, config: true },
+    });
+
+    const result: Record<string, ServiceTestingRead> = {};
+    for (const row of rows) {
+      const testing = toTestingRead(readServiceConfig(row.id, row.config));
+      if (testing) {
+        result[row.id] = testing;
+      }
+    }
+    return result;
+  }
+
+  private async attachServiceTesting(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    entries: ContextRelatedEntityDto[],
+  ): Promise<void> {
+    const services = entries.filter((entry) => entry.entityType === 'SERVICE');
+    if (services.length === 0) {
+      return;
+    }
+
+    try {
+      const testing = await this.getServiceTesting(
+        organizationId,
+        projectId,
+        services.map((entry) => entry.entityId),
+      );
+      for (const entry of services) {
+        if (testing[entry.entityId]) {
+          entry.testing = testing[entry.entityId];
+        }
+      }
+    } catch (error) {
+      this.logger.warn('Failed to read Service testing choices', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private async orderAttachedAgentSessions(

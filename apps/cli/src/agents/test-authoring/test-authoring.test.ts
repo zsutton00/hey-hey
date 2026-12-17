@@ -334,6 +334,9 @@ describe('Test authoring', () => {
     );
     expect(prompt).toContain('TESTED_BY');
     expect(prompt).toContain('offer_requirement_test_setup');
+    // The recorded testing choice rides on the same get_edges read, with its date.
+    expect(prompt).toContain('testingByService');
+    expect(prompt).toMatch(/not_wanted[\s\S]*not_yet/);
     expect(handler.submissionTools.map(({ name }) => name)).toContain(
       'offer_requirement_test_setup',
     );

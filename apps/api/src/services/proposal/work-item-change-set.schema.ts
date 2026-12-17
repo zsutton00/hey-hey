@@ -15,6 +15,7 @@ import {
   WorkItemDeleteOperation,
   WorkItemLayoutClearOperation,
   WorkItemLayoutReplaceOperation,
+  WorkItemServiceTestingUpdateOperation,
   WorkItemLoopRelationshipCreateOperation,
   WorkItemMetaRelationshipCreateOperation,
   WorkItemRelationshipDeleteOperation,
@@ -44,6 +45,7 @@ import {
   workflowTransitionRoleSchema,
   workflowEdgePredicateSchema,
 } from './workflow-proposal-link.schema';
+import { serviceTestingChoiceInputSchema } from '../service/service-config';
 
 // Status names are open strings; other vocabularies use generated values.
 // Never duplicate these lists in a handwritten validation schema.
@@ -323,7 +325,17 @@ const workItemLayoutClearOperationSchema = z
   })
   .strict();
 
+const workItemServiceTestingUpdateOperationSchema = z
+  .object({
+    op: z.literal('service.testing.update'),
+    serviceId: z.string().uuid(),
+    testing: serviceTestingChoiceInputSchema.nullable(),
+  })
+  .strict();
+
 const operationSchemasByOp = {
+  [WorkItemServiceTestingUpdateOperation.OpEnum.ServiceTestingUpdate]:
+    workItemServiceTestingUpdateOperationSchema,
   [WorkItemDesignDocCreateOperation.OpEnum.DesignDocCreate]:
     workItemDesignDocCreateOperationSchema,
   [WorkItemCreateOperation.OpEnum.WorkItemCreate]:
@@ -476,6 +488,7 @@ export const workItemChangeSetSchemasAlignWithGeneratedTypes = {
   workItemChangeSetLayoutEntrySchema,
   workItemLayoutReplaceOperationSchema,
   workItemLayoutClearOperationSchema,
+  workItemServiceTestingUpdateOperationSchema,
   workItemChangeSetOperationSchema,
   workItemChangeSetValidationRequestSchema,
   relationshipDecisionSchema,
@@ -511,6 +524,7 @@ export const workItemChangeSetSchemasAlignWithGeneratedTypes = {
   workItemChangeSetLayoutEntrySchema: z.ZodType<WorkItemChangeSetLayoutEntry>;
   workItemLayoutReplaceOperationSchema: z.ZodType<WorkItemLayoutReplaceOperation>;
   workItemLayoutClearOperationSchema: z.ZodType<WorkItemLayoutClearOperation>;
+  workItemServiceTestingUpdateOperationSchema: z.ZodType<WorkItemServiceTestingUpdateOperation>;
   workItemChangeSetOperationSchema: z.ZodType<
     WorkItemChangeSetOperation,
     z.ZodTypeDef,

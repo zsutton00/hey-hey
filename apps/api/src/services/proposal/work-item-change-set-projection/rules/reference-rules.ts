@@ -293,6 +293,8 @@ export const identityBoundaryRule: ProjectionRule<BoundaryScope> = {
         case 'layout.clear':
           validateLayoutRoot(operation.root, `${field}.root`);
           break;
+        case 'service.testing.update':
+          break;
       }
     }
   },

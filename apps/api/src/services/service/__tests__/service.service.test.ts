@@ -100,6 +100,7 @@ describe('ServiceService', () => {
         language: dto.language ?? null,
         framework: dto.framework ?? null,
         tags: dto.tags ?? [],
+        config: null,
         status: 'ACTIVE',
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -164,6 +165,7 @@ describe('ServiceService', () => {
         language: null,
         framework: null,
         tags: [],
+        config: null,
         status: 'ACTIVE',
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -197,6 +199,7 @@ describe('ServiceService', () => {
           language: 'TypeScript',
           framework: null,
           tags: ['api'],
+          config: null,
           status: 'ACTIVE',
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -215,6 +218,7 @@ describe('ServiceService', () => {
           language: 'TypeScript',
           framework: 'React',
           tags: ['frontend'],
+          config: null,
           status: 'ACTIVE',
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -392,6 +396,7 @@ describe('ServiceService', () => {
         language: 'TypeScript',
         framework: null,
         tags: [],
+        config: null,
         status: 'ACTIVE',
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -439,6 +444,7 @@ describe('ServiceService', () => {
         language: null,
         framework: null,
         tags: [],
+        config: null,
         status: 'ACTIVE',
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -458,6 +464,129 @@ describe('ServiceService', () => {
     });
   });
 
+  describe('testing choice', () => {
+    const base: PrismaServiceRecord = {
+      id: serviceId,
+      name: 'Service',
+      description: null,
+      organizationId,
+      projectId: null,
+      repositoryUrl: null,
+      repositoryType: null,
+      repositoryId: null,
+      serviceType: null,
+      language: null,
+      framework: null,
+      tags: [],
+      config: null,
+      status: 'ACTIVE',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      archivedAt: null,
+    };
+    const stored = {
+      testing: {
+        version: 1,
+        choice: 'not_yet',
+        reason: 'No runner yet',
+        recordedAt: '2026-11-01T00:00:00.000Z',
+        recordedBy: 'Sam',
+      },
+    };
+
+    it('records the choice with the date and the person, replacing an earlier one', async () => {
+      prismaService.db.service.findFirst.mockResolvedValue({
+        ...base,
+        config: stored,
+      });
+      prismaService.db.service.update.mockImplementation(
+        async ({ data }: { data: { config: unknown } }) => ({
+          ...base,
+          config: data.config,
+        }),
+      );
+
+      const result = await service.update(
+        serviceId,
+        {
+          testing: {
+            choice: 'not_wanted',
+            reason: 'Experimental',
+            scope: 'the scripts folder',
+          },
+        },
+        organizationId,
+        'Zac',
+      );
+
+      expect(result.config?.testing).toMatchObject({
+        version: 1,
+        choice: 'not_wanted',
+        reason: 'Experimental',
+        scope: 'the scripts folder',
+        recordedBy: 'Zac',
+      });
+      expect(
+        Date.now() - Date.parse(result.config!.testing!.recordedAt),
+      ).toBeLessThan(60_000);
+      expect(eventPublisher.publishInTransaction).toHaveBeenCalled();
+    });
+
+    it('clears the choice and leaves nothing stored', async () => {
+      prismaService.db.service.findFirst.mockResolvedValue({
+        ...base,
+        config: stored,
+      });
+      prismaService.db.service.update.mockImplementation(
+        async ({ data }: { data: { config: unknown } }) => ({
+          ...base,
+          config: data.config === Prisma.DbNull ? null : data.config,
+        }),
+      );
+
+      const result = await service.update(
+        serviceId,
+        { testing: null },
+        organizationId,
+        'Zac',
+      );
+
+      expect(result.config).toBeUndefined();
+    });
+
+    it('treats only the Service with an unreadable config as unknown', async () => {
+      prismaService.db.service.findMany.mockResolvedValue([
+        { ...base, id: 'bad', config: { testing: { choice: 'sometimes' } } },
+        {
+          ...base,
+          id: 'badDate',
+          config: {
+            testing: {
+              ...(stored as { testing: object }).testing,
+              recordedAt: 'yesterday',
+            },
+          },
+        },
+        { ...base, id: 'good', config: stored },
+      ]);
+
+      const result = await service.findAll(organizationId);
+
+      expect(result.find((s) => s.id === 'badDate')).toMatchObject({
+        unreadableConfigEntries: ['testing'],
+      });
+      expect(result.find((s) => s.id === 'badDate')?.config).toBeUndefined();
+
+      expect(result.find((s) => s.id === 'bad')).toMatchObject({
+        unreadableConfigEntries: ['testing'],
+      });
+      expect(result.find((s) => s.id === 'bad')?.config).toBeUndefined();
+      expect(result.find((s) => s.id === 'good')?.config?.testing?.choice).toBe(
+        'not_yet',
+      );
+    });
+  });
+
   describe('update', () => {
     const existingService: PrismaServiceRecord = {
       id: serviceId,
@@ -472,6 +601,7 @@ describe('ServiceService', () => {
       language: 'TypeScript',
       framework: null,
       tags: ['original'],
+      config: null,
       status: 'ACTIVE',
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -565,6 +695,7 @@ describe('ServiceService', () => {
         language: null,
         framework: null,
         tags: [],
+        config: null,
         status: 'ACTIVE',
         createdAt: new Date(),
         updatedAt: new Date(),

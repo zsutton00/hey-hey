@@ -58,6 +58,19 @@ ServiceDto:
     childCounts:
       $ref: "#/ServiceChildCounts"
       description: Aggregated counts for entities linked to this service.
+    config:
+      $ref: "#/ServiceConfig"
+      description: >
+        Typed, independently versioned settings recorded on the service.
+        Absent when nothing has been recorded.
+    unreadableConfigEntries:
+      type: array
+      items:
+        type: string
+        enum: [testing]
+      description: >
+        Config entries that are stored but could not be read. Each is treated
+        as unknown; the rest of the service is unaffected.
     createdAt:
       type: string
       format: date-time
@@ -184,6 +197,98 @@ UpdateServiceDto:
       type: string
       enum: [ACTIVE, ARCHIVED, DEPRECATED]
       description: Status
+    testing:
+      allOf:
+        - $ref: "#/ServiceTestingChoiceInput"
+      nullable: true
+      description: >
+        Set or replace the testing choice (the date and recording person are
+        stamped by the server), or send null to clear it. Omit to leave it
+        unchanged.
+
+ServiceConfig:
+  type: object
+  description: >
+    Typed settings recorded on a service. Each entry is versioned
+    independently; later service-level settings become new entries here.
+  additionalProperties: false
+  properties:
+    testing:
+      $ref: "#/ServiceTestingChoice"
+
+ServiceTestingChoiceKind:
+  type: string
+  enum: [not_wanted, not_yet]
+  description: >
+    not_wanted: the person does not want tests here (wholly, or for the parts
+    named in scope). not_yet: tests are wanted but no runner is set up.
+
+ServiceTestingChoiceInput:
+  type: object
+  required: [choice, reason]
+  additionalProperties: false
+  properties:
+    choice:
+      $ref: "#/ServiceTestingChoiceKind"
+    reason:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: Plain-text reason for the choice.
+    scope:
+      type: string
+      maxLength: 2000
+      description: >
+        Plain-text note on which parts the choice covers. Absent means the
+        whole service.
+
+ServiceTestingChoice:
+  type: object
+  description: Testing choice recorded on a service (config entry `testing`, version 1).
+  required: [version, choice, reason, recordedAt, recordedBy]
+  additionalProperties: false
+  properties:
+    version:
+      type: integer
+      enum: [1]
+    choice:
+      $ref: "#/ServiceTestingChoiceKind"
+    reason:
+      type: string
+      description: Plain-text reason for the choice.
+    scope:
+      type: string
+      description: >
+        Plain-text note on which parts the choice covers. Absent means the
+        whole service.
+    recordedAt:
+      type: string
+      format: date-time
+      description: When the choice was recorded.
+    recordedBy:
+      type: string
+      description: Display name of the person who recorded the choice.
+
+ServiceTestingRead:
+  type: object
+  description: >
+    A service's testing choice as agents read it. When the stored config could
+    not be read, `unreadable` is true and the choice fields are absent.
+  additionalProperties: false
+  properties:
+    unreadable:
+      type: boolean
+    choice:
+      $ref: "#/ServiceTestingChoiceKind"
+    reason:
+      type: string
+    scope:
+      type: string
+    recordedAt:
+      type: string
+      format: date-time
+    recordedBy:
+      type: string
 
 ServiceLinkDto:
   type: object

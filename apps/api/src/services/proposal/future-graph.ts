@@ -378,6 +378,7 @@ export function assertFutureGraphBoundary(
     }
   }
   for (const op of request.operations) {
+    if (op.op === 'service.testing.update') continue;
     const ref = 'ref' in op ? op.ref : op.root;
     const key = graphIdentityKey(ref);
     if (!(op.op.startsWith('relationship.') ? edges : nodes).has(key))

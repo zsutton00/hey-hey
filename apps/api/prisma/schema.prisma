@@ -3577,6 +3577,9 @@ model Service {
   framework   String?
   tags        String[]
 
+  // Typed, independently versioned settings (first entry: `testing`)
+  config Json?
+
   // Status and timestamps
   status     String    @default("ACTIVE")
   createdAt  DateTime  @default(now()) @map("created_at")

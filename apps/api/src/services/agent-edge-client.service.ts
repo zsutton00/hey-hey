@@ -26,6 +26,7 @@ import { AgentEdgesService } from 'src/generated/graphs/api/agentEdges.service';
 import type { RelationshipType } from 'src/generated/graphs/model/relationshipType';
 import { OrganizationId, ProjectId } from 'src/types';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { clearNotYetTesting } from 'src/services/service/service-config';
 import { AgentEdgeEventService } from 'src/services/agent-edge-events.service';
 import {
   workflowEdgeActionLabelSchema,
@@ -118,6 +119,7 @@ export class AgentEdgeClientService {
           userToken,
         );
         await this.edgeEvents?.created(organizationId, projectId, edge);
+        await this.clearNotYetForTestedBy([dto]);
         return edge;
       },
     );
@@ -163,9 +165,62 @@ export class AgentEdgeClientService {
             await this.edgeEvents?.created(organizationId, projectId, edge);
           }
         }
+        await this.clearNotYetForTestedBy(
+          results.flatMap(({ edge }) =>
+            edge && edge.type === AgentEdgeType.TestedBy
+              ? [{ type: edge.type, sourceNodeId: edge.sourceNodeId }]
+              : [],
+          ),
+        );
         return results;
       },
     );
+  }
+
+  /**
+   * Recording a tested-by link clears a "not yet" testing choice on the
+   * tested Service (the edge source). "Not wanted" stays. A failure here is
+   * logged with its cause and never fails the link that was recorded.
+   */
+  private async clearNotYetForTestedBy(
+    edges: readonly { type: string; sourceNodeId: string }[],
+  ): Promise<void> {
+    const serviceIds = new Set(
+      edges
+        .filter((edge) => edge.type === AgentEdgeType.TestedBy)
+        .map((edge) => edge.sourceNodeId),
+    );
+
+    for (const serviceId of serviceIds) {
+      try {
+        const cleared = await clearNotYetTesting(
+          {
+            read: async (id) =>
+              (
+                await this.prisma.db.service.findUnique({
+                  where: { id },
+                  select: { config: true },
+                })
+              )?.config,
+            write: async (id, config) => {
+              await this.prisma.db.service.update({
+                where: { id },
+                data: { config },
+              });
+            },
+          },
+          serviceId,
+        );
+        if (cleared) {
+          this.logger.log('Cleared "not yet" testing choice', { serviceId });
+        }
+      } catch (error) {
+        this.logger.error('Failed to clear "not yet" testing choice', {
+          serviceId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   private async createGraphEdgeBatchChunk(

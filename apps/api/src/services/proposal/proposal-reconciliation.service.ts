@@ -186,6 +186,7 @@ export class ProposalReconciliationService {
         proposal.updates as unknown as WorkItemChangeSetValidationRequest;
       const identities = new Map<string, 'TASK' | 'EDGE'>();
       for (const operation of request.operations) {
+        if (operation.op === 'service.testing.update') continue;
         const ref = 'ref' in operation ? operation.ref : operation.root;
         if (ref.refType !== 'existing') continue;
         identities.set(

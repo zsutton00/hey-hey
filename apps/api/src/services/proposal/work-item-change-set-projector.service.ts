@@ -1790,11 +1790,13 @@ export class WorkItemChangeSetProjectorService {
           op: operation.op,
           originalIndex: index,
         });
-        const workItemRef = operation.op.startsWith('relationship.')
-          ? undefined
-          : 'root' in operation
-            ? operation.root
-            : operation.ref;
+        const workItemRef =
+          operation.op.startsWith('relationship.') ||
+          operation.op === 'service.testing.update'
+            ? undefined
+            : 'root' in operation
+              ? operation.root
+              : operation.ref;
         const node =
           workItemRef && state.nodes.get(this.identityKey(workItemRef));
         if (
@@ -1848,6 +1850,10 @@ export class WorkItemChangeSetProjectorService {
           case 'layout.clear':
             this.applyLayoutClear(operation, projectId, state, outcomes);
             break;
+          case 'service.testing.update':
+            // A Service setting, not part of the work-item graph: nothing to
+            // project. The Service is checked when the proposal is validated.
+            break;
         }
       });
     return outcomes;
@@ -1869,6 +1875,7 @@ export class WorkItemChangeSetProjectorService {
       'layout.replace': 7,
       'layout.clear': 8,
       'workItem.delete': 9,
+      'service.testing.update': 10,
     };
     return `${order[item.operation.op]}:${this.operationIdentityKey(item.operation)}:${item.index}`;
   }

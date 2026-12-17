@@ -776,6 +776,9 @@ function applyOperation(
       clearSection(layoutRoot, operation.sectionKey);
       break;
     }
+    case "service.testing.update":
+      // A Service setting, not part of the work-item graph draft.
+      break;
   }
 }
 

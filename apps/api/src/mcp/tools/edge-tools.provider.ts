@@ -231,7 +231,39 @@ const getEdgesOmissionSchema = z.object({
   entityId: z.string().describe('Entity ID of the omitted seed'),
 });
 
+const getEdgesTestingSchema = z.object({
+  unreadable: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when the stored choice could not be read; treat as unknown',
+    ),
+  choice: z
+    .enum(['not_wanted', 'not_yet'])
+    .optional()
+    .describe(
+      'not_wanted: no tests wanted (wholly, or for the parts in scope). ' +
+        'not_yet: tests wanted but no runner set up.',
+    ),
+  reason: z.string().optional().describe("The person's wording"),
+  scope: z
+    .string()
+    .optional()
+    .describe('Which parts the choice covers; absent means the whole Service'),
+  recordedAt: z.string().optional().describe('When it was recorded (ISO 8601)'),
+  recordedBy: z.string().optional().describe('Who recorded it'),
+});
+
 const getEdgesOutput = z.object({
+  testingByService: z
+    .record(getEdgesTestingSchema)
+    .optional()
+    .describe(
+      "A Service's recorded testing choice, keyed by Service ID, for every " +
+        'Service that is a seed or a far endpoint here and has one. Absent ' +
+        'or missing key means no choice recorded. Read it with the date and ' +
+        'use judgement; it is not a rule.',
+    ),
   edgesByEntity: z
     .record(z.array(getEdgesEntityEdgeSchema))
     .describe(
@@ -302,12 +334,48 @@ export class EdgeToolsProvider {
     private readonly goalTracksService: GoalTracksService,
   ) {}
 
+  private async readTestingByService(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    seeds: readonly { entityType: string; entityId: string }[],
+    edgesByEntity: GetEdgesOutput['edgesByEntity'],
+  ): Promise<NonNullable<GetEdgesOutput['testingByService']>> {
+    const serviceIds = new Set<string>();
+    for (const seed of seeds) {
+      if (seed.entityType === 'SERVICE') {
+        serviceIds.add(seed.entityId);
+      }
+    }
+    for (const edges of Object.values(edgesByEntity)) {
+      for (const edge of edges) {
+        if (edge.otherEndpoint.entityType === 'SERVICE') {
+          serviceIds.add(edge.otherEndpoint.entityId);
+        }
+      }
+    }
+
+    try {
+      return await this.entityContextService.getServiceTesting(
+        organizationId,
+        projectId,
+        [...serviceIds],
+      );
+    } catch (error) {
+      this.logger.warn('get_edges: failed to read Service testing choices', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return {};
+    }
+  }
+
   @Tool({
     name: 'get_edges',
     description:
       'Read the direct (1-hop) edges of up to ten entities in one call. ' +
       `For each seed: every edge's type (${GET_EDGES_TYPE_LIST}), direction, ` +
-      'far endpoint and creation time. Results fit an 8,000-token budget; ' +
+      'far endpoint and creation time. Services also come back with their ' +
+      'recorded testing choice (not wanted / not yet, with date and who) in ' +
+      'testingByService. Results fit an 8,000-token budget; ' +
       're-request any seeds listed in omittedEntities. TRACKS runs from a ' +
       'goal (out) to the work it tracks and carries the edgeId delete_edge ' +
       'needs. STANDARD, CONDITIONAL and LOOP are workflow sequencing, not ' +
@@ -355,7 +423,16 @@ export class EdgeToolsProvider {
         token,
         ...(params.edgeType ? ([params.edgeType] as const) : []),
       );
-      return budgetEdges(entities, edgesByEntity);
+      const budgeted = budgetEdges(entities, edgesByEntity);
+      const testingByService = await this.readTestingByService(
+        auth.organizationId as OrganizationId,
+        projectId as ProjectId,
+        entities,
+        budgeted.edgesByEntity,
+      );
+      return Object.keys(testingByService).length > 0
+        ? { ...budgeted, testingByService }
+        : budgeted;
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       const stack = error instanceof Error ? (error.stack ?? '') : '';

@@ -3,6 +3,8 @@ import {
   TestSuiteFullException,
 } from '../tasks/test-suite';
 import { findTestsCheckingItem } from '../tasks/tests-checking-item';
+import { ServiceService } from '../service/service.service';
+import { readServiceConfig } from '../service/service-config';
 import { DesignDocService } from '../design-doc/design-doc.service';
 import { v5 as uuidv5 } from 'uuid';
 import type { DesignDocId } from 'src/types';
@@ -2955,7 +2957,11 @@ export class WorkItemChangeSetMaterializerService {
       operationKind: operation.op,
       boundary,
       operationIdentity: JSON.stringify(
-        'ref' in operation ? operation.ref : operation.root,
+        operation.op === 'service.testing.update'
+          ? { serviceId: operation.serviceId }
+          : 'ref' in operation
+            ? operation.ref
+            : operation.root,
       ),
       serviceIdsPresent: 'serviceIds' in operation,
       serviceIdsType:
@@ -3021,7 +3027,10 @@ export class WorkItemChangeSetMaterializerService {
       projectId: ProjectId;
     },
     materializationId: string,
-    operation: WorkItemChangeSetOperation,
+    operation: Exclude<
+      WorkItemChangeSetOperation,
+      { op: 'service.testing.update' }
+    >,
     mappings: IdentityMappings,
     operationIndex: number,
     claimToken: string,
@@ -3302,6 +3311,30 @@ export class WorkItemChangeSetMaterializerService {
           effectiveParentIds,
         );
         return;
+      case 'service.testing.update': {
+        if (!this.modules) {
+          throw new InternalServerErrorException(
+            'ServiceService is unavailable for service.testing.update.',
+          );
+        }
+        const proposal = await this.prisma.db.proposal.findUniqueOrThrow({
+          where: { id: params.proposalId },
+          select: { requestorId: true },
+        });
+        const requestor = await this.prisma.db.user.findUnique({
+          where: { id: proposal.requestorId },
+          select: { name: true },
+        });
+        await this.modules
+          .get(ServiceService, { strict: false })
+          .setTestingChoice(
+            operation.serviceId,
+            params.organizationId,
+            operation.testing,
+            requestor?.name ?? 'Unknown person',
+          );
+        return;
+      }
       case 'relationship.create': {
         const createDto = this.toCreateAgentEdgeDto(operation, mappings);
         const edge = await this.agentEdgeClient.create(
@@ -3697,6 +3730,33 @@ export class WorkItemChangeSetMaterializerService {
       return false;
     };
     switch (operation.op) {
+      case 'service.testing.update': {
+        const service = await this.prisma.db.service.findFirst({
+          where: {
+            id: operation.serviceId,
+            organizationId: params.organizationId,
+            projectId: params.projectId,
+          },
+          select: { config: true },
+        });
+        if (!service) {
+          return mismatch('serviceId', operation.serviceId, null, true);
+        }
+        const stored = readServiceConfig(operation.serviceId, service.config)
+          .config?.testing;
+        if (operation.testing === null) {
+          return stored === undefined
+            ? true
+            : mismatch('testing', null, stored.choice, true);
+        }
+        const matches =
+          stored?.choice === operation.testing.choice &&
+          stored?.reason === operation.testing.reason.trim() &&
+          (stored?.scope ?? '') === (operation.testing.scope?.trim() ?? '');
+        return matches
+          ? true
+          : mismatch('testing', operation.testing.choice, stored?.choice, true);
+      }
       case 'designDoc.create': {
         const doc = await this.prisma.db.designDoc.findFirst({
           where: {

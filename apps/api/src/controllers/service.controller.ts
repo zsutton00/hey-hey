@@ -171,6 +171,7 @@ export class ServiceController {
     @Param('serviceId') serviceId: string,
     @Body() updateServiceDto: UpdateServiceDto,
     @CurrentOrganization() organizationId: OrganizationId,
+    @CurrentUser('name') callerName: string,
   ): Promise<ServiceDto> {
     return this.serviceService.update(
       serviceId,
@@ -179,6 +180,7 @@ export class ServiceController {
         tags: updateServiceDto.tags ?? undefined,
       },
       organizationId,
+      callerName,
     );
   }
 

@@ -900,6 +900,13 @@ ContextRelatedEntityDto:
         Work-item type key for TASK entries (STANDARD, BUG, FEATURE, GOAL,
         or a project-registered custom key). Present only when entityType
         is TASK; absent for all other entity types.
+    testing:
+      $ref: "./services.yaml#/ServiceTestingRead"
+      description: >
+        The Service's recorded testing choice (not wanted, or not yet) with
+        its date and who recorded it, read next to its tested-by links.
+        Present only on SERVICE entries that have a choice, or whose stored
+        choice could not be read (`unreadable`).
 
 ContextEntityRelationshipDto:
   type: object

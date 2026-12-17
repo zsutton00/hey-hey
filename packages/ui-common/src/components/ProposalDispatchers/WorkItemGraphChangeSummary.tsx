@@ -518,6 +518,30 @@ const summarizeOperation = (
           "Explicitly cleared",
         ),
       };
+    case "service.testing.update":
+      return operation.testing === null
+        ? {
+            key,
+            kind: "deleted",
+            title: "Cleared Service testing choice",
+            content: "Explicitly cleared",
+          }
+        : {
+            key,
+            kind: "changed",
+            title: "Service testing choice",
+            content: [
+              operation.testing.choice === "not_wanted"
+                ? "Not wanted"
+                : "Not yet",
+              operation.testing.reason,
+              operation.testing.scope
+                ? `Covers: ${operation.testing.scope}`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          };
   }
 };
 

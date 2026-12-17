@@ -1997,6 +1997,33 @@ WorkItemDesignDocCreateOperation:
     parent:
       $ref: "#/WorkItemChangeSetIdentity"
 
+WorkItemServiceTestingUpdateOperation:
+  type: object
+  description: >-
+    Suggests setting, replacing or clearing a Service's testing choice (not
+    wanted, or not yet). Takes effect only when the proposal is approved; the
+    date and the person recorded are stamped at approval, never taken from the
+    operation.
+  additionalProperties: false
+  required:
+    - op
+    - serviceId
+    - testing
+  properties:
+    op:
+      type: string
+      enum:
+        - service.testing.update
+    serviceId:
+      type: string
+      format: uuid
+      description: The Service whose testing choice would change.
+    testing:
+      allOf:
+        - $ref: "./services.yaml#/ServiceTestingChoiceInput"
+      nullable: true
+      description: The proposed choice, or null to clear the recorded choice.
+
 WorkItemChangeSetOperation:
   oneOf:
     - $ref: "#/WorkItemCreateOperation"
@@ -2010,6 +2037,7 @@ WorkItemChangeSetOperation:
     - $ref: "#/WorkItemLayoutReplaceOperation"
     - $ref: "#/WorkItemLayoutClearOperation"
     - $ref: "#/WorkItemDesignDocCreateOperation"
+    - $ref: "#/WorkItemServiceTestingUpdateOperation"
   discriminator:
     propertyName: op
     mapping:
@@ -2024,6 +2052,7 @@ WorkItemChangeSetOperation:
       layout.replace: "#/WorkItemLayoutReplaceOperation"
       layout.clear: "#/WorkItemLayoutClearOperation"
       designDoc.create: "#/WorkItemDesignDocCreateOperation"
+      service.testing.update: "#/WorkItemServiceTestingUpdateOperation"
 
 WorkItemChangeSetValidationRequest:
   type: object

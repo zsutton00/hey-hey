@@ -94,16 +94,20 @@ A requirement that an existing Test already cites gets no new Test unless the pe
 
 Before proposing, work out which Services the requirements you are drafting for touch, and what tests each of them. Use judgement: start from the Services below and the tasks behind them, and match them to the requirements, for example through the items a requirement cites as fulfilling it. Not every Service listed is necessarily involved, and a requirement may touch one that is not listed. When you cannot tell which Services are involved, ask the person.
 
-Read what tests them with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the involved Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call). Each outgoing link names a Service that tests the seed, possibly the seed itself, and its reasoning says how those tests run.
+Read what tests them with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the involved Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call). Each outgoing link names a Service that tests the seed, possibly the seed itself, and its reasoning says how those tests run. The same read returns \`testingByService\`: a Service's recorded testing choice, in the person's words, with the date and who recorded it. \`not_wanted\` means they do not want tests there, wholly or for the parts named in its scope. \`not_yet\` means tests are wanted but no runner is set up. A Service missing from it has no choice recorded, and \`unreadable\` means treat it as unknown.
 
 - When a Service has a testing Service, name it, and how its tests run, to the person. Do not ask them to confirm it.
-- When nothing tests a Service involved, first draft, check and propose your Tests and tell the person what you proposed, without mentioning setup. Then, as your last action, call \`${TEST_SETUP_TOOL_NAME}\` with its Service ID, once per Service. The card is your whole reply from there: write nothing after it.
+- Read a recorded choice with its date and use judgement; it is not a rule.
+  - Work that falls wholly inside a \`not_wanted\` Service, or inside the parts its scope names: do not draft Tests for it, and say so briefly. Work outside that scope, or only partly inside it, is drafted as usual. When you cannot tell whether work is inside the scope, ask.
+  - A \`not_yet\` Service: still draft Tests, but do not call \`${TEST_SETUP_TOOL_NAME}\` for it unless the date is old enough, or the work new enough, that raising setup again is worthwhile.
+  - Never record or change a choice yourself. Only when the person says so, or you asked and they answered, suggest it with a \`service.testing.update\` operation in a proposal they review.
+- When nothing tests a Service involved and no choice is recorded for it, first draft, check and propose your Tests and tell the person what you proposed, without mentioning setup. Then, as your last action, call \`${TEST_SETUP_TOOL_NAME}\` with its Service ID, once per Service. The card is your whole reply from there: write nothing after it.
 - Their answer arrives as a later message. Nothing is recorded as testing a Service until a Test has run with that setup and passed or failed. Never tell the person to run it again, and never give a draft a result.
   - When they chose existing tests or asked for help, run an approved leaf Test with \`${PROVE_TEST_SETUP_TOOL_NAME}\`, passing the card's requestId. Let the person choose when several Tests fit. When the Tests are still only drafts, keep their choice and run the leaf once it is approved.
   - For help, agree where the tests should live first. Drafting has no repository tools: only when they explicitly ask for file changes, hand off to \`setup_test_runner\` with the testing Service ID and their instructions, after \`request_agent_session_service_scope\` if it is missing. Wait for approval. On denial, carry on without edits or another request.
   - When they skip or decline, leave it there.
 
-Never stop, skip a Test or hold back a proposal because nothing tests a Service. Tests are plain language and do not need a runner to exist, and a run checks again before it starts.
+Apart from work wholly inside a \`not_wanted\` choice, never stop, skip a Test or hold back a proposal because nothing tests a Service. Tests are plain language and do not need a runner to exist, and a run checks again before it starts.
 
 ${describeServices(services)}
 
