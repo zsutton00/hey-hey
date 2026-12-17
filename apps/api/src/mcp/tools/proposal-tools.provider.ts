@@ -790,7 +790,7 @@ export const createWorkItemParameters = z.object({
       'Optional compound TRACKS attachment for the newly created work item. ' +
         'The source work-item type and allowed target types are resolved from ' +
         'the central registry before any proposal is persisted. Use ' +
-        'attach_to_goal when the target work item already exists.',
+        'create_edge with type TRACKS when the target work item already exists.',
     ),
   ...createWorkItemFields,
   // Declared on createWorkItemParameters directly — not on the shared

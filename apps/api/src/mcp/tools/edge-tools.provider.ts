@@ -3,15 +3,18 @@ import { Tool, Context } from '@rekog/mcp-nest';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Request } from 'express';
+import { EntityType } from '@hey-hey/contracts/api/models';
 import { AgentEdgeClientService } from '../../services/agent-edge-client.service';
+import { GoalTracksService } from '../../services/tasks/goal-tracks.service';
 import { EntityContextService } from '../../services/entity-context/entity-context.service';
 import { EntityRegistryService } from '../../services/entity-registry/entity-registry.service';
 import type { CreateAgentEdgeDto } from '../../generated/graphs/model/createAgentEdgeDto';
 import type { UpdateAgentEdgeDto } from '../../generated/graphs/model/updateAgentEdgeDto';
 import { AgentEdgeEndpointEntityType } from '../../generated/graphs/model/agentEdgeEndpointEntityType';
-import { OrganizationId, ProjectId } from '../../types';
+import { OrganizationId, ProjectId, TaskId } from '../../types';
 import {
   AGENT_EDGE_TYPES,
+  CREATE_EDGE_TYPES,
   FREELY_AUTHORABLE_EDGE_TYPES,
   GET_EDGES_VISIBLE_EDGE_TYPES,
   WORKFLOW_FLOW_EDGE_TYPES,
@@ -31,7 +34,6 @@ import { assertEdgeNotPlatformManaged } from '../../services/graphs/platform-man
 import { validateAuthoringRootProof } from './authoring-guidance';
 import { admitWholeRecords, SIZE_BUDGET_REASON } from './response-budget';
 
-const FREELY_AUTHORABLE_TYPE_LIST = FREELY_AUTHORABLE_EDGE_TYPES.join(', ');
 const AGENT_EDGE_TYPE_LIST = AGENT_EDGE_TYPES.join(', ');
 const WORKFLOW_META_EDGE_TYPE_LIST = WORKFLOW_META_EDGE_TYPES.join(', ');
 const WORKFLOW_FLOW_EDGE_TYPE_LIST = WORKFLOW_FLOW_EDGE_TYPES.join(', ');
@@ -62,13 +64,7 @@ export const createEdgeParameters = z.object({
     ),
   sourceNodeId: z.string().uuid().describe('Entity ID of the source node'),
   targetNodeId: z.string().uuid().describe('Entity ID of the target node'),
-  type: z
-    .enum(FREELY_AUTHORABLE_EDGE_TYPES)
-    .describe(
-      `Relationship type, one of: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-        'SUPERSEDES is not accepted here — it must flow through the ' +
-        'supersede transition (status flip + edge), not raw create_edge.',
-    ),
+  type: z.enum(CREATE_EDGE_TYPES).describe('Relationship type'),
   reasoning: z
     .string()
     .min(1)
@@ -100,11 +96,7 @@ const updateEdgeParameters = z.object({
   type: z
     .enum(FREELY_AUTHORABLE_EDGE_TYPES)
     .optional()
-    .describe(
-      `Updated relationship type, one of: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-        'SUPERSEDES is not accepted here — it must flow through the ' +
-        'supersede transition, not raw update_edge.',
-    ),
+    .describe('Updated relationship type'),
   reasoning: z
     .string()
     .min(1)
@@ -218,7 +210,7 @@ const getEdgesEntityEdgeSchema = z.object({
   edgeId: z
     .string()
     .optional()
-    .describe('Relationship ID for a TESTED_BY link'),
+    .describe('Relationship ID for a TESTED_BY or TRACKS link'),
   reasoning: z
     .string()
     .optional()
@@ -307,31 +299,22 @@ export class EdgeToolsProvider {
     private readonly agentEdgeClient: AgentEdgeClientService,
     private readonly entityContextService: EntityContextService,
     private readonly entityRegistryService: EntityRegistryService,
+    private readonly goalTracksService: GoalTracksService,
   ) {}
 
   @Tool({
     name: 'get_edges',
     description:
-      'Read the direct (1-hop) edges incident on a batch of up to ten ' +
-      'entities, in a single call. Returns, keyed by entityId, the typed ' +
-      `edges (${GET_EDGES_TYPE_LIST}) touching each seed, with direction ` +
-      '(relative to the seed), the far endpoint, and when the edge was ' +
-      'created. Seeds are returned whole in request order within an ' +
-      '8,000-token estimated budget; the first seed is always returned ' +
-      'whole. Seeds that do not fit are listed in omittedEntities with ' +
-      'their entityType and entityId — re-request exactly those pairs and ' +
-      'repeat until none remain. FULFILLED_BY is a visible workflow meta edge; STANDARD, ' +
-      'CONDITIONAL, and LOOP are workflow flow edges, not generic meta ' +
-      'links. PROPOSED_TOGETHER is the symmetric, system-emitted ' +
-      'co-authorship edge — read-only on the agent surface. CHECKS links ' +
-      "a Test to each item it checks and is kept by Hey Hey from the Test's " +
-      'list — read-only on the agent surface. Use to ' +
-      'discover how entities connect across the hierarchy before ' +
-      'proposing new edges or changes. Prefer it over get_context when you ' +
-      'only need the direct links around several identified items; use ' +
+      'Read the direct (1-hop) edges of up to ten entities in one call. ' +
+      `For each seed: every edge's type (${GET_EDGES_TYPE_LIST}), direction, ` +
+      'far endpoint and creation time. Results fit an 8,000-token budget; ' +
+      're-request any seeds listed in omittedEntities. TRACKS runs from a ' +
+      'goal (out) to the work it tracks and carries the edgeId delete_edge ' +
+      'needs. STANDARD, CONDITIONAL and LOOP are workflow sequencing, not ' +
+      'general links. PROPOSED_TOGETHER (co-authored in one proposal) and ' +
+      'CHECKS (a Test checking an item) are system-kept and read-only. Use ' +
       'get_context for hierarchy, proposal history or consequences, and ' +
-      'get_entity_identities for titles. Project is resolved from the ' +
-      'X-Project-ID request header.',
+      'get_entity_identities for titles.',
     parameters: getEdgesParameters,
     outputSchema: getEdgesOutput,
   })
@@ -384,15 +367,14 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'create_edge',
     description:
-      'Create an agent-authored edge between two entities. Use when you ' +
-      'discover a meaningful connection between entities (tasks, features, ' +
-      'design docs, etc.) that is not captured by the existing graph. ' +
-      `Allowed relationship types: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-      'Workflow flow edges (STANDARD, CONDITIONAL, LOOP) and FULFILLED_BY ' +
-      'are not accepted here; use workflow-aware authoring paths for those. ' +
-      'SUPERSEDES must go through the supersede transition instead. ' +
-      'Project is resolved from the X-Project-ID request header; agent ' +
-      'session from X-Agent-Session-ID.',
+      'Link two entities (work items, design docs and so on) to record a ' +
+      'meaningful connection the graph lacks. To add existing work to a ' +
+      'goal, use TRACKS with the goal as source and the work as target ' +
+      '(re-adding returns the existing link); to remove it, delete_edge ' +
+      'that link (get_edges gives its edgeId). This overrides older goal ' +
+      'instructions that name other goal tools or say create_edge rejects ' +
+      'TRACKS. SUPERSEDES goes through the supersede transition, and ' +
+      'FULFILLED_BY and workflow flow links through workflow authoring.',
     parameters: createEdgeParameters,
     outputSchema: createEdgeOutput,
   })
@@ -436,6 +418,30 @@ export class EdgeToolsProvider {
         sourceNodeId,
         targetNodeId,
       );
+
+      if (type === 'TRACKS') {
+        const { edge } = await this.goalTracksService.attachToGoal(
+          auth.organizationId,
+          projectId as ProjectId,
+          sourceNodeId as TaskId,
+          {
+            targetEntityId: targetNodeId,
+            targetEntityType: endpointTypes.targetEntityType as EntityType,
+          },
+          agentSessionId,
+          token,
+          reasoning,
+        );
+        return {
+          id: edge.id,
+          sourceNodeId: edge.sourceNodeId,
+          targetNodeId: edge.targetNodeId,
+          type: edge.type,
+          reasoning: edge.reasoning,
+          createdBySessionId: edge.createdBySessionId,
+        };
+      }
+
       const dto: CreateAgentEdgeDto = {
         sourceNodeId,
         sourceEntityType: endpointTypes.sourceEntityType,
@@ -524,14 +530,9 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'update_edge',
     description:
-      'Update an existing agent-authored edge. Use to refine or correct ' +
-      'the relationship type or reasoning of a previously created edge. ' +
-      `Allowed relationship types: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-      'Workflow flow edges (STANDARD, CONDITIONAL, LOOP) and FULFILLED_BY ' +
-      'are not accepted here; use workflow-aware authoring paths for those. ' +
-      'SUPERSEDES must go through the supersede transition instead. ' +
-      'Project is resolved from the X-Project-ID request header; agent ' +
-      'session from X-Agent-Session-ID.',
+      "Change an existing link's type or reasoning. SUPERSEDES goes through " +
+      'the supersede transition, and FULFILLED_BY and workflow flow links ' +
+      'through workflow authoring.',
     parameters: updateEdgeParameters,
     outputSchema: updateEdgeOutput,
   })
@@ -612,9 +613,8 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'delete_edge',
     description:
-      'Delete an agent-authored edge that proved incorrect or is no ' +
-      'longer relevant. Provide an optional reason for the audit trail. ' +
-      'Project is resolved from the X-Project-ID request header.',
+      'Delete a link that is wrong or no longer relevant. Deleting a TRACKS ' +
+      'link removes that work from its goal.',
     parameters: deleteEdgeParameters,
     outputSchema: deleteEdgeOutput,
   })

@@ -71,11 +71,6 @@ const readCapturedConversationMode = (
   return validated.value.snapshot;
 };
 
-export const GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS: readonly string[] = [
-  'attach_to_goal',
-  'detach_from_goal',
-];
-
 export const ENTITY_CONVERSATION_HELP_TOOLS: readonly string[] = ['search_help', 'get_help_node'];
 
 export const ENTITY_CONVERSATION_ALLOWED_TOOLS: readonly string[] = [
@@ -87,27 +82,10 @@ export const ENTITY_CONVERSATION_ALLOWED_TOOLS: readonly string[] = [
   ...ENTITY_CONVERSATION_HELP_TOOLS,
 ];
 
-const ENTITY_CONVERSATION_TASK_SCOPE_KEY = 'entityConversation.taskScope';
-
 interface EntityConversationScope {
   entityId: string;
   entityType: LocalEntityConversationEntity['entityType'];
 }
-
-interface EntityConversationTaskScope {
-  entityId: string;
-  taskType: string;
-}
-
-const readDurableTaskScope = (session: AgenticSession): EntityConversationTaskScope | null => {
-  const value = session.sessionContext?.[ENTITY_CONVERSATION_TASK_SCOPE_KEY];
-  if (!value || typeof value !== 'object') return null;
-
-  const taskScope = value as { entityId?: unknown; taskType?: unknown };
-  return typeof taskScope.entityId === 'string' && typeof taskScope.taskType === 'string'
-    ? { entityId: taskScope.entityId, taskType: taskScope.taskType }
-    : null;
-};
 
 const WORKFLOW_ABOUT_TYPE_TO_ENTITY_TYPE: Readonly<
   Record<string, LocalEntityConversationEntity['entityType']>
@@ -429,15 +407,6 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
       taskType: preparedPayload.entity.taskType ?? null,
       usedPayloadTitle: Boolean(preparedPayload.entity.title),
     });
-    const taskScope =
-      runScope.entityType === EntityType.Task && preparedPayload.entity.taskType
-        ? {
-            [ENTITY_CONVERSATION_TASK_SCOPE_KEY]: {
-              entityId: runScope.entityId,
-              taskType: preparedPayload.entity.taskType,
-            } satisfies EntityConversationTaskScope,
-          }
-        : undefined;
     const capturedMode = readCapturedConversationMode(run, promptDeps.logger);
     if (capturedMode && !context?.projectModeBundleDirectory) {
       promptDeps.logger.error('entity_conversation.project_mode.bundle_location_missing', {
@@ -465,28 +434,14 @@ export class EntityConversationHandler implements UserLaunchablePromptTypeHandle
     }
     return {
       payload: modePayload,
-      ...(taskScope ? { sessionContext: taskScope } : {}),
     };
   }
 
   public resolveAdditionalAllowedTools({
     session,
-    payload,
   }: ResolveAdditionalAllowedToolsArgs<LocalEntityConversationPromptPayload>) {
     if (session.entity?.entityType === EntityType.ExternalRecord) {
       return [...ENTITY_CONVERSATION_ALLOWED_TOOLS, 'get_external_record_current_source'];
-    }
-
-    const durableTaskScope = readDurableTaskScope(session);
-    const taskType =
-      payload?.entity?.taskType ??
-      (durableTaskScope && durableTaskScope.entityId === session.entity?.entityId
-        ? durableTaskScope.taskType
-        : undefined);
-    const isGoalScopedTask = session.entity?.entityType === EntityType.Task && taskType === 'GOAL';
-
-    if (isGoalScopedTask) {
-      return [...ENTITY_CONVERSATION_ALLOWED_TOOLS, ...GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS];
     }
 
     return ENTITY_CONVERSATION_ALLOWED_TOOLS;

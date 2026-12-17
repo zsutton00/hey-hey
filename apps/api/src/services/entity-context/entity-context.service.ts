@@ -47,10 +47,7 @@ import {
   type ConversationSeedKind,
 } from './conversation-seed-context';
 import type { ProposalWithApprovals } from 'src/services/proposal/proposal.types';
-import {
-  GOAL_TRACKS_TOOL_NAMES,
-  PROPOSAL_TOOL_NAMES,
-} from 'src/mcp/tools/proposal-tool-names';
+import { PROPOSAL_TOOL_NAMES } from 'src/mcp/tools/proposal-tool-names';
 import { EntityType as EntityTypeEnum } from '@hey-hey/contracts/api/models';
 import { GraphsClientService } from 'src/services/graphs-client.service';
 import {
@@ -216,6 +213,7 @@ const GET_EDGES_EDGE_TYPES = [
   'PROPOSED_TOGETHER',
   'CHECKS',
   'TESTED_BY',
+  'TRACKS',
 ] as const;
 
 export type GetEdgesEdgeType = (typeof GET_EDGES_EDGE_TYPES)[number];
@@ -464,7 +462,8 @@ const MCP_TOOLS_BY_ENTITY_TYPE: Partial<
 > = {
   TASK: [
     {
-      toolName: GOAL_TRACKS_TOOL_NAMES.ATTACH_TO_GOAL,
+      // The app's menu action name; no MCP tool has it.
+      toolName: 'attach_to_goal',
       targetEntityType: TASK,
       label: 'Add to Goal...',
       description: 'Attach this task to a goal',
@@ -1355,6 +1354,7 @@ export class EntityContextService {
             'INFLUENCES',
             'PROPOSED_TOGETHER',
             RelationshipType.Checks,
+            RelationshipType.Tracks,
           ],
     };
 
@@ -1418,7 +1418,7 @@ export class EntityContextService {
         let edgeType: GetEdgesEdgeType;
         let createdAt: string;
         let reasonType: string | undefined;
-        let testingDetails:
+        let linkDetails:
           | Pick<EntityEdgeDto, 'edgeId' | 'reasoning'>
           | undefined;
 
@@ -1449,7 +1449,9 @@ export class EntityContextService {
           edgeType = edge.type;
           createdAt = edge.createdAt;
           if (edge.type === 'TESTED_BY') {
-            testingDetails = { edgeId: edge.id, reasoning: edge.reasoning };
+            linkDetails = { edgeId: edge.id, reasoning: edge.reasoning };
+          } else if (edge.type === 'TRACKS') {
+            linkDetails = { edgeId: edge.id };
           }
         }
 
@@ -1469,7 +1471,7 @@ export class EntityContextService {
             ...(info.taskType !== undefined ? { taskType: info.taskType } : {}),
           },
           createdAt,
-          ...testingDetails,
+          ...linkDetails,
           ...(reasonType !== undefined ? { reasonType } : {}),
         });
       }

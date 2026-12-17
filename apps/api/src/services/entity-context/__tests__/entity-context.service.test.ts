@@ -4839,6 +4839,37 @@ describe('EntityContextService', () => {
       expect(mockGraphsClient.searchGraph).not.toHaveBeenCalled();
     });
 
+    it('returns tracking links with the edge ID needed to delete them', async () => {
+      const response = projection();
+      response.groups[0]!.relationships = [
+        {
+          id: 'graph-tracks',
+          type: 'TRACKS',
+          sourceNodeId: entityId,
+          targetNodeId: secondId,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          properties: { id: 'tracks-edge', reasoning: 'Goal tracks this' },
+        },
+      ] as never;
+      mockGraphsClient.readIncidentEdges.mockResolvedValue(response);
+
+      const result = await service.getEdges(
+        testIds.organization,
+        testIds.project,
+        [{ entityId, entityType: 'TASK' }],
+        'token',
+      );
+
+      expect(result[entityId]).toEqual([
+        expect.objectContaining({ edgeType: 'TRACKS', edgeId: 'tracks-edge' }),
+      ]);
+      expect(mockGraphsClient.readIncidentEdges.mock.calls[0]![2]).toEqual(
+        expect.objectContaining({
+          relationshipTypes: expect.arrayContaining(['TRACKS']),
+        }),
+      );
+    });
+
     it('warns only for overflowing seeds using their own totals', async () => {
       mockGraphsClient.readIncidentEdges.mockResolvedValue(projection(101));
       const warn = jest.spyOn((service as any).logger, 'warn');

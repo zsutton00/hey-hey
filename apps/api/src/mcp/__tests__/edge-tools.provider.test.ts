@@ -1,9 +1,13 @@
-import { createTestProjectApprovalPolicyService } from 'src/utils/testUtils';
+import {
+  createMockPrismaService,
+  createTestProjectApprovalPolicyService,
+} from 'src/utils/testUtils';
 import { EdgeToolsProvider } from '../tools/edge-tools.provider';
 import { AUTHORING_ROOT_PROOF } from '../tools/authoring-guidance';
 import { AgentEdgeClientService } from '../../services/agent-edge-client.service';
 import { EntityContextService } from '../../services/entity-context/entity-context.service';
 import { GraphsClientService } from '../../services/graphs-client.service';
+import { GoalTracksService } from '../../services/tasks/goal-tracks.service';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
 import { createWarmWorkItemTypeRegistry } from '../../../test/setup/work-item-type-registry.fixture';
 import type { RelationshipType } from '../../generated/graphs/model/relationshipType';
@@ -79,11 +83,15 @@ const mockEntityRegistryService = {
   getEntitiesByIds: jest.fn(),
 };
 
+const mockPrisma = createMockPrismaService();
+let goalTracksService: GoalTracksService;
+
 function createProvider(): EdgeToolsProvider {
   return new EdgeToolsProvider(
     mockClient,
     mockEntityContextService,
     mockEntityRegistryService as any,
+    goalTracksService,
   );
 }
 
@@ -189,6 +197,79 @@ describe('create_edge', () => {
     );
 
     expect(result).toEqual(expect.objectContaining({ isError: true }));
+    expect(mockClient.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('create_edge with TRACKS', () => {
+  // A project the registry fixture has work-item types for.
+  const trackingProjectId = '00000000-0000-4000-8000-000000000002';
+  beforeEach(async () => {
+    goalTracksService = new GoalTracksService(
+      mockPrisma as any,
+      mockClient,
+      await createWarmWorkItemTypeRegistry(),
+    );
+  });
+
+  const params = {
+    sourceNodeId: SOURCE_NODE,
+    targetNodeId: TARGET_NODE,
+    type: 'TRACKS' as const,
+    reasoning: 'Needed for this goal',
+    authoringRootProof: AUTHORING_ROOT_PROOF,
+  };
+  const trackingEdge = () =>
+    makeEdge({ type: 'TRACKS', reasoning: params.reasoning });
+
+  function givenTarget(type: string) {
+    (mockPrisma.db.task.findFirst as jest.Mock).mockImplementation(
+      async ({ where }) =>
+        where.id === SOURCE_NODE
+          ? { id: SOURCE_NODE, type: 'GOAL', projectId: trackingProjectId }
+          : { id: TARGET_NODE, type, name: 'Work', status: 'ACTIVE' },
+    );
+  }
+
+  const createTracks = () =>
+    createProvider().createEdge(
+      params,
+      {} as any,
+      makeRequest({ projectId: trackingProjectId }),
+    );
+
+  it('adds eligible work to a goal', async () => {
+    givenTarget('STANDARD');
+    mockClient.list.mockResolvedValue({ content: [] });
+    mockClient.create.mockResolvedValue(trackingEdge());
+
+    expect(await createTracks()).toEqual(
+      expect.objectContaining({ id: EDGE_ID, type: 'TRACKS' }),
+    );
+    expect(mockClient.create).toHaveBeenCalledWith(
+      ORG_ID,
+      trackingProjectId,
+      expect.objectContaining({ type: 'TRACKS', reasoning: params.reasoning }),
+      'tok',
+    );
+  });
+
+  it('returns the existing link when the goal already tracks the work', async () => {
+    givenTarget('STANDARD');
+    mockClient.list.mockResolvedValue({ content: [trackingEdge()] });
+
+    expect(await createTracks()).toEqual(
+      expect.objectContaining({ id: EDGE_ID }),
+    );
+    expect(mockClient.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses work whose type a goal may not track', async () => {
+    givenTarget('GOAL');
+
+    expect(await createTracks()).toEqual(
+      expect.objectContaining({ isError: true }),
+    );
     expect(mockClient.create).not.toHaveBeenCalled();
   });
 });
@@ -421,6 +502,7 @@ describe('get_edges', () => {
       mockClient,
       ctxService,
       mockEntityRegistryService as any,
+      goalTracksService,
     );
   }
 

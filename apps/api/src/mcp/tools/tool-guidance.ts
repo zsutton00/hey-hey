@@ -750,8 +750,8 @@ function buildWorkItemGuidanceBody(
           '`parentTaskId`: when the new type requires a parent, set',
           '`parentTaskId` to the feature or task that structurally owns the',
           'new work, not to a goal-like tracking source that cannot have',
-          'children. Use `attach_to_goal` only when the target entity already',
-          'exists.',
+          'children. Use `create_edge` with type TRACKS only when the target',
+          'entity already exists.',
         ]
       : [];
 

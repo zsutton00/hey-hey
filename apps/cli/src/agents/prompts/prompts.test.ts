@@ -2324,10 +2324,8 @@ describe('buildEntityConversationPrompt', () => {
     expect(result).not.toContain('Goal Conversation Prompt (FEATURE, feature-77)');
     expect(result).not.toContain('Wire trackedEntities into payload (TASK, task-88)');
     expect(result).toContain('unified_search');
-    expect(result).toContain('attach_to_goal');
     expect(result).toContain('create_work_item');
     expect(result).toContain('NEVER pass this goal as `parentTaskId`');
-    expect(result).toContain('`create_edge` does not accept TRACKS');
     expect(result).toContain("recall it across all of this goal's conversations");
     expect(result).toContain('name it once; skip empty threads');
     expect(result).toMatchSnapshot();

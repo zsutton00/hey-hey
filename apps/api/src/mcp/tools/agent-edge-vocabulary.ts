@@ -62,8 +62,9 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
  * Edge types the OpenAPI contract carries but the agent surface deliberately
  * does NOT expose. Each is excluded for a distinct reason:
  *   - TESTED_BY — authored in reviewable Service relationship operations.
- *   - TRACKS — goal-scoped structural type validated at the attach boundary,
- *     not by raw edge authoring.
+ *   - TRACKS — a goal tracking work. It is not a generic relationship: only
+ *     `create_edge` offers it (see `CREATE_EDGE_TYPES`), through the goal
+ *     tracking eligibility checks.
  *   - PROPOSED_TOGETHER — symmetric, system-emitted co-authorship edge derived
  *     by the Graph service from approved proposals; read-only on the agent
  *     surface.
@@ -133,8 +134,19 @@ export const FREELY_AUTHORABLE_EDGE_TYPES = AGENT_EDGE_TYPES.filter(
   ...Exclude<AgentEdgeVocabType, 'SUPERSEDES'>[],
 ];
 
+/**
+ * What `create_edge` offers. TRACKS is added here and not to the freely
+ * authorable set, so `update_edge` and proposal edges cannot turn another link
+ * into a tracking link and skip its eligibility checks.
+ */
+export const CREATE_EDGE_TYPES = [
+  ...FREELY_AUTHORABLE_EDGE_TYPES,
+  'TRACKS',
+] as const satisfies readonly AgentEdgeType[];
+
 export const GET_EDGES_VISIBLE_EDGE_TYPES = [
   ...AGENT_EDGE_TYPES,
   'TESTED_BY',
+  'TRACKS',
   ...WORKFLOW_EDGE_TYPES,
 ] as const satisfies readonly AgentEdgeType[];

@@ -26,7 +26,7 @@ export const TOPOLOGY_AUTHORING_GUIDANCE = [
   '',
   'Proposal groups are for a real proposal-level enactment prerequisite that cannot be valid against live state until another member is enacted. Start the group before drafting members, use server-reserved CREATE identities in dependent references, maintain complete group-local all-of prerequisites, inspect the persisted authoring snapshot before finalization, and start a new group after the mutation set is frozen. Topic, parent, adjacency, shared message, target type, or approve-all convenience is not eligibility.',
   '',
-  'TRACKS attachments must use the central source-eligibility and target allow-list configuration. Attach a new item and its TRACKS relationship atomically through the compound create input; use attach_to_goal only for an already materialized target, and do not confuse the tracking source with structural parentage.',
+  'TRACKS attachments must use the central source-eligibility and target allow-list configuration. Attach a new item and its TRACKS relationship atomically through the compound create input; use create_edge with type TRACKS only for an already materialized target, and do not confuse the tracking source with structural parentage.',
   '',
   'Use structured edge fields for topology mutations; keep ordinary mentions and feature-reference prose separate from typed relationships. Preserve the existing supersede approval path, reference validation, graph ownership checks, and all other semantic validators.',
   '',

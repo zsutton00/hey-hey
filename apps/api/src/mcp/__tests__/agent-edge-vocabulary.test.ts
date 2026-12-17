@@ -70,6 +70,7 @@ describe('agent-edge-vocabulary partition', () => {
       'STANDARD',
       'SUPERSEDES',
       'TESTED_BY',
+      'TRACKS',
     ]);
   });
 
@@ -91,7 +92,7 @@ describe('agent-edge-vocabulary partition', () => {
 });
 
 describe('create_edge vocabulary contract', () => {
-  it("create_edge's type enum equals the freely-authorable subset", () => {
+  it("create_edge's type enum adds only TRACKS to the freely-authorable subset", () => {
     // The zod enum on create_edge's `type` parameter is the agent's only path
     // to authoring a raw edge. If it diverges from FREELY_AUTHORABLE_EDGE_TYPES,
     // the MCP surface has a hand-typed list that can rot — exactly what the
@@ -99,8 +100,11 @@ describe('create_edge vocabulary contract', () => {
     const typeField = createEdgeParameters.shape.type;
     const offered = (typeField._def as { values: readonly string[] }).values;
     expect([...offered].sort()).toEqual(
-      [...FREELY_AUTHORABLE_EDGE_TYPES].sort(),
+      [...FREELY_AUTHORABLE_EDGE_TYPES, 'TRACKS'].sort(),
     );
+    // update_edge uses the freely-authorable set, so it cannot turn another
+    // link into a tracking link and skip the eligibility checks.
+    expect(FREELY_AUTHORABLE_EDGE_TYPES).not.toContain('TRACKS');
   });
 
   it('create_edge does not offer SUPERSEDES', () => {

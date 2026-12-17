@@ -28,7 +28,6 @@ import { GetContextToolsProvider } from './tools/get-context-tools.provider';
 import { GetFeatureSyncContextToolsProvider } from './tools/get-feature-sync-context-tools.provider';
 import { ListFeaturesToolsProvider } from './tools/list-features-tools.provider';
 import { ListGoalsToolsProvider } from './tools/list-goals-tools.provider';
-import { GoalTracksToolsProvider } from './tools/goal-tracks-tools.provider';
 import { EdgeToolsProvider } from './tools/edge-tools.provider';
 import { GetFullEntityToolsProvider } from './tools/get-full-entity-tools.provider';
 import { ExternalRecordsApiModule } from '../modules/external-records/external-records-api.module';
@@ -81,7 +80,6 @@ import {
     GetFeatureSyncContextToolsProvider,
     ListFeaturesToolsProvider,
     ListGoalsToolsProvider,
-    GoalTracksToolsProvider,
     EdgeToolsProvider,
     GetFullEntityToolsProvider,
     GetEntityIdentitiesToolsProvider,
