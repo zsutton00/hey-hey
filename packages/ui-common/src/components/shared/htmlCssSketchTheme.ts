@@ -3,27 +3,14 @@ import { HTML_CSS_REPORT_THEME } from "./htmlCssReportTheme";
 const SKETCH_FONT =
   "data:font/woff2;base64,d09GMgABAAAAAApQAAoAAAAAE3gAAAn2AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-export const HTML_CSS_PRESENTATION_STYLES = ["modern", "sketch"] as const;
-export type HtmlCssPresentationStyle =
-  (typeof HTML_CSS_PRESENTATION_STYLES)[number];
-
-export const HTML_CSS_PRESENTATION_STYLE_LABELS: Record<
-  HtmlCssPresentationStyle,
-  string
-> = {
-  modern: "Modern",
-  sketch: "Sketch",
-};
-
 /**
- * Every host theme the isolated document can apply before authored CSS. Only
- * the presentation styles are user-selectable for work items; `report` is the
- * host theme for project report documents.
+ * Every host theme the isolated document can apply before authored CSS.
+ * Work-item mockups always use the default; `sketch` is for inline reply
+ * visuals and `report` for project report documents.
  */
-export type HtmlCssHostTheme = HtmlCssPresentationStyle | "report";
+export type HtmlCssHostTheme = "modern" | "sketch" | "report";
 
-export const DEFAULT_HTML_CSS_PRESENTATION_STYLE: HtmlCssPresentationStyle =
-  "modern";
+export const DEFAULT_HTML_CSS_PRESENTATION_STYLE: HtmlCssHostTheme = "modern";
 
 export const HTML_CSS_MODERN_THEME = `
 :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #172033; background: #f4f6fb; }
