@@ -32,6 +32,10 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "Hey Hey Help",
+      logo: { src: "./src/assets/heyhey-logo.svg", alt: "Hey Hey" },
+      favicon: "/heyhey-favicon.svg",
+      customCss: ["./src/styles/heyhey.css"],
+      components: { SiteTitle: "./src/components/SiteTitle.astro" },
       sidebar: corpus.roots.map(sidebarItem),
       markdown: {
         processedDirs: [

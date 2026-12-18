@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { SHOW_ME_HOW_ENABLED } from "../../../packages/ui-common/src/components/Help/helpFeatureFlags.ts";
 import {
   HEY_HEY_APP_PATH,
+  helpIndexMarkdown,
   loadHelpCorpus,
   publicHelpPath,
   toPublicMarkdown,
@@ -25,6 +26,27 @@ test("the public site lists the eight Help sections in order", () => {
       "Fix a problem",
     ],
   );
+});
+
+test("the welcome page introduces every section in order, linked to its landing with that landing's own summary", () => {
+  const markdown = helpIndexMarkdown(corpus);
+  const sectionLinks = [
+    ...markdown.matchAll(/^- \[([^\]]+)\]\(([^)]+)\)\n {2}(\S.*)$/gm),
+  ];
+
+  assert.deepEqual(
+    sectionLinks.map(([, title, href]) => [title, href]),
+    corpus.roots.map((root) => [root.node.title, publicHelpPath(root)]),
+  );
+  for (const [index, root] of corpus.roots.entries()) {
+    const summary = sectionLinks[index][3];
+    assert.ok(
+      root.node.body
+        .replace(/\s+/g, " ")
+        .includes(summary.replace(/\s+/g, " ")),
+      `${root.node.title} summary is not taken from its landing`,
+    );
+  }
 });
 
 test("each public page keeps its canonical article and follows the Help slug path", () => {

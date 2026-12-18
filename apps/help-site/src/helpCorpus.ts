@@ -180,9 +180,44 @@ export function toPublicMarkdown(
   return [body, ...demoAsides].join("\n\n");
 }
 
-/** Landing page body: the top of the tree in sibling order. */
+export const HELP_WELCOME_TITLE = "Welcome to Hey Hey Help";
+
+const HELP_WELCOME_INTRO = [
+  "Hey Hey turns what you know about your product into a living project that you and your agents build together. These pages explain how it works.",
+  "Here you can learn what each part of a project is for, follow step-by-step guides, and find a fix when something goes wrong. When you're done, you'll have a project shaped around your product, agents working on real tasks, and the confidence to review and ship what they produce.",
+  "New to Hey Hey? Start with **Getting started**. Otherwise, pick the section you need.",
+].join("\n\n");
+
+/**
+ * A section's one-line description is its landing's opening paragraph, so the
+ * welcome page stays in step as the landing is rewritten.
+ */
+function sectionSummary(root: HelpArticle, corpus: HelpCorpus): string | null {
+  const blocks = toPublicMarkdown(root, corpus)
+    .split(/\n\s*\n/)
+    .map((block) => block.trim());
+  const opening = blocks.find(
+    (block) => block.length > 0 && !/^(#|-|\*|\d+\.|:::|!\[|<)/.test(block),
+  );
+
+  return opening ? opening.replace(/\s*\n\s*/g, " ") : null;
+}
+
+/**
+ * Welcome page body: a greeting, then every section in sibling order with its
+ * summary. The list sits in a wrapper the site's stylesheet lays out as cards.
+ */
 export function helpIndexMarkdown(corpus: HelpCorpus): string {
-  return corpus.roots
-    .map((root) => `- [${root.node.title}](${publicHelpPath(root)})`)
-    .join("\n");
+  const sections = corpus.roots.map((root) => {
+    const link = `- [${root.node.title}](${publicHelpPath(root)})`;
+    const summary = sectionSummary(root, corpus);
+    return summary ? `${link}\n  ${summary}` : link;
+  });
+
+  return [
+    HELP_WELCOME_INTRO,
+    '<div class="hh-sections">',
+    sections.join("\n"),
+    "</div>",
+  ].join("\n\n");
 }
