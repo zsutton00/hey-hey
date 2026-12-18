@@ -49,7 +49,8 @@ export const useFollowOnSessionStart = ({
   logEvent: string;
   /** What identifies this window in every log line. */
   logContext: Record<string, unknown>;
-  onStarted: () => void;
+  /** Called once a session has started, before it opens. */
+  onStarted: (agentSessionId: string) => void;
 }): UseFollowOnSessionStartResult => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -88,7 +89,7 @@ export const useFollowOnSessionStart = ({
       agentSessionId: sessionId,
       conversationId: result.conversationId,
     });
-    onStarted();
+    onStarted(sessionId);
     navigate(
       pathService.agentSession({ projectId, agentSessionId: sessionId }),
     );

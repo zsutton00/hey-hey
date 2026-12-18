@@ -161,13 +161,15 @@ export interface FollowUpSessionDialogProps {
   linkedSessionIds: ReadonlyMap<string, string>;
   /** The computer the monitor runs on, for a Task with no known session. */
   monitorMachineId: string | null;
+  /** Called with the session once it has started; a failed start never calls it. */
+  onStarted: (agentSessionId: string) => void;
   onClose: () => void;
 }
 
 /**
  * Starts one Quick session about every selected follow-up, on one of their
  * source Tasks and where that Task's session worked. It changes no follow-up;
- * the person resolves them afterwards.
+ * the person resolves them afterwards, and the caller records the session.
  */
 export function FollowUpSessionDialog({
   organizationId,
@@ -176,6 +178,7 @@ export function FollowUpSessionDialog({
   followUps,
   linkedSessionIds,
   monitorMachineId,
+  onStarted,
   onClose,
 }: FollowUpSessionDialogProps) {
   const { t } = useTranslation();
@@ -313,6 +316,7 @@ export function FollowUpSessionDialog({
           notesHeading: t("followUpSession.notesHeading"),
         })
       }
+      onStarted={onStarted}
       onClose={onClose}
     />
   );

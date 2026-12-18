@@ -17,7 +17,8 @@ export interface SuggestionDecisionVariables {
   suggestionId: string;
   accepted: boolean;
   sourceConversationId: string;
-  sourceMessageId: string;
+  /** Omitted for a decision about a subject that is not a message. */
+  sourceMessageId?: string;
   metadata?: SuggestionDecisionMetadata;
 }
 
@@ -27,39 +28,42 @@ export interface UseSuggestionDecisionOptions {
   onSettled?: () => void;
 }
 
+/** Records one decision; the same type and id always name the same record. */
+export const recordSuggestionDecision = async ({
+  organizationId,
+  type,
+  suggestionId,
+  accepted,
+  sourceConversationId,
+  sourceMessageId,
+  metadata,
+}: SuggestionDecisionVariables): Promise<SuggestionDecisionResponseDto> => {
+  const request: SuggestionDecisionRequestDto = {
+    accepted,
+    sourceConversationId: toOpenApiConversationId(sourceConversationId),
+    ...(sourceMessageId
+      ? { sourceMessageId: toOpenApiMessageId(sourceMessageId) }
+      : {}),
+    metadata,
+  };
+
+  const response = await suggestionsClient.recordSuggestionDecision({
+    organizationId: organizationId,
+    type: type,
+    suggestionId: suggestionId,
+    suggestionDecisionRequestDto: request,
+  });
+
+  const decision = response.data?.data;
+  if (!decision) {
+    throw new Error("No suggestion decision returned from API");
+  }
+
+  return decision;
+};
+
 export const useSuggestionDecision = (
   options: UseSuggestionDecisionOptions = {},
 ) => {
-  const mutationFn = async ({
-    organizationId,
-    type,
-    suggestionId,
-    accepted,
-    sourceConversationId,
-    sourceMessageId,
-    metadata,
-  }: SuggestionDecisionVariables): Promise<SuggestionDecisionResponseDto> => {
-    const request: SuggestionDecisionRequestDto = {
-      accepted,
-      sourceConversationId: toOpenApiConversationId(sourceConversationId),
-      sourceMessageId: toOpenApiMessageId(sourceMessageId),
-      metadata,
-    };
-
-    const response = await suggestionsClient.recordSuggestionDecision({
-      organizationId: organizationId,
-      type: type,
-      suggestionId: suggestionId,
-      suggestionDecisionRequestDto: request,
-    });
-
-    const decision = response.data?.data;
-    if (!decision) {
-      throw new Error("No suggestion decision returned from API");
-    }
-
-    return decision;
-  };
-
-  return useMutation(mutationFn, options);
+  return useMutation(recordSuggestionDecision, options);
 };

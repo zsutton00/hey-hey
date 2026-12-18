@@ -16,6 +16,7 @@ import {
   Alert,
   AlertTitle,
   Box,
+  Button,
   CircularProgress,
   Paper,
   Stack,
@@ -71,6 +72,7 @@ import {
   type FollowUpWorkItemRequest,
 } from "./FollowUpWorkItemDialog";
 import { FollowUpSessionDialog } from "./FollowUpSessionDialog";
+import { useFollowUpDiscussions } from "./useFollowUpDiscussions";
 import { TaskMonitorInspectorView } from "./TaskMonitorInspectorView";
 import { RunProposalReviewDialog } from "./RunProposalReviewDialog";
 import { useRunProposals } from "./useRunProposals";
@@ -446,6 +448,17 @@ export const TaskMonitorWorkspace = ({
   });
   const coordinatorSession = usesCoordinator ? coordinator.session : null;
   const coordinatorConversationId = coordinatorSession?.conversationId?.trim();
+  const followUpDiscussions = useFollowUpDiscussions({
+    organizationId,
+    projectId,
+    monitorId,
+    monitor: {
+      kindLoaded: Boolean(monitorKind),
+      usesCoordinator,
+      sessionDate: monitorSessionDate,
+      conversationId: coordinatorConversationId || null,
+    },
+  });
   // A started monitor already runs on the machine its coordinator session was
   // bound to; the picker only decides where a monitor that has not started goes.
   const selectedMachineId = coordinatorSession?.machineId ?? pickedMachineId;
@@ -1125,6 +1138,37 @@ export const TaskMonitorWorkspace = ({
         {commandOutcome ? (
           <TaskMonitorCommandOutcomeAlert outcome={commandOutcome} />
         ) : null}
+        {followUpDiscussions.unsaved.map(({ key, agentSessionId }) => (
+          <Alert
+            key={key}
+            severity="error"
+            data-testid="follow-up-discussion-record-error"
+            data-agent-session-id={agentSessionId}
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-testid="follow-up-discussion-record-retry"
+                  onClick={() => followUpDiscussions.retry(key)}
+                >
+                  Try again
+                </Button>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-testid="follow-up-discussion-record-dismiss"
+                  onClick={() => followUpDiscussions.dismiss(key)}
+                >
+                  Dismiss
+                </Button>
+              </Stack>
+            }
+          >
+            A discussion started from follow-ups, but the follow-ups could not
+            be linked to it, so they will not show it.
+          </Alert>
+        ))}
         <Box
           data-testid="task-monitor-workspace-layout"
           sx={{
@@ -1423,6 +1467,7 @@ export const TaskMonitorWorkspace = ({
                   setWorkItemRequest({ type: "STANDARD", followUps: items }),
               }}
               onResolve={onResolveFollowUp}
+              discussionsFor={followUpDiscussions.discussionsFor}
               runProposals={runProposals}
               onReview={setReviewProposalId}
             />
@@ -1444,6 +1489,12 @@ export const TaskMonitorWorkspace = ({
             followUps={sessionFollowUps}
             linkedSessionIds={linkedSessionIds}
             monitorMachineId={selectedMachineId}
+            onStarted={(agentSessionId) =>
+              followUpDiscussions.record(
+                agentSessionId,
+                sessionFollowUps.map(({ id }) => id),
+              )
+            }
             onClose={() => setSessionFollowUps(null)}
           />
         )}

@@ -16,8 +16,27 @@ export interface ResolveWorkItemCoordinatorVariables {
 export type UseResolveWorkItemCoordinatorOptions =
   MutationOptions<ResolveWorkItemCoordinatorAgentSessionResponseDto>;
 
+/** Resolves, or creates, the canonical coordinator of a work item. */
+export const resolveWorkItemCoordinator = async ({
+  organizationId,
+  projectId,
+  body,
+}: ResolveWorkItemCoordinatorVariables): Promise<ResolveWorkItemCoordinatorAgentSessionResponseDto> => {
+  const response = await agentSessionsClient.resolveWorkItemCoordinator({
+    organizationId: organizationId,
+    projectId: projectId,
+    resolveWorkItemCoordinatorAgentSessionDto: body,
+  });
+  const payload = response.data?.data;
+  if (!payload) {
+    throw new Error("The platform did not return a Task Monitor coordinator.");
+  }
+
+  return payload;
+};
+
 export function useResolveWorkItemCoordinator(
-  options: UseResolveWorkItemCoordinatorOptions = {}
+  options: UseResolveWorkItemCoordinatorOptions = {},
 ) {
   const queryClient = useQueryClient();
 
@@ -26,23 +45,16 @@ export function useResolveWorkItemCoordinator(
     projectId,
     body,
   }: ResolveWorkItemCoordinatorVariables): Promise<ResolveWorkItemCoordinatorAgentSessionResponseDto> => {
-    const response = await agentSessionsClient.resolveWorkItemCoordinator({
-      organizationId: organizationId,
-      projectId: projectId,
-      resolveWorkItemCoordinatorAgentSessionDto: body,
+    const payload = await resolveWorkItemCoordinator({
+      organizationId,
+      projectId,
+      body,
     });
-    const payload = response.data?.data;
-    if (!payload) {
-      throw new Error(
-        "The platform did not return a Task Monitor coordinator."
-      );
-    }
-
     writeAgentSession(
       queryClient,
       organizationId,
       projectId,
-      payload.agentSession
+      payload.agentSession,
     );
 
     return payload;
