@@ -12,13 +12,21 @@ import {
 } from "@hey-hey/ui-common/api";
 import {
   buildDefaultSurfaceSelection,
+  isRuntimeAllowed,
+  monitorKindByKey,
+  reconcileSurfaceSelection,
+  supportsFastMode,
+  TASK_MONITOR_TYPE_KEY,
   useLaunchAgentSession,
   type AgentSessionLaunchBinding,
+  type RuntimeAllowlist,
+  type SurfaceSelection,
   useMachineResolution,
   useRuntimeModelCatalog,
 } from "@hey-hey/ui-common/components";
 import {
   useAgentSessionCurrentState,
+  useWorkItemTypeByKey,
   useConfirmTestFreshness,
   useLeafTestFreshness,
   useReportHistory,
@@ -40,6 +48,69 @@ export interface UseLeafTestRunOptions {
   taskName: string;
   preferredServiceIds: readonly string[];
 }
+
+/** The Task Monitor kind whose runtime limits apply to Test runs. */
+const TEST_MONITOR_KIND_KEY = "test";
+
+/** The runtime picked in the run dialog; empty until the catalog loads. */
+interface RuntimeChoice {
+  provider: SurfaceSelection["provider"] | null;
+  model: string | null;
+  reasoningEffort: SurfaceSelection["reasoningEffort"];
+  fastMode: boolean;
+}
+
+const EMPTY_CHOICE: RuntimeChoice = {
+  provider: null,
+  model: null,
+  reasoningEffort: null,
+  fastMode: false,
+};
+
+/**
+ * What a run launches with: the picked runtime, or the machine's default when
+ * nothing has been picked (the Test tab's Regenerate starts without the
+ * picker). Null while the catalog or limits load, or when the pick is not one
+ * Test runs allow. Fast mode is sent only where the model supports it.
+ */
+const resolveRuntime = (
+  ready: boolean,
+  choice: RuntimeChoice,
+  allowlist: RuntimeAllowlist | undefined,
+): SurfaceSelection | null => {
+  if (!ready) {
+    return null;
+  }
+
+  const picked =
+    choice.provider && choice.model
+      ? reconcileSurfaceSelection(
+          {
+            provider: choice.provider,
+            model: choice.model,
+            reasoningEffort: choice.reasoningEffort,
+            fastMode: choice.fastMode,
+          },
+          allowlist,
+        )
+      : buildDefaultSurfaceSelection(undefined, allowlist);
+  if (!picked) {
+    return null;
+  }
+  if (
+    allowlist &&
+    !isRuntimeAllowed(picked.provider, picked.reasoningEffort, allowlist)
+  ) {
+    return null;
+  }
+
+  return {
+    ...picked,
+    fastMode: supportsFastMode(picked.provider, picked.model)
+      ? (picked.fastMode ?? false)
+      : undefined,
+  };
+};
 
 /** Whether a comparison leaves the Test or its script behind. */
 export const isBehind = (comparison: TestRunFreshness): boolean =>
@@ -86,8 +157,72 @@ export function useLeafTestRun({
     [organizationId, projectId, machineId],
   );
   const catalog = useRuntimeModelCatalog(source);
-  const runtime =
-    catalog.status === "ready" ? buildDefaultSurfaceSelection() : null;
+
+  // Test runs offer only what the project's Test monitor kind allows.
+  const monitorType = useWorkItemTypeByKey(
+    organizationId,
+    projectId,
+    TASK_MONITOR_TYPE_KEY,
+  );
+  const testKind = monitorKindByKey(
+    monitorType.workItemTypeDefinition?.capabilities?.monitorKinds,
+    TEST_MONITOR_KIND_KEY,
+  );
+  const limitsSettled = monitorType.isFetched || Boolean(monitorType.error);
+  const limitsMissing = limitsSettled && !testKind;
+  useEffect(() => {
+    if (!limitsMissing) {
+      return;
+    }
+    console.warn(
+      "Test run offers every runtime: the Test monitor kind's limits are unavailable",
+      monitorType.error
+        ? { cause: monitorType.error.message }
+        : {
+            cause: `${TASK_MONITOR_TYPE_KEY} type has no "${TEST_MONITOR_KIND_KEY}" kind`,
+          },
+    );
+  }, [limitsMissing, monitorType.error]);
+
+  // Empty until the picker adopts the machine's default; not remembered.
+  const [selection, setSelection] = useState<RuntimeChoice>(EMPTY_CHOICE);
+  const handleProviderChange = useCallback(
+    (provider: RuntimeChoice["provider"]) =>
+      setSelection((current) => ({ ...current, provider })),
+    [],
+  );
+  const handleModelChange = useCallback(
+    (model: string) => setSelection((current) => ({ ...current, model })),
+    [],
+  );
+  const handleReasoningEffortChange = useCallback(
+    (reasoningEffort: RuntimeChoice["reasoningEffort"]) =>
+      setSelection((current) => ({ ...current, reasoningEffort })),
+    [],
+  );
+  const handleFastModeChange = useCallback(
+    (fastMode: boolean) =>
+      setSelection((current) => ({ ...current, fastMode })),
+    [],
+  );
+  const runtime = resolveRuntime(
+    catalog.status === "ready" && limitsSettled,
+    selection,
+    testKind,
+  );
+  const runtimeChoice = {
+    catalogSource: source,
+    runtimeAllowlist: testKind,
+    provider: selection.provider,
+    model: selection.model,
+    reasoningEffort: selection.reasoningEffort,
+    fastMode: selection.fastMode,
+    onProviderChange: handleProviderChange,
+    onModelChange: handleModelChange,
+    onReasoningEffortChange: handleReasoningEffortChange,
+    onFastModeChange: handleFastModeChange,
+    limitsLoading: !limitsSettled,
+  };
   const { services, isLoading: servicesLoading } = useServices(organizationId, {
     projectId,
     status: "ACTIVE",
@@ -176,6 +311,9 @@ export function useLeafTestRun({
           ...(runtime.reasoningEffort
             ? { reasoningEffort: runtime.reasoningEffort }
             : {}),
+          ...(runtime.fastMode === undefined
+            ? {}
+            : { fastMode: runtime.fastMode }),
           config: {
             type: AgentSessionConfigV2TypeEnum.CodingSession,
             version: AgentSessionConfigV2VersionEnum.V2,
@@ -183,6 +321,9 @@ export function useLeafTestRun({
             ...(runtime.reasoningEffort
               ? { effort: runtime.reasoningEffort }
               : {}),
+            ...(runtime.fastMode === undefined
+              ? {}
+              : { fastMode: runtime.fastMode }),
           },
         },
         conversation: {
@@ -342,7 +483,11 @@ export function useLeafTestRun({
     void handleRun("regenerate", reviewed.revision);
   };
 
-  const openDialog = useCallback(() => setDialogOpen(true), []);
+  // Each opening starts again from the machine's default.
+  const openDialog = useCallback(() => {
+    setSelection(EMPTY_CHOICE);
+    setDialogOpen(true);
+  }, []);
   const closeDialog = () => {
     if (launching) {
       return;
@@ -351,15 +496,11 @@ export function useLeafTestRun({
     setBehind(undefined);
   };
 
-  /** Why Run cannot start now, or null when it can. */
+  /** Why Run cannot start now when the runtime picker cannot say it. */
   const unavailableReason: string | null =
     machine.isReady && !machine.executionReadyMachines.length
       ? t("testRun.machineUnavailable")
-      : catalog.status === "error"
-        ? catalog.error
-        : catalog.status === "ready" && !runtime
-          ? t("testRun.runtimeUnavailable")
-          : null;
+      : null;
 
   return {
     // run dialog
@@ -375,7 +516,7 @@ export function useLeafTestRun({
     unavailableReason,
     machine,
     machineId,
-    catalog,
+    runtimeChoice,
     runtime,
     binding,
     sessionId,

@@ -157,7 +157,9 @@ export const en = {
     "Could not check whether this run saved a Test report.",
   "testRun.machine": "Machine",
   "testRun.machineUnavailable": "Connect a machine to run this Test.",
-  "testRun.runtimeUnavailable": "This machine has no available agent runtime.",
+  "testRun.runsWith": "Runs with",
+  "testRun.runsWithNote":
+    "Starts on this machine's default. Change it before running if you want a different agent.",
   "testRun.guidance": "Run guidance (optional)",
   "testRun.start": "Run",
   "testRun.checkBeforeRun": "Check before running",

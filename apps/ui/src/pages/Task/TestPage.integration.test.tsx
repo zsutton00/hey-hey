@@ -14,13 +14,18 @@ import {
 } from "@hey-hey/contracts/api";
 import {
   ActionsCapsuleProvider,
+  buildDefaultSurfaceSelection,
+  resetCapabilityCatalogForTests,
+  setCapabilityCatalogForTests,
   useActionsCapsule,
   type AgentSessionLaunchBinding,
 } from "@hey-hey/ui-common/components";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { triageCatalog } from "../../test/openItemsTriageStart";
 import { TaskPageView, type TaskPageViewProps } from "./TaskPageView";
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   suiteRuns: vi.fn(),
   statusChange: vi.fn(),
   readServiceNeeds: vi.fn(),
+  monitorType: vi.fn(),
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -143,8 +149,6 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
     executionReadyMachines: [{ machineId: "local-cli" }],
     isReady: true,
   }),
-  useRuntimeModelCatalog: () => ({ status: "ready" }),
-  buildDefaultSurfaceSelection: () => ({ provider: "codex", model: "model" }),
   useItemMonitorKinds: () => [{ key: "TEST" }],
   useMonitorStart: mocks.monitorStart,
   useSuiteTestResult: mocks.suiteResult,
@@ -170,6 +174,7 @@ vi.mock("@hey-hey/ui-common/data", () => ({
     isLoading: false,
   }),
   useWorkItems: mocks.workItems,
+  useWorkItemTypeByKey: mocks.monitorType,
 }));
 
 vi.mock("@hey-hey/ui-common/context", async (importOriginal) => ({
@@ -256,6 +261,41 @@ const standardType = {
   role: WorkItemTypeRole.WorkItem,
   statuses: [{ key: "ACTIVE" }, { key: "BACKLOG" }],
 } as unknown as WorkItemTypeDefinitionDto;
+
+/** The project's Test monitor kind, as its TASK_MONITOR type declares it. */
+const testMonitorKind = (allowedRuntimeProviders: string[]) => ({
+  workItemTypeDefinition: {
+    capabilities: {
+      monitorKinds: [
+        {
+          key: "test",
+          allowedRuntimeProviders,
+          allowedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+        },
+      ],
+    },
+  },
+  isFetched: true,
+  error: null,
+});
+
+const RUNTIME = "test-run-runtime";
+
+/** Picks one runtime field in the run dialog's picker. */
+const choose = async (
+  field: "provider" | "model" | "effort",
+  option: string,
+) => {
+  const control = await screen.findByTestId(`${RUNTIME}-${field}-select`);
+  await userEvent.click(within(control).getByRole("combobox"));
+  await userEvent.click(
+    await screen.findByTestId(`${RUNTIME}-${field}-option-${option}`),
+  );
+};
+
+/** The runtime the run was launched with. */
+const launchedRuntime = () =>
+  (mocks.launch.mock.calls[0]?.[1] as AgentSessionLaunchBinding).runtime;
 
 const workItem = (overrides: Partial<TaskResponseDto>): TaskResponseDto =>
   ({
@@ -418,6 +458,12 @@ const openTab = (value: string) =>
 describe("Test and suite pages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    resetCapabilityCatalogForTests();
+    setCapabilityCatalogForTests(triageCatalog);
+    mocks.monitorType.mockReturnValue(
+      testMonitorKind(["claude", "codex", "opencode", "antigravity"]),
+    );
     // The Test checks work on `web`, which `e2e` is recorded as testing.
     mocks.readServiceNeeds.mockResolvedValue({
       underTest: ["web"],
@@ -520,9 +566,15 @@ describe("Test and suite pages", () => {
       await screen.findByRole("button", { name: "testPage.run" }),
     );
     const dialog = await screen.findByTestId("test-run-dialog");
-    fireEvent.change(within(dialog).getByRole("textbox"), {
-      target: { value: "Use the staging app." },
-    });
+    await screen.findByTestId(`${RUNTIME}-catalog-ready`);
+    fireEvent.change(
+      within(dialog)
+        .getByTestId("test-run-guidance")
+        .querySelector("textarea")!,
+      {
+        target: { value: "Use the staging app." },
+      },
+    );
     fireEvent.click(within(dialog).getByTestId("test-run-start"));
 
     await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
@@ -539,6 +591,13 @@ describe("Test and suite pages", () => {
     expect(launched.session).toMatchObject({
       serviceIds: ["e2e", "web"],
       launchServiceId: "e2e",
+    });
+    // Nothing was changed, so the run uses the machine's default runtime.
+    const machineDefault = buildDefaultSurfaceSelection()!;
+    expect(launched.runtime).toMatchObject({
+      provider: machineDefault.provider,
+      model: machineDefault.model,
+      reasoningEffort: machineDefault.reasoningEffort,
     });
     await waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith(
@@ -589,6 +648,101 @@ describe("Test and suite pages", () => {
     expect(binding.start.payload("", "conversation")).toMatchObject({
       testRun: { acceptedFreshnessRevision: "v2" },
     });
+  });
+
+  it("runs the leaf with the provider, model and effort the person picks", async () => {
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    await choose("provider", "codex");
+    await choose("model", "gpt-6-luna");
+    await choose("effort", "high");
+    fireEvent.click(screen.getByTestId("test-run-start"));
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    expect(launchedRuntime()).toMatchObject({
+      provider: "codex",
+      model: "gpt-6-luna",
+      reasoningEffort: "high",
+      fastMode: false,
+      config: { model: "gpt-6-luna", effort: "high" },
+    });
+  });
+
+  it.each([
+    ["test-run-anyway", undefined],
+    ["test-run-regenerate", "REGENERATE"],
+  ])(
+    "keeps the picked runtime and guidance through the check before running (%s)",
+    async (button, scriptAction) => {
+      const behind = {
+        revision: "v2",
+        changedItems: [],
+        scriptState: "OLDER",
+        scriptVersion: "2026-11-01T00:00:00.000Z",
+        scriptPath: "tests/checkout.spec.ts",
+        scriptCommit: "4f2a91c",
+      };
+      mocks.leafFreshness.mockReturnValue({ data: behind, refetch: vi.fn() });
+      mocks.freshness.mockResolvedValue(behind);
+      view(workItem({ isTestSuite: false }));
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "testPage.run" }),
+      );
+      await choose("provider", "codex");
+      await choose("model", "gpt-6-sol");
+      await choose("effort", "low");
+      fireEvent.change(
+        screen.getByTestId("test-run-guidance").querySelector("textarea")!,
+        { target: { value: "Use the staging app." } },
+      );
+      fireEvent.click(screen.getByTestId("test-run-start"));
+      await screen.findByTestId("test-run-freshness-check");
+      expect(mocks.launch).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId(button));
+      await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+      expect(launchedRuntime()).toMatchObject({
+        provider: "codex",
+        model: "gpt-6-sol",
+        reasoningEffort: "low",
+      });
+      const [request] = mocks.launch.mock.calls[0];
+      expect(request.prompt).toBe("Use the staging app.");
+      const [binding] = mocks.launcher.mock.calls.at(-1) as [
+        AgentSessionLaunchBinding,
+      ];
+      expect(binding.start.payload(request.prompt, "conversation")).toEqual({
+        promptType: "test_runner",
+        testRun: {
+          targetItemId: "checkout",
+          acceptedFreshnessRevision: "v2",
+          guidance: "Use the staging app.",
+          ...(scriptAction ? { scriptAction } : {}),
+        },
+      });
+    },
+  );
+
+  it("offers only the providers the project's Test monitor kind allows", async () => {
+    mocks.monitorType.mockReturnValue(testMonitorKind(["claude", "codex"]));
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    const control = await screen.findByTestId(`${RUNTIME}-provider-select`);
+    await userEvent.click(within(control).getByRole("combobox"));
+
+    expect(
+      await screen.findByTestId(`${RUNTIME}-provider-option-codex`),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId(`${RUNTIME}-provider-option-opencode`),
+    ).toBeNull();
   });
 
   it("lists a leaf's past runs newest first on its Runs tab, or says it has not run", () => {

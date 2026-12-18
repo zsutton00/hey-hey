@@ -2,6 +2,7 @@ export { TaskMonitor } from "./TaskMonitor";
 export { MonitorStartEntry } from "./MonitorStartEntry";
 export type { MonitorStartEntryProps } from "./MonitorStartEntry";
 export { useItemMonitorKinds, useMonitorStart } from "./useMonitorStart";
+export { monitorKindByKey, TASK_MONITOR_TYPE_KEY } from "./useMonitorKind";
 export type {
   MonitorStartItem,
   UseMonitorStartOptions,

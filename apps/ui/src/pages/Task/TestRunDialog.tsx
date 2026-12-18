@@ -11,12 +11,12 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { CatalogUnavailableAlert } from "@hey-hey/ui-common/components";
 import { WebPathService } from "@hey-hey/ui-common/services";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { LeafTestRunState } from "./useLeafTestRun";
 import { TestReviewButtons } from "./TestReviewButtons";
+import { TestRunRuntimeChoice } from "./TestRunRuntimeChoice";
 
 interface TestRunDialogProps {
   projectId: string;
@@ -93,15 +93,10 @@ export function TestRunDialog({
                 ))}
               </TextField>
             )}
-            {run.catalog.status === "error" ? (
-              <CatalogUnavailableAlert
-                testIdPrefix="test-run"
-                error={run.catalog.error}
-              />
+            {run.unavailableReason ? (
+              <Typography variant="body2">{run.unavailableReason}</Typography>
             ) : (
-              run.unavailableReason && (
-                <Typography variant="body2">{run.unavailableReason}</Typography>
-              )
+              <TestRunRuntimeChoice run={run} />
             )}
             <TextField
               multiline
