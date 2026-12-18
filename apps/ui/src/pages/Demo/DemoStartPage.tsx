@@ -52,7 +52,7 @@ const SETUP_STARTED: DemoSandboxSetupProgressDto = {
 };
 
 const projectWelcomePath = (projectId: string): string =>
-  `/projects/${projectId}?tab=help&helpSubTab=welcome`;
+  `/projects/${projectId}?tab=help&helpSubTab=getting-started`;
 
 const isUnavailableFailure = (failure: DemoSandboxProvisionFailure): boolean =>
   failure === "AT_CAPACITY" || failure === "DISABLED";

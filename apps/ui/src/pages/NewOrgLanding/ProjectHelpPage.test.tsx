@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,7 +9,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ProjectConfigVersionEnum,
@@ -92,20 +94,53 @@ const setCompactViewport = (matches: boolean): void => {
   });
 };
 
+let intersect: ((isIntersecting: boolean) => void) | undefined;
+
+class ControlledIntersectionObserver {
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    intersect = (isIntersecting) =>
+      this.callback(
+        [{ isIntersecting } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {
+    intersect = undefined;
+  }
+}
+
 const renderPage = ({
   searchParams = "",
+  hash = "",
   onUrlUpdate = vi.fn(),
 }: {
   searchParams?: string;
+  hash?: string;
   onUrlUpdate?: ReturnType<typeof vi.fn>;
 } = {}) => {
   render(
-    <NuqsTestingAdapter searchParams={searchParams} onUrlUpdate={onUrlUpdate}>
-      <ProjectHelpPage organizationId="organization-1" projectId="project-1" />
-    </NuqsTestingAdapter>,
+    <MemoryRouter
+      initialEntries={[`/projects/project-1${searchParams}${hash}`]}
+    >
+      <NuqsTestingAdapter searchParams={searchParams} onUrlUpdate={onUrlUpdate}>
+        <ProjectHelpPage
+          organizationId="organization-1"
+          projectId="project-1"
+        />
+      </NuqsTestingAdapter>
+    </MemoryRouter>,
   );
 
   return { onUrlUpdate };
+};
+
+const selectedExistingWork = {
+  config: {
+    version: ProjectConfigVersionEnum.NUMBER_1,
+    existingWorkIntent: ProjectExistingWorkIntent.Selected,
+  },
 };
 
 describe("ProjectHelpPage", () => {
@@ -116,43 +151,59 @@ describe("ProjectHelpPage", () => {
     mocks.project = null;
     mocks.deepHelpView.mockReset();
     mocks.introHelpView.mockReset();
+    vi.stubGlobal("IntersectionObserver", ControlledIntersectionObserver);
+    Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it("renders the ordered desktop subtabs and defaults to Welcome", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("renders Getting started and Help, defaulting to the setup steps followed by the guide", () => {
     renderPage();
 
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Welcome", "Your First Project", "Help"]);
-    expect(screen.getByTestId("intro-help-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("deep-help-view")).not.toBeInTheDocument();
-    expect(screen.getByTestId("help-provider")).toContainElement(
-      screen.getByTestId("intro-help-view"),
-    );
+    ).toEqual(["Getting started", "Help"]);
     expect(mockUseHelpCapabilities).toHaveBeenCalledWith(
       "organization-1",
       "project-1",
     );
-    expect(mocks.deepHelpView).not.toHaveBeenCalled();
     expect(mocks.introHelpView).toHaveBeenCalledWith({ variant: "generic" });
+
+    const intro = screen.getByTestId("intro-help-view");
+    const guide = screen.getByTestId("getting-started-guide");
+    expect(screen.getByTestId("help-provider")).toContainElement(intro);
+    expect(
+      intro.compareDocumentPosition(guide) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(guide).getByTestId("deep-help-view")).toHaveAttribute(
+      "data-root-section",
+      "getting-started",
+    );
   });
 
-  it("renders the existing-work Welcome variant from direct URL state", () => {
-    mocks.project = {
-      config: {
-        version: ProjectConfigVersionEnum.NUMBER_1,
-        existingWorkIntent: ProjectExistingWorkIntent.Selected,
-      },
-    };
+  it("normalizes an invalid URL selection to Getting started", () => {
+    renderPage({ searchParams: "?helpSubTab=first-project" });
 
-    renderPage({ searchParams: "?helpSubTab=welcome" });
-
-    expect(screen.getByTestId("intro-help-view")).toHaveAttribute(
-      "data-variant",
-      "existing-work",
+    expect(screen.getByTestId("intro-help-view")).toBeInTheDocument();
+    expect(screen.getByTestId("deep-help-view")).toHaveAttribute(
+      "data-root-section",
+      "getting-started",
     );
+  });
+
+  it("shows the existing-work setup steps and hides Your features are ready from the guide", () => {
+    mocks.project = selectedExistingWork;
+
+    renderPage({ searchParams: "?helpSubTab=getting-started" });
+
     expect(mocks.introHelpView).toHaveBeenCalledWith({
       variant: "existing-work",
+    });
+    expect(mocks.deepHelpView).toHaveBeenCalledWith({
+      excludedTopicIds: ["features-ready"],
+      rootSection: "getting-started",
     });
   });
 
@@ -172,7 +223,6 @@ describe("ProjectHelpPage", () => {
         existingWorkIntent: ProjectExistingWorkIntent.Unanswered,
       },
     ],
-    ["missing intent", { version: ProjectConfigVersionEnum.NUMBER_1 }],
     [
       "unsupported legacy config",
       {
@@ -180,95 +230,16 @@ describe("ProjectHelpPage", () => {
         existingWorkIntent: ProjectExistingWorkIntent.Selected,
       },
     ],
-  ])("keeps the generic Welcome variant for %s", (_label, config) => {
+  ])("keeps generic guidance for %s", (_label, config) => {
     mocks.project = { config };
 
-    renderPage({ searchParams: "?helpSubTab=welcome" });
+    renderPage();
 
     expect(mocks.introHelpView).toHaveBeenCalledWith({ variant: "generic" });
-  });
-
-  it("hides feature-ready guidance for explicit selected existing-work intent", () => {
-    mocks.project = {
-      config: {
-        version: ProjectConfigVersionEnum.NUMBER_1,
-        existingWorkIntent: ProjectExistingWorkIntent.Selected,
-      },
-    };
-
-    renderPage({ searchParams: "?helpSubTab=help" });
-
-    expect(mocks.deepHelpView).toHaveBeenCalledWith({
-      excludedTopicIds: ["features-ready"],
-      rootSection: "help",
-    });
-  });
-
-  it.each([
-    ["declined", ProjectExistingWorkIntent.Declined],
-    ["unanswered", ProjectExistingWorkIntent.Unanswered],
-  ])("keeps generic guidance for %s existing-work intent", (_label, intent) => {
-    mocks.project = {
-      config: {
-        version: ProjectConfigVersionEnum.NUMBER_1,
-        existingWorkIntent: intent,
-      },
-    };
-
-    renderPage({ searchParams: "?helpSubTab=help" });
-
     expect(mocks.deepHelpView).toHaveBeenCalledWith({
       excludedTopicIds: undefined,
-      rootSection: "help",
+      rootSection: "getting-started",
     });
-  });
-
-  it("keeps generic guidance for unsupported legacy config", () => {
-    mocks.project = {
-      config: {
-        version: 0,
-        existingWorkIntent: ProjectExistingWorkIntent.Selected,
-      },
-    };
-
-    renderPage({ searchParams: "?helpSubTab=help" });
-
-    expect(mocks.deepHelpView).toHaveBeenCalledWith({
-      excludedTopicIds: undefined,
-      rootSection: "help",
-    });
-  });
-
-  it("pushes selection into isolated Help URL state and renders the guided API collection", async () => {
-    const user = userEvent.setup();
-    const { onUrlUpdate } = renderPage();
-
-    await user.click(
-      screen.getByRole("button", { name: "Your First Project" }),
-    );
-
-    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledOnce());
-    const update = onUrlUpdate.mock.calls[0][0];
-    expect(update.searchParams.get("helpSubTab")).toBe("first-project");
-    expect(update.options.history).toBe("push");
-    expect(screen.getByTestId("deep-help-view")).toHaveAttribute(
-      "data-root-section",
-      "first-project",
-    );
-    expect(screen.getByTestId("help-provider")).toContainElement(
-      screen.getByTestId("deep-help-view"),
-    );
-  });
-
-  it("records the guide as opened only for the project whose guide is displayed", async () => {
-    renderPage({ searchParams: "?helpSubTab=first-project" });
-
-    await waitFor(() => expect(isProjectGuideOpened("project-1")).toBe(true));
-    expect(isProjectGuideOpened("project-2")).toBe(false);
-    expect(screen.getByTestId("deep-help-view")).toHaveAttribute(
-      "data-root-section",
-      "first-project",
-    );
   });
 
   it("restores the Help library directly from URL state", () => {
@@ -281,20 +252,59 @@ describe("ProjectHelpPage", () => {
     expect(screen.queryByTestId("intro-help-view")).not.toBeInTheDocument();
   });
 
-  it("normalizes an invalid URL selection to Welcome", () => {
-    renderPage({ searchParams: "?helpSubTab=unknown" });
+  it("pushes selection into isolated Help URL state", async () => {
+    const user = userEvent.setup();
+    const { onUrlUpdate } = renderPage();
 
-    expect(screen.getByTestId("intro-help-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("deep-help-view")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Help" }));
+
+    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledOnce());
+    const update = onUrlUpdate.mock.calls[0][0];
+    expect(update.searchParams.get("helpSubTab")).toBe("help");
+    expect(update.options.history).toBe("push");
+    expect(screen.getByTestId("deep-help-view")).toHaveAttribute(
+      "data-root-section",
+      "help",
+    );
   });
 
-  it("presents every ordered selection through the mobile dropdown", async () => {
+  it("records the guide as read when it scrolls into view, not when the subtab opens", () => {
+    renderPage();
+
+    expect(isProjectGuideOpened("project-1")).toBe(false);
+
+    act(() => intersect?.(false));
+    expect(isProjectGuideOpened("project-1")).toBe(false);
+
+    act(() => intersect?.(true));
+    expect(isProjectGuideOpened("project-1")).toBe(true);
+    expect(isProjectGuideOpened("project-2")).toBe(false);
+  });
+
+  it("scrolls to the guide and records it as read when a link to the guide is followed", () => {
+    renderPage({
+      searchParams: "?helpSubTab=getting-started",
+      hash: "#getting-started-guide",
+    });
+
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(isProjectGuideOpened("project-1")).toBe(true);
+  });
+
+  it("does not record the guide as read from the Help subtab", () => {
+    renderPage({ searchParams: "?helpSubTab=help" });
+
+    expect(intersect).toBeUndefined();
+    expect(isProjectGuideOpened("project-1")).toBe(false);
+  });
+
+  it("presents both selections through the mobile dropdown", async () => {
     const user = userEvent.setup();
     setCompactViewport(true);
     const { onUrlUpdate } = renderPage();
 
     const dropdown = screen.getByRole("combobox", { name: "Select view" });
-    expect(dropdown).toHaveTextContent("Welcome");
+    expect(dropdown).toHaveTextContent("Getting started");
     fireEvent.mouseDown(dropdown);
 
     const listbox = screen.getByRole("listbox");
@@ -302,15 +312,11 @@ describe("ProjectHelpPage", () => {
       within(listbox)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Welcome", "Your First Project", "Help"]);
+    ).toEqual(["Getting started", "Help"]);
 
     await user.click(within(listbox).getByRole("option", { name: "Help" }));
     await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledOnce());
     expect(onUrlUpdate.mock.calls[0][0].searchParams.get("helpSubTab")).toBe(
-      "help",
-    );
-    expect(screen.getByTestId("deep-help-view")).toHaveAttribute(
-      "data-root-section",
       "help",
     );
   });

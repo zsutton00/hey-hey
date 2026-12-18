@@ -3,12 +3,17 @@ import React from "react";
 
 import { useHelpNode } from "../../data/hooks";
 import type { HelpFeatureRecord } from "./helpCapabilities";
-import type { HelpTopicListItem } from "./helpContentSource";
+import {
+  withoutLinksToHiddenTopics,
+  type HelpTopicListItem,
+} from "./helpContentSource";
 import { HelpScenarioCard } from "./HelpScenarioCard";
 import { getHelpTopicAnchorId } from "./HelpTableOfContents";
 
 export interface HelpTopicCardProps {
   topic: HelpTopicListItem;
+  /** Anchor ids of the topics rendered alongside this one. */
+  shownTopicAnchorIds: ReadonlySet<string>;
   features?: readonly HelpFeatureRecord[];
   demo?: React.ReactNode;
 }
@@ -69,6 +74,7 @@ const FailedTopicContent: React.FC<{
 
 export const HelpTopicCard: React.FC<HelpTopicCardProps> = ({
   topic,
+  shownTopicAnchorIds,
   features,
   demo,
 }) => {
@@ -83,7 +89,10 @@ export const HelpTopicCard: React.FC<HelpTopicCardProps> = ({
         ...topic.scenario,
         id: persistedNode.id,
         title: persistedNode.title,
-        deepContent: persistedNode.body,
+        deepContent: withoutLinksToHiddenTopics(
+          persistedNode.body,
+          shownTopicAnchorIds,
+        ),
       }
     : topic.scenario;
 

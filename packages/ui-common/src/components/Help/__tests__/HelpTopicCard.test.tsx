@@ -54,7 +54,7 @@ const node: HelpNodeWithBody = {
 };
 
 const helpNodeReturn = (
-  overrides: Partial<UseHelpNodeReturn> = {}
+  overrides: Partial<UseHelpNodeReturn> = {},
 ): UseHelpNodeReturn => ({
   data: node,
   isLoading: false,
@@ -74,53 +74,53 @@ describe("HelpTopicCard", () => {
   });
 
   it("reads the exact topic key and renders the persisted Markdown body", () => {
-    render(<HelpTopicCard topic={topic} />);
+    render(<HelpTopicCard topic={topic} shownTopicAnchorIds={new Set()} />);
 
     expect(mockedUseHelpNode).toHaveBeenCalledWith("security/recovery");
     expect(
-      screen.getByRole("heading", { name: "Recovery" })
+      screen.getByRole("heading", { name: "Recovery" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Keep the data boundary explicit\./)
+      screen.getByText(/Keep the data boundary explicit\./),
     ).toBeInTheDocument();
     expect(screen.getByText(/heyhey verify/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Read more" })).toHaveAttribute(
       "href",
-      "https://example.com/recovery"
+      "https://example.com/recovery",
     );
     expect(screen.getByText("Unsafe").closest("a")).toHaveAttribute("href", "");
     expect(screen.getByRole("img", { name: "Guide diagram" })).toHaveAttribute(
       "src",
-      expect.stringContaining("/help/assets/agent-bridge-overview.svg")
+      expect.stringContaining("/help/assets/agent-bridge-overview.svg"),
     );
     expect(
-      screen.queryByText("Stale static security guidance must not render.")
+      screen.queryByText("Stale static security guidance must not render."),
     ).toBeNull();
   });
 
   it("renders an explicit loading state without a body fallback", () => {
     mockedUseHelpNode.mockReturnValue(
-      helpNodeReturn({ data: null, isFetched: false, isLoading: true })
+      helpNodeReturn({ data: null, isFetched: false, isLoading: true }),
     );
 
-    render(<HelpTopicCard topic={topic} />);
+    render(<HelpTopicCard topic={topic} shownTopicAnchorIds={new Set()} />);
 
     expect(screen.getByTestId("help-topic-loading-state")).toBeInTheDocument();
     expect(
-      screen.queryByText("Stale static security guidance must not render.")
+      screen.queryByText("Stale static security guidance must not render."),
     ).toBeNull();
   });
 
   it("renders unavailable and retry states when the node has no data", () => {
     const refetch = vi.fn(async () => null);
     mockedUseHelpNode.mockReturnValue(
-      helpNodeReturn({ data: null, isFetched: true, refetch })
+      helpNodeReturn({ data: null, isFetched: true, refetch }),
     );
 
-    render(<HelpTopicCard topic={topic} />);
+    render(<HelpTopicCard topic={topic} shownTopicAnchorIds={new Set()} />);
 
     expect(
-      screen.getByTestId("help-topic-unavailable-state")
+      screen.getByTestId("help-topic-unavailable-state"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("help-topic-retry-button"));
     expect(refetch).toHaveBeenCalledTimes(1);
@@ -134,10 +134,10 @@ describe("HelpTopicCard", () => {
         error: new Error("read failed"),
         isReady: false,
         refetch,
-      })
+      }),
     );
 
-    render(<HelpTopicCard topic={topic} />);
+    render(<HelpTopicCard topic={topic} shownTopicAnchorIds={new Set()} />);
 
     expect(screen.getByTestId("help-topic-error-state")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("help-topic-retry-button"));

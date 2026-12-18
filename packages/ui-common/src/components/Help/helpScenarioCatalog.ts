@@ -236,10 +236,10 @@ const SCENARIO_ENTRIES: Record<HelpScenarioId, HelpScenarioEntry> = {
   },
   "read-first-project": {
     id: "read-first-project",
-    title: "Read the Your First Project guide",
-    titleEmphasis: "Your First Project",
+    title: "Read the Getting started guide",
+    titleEmphasis: "Getting started",
     summary:
-      "Learn how to shape your feature tree, turn questions into tasks and plans, choose a coding-session mode, and build shared understanding.",
+      "Learn how to shape your feature tree, turn questions into tasks and plans, choose a coding-session mode, build shared understanding, and run your first agent session.",
     instructions: [],
     callToAction: {
       kind: "navigation",

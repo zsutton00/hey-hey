@@ -144,7 +144,7 @@ describe("DemoStartPage", () => {
 
     await waitFor(() =>
       expect(mocks.replaceLocation).toHaveBeenCalledWith(
-        "/projects/project-1?tab=help&helpSubTab=welcome",
+        "/projects/project-1?tab=help&helpSubTab=getting-started",
       ),
     );
     expect(screen.queryByTestId("demo-consent")).not.toBeInTheDocument();
@@ -224,7 +224,7 @@ describe("DemoStartPage", () => {
 
     await waitFor(() =>
       expect(mocks.replaceLocation).toHaveBeenCalledWith(
-        "/projects/project-1?tab=help&helpSubTab=welcome",
+        "/projects/project-1?tab=help&helpSubTab=getting-started",
       ),
     );
   });
@@ -324,7 +324,7 @@ describe("DemoStartPage", () => {
     });
     await waitFor(() =>
       expect(mocks.replaceLocation).toHaveBeenCalledWith(
-        "/projects/project-1?tab=help&helpSubTab=welcome",
+        "/projects/project-1?tab=help&helpSubTab=getting-started",
       ),
     );
   });
@@ -386,7 +386,7 @@ describe("DemoStartPage", () => {
       );
       await waitFor(() =>
         expect(mocks.replaceLocation).toHaveBeenCalledWith(
-          "/projects/project-1?tab=help&helpSubTab=welcome",
+          "/projects/project-1?tab=help&helpSubTab=getting-started",
         ),
       );
     },
@@ -432,7 +432,7 @@ describe("DemoStartPage", () => {
     finish({ outcome: "ready", sandbox });
     await waitFor(() =>
       expect(mocks.replaceLocation).toHaveBeenCalledWith(
-        "/projects/project-1?tab=help&helpSubTab=welcome",
+        "/projects/project-1?tab=help&helpSubTab=getting-started",
       ),
     );
   });
@@ -489,7 +489,7 @@ describe("DemoStartPage", () => {
 
     await waitFor(() =>
       expect(mocks.replaceLocation).toHaveBeenCalledWith(
-        "/projects/project-1?tab=help&helpSubTab=welcome",
+        "/projects/project-1?tab=help&helpSubTab=getting-started",
       ),
     );
     expect(mocks.followSetup).toHaveBeenCalledTimes(2);
@@ -526,7 +526,7 @@ describe("DemoStartPage", () => {
 
     await waitFor(() =>
       expect(mocks.replaceLocation).toHaveBeenCalledWith(
-        "/projects/project-1?tab=help&helpSubTab=welcome",
+        "/projects/project-1?tab=help&helpSubTab=getting-started",
       ),
     );
   });

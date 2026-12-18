@@ -11,6 +11,22 @@ import {
 // Runs against the shipped Help source, the same files the API publishes.
 const corpus = await loadHelpCorpus();
 
+test("the public site lists the eight Help sections in order", () => {
+  assert.deepEqual(
+    corpus.roots.map((article) => article.node.title),
+    [
+      "Getting started",
+      "Features and the feature tree",
+      "Work items",
+      "Agent sessions",
+      "Proposals and review",
+      "Shaping how agents work",
+      "Machines and Agent Bridge",
+      "Fix a problem",
+    ],
+  );
+});
+
 test("each public page keeps its canonical article and follows the Help slug path", () => {
   const child = corpus.articles.find(
     (article) => article.node.slug === "pair-agent-bridge",
@@ -21,7 +37,7 @@ test("each public page keeps its canonical article and follows the Help slug pat
   assert.ok(parent);
   assert.equal(
     publicHelpPath(child),
-    `/help/${parent.node.slug}/${child.node.slug}/`,
+    "/help/machines-and-agent-bridge/install-agent-bridge/pair-agent-bridge/",
   );
   assert.equal(corpus.byId.get(child.node.id), child);
 
@@ -39,40 +55,34 @@ const articleAt = (slugPath: string) => {
 };
 
 test("an article's link to another article's in-app topic opens that article's public page", () => {
-  const source = articleAt(
-    "install-agent-bridge/protected-credential-store-failures",
-  );
-  const target = articleAt(
-    "install-agent-bridge/local-startup-troubleshooting",
-  );
+  const source = articleAt("fix-a-problem/protected-credential-store-failures");
+  const target = articleAt("fix-a-problem/local-startup-troubleshooting");
 
   assert.ok(
     source.node.body.includes(
-      `See also [${target.node.title}](#help-topic-install-agent-bridge--local-startup-troubleshooting).`,
+      `See also [${target.node.title}](#help-topic-fix-a-problem--local-startup-troubleshooting).`,
     ),
   );
   assert.ok(
     toPublicMarkdown(source, corpus).includes(
-      `See also [${target.node.title}](/help/install-agent-bridge/local-startup-troubleshooting/).`,
+      `See also [${target.node.title}](/help/fix-a-problem/local-startup-troubleshooting/).`,
     ),
   );
 });
 
 test("a link to a topic anchor that names no article fails the build", () => {
-  const source = articleAt(
-    "install-agent-bridge/protected-credential-store-failures",
-  );
+  const source = articleAt("fix-a-problem/protected-credential-store-failures");
   const broken = {
     ...source,
     node: {
       ...source.node,
-      body: "See also [Gone](#help-topic-install-agent-bridge--gone).",
+      body: "See also [Gone](#help-topic-fix-a-problem--gone).",
     },
   };
 
   assert.throws(
     () => toPublicMarkdown(broken, corpus),
-    /protected-credential-store-failures\.md: links to #help-topic-install-agent-bridge--gone, which names no Help article/,
+    /protected-credential-store-failures\.md: links to #help-topic-fix-a-problem--gone, which names no Help article/,
   );
 });
 

@@ -72,7 +72,8 @@ describe("IntroHelpView", () => {
     async (variant) => {
       const user = userEvent.setup();
       const buildHref = vi.fn(
-        () => "/projects/project-1?tab=help&helpSubTab=first-project",
+        () =>
+          "/projects/project-1?tab=help&helpSubTab=getting-started#getting-started-guide",
       );
       testingRender(
         <MemoryRouter initialEntries={["/welcome"]}>
@@ -89,7 +90,7 @@ describe("IntroHelpView", () => {
             />
             <Route
               path="/projects/project-1"
-              element={<p>Your First Project guide</p>}
+              element={<p>Getting started guide</p>}
             />
           </Routes>
         </MemoryRouter>,
@@ -99,11 +100,11 @@ describe("IntroHelpView", () => {
         screen.getByRole("link", { name: "Open guide →" }),
       ).toHaveAttribute(
         "href",
-        "/projects/project-1?tab=help&helpSubTab=first-project",
+        "/projects/project-1?tab=help&helpSubTab=getting-started#getting-started-guide",
       );
       expect(buildHref).toHaveBeenCalledWith("read-first-project");
       await user.click(screen.getByRole("link", { name: "Open guide →" }));
-      expect(screen.getByText("Your First Project guide")).toBeInTheDocument();
+      expect(screen.getByText("Getting started guide")).toBeInTheDocument();
       expect(screen.queryByTestId("intro-help-view")).not.toBeInTheDocument();
     },
   );
@@ -141,7 +142,7 @@ describe("IntroHelpView", () => {
       "Install Agent Bridge",
       "Bring in your first service",
       "Discover your feature map",
-      "Read the Your First Project guide",
+      "Read the Getting started guide",
     ]);
     expect(screen.getByText("Bring in your first service")).toBeInTheDocument();
     expect(screen.getByText("Discover your feature map")).toBeInTheDocument();
@@ -161,7 +162,7 @@ describe("IntroHelpView", () => {
     ).toEqual([
       "Install Agent Bridge",
       "Your features are ready",
-      "Read the Your First Project guide",
+      "Read the Getting started guide",
     ]);
   });
 
@@ -227,7 +228,7 @@ describe("IntroHelpView", () => {
       ).toEqual([
         "Install Agent Bridge",
         "Your features are ready",
-        "Read the Your First Project guide",
+        "Read the Getting started guide",
       ]);
       expect(screen.queryByText("Where to start")).toBeNull();
       expect(

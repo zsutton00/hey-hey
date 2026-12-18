@@ -133,8 +133,8 @@ const helpNodeReturn = (
     "features-ready": "Your features are ready",
     "install-agent-bridge": "Install Agent Bridge",
     "create-a-task": "Create a task",
-    "my-first-project": "My First Project",
-    "my-first-project/choose-a-feature": "Choose a feature",
+    "getting-started": "Getting started",
+    "getting-started/choose-a-feature": "Choose a feature",
   };
   const node: HelpNodeWithBody = {
     id: readKey === "recovery-node" ? "recovery-node" : readKey,
@@ -225,8 +225,8 @@ describe("DeepHelpView", () => {
             node({
               id: "first-project-root-id",
               parentId: null,
-              slug: "my-first-project",
-              title: "My First Project",
+              slug: "getting-started",
+              title: "Getting started",
               ordering: 2,
             }),
             node({
@@ -244,18 +244,18 @@ describe("DeepHelpView", () => {
     render(
       <MemoryRouter>
         <HelpProvider capabilities={buildCapabilities()}>
-          <DeepHelpView rootSection="first-project" />
+          <DeepHelpView rootSection="getting-started" />
         </HelpProvider>
       </MemoryRouter>,
     );
 
     expect(getRenderedTitles()).toEqual([
-      "My First Project",
+      "Getting started",
       "Choose a feature",
     ]);
-    expect(mockedUseHelpNode).toHaveBeenCalledWith("my-first-project");
+    expect(mockedUseHelpNode).toHaveBeenCalledWith("getting-started");
     expect(mockedUseHelpNode).toHaveBeenCalledWith(
-      "my-first-project/choose-a-feature",
+      "getting-started/choose-a-feature",
     );
   });
 
@@ -383,7 +383,7 @@ describe("DeepHelpView", () => {
     expect(getRenderedTitles()).toEqual([
       "Install Agent Bridge",
       "Your features are ready",
-      "Read the Your First Project guide",
+      "Read the Getting started guide",
     ]);
     expect(
       screen.getByText(/Learn how to shape your feature tree/),
@@ -404,7 +404,7 @@ describe("DeepHelpView", () => {
 
     expect(getRenderedTitles()).toEqual([
       "Install Agent Bridge",
-      "Read the Your First Project guide",
+      "Read the Getting started guide",
     ]);
     expect(
       screen.queryByText("Your features are ready"),
@@ -470,6 +470,82 @@ describe("DeepHelpView", () => {
     fireEvent.click(screen.getAllByTestId("help-topic-retry-button")[0]);
     expect(refetch).toHaveBeenCalledTimes(1);
   });
+  it("drops links to articles that are not on the page", () => {
+    mockedUseHelpTree.mockReturnValue(
+      helpTreeReturn({
+        tree: {
+          items: [
+            node({
+              id: "getting-started-root",
+              parentId: null,
+              slug: "getting-started",
+              title: "Getting started",
+              ordering: 1,
+            }),
+            node({
+              id: "features-ready-id",
+              parentId: "getting-started-root",
+              slug: "features-ready",
+              title: "Your features are ready",
+              ordering: 1,
+            }),
+            node({
+              id: "create-a-task-id",
+              parentId: "getting-started-root",
+              slug: "create-a-task",
+              title: "Create a task",
+              ordering: 2,
+            }),
+          ],
+        },
+      }),
+    );
+    const landingBody = [
+      "Start here.",
+      "",
+      "- [Your features are ready](#help-topic-getting-started--features-ready)",
+      "- [Create a task](#help-topic-getting-started--create-a-task)",
+      "",
+      "Later, see [Work items](#help-topic-work-items).",
+    ].join("\n");
+    mockedUseHelpNode.mockImplementation((readKey) =>
+      readKey === "getting-started"
+        ? helpNodeReturn(readKey, {
+            data: {
+              ...helpNodeReturn(readKey).data!,
+              body: landingBody,
+            },
+          })
+        : helpNodeReturn(readKey),
+    );
+
+    render(
+      <MemoryRouter>
+        <HelpProvider capabilities={buildCapabilities()}>
+          <DeepHelpView
+            rootSection="getting-started"
+            excludedTopicIds={["features-ready"]}
+          />
+        </HelpProvider>
+      </MemoryRouter>,
+    );
+
+    const landing = screen
+      .getAllByTestId("help-topic-card")
+      .find(
+        (card) => card.getAttribute("data-topic-id") === "getting-started-root",
+      );
+    expect(landing).toBeDefined();
+    const links = within(landing!)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href"));
+    expect(links).toContain("#help-topic-getting-started--create-a-task");
+    expect(links).not.toContain("#help-topic-getting-started--features-ready");
+    expect(links).not.toContain("#help-topic-work-items");
+    expect(within(landing!).queryByText(/Your features are ready/)).toBeNull();
+    expect(within(landing!).getByText(/Work items/)).toBeInTheDocument();
+  });
+
   describe("table of contents", () => {
     const nestedTree: HelpTreeResponse = {
       items: [
@@ -490,8 +566,8 @@ describe("DeepHelpView", () => {
         node({
           id: "first-project-root-id",
           parentId: null,
-          slug: "my-first-project",
-          title: "My First Project",
+          slug: "getting-started",
+          title: "Getting started",
           ordering: 2,
         }),
         node({
@@ -519,7 +595,7 @@ describe("DeepHelpView", () => {
     };
 
     const renderSection = (
-      rootSection: "first-project" | "help",
+      rootSection: "getting-started" | "help",
       excludedTopicIds?: readonly string[],
     ) =>
       render(
@@ -545,11 +621,11 @@ describe("DeepHelpView", () => {
       mockedUseHelpTree.mockReturnValue(helpTreeReturn({ tree: nestedTree }));
     });
 
-    it("lists the Your First Project guide in sibling order with nested children", () => {
-      renderSection("first-project");
+    it("lists the Getting started guide in sibling order with nested children", () => {
+      renderSection("getting-started");
 
       expect(getTocEntries()).toEqual([
-        ["My First Project", "0"],
+        ["Getting started", "0"],
         ["Choose a feature", "1"],
         ["Run a session", "1"],
       ]);
@@ -590,7 +666,7 @@ describe("DeepHelpView", () => {
     it("scrolls to the matching article when an entry is selected", () => {
       const scrollIntoView = vi.fn();
       Element.prototype.scrollIntoView = scrollIntoView;
-      renderSection("first-project");
+      renderSection("getting-started");
 
       const toc = screen.getByTestId("help-table-of-contents");
       fireEvent.click(within(toc).getByText("Choose a feature"));
@@ -600,7 +676,7 @@ describe("DeepHelpView", () => {
       expect(target.getAttribute("data-topic-id")).toBe(
         "first-project-child-a",
       );
-      expect(target.id).toBe("help-topic-my-first-project--choose-a-feature");
+      expect(target.id).toBe("help-topic-getting-started--choose-a-feature");
     });
   });
 });
