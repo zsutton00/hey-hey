@@ -18,7 +18,9 @@ export type SuggestionDecisionMetadata =
   | CreateSuggestedDesignDocDecisionMetadata
   | ProposedInitiativeDecisionMetadata
   | VerifyFeatureDecisionMetadata
-  | ProjectAssistantUpdateDecisionMetadata;
+  | ProjectAssistantUpdateDecisionMetadata
+  | FollowUpDiscussionDecisionMetadata
+  | ReviewFindingSessionDecisionMetadata;
 
 export interface CreateSuggestedTaskDecisionMetadata {
   kind: 'CREATE_SUGGESTED_TASK';
@@ -45,6 +47,32 @@ export interface VerifyFeatureDecisionMetadata {
 export interface ProjectAssistantUpdateDecisionMetadata {
   kind: 'PROJECT_ASSISTANT_UPDATE';
   agentSessionId: string;
+}
+
+/** An item a conversation is about that a decision names, when it is not a message. */
+export interface DecisionSubject {
+  kind: 'task_monitor_follow_up' | 'review_finding';
+  id: string;
+}
+
+/**
+ * A session started about Task Monitor follow-ups. The suggestion id carries
+ * the session id, so each discussion is its own row.
+ */
+export interface FollowUpDiscussionDecisionMetadata {
+  kind: 'FOLLOW_UP_DISCUSSION';
+  agentSessionId: string;
+  subjects: DecisionSubject[];
+}
+
+/**
+ * A session started from one finding of a saved REVIEW report, recorded on the
+ * reviewed session's conversation. The suggestion id carries the session id.
+ */
+export interface ReviewFindingSessionDecisionMetadata {
+  kind: 'REVIEW_FINDING_SESSION';
+  agentSessionId: string;
+  subjects: DecisionSubject[];
 }
 
 export interface SuggestionDecisionResult {

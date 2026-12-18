@@ -9,7 +9,9 @@ import {
 } from "../FollowOnSession/FollowOnSessionDialog";
 import { placeFromSession } from "../FollowOnSession/followOnPlace";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
+import { log } from "../../utils/logger";
 import { buildReviewFindingPrompt } from "./reviewFindingPrompt";
+import { reviewFindingSessionOutbox } from "./reviewFindingSessions";
 import { useReviewedSession } from "./useReviewedSession";
 
 const TEST_ID = "review-finding-session";
@@ -61,6 +63,28 @@ export const ReviewFindingSessionDialog: React.FC<{
       place={place}
       choices={() => null}
       itemCount={1}
+      onStarted={(startedSessionId) => {
+        const conversationId =
+          reviewed.status === "ready" ? reviewed.session.conversationId : null;
+        if (!conversationId) {
+          log.error("ui", "review_finding.session_not_recorded", {
+            code: "REVIEWED_SESSION_WITHOUT_CONVERSATION",
+            reportId,
+            reviewedSessionId: agentSessionId,
+            agentSessionId: startedSessionId,
+          });
+          return;
+        }
+        // Kept until written, across reloads; never throws, so the new
+        // session still opens.
+        reviewFindingSessionOutbox.add({
+          organizationId,
+          conversationId,
+          reportId,
+          position: request.findingPosition,
+          agentSessionId: startedSessionId,
+        });
+      }}
       preview={
         <Box
           data-testid={`${TEST_ID}-finding`}

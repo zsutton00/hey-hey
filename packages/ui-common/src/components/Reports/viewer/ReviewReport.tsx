@@ -1,6 +1,6 @@
 import FindInPageOutlinedIcon from "@mui/icons-material/FindInPageOutlined";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
-import { Box, Chip, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Stack, Typography } from "@mui/material";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -25,9 +25,14 @@ import {
   DiscussCircleControl,
 } from "../../Conversation/Card";
 import {
+  StartedSessions,
+  type StartedSession,
+} from "../../FollowOnSession/StartedSessions";
+import {
   ReviewFindingLaunchOffer,
-  type StartFindingSession,
+  type FindingOffer,
 } from "../../ReviewFinding/ReviewFindingLaunchOffer";
+import type { UnsavedFindingSession } from "../../ReviewFinding/reviewFindingSessions";
 import { ReportLabeledText, ReportPanel } from "./reportPrimitives";
 import type { ReportRenderer, ReportRendererProps } from "./rendererContract";
 import { ReviewAssessmentTable } from "./ReviewAssessmentTable";
@@ -54,14 +59,34 @@ const FindingCard = <F extends RatedFinding>({
   finding,
   position,
   onStartSession,
+  started,
+  unsaved,
 }: {
   dimensions: ReadonlyArray<RatingDimension<F>>;
   finding: F;
   position: number;
   /** Shows the start control after the correction; the host opens the window. */
   onStartSession?: () => void;
+  /** Sessions already started from this finding, newest first. */
+  started?: {
+    organizationId: string;
+    projectId: string;
+    sessions: readonly StartedSession[];
+  };
+  /** Started sessions whose link to this finding could not be saved. */
+  unsaved?: {
+    sessions: readonly UnsavedFindingSession[];
+    onRetry: (key: string) => void;
+    onDismiss: (key: string) => void;
+  };
 }): React.ReactElement => {
   const { t } = useTranslation();
+  const startedLabels = {
+    started: t("reviewFinding.started"),
+    open: t("reviewFinding.openSession"),
+    startedTimes: (count: number) => t("reviewFinding.startedTimes", { count }),
+    menu: t("reviewFinding.startedMenu"),
+  };
 
   return (
     <ConversationCard
@@ -137,6 +162,52 @@ const FindingCard = <F extends RatedFinding>({
             ) : null
           }
         />
+        {started ? (
+          <StartedSessions
+            organizationId={started.organizationId}
+            projectId={started.projectId}
+            sessions={started.sessions}
+            Icon={StartCodingSessionIcon}
+            labels={startedLabels}
+            testIds={{
+              indicator: "review-finding-started",
+              open: "review-finding-open-session",
+              menu: "review-finding-sessions",
+              item: "review-finding-started-session",
+            }}
+          />
+        ) : null}
+        {unsaved?.sessions.map(({ key, agentSessionId }) => (
+          <Alert
+            key={key}
+            severity="error"
+            data-testid="review-finding-session-record-error"
+            data-agent-session-id={agentSessionId}
+            sx={{ mt: 1 }}
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-testid="review-finding-session-record-retry"
+                  onClick={() => unsaved.onRetry(key)}
+                >
+                  {t("reviewFinding.recordRetry")}
+                </Button>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-testid="review-finding-session-record-dismiss"
+                  onClick={() => unsaved.onDismiss(key)}
+                >
+                  {t("reviewFinding.recordDismiss")}
+                </Button>
+              </Stack>
+            }
+          >
+            {t("reviewFinding.recordFailed")}
+          </Alert>
+        ))}
       </ConversationCardSection>
     </ConversationCard>
   );
@@ -320,13 +391,31 @@ const RatedReviewReport = <F extends RatedFinding>({
           offered={offersSessions && findings.length > 0}
           report={report}
         >
-          {(startSession?: StartFindingSession) => (
+          {({ startSession, started }: FindingOffer) => (
             <Stack spacing={1.5}>
               {findings.map((finding, index) => (
                 <FindingCard
                   dimensions={dimensions}
                   finding={finding}
                   key={index}
+                  started={
+                    started
+                      ? {
+                          organizationId: started.organizationId,
+                          projectId: started.projectId,
+                          sessions: started.sessionsFor(index + 1),
+                        }
+                      : undefined
+                  }
+                  unsaved={
+                    started
+                      ? {
+                          sessions: started.unsavedFor(index + 1),
+                          onRetry: started.retry,
+                          onDismiss: started.dismiss,
+                        }
+                      : undefined
+                  }
                   onStartSession={
                     startSession
                       ? () =>

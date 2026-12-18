@@ -43,6 +43,11 @@ import {
   isSelectableFollowUp,
   type TaskMonitorFollowUpResolutionRequest,
 } from "./resolveTaskMonitorFollowUp";
+import {
+  StartedSessions,
+  type StartedSessionsProps,
+} from "../FollowOnSession/StartedSessions";
+import type { FollowUpDiscussion } from "./useFollowUpDiscussions";
 import type { RunProposal, RunProposals } from "./useRunProposals";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
@@ -66,6 +71,8 @@ export interface TaskMonitorFollowUpsPaneProps {
     Record<WindowAction, (followUps: readonly TaskMonitorFollowUp[]) => void>
   >;
   onResolve: (resolution: FollowUpResolutionInput) => Promise<void>;
+  /** The sessions started about a follow-up with Discuss, newest first. */
+  discussionsFor: (followUpId: string) => readonly FollowUpDiscussion[];
   /** Pending proposals from the run's task sessions. */
   runProposals: RunProposals;
   onReview: (proposalId: string) => void;
@@ -119,6 +126,20 @@ function ProposedFollowUp({
     />
   );
 }
+
+const FOLLOW_UP_DISCUSSED_LABELS: StartedSessionsProps["labels"] = {
+  started: "Discussed",
+  open: "Open discussion",
+  startedTimes: (count) => `Discussed ${count} times`,
+  menu: "Discussions about this follow-up",
+};
+
+const FOLLOW_UP_DISCUSSED_TEST_IDS: StartedSessionsProps["testIds"] = {
+  indicator: "task-monitor-follow-up-discussed",
+  open: "task-monitor-follow-up-open-discussion",
+  menu: "task-monitor-follow-up-discussions",
+  item: "task-monitor-follow-up-discussion",
+};
 
 function ProposalCard({
   projectId,
@@ -196,12 +217,14 @@ function FollowUpCard({
   onSelect,
   actions,
   onDiscuss,
+  discussions,
   resolver,
   resolverLoading,
 }: {
   organizationId: string;
   projectId: string;
   followUp: TaskMonitorFollowUp;
+  discussions: readonly FollowUpDiscussion[];
   taskName: (taskId: string) => string | null;
   disabled: boolean;
   selected: boolean;
@@ -380,6 +403,14 @@ function FollowUpCard({
           })}
         </dd>
       </Box>
+      <StartedSessions
+        organizationId={organizationId}
+        projectId={projectId}
+        sessions={discussions}
+        Icon={ChatBubbleOutlineIcon}
+        labels={FOLLOW_UP_DISCUSSED_LABELS}
+        testIds={FOLLOW_UP_DISCUSSED_TEST_IDS}
+      />
       {open && (
         <Stack
           direction="row"
@@ -462,6 +493,7 @@ export function TaskMonitorFollowUpsPane({
   nodes,
   windowActions,
   onResolve,
+  discussionsFor,
   runProposals,
   onReview,
 }: TaskMonitorFollowUpsPaneProps) {
@@ -616,6 +648,7 @@ export function TaskMonitorFollowUpsPane({
         }
         actions={actions}
         onDiscuss={onDiscuss}
+        discussions={discussionsFor(followUp.id)}
         resolver={resolver ?? null}
         resolverLoading={membersLoading}
       />
