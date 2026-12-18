@@ -429,7 +429,7 @@ export function CommitChangesModal({
                 sx={{
                   border: 1,
                   borderColor: "divider",
-                  bgcolor: "grey.50",
+                  bgcolor: "action.hover",
                   borderRadius: 1,
                   px: 1.25,
                   py: 1,
