@@ -3657,7 +3657,12 @@ export class AgentSessionService {
       config.type === 'EXTERNAL_RECORD_AGENT' ||
       config.type === 'CHANGES_COMMIT'
     ) {
-      return { ...config };
+      // Generated types carry optional (possibly undefined) fields that Prisma's
+      // InputJsonValue rejects; a JSON round trip drops them like the DB would.
+      const persisted: Prisma.InputJsonValue = JSON.parse(
+        JSON.stringify(config),
+      );
+      return persisted;
     }
     if ('method' in config && config.method !== undefined) {
       serialized.method = config.method;
