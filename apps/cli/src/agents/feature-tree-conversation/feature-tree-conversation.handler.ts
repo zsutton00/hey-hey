@@ -135,11 +135,12 @@ const fetchAgentEdges = async (
       });
       return edges;
     }
+    // The API wraps every response in an envelope; the edge page is its `data`.
     const body = (await response.json()) as {
-      content?: unknown;
-      page?: { totalPages?: number };
+      data?: { content?: unknown; page?: { totalPages?: number } };
     };
-    if (!Array.isArray(body?.content)) {
+    const content = body?.data?.content;
+    if (!Array.isArray(content)) {
       deps.logger.warn('feature_tree_conversation.edges.malformed_body', {
         organizationId,
         projectId,
@@ -147,11 +148,11 @@ const fetchAgentEdges = async (
       });
       return edges;
     }
-    for (const item of body.content) {
+    for (const item of content) {
       if (isAgentEdge(item)) edges.push(item);
     }
-    const totalPages = body.page?.totalPages ?? page + 1;
-    if (body.content.length === 0 || page + 1 >= totalPages) {
+    const totalPages = body.data?.page?.totalPages ?? page + 1;
+    if (content.length === 0 || page + 1 >= totalPages) {
       return edges;
     }
     page += 1;

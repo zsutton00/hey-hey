@@ -55,13 +55,14 @@ const readTesters = async (
 ): Promise<string[]> => {
   const edges: AgentEdgeResponseDto[] = [];
   for (let page = 0; ; page += 1) {
-    const { data } = await agentEdgesClient.listAgentEdges({
+    const response = await agentEdgesClient.listAgentEdges({
       ...scope,
       sourceNodeId: serviceId,
       type: AgentEdgeType.TestedBy,
       page,
       size: EDGE_PAGE_SIZE,
     });
+    const data = response.data.data;
     edges.push(...(data.content ?? []));
     if (page + 1 >= (data.page?.totalPages ?? 0)) {
       return edges.map((edge) => edge.targetNodeId);

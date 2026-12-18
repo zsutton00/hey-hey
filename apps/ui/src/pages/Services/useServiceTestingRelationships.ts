@@ -27,13 +27,14 @@ export function useServiceTestingRelationships(
             let page = 0;
             let totalPages: number;
             do {
-              const { data } = await agentEdgesClient.listAgentEdges({
+              const response = await agentEdgesClient.listAgentEdges({
                 ...scope,
                 ...endpoint,
                 type: AgentEdgeType.TestedBy,
                 page,
                 size: 100,
               });
+              const data = response.data.data;
               edges.push(...(data.content ?? []));
               totalPages = data.page?.totalPages ?? 0;
               page++;

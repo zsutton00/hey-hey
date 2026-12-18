@@ -118,19 +118,21 @@ const respond = (input: Parameters<typeof fetch>[0], options: ProjectOptions) =>
     }
     const fromWeb = url.searchParams.get('sourceNodeId') === service.web;
     return Response.json({
-      content: fromWeb
-        ? [
-            {
-              id: '0f1e2d3c-0000-4000-8000-0000000000f0',
-              type: 'TESTED_BY',
-              sourceNodeId: service.web,
-              targetNodeId: service.e2e,
-              targetNodeName: 'e2e',
-              reasoning: CYPRESS,
-            },
-          ]
-        : [],
-      page: { totalPages: 1 },
+      data: {
+        content: fromWeb
+          ? [
+              {
+                id: '0f1e2d3c-0000-4000-8000-0000000000f0',
+                type: 'TESTED_BY',
+                sourceNodeId: service.web,
+                targetNodeId: service.e2e,
+                targetNodeName: 'e2e',
+                reasoning: CYPRESS,
+              },
+            ]
+          : [],
+        page: { totalPages: 1 },
+      },
     });
   }
 

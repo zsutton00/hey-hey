@@ -88,19 +88,21 @@ const serveEdges = (status = 200) =>
     ({ request }) =>
       status === 200
         ? HttpResponse.json({
-            content:
-              new URL(request.url).searchParams.get("sourceNodeId") === "web"
-                ? [
-                    {
-                      id: "web-tested-by-e2e",
-                      type: "TESTED_BY",
-                      sourceNodeId: "web",
-                      targetNodeId: "e2e",
-                      reasoning: "End-to-end browser tests with Cypress.",
-                    },
-                  ]
-                : [],
-            page: { totalPages: 1 },
+            data: {
+              content:
+                new URL(request.url).searchParams.get("sourceNodeId") === "web"
+                  ? [
+                      {
+                        id: "web-tested-by-e2e",
+                        type: "TESTED_BY",
+                        sourceNodeId: "web",
+                        targetNodeId: "e2e",
+                        reasoning: "End-to-end browser tests with Cypress.",
+                      },
+                    ]
+                  : [],
+              page: { totalPages: 1 },
+            },
           })
         : HttpResponse.json({ message: "Graph unavailable" }, { status }),
   );

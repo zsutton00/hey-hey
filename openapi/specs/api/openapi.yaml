@@ -6090,7 +6090,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentEdgeResponseDto"
         "400":
           description: Invalid request
           content:
@@ -6157,7 +6163,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PaginatedAgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PaginatedAgentEdgeResponseDto"
 
   /organizations/{organizationId}/projects/{projectId}/agent-edges/{agentEdgeId}:
     parameters:
@@ -6192,7 +6204,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentEdgeResponseDto"
         "404":
           description: Agent edge not found
           content:
@@ -6282,7 +6300,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentEdgeResponseDto"
         "404":
           description: Agent edge not found
           content:
@@ -6310,13 +6334,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  deleted:
-                    type: boolean
-                  agentEdgeId:
-                    type: string
-                    format: uuid
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          deleted:
+                            type: boolean
+                          agentEdgeId:
+                            type: string
+                            format: uuid
         "404":
           description: Agent edge not found
           content:

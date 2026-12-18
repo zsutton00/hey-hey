@@ -36,7 +36,9 @@ function serve(writes: string[]) {
           e.sourceNodeId === query.get("sourceNodeId") ||
           e.targetNodeId === query.get("targetNodeId"),
       );
-      return HttpResponse.json({ content, page: { totalPages: 1 } });
+      return HttpResponse.json({
+        data: { content, page: { totalPages: 1 } },
+      });
     }),
     http.all(`${base}/*`, ({ request }) => {
       writes.push(request.method);

@@ -228,7 +228,7 @@ export class TestRunServiceReader {
   ): Promise<TestingRelationship[]> {
     const relationships: TestingRelationship[] = [];
     for (let page = 0; ; page += 1) {
-      const { data } = await this.clients.agentEdges.listAgentEdges({
+      const response = await this.clients.agentEdges.listAgentEdges({
         organizationId: scope.organizationId,
         projectId: scope.projectId,
         sourceNodeId: serviceId,
@@ -236,6 +236,7 @@ export class TestRunServiceReader {
         page,
         size: EDGE_PAGE_SIZE,
       });
+      const data = response.data.data;
       for (const edge of data.content ?? []) {
         relationships.push({
           serviceId,

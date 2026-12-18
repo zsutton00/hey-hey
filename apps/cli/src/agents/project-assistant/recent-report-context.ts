@@ -116,8 +116,11 @@ const edgeSchema = z.object({
   updatedAt: z.string().optional(),
 });
 
+/** The API wraps every response in an envelope; the edge page is its `data`. */
 const listEdgesResponseSchema = z.object({
-  content: z.array(edgeSchema).optional(),
+  data: z.object({
+    content: z.array(edgeSchema).optional(),
+  }),
 });
 
 const encode = (value: string): string => encodeURIComponent(value);
@@ -320,7 +323,7 @@ const fetchEdgeEvidence = async (
 
   let newerEdgeActivity = 0;
   let unknownTimestamps = 0;
-  for (const edge of parsed.data.content ?? []) {
+  for (const edge of parsed.data.data.content ?? []) {
     const states = [
       getTimestampState(edge.createdAt, reportCreatedMs),
       getTimestampState(edge.updatedAt, reportCreatedMs),
