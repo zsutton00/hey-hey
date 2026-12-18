@@ -1,8 +1,8 @@
+import CheckIcon from "@mui/icons-material/Check";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import {
   Alert,
   Box,
-  Button,
   Divider,
   FormControlLabel,
   MenuItem,
@@ -18,6 +18,7 @@ import {
   RequirementTestSetupChoice,
   type RequirementTestSetupGuide,
   type RequirementTestSetupPayload,
+  type RequirementTestSetupRecording,
   type RequirementTestSetupRun,
   type SystemMessageData,
 } from "../../../api";
@@ -109,21 +110,25 @@ function TestSetupCard({
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [awaitingChoice, setAwaitingChoice] = useState<string>();
+  const [recordingAction, setRecordingAction] = useState<string>();
   const [error, setError] = useState<string>();
   const superseded = useIsSupersededCopy(context, payload.requestId);
 
-  const { answer, run, testedService } = payload;
+  const { answer, run, testedService, recording } = payload;
   const serviceName = testedService.name;
   const blocked = run?.outcome === "SETUP_NEEDED" && answer === undefined;
-  const settled =
-    answer !== undefined ||
+  const completed =
     conversationMessage?.message.status === MessageStatus.Completed;
+  // A Couldn't record copy waits for Try again or Stop for now until the CLI settles it.
+  const recordingFailed =
+    recording?.state === "FAILED" && !completed && !superseded;
+  const recorded = recording?.state === "RECORDED";
+  const settled = (answer !== undefined || completed) && !recordingFailed;
   const canContinue =
     choice === RequirementTestSetupChoice.NeedsSetup ||
     (choice === RequirementTestSetupChoice.Existing &&
       testingServiceId !== "" &&
       description.trim() !== "");
-  // A settled card still sends its answer again to retry a proposal that failed.
   const unavailable = disabled || isSubmitted || submitting;
   const locked = unavailable || settled || superseded;
   const awaitingConfirmation = awaitingChoice !== undefined;
@@ -135,6 +140,7 @@ function TestSetupCard({
       return;
     }
     setError(undefined);
+    setRecordingAction(undefined);
     setSubmitting(true);
     try {
       await submit({
@@ -154,6 +160,8 @@ function TestSetupCard({
       });
       if (!answers) {
         setAwaitingChoice(chosen);
+      } else {
+        setRecordingAction(chosen);
       }
     } catch (cause) {
       setError(getErrorMessage(cause, "Could not send your answer."));
@@ -180,7 +188,33 @@ function TestSetupCard({
       : "Continue";
   }
 
+  function recordingFooter() {
+    return {
+      primary: {
+        label: "Try again",
+        onClick: () => {
+          void send("retry_record", { action: "retry_record" });
+        },
+        disabled: unavailable,
+        testId: "requirement-test-setup-retry-record",
+      },
+      secondary: [
+        {
+          label: "Stop for now",
+          onClick: () => {
+            void send("stop_record", { action: "stop_record" });
+          },
+          disabled: unavailable,
+          testId: "requirement-test-setup-stop-record",
+        },
+      ],
+    };
+  }
+
   function footer() {
+    if (recordingFailed) {
+      return recordingFooter();
+    }
     if (settled || superseded) {
       return undefined;
     }
@@ -221,8 +255,14 @@ function TestSetupCard({
 
   return (
     <ConversationCard
-      tone={{ role: "needsAnswer" }}
-      icon={<HelpOutlineIcon fontSize="small" />}
+      tone={{ role: recorded ? "informational" : "needsAnswer" }}
+      icon={
+        recorded ? (
+          <CheckIcon fontSize="small" />
+        ) : (
+          <HelpOutlineIcon fontSize="small" />
+        )
+      }
       kindLabel="Test setup"
       data-testid="requirement-test-setup"
       footer={footer()}
@@ -238,15 +278,10 @@ function TestSetupCard({
           </Typography>
         ) : blocked && run ? (
           <BlockedRun payload={payload} run={run} />
+        ) : recordingFailed && run && recording ? (
+          <ProvenRun payload={payload} run={run} recording={recording} />
         ) : settled ? (
-          <SettledCard
-            payload={payload}
-            headingId={headingId}
-            retrying={unavailable}
-            onRetry={(answers) => {
-              void send(answers.choice ?? "", answers);
-            }}
-          />
+          <SettledCard payload={payload} headingId={headingId} />
         ) : (
           <>
             <Typography variant="subtitle1" fontWeight={600}>
@@ -339,8 +374,8 @@ function TestSetupCard({
                           }}
                         />
                         <Typography variant="caption" color="text.secondary">
-                          I’ll run a Test there first. You’ll review the setup
-                          once it has run.
+                          I’ll run this Test there first. Once it passes or
+                          fails, I’ll record the setup.
                         </Typography>
                       </Stack>
                     )}
@@ -356,9 +391,20 @@ function TestSetupCard({
             </RadioGroup>
           </>
         )}
-        {awaitingConfirmation && !settled && (
+        {awaitingConfirmation && !settled && !recordingFailed && (
           <Typography variant="body2" role="status">
             Waiting for the session to confirm your answer.
+          </Typography>
+        )}
+        {recordingFailed && recordingAction && (
+          <Typography
+            variant="body2"
+            role="status"
+            data-testid="requirement-test-setup-recording-pending"
+          >
+            {recordingAction === "retry_record"
+              ? "Trying to record the setup again. This card updates when it’s done."
+              : "Stopping for now."}
           </Typography>
         )}
         {error && <Alert severity="error">{error}</Alert>}
@@ -412,20 +458,21 @@ function BlockedRun({
 function ProvenRun({
   payload,
   run,
-  retrying,
-  onRetry,
+  recording,
 }: {
   payload: RequirementTestSetupPayload;
   run: RequirementTestSetupRun;
-  retrying: boolean;
-  onRetry: (answers: Record<string, string>) => void;
+  recording: RequirementTestSetupRecording | undefined;
 }) {
   const where = serviceNameOf(payload, run.testingServiceId);
-  const { answer, proposalId, proposalError } = payload;
+  const tested = payload.testedService.name;
+  const failed = recording?.state === "FAILED";
   return (
     <>
       <Typography variant="subtitle1" fontWeight={600}>
-        The Test ran in {where}, so this setup works.
+        {failed
+          ? `The Test ran in ${where}, but I couldn’t record the setup.`
+          : `The Test ran in ${where}, so this setup works.`}
       </Typography>
       <Typography variant="body2">
         {run.command ? (
@@ -437,29 +484,31 @@ function ProvenRun({
         {run.detail ? `. ${run.detail}` : "."} The Test’s result is recorded
         separately.
       </Typography>
-      {proposalId && (
-        <Typography variant="body2" color="text.secondary">
-          Review the proposal in this conversation to record that {where} tests{" "}
-          {payload.testedService.name}.
+      {recording?.state === "RECORDED" && (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          data-testid="requirement-test-setup-recorded"
+        >
+          Recorded: {where} tests {tested}. Later Tests for {tested} run there.
         </Typography>
       )}
-      {proposalError && answer && (
-        <Alert
-          severity="error"
-          action={
-            <Button
-              color="inherit"
-              size="small"
-              disabled={retrying}
-              onClick={() => onRetry({ ...answer })}
-              data-testid="requirement-test-setup-retry-proposal"
-            >
-              Retry
-            </Button>
-          }
-        >
-          Could not propose this setup: {proposalError}
-        </Alert>
+      {failed && (
+        <Box data-testid="requirement-test-setup-record-failed">
+          <Typography variant="subtitle2">What went wrong</Typography>
+          <Typography variant="body2">
+            Hey Hey didn’t save it: {recording.detail} ({recording.code})
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            The run worked, so it doesn’t need repeating. {tested} has no
+            recorded tests until this is saved.
+          </Typography>
+        </Box>
+      )}
+      {payload.proposalId && !recording && (
+        <Typography variant="body2" color="text.secondary">
+          A proposal to record this setup was made earlier in this conversation.
+        </Typography>
       )}
     </>
   );
@@ -468,25 +517,26 @@ function ProvenRun({
 function SettledCard({
   payload,
   headingId,
-  retrying,
-  onRetry,
 }: {
   payload: RequirementTestSetupPayload;
   headingId: string;
-  retrying: boolean;
-  onRetry: (answers: Record<string, string>) => void;
 }) {
-  const { answer, run, lead, setupGuide } = payload;
+  const { answer, run, lead, setupGuide, recording } = payload;
   const serviceName = payload.testedService.name;
 
   if (run && run.outcome !== "SETUP_NEEDED") {
     return (
-      <ProvenRun
-        payload={payload}
-        run={run}
-        retrying={retrying}
-        onRetry={onRetry}
-      />
+      <>
+        <ProvenRun payload={payload} run={run} recording={recording} />
+        {recording?.state === "FAILED" && (
+          <Typography
+            variant="body2"
+            data-testid="requirement-test-setup-record-stopped"
+          >
+            Stopped for now. Nothing is recorded as testing {serviceName}.
+          </Typography>
+        )}
+      </>
     );
   }
 
@@ -501,14 +551,12 @@ function SettledCard({
               {lead ? `Running a Test in ${where}.` : where}
             </Typography>
             <Typography variant="body2">{answer.description}</Typography>
-            {!lead &&
-              (payload.proposalId ? (
-                <Typography variant="body2">
-                  Setup proposed for review.
-                </Typography>
-              ) : (
-                <Alert severity="error">Could not propose this setup.</Alert>
-              ))}
+            {!lead && payload.proposalId && (
+              <Typography variant="body2" color="text.secondary">
+                A proposal to record this setup was made earlier in this
+                conversation.
+              </Typography>
+            )}
           </>
         );
       }

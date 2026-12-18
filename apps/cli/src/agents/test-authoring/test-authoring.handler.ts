@@ -17,7 +17,7 @@ import {
   type UserLaunchablePromptTypeHandler,
 } from '../prompt-type-handler';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
-import { offerTestSetupTool } from '../test-setup/test-setup';
+import { offerTestSetupTool, recordTestSetupTool } from '../test-setup/test-setup';
 import {
   CHECK_TEST_DRAFTS_TOOL_NAME,
   PROVE_TEST_SETUP_TOOL_NAME,
@@ -168,6 +168,8 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         };
       },
     },
+    // A Try again on a setup proven in this session comes back to this agent.
+    recordTestSetupTool,
     requestAgentSessionServiceScopeTool,
     {
       kind: 'pass_through',

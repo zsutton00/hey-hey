@@ -92,6 +92,7 @@ function createProvider(): EdgeToolsProvider {
     mockEntityContextService,
     mockEntityRegistryService as any,
     goalTracksService,
+    mockPrisma as any,
   );
 }
 
@@ -271,6 +272,98 @@ describe('create_edge with TRACKS', () => {
       expect.objectContaining({ isError: true }),
     );
     expect(mockClient.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('tested-by links', () => {
+  const TESTED_SERVICE = SOURCE_NODE;
+  const TESTING_SERVICE = TARGET_NODE;
+  const description = 'Cypress end-to-end tests; run `pnpm cy:run`.';
+
+  function givenServicesInProject(ids: string[]) {
+    mockEntityRegistryService.getEntitiesByIds.mockResolvedValue([
+      { entityId: TESTED_SERVICE, entityType: 'SERVICE' },
+      { entityId: TESTING_SERVICE, entityType: 'SERVICE' },
+    ]);
+    (mockPrisma.db.service.findMany as jest.Mock).mockImplementation(
+      async ({ where }) =>
+        where.projectId === PROJECT_ID
+          ? ids.filter((id) => where.id.in.includes(id)).map((id) => ({ id }))
+          : [],
+    );
+  }
+
+  const createTestedBy = (sourceNodeId = TESTED_SERVICE) =>
+    createProvider().createEdge(
+      {
+        sourceNodeId,
+        targetNodeId: TESTING_SERVICE,
+        type: 'TESTED_BY',
+        reasoning: description,
+        authoringRootProof: AUTHORING_ROOT_PROOF,
+      },
+      {} as any,
+      makeRequest({ projectId: PROJECT_ID }),
+    );
+
+  it('lets an agent record that one Service is tested by another, attributed to its session', async () => {
+    givenServicesInProject([TESTED_SERVICE, TESTING_SERVICE]);
+    mockClient.create.mockResolvedValue(
+      makeEdge({ type: 'TESTED_BY', reasoning: description }),
+    );
+
+    expect(await createTestedBy()).toEqual(
+      expect.objectContaining({ type: 'TESTED_BY', reasoning: description }),
+    );
+    expect(mockClient.create).toHaveBeenCalledWith(
+      ORG_ID,
+      PROJECT_ID,
+      expect.objectContaining({
+        sourceNodeId: TESTED_SERVICE,
+        sourceEntityType: 'SERVICE',
+        targetNodeId: TESTING_SERVICE,
+        targetEntityType: 'SERVICE',
+        type: 'TESTED_BY',
+        reasoning: description,
+        createdBySessionId: SESSION_ID,
+      }),
+      'tok',
+    );
+  });
+
+  it('refuses a tested-by link whose end is not a Service in this project', async () => {
+    givenServicesInProject([TESTING_SERVICE]);
+
+    const result = await createTestedBy();
+
+    expect(result).toEqual(expect.objectContaining({ isError: true }));
+    expect(JSON.stringify(result)).toContain('INVALID_TESTING_SERVICE');
+    expect(mockClient.create).not.toHaveBeenCalled();
+  });
+
+  it("changes a tested-by link's description but not its type", async () => {
+    mockClient.get.mockResolvedValue(makeEdge({ type: 'TESTED_BY' }));
+    mockClient.update.mockResolvedValue(
+      makeEdge({ type: 'TESTED_BY', reasoning: 'Run `pnpm e2e`.' }),
+    );
+    const update = (params: { type?: 'RELATED_TO'; reasoning?: string }) =>
+      createProvider().updateEdge(
+        {
+          edgeId: EDGE_ID,
+          authoringRootProof: AUTHORING_ROOT_PROOF,
+          ...params,
+        },
+        {} as any,
+        makeRequest({ projectId: PROJECT_ID }),
+      );
+
+    expect(await update({ reasoning: 'Run `pnpm e2e`.' })).toEqual(
+      expect.objectContaining({ type: 'TESTED_BY' }),
+    );
+    expect(await update({ type: 'RELATED_TO' })).toEqual(
+      expect.objectContaining({ isError: true }),
+    );
+    expect(mockClient.update).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -503,6 +596,7 @@ describe('get_edges', () => {
       ctxService,
       mockEntityRegistryService as any,
       goalTracksService,
+      mockPrisma as any,
     );
   }
 

@@ -437,7 +437,8 @@ const billingId = '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1';
 
 /** A prepared Test run whose agent has just shown the setup card for Billing API. */
 async function showSetupCardInTestRun({ monitored = false } = {}) {
-  const proposals: { name: string; arguments: Record<string, unknown> }[] = [];
+  const platformCalls: { name: string; arguments: Record<string, unknown> }[] = [];
+  const refusals: string[] = [];
   storage = await mkdtemp(join(tmpdir(), 'heyhey-test-setup-needed-'));
   vi.stubEnv('HEYHEY_SESSION_DIR', storage);
   const updateMessage = vi
@@ -472,11 +473,20 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
           logger: NOOP_LOGGER,
           fetchImpl: async (_url, init) => {
             const request = JSON.parse(String(init?.body));
-            proposals.push(request.params);
-            const content =
-              request.params.name === 'get_authoring_guidance'
-                ? { authoringRootProof: 'proof' }
-                : { status: 'proposed', proposalId: '8d9cd25f-b667-4ca9-996d-83b611133822' };
+            platformCalls.push(request.params);
+            if (request.params.name === 'create_edge' && refusals.length > 0) {
+              return Response.json({
+                id: request.id,
+                jsonrpc: '2.0',
+                result: { isError: true, content: [{ type: 'text', text: refusals.shift() }] },
+              });
+            }
+            const contents: Record<string, unknown> = {
+              get_authoring_guidance: { authoringRootProof: 'proof' },
+              get_edges: { edgesByEntity: { [billingId]: [] }, omittedEntities: [] },
+              create_edge: { id: '8d9cd25f-b667-4ca9-996d-83b611133822', type: 'TESTED_BY' },
+            };
+            const content = contents[request.params.name] ?? {};
             return Response.json({
               id: request.id,
               jsonrpc: '2.0',
@@ -641,7 +651,9 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
     cardNow,
     posted,
     updateMessage,
-    proposals,
+    platformCalls,
+    prompt: testRunnerHandler.buildPrompt(prepared.payload),
+    refusals,
     submit,
     answer,
     runChecks,
@@ -654,8 +666,12 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
 
 const noRun = { target: null, failureReason: null, evidence: [] };
 
-it('proposes what tests a Service only after a Test has passed or failed with that setup', async () => {
+it('lets the agent record what tests a Service only after a Test has passed or failed with that setup', async () => {
   const cli = await showSetupCardInTestRun();
+
+  // The closing instruction names one last action per outcome, not two.
+  const closing = cli.prompt;
+  expect(closing).not.toContain('Finish with create_report');
 
   // An unanswered card records nothing.
   await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
@@ -677,7 +693,7 @@ it('proposes what tests a Service only after a Test has passed or failed with th
     testingServiceId: billingId,
     description: 'Run pnpm test.',
   });
-  expect(cli.proposals).toEqual([]);
+  expect(cli.platformCalls).toEqual([]);
 
   // A run that cannot start and names no blocker saves nothing until it does.
   await expect(cli.submit({ ...noRun, setup: { command: 'pnpm test' } })).rejects.toThrow(
@@ -689,7 +705,7 @@ it('proposes what tests a Service only after a Test has passed or failed with th
   // A run that cannot start proves nothing and asks whether to keep fixing it.
   const reason = 'Automatic sign-in failed.';
   await cli.submit({ ...noRun, failureReason: reason, setup: { command: 'pnpm test' } });
-  expect(cli.proposals).toEqual([]);
+  expect(cli.platformCalls).toEqual([]);
   expect(cli.cardNow()).toMatchObject({ run: { outcome: 'SETUP_NEEDED', detail: reason } });
   expect(cli.cardNow()).not.toHaveProperty('answer');
   expect(cli.reports()).toMatchObject([
@@ -719,14 +735,32 @@ it('proposes what tests a Service only after a Test has passed or failed with th
     setup: { command: 'pnpm test', testingServiceId: billingId, description: 'Run pnpm test.' },
   });
 
-  const edits = cli.proposals.filter(({ name }) => name === 'edit_work_item');
-  expect(edits).toHaveLength(1);
-  expect(edits[0]!.arguments['eli5']).toMatch(/“Checkout” with `pnpm test`: it failed/);
+  // Saving the report records nothing; the agent records the setup as its own last step.
+  expect(cli.platformCalls).toEqual([]);
+  expect(cli.reports().at(-2)).toMatchObject({ payload: { outcome: 'FAILED' } });
+  const reportsBeforeRecording = cli.reports().length;
+  const record = () =>
+    testRunnerHandler.submissionTools
+      .find((candidate) => candidate.name === 'record_test_setup')!
+      .execute({ run: cli.run, runId: cli.run.runId, args: { requestId: cli.card.requestId } });
+
+  // A refusal leaves the card answerable; recording again reuses the saved run.
+  cli.refusals.push('Tested-by links need a description.');
+  await record();
+  expect(cli.cardNow()).toMatchObject({ recording: { state: 'FAILED' } });
+  expect(cli.platformCalls.filter(({ name }) => name === 'create_edge')).toHaveLength(1);
+  await record();
+  expect(cli.reports()).toHaveLength(reportsBeforeRecording);
+
+  const links = cli.platformCalls.filter(({ name }) => name === 'create_edge');
+  expect(links).toHaveLength(2);
+  expect(links[1]!.arguments).toMatchObject({ type: 'TESTED_BY', sourceNodeId: billingId });
+  expect(links[1]!.arguments['reasoning']).toMatch(/“Checkout” with `pnpm test`: it failed/);
+  expect(cli.platformCalls.some(({ name }) => name === 'edit_work_item')).toBe(false);
   expect(cli.cardNow()).toMatchObject({
     run: { outcome: 'FAILED', command: 'pnpm test', testingServiceId: billingId },
-    proposalId: expect.any(String),
+    recording: { state: 'RECORDED' },
   });
-  expect(cli.reports().at(-2)).toMatchObject({ payload: { outcome: 'FAILED' } });
   // Every change arrived as a new message; none was edited in place.
   expect(cli.updateMessage).not.toHaveBeenCalled();
   cli.run.activeTurn?.abort();

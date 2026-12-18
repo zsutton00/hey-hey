@@ -11,6 +11,45 @@ export interface PlatformMcpForwarderDeps {
   endpointUrl?: string;
 }
 
+/** Why a platform MCP response could not be used. Safe to log: it never carries the body. */
+export interface UnreadablePlatformResponse {
+  status: number;
+  method: string;
+  toolName?: string;
+  contentType: string | null;
+  bodyLength: number;
+  reason: string;
+}
+
+/** A platform MCP call whose response was not JSON-RPC. Carries the safe cause for callers. */
+export class PlatformMcpResponseError extends Error {
+  constructor(readonly response: UnreadablePlatformResponse) {
+    super(
+      `Platform MCP forwarder received an invalid JSON-RPC response (HTTP ${String(response.status)}, ${response.reason})`,
+    );
+    this.name = 'PlatformMcpResponseError';
+  }
+}
+
+const toolNameOf = (request: JsonRpcRequest): string | undefined => {
+  const name = request.method === 'tools/call' ? request.params?.['name'] : undefined;
+  return typeof name === 'string' ? name : undefined;
+};
+
+const parseBody = (body: string): { value: JsonValue } | { reason: string } => {
+  if (!body) {
+    return { value: null };
+  }
+  try {
+    const value: JsonValue = JSON.parse(body) as JsonValue;
+    return { value };
+  } catch (error) {
+    return {
+      reason: `body is not JSON: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+};
+
 export class PlatformMcpForwarder {
   private readonly fetchImpl: typeof fetch;
   private readonly endpointUrl: string;
@@ -42,16 +81,28 @@ export class PlatformMcpForwarder {
       });
     }
     const body = await response.text();
-    const parsed: JsonValue = body ? JSON.parse(body) : null;
+    const toolName = toolNameOf(request);
     if (!response.ok) {
       this.deps.logger.warn('local.platform_mcp_proxy.forward.http_error', {
         status: response.status,
         method: request.method,
+        ...(toolName ? { toolName } : {}),
       });
     }
-    const normalized = toJsonRpcResponse(parsed);
+
+    const parsed = parseBody(body);
+    const normalized = 'value' in parsed ? toJsonRpcResponse(parsed.value) : null;
     if (!normalized) {
-      throw new Error('Platform MCP forwarder received an invalid JSON-RPC response');
+      const cause: UnreadablePlatformResponse = {
+        status: response.status,
+        method: request.method,
+        ...(toolName ? { toolName } : {}),
+        contentType: response.headers.get('content-type'),
+        bodyLength: body.length,
+        reason: 'reason' in parsed ? parsed.reason : 'body is JSON but not a JSON-RPC response',
+      };
+      this.deps.logger.warn('local.platform_mcp_proxy.forward.unreadable_response', { ...cause });
+      throw new PlatformMcpResponseError(cause);
     }
     return normalized;
   }

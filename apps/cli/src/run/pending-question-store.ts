@@ -73,13 +73,28 @@ const pendingQuestion = z.strictObject({
     })
     .optional(),
   testRun: testSetupRun.optional(),
-  /** The setup a passed or failed run proved, kept so a failed proposal can be retried. */
+  /** The setup a passed or failed run proved, which the agent records with record_test_setup. */
   provenSetup: z.strictObject({ testingServiceId: z.uuid(), description: text }).optional(),
   /** A blocked run asked the question again, so its next answer starts another turn. */
   reopened: z.boolean().optional(),
-  /** The tested-by proposal made after a run proved the setup. */
+  /** Whether the agent recorded the proven setup, and why not when it failed. */
+  recording: z
+    .discriminatedUnion('state', [
+      z.strictObject({ state: z.literal('RECORDED') }),
+      z.strictObject({ state: z.literal('FAILED'), code: text, detail: text }),
+    ])
+    .optional(),
+  /** The person's Try again or Stop for now on a Couldn't record card, set once per copy. */
+  recordingAction: z
+    .strictObject({
+      action: z.enum(['retry_record', 'stop_record']),
+      answeredAt: z.iso.datetime({ offset: true }),
+      userId: text,
+    })
+    .optional(),
+  /** A tested-by proposal from before the agent recorded setups itself; already handled. */
   proposalId: z.string().optional(),
-  /** Why that proposal could not be created. */
+  /** Why such a proposal could not be created. The setup is still unrecorded. */
   proposalError: z.string().optional(),
   /** The card shows the answer and offers no more choices. */
   cardClosed: z.boolean().optional(),

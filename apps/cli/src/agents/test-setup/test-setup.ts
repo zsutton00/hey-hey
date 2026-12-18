@@ -6,7 +6,6 @@ import {
   type RequirementTestSetupPayload,
   type RequirementTestSetupRun,
   type RequirementTestSetupService,
-  type WorkItemMetaRelationshipCreateOperation,
 } from '@hey-hey/contracts/api/models';
 import { z } from 'zod/v4';
 import type { Run } from '../../run/run';
@@ -24,8 +23,7 @@ import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
 import type { ApiClientSet } from '../../shared/runtime/clients/createApiRuntime';
 import type { McpSessionContext } from '../mcp-server-config';
 import type { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
-import { readCreatedProposalIds } from '../platform-mcp-proxy/proposal-result';
-import type { JsonObject } from '../platform-mcp-proxy/session';
+import type { JsonObject, JsonValue } from '../platform-mcp-proxy/session';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 
 export const TEST_SETUP_REQUEST_PREFIX = 'requirement-test-setup:';
@@ -35,6 +33,10 @@ const existingAnswer = z.object({
   choice: z.literal(RequirementTestSetupChoice.Existing),
   testingServiceId: z.uuid(),
   description: z.string().trim().min(1),
+});
+/** Try again or Stop for now on a card whose setup couldn't be recorded. */
+const recordingActionAnswer = z.strictObject({
+  action: z.enum(['retry_record', 'stop_record']),
 });
 const setupAnswer = z.discriminatedUnion('choice', [
   existingAnswer,
@@ -64,7 +66,7 @@ export const buildTestSetupGuide = (testedServiceName: string): RequirementTestS
     'Pick the Service where tests will live. It can be an existing Service or a new one.',
     'Set up a test runner there that can open the app and sign in.',
     'Run a Test there. It must reach a pass or a fail; a fail is fine.',
-    "Review the setup. It's recorded once you approve it.",
+    "I record the setup. There's nothing else to approve.",
   ],
   note: "I can do these with you now. I'll only change files in that Service when you tell me to.",
 });
@@ -75,6 +77,48 @@ const SHOWN_AGAIN_LEAD =
 
 const nothingRecorded =
   'Nothing is recorded yet: a Test has to run with this setup and pass or fail first. Never tell the person to run it again.';
+
+/** Codes the agent and the card show when recording a proven setup fails. */
+type RecordingFailureCode = 'PLATFORM_UNAVAILABLE' | 'PLATFORM_REJECTED';
+
+/** Recording a proven setup failed for a reason Hey Hey can name. */
+class RecordingFailure extends Error {
+  constructor(
+    readonly code: RecordingFailureCode,
+    readonly detail: string,
+  ) {
+    super(`${detail} (${code})`);
+  }
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The parts of an MCP tool result that say whether the tool refused the call. */
+const toolResult = z.object({
+  isError: z.boolean().optional(),
+  content: z.array(z.object({ text: z.string().optional() })).optional(),
+  structuredContent: z.unknown().optional(),
+});
+
+const testedByEdges = z.object({
+  structuredContent: z.object({
+    edgesByEntity: z.record(
+      z.string(),
+      z.array(
+        z.object({
+          direction: z.string(),
+          edgeType: z.string(),
+          otherEndpoint: z.object({ entityId: z.string() }),
+        }),
+      ),
+    ),
+  }),
+});
+
+/** What the agent learns from recording a proven setup. */
+export type TestSetupRecordingResult =
+  | { recorded: true; testedService: string; testingService: string }
+  | { recorded: false; code: RecordingFailureCode; detail: string };
 
 /** What the agent is told when the card is shown. */
 const CARD_SHOWN =
@@ -118,6 +162,31 @@ export const offerTestSetupTool = (
   },
 });
 
+const recordInput = z.object({ requestId: z.string().min(1) });
+
+/**
+ * The agent's own last step after a setup run passes or fails: record that the testing Service
+ * tests the tested one. Offered to every agent that runs a setup chosen on the card.
+ */
+export const recordTestSetupTool: PassThroughSubmissionToolDeclaration = {
+  kind: 'pass_through',
+  name: 'record_test_setup',
+  description:
+    "Record the test setup chosen on a setup card, once a Test has run with it and its TEST_REPORT is saved with a pass or a fail. Pass the card's requestId. Records that the testing Service tests the tested one, naming that run; nothing needs approving. Returns whether it was recorded, or why not.",
+  inputSchema: z.toJSONSchema(recordInput),
+  async execute({ run, args }) {
+    if (!run?.requirementTestSetup) {
+      throw new Error('Recording a test setup requires an active Run.');
+    }
+    const { requestId } = recordInput.parse(args);
+    const result = await run.requirementTestSetup.record(run, requestId);
+    const next = result.recorded
+      ? 'The card now shows the setup as recorded. Do not describe the card.'
+      : 'Tell the person in one plain sentence that recording the setup failed and why, using the detail above. The card offers Try again, which records without running the Test again, so never ask them to run the Test again.';
+    return { content: [{ type: 'text', text: JSON.stringify({ ...result, next }) }] };
+  },
+};
+
 /** How a run with the chosen setup ended. */
 export interface TestSetupRunReport {
   outcome: 'PASSED' | 'FAILED' | 'SETUP_NEEDED';
@@ -140,16 +209,14 @@ export interface RequirementTestSetupDependencies {
 /** The Run a setup card answer is applied to. */
 type AnsweringRun = Pick<
   Run,
-  | 'organizationId'
-  | 'projectId'
-  | 'conversationId'
-  | 'mcpSessionContext'
-  | 'recordProposal'
-  | 'admitQuestionAnswer'
+  'organizationId' | 'projectId' | 'conversationId' | 'mcpSessionContext' | 'admitQuestionAnswer'
 >;
 
 /** Answers being applied, so a repeated delivery waits instead of applying them twice. */
 const applying = new Map<string, Promise<void>>();
+
+/** Setups being recorded, so a second call waits for the first instead of recording twice. */
+const recordings = new Map<string, Promise<TestSetupRecordingResult>>();
 
 export class RequirementTestSetup {
   constructor(
@@ -268,6 +335,10 @@ export class RequirementTestSetup {
     if (saved.idempotencyToken !== idempotencyToken) {
       return { outcome: 'stale', reason: 'test_setup_token_mismatch' };
     }
+    const recordingAction = recordingActionAnswer.safeParse(input.answers);
+    if (recordingAction.success) {
+      return this.acceptRecordingAction(run, saved, recordingAction.data.action, input.userId);
+    }
     if (saved.answer) {
       // A repeated delivery finishes whatever the first one could not.
       void this.apply(run, saved, input.userId);
@@ -296,6 +367,36 @@ export class RequirementTestSetup {
     return answered.answer === answer ? { outcome: 'delivered' } : { outcome: 'duplicate' };
   }
 
+  /**
+   * Accepts Try again or Stop for now on a card whose setup couldn't be recorded. The choice is
+   * saved once; a repeated delivery re-sends the same turn, which starts at most once.
+   */
+  private async acceptRecordingAction(
+    run: AnsweringRun,
+    saved: PendingQuestion,
+    action: z.infer<typeof recordingActionAnswer>['action'],
+    userId: string,
+  ): Promise<QuestionAcceptance> {
+    if (saved.recording?.state !== 'FAILED') {
+      return { outcome: 'stale', reason: 'test_setup_recording_not_failed' };
+    }
+    const chosen = { action, answeredAt: new Date().toISOString(), userId };
+    const updated = await this.dependencies.questions.update(saved.requestId, (current) => {
+      const record = current ?? saved;
+      if (record.recordingAction) {
+        return record;
+      }
+      // Stop for now posts a settled copy; Try again leaves that to the recording.
+      return {
+        ...record,
+        recordingAction: chosen,
+        cardClosed: action === 'stop_record' ? false : record.cardClosed,
+      };
+    });
+    void this.apply(run, updated, userId);
+    return updated.recordingAction === chosen ? { outcome: 'delivered' } : { outcome: 'duplicate' };
+  }
+
   /** Applies a recorded answer once, step by step, so a retry resumes where it stopped. */
   private apply(run: AnsweringRun, record: PendingQuestion, userId: string): Promise<void> {
     const inFlight = applying.get(record.requestId);
@@ -321,17 +422,17 @@ export class RequirementTestSetup {
     initial: PendingQuestion,
     userId: string,
   ): Promise<void> {
-    let record = initial;
+    const record = initial;
     const { question } = record;
-    const answer = setupAnswer.parse(record.answer?.answers);
     if (question.kind !== 'test_setup') {
       return;
     }
-
-    // A repeated delivery retries a proposal that failed after a run, without running again.
-    if (record.provenSetup && !record.proposalId) {
-      record = await this.proposeProvenSetup(run, record);
+    if (record.recordingAction) {
+      await this.applyRecordingAction(run, record, question);
+      return;
     }
+
+    const answer = setupAnswer.parse(record.answer?.answers);
     if (!record.cardClosed) {
       await this.showCard(run, record);
     }
@@ -357,6 +458,49 @@ export class RequirementTestSetup {
       ...(record.reopened ? { round: record.idempotencyToken } : {}),
       userId,
       userMessage: `I answered your test setup question about ${question.testedService.name}:\n\n${JSON.stringify(result)}`,
+    });
+  }
+
+  /** Hands Try again back to the agent, or settles the card on Stop for now. */
+  private async applyRecordingAction(
+    run: AnsweringRun,
+    record: PendingQuestion,
+    question: PendingTestSetupQuestion,
+  ): Promise<void> {
+    const { recordingAction } = record;
+    if (!recordingAction) {
+      return;
+    }
+    const testedName = question.testedService.name;
+    // Each Couldn't record copy has its own token, so each Try again starts its own turn.
+    const turn = {
+      requestId: record.requestId,
+      round: `record:${record.idempotencyToken}`,
+      userId: recordingAction.userId,
+    };
+
+    if (recordingAction.action === 'retry_record') {
+      this.logger.info('test_setup.record_retry_requested', {
+        requestId: record.requestId,
+        runId: this.runId,
+      });
+      await run.admitQuestionAnswer({
+        ...turn,
+        userMessage: `I asked you to try recording the test setup for ${testedName} again. Call record_test_setup with requestId "${record.requestId}" now. Don't run the Test again: the earlier run already proved the setup.`,
+      });
+      return;
+    }
+
+    if (!record.cardClosed) {
+      await this.showCard(run, record);
+    }
+    this.logger.info('test_setup.record_stopped', {
+      requestId: record.requestId,
+      runId: this.runId,
+    });
+    await run.admitQuestionAnswer({
+      ...turn,
+      userMessage: `I chose Stop for now on recording the test setup for ${testedName}. Nothing is recorded as testing ${testedName}. Don't try to record it again unless I ask.`,
     });
   }
 
@@ -392,14 +536,16 @@ export class RequirementTestSetup {
   }
 
   /**
-   * Shows how the run ended on the card. A pass or a fail proves the setup and proposes it for
-   * review; a blocked run asks the person whether to keep fixing it.
+   * Saves how the run with the chosen setup ended. A pass or a fail proves the setup, which the
+   * agent then records itself with `record_test_setup`; nothing is recorded here. A blocked run
+   * asks the person again whether to keep fixing it.
    */
   async conclude(run: AnsweringRun, requestId: string, report: TestSetupRunReport): Promise<void> {
     const { questions } = this.dependencies;
     const saved = await questions.read(requestId);
     const selection = await this.selection(requestId);
-    if (!saved || !selection || saved.proposalId) {
+    // A setup already recorded, or proposed before agents recorded setups, stays as it is.
+    if (!saved || !selection || saved.proposalId || saved.recording?.state === 'RECORDED') {
       return;
     }
 
@@ -416,14 +562,17 @@ export class RequirementTestSetup {
       ...(report.detail ? { detail: report.detail } : {}),
     };
 
-    let record = await questions.update(requestId, (current) => {
-      const next: PendingQuestion = { ...(current ?? saved), testRun, cardClosed: false };
+    const record = await questions.update(requestId, (current) => {
+      const next: PendingQuestion = { ...(current ?? saved), testRun };
       delete next.proposalError;
       delete next.provenSetup;
+      delete next.recording;
+      delete next.recordingAction;
       if (report.outcome === 'SETUP_NEEDED') {
         delete next.answer;
         next.reopened = true;
         next.idempotencyToken = randomUUID();
+        next.cardClosed = false;
         return next;
       }
       const { testingServiceId, description } = chosen;
@@ -433,54 +582,187 @@ export class RequirementTestSetup {
       return next;
     });
 
-    if (record.provenSetup) {
-      record = await this.proposeProvenSetup(run, record);
+    // The agent's recording posts the next copy of the card after a pass or a fail.
+    if (report.outcome === 'SETUP_NEEDED') {
+      await this.showCard(run, record);
     }
-    await this.showCard(run, record);
     this.logger.info('test_setup.run_concluded', {
       requestId,
       runId: this.runId,
       outcome: report.outcome,
-      proposalId: record.proposalId,
+      provenSetup: record.provenSetup !== undefined,
     });
   }
 
-  private async proposeProvenSetup(
+  /**
+   * Records the setup a saved run proved, as the agent's own last step: a tested-by link from the
+   * tested Service to the testing Service, made in the agent's MCP session and naming the run. The
+   * outcome goes to a new copy of the card and back to the agent. Whether to record is the
+   * agent's call; this only needs the run, so the link can name it.
+   */
+  record(run: AnsweringRun, requestId: string): Promise<TestSetupRecordingResult> {
+    const inFlight = recordings.get(requestId);
+    if (inFlight) {
+      return inFlight;
+    }
+    const work = this.recordProvenSetup(run, requestId).finally(() => recordings.delete(requestId));
+    recordings.set(requestId, work);
+    return work;
+  }
+
+  private async recordProvenSetup(
     run: AnsweringRun,
-    record: PendingQuestion,
-  ): Promise<PendingQuestion> {
-    const { question, testRun, provenSetup } = record;
-    if (question.kind !== 'test_setup' || !testRun || !provenSetup) {
-      return record;
+    requestId: string,
+  ): Promise<TestSetupRecordingResult> {
+    const saved = await this.dependencies.questions.read(requestId);
+    if (saved?.runId !== this.runId || saved.question.kind !== 'test_setup') {
+      throw new Error('The setup card for this request is not available in this session.');
+    }
+    const { question, testRun, provenSetup } = saved;
+    const testingName = serviceName(question, provenSetup?.testingServiceId);
+    const names = { testedService: question.testedService.name, testingService: testingName };
+    if (saved.recording?.state === 'RECORDED' || saved.proposalId) {
+      return { recorded: true, ...names };
+    }
+    // Only a saved run that got far enough to prove the setup leaves one; its outcome is not judged here.
+    if (!testRun || !provenSetup) {
+      throw new Error(
+        'No run with this setup has been saved yet. Submit the Test report first; recording names the run that proved the setup.',
+      );
     }
 
-    const proposal = await this.propose(
+    const outcome = await this.writeTestedBy(
       run.mcpSessionContext(),
       question,
       provenSetup,
       testRun,
     ).then(
-      (proposalId) => ({ proposalId }),
-      (error: unknown) => {
-        const proposalError = error instanceof Error ? error.message : String(error);
-        this.logger.error('test_setup.proposal_failed', {
-          requestId: record.requestId,
-          runId: this.runId,
-          reason: proposalError,
-        });
-        return { proposalError };
-      },
+      () => ({ state: 'RECORDED' as const }),
+      (error: unknown) =>
+        error instanceof RecordingFailure
+          ? { state: 'FAILED' as const, code: error.code, detail: error.detail }
+          : {
+              state: 'FAILED' as const,
+              code: 'PLATFORM_UNAVAILABLE' as const,
+              detail: messageOf(error),
+            },
     );
-    if ('proposalId' in proposal) {
-      run.recordProposal(proposal.proposalId);
-    }
-    return this.dependencies.questions.update(record.requestId, (current) => {
-      const next: PendingQuestion = { ...(current ?? record), ...proposal, cardClosed: false };
-      if ('proposalId' in proposal) {
-        delete next.proposalError;
+
+    const record = await this.dependencies.questions.update(requestId, (current) => {
+      const next: PendingQuestion = {
+        ...(current ?? saved),
+        recording: outcome,
+        cardClosed: false,
+      };
+      delete next.recordingAction;
+      delete next.proposalError;
+      // A Couldn't record copy is answerable, so it carries its own token.
+      if (outcome.state === 'FAILED') {
+        next.idempotencyToken = randomUUID();
       }
       return next;
     });
+    await this.showCard(run, record);
+
+    if (outcome.state === 'FAILED') {
+      this.logger.error('test_setup.record_failed', {
+        requestId,
+        runId: this.runId,
+        testRunOutcome: testRun.outcome,
+        code: outcome.code,
+        detail: outcome.detail,
+      });
+      return { recorded: false, code: outcome.code, detail: outcome.detail };
+    }
+    this.logger.info('test_setup.recorded', {
+      requestId,
+      runId: this.runId,
+      testedServiceId: question.testedService.id,
+      testingServiceId: provenSetup.testingServiceId,
+    });
+    return { recorded: true, ...names };
+  }
+
+  /** Creates the tested-by link, or finds the same link already recorded. */
+  private async writeTestedBy(
+    context: McpSessionContext,
+    question: PendingTestSetupQuestion,
+    setup: { testingServiceId: string; description: string },
+    testRun: NonNullable<PendingQuestion['testRun']>,
+  ): Promise<void> {
+    const testedId = question.testedService.id;
+    const guidance = await this.callTool(context, 'get_authoring_guidance', {});
+    const proof = z
+      .object({ structuredContent: z.object({ authoringRootProof: z.string() }) })
+      .safeParse(guidance);
+    if (!proof.success) {
+      throw new RecordingFailure(
+        'PLATFORM_REJECTED',
+        'Authoring guidance came back without the proof needed to record links.',
+      );
+    }
+
+    const existing = testedByEdges.safeParse(
+      await this.callTool(context, 'get_edges', {
+        edgeType: 'TESTED_BY',
+        entities: [{ entityType: 'SERVICE', entityId: testedId }],
+      }),
+    );
+    if (!existing.success) {
+      this.logger.warn('test_setup.existing_links_unreadable', {
+        testedServiceId: testedId,
+        reason: existing.error.message,
+      });
+    }
+    const alreadyRecorded = (existing.data?.structuredContent.edgesByEntity[testedId] ?? []).some(
+      (edge) =>
+        edge.edgeType === 'TESTED_BY' &&
+        edge.direction === 'out' &&
+        edge.otherEndpoint.entityId === setup.testingServiceId,
+    );
+    if (alreadyRecorded) {
+      return;
+    }
+
+    await this.callTool(context, 'create_edge', {
+      authoringRootProof: proof.data.structuredContent.authoringRootProof,
+      sourceNodeId: testedId,
+      targetNodeId: setup.testingServiceId,
+      type: 'TESTED_BY',
+      reasoning: `${setup.description}\n\n${describeProof(testRun)}`,
+    });
+  }
+
+  /** Calls a platform tool, naming why it failed in terms the person and the agent can act on. */
+  private async callTool(context: McpSessionContext, name: string, args: JsonObject) {
+    const response = await this.dependencies.platform
+      .forward(
+        {
+          jsonrpc: '2.0',
+          id: randomUUID(),
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+        context,
+      )
+      .catch((error: unknown) => {
+        throw new RecordingFailure('PLATFORM_UNAVAILABLE', messageOf(error));
+      });
+    if ('error' in response) {
+      this.logger.warn('test_setup.platform_tool_error', {
+        tool: name,
+        code: response.error.code,
+        message: response.error.message,
+      });
+      throw new RecordingFailure('PLATFORM_REJECTED', response.error.message);
+    }
+    const result: JsonValue = response.result;
+    const parsed = toolResult.safeParse(result);
+    if (parsed.data?.isError) {
+      const detail = parsed.data.content?.find(({ text }) => text)?.text;
+      throw new RecordingFailure('PLATFORM_REJECTED', detail ?? `${name} was refused.`);
+    }
+    return result;
   }
 
   /**
@@ -498,16 +780,18 @@ export class RequirementTestSetup {
     }
 
     const answer = record.answer ? setupAnswer.parse(record.answer.answers) : undefined;
+    // A Couldn't record copy waits for Try again or Stop for now until one is chosen.
+    const awaitsRecordingAction = record.recording?.state === 'FAILED' && !record.recordingAction;
     try {
       const messageId = await this.postCard(
         scope,
-        answer ? MessageStatus.Completed : MessageStatus.Open,
+        answer && !awaitsRecordingAction ? MessageStatus.Completed : MessageStatus.Open,
         {
           ...cardPayload(record.requestId, record.idempotencyToken, question),
           ...(answer ? { answer } : {}),
           ...(record.testRun ? { run: toCardRun(record.testRun) } : {}),
+          ...(record.recording ? { recording: record.recording } : {}),
           ...(record.proposalId ? { proposalId: record.proposalId } : {}),
-          ...(record.proposalError ? { proposalError: record.proposalError } : {}),
         },
       );
       // cardClosed means the latest state has been posted.
@@ -571,62 +855,6 @@ export class RequirementTestSetup {
       }
     }
   }
-
-  private async call(context: McpSessionContext, name: string, args: JsonObject) {
-    const response = await this.dependencies.platform.forward(
-      { jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', params: { name, arguments: args } },
-      context,
-    );
-    if ('error' in response) {
-      throw new Error(response.error.message);
-    }
-    return response;
-  }
-
-  private async propose(
-    context: McpSessionContext,
-    question: PendingTestSetupQuestion,
-    setup: { testingServiceId: string; description: string },
-    testRun: NonNullable<PendingQuestion['testRun']>,
-  ) {
-    const guidance = await this.call(context, 'get_authoring_guidance', {});
-    const { authoringRootProof } = z
-      .object({
-        structuredContent: z.object({ authoringRootProof: z.string() }),
-      })
-      .parse(guidance.result).structuredContent;
-    const relationship = {
-      op: 'relationship.create',
-      ref: { refType: 'temporary', tempId: 'tested-by' },
-      source: { refType: 'existing', id: question.testedService.id },
-      sourceEntityType: 'SERVICE',
-      target: { refType: 'existing', id: setup.testingServiceId },
-      targetEntityType: 'SERVICE',
-      edgeType: 'TESTED_BY',
-      reasoning: setup.description,
-    } satisfies WorkItemMetaRelationshipCreateOperation;
-    const response = await this.call(context, 'edit_work_item', {
-      targetEntityId: question.targetEntityId,
-      authoringRootProof,
-      eli5: describeProof(question, setup.testingServiceId, testRun),
-      operations: [relationship],
-    });
-    const [proposalId] = readCreatedProposalIds('edit_work_item', {
-      statusCode: 200,
-      body: response,
-    });
-    if (!proposalId) {
-      const rejected = z
-        .object({
-          structuredContent: z.object({ status: z.string() }).optional(),
-          content: z.array(z.object({ text: z.string().optional() })).optional(),
-        })
-        .safeParse(response.result);
-      const detail = rejected.data?.structuredContent?.status ?? rejected.data?.content?.[0]?.text;
-      throw new Error(detail ?? 'The tested-by proposal was not returned.');
-    }
-    return proposalId;
-  }
 }
 
 const toCardRun = ({
@@ -643,15 +871,15 @@ const toCardRun = ({
   ...(detail ? { detail } : {}),
 });
 
-/** The proposal names the run that proved the setup. */
-const describeProof = (
-  { testedService, services }: PendingTestSetupQuestion,
-  testingServiceId: string,
-  { testName, command, outcome }: NonNullable<PendingQuestion['testRun']>,
-) => {
-  const testingName = services.find(({ id }) => id === testingServiceId)?.name ?? testingServiceId;
+const serviceName = (
+  { services }: PendingTestSetupQuestion,
+  serviceId: string | undefined,
+): string => services.find(({ id }) => id === serviceId)?.name ?? 'the chosen Service';
+
+/** The tested-by link names the run that proved the setup. */
+const describeProof = ({ testName, command, outcome }: NonNullable<PendingQuestion['testRun']>) => {
   const ran = command ? ` with \`${command}\`` : '';
-  return `Record that ${testingName} tests ${testedService.name}. Proven by running the Test “${testName}”${ran}: it ${outcome === 'PASSED' ? 'passed' : 'failed'}.`;
+  return `Proven by running the Test “${testName}”${ran}: it ${outcome === 'PASSED' ? 'passed' : 'failed'}.`;
 };
 
 const cardPayload = (

@@ -595,7 +595,10 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     }
   }
 
-  /** The saved Test result stands even when the setup card or its proposal cannot be updated. */
+  /**
+   * Saves how the setup run ended on its card. The saved Test result stands even when this fails.
+   * Recording the setup is the agent's own next step, never a reaction to the saved report.
+   */
   private async concludeTestSetup(
     run: Run,
     result: FinishedTestRun,

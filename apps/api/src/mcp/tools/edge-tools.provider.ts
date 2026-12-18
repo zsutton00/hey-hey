@@ -4,6 +4,7 @@ import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Request } from 'express';
 import { EntityType } from '@hey-hey/contracts/api/models';
+import { PrismaService } from '../../prisma/prisma.service';
 import { AgentEdgeClientService } from '../../services/agent-edge-client.service';
 import { GoalTracksService } from '../../services/tasks/goal-tracks.service';
 import { EntityContextService } from '../../services/entity-context/entity-context.service';
@@ -332,7 +333,77 @@ export class EdgeToolsProvider {
     private readonly entityContextService: EntityContextService,
     private readonly entityRegistryService: EntityRegistryService,
     private readonly goalTracksService: GoalTracksService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /**
+   * Why a tested-by link cannot be created, or null when it can. Both ends must
+   * be live Services in this project (a Service may test itself), and the
+   * description is what a Test runner follows, so it cannot be blank.
+   */
+  private async testedByRejection(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    params: { sourceNodeId: string; targetNodeId: string; reasoning: string },
+  ): Promise<{ code: string; message: string } | null> {
+    if (!params.reasoning.trim()) {
+      return {
+        code: 'MISSING_TEST_DESCRIPTION',
+        message:
+          'TESTED_BY needs reasoning that says what the tests are and how they run.',
+      };
+    }
+
+    const endpointIds = [
+      ...new Set([params.sourceNodeId, params.targetNodeId]),
+    ];
+    const services = await this.prisma.db.service.findMany({
+      where: {
+        id: { in: endpointIds },
+        organizationId,
+        projectId,
+        archivedAt: null,
+        status: { not: 'ARCHIVED' },
+      },
+      select: { id: true },
+    });
+    const found = new Set(services.map(({ id }) => id));
+    const missing = endpointIds.filter((id) => !found.has(id));
+    if (missing.length > 0) {
+      return {
+        code: 'INVALID_TESTING_SERVICE',
+        message: `TESTED_BY runs from the tested Service to the Service that tests it, and both must be Services in this project. Not a Service here: ${missing.join(', ')}.`,
+      };
+    }
+    return null;
+  }
+
+  /** Refuses changing a tested-by link into another type; its type is fixed. */
+  private async assertTypeChangeAllowed(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    edgeId: string,
+    token: string,
+  ): Promise<void> {
+    const existing = await this.agentEdgeClient.get(
+      organizationId,
+      projectId,
+      edgeId,
+      token,
+    );
+    if (existing.type !== 'TESTED_BY') {
+      return;
+    }
+    this.logger.warn('update_edge refused a tested-by type change', {
+      organizationId,
+      projectId,
+      edgeId,
+      code: 'TESTED_BY_TYPE_FIXED',
+    });
+    throw new Error(
+      'A TESTED_BY link keeps its type. Change its reasoning, or delete it and create the link you need.',
+    );
+  }
 
   private async readTestingByService(
     organizationId: OrganizationId,
@@ -450,8 +521,11 @@ export class EdgeToolsProvider {
       '(re-adding returns the existing link); to remove it, delete_edge ' +
       'that link (get_edges gives its edgeId). This overrides older goal ' +
       'instructions that name other goal tools or say create_edge rejects ' +
-      'TRACKS. SUPERSEDES goes through the supersede transition, and ' +
-      'FULFILLED_BY and workflow flow links through workflow authoring.',
+      'TRACKS. TESTED_BY runs from the tested Service to the Service that ' +
+      'tests it (the same Service when it tests itself); its reasoning says ' +
+      'what the tests are and how they run. SUPERSEDES goes through the ' +
+      'supersede transition, and FULFILLED_BY and workflow flow links ' +
+      'through workflow authoring.',
     parameters: createEdgeParameters,
     outputSchema: createEdgeOutput,
   })
@@ -495,6 +569,24 @@ export class EdgeToolsProvider {
         sourceNodeId,
         targetNodeId,
       );
+
+      if (type === 'TESTED_BY') {
+        const rejection = await this.testedByRejection(
+          auth.organizationId,
+          projectId as ProjectId,
+          params,
+        );
+        if (rejection) {
+          this.logger.warn('create_edge refused a tested-by link', {
+            organizationId: auth.organizationId,
+            projectId,
+            sourceNodeId,
+            targetNodeId,
+            code: rejection.code,
+          });
+          return mcpError(`${rejection.message} (${rejection.code})`);
+        }
+      }
 
       if (type === 'TRACKS') {
         const { edge } = await this.goalTracksService.attachToGoal(
@@ -607,7 +699,8 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'update_edge',
     description:
-      "Change an existing link's type or reasoning. SUPERSEDES goes through " +
+      "Change an existing link's type or reasoning. A TESTED_BY link's " +
+      'reasoning can change but not its type. SUPERSEDES goes through ' +
       'the supersede transition, and FULFILLED_BY and workflow flow links ' +
       'through workflow authoring.',
     parameters: updateEdgeParameters,
@@ -658,6 +751,14 @@ export class EdgeToolsProvider {
         token,
         this.logger,
       );
+      if (type !== undefined) {
+        await this.assertTypeChangeAllowed(
+          auth.organizationId,
+          projectId as ProjectId,
+          edgeId,
+          token,
+        );
+      }
 
       const dto: UpdateAgentEdgeDto = {
         lastModifiedBySessionId: agentSessionId,

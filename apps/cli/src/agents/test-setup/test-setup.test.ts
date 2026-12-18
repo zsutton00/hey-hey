@@ -20,18 +20,19 @@ import {
   createTestSession,
   createTestSessionRunnerFacade,
 } from '../../run/run.test-support';
-import { NOOP_LOGGER } from '../../server/logger';
+import { NOOP_LOGGER, type ServerLogger } from '../../server/logger';
 import { RunReadRestoreCoordinator } from '../../server/restore-persisted-runs';
 import { RunLifecycleEvents } from '../../server/run-lifecycle-events';
 import { QuestionAnswerControlDispatcher } from '../../server/trigger-verification/question-answer-control-dispatcher';
 import { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
 import { TestAuthoringHandler } from '../test-authoring/test-authoring.handler';
+import { recordTestSetupTool, type TestSetupRunReport } from './test-setup';
 import type { JsonRpcRequest } from '../platform-mcp-proxy/session';
 import type { RequirementTestSetupPayload } from '@hey-hey/contracts/api/models';
 
 const billingId = '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1';
 const browserTestsId = '7c1cbbf6-7234-4573-a0af-544ba14b403a';
-const proposalId = '8d9cd25f-b667-4ca9-996d-83b611133822';
+const edgeId = '8d9cd25f-b667-4ca9-996d-83b611133822';
 const projectId = '01864cf4-e49a-4dd7-a618-4ac2e16af638';
 const testId = 'b26fa546-dcb7-46b3-a549-f85418c85b6c';
 const organizationId = '0c178769-4dcf-4870-867c-401a3fc81e00';
@@ -56,21 +57,38 @@ function startCli({
   });
   vi.spyOn(poster, 'createOutOfBand');
   const requests: JsonRpcRequest[] = [];
+  /** Set while the platform cannot be reached. */
+  const platformState = { down: false };
+  const logger: ServerLogger = {
+    trace: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => logger,
+  };
   const platform = new PlatformMcpForwarder({
     oauthClient: createTestOAuthClient(),
     endpointUrl: 'https://platform.example/mcp',
-    logger: NOOP_LOGGER,
+    logger,
     fetchImpl: async (_url, init) => {
       const request: JsonRpcRequest = JSON.parse(String(init?.body));
       requests.push(request);
-      const content =
-        request.params?.['name'] === 'get_authoring_guidance'
-          ? { authoringRootProof: 'returned-proof' }
-          : { status: 'proposed', proposalId };
+      if (platformState.down) {
+        return new Response('<html>Bad gateway</html>', {
+          status: 502,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      const contents: Record<string, unknown> = {
+        get_authoring_guidance: { authoringRootProof: 'returned-proof' },
+        get_edges: { edgesByEntity: { [billingId]: [] }, omittedEntities: [] },
+        create_edge: { id: edgeId, type: 'TESTED_BY' },
+      };
       return Response.json({
         id: request.id,
         jsonrpc: '2.0',
-        result: { structuredContent: content },
+        result: { structuredContent: contents[String(request.params?.['name'])] ?? {} },
       });
     },
   });
@@ -97,7 +115,7 @@ function startCli({
       handlerDeps: {} as never,
       broadcaster,
       poster,
-      logger: NOOP_LOGGER,
+      logger,
       requirementTestSetup: {
         questions: new PendingQuestionStore(() => questionsDirectory),
         platform,
@@ -158,6 +176,8 @@ function startCli({
     answer,
     admittedTurns,
     questionsDirectory,
+    platformState,
+    logger,
   };
 }
 
@@ -427,5 +447,136 @@ describe('requirement test setup', () => {
         userId: 'user-1',
       }),
     ).toMatchObject({ outcome: 'stale' });
+  });
+
+  describe('recording a proven setup', () => {
+    const failedRun: TestSetupRunReport = {
+      outcome: 'FAILED',
+      testName: 'Invoices',
+      command: 'pnpm cy:run',
+      detail: 'Step 3 failed.',
+    };
+
+    /** The person chose Browser tests, and a run there failed, proving the setup. */
+    async function proveSetup() {
+      const cli = await showSetupCard();
+      await cli.answer({
+        choice: 'existing',
+        testingServiceId: browserTestsId,
+        description: 'Cypress: `pnpm cy:run`.',
+      });
+      await vi.waitFor(() => expect(cli.admittedTurns()).toHaveLength(1));
+      await cli.run.requirementTestSetup!.conclude(cli.run, cli.payload.requestId, failedRun);
+      const record = () =>
+        recordTestSetupTool.execute({
+          run: cli.run,
+          runId: cli.run.runId,
+          args: { requestId: cli.payload.requestId },
+        });
+      const recorded = async () => {
+        const [content] = (await record()).content;
+        return JSON.parse(String(content?.['text']));
+      };
+      return { ...cli, recorded };
+    }
+
+    const createdEdges = (requests: JsonRpcRequest[]) =>
+      requests.filter(({ params }) => params?.['name'] === 'create_edge');
+
+    it('records nothing when the report is saved, then records the link when the agent asks', async () => {
+      const { requests, poster, recorded } = await proveSetup();
+
+      // Saving the report only remembers the run: no platform call, no new card.
+      expect(requests).toEqual([]);
+      expect(cardCopies(poster)).toHaveLength(2);
+
+      expect(await recorded()).toMatchObject({
+        recorded: true,
+        testedService: 'Billing API',
+        testingService: 'Browser tests',
+      });
+      const [create] = createdEdges(requests);
+      expect(create?.params?.['arguments']).toMatchObject({
+        authoringRootProof: 'returned-proof',
+        sourceNodeId: billingId,
+        targetNodeId: browserTestsId,
+        type: 'TESTED_BY',
+        reasoning: expect.stringMatching(
+          /^Cypress: `pnpm cy:run`\.[\s\S]*Invoices[\s\S]*pnpm cy:run[\s\S]*failed\.$/,
+        ),
+      });
+      expect(cardCopies(poster).at(-1)).toMatchObject({
+        status: 'completed',
+        payload: { recording: { state: 'RECORDED' }, run: { outcome: 'FAILED' } },
+      });
+
+      // Asking again returns the saved result without another link.
+      expect(await recorded()).toMatchObject({ recorded: true });
+      expect(createdEdges(requests)).toHaveLength(1);
+    });
+
+    it("shows Couldn't record with the reason, tells the agent, and Try again records without a new run", async () => {
+      const cli = await proveSetup();
+      cli.platformState.down = true;
+
+      const failed = await cli.recorded();
+
+      expect(failed).toMatchObject({
+        recorded: false,
+        code: 'PLATFORM_UNAVAILABLE',
+        detail: expect.stringContaining('HTTP 502'),
+        next: expect.stringContaining('one plain sentence'),
+      });
+      expect(cli.logger.error).toHaveBeenCalledWith(
+        'test_setup.record_failed',
+        expect.objectContaining({
+          requestId: cli.payload.requestId,
+          code: 'PLATFORM_UNAVAILABLE',
+          detail: failed.detail,
+        }),
+      );
+      const couldNotRecord = cardCopies(cli.poster).at(-1)!;
+      expect(couldNotRecord).toMatchObject({
+        status: 'open',
+        payload: { recording: { state: 'FAILED', code: 'PLATFORM_UNAVAILABLE' } },
+      });
+      expect(couldNotRecord.payload.idempotencyToken).not.toBe(cli.payload.idempotencyToken);
+
+      cli.platformState.down = false;
+      const retry = () =>
+        cli.registry.submitQuestionAnswer(cli.run.runId, {
+          requestId: couldNotRecord.payload.requestId,
+          idempotencyToken: couldNotRecord.payload.idempotencyToken,
+          answers: { action: 'retry_record' },
+          userId: 'user-1',
+        });
+      expect(await retry()).toEqual({ outcome: 'delivered' });
+      expect(await retry()).toEqual({ outcome: 'duplicate' });
+      await vi.waitFor(() => expect(cli.admittedTurns().length).toBeGreaterThanOrEqual(2));
+
+      // The agent's next turn is told to record, not handed a new Test run.
+      const turns = cli
+        .admittedTurns()
+        .slice(1)
+        .map(
+          ([call]) =>
+            call as {
+              stableKey: string;
+              payload: { agentInput: { promptType: string; userMessage: string } };
+            },
+        );
+      expect(new Set(turns.map(({ stableKey }) => stableKey)).size).toBe(1);
+      expect(turns[0]!.payload.agentInput).toMatchObject({
+        promptType: 'coding_freeform',
+        userMessage: expect.stringContaining('record_test_setup'),
+      });
+
+      expect(await cli.recorded()).toMatchObject({ recorded: true });
+      expect(createdEdges(cli.requests)).toHaveLength(1);
+      expect(cardCopies(cli.poster).at(-1)).toMatchObject({
+        status: 'completed',
+        payload: { recording: { state: 'RECORDED' } },
+      });
+    });
   });
 });

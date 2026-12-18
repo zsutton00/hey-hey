@@ -61,7 +61,12 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
 /**
  * Edge types the OpenAPI contract carries but the agent surface deliberately
  * does NOT expose. Each is excluded for a distinct reason:
- *   - TESTED_BY — authored in reviewable Service relationship operations.
+ *   - TESTED_BY — a Service tested by another Service. Not a generic
+ *     relationship: agents create it only through `create_edge` (see
+ *     `CREATE_EDGE_TYPES`), which checks both ends are Services in the
+ *     project and that it describes the tests. They change its description
+ *     or delete it with `update_edge` and `delete_edge`. People editing one
+ *     by hand use reviewable Service relationship operations.
  *   - TRACKS — a goal tracking work. It is not a generic relationship: only
  *     `create_edge` offers it (see `CREATE_EDGE_TYPES`), through the goal
  *     tracking eligibility checks.
@@ -135,12 +140,14 @@ export const FREELY_AUTHORABLE_EDGE_TYPES = AGENT_EDGE_TYPES.filter(
 ];
 
 /**
- * What `create_edge` offers. TRACKS is added here and not to the freely
- * authorable set, so `update_edge` and proposal edges cannot turn another link
- * into a tracking link and skip its eligibility checks.
+ * What `create_edge` offers. TESTED_BY and TRACKS are added here and not to
+ * the freely authorable set, so `update_edge` and proposal edges cannot turn
+ * another link into one of them, or one of them into another type, and skip
+ * its checks.
  */
 export const CREATE_EDGE_TYPES = [
   ...FREELY_AUTHORABLE_EDGE_TYPES,
+  'TESTED_BY',
   'TRACKS',
 ] as const satisfies readonly AgentEdgeType[];
 

@@ -6929,6 +6929,12 @@ RequirementTestSetupPayload:
     proposalId:
       type: string
       format: uuid
+      deprecated: true
+      description: >
+        A tested-by proposal from before the agent recorded setups itself.
+        Kept so cards already stored in conversations still render.
+    recording:
+      $ref: "#/RequirementTestSetupRecording"
     setupGuide:
       $ref: "#/RequirementTestSetupGuide"
     lead:
@@ -6938,7 +6944,28 @@ RequirementTestSetupPayload:
       $ref: "#/RequirementTestSetupRun"
     proposalError:
       type: string
-      description: Why the tested-by proposal could not be created after a run.
+      deprecated: true
+      description: >
+        Why a tested-by proposal from before the agent recorded setups itself
+        could not be created. Kept so stored cards still render.
+
+RequirementTestSetupRecording:
+  type: object
+  description: >
+    Whether the agent recorded the setup a run proved. A failed recording
+    names the reason Hey Hey gave; a card still open for an answer offers
+    Try again, which records without running the Test again.
+  required: [state]
+  properties:
+    state:
+      type: string
+      enum: [RECORDED, FAILED]
+    code:
+      type: string
+      description: Why recording failed, as a stable code. Present when FAILED.
+    detail:
+      type: string
+      description: The reason Hey Hey gave, safe to show. Present when FAILED.
 
 RequirementTestSetupRun:
   type: object

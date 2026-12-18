@@ -320,3 +320,81 @@ it("shows a proven run with its command and outcome, and offers to keep fixing a
   expect(screen.getByText("failed")).toBeInTheDocument();
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+it("retries a setup that couldn't be recorded without running the Test again, then shows it recorded", async () => {
+  const Field =
+    FIELD_REGISTRY[getRegistryType("requirement_test_setup")].Component;
+  const browserTests = payload.services[1]!;
+  const proven = {
+    lead: "Nothing is recorded.",
+    answer: { choice: "needs_setup" as const },
+    run: {
+      testName: "Invoices",
+      outcome: "FAILED" as const,
+      testingServiceId: browserTests.id,
+      command: "pnpm cy:run",
+    },
+  };
+  const card = (changes: Partial<RequirementTestSetupPayload>) => (
+    <ThemeProvider theme={createHeyTheme("light")}>
+      <div style={{ width: 320 }}>
+        <Field
+          config={{
+            field: "setup",
+            type: "requirement_test_setup",
+            description: "Test setup",
+            payload: { ...payload, ...proven, ...changes },
+          }}
+          context={{
+            organizationId: "org",
+            projectId: "project",
+            conversationId: "conversation",
+            agentSessionId: "session",
+          }}
+          isSubmitted={false}
+        />
+      </div>
+    </ThemeProvider>
+  );
+  const user = userEvent.setup();
+  const { rerender } = render(
+    card({
+      idempotencyToken: "record-failed",
+      recording: {
+        state: "FAILED",
+        code: "PLATFORM_UNAVAILABLE",
+        detail: "the platform was unavailable",
+      },
+    }),
+  );
+
+  expect(
+    screen.getByText(
+      "Hey Hey didn’t save it: the platform was unavailable (PLATFORM_UNAVAILABLE)",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByTestId("requirement-test-setup-stop-record"),
+  ).toBeEnabled();
+  await user.click(screen.getByTestId("requirement-test-setup-retry-record"));
+
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyToken: "record-failed",
+        answers: { action: "retry_record" },
+      }),
+    ),
+  );
+  expect(
+    await screen.findByTestId("requirement-test-setup-recording-pending"),
+  ).toBeInTheDocument();
+
+  rerender(card({ recording: { state: "RECORDED" } }));
+  expect(
+    screen.getByText(
+      `Recorded: ${browserTests.name} tests ${billing.name}. Later Tests for ${billing.name} run there.`,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+});

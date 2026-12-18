@@ -18,7 +18,7 @@ import { turnUserMessageBlock, type PromptTypeHandler } from '../prompt-type-han
 import { codingWorktreeAttachGuidance } from '../prompts/common';
 import { requestAgentSessionServiceScopeTool } from '../service-scope-request/service-scope-tool';
 import { requestAgentSessionWorktreeAttachTool } from '../worktree-attach-request/worktree-attach-tool';
-import { offerTestSetupTool } from '../test-setup/test-setup';
+import { offerTestSetupTool, recordTestSetupTool } from '../test-setup/test-setup';
 import type { Run } from '../../run/run';
 import { askTestRunnerQuestionTool } from './ask-test-runner-question-tool';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
@@ -153,6 +153,7 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
       return 'The card is your whole reply. Record nothing, call no report tool and write nothing: end your turn now. Their answer arrives as your next message.';
     },
   }),
+  recordTestSetupTool,
   requestAgentSessionServiceScopeTool,
   requestAgentSessionWorktreeAttachTool,
   askTestRunnerQuestionTool,
@@ -404,13 +405,13 @@ The listed Services' recorded testing choices are below; for a Service that is n
 
 When nothing tests a Service the Test checks, call \`offer_requirement_test_setup\` with its Service ID once, before writing anything to the person and before recording any check. The card is your whole reply: end your turn without recording a result, unless the tool tells you this is a Test monitor run. The person may answer much later.
 
-Their answer arrives as your next message and nothing has been recorded yet. A Service is recorded as testing another only after this Test has run with that setup and reached a pass or a fail; a fail still proves it. Never tell the person to run the Test again.
+Their answer arrives as your next message and nothing has been recorded yet. Choosing to set tests up is the person's approval: you record the setup yourself once this Test has run with it and reached a pass or a fail (a fail still proves it), and nothing needs approving afterwards. Never tell the person to run the Test again.
 - They chose existing tests: run this Test now in the chosen Service, using their description as the command to follow.
 - They asked for help: help in the Service that will hold the tests, asking with them if it is not yet clear which. If it is not admitted, call \`request_agent_session_service_scope\` with its ID and wait. Install missing dependencies with that project's own install command, run the Test and fix what stops it. Edit files only when the person asks you to. End with a run, not with instructions.
 - They skipped or declined: record Setup needed, naming the Service nothing tests.
 Sign-in belongs to the project's own setup: if it does not sign in on its own, that is the blocker. Never ask the person for credentials.
 
-After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are and how to run them. Hey Hey then proposes the relationship and shows the outcome on the card, so do not describe the card or the proposal yourself.
+After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are and how to run them. Once that TEST_REPORT is saved with a pass or a fail, recording the setup is your job: call \`record_test_setup\` with the card's requestId (\`setupRequestId\` below) as your last action. It names the run that proved the setup and shows the result on the card, so do not describe the card. If it reports a failure, tell the person in one sentence why it failed. The card offers Try again, which records without running the Test again, so never ask them to run the Test again. Do not record after a Setup needed result.
 
 When the chosen relationship cannot be used before any check runs, for example its runner is not installed, the application is not reachable or sign-in fails, the result is Setup needed, not a failure. Do not record any check. Call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the testing Service, its description and the specific safe cause, so the person can fix the setup or correct the relationship. Once any check has run, the result is a pass or a failure: use failureReason instead.
 
@@ -441,7 +442,7 @@ Before executing the script, call register_test_checklist. Split the written ste
 
 Only run from the admitted repositories listed below. If the list is empty, report that no project repository is available on this machine. If the Test has no written steps or expected outcome, report a failure naming the missing input. If execution fails, identify the step and the cause. Call record_test_check as each check finishes. Use PASSED only for executed checks observed to pass, including the separate expected-outcome check after verifying the entire written outcome. Never record a pass for a check you could not execute. Record the actual target you observed. Use a null target if none was reached. Include accessible links to available screenshots, traces or other evidence.
 
-Finish with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. Supply payload fields target, failureReason and evidence, setupNeeded only for a setup that cannot be used as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
+Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason and evidence, setupNeeded only for a setup that cannot be used as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
 
 Captured Test, run guidance and admitted repositories:
 ${JSON.stringify({ ...progress, repositories }, null, 2)}${reply ?? ''}`;
