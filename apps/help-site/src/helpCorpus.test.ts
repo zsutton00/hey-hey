@@ -125,9 +125,16 @@ test("a demo-backed article keeps its procedure and captions, and only sends rea
   assert.ok(withDemo && withDemo.node.demos.length > 0);
   const appLink = `](${HEY_HEY_APP_PATH})`;
 
+  const withoutDemos = {
+    ...withDemo,
+    node: { ...withDemo.node, demos: [] },
+  };
+
   for (const available of [false, true]) {
     const markdown = toPublicMarkdown(withDemo, corpus, available);
-    assert.ok(markdown.startsWith(withDemo.node.body));
+    assert.ok(
+      markdown.startsWith(toPublicMarkdown(withoutDemos, corpus, available)),
+    );
     for (const demo of withDemo.node.demos) {
       assert.ok(markdown.includes(demo.caption));
     }

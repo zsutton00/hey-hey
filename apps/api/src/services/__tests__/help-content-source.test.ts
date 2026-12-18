@@ -40,15 +40,8 @@ describe('Help content source', () => {
         .sort((a, b) => a.ordering - b.ordering)
         .map((node) => node.slug),
     ).toEqual([
-      'create-a-service',
       'features-ready',
-      'living-project',
-      'shape-feature-tree',
       'turn-question-into-work',
-      'plan-larger-outcome',
-      'choose-coding-session',
-      'grow-shared-understanding',
-      'ask-effectively',
       'create-a-task',
       'first-agent-session',
     ]);

@@ -13,4 +13,7 @@ This section will explain the kinds of sessions, how to start and follow one, an
 
 ## Contents
 
+- [Services](#help-topic-agent-sessions--create-a-service)
+- [Choose how the coding agent should work](#help-topic-agent-sessions--choose-coding-session)
+- [Ask Hey Hey effectively](#help-topic-agent-sessions--ask-effectively)
 - [Review and ship](#help-topic-agent-sessions--review-and-ship)

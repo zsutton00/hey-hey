@@ -190,17 +190,25 @@ const HELP_WELCOME_INTRO = [
 
 /**
  * A section's one-line description is its landing's opening paragraph, so the
- * welcome page stays in step as the landing is rewritten.
+ * welcome page stays in step as the landing is rewritten. A landing written
+ * only as bullets (Getting started) opens with its first bullet instead.
  */
 function sectionSummary(root: HelpArticle, corpus: HelpCorpus): string | null {
   const blocks = toPublicMarkdown(root, corpus)
     .split(/\n\s*\n/)
-    .map((block) => block.trim());
+    .map((block) => block.trim())
+    .filter((block) => block.length > 0);
   const opening = blocks.find(
-    (block) => block.length > 0 && !/^(#|-|\*|\d+\.|:::|!\[|<)/.test(block),
+    (block) => !/^(#|-|\*|\d+\.|:::|!\[|<)/.test(block),
   );
 
-  return opening ? opening.replace(/\s*\n\s*/g, " ") : null;
+  if (opening) {
+    return opening.replace(/\s*\n\s*/g, " ");
+  }
+
+  const firstBullet = blocks[0]?.match(/^[-*] (.+)$/m)?.[1];
+
+  return firstBullet ?? null;
 }
 
 /**

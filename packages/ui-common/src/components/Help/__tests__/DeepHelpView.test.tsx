@@ -385,9 +385,7 @@ describe("DeepHelpView", () => {
       "Your features are ready",
       "Read the Getting started guide",
     ]);
-    expect(
-      screen.getByText(/Learn how to shape your feature tree/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Learn what features are/)).toBeInTheDocument();
     expect(
       screen.queryByTestId("deep-help-empty-state"),
     ).not.toBeInTheDocument();
