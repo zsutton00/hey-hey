@@ -17,6 +17,7 @@ import {
   ProposalAction,
   WorkItemTypeRole,
 } from '@hey-hey/contracts/api/models';
+import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
 describe('ProposalController.create — requestor context boundary', () => {
@@ -219,6 +220,19 @@ describe('QueryProposalsDto — proposal occurrence window', () => {
     const errors = await validate(query);
 
     expect(errors.map(({ property }) => property)).toContain('workItemRole');
+  });
+
+  it('reads the future revision split from the query string and rejects anything but true or false', async () => {
+    const parse = (futureRevision: string) =>
+      plainToInstance(QueryProposalsDto, { futureRevision });
+
+    expect(parse('true').futureRevision).toBe(true);
+    expect(parse('false').futureRevision).toBe(false);
+    expect(await validate(parse('false'))).toEqual([]);
+
+    const errors = await validate(parse('yes'));
+
+    expect(errors.map(({ property }) => property)).toContain('futureRevision');
   });
 
   it('normalizes a valid inclusive-start/exclusive-end window once', () => {

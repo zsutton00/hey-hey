@@ -215,6 +215,7 @@ export class ProposalController {
   @ApiQuery({ name: 'targetEntityId', required: false })
   @ApiQuery({ name: 'completionDependencyId', required: false, format: 'uuid' })
   @ApiQuery({ name: 'futureTargetEntityId', required: false, format: 'uuid' })
+  @ApiQuery({ name: 'futureRevision', required: false, type: Boolean })
   @ApiQuery({ name: 'validationSessionId', required: false })
   @ApiQuery({
     name: 'conversationIds',

@@ -14,3 +14,22 @@ export const ORDINARY_PROPOSAL_VISIBILITY_WHERE = {
     },
   },
 } satisfies Prisma.ProposalWhereInput;
+
+/**
+ * Splits the project proposal list by future revision. A future revision is a
+ * VERSIONED_UPDATE proposal in any state, including a pending one with no
+ * reviewed future yet.
+ */
+export function futureRevisionFilter(
+  futureRevision: boolean | undefined,
+): Prisma.ProposalWhereInput | undefined {
+  if (futureRevision === undefined) {
+    return undefined;
+  }
+
+  if (futureRevision) {
+    return { action: 'VERSIONED_UPDATE' };
+  }
+
+  return { action: { not: 'VERSIONED_UPDATE' } };
+}
