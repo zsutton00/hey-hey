@@ -12,7 +12,7 @@ import { useConversation } from "../../data/hooks/useConversation";
 import { useConversationMessages } from "../../data/hooks/useConversationMessages";
 import { OpenItemsTriageReview } from "./OpenItemsTriageReview";
 import { OpenItemsTriageFollowUp } from "./OpenItemsTriageFollowUp";
-import { OpenItemsTriageThinkingConversation } from "./OpenItemsTriageThinkingConversation";
+import { AgentThinkingConversation } from "./AgentThinkingConversation";
 import {
   latestOpenItemsTriageResult,
   openItemsTriageReviewStartedAt,
@@ -95,7 +95,7 @@ export function OpenItemsTriageResults({
       sx={{ flex: 1, minHeight: 0 }}
     >
       {(pending || messages.isLoading) && (
-        <OpenItemsTriageThinkingConversation
+        <AgentThinkingConversation
           messages={messages.orderedData}
           startedAt={
             requestMessageIds

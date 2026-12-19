@@ -15,6 +15,7 @@ import { OpenItemsProvider } from "../contexts/OpenItemsContext";
 import { useNavigate } from "react-router-dom";
 import { OpenItemsTriageReview } from "./Explorer/HostedTriageOwner";
 import { OpenItemsPreviewInstance } from "./OpenItemsPreviewInstance";
+import { CommitChangesModal } from "./CommitChanges/CommitChangesModal";
 
 export function HostedModalInstance({
   request,
@@ -51,6 +52,12 @@ export function HostedModalInstance({
                 open
                 onClosed={onClose}
                 ownerKey={instanceId}
+              />
+            ) : request.type === "commit" ? (
+              <CommitChangesModal
+                opening={request}
+                ownerKey={instanceId}
+                onClose={onClose}
               />
             ) : (
               <OpenItemsPreviewInstance

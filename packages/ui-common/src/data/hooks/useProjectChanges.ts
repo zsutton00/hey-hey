@@ -1,5 +1,5 @@
-import { queryOptions } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { queryOptions, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import type { ReportsApiListProjectChangesRequest } from "../../api";
 import { unifiedApiClient } from "../../clients/serviceClients";
 import { useDataLayerQuery } from "../query/useDataLayerQuery";
@@ -40,4 +40,19 @@ export function useProjectChanges(params: ReportsApiListProjectChangesRequest) {
     page: query.result.data,
     refetch: query.result.refetch,
   };
+}
+
+/**
+ * Re-reads the Changes page lists that a commit request changes: the change
+ * records, their places and the caller's commit requests.
+ */
+export function useRefreshProjectChanges(organizationId: string) {
+  const queryClient = useQueryClient();
+  return useCallback(() => {
+    for (const list of ["changes", "change-places", "commit-requests"]) {
+      void queryClient.invalidateQueries({
+        queryKey: ["reports", organizationId, list],
+      });
+    }
+  }, [queryClient, organizationId]);
 }

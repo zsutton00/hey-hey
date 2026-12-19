@@ -46,7 +46,7 @@ export function createModalStore() {
       }
       if (
         !request &&
-        ["discuss", "reviewFinding", "triage", "preview"].includes(
+        ["discuss", "reviewFinding", "triage", "commit", "preview"].includes(
           discriminator.value,
         )
       )

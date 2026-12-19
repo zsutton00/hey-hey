@@ -81,6 +81,7 @@ export type {
 export { ChatSessionPendingPlaceholder } from "./ChatSessionPendingPlaceholder";
 export { useOpenItemsTriageRuntime } from "./useOpenItemsTriageRuntime";
 export type { OpenItemsTriageRunOptions } from "./useOpenItemsTriageRuntime";
+export { AgentThinkingConversation } from "./AgentThinkingConversation";
 export {
   OpenItemsTriageResults,
   type OpenItemsTriageResultStatus,

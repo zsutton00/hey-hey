@@ -224,7 +224,7 @@ describe("feature-owned triage results", () => {
   it("shows generation followed by structured suggestions, without an execution transcript", async () => {
     const { props, ports } = setup();
     const view = render(<OpenItemsTriageResults {...props} pending />);
-    expect(screen.getByTestId("triage-generating")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-thinking")).toBeInTheDocument();
     expect(screen.queryByTestId("triage-follow-up")).not.toBeInTheDocument();
     mocks.messages = [reply("output", payload)];
     view.rerender(<OpenItemsTriageResults {...props} />);
@@ -283,7 +283,9 @@ describe("feature-owned triage results", () => {
       />,
     );
     expect(screen.getByTestId("thinking-indicator-gif")).toBeInTheDocument();
-    expect(screen.queryByTestId("triage-narration")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("agent-thinking-narration"),
+    ).not.toBeInTheDocument();
     mocks.messages = [
       ...mocks.messages,
       narration("current", "2026-10-14T09:00:10Z", "Looking at your items"),

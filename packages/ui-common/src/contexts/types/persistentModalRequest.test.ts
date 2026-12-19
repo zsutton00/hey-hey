@@ -115,4 +115,50 @@ describe("persistent modal opening boundary", () => {
     });
     expect(onSelect).not.toHaveBeenCalled();
   });
+  it("opens Commit changes once per request, retry or form", () => {
+    const scope = { organizationId: "org", projectId: "project" };
+    const retry = {
+      requestId: "failed",
+      machineId: "machine",
+      serviceId: "service",
+      serviceName: "api",
+      place: {
+        kind: "WORKTREE" as const,
+        branch: "feature/a",
+        worktreePath: "/a",
+      },
+      instructions: "Split the tests out.",
+    };
+    expect(
+      copyPersistentModalRequest({ type: "commit", ...scope, retry }),
+    ).toEqual({ type: "commit", ...scope, retry });
+    expect(
+      copyPersistentModalRequest({
+        type: "commit",
+        ...scope,
+        retry: { ...retry, onRetry: () => {} },
+      }),
+    ).toBeNull();
+    expect(
+      copyPersistentModalRequest({
+        type: "commit",
+        ...scope,
+        retry: { ...retry, place: { kind: "ELSEWHERE", branch: null } },
+      }),
+    ).toBeNull();
+
+    const store = createModalStore();
+    const open = (opening: object) =>
+      store.getState().open({ type: "commit", ...scope, ...opening });
+    open({});
+    open({ requestId: "running" });
+    open({ retry });
+    open({});
+    open({ requestId: "running" });
+    open({ retry });
+    expect(store.getState().instances).toHaveLength(3);
+    expect(store.getState().instances.every((item) => item.persistent)).toBe(
+      true,
+    );
+  });
 });

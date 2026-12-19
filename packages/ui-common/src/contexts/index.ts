@@ -25,6 +25,7 @@ export { createUiDomain } from "../state/createUiDomain";
 export type {
   PersistentModalRequest,
   DiscussOpeningRequest,
+  CommitOpeningRequest,
 } from "./types/persistentModalRequest";
 export { copyPersistentModalRequest } from "./types/persistentModalRequest";
 export { createOpenItemEntity } from "../types/openItems";

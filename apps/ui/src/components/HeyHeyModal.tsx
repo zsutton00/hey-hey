@@ -29,6 +29,7 @@ export function HeyHeyModal(): React.ReactElement | null {
         return instance.config.type !== "discuss" &&
           instance.config.type !== "reviewFinding" &&
           instance.config.type !== "triage" &&
+          instance.config.type !== "commit" &&
           instance.config.type !== "preview" ? (
           <HeyHeyModalInstance
             key={instance.id}

@@ -32,6 +32,7 @@ vi.mock("react-i18next", async (importOriginal) => ({
 
 vi.mock("@hey-hey/ui-common/context", () => ({
   useOrganization: () => ({ currentOrganization: { id: "org" } }),
+  useModal: () => null,
 }));
 vi.mock("../../../../../packages/ui-common/src/data/hooks/useServices", () => ({
   useServices: () => ({
