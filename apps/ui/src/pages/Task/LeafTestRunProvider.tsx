@@ -47,7 +47,7 @@ export function LeafTestRunProvider({
             icon: PlayArrowIcon,
             accessibleName: label,
             tooltip: run.unavailableReason ?? t("testPage.runTooltip"),
-            disabled: !run.canRun,
+            disabled: !run.canOpen,
             pending: run.launching,
             status: run.running
               ? { state: "running", text: t("testPage.running") }
