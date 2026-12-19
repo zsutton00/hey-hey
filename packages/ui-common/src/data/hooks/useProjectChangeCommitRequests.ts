@@ -70,6 +70,8 @@ export function useProjectChangeCommitRequests(params: {
     readFailed:
       query.result.isError ||
       (!query.result.data && query.result.errorUpdateCount > 0),
+    // True while the mount refresh runs, when `requests` may still be cached.
+    isFetching: query.result.isFetching,
     refetch: query.result.refetch,
   };
 }
