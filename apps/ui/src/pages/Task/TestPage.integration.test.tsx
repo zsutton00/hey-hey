@@ -424,20 +424,24 @@ function Page({
   return <TaskPageView {...props} />;
 }
 
+const queryClient = new QueryClient();
+const pageTree = (
+  task: TaskResponseDto,
+  type: WorkItemTypeDefinitionDto = testType,
+) => (
+  <QueryClientProvider client={queryClient}>
+    <MemoryRouter>
+      <ActionsCapsuleProvider>
+        <ScreenButtons />
+        <Page task={task} type={type} />
+      </ActionsCapsuleProvider>
+    </MemoryRouter>
+  </QueryClientProvider>
+);
 const view = (
   task: TaskResponseDto,
   type: WorkItemTypeDefinitionDto = testType,
-) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ActionsCapsuleProvider>
-          <ScreenButtons />
-          <Page task={task} type={type} />
-        </ActionsCapsuleProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+) => render(pageTree(task, type));
 
 const tabValues = () =>
   Array.from(
@@ -743,6 +747,46 @@ describe("Test and suite pages", () => {
     expect(
       screen.queryByTestId(`${RUNTIME}-provider-option-opencode`),
     ).toBeNull();
+  });
+
+  it("offers no runtime while the Test limits cannot be read, then only the allowed ones after a retry", async () => {
+    const refetch = vi.fn();
+    mocks.monitorType.mockReturnValue({
+      workItemTypeDefinition: undefined,
+      isFetched: false,
+      error: new Error("limits unavailable"),
+      refetch,
+    });
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const task = workItem({ isTestSuite: false });
+    const { rerender } = view(task);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    const dialog = await screen.findByTestId("test-run-dialog");
+    expect(
+      await within(dialog).findByTestId(`${RUNTIME}-limits-error`),
+    ).toBeVisible();
+    expect(screen.queryByTestId(`${RUNTIME}-provider-select`)).toBeNull();
+    expect(within(dialog).getByTestId("test-run-start")).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "testRun.limitsRetry" }),
+    );
+    expect(refetch).toHaveBeenCalled();
+
+    mocks.monitorType.mockReturnValue(testMonitorKind(["claude", "codex"]));
+    rerender(pageTree(task));
+    const control = await screen.findByTestId(`${RUNTIME}-provider-select`);
+    await userEvent.click(within(control).getByRole("combobox"));
+    expect(
+      await screen.findByTestId(`${RUNTIME}-provider-option-codex`),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId(`${RUNTIME}-provider-option-opencode`),
+    ).toBeNull();
+    warn.mockRestore();
   });
 
   it("lists a leaf's past runs newest first on its Runs tab, or says it has not run", () => {

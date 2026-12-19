@@ -160,6 +160,9 @@ export const en = {
   "testRun.runsWith": "Runs with",
   "testRun.runsWithNote":
     "Starts on this machine's default. Change it before running if you want a different agent.",
+  "testRun.limitsUnavailable":
+    "Could not read which agents Test runs allow, so none are offered.",
+  "testRun.limitsRetry": "Try again",
   "testRun.guidance": "Run guidance (optional)",
   "testRun.start": "Run",
   "testRun.checkBeforeRun": "Check before running",
@@ -404,8 +407,6 @@ export const en = {
     "Machine: {{machine}} · {{place}} · {{commits}}",
   "changes.commitAgent.commitCount_one": "{{count}} commit",
   "changes.commitAgent.commitCount_other": "{{count}} commits",
-  "changes.commitAgent.running":
-    "The commit agent is working. Commits appear here as it makes them.",
   "changes.commitAgent.failed": "The commit did not finish.",
   "changes.commitAgent.noCommitsYet": "No commits yet.",
   "changes.commitAgent.column.commit": "Commit",
@@ -421,23 +422,24 @@ export const en = {
   "changes.commitAgent.left.file": "File",
   "changes.commitAgent.left.recordName": "Change record",
   "changes.commitAgent.closeHelp":
-    "Closing this does not stop a running commit. Results show again when you reopen Commit changes.",
+    "Closing or minimizing this does not stop the commit. Results stay available under Commit requests on the Changes page.",
   "changes.commitAgent.close": "Close",
-  "changes.commitAgent.recentHeading": "Recent requests",
-  "changes.commitAgent.recentLoadFailed":
-    "Unable to load recent commit requests.",
   "changes.commitAgent.statusLoadFailed":
     "Unable to check this commit's status.",
   "changes.commitAgent.checkAgain": "Check again",
-  "changes.commitAgent.recentRunning": "Started {{time}} · {{commits}} so far",
-  "changes.commitAgent.recentDone":
+  "changes.commitAgent.requestStarted": "Started {{time}} · {{detail}}",
+  "changes.commitAgent.requestRunning": "{{commits}} so far",
+  "changes.commitAgent.requestDone":
     "{{commits}} · {{records}} records cleared · {{left}} left uncommitted",
+  "changes.commitAgent.requestsLoadFailed": "Unable to load commit requests.",
+  "changes.commitAgent.requestsEmpty": "No commit requests yet.",
+  "changes.tabs.records": "Change records",
+  "changes.tabs.commitRequests": "Commit requests",
   "changes.commitAgent.status.running": "Running",
   "changes.commitAgent.status.done": "Done",
   "changes.commitAgent.status.failed": "Failed",
   "changes.commitAgent.view": "View",
   "changes.commitAgent.retry": "Retry",
-  "changes.commitAgent.newCommit": "New commit",
   "changes.commitAgent.unknownMachine": "Unknown machine",
   "changes.commitExistingTooltip":
     "Committed outside Hey Hey, linked by the commit agent: {{hash}}",

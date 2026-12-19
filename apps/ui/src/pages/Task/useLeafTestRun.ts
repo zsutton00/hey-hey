@@ -169,20 +169,34 @@ export function useLeafTestRun({
     TEST_MONITOR_KIND_KEY,
   );
   const limitsSettled = monitorType.isFetched || Boolean(monitorType.error);
-  const limitsMissing = limitsSettled && !testKind;
+  // A failed read with nothing cached is unknown, not "unrestricted": offer
+  // nothing until a retry reads the limits.
+  const limitsUnreadable =
+    Boolean(monitorType.error) && !monitorType.workItemTypeDefinition;
+  const limitsMissing = limitsSettled && !limitsUnreadable && !testKind;
+  useEffect(() => {
+    if (limitsUnreadable) {
+      console.error(
+        "Test run offers no runtime: the Test monitor kind's limits could not be read",
+        { cause: monitorType.error?.message },
+      );
+    }
+  }, [limitsUnreadable, monitorType.error]);
   useEffect(() => {
     if (!limitsMissing) {
       return;
     }
     console.warn(
-      "Test run offers every runtime: the Test monitor kind's limits are unavailable",
-      monitorType.error
-        ? { cause: monitorType.error.message }
-        : {
-            cause: `${TASK_MONITOR_TYPE_KEY} type has no "${TEST_MONITOR_KIND_KEY}" kind`,
-          },
+      "Test run offers every runtime: the project's TASK_MONITOR type declares no Test kind",
+      {
+        cause: `${TASK_MONITOR_TYPE_KEY} type has no "${TEST_MONITOR_KIND_KEY}" kind`,
+      },
     );
-  }, [limitsMissing, monitorType.error]);
+  }, [limitsMissing]);
+  const { refetch: refetchLimits } = monitorType;
+  const handleRetryLimits = useCallback(() => {
+    void refetchLimits();
+  }, [refetchLimits]);
 
   // Empty until the picker adopts the machine's default; not remembered.
   const [selection, setSelection] = useState<RuntimeChoice>(EMPTY_CHOICE);
@@ -206,7 +220,7 @@ export function useLeafTestRun({
     [],
   );
   const runtime = resolveRuntime(
-    catalog.status === "ready" && limitsSettled,
+    catalog.status === "ready" && limitsSettled && !limitsUnreadable,
     selection,
     testKind,
   );
@@ -222,6 +236,8 @@ export function useLeafTestRun({
     onReasoningEffortChange: handleReasoningEffortChange,
     onFastModeChange: handleFastModeChange,
     limitsLoading: !limitsSettled,
+    limitsUnreadable,
+    onRetryLimits: handleRetryLimits,
   };
   const { services, isLoading: servicesLoading } = useServices(organizationId, {
     projectId,
@@ -512,6 +528,8 @@ export function useLeafTestRun({
     // launching and its outcome
     launching,
     error,
+    // The dialog opens without a runtime so an unreadable-limits retry is reachable.
+    canOpen: Boolean(machineId && !servicesLoading),
     canRun: Boolean(machineId && runtime && !servicesLoading),
     unavailableReason,
     machine,

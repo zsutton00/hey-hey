@@ -1,4 +1,4 @@
-import { Stack, Typography } from "@mui/material";
+import { Alert, Button, Stack, Typography } from "@mui/material";
 import {
   CatalogLoadingAlert,
   RuntimeModelSelector,
@@ -15,7 +15,8 @@ const TEST_ID_PREFIX = "test-run-runtime";
  */
 export function TestRunRuntimeChoice({ run }: { run: LeafTestRunState }) {
   const { t } = useTranslation();
-  const { limitsLoading, ...picker } = run.runtimeChoice;
+  const { limitsLoading, limitsUnreadable, onRetryLimits, ...picker } =
+    run.runtimeChoice;
 
   return (
     <Stack
@@ -25,7 +26,19 @@ export function TestRunRuntimeChoice({ run }: { run: LeafTestRunState }) {
       data-testid="test-run-runtime"
     >
       <Typography variant="subtitle2">{t("testRun.runsWith")}</Typography>
-      {limitsLoading ? (
+      {limitsUnreadable ? (
+        <Alert
+          severity="error"
+          data-testid={`${TEST_ID_PREFIX}-limits-error`}
+          action={
+            <Button color="inherit" size="small" onClick={onRetryLimits}>
+              {t("testRun.limitsRetry")}
+            </Button>
+          }
+        >
+          {t("testRun.limitsUnavailable")}
+        </Alert>
+      ) : limitsLoading ? (
         <CatalogLoadingAlert testIdPrefix={TEST_ID_PREFIX} />
       ) : (
         <RuntimeModelSelector
