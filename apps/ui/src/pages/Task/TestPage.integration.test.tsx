@@ -104,8 +104,11 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
         value={fields.status.value}
         onChange={(event) => fields.status?.onChange(event.target.value)}
       >
-        <option value="ACTIVE">ACTIVE</option>
-        <option value="BACKLOG">BACKLOG</option>
+        {["Draft", "Ready", "Paused", "ACTIVE", "BACKLOG"].map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
       </select>
     ) : null,
   // Renders each declared section through the page's own renderer.
@@ -247,7 +250,14 @@ const testType = {
   key: "TEST",
   name: "Test",
   role: WorkItemTypeRole.WorkItem,
-  statuses: [{ key: "ACTIVE" }, { key: "BACKLOG" }],
+  statuses: [
+    { name: "Draft", meaning: { kind: "CUSTOM", text: "Still being written" } },
+    { name: "Ready", meaning: { kind: "CUSTOM", text: "Ready to run" } },
+    {
+      name: "Paused",
+      meaning: { kind: "CUSTOM", text: "Not being run for now" },
+    },
+  ],
 } as unknown as WorkItemTypeDefinitionDto;
 const monitorType = {
   key: "TASK_MONITOR",
@@ -302,7 +312,7 @@ const workItem = (overrides: Partial<TaskResponseDto>): TaskResponseDto =>
     id: "checkout",
     name: "Checkout",
     type: "TEST",
-    status: WorkStatus.Active,
+    status: "Ready",
     createdAt: "2026-11-01T00:00:00.000Z",
     updatedAt: "2026-11-28T10:00:00.000Z",
     sections: [{ key: "requirements", content: '{"citations":[]}' }],
@@ -551,10 +561,11 @@ describe("Test and suite pages", () => {
     );
 
     openTab("admin");
+    expect(screen.getByTestId("status-field")).toHaveValue("Ready");
     fireEvent.change(screen.getByTestId("status-field"), {
-      target: { value: "BACKLOG" },
+      target: { value: "Paused" },
     });
-    expect(mocks.statusChange).toHaveBeenCalledWith("BACKLOG");
+    expect(mocks.statusChange).toHaveBeenCalledWith("Paused");
     await waitFor(() =>
       expect(screenButtonLabels()).toEqual([
         "testPage.run",
@@ -974,7 +985,10 @@ describe("Test and suite pages", () => {
   });
 
   it("keeps a plain Task's header status and adds no screen buttons", () => {
-    view(workItem({ type: "STANDARD", sections: [] }), standardType);
+    view(
+      workItem({ type: "STANDARD", status: WorkStatus.Active, sections: [] }),
+      standardType,
+    );
 
     expect(
       within(screen.getByTestId("page-header")).getByTestId("status-field"),

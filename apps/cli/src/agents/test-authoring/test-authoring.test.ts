@@ -89,7 +89,7 @@ const testTask = (
   id,
   name,
   type: 'TEST',
-  status: 'ACTIVE',
+  status: 'Ready',
   archivedAt: null,
   projectId: 'test-project-id',
   sections: [
