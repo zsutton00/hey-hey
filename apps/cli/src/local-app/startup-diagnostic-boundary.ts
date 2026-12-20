@@ -94,6 +94,9 @@ const safeCode = z.enum([
   'UPDATE_PUBLISHER_UNTRUSTED',
   'UPDATE_PUBLISHER_UNVERIFIED',
   'UPDATE_INSTALLER_NOT_STARTED',
+  'UPDATE_APPROVAL_DECLINED',
+  'UPDATE_APPROVAL_TIMEOUT',
+  'UPDATE_NATIVE_FAILED',
   ...Object.values(MachineEnrollmentClaimFailureCode),
 ]);
 /** The closed vocabulary of cause codes; also used to recognise codes in unstructured output. */
@@ -101,6 +104,24 @@ export const startupErrorCodes: readonly string[] = safeCode.options;
 const errorBoundary = z.object({
   code: safeCode.optional().catch(undefined),
   osStatus: z.number().int().optional().catch(undefined),
+  nativeError: z
+    .object({
+      domain: z
+        .string()
+        .regex(/^[A-Za-z][A-Za-z0-9_.-]{0,99}$/u)
+        .optional()
+        .catch(undefined),
+      code: z.number().int(),
+    })
+    .optional()
+    .catch(undefined),
+  writeAccessProbe: z
+    .object({
+      location: z.enum(['app', 'folder']),
+      fsCode: z.string().regex(/^E[A-Z0-9]{1,20}$|^UNKNOWN$/u),
+    })
+    .optional()
+    .catch(undefined),
   status: z.number().int().min(100).max(599).optional().catch(undefined),
   statusCode: z.number().int().min(100).max(599).optional().catch(undefined),
   response: z
@@ -121,6 +142,10 @@ const errorBoundary = z.object({
 export interface SafeStartupCause {
   code: string;
   osStatus?: number;
+  /** The macOS error an updater reported: its domain and number, never its message. */
+  nativeError?: { domain?: string | undefined; code: number };
+  /** Which install location failed the write check before an update, and its filesystem code. */
+  writeAccessProbe?: { location: 'app' | 'folder'; fsCode: string };
   status?: number;
   exitCode?: number | null;
   signal?: string | null;
@@ -159,6 +184,8 @@ export function safeStartupCause(error: unknown, depth = 0): SafeStartupCause {
   const status = parsed.data.status ?? parsed.data.statusCode ?? parsed.data.response?.status;
   return {
     ...(parsed.data.osStatus !== undefined ? { osStatus: parsed.data.osStatus } : {}),
+    ...(parsed.data.nativeError ? { nativeError: parsed.data.nativeError } : {}),
+    ...(parsed.data.writeAccessProbe ? { writeAccessProbe: parsed.data.writeAccessProbe } : {}),
     code:
       parsed.data.response?.data?.code ??
       parsed.data.response?.data?.errorCode ??

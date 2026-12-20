@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { safeStartupCause } from '@hey-hey/cli/local-supervisor';
 import {
@@ -8,7 +11,10 @@ import {
   downloadDesktopUpdate,
   newestDesktopUpdate,
   offeredDesktopUpdate,
+  updateFailureDetail,
 } from '../src/desktop-update.ts';
+import type { WriteAccessProbe } from '../src/desktop-update.ts';
+import { DesktopProfile } from '../src/profile.ts';
 import { parseReleaseFeed, pointerBuild } from '../src/release-channel.ts';
 
 const channel = desktopUpdateUrl('https://downloads.example.com/mac/releases.json');
@@ -266,4 +272,86 @@ test('a feed build must be a positive whole number and otherwise round-trips', (
     assert.throws(() => parseReleaseFeed(feedWith(bad), pointer), /build/);
     assert.throws(() => pointerBuild(feedWith(bad)), /build/);
   }
+});
+
+/** The failure left by a native updater that reports `error`, or nothing at all, once started. */
+async function nativeFailure(
+  error?: Error,
+  writeAccessProbe: WriteAccessProbe = { location: 'app', fsCode: 'EACCES' },
+): Promise<unknown> {
+  const nativeUpdater = Object.assign(new EventEmitter(), {
+    getFeedURL: () => update.feed.href,
+    quitAndInstall: () => assert.fail('Native update installed unexpectedly'),
+    setFeedURL: () => undefined,
+    checkForUpdates: () => {
+      if (error) {
+        nativeUpdater.emit('error', error);
+      }
+    },
+  });
+  return downloadDesktopUpdate(nativeUpdater, update, {
+    fetch: fetchPinned,
+    timeoutMs: 50,
+    writeAccessProbe,
+  }).then(
+    () => assert.fail('The update did not fail'),
+    (failure: unknown) => failure,
+  );
+}
+
+function macError(domain: string, code: number): Error {
+  return Object.assign(new Error('/Users/someone/private detail'), { domain, code });
+}
+
+test('an update without administrator approval says so, and no failure shows a code', async () => {
+  const refused = [-60005, -60006, -60007].map((code) => macError('NSOSStatusErrorDomain', code));
+  for (const error of [...refused, undefined]) {
+    const detail = updateFailureDetail(safeStartupCause(await nativeFailure(error)), true);
+    assert.match(detail, /administrator's approval/u);
+    assert.match(detail, /try again/u);
+  }
+
+  const others = [
+    await nativeFailure(macError('NSURLErrorDomain', -1009)),
+    Object.assign(new Error(), { code: 1 }),
+    Object.assign(new Error(), { code: 'ENOSPC' }),
+    Object.assign(new Error(), { code: 'UPDATE_UNAVAILABLE', status: 503 }),
+  ];
+  for (const error of others) {
+    const detail = updateFailureDetail(safeStartupCause(error), true);
+    assert.doesNotMatch(detail, /[A-Z]{3,}|_|\d|administrator/u);
+  }
+});
+
+test('a timeout is blamed on approval only for a permission failure, and keeps which check failed', async () => {
+  const denied = safeStartupCause(await nativeFailure());
+  assert.equal(denied.code, 'UPDATE_APPROVAL_TIMEOUT');
+  assert.deepEqual(denied.writeAccessProbe, { location: 'app', fsCode: 'EACCES' });
+
+  const missing = safeStartupCause(
+    await nativeFailure(undefined, { location: 'folder', fsCode: 'ENOENT' }),
+  );
+  assert.equal(missing.code, 'ETIMEDOUT');
+  assert.deepEqual(missing.writeAccessProbe, { location: 'folder', fsCode: 'ENOENT' });
+});
+
+test('the saved update failure keeps the macOS error domain and number, not its message', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'heyhey-update-failure-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const cause = safeStartupCause(await nativeFailure(macError('NSOSStatusErrorDomain', -60006)));
+
+  const profile = new DesktopProfile(directory);
+  await profile.recordUpdateFailure({
+    timestamp: '2026-12-19T12:54:00.000Z',
+    release: '0.9.5',
+    workspaceStopped: true,
+    cause,
+  });
+
+  const saved = await readFile(join(profile.diagnostics, 'last-update-failure.json'), 'utf8');
+  assert.deepEqual(JSON.parse(saved).cause, {
+    code: 'UPDATE_APPROVAL_DECLINED',
+    nativeError: { domain: 'NSOSStatusErrorDomain', code: -60006 },
+  });
+  assert.doesNotMatch(saved, /private detail/u);
 });

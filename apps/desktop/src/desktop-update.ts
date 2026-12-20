@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, constants, mkdir, open, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { SafeStartupCause } from '@hey-hey/cli/local-supervisor';
 import type { AutoUpdater } from 'electron';
 import { powerShellFailureCode, powerShellLiteral, type PowerShellRunner } from './platform.ts';
 import type { QuitOutcome } from './quit-checkpoint.ts';
@@ -90,6 +91,94 @@ function failure(code: string, message: string, extra: Record<string, unknown> =
   return Object.assign(new Error(message), { code, ...extra });
 }
 
+/** What an update failure means for the person; the specific cause code is logged. */
+const UPDATE_FAILURE_DETAIL: Record<string, string> = {
+  ETIMEDOUT: 'The update download timed out.',
+  RELEASE_MISMATCH: 'The offered update is no longer available.',
+  UPDATE_METADATA_INVALID: 'The update channel published incomplete release details.',
+  UPDATE_PLATFORM_MISMATCH: 'The available update is for a different computer.',
+  UPDATE_LOCATION_UNTRUSTED: "The update is not served from Hey Hey's update channel.",
+  UPDATE_SIZE_MISMATCH: 'The downloaded update was incomplete or changed.',
+  UPDATE_DIGEST_MISMATCH: 'The downloaded update was incomplete or changed.',
+  UPDATE_PUBLISHER_UNTRUSTED: "The update is not signed by Hey Hey's publisher.",
+  UPDATE_PUBLISHER_UNVERIFIED: 'Windows did not confirm who signed the update.',
+  UPDATE_INSTALLER_NOT_STARTED: 'Windows could not start the update installer.',
+  UPDATE_UNAVAILABLE: 'The update could not be downloaded from the update server.',
+  UPDATE_APPROVAL_DECLINED:
+    "Updating Hey Hey on this Mac needs an administrator's approval, and it was not given.",
+  UPDATE_APPROVAL_TIMEOUT:
+    "The update did not finish in time. Updating Hey Hey on this Mac needs an administrator's approval, so it may have been waiting for a password.",
+  UPDATE_NATIVE_FAILED: 'macOS could not download or prepare the update.',
+};
+
+/** The whole message for a failed update, without internal codes. */
+export function updateFailureDetail(cause: SafeStartupCause, workspaceStopped: boolean): string {
+  const reason = UPDATE_FAILURE_DETAIL[cause.code] ?? 'Something went wrong during the update.';
+  const sentences = [reason];
+  if (workspaceStopped) {
+    sentences.push('Nothing was installed. Hey Hey will reopen your workspace.');
+  }
+  sentences.push('To try again, choose Check for Updates from the menu.');
+  return sentences.join(' ');
+}
+
+/** errAuthorizationDenied, errAuthorizationCanceled and errAuthorizationInteractionNotAllowed. */
+const APPROVAL_REFUSED_STATUSES = new Set([-60005, -60006, -60007]);
+
+/**
+ * Names an error from Electron's macOS updater. Its `code` is a macOS error number, which would
+ * otherwise be read as a process exit status.
+ */
+export function nativeUpdaterFailure(error: Error & { code?: unknown; domain?: unknown }): Error {
+  const { code, domain } = error;
+  if (typeof code !== 'number') {
+    return failure('UPDATE_NATIVE_FAILED', 'The macOS updater failed.');
+  }
+  const refused =
+    APPROVAL_REFUSED_STATUSES.has(code) &&
+    (domain === undefined || domain === 'NSOSStatusErrorDomain');
+  return failure(
+    refused ? 'UPDATE_APPROVAL_DECLINED' : 'UPDATE_NATIVE_FAILED',
+    'The macOS updater failed.',
+    { nativeError: { domain, code } },
+  );
+}
+
+/** Which location failed the write check, and the filesystem code it failed with. */
+export interface WriteAccessProbe {
+  location: 'app' | 'folder';
+  fsCode: string;
+}
+
+/** Filesystem codes that mean the account lacks permission, as opposed to a missing path or I/O error. */
+const PERMISSION_FS_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
+
+function fsCodeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9]{1,20}$/u.test(code) ? code : 'UNKNOWN';
+}
+
+/**
+ * Squirrel.Mac asks for an administrator when the app or the folder holding it is not writable.
+ * Resolves with the first location that failed the check, or undefined when both are writable.
+ */
+export async function macUpdateWriteAccessProbe(
+  bundle: string,
+): Promise<WriteAccessProbe | undefined> {
+  const locations = [
+    ['app', bundle],
+    ['folder', dirname(bundle)],
+  ] as const;
+  for (const [location, path] of locations) {
+    try {
+      await access(path, constants.W_OK);
+    } catch (error) {
+      return { location, fsCode: fsCodeOf(error) };
+    }
+  }
+  return undefined;
+}
+
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
@@ -115,22 +204,32 @@ async function nativeUpdateFeed(
 export function downloadDesktopUpdate(
   updater: Pick<AutoUpdater, 'once' | 'removeListener' | 'setFeedURL' | 'checkForUpdates'>,
   update: OfferedUpdate,
-  { fetch: fetcher = fetch, timeoutMs = DOWNLOAD_TIMEOUT_MS } = {},
+  {
+    fetch: fetcher = fetch,
+    timeoutMs = DOWNLOAD_TIMEOUT_MS,
+    writeAccessProbe,
+  }: {
+    fetch?: typeof fetch;
+    timeoutMs?: number;
+    writeAccessProbe?: WriteAccessProbe | undefined;
+  } = {},
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = new AbortController();
     let settled = false;
+    let nativeStarted = false;
     const cleanup = () => {
       settled = true;
       clearTimeout(timeout);
       updater.removeListener('update-downloaded', downloaded);
       updater.removeListener('update-not-available', unavailable);
-      updater.removeListener('error', failed);
+      updater.removeListener('error', nativeFailed);
     };
     const failed = (error: unknown) => {
       cleanup();
       reject(error);
     };
+    const nativeFailed = (error: Error) => failed(nativeUpdaterFailure(error));
     const unavailable = () =>
       failed(failure('RELEASE_MISMATCH', 'The offered update is no longer available.'));
     const downloaded = () => {
@@ -139,18 +238,31 @@ export function downloadDesktopUpdate(
     };
     const timeout = setTimeout(() => {
       abort.abort();
-      failed(failure('ETIMEDOUT', 'The desktop update download timed out.'));
+      // The native updater reports nothing while its administrator prompt is open, so a prompt left
+      // waiting and a slow download look the same here.
+      const approvalLikely =
+        nativeStarted &&
+        writeAccessProbe !== undefined &&
+        PERMISSION_FS_CODES.has(writeAccessProbe.fsCode);
+      failed(
+        failure(
+          approvalLikely ? 'UPDATE_APPROVAL_TIMEOUT' : 'ETIMEDOUT',
+          'The desktop update timed out.',
+          writeAccessProbe ? { writeAccessProbe } : {},
+        ),
+      );
     }, timeoutMs);
 
     updater.once('update-downloaded', downloaded);
     updater.once('update-not-available', unavailable);
-    updater.once('error', failed);
+    updater.once('error', nativeFailed);
     nativeUpdateFeed(update, fetcher, abort.signal)
       .then((url) => {
         // A download that already timed out must not start the native updater afterwards.
         if (settled) {
           return;
         }
+        nativeStarted = true;
         updater.setFeedURL({ url, serverType: 'default' });
         updater.checkForUpdates();
       })
@@ -315,7 +427,7 @@ interface DesktopUpdateActions<Staged> {
   checkpoint(): Promise<QuitOutcome>;
   download(update: OfferedUpdate): Promise<Staged>;
   install(staged: Staged): Promise<void> | void;
-  failed(error: unknown, workspaceStopped: boolean): void;
+  failed(error: unknown, workspaceStopped: boolean): Promise<void> | void;
 }
 
 export class DesktopUpdate<Staged = void> {
@@ -354,7 +466,7 @@ export class DesktopUpdate<Staged = void> {
       const staged = await this.actions.download(update);
       await this.actions.install(staged);
     } catch (error) {
-      this.actions.failed(error, workspaceStopped);
+      await this.actions.failed(error, workspaceStopped);
     }
   }
 }
