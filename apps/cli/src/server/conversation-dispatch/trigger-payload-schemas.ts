@@ -1,8 +1,8 @@
-import { AgentSessionServicePlaceKind } from '@hey-hey/contracts/api/models';
 import {
   taskMonitorLaunchConfigSchema,
   startRunWorktreePayloadSchema,
 } from '../trigger-verification/task-monitor-launch-config';
+import { decisionReportSelectionSchema } from '../trigger-verification/protocol-v2';
 import { servicePlaceChoicesSchema } from '../service-place-choice-schema';
 import { ImplementPromptPayloadSchema } from '../../generated/coding-plan.schemas';
 /**
@@ -140,6 +140,7 @@ const planShapingFeatureSyncIteratePayloadFields = {
   designDocId: z.string().min(1),
   discrepancies: z.array(featureSyncDiscrepancySchema),
   decisions: z.array(planShapingFeatureSyncItemDecisionSchema),
+  reportSelections: z.array(decisionReportSelectionSchema).optional(),
   userMessage: z.string().optional(),
 } satisfies Record<keyof PlanShapingFeatureSyncIteratePromptPayload, z.ZodTypeAny>;
 
@@ -205,24 +206,6 @@ const runtimeSelectionSchema = z
     model: z.string().min(1),
     reasoningEffort: z.nativeEnum(LocalReasoningEffort).optional(),
     fastMode: z.boolean().optional(),
-  })
-  .strict();
-
-const commitScopeSchema = z
-  .object({
-    requestId: z.string().uuid(),
-    serviceId: z.string().uuid(),
-    implementReportIds: z
-      .array(z.string().uuid())
-      .min(1)
-      .refine((ids) => new Set(ids).size === ids.length, 'implementReportIds must be unique'),
-    place: z
-      .object({
-        kind: z.nativeEnum(AgentSessionServicePlaceKind),
-        branch: z.string().nullable(),
-        worktreePath: z.string().optional(),
-      })
-      .strict(),
   })
   .strict();
 
@@ -640,7 +623,6 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
       taskMonitorPayload: taskMonitorPromptPayloadSchema.optional(),
       featureSyncContext: featureSyncUserMessageContextSchema.optional(),
       runtime: runtimeSelectionSchema.optional(),
-      commitScope: commitScopeSchema.optional(),
       includeWalkthrough: z.boolean().optional(),
     })
     .superRefine((data, ctx) => {
@@ -725,13 +707,6 @@ const createUserMessagePayloadSchema = (promptTypeRegistry: PromptTypeRegistry) 
           message: 'runtime is only valid for commit and code_review follow-ups',
         });
       }
-      if (data.commitScope !== undefined && data.handlerPromptType !== LocalPromptType.Commit) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['commitScope'],
-          message: 'commitScope is only valid for commit follow-ups',
-        });
-      }
       if (
         data.includeWalkthrough !== undefined &&
         data.handlerPromptType !== LocalPromptType.CodeReview
@@ -761,6 +736,92 @@ const workflowKickoffPayloadSchema = z
 // own discriminator. A `start_run` carrying a `coding_freeform` payload is a
 // shape the producer's TypeScript cannot construct (`RunCreatePayload` has no
 // such member), so it is caught at compile time rather than re-checked here.
+const changesCommitPayloadSchema = z
+  .object({
+    promptType: z.literal(LocalPromptType.ChangesCommit),
+    request: z
+      .object({
+        requestId: z.string().uuid(),
+        serviceId: z.string().uuid(),
+        place: z
+          .object({
+            kind: z.enum(['MAIN_FOLDER', 'WORKTREE']),
+            branch: z.string().min(1).nullable(),
+            worktreePath: z.string().min(1).optional(),
+          })
+          .strict(),
+        instructions: z.string().max(4000).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+/**
+ * A Changes page commit starts on exactly one Service, the one its request
+ * names, and carries the same request in its CHANGES_COMMIT v1 config.
+ */
+const refineChangesCommitStart = (
+  data: {
+    payload?: unknown;
+    config?: AgentSessionConfig | null | undefined;
+    model: string;
+    serviceIds?: readonly string[] | undefined;
+    launchServiceId?: string | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void => {
+  const payload = changesCommitPayloadSchema.safeParse(data.payload);
+  if (!payload.success) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'changes_commit payload must carry a valid commit request',
+      path: ['payload'],
+    });
+    return;
+  }
+  const request = payload.data.request;
+  const config = data.config;
+  if (config?.type !== 'CHANGES_COMMIT') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'changes_commit requires a CHANGES_COMMIT v1 AgentSession config',
+      path: ['config'],
+    });
+    return;
+  }
+  if (
+    config.request.requestId !== request.requestId ||
+    config.request.serviceId !== request.serviceId
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'changes_commit config request must match payload.request',
+      path: ['config', 'request'],
+    });
+  }
+  if (config.model !== data.model) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'changes_commit config model must match the signed launch model',
+      path: ['config', 'model'],
+    });
+  }
+  if (data.serviceIds?.length !== 1 || data.serviceIds[0] !== request.serviceId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'changes_commit must be scoped to exactly the requested Service',
+      path: ['serviceIds'],
+    });
+  }
+  if (data.launchServiceId !== request.serviceId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'changes_commit launch Service must be the requested Service',
+      path: ['launchServiceId'],
+    });
+  }
+};
+
 const startRunPayloadSchema = z
   .object({
     runId: z.string().uuid().optional(),
@@ -866,6 +927,11 @@ const startRunPayloadSchema = z
         message: 'fastMode is supported only when provider is codex or claude',
         path: ['fastMode'],
       });
+    }
+
+    if (data.handlerPromptType === LocalPromptType.ChangesCommit) {
+      refineChangesCommitStart(data, ctx);
+      return;
     }
 
     const reportPromptType = data.handlerPromptType;
@@ -1109,9 +1175,6 @@ type _UserMessageUserMessageType = Expect<
 >;
 type _UserMessageRuntimeType = Expect<
   Equal<z.infer<UserMessagePayloadSchema>['runtime'], UserMessagePromptPayload['runtime']>
->;
-type _UserMessageCommitScopeType = Expect<
-  Equal<z.infer<UserMessagePayloadSchema>['commitScope'], UserMessagePromptPayload['commitScope']>
 >;
 type _UserMessageIncludeWalkthroughType = Expect<
   Equal<

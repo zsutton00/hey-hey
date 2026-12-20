@@ -20,6 +20,7 @@ import { useWorkItem } from "../../data/hooks/useWorkItem";
 import {
   useMentionWorkItemTypeKey,
   useWorkItemTypeByKey,
+  useWorkItemTypeListing,
 } from "../../data/hooks/useWorkItemTypes";
 import { resolvePreviewEntityType } from "../../utils/mentionFormatting";
 import {
@@ -150,10 +151,19 @@ const ExpandedWorkItemMention: React.FC<
   const workItemTypeKey = mentionType.isResolved
     ? mentionType.typeKey
     : undefined;
-  const typeQuery = useWorkItemTypeByKey(
+  const typeListing = useWorkItemTypeListing(
     canLoad ? context.organizationId : undefined,
     canLoad ? context.projectId : undefined,
     canLoad ? workItemTypeKey : undefined,
+  );
+  // Only an inline type needs its sections, so badges never load a definition.
+  const rendersInline =
+    typeListing.workItemTypeListing?.definition.capabilities?.rendersInline ===
+    true;
+  const typeQuery = useWorkItemTypeByKey(
+    canLoad ? context.organizationId : undefined,
+    canLoad ? context.projectId : undefined,
+    canLoad && rendersInline ? workItemTypeKey : undefined,
   );
   const resolvedInlineDefinition =
     workItemTypeKey !== undefined &&

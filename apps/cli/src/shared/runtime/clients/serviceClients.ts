@@ -674,14 +674,6 @@ export class UnifiedApiClient {
     return this.clients.integrations.updateGitHubPrimaryRepository(...args);
   }
 
-  authorizeGitHubIntegration(...args: Parameters<IntegrationsApi['authorizeGitHubIntegration']>) {
-    return this.clients.integrations.authorizeGitHubIntegration(...args);
-  }
-
-  githubOauthCallback(...args: Parameters<IntegrationsApi['githubOauthCallback']>) {
-    return this.clients.integrations.githubOauthCallback(...args);
-  }
-
   // Initiative Service methods
   getOrganizationInitiatives(...args: Parameters<InitiativesApi['getOrganizationInitiatives']>) {
     return this.clients.initiatives.getOrganizationInitiatives(...args);

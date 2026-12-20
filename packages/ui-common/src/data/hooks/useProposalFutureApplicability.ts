@@ -2,6 +2,8 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import type { FutureRevisionResponse } from "../../api";
 import { proposalsClient } from "../../clients/serviceClients";
 
+export const proposalFutureApplicabilityKey = "proposal-future-applicability";
+
 export function useProposalFutureApplicability(
   future: FutureRevisionResponse | undefined,
   review?: {
@@ -11,7 +13,7 @@ export function useProposalFutureApplicability(
 ) {
   const query = useQuery({
     queryKey: [
-      "proposal-future-applicability",
+      proposalFutureApplicabilityKey,
       future?.organizationId,
       future?.projectId,
       future?.id,

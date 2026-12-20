@@ -1,13 +1,12 @@
 import { PartialCommitError } from '../../agents/commit/commit-git-error';
 import { projectPendingCommit } from '../../agents/commit/commit-intent';
-import { readCommitScope } from '../../agents/commit/commit-scope';
 import path from 'node:path';
 import type { SubagentConfig } from '../../agents/prompt-type-handler';
 import type { ServerLogger } from '../../server/logger';
 import { requestContext } from '../../server/request-context';
 import type { ChildAgentLauncher } from '../child-agent-launcher';
 import type { Runner } from '../../turn/turn';
-import type { SubAgentResult } from '../subagent';
+import type { ChildContextReader, SubAgentResult } from '../subagent';
 import { normalizeEvent } from '../normalize';
 import type { Run } from '../run';
 import type { RunnerContext } from './types';
@@ -30,6 +29,14 @@ export interface SubagentRunnerDeps {
  * adapter id) is consumed by the runtime `SubAgent` owner.
  */
 export class SubagentRunner implements Runner {
+  private reader: ChildContextReader | null = null;
+
+  contextReader(provider: string): ChildContextReader | null {
+    return provider === (this.ctx.turnRuntime?.provider ?? this.ctx.run.provider)
+      ? this.reader
+      : null;
+  }
+
   constructor(
     private readonly ctx: RunnerContext,
     private readonly config: SubagentConfig,
@@ -57,7 +64,7 @@ export class SubagentRunner implements Runner {
       if (!turnId) {
         throw new Error(`Subagent runner for "${handler.promptType}" requires a Turn id.`);
       }
-      run.onActiveTurnAgentOutput(turnId, message);
+      run.onActiveTurnAgentOutput(turnId, message, provider);
     };
 
     // Prefer the handler-prepared payload over the raw wire payload so
@@ -70,11 +77,7 @@ export class SubagentRunner implements Runner {
     }
     const reportChainLengthBefore = run.readReportChain().length;
     const recoveringReport = isCommit && run.reportProvenance.pending !== undefined;
-    // A scoped commit sees, reads and stages only its one Service's canonical files.
-    const commitServiceId = isCommit ? readCommitScope(basePayload)?.serviceId : undefined;
-    const commitProjection = run
-      .getFileChangeProjection()
-      .filter((projection) => !commitServiceId || projection.serviceId === commitServiceId);
+    const commitProjection = run.getFileChangeProjection();
     const filesForSubagent = recoveringReport
       ? []
       : isCommit
@@ -108,6 +111,9 @@ export class SubagentRunner implements Runner {
       ? { assistantCompleted: false, usage: {} }
       : await this.deps.childAgentLauncher.launch({
           parentSession: run.session,
+          onContextReader: (reader) => {
+            this.reader = reader;
+          },
           handler,
           payload,
           prepared: true,

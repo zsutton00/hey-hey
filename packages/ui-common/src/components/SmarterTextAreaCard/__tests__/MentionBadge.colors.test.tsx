@@ -18,18 +18,25 @@ const registry = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeByKey: () => ({
-    isFetched: true,
-    error: null,
-    workItemTypeDefinition: registry.definition,
-    workItemTypeSummary: {
-      definition: registry.definition,
-      effectiveSource: "PROJECT_CUSTOM",
-    },
-  }),
-  useMentionWorkItemTypeKey: () => ({ typeKey: "CUSTOM", isResolved: true }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeByKey: () => ({
+      isFetched: true,
+      error: null,
+      workItemTypeDefinition: registry.definition,
+      workItemTypeSummary: {
+        definition: registry.definition,
+        effectiveSource: "PROJECT_CUSTOM",
+      },
+    }),
+    useMentionWorkItemTypeKey: () => ({ typeKey: "CUSTOM", isResolved: true }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 vi.mock("../EntityHoverCard", () => ({ EntityHoverCard: () => null }));
 vi.mock("../../InteractionComponent", () => ({
   InteractionComponent: ({ children }: { children: React.ReactNode }) =>

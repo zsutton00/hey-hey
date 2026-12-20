@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from "react";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import { Link as RouterLink } from "react-router-dom";
+import type { SvgIconProps } from "@mui/material";
 import {
   Box,
+  Breadcrumbs,
   ButtonBase,
   DialogTitle,
   IconButton,
@@ -13,6 +15,8 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import type { UserFlowStepKind } from "../shared/diagramElementMetadata";
+import { UserFlowStepCard } from "./UserFlowStepCard";
 import {
   deriveIncomingScreen,
   deriveScreenNextOptions,
@@ -35,27 +39,53 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
+const STEP_KIND_LABELS: Record<UserFlowStepKind, string | null> = {
+  screen: null,
+  described: "Described step",
+  decision: "Decision",
+};
+
+/** What a step is and what it says, for steps that are not screens. */
+export interface UserFlowStepDetails {
+  kind: UserFlowStepKind;
+  description: string | null;
+}
+
+/** An item a step links to, such as a task, Contract, Mockup or Diagram. */
+export interface UserFlowStepLinkedItem {
+  key: string;
+  title: string;
+  href: string;
+  Icon: React.ComponentType<SvgIconProps>;
+}
+
 /**
- * One UX flow screen at a time. The screen keeps nearly all the space; its
+ * One user flow step at a time. The step keeps nearly all the space; its
  * outgoing transitions sit behind a forward button on the right edge and the
- * screen the person came from behind a back button on the left edge.
+ * step the person came from behind a back button on the left edge. Above it is
+ * the path taken to reach it, and below it the items it links to.
  */
 export const UxFlowScreenWalkthrough: React.FC<{
   flow: UxFlowShape;
-  /** Positions saved on the Diagram, keyed by step id; they order the screens. */
+  /** Positions saved on the Diagram, keyed by step id; they order the steps. */
   savedPositions: ReadonlyMap<string, { x: number; y: number }>;
   initialScreenId: string;
+  /** Draws a screen step; other steps are drawn as cards here. */
   renderScreen: (screenId: string) => React.ReactNode;
-  /** Page of the screen's Mockup, or null when the screen has no Mockup. */
+  stepDetails: (stepId: string) => UserFlowStepDetails;
+  /** Page of the screen's Mockup, or null when the step has no Mockup. */
   screenHref: (screenId: string) => string | null;
-  /** Called when the screen title link is followed, so the host can close. */
+  linkedItems: (stepId: string) => readonly UserFlowStepLinkedItem[];
+  /** Called when a link out of the walkthrough is followed, so the host can close. */
   onFollowScreenLink: () => void;
 }> = ({
   flow,
   savedPositions,
   initialScreenId,
   renderScreen,
+  stepDetails,
   screenHref,
+  linkedItems,
   onFollowScreenLink,
 }) => {
   const [trail, setTrail] = useState<WalkthroughTrail>([initialScreenId]);
@@ -81,6 +111,9 @@ export const UxFlowScreenWalkthrough: React.FC<{
   const previousId = deriveIncomingScreen(trail);
   const position = orderedIds.indexOf(screenId) + 1;
   const currentHref = screenHref(screenId);
+  const details = stepDetails(screenId);
+  const kindLabel = STEP_KIND_LABELS[details.kind];
+  const links = linkedItems(screenId);
 
   const show = (nextId: string) => {
     setTrail((current) => goToScreen(current, nextId));
@@ -172,10 +205,35 @@ export const UxFlowScreenWalkthrough: React.FC<{
             {names.get(screenId)}
           </Link>
         )}
-        <Typography variant="body2" color="text.secondary" noWrap>
-          {`Screen ${position} of ${orderedIds.length}`}
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          noWrap
+          data-testid="ux-flow-step-position"
+        >
+          {`Step ${position} of ${orderedIds.length}${kindLabel ? ` · ${kindLabel}` : ""}`}
         </Typography>
       </DialogTitle>
+      <Breadcrumbs
+        aria-label="Path taken"
+        data-testid="ux-flow-path-taken"
+        separator="›"
+        maxItems={8}
+        sx={{ px: 3, py: 0.75, typography: "caption", color: "text.secondary" }}
+      >
+        {trail.map((stepId, index) => (
+          <Typography
+            key={`${stepId}-${index}`}
+            variant="caption"
+            data-testid="ux-flow-path-step"
+            data-step-id={stepId}
+            fontWeight={index === trail.length - 1 ? 700 : undefined}
+            color={index === trail.length - 1 ? "text.primary" : undefined}
+          >
+            {names.get(stepId)}
+          </Typography>
+        ))}
+      </Breadcrumbs>
       <Box
         sx={{ position: "relative", flex: 1, minHeight: 0, display: "flex" }}
       >
@@ -195,7 +253,7 @@ export const UxFlowScreenWalkthrough: React.FC<{
                   setTrail(goBack);
                   setPanelOpen(false);
                 }}
-                aria-label={`Back to ${names.get(previousId) ?? "previous screen"}`}
+                aria-label={`Back to ${names.get(previousId) ?? "previous step"}`}
                 data-testid="ux-flow-back-button"
                 data-target-id={previousId}
                 sx={{
@@ -219,7 +277,25 @@ export const UxFlowScreenWalkthrough: React.FC<{
           data-screen-id={screenId}
           sx={{ flex: 1, minWidth: 0, overflow: "auto", p: 2 }}
         >
-          {renderScreen(screenId)}
+          {details.kind === "screen" ? (
+            renderScreen(screenId)
+          ) : (
+            <UserFlowStepCard
+              kind={details.kind}
+              name={names.get(screenId) ?? ""}
+              description={details.description}
+              size="walkthrough"
+              choices={groups.flatMap((group) =>
+                group.options.map((option) => ({
+                  edgeId: option.edgeId,
+                  label: option.actionLabel,
+                  targetStepId: option.targetStepId,
+                  targetName: option.targetName,
+                })),
+              )}
+              onChoose={show}
+            />
+          )}
         </Box>
         <Box
           sx={{
@@ -303,6 +379,46 @@ export const UxFlowScreenWalkthrough: React.FC<{
           </Paper>
         ) : null}
       </Box>
+      {links.length > 0 ? (
+        <Stack
+          direction="row"
+          spacing={1}
+          useFlexGap
+          flexWrap="wrap"
+          alignItems="center"
+          data-testid="ux-flow-linked-items"
+          sx={{ px: 3, py: 1, borderTop: 1, borderColor: "divider" }}
+        >
+          <Typography variant="caption" fontWeight={700} color="text.secondary">
+            Linked to this step
+          </Typography>
+          {links.map(({ key, title, href, Icon }) => (
+            <Link
+              key={key}
+              component={RouterLink}
+              to={href}
+              onClick={onFollowScreenLink}
+              underline="none"
+              data-testid="ux-flow-linked-item"
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.5,
+                px: 1,
+                py: 0.25,
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 1,
+                typography: "caption",
+                "&:hover": { borderColor: "primary.main" },
+              }}
+            >
+              <Icon aria-hidden sx={{ fontSize: 16 }} />
+              {title}
+            </Link>
+          ))}
+        </Stack>
+      ) : null}
     </Stack>
   );
 };

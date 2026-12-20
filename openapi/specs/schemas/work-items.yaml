@@ -871,12 +871,19 @@ TaskMonitorExecutionNodeLaunchConfiguration:
   type: object
   additionalProperties: false
   required:
-    - method
     - provider
     - model
     - reasoningEffort
   properties:
+    testFreshnessAction:
+      type: string
+      enum: [RUN_ANYWAY, REGENERATE, SKIP]
+      description: The decision for this leaf at the accepted comparison revision.
+    acceptedFreshnessRevision:
+      type: string
+      description: Exact comparison the person reviewed when choosing to run this Test anyway.
     method:
+      description: Required for a kind that offers coding methods. Omitted for a fixed-mode kind.
       $ref: "#/TaskMonitorLaunchMethod"
     provider:
       $ref: "#/TaskMonitorLaunchProvider"
@@ -958,6 +965,99 @@ TaskMonitorExecutionPlanNode:
       nullable: true
     operationEvidence:
       $ref: "#/TaskMonitorOperationEvidence"
+    outcome:
+      $ref: "#/TaskMonitorNodeFailureOutcome"
+
+TaskMonitorExcludedTask:
+  type: object
+  additionalProperties: false
+  required:
+    - taskId
+    - dependsOnTaskIds
+    - dependentTaskIds
+    - launchConfiguration
+    - position
+  properties:
+    taskId:
+      type: string
+      format: uuid
+    dependsOnTaskIds:
+      type: array
+      description: The task's own dependencies as they were when it was left out, unpruned.
+      items:
+        type: string
+        format: uuid
+    dependentTaskIds:
+      type: array
+      description: >
+        Included tasks whose dependency on this task was removed when it was
+        left out. Including the task again restores those dependencies.
+      items:
+        type: string
+        format: uuid
+    launchConfiguration:
+      $ref: "#/TaskMonitorExecutionNodeLaunchConfiguration"
+    position:
+      type: integer
+      minimum: 0
+      description: Index of the task in the full ordered list of included and not-included tasks.
+
+TaskMonitorNodeFailureOutcome:
+  oneOf:
+    - $ref: "#/TaskMonitorFailedNode"
+    - $ref: "#/TaskMonitorSetupNeededNode"
+    - $ref: "#/TaskMonitorBlockedNode"
+  discriminator:
+    propertyName: status
+    mapping:
+      FAILED: "#/TaskMonitorFailedNode"
+      SETUP_NEEDED: "#/TaskMonitorSetupNeededNode"
+      BLOCKED: "#/TaskMonitorBlockedNode"
+
+TaskMonitorFailedNode:
+  type: object
+  additionalProperties: false
+  required: [status, reason]
+  properties:
+    status:
+      type: string
+      enum: [FAILED]
+    reason:
+      type: string
+      minLength: 1
+
+TaskMonitorSetupNeededNode:
+  type: object
+  additionalProperties: false
+  description: >
+    The node did not run because what it needs isn't set up. It is never done,
+    so nodes that depend on it are blocked.
+  required: [status, reason]
+  properties:
+    status:
+      type: string
+      enum: [SETUP_NEEDED]
+    reason:
+      type: string
+      minLength: 1
+
+TaskMonitorBlockedNode:
+  type: object
+  additionalProperties: false
+  required: [status, reason, failedTaskId]
+  properties:
+    status:
+      type: string
+      enum: [BLOCKED]
+    reason:
+      type: string
+      minLength: 1
+    failedTaskId:
+      type: string
+      format: uuid
+      description: >
+        The prerequisite that failed or needs setup, reached through direct or
+        transitive dependencies.
 
 TaskMonitorOperationEvidence:
   type: object
@@ -1030,15 +1130,43 @@ TaskMonitorFollowUpEvidence:
       type: string
       format: uuid
 
+TaskMonitorFollowUpAddedEvidence:
+  type: object
+  additionalProperties: false
+  description: >
+    What showed a follow-up again when the monitor updated it, and the Task it
+    was found on.
+  required:
+    - sourceTaskId
+    - summary
+  properties:
+    sourceTaskId:
+      type: string
+      format: uuid
+    summary:
+      type: string
+      minLength: 1
+    agentSessionId:
+      type: string
+      format: uuid
+    messageId:
+      type: string
+      format: uuid
+
 TaskMonitorFollowUp:
   type: object
   additionalProperties: false
   description: >
     A check to run or a problem found that deserves the user's attention but
-    does not hold the run. Once saved it cannot be removed or edited. While
-    OPEN it may point at, or stop pointing at, a pending Bug or Task proposal;
-    its only other change is from OPEN to DONE, DISMISSED or CONVERTED, after
-    which it cannot change again.
+    does not hold the run. Once saved it cannot be removed, and its id, kind,
+    first source Task, first evidence and recording time never change. While
+    OPEN and not pointing at a pending proposal, the monitor may update it:
+    replace its summary, whyNotBlocking and settledBy, append to
+    addedEvidence, which may name further source Tasks, and append the
+    update's identity to updateIds. While OPEN it may
+    point at, or stop pointing at, a pending Bug or Task proposal; its only
+    other change is from OPEN to DONE, DISMISSED or CONVERTED, after which it
+    cannot change again.
   required:
     - id
     - kind
@@ -1073,13 +1201,39 @@ TaskMonitorFollowUp:
     sourceTaskId:
       type: string
       format: uuid
+      description: >
+        The Task the follow-up was first recorded for. Its source Tasks are
+        this Task and the sourceTaskId of every addedEvidence entry.
     evidence:
       $ref: "#/TaskMonitorFollowUpEvidence"
+      description: What showed the follow-up when it was first recorded, for sourceTaskId.
+    addedEvidence:
+      type: array
+      description: >
+        Evidence added by later updates, oldest first. Absent on a follow-up
+        that was never updated, including every follow-up saved before updates
+        existed. Entries are only appended.
+      items:
+        $ref: "#/TaskMonitorFollowUpAddedEvidence"
+    updateIds:
+      type: array
+      description: >
+        The identity of every update the monitor applied, oldest first. An
+        update whose identity is listed has been applied, so replaying it
+        changes nothing, whatever the current wording. Absent on a follow-up
+        that was never updated. Entries are only appended.
+      items:
+        type: string
+        minLength: 1
     state:
       $ref: "#/TaskMonitorFollowUpState"
     recordedAt:
       type: string
       format: date-time
+    updatedAt:
+      type: string
+      format: date-time
+      description: When the monitor last updated it. Absent when it was never updated.
     resolvedAt:
       type: string
       format: date-time
@@ -1163,6 +1317,14 @@ TaskMonitorExecutionDefinition:
         monitor saved before follow-ups existed.
       items:
         $ref: "#/TaskMonitorFollowUp"
+    excludedTasks:
+      type: array
+      description: >
+        The not-included tasks, kept so they can be shown and included again
+        before Start. They are not run and are not part of executionPlan.
+        Absent means none, including on every monitor saved before this existed.
+      items:
+        $ref: "#/TaskMonitorExcludedTask"
 
 # =============================================
 # Work Item Refinement Schema Definitions
@@ -1517,6 +1679,11 @@ DiagramKind:
   type: string
   enum: [GENERAL, ARCHITECTURE, PROCESS, DYNAMIC, DEPLOYMENT, UX_FLOW, SEQUENCE]
   default: GENERAL
+  description: >
+    UX_FLOW is shown to people as "User flow": what a person goes through, step
+    by step. Each of its elements is a screen when it canonically references a
+    Mockup, a decision when it has no reference and role DECISION, and
+    otherwise a described step. PROCESS shows how the system and agents work.
 
 DiagramLevel:
   type: string
@@ -1556,9 +1723,10 @@ DiagramElementRole:
     Project-effective governed role key. Canonical roles are GENERIC, PERSON, AGENT,
     SOFTWARE_SYSTEM, CONTAINER, COMPONENT, CODE, DATABASE, UI, PRODUCT,
     DECISION, EXTERNAL_SYSTEM, DIAGRAM_REFERENCE, START, END and UI_START. UI_START is a UI screen that
-    is the entrance or primary screen of a UX flow; it takes the same canonical
+    is the entrance or primary screen of a user flow (kind UX_FLOW); it takes the same canonical
     Mockup reference as UI and is an optional explicit marker, never inferred
-    from topology. START labels the
+    from topology. In a user flow, START marks a described step (one with no
+    Mockup reference) as the entrance instead. START labels the
     trigger entering a depicted process; END labels the outcome terminating one
     depicted path without implying completion of every parallel path. Both are
     explicit descriptive markers, may occur multiple times, and are never

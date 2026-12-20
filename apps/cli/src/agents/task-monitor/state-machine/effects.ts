@@ -52,6 +52,9 @@ export interface CoordinateTaskMonitorWorkEffect {
   readonly kindKey: string | null;
   readonly executionPlan: readonly TaskMonitorExecutionNode[];
   readonly cursor: number;
+  readonly retryTaskId?: string | undefined;
+  readonly markFailed?: { readonly taskId: string; readonly reason: string } | undefined;
+  readonly interruptAgentSessionId?: string | undefined;
   /** Cause and correlation are persisted with Resume coordination. */
   readonly cause?: TaskMonitorCoordinationCause | undefined;
   readonly correlationId?: string | undefined;
@@ -270,6 +273,7 @@ export interface EvaluateTaskMonitorSettledRunEffect {
   readonly turnId: string;
   readonly promptType: string;
   readonly terminalOutcome: 'COMPLETED' | 'FAILED' | 'ABORTED';
+  readonly failureReason?: string | undefined;
   readonly completedAssistantMessageId: string | null;
   readonly reports: TaskMonitorRunSettledEvent['reports'];
   readonly reviewRequestId: string | null;
@@ -399,6 +403,27 @@ export const coordinateTaskMonitorWorkEffect = (
   ...(options.settledTurn ? { settledTurn: options.settledTurn } : {}),
   ...(options.judgment ? { judgment: options.judgment } : {}),
 });
+
+/**
+ * Records the selected node as failed and coordinates the next node whose dependencies are done.
+ * A person's mark-as-failed and the monitor agent's both arrive here, so they behave the same.
+ */
+export const markSelectedNodeFailedEffect = (
+  context: TaskMonitorMachineContext,
+  reason: string,
+): CoordinateTaskMonitorWorkEffect => {
+  const taskId = context.selectedTaskId;
+  if (taskId === null) {
+    throw new Error('Mark-as-failed requires a selected monitor node.');
+  }
+  const agentSessionId = context.activeRunAgentSessionId;
+
+  return {
+    ...coordinateTaskMonitorWorkFromContext(context, { cursor: context.cursor ?? 0 }),
+    markFailed: { taskId, reason },
+    ...(agentSessionId ? { interruptAgentSessionId: agentSessionId } : {}),
+  };
+};
 
 export const coordinateTaskMonitorWorkFromContext = (
   context: TaskMonitorMachineContext,
@@ -975,6 +1000,7 @@ export const evaluateTaskMonitorSettledRunEffect = (
     turnId: event.turnId,
     promptType: event.promptType,
     terminalOutcome: event.terminalOutcome,
+    ...(event.failureReason ? { failureReason: event.failureReason } : {}),
     completedAssistantMessageId: event.completedAssistantMessageId,
     reports: event.reports,
     reviewRequestId: context.settledRun?.reviewRequestId ?? null,

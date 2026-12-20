@@ -1455,8 +1455,7 @@ export class FlowNodeProcessor implements OnModuleInit, OnModuleDestroy {
     // Convert node result to SystemMessageData
     let systemMessageData = convertNodeResultToSystemMessage(
       result.result,
-      freshNode.type,
-      freshNode.id,
+      freshNode,
     );
 
     let nextNodeId = result.nextNodeId;

@@ -1,0 +1,17 @@
+{
+  "name": "@hey-hey/help-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "node --test --experimental-strip-types src/*.test.ts"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "~0.43.2",
+    "astro": "~7.4.14",
+    "js-yaml": "^4.1.0",
+    "uuid": "^11.1.0"
+  }
+}

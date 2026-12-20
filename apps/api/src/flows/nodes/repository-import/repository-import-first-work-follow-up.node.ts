@@ -8,6 +8,7 @@ import {
   NodeType,
   QuestionsNodeBase,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 
@@ -34,6 +35,8 @@ export const firstWorkFollowUpAnswersSchema = z
 
 @Injectable()
 export class RepositoryImportFirstWorkFollowUpNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.FIRST_WORK_FOLLOW_UP;
   private readonly logger = new Logger(
     RepositoryImportFirstWorkFollowUpNode.name,

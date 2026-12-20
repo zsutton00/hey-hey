@@ -129,7 +129,7 @@ const startRunWorktreeShape = {
 
 const taskMonitorLaunchConfigShape = {
   taskId: z.string().uuid(),
-  method: z.nativeEnum(TaskMonitorLaunchMethod),
+  method: z.nativeEnum(TaskMonitorLaunchMethod).optional(),
   provider: z.nativeEnum(TaskMonitorLaunchProvider),
   model: z.string().min(1),
   reasoningEffort: z.nativeEnum(TaskMonitorReasoningEffort),
@@ -197,7 +197,16 @@ const taskMonitorExternalCommandSchema = z.discriminatedUnion('cause', [
   z.object(taskMonitorHumanDecisionCommandFields).strict(),
   z.object(taskMonitorStopCommandFields).strict(),
   z.object(taskMonitorJudgmentResolvedCommandFields).strict(),
-  z.object({ cause: z.literal('CONTINUE') }).strict(),
+  z
+    .object({
+      cause: z.literal('CONTINUE'),
+      retryTaskId: z.string().uuid().optional(),
+      markFailed: z
+        .object({ taskId: z.string().uuid(), reason: z.string().trim().min(1).max(5000) })
+        .strict()
+        .optional(),
+    })
+    .strict(),
   z.object({ cause: z.literal('COMPLETE') }).strict(),
   z.object({ cause: z.literal('HALT') }).strict(),
 ]);

@@ -20,6 +20,8 @@ import {
   type CreateService201Response,
   type UpdateServiceDto,
 } from "@hey-hey/contracts/api";
+import { ServiceTestingChoice } from "./ServiceTestingChoice";
+import { ServiceTestingRelationships } from "./ServiceTestingRelationships";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import EditIcon from "@mui/icons-material/Edit";
 import {
@@ -487,6 +489,23 @@ export const ServicePage: React.FC = () => {
                           {serviceData.repositoryUrl}
                         </Typography>
                       </>
+                    )}
+                    {currentOrgId && (
+                      <ServiceTestingChoice
+                        key={`choice-${serviceData.id}`}
+                        organizationId={currentOrgId}
+                        service={serviceData}
+                        onChanged={refetchService}
+                      />
+                    )}
+                    {currentOrgId && projectId && (
+                      <ServiceTestingRelationships
+                        key={serviceData.id}
+                        organizationId={currentOrgId}
+                        projectId={projectId}
+                        serviceId={serviceData.id}
+                        serviceName={serviceData.name}
+                      />
                     )}
                   </Box>
                 }

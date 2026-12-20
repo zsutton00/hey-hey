@@ -59,6 +59,8 @@ export interface UseConversationMessagesReturn extends DataCollectionHookReturn<
    * before starting), in send order.
    */
   undatedInputs: readonly MessageRecordDto[];
+  /** True once a refresh since mounting has succeeded or failed. */
+  isRefreshed: boolean;
   hasOlder: boolean;
   isLoadingOlder: boolean;
   olderError: Error | null;
@@ -319,6 +321,7 @@ export function useConversationMessages(
     isStale: queued.isStale,
     refetch,
     markStale: () => void refetch(),
+    isRefreshed: refresh.hasSettled,
     hasOlder: messages?.startCursor != null,
     isLoadingOlder: historySnapshot.isLoadingOlder,
     olderError: historySnapshot.error,

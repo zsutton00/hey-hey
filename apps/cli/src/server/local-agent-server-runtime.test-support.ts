@@ -130,6 +130,7 @@ export const createTestLocalAgentServerRuntimeOwners = (
     runStore: infrastructure.runStore,
     runRegistry: runRuntime.runRegistry,
     keyPairStore: infrastructure.keyPairStore,
+    repoStore: infrastructure.repoStore,
     platformWebSocketManager: infrastructure.platformWebSocketManager,
     agentSessionReader: infrastructure.agentSessionReader,
     agentSource: monitorEventSources.agentSource,

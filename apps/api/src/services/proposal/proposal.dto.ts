@@ -22,8 +22,9 @@ export type {
 
 import { BadRequestException } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsISO8601,
@@ -53,6 +54,19 @@ export class RejectProposalDto {
   reason?: string;
 }
 
+/** Query strings carry booleans as text; anything other than true/false stays invalid. */
+function parseBooleanQuery(value: unknown): unknown {
+  if (value === 'true') {
+    return true;
+  }
+
+  if (value === 'false') {
+    return false;
+  }
+
+  return value;
+}
+
 export class QueryProposalsDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
@@ -63,6 +77,16 @@ export class QueryProposalsDto {
   @IsOptional()
   @IsUUID()
   futureTargetEntityId?: string;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'true returns only future revisions (VERSIONED_UPDATE); false returns every other proposal.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => parseBooleanQuery(value))
+  @IsBoolean()
+  futureRevision?: boolean;
 
   @ApiPropertyOptional({ enum: ProposalType })
   @IsOptional()
@@ -98,6 +122,12 @@ export class QueryProposalsDto {
   @IsOptional()
   @IsUUID()
   validationSessionId?: string;
+
+  @ApiPropertyOptional({ type: [String], format: 'uuid' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
+  @IsUUID(undefined, { each: true })
+  conversationIds?: string[];
 
   @ApiPropertyOptional({ format: 'date-time' })
   @IsOptional()

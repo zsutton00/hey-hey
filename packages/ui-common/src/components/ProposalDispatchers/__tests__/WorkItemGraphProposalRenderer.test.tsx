@@ -77,41 +77,49 @@ const featureLookup = {
   get: (id: string) => featureNames.get(id),
 };
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: ["custom_graph", "workflow", "DIAGRAM"].map((key) => ({
-      definition: {
-        key,
-        name: key,
-        role: "project-info",
-        sections: [],
-        statuses: legacyStatuses([]),
-        capabilities: {
-          graph: {
-            nodeChildType: key === "DIAGRAM" ? "DIAGRAM_ELEMENT" : "graph_node",
-            layout: {
-              sectionKey: "authoredPositions",
-              schemaRef: "work-item-graph-layout.v1",
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: ["custom_graph", "workflow", "DIAGRAM"].map((key) => ({
+        definition: {
+          key,
+          name: key,
+          role: "project-info",
+          sections: [],
+          statuses: legacyStatuses([]),
+          capabilities: {
+            graph: {
+              nodeChildType:
+                key === "DIAGRAM" ? "DIAGRAM_ELEMENT" : "graph_node",
+              layout: {
+                sectionKey: "authoredPositions",
+                schemaRef: "work-item-graph-layout.v1",
+              },
+              layoutPreference: {
+                sectionKey: "layoutPreference",
+                schemaRef: "work-item-graph-layout-preference.v1",
+              },
+              readableRelationships: [],
+              editableRelationships: [],
+              rendererKey: "work-item-graph",
+              editorKey: "work-item-graph-editor",
+              supportedActions: [],
             },
-            layoutPreference: {
-              sectionKey: "layoutPreference",
-              schemaRef: "work-item-graph-layout-preference.v1",
-            },
-            readableRelationships: [],
-            editableRelationships: [],
-            rendererKey: "work-item-graph",
-            editorKey: "work-item-graph-editor",
-            supportedActions: [],
           },
         },
-      },
-      status: "ACTIVE",
-      projectId: null,
-    })),
-    isLoading: false,
-    error: registryState.error,
-  }),
-}));
+        status: "ACTIVE",
+        projectId: null,
+      })),
+      isLoading: false,
+      error: registryState.error,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 const mockValidate = vi.fn();
 const mockGetTask = vi.fn();

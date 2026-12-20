@@ -32,6 +32,7 @@ const contentTypes = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
 };
@@ -233,7 +234,88 @@ async function writeRuntimeConfig() {
   });
 }
 
-function getFilePathFromRequestPath(requestPath) {
+// Static sites published beside the app on the same origin (public Help and the blog).
+// Each is served only from its own build: a missing page answers with the
+// site's own 404 page and status, never the app shell. A site that was not
+// packaged (desktop, development) answers 404 for its whole path.
+const staticSites = [
+  {
+    name: "help",
+    pathPrefix: "/help/",
+    directory: process.env.HELP_DIST_DIR || path.join(distDir, "help"),
+  },
+  {
+    name: "blog",
+    pathPrefix: "/blog/",
+    directory: process.env.BLOG_DIST_DIR || path.join(distDir, "blog"),
+  },
+];
+
+function findStaticSite(requestPath) {
+  return staticSites.find(
+    ({ pathPrefix }) =>
+      requestPath === pathPrefix.slice(0, -1) ||
+      requestPath.startsWith(pathPrefix),
+  );
+}
+
+async function isFile(filePath) {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch (_error) {
+    return false;
+  }
+}
+
+/**
+ * Resolves a request inside a static site to a file to serve, a canonical
+ * trailing-slash redirect, or the site's 404 page.
+ */
+async function resolveStaticSiteRequest(site, requestPath) {
+  if (!requestPath.startsWith(site.pathPrefix)) {
+    return { kind: "redirect", location: site.pathPrefix };
+  }
+
+  const sitePath = requestPath.slice(site.pathPrefix.length - 1);
+  const filePath = getFilePathFromRequestPath(sitePath, site.directory);
+  if (filePath && (await isFile(filePath))) {
+    return { kind: "file", filePath };
+  }
+
+  // Pages are directories; their canonical address ends in "/".
+  if (
+    filePath &&
+    !sitePath.endsWith("/") &&
+    (await isFile(path.join(filePath, "index.html")))
+  ) {
+    return { kind: "redirect", location: `${requestPath}/` };
+  }
+
+  const notFoundPath = path.join(site.directory, "404.html");
+  return {
+    kind: "not_found",
+    filePath: (await isFile(notFoundPath)) ? notFoundPath : null,
+  };
+}
+
+/**
+ * Only content-hashed build output may be cached forever. Pages, the search
+ * entry files and authored assets keep their names across releases, so the
+ * browser must revalidate them to see a new build.
+ */
+function staticSiteCacheControl(site, filePath) {
+  const relativePath = path
+    .relative(site.directory, filePath)
+    .split(path.sep)
+    .join("/");
+  const contentHashed =
+    relativePath.startsWith("_astro/") ||
+    relativePath.startsWith("pagefind/fragment/") ||
+    relativePath.startsWith("pagefind/index/");
+  return contentHashed ? "public, max-age=31536000, immutable" : "no-cache";
+}
+
+function getFilePathFromRequestPath(requestPath, rootDir = distDir) {
   const normalizedPath = path.posix.normalize(requestPath);
   if (normalizedPath.includes("..")) {
     return null;
@@ -246,7 +328,7 @@ function getFilePathFromRequestPath(requestPath) {
         ? `${normalizedPath}index.html`
         : normalizedPath;
 
-  return path.join(distDir, requestedPath);
+  return path.join(rootDir, requestedPath);
 }
 
 async function resolvePathToServe(requestPath) {
@@ -277,6 +359,10 @@ async function resolvePathToServe(requestPath) {
 }
 
 function getContentType(filePath) {
+  if (path.basename(filePath) === "rss.xml") {
+    return "application/rss+xml; charset=utf-8";
+  }
+
   const extension = path.extname(filePath).toLowerCase();
   return contentTypes[extension] || "application/octet-stream";
 }
@@ -302,6 +388,81 @@ function findCompressedVariant(filePath, encodings) {
     }
   }
   return null;
+}
+
+function sendFile(
+  req,
+  res,
+  { filePath, requestPath, statusCode, cacheControl },
+) {
+  const encodings = getAcceptedEncodings(req);
+  const compressed = findCompressedVariant(filePath, encodings);
+  const finalFilePath = compressed?.path ?? filePath;
+
+  res.statusCode = statusCode;
+  res.setHeader("Content-Type", getContentType(filePath));
+  res.setHeader("Cache-Control", cacheControl);
+
+  if (compressed) {
+    res.setHeader("Content-Encoding", compressed.encoding);
+    res.setHeader("Vary", "Accept-Encoding");
+  }
+
+  const stream = createReadStream(finalFilePath);
+  stream.on("error", (error) => {
+    log("error", "file_stream_error", {
+      path: requestPath,
+      filePath,
+      message: error.message,
+    });
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+    }
+    res.end(JSON.stringify({ error: "Internal Server Error" }));
+  });
+  stream.pipe(res);
+}
+
+async function serveStaticSite(req, res, site, requestPath) {
+  const resolved = await resolveStaticSiteRequest(site, requestPath);
+
+  if (resolved.kind === "redirect") {
+    const query = new URL(req.url || "/", "http://localhost").search;
+    res.statusCode = 308;
+    res.setHeader("Location", `${resolved.location}${query}`);
+    res.end();
+    return;
+  }
+
+  if (resolved.kind === "file") {
+    sendFile(req, res, {
+      filePath: resolved.filePath,
+      requestPath,
+      statusCode: 200,
+      cacheControl: staticSiteCacheControl(site, resolved.filePath),
+    });
+    return;
+  }
+
+  if (!resolved.filePath) {
+    log("warn", "static_site_unavailable", {
+      site: site.name,
+      directory: site.directory,
+      path: requestPath,
+    });
+    res.statusCode = 404;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.end("Not Found");
+    return;
+  }
+
+  sendFile(req, res, {
+    filePath: resolved.filePath,
+    requestPath,
+    statusCode: 404,
+    cacheControl: "no-cache",
+  });
 }
 
 await writeRuntimeConfig();
@@ -338,6 +499,12 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const staticSite = findStaticSite(requestPath);
+    if (staticSite) {
+      await serveStaticSite(req, res, staticSite, requestPath);
+      return;
+    }
+
     const filePath = await resolvePathToServe(requestPath);
     if (!filePath) {
       res.statusCode = 404;
@@ -346,43 +513,21 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    const encodings = getAcceptedEncodings(req);
-    const compressed = findCompressedVariant(filePath, encodings);
-    const finalFilePath = compressed?.path ?? filePath;
-
-    res.statusCode = 200;
-    res.setHeader("Content-Type", getContentType(filePath));
-
-    if (compressed) {
-      res.setHeader("Content-Encoding", compressed.encoding);
-      res.setHeader("Vary", "Accept-Encoding");
-    }
-
-    if (filePath.endsWith("index.html")) {
-      res.setHeader("Cache-Control", "no-store");
-    } else if (
+    let cacheControl = "public, max-age=31536000, immutable";
+    if (
+      filePath.endsWith("index.html") ||
       filePath.endsWith("runtime-config.js") ||
       requestPath.startsWith("/config/")
     ) {
-      res.setHeader("Cache-Control", "no-store");
-    } else {
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      cacheControl = "no-store";
     }
 
-    const stream = createReadStream(finalFilePath);
-    stream.on("error", (error) => {
-      log("error", "file_stream_error", {
-        path: requestPath,
-        filePath,
-        message: error.message,
-      });
-      if (!res.headersSent) {
-        res.statusCode = 500;
-        res.setHeader("Content-Type", "application/json; charset=utf-8");
-      }
-      res.end(JSON.stringify({ error: "Internal Server Error" }));
+    sendFile(req, res, {
+      filePath,
+      requestPath,
+      statusCode: 200,
+      cacheControl,
     });
-    stream.pipe(res);
   } catch (error) {
     log("error", "request_handling_error", {
       path: requestPath,

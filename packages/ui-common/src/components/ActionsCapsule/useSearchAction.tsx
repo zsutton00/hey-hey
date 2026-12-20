@@ -1,9 +1,10 @@
-import SearchIcon from "@mui/icons-material/Search";
 import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { usePathService } from "../../contexts";
 import { useModalService } from "../../contexts/ModalService";
 import type { SearchEntity } from "../SmarterTextAreaCard/types";
+import { QuickAccessIcon } from "./QuickAccessIcon";
 import type { CapsuleActionRegistration } from "./types";
 
 /**
@@ -13,6 +14,7 @@ import type { CapsuleActionRegistration } from "./types";
  * When clicked, opens the advanced search modal.
  */
 export const useSearchAction = (): CapsuleActionRegistration => {
+  const { t } = useTranslation();
   const location = useLocation();
   const modalService = useModalService();
   const pathService = usePathService();
@@ -36,14 +38,14 @@ export const useSearchAction = (): CapsuleActionRegistration => {
 
   return {
     id: "search",
-    label: "Search",
-    icon: SearchIcon,
+    label: t("quickAccess.title"),
+    icon: QuickAccessIcon,
     behavior: "click",
     actionGroup: "conceptual",
     tier: "site",
     order: 20,
     disabled: isDisabled,
-    title: "Search",
+    title: t("quickAccess.title"),
     inProgress: false,
     onClick: handleOpenSearch,
   };

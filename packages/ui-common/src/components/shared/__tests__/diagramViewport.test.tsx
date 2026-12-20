@@ -329,6 +329,31 @@ const renderSurface = async (
   return view;
 };
 
+describe("Diagram mouse wheel", () => {
+  it("zooms fullscreen and leaves inline to scrolling", async () => {
+    await renderSurface(diagram(), { allowFullscreen: true });
+    const wheelUp = async (prefix: string) => {
+      const passedOn = fireEvent.wheel(
+        viewportOf(prefix).querySelector(".react-flow__pane")!,
+        { deltaY: -100 },
+      );
+      await settle();
+      return passedOn;
+    };
+
+    expect(await wheelUp(INLINE)).toBe(true);
+    expect(camera().zoom).toBe(1);
+
+    fireEvent.click(screen.getByTestId(`${INLINE}-open-fullscreen`));
+    await screen.findByTestId(`${FULLSCREEN}-canvas`);
+    await settle();
+    const fitted = camera(FULLSCREEN).zoom;
+
+    expect(await wheelUp(FULLSCREEN)).toBe(false);
+    expect(camera(FULLSCREEN).zoom).toBeGreaterThan(fitted);
+  });
+});
+
 describe("inline Diagram opening view", () => {
   it.each(["light", "dark"] as const)(
     "keeps the header on the drawing surface in %s mode",

@@ -613,6 +613,20 @@ export const KEYS = {
       disconnectConfirmMessage:
         "integrations.github.disconnectConfirmMessage" as const,
       tokenExpiredWarning: "integrations.github.tokenExpiredWarning" as const,
+      installationAccount: "integrations.github.installationAccount" as const,
+      connectedRepositories:
+        "integrations.github.connectedRepositories" as const,
+      chooseRepositories: "integrations.github.chooseRepositories" as const,
+      installation: "integrations.github.installation" as const,
+      installElsewhere: "integrations.github.installElsewhere" as const,
+      connectRepositories: "integrations.github.connectRepositories" as const,
+      repositoryLimit: "integrations.github.repositoryLimit" as const,
+      pendingApproval: "integrations.github.pendingApproval" as const,
+      pendingApprovalUnnamed:
+        "integrations.github.pendingApprovalUnnamed" as const,
+      checkAgain: "integrations.github.checkAgain" as const,
+      setupFailed: "integrations.github.setupFailed" as const,
+      connectAgain: "integrations.github.connectAgain" as const,
     },
     jira: {
       configuration: "integrations.jira.configuration" as const,
@@ -1282,6 +1296,32 @@ export const KEYS = {
     treeAriaLabel: "explorer.treeAriaLabel" as const,
   },
   services: {
+    testingChoice: {
+      title: "services.testingChoice.title" as const,
+      none: "services.testingChoice.none" as const,
+      notWanted: "services.testingChoice.notWanted" as const,
+      notYet: "services.testingChoice.notYet" as const,
+      scope: "services.testingChoice.scope" as const,
+      recorded: "services.testingChoice.recorded" as const,
+      unreadable: "services.testingChoice.unreadable" as const,
+      set: "services.testingChoice.set" as const,
+      change: "services.testingChoice.change" as const,
+      clear: "services.testingChoice.clear" as const,
+      choiceLabel: "services.testingChoice.choiceLabel" as const,
+      reasonLabel: "services.testingChoice.reasonLabel" as const,
+      scopeLabel: "services.testingChoice.scopeLabel" as const,
+      save: "services.testingChoice.save" as const,
+      cancel: "services.testingChoice.cancel" as const,
+      saveError: "services.testingChoice.saveError" as const,
+    },
+    testing: {
+      testedBy: "services.testing.testedBy" as const,
+      tests: "services.testing.tests" as const,
+      unavailableService: "services.testing.unavailableService" as const,
+      loadError: "services.testing.loadError" as const,
+      empty: "services.testing.empty" as const,
+      note: "services.testing.note" as const,
+    },
     lifecycle: {
       archive: "services.lifecycle.archive" as const,
       archiveAria: "services.lifecycle.archiveAria" as const,

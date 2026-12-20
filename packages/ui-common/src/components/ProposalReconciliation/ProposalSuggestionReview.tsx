@@ -15,7 +15,7 @@ import {
   reconciliationFieldLabel,
   type ReconciliationPresentation,
 } from "./reconciliationPresentation";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { Typography } from "@mui/material";
 import { useInvalidateProposalReview } from "../../data/hooks/useInvalidateProposalReview";
 import {
@@ -34,7 +34,7 @@ export function ProposalSuggestionReview({
   const [busy, setBusy] = useState(false);
   const invalidate = useInvalidateProposalReview();
   const { organizationId, projectId, proposalId } = suggestion;
-  const { workItemTypes, isLoading: loadingTypes } = useWorkItemTypes(
+  const { workItemTypes, isLoading: loadingTypes } = useWorkItemTypeDefinitions(
     organizationId,
     { projectId },
   );

@@ -45,6 +45,7 @@ import type { StampedCreateProposalDto } from '../../services/proposal/proposal.
 import { readFutureRevision } from '../../services/proposal/future-revision';
 import { parseFutureRevisionAuthoring } from '../../services/proposal/future-revision-materializer';
 import { TaskService } from '../../services/tasks/task.service';
+import { TestSuiteFullException } from '../../services/tasks/test-suite';
 import { FeatureRequirementAuthoringService } from '../../services/tasks/feature-requirement-authoring.service';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
 import { resolveWorkItemSectionContentKind } from '../../services/tasks/task-section-schema-validator.registry';
@@ -789,7 +790,7 @@ export const createWorkItemParameters = z.object({
       'Optional compound TRACKS attachment for the newly created work item. ' +
         'The source work-item type and allowed target types are resolved from ' +
         'the central registry before any proposal is persisted. Use ' +
-        'attach_to_goal when the target work item already exists.',
+        'create_edge with type TRACKS when the target work item already exists.',
     ),
   ...createWorkItemFields,
   // Declared on createWorkItemParameters directly — not on the shared
@@ -874,7 +875,17 @@ export const editWorkItemParameters = z.object({
         'declare deferred ENTITY links to CREATE proposals, using sourceRef ' +
         'for a Diagram Element source or omitting it for the Diagram root. ' +
         'Diagram groups are edited by replacing the complete `diagramGroups` ' +
-        'section; this never moves saved element positions.',
+        'section; this never moves saved element positions. To propose a ' +
+        'Service testing relationship, create TESTED_BY from the tested ' +
+        'Service to its tester (both endpoint types SERVICE, self allowed) ' +
+        'and put the test description in reasoning. Specify edgeType TESTED_BY ' +
+        'with the existing relationship ID on update and delete. To suggest ' +
+        'a Service\'s testing choice, add `{ op: "service.testing.update", ' +
+        'serviceId, testing: { choice: "not_wanted" | "not_yet", reason, ' +
+        'scope? } }` (testing: null clears it); `scope` says which parts ' +
+        'it covers and is absent for the whole Service. It takes effect ' +
+        'only when the person approves, who is recorded with the date; ' +
+        'suggest it only after the person said so or you asked them.',
     ),
   layoutBoundary: z
     .array(workItemChangeSetIdentitySchema)
@@ -1513,11 +1524,11 @@ function graphIssue(
  * does not expose in the first place.
  */
 export function validateGraphOperationsAgainstCapability(params: {
-  graph: WorkItemTypeGraphCapability;
+  graph?: WorkItemTypeGraphCapability | null;
   operations: readonly WorkItemChangeSetOperation[];
 }): ProjectedWorkItemChangeSetIssue[] {
   const issues: ProjectedWorkItemChangeSetIssue[] = [];
-  const supported = new Set<GraphAction>(params.graph.supportedActions);
+  const supported = new Set<GraphAction>(params.graph?.supportedActions);
 
   const requireAction = (
     action: GraphAction,
@@ -1536,6 +1547,9 @@ export function validateGraphOperationsAgainstCapability(params: {
   };
 
   params.operations.forEach((operation, operationIndex) => {
+    if ('edgeType' in operation && operation.edgeType === 'TESTED_BY') {
+      return;
+    }
     switch (operation.op) {
       case 'designDoc.create':
         requireAction('createNode', operationIndex, operation);
@@ -1584,7 +1598,7 @@ export function validateGraphOperationsAgainstCapability(params: {
           break;
         }
         if (
-          !params.graph.editableRelationships.some(
+          !params.graph?.editableRelationships.some(
             (declaration) =>
               declaration.edgeType === operation.edgeType &&
               (operation.category === undefined ||
@@ -1635,7 +1649,7 @@ export function validateGraphOperationsAgainstCapability(params: {
         }
         if (
           operation.edgeType !== undefined &&
-          !params.graph.editableRelationships.some(
+          !params.graph?.editableRelationships.some(
             (declaration) =>
               declaration.edgeType === operation.edgeType &&
               (operation.category === undefined ||
@@ -1660,6 +1674,8 @@ export function validateGraphOperationsAgainstCapability(params: {
         break;
       case 'layout.clear':
         requireAction('clearLayout', operationIndex, operation);
+        break;
+      case 'service.testing.update':
         break;
     }
   });
@@ -3106,6 +3122,11 @@ export class ProposalToolsProvider {
         ...(groupedAuthoring ? { groupedAuthoring } : {}),
       };
     } catch (error: unknown) {
+      if (error instanceof TestSuiteFullException) {
+        const message = `${error.issue.code}: ${error.issue.reason}`;
+        this.logger.warn(`create_work_item failed: ${message}`);
+        return mcpError(message);
+      }
       const invalidChangeSet = invalidProposalChangeSetFromError(error, type);
       if (invalidChangeSet) {
         if (elementLinks.length === 0) return invalidChangeSet;
@@ -3402,7 +3423,13 @@ export class ProposalToolsProvider {
           type,
           projectId,
         );
-        if (!graph) {
+        const testingOperations =
+          params.operations?.length &&
+          params.operations.every(
+            (operation) =>
+              'edgeType' in operation && operation.edgeType === 'TESTED_BY',
+          );
+        if (!graph && !testingOperations) {
           return {
             status: 'invalid_change_set',
             workItemType: type,
@@ -3437,7 +3464,7 @@ export class ProposalToolsProvider {
         if (
           (
             (updates['sections'] as Array<{ key: string }> | undefined) ?? []
-          ).some((section) => section.key === graph.layout.sectionKey)
+          ).some((section) => section.key === graph?.layout.sectionKey)
         ) {
           return {
             status: 'invalid_change_set',
@@ -3446,7 +3473,7 @@ export class ProposalToolsProvider {
               graphIssue(
                 'sections',
                 'layout_requires_graph_operation',
-                `${graph.layout.sectionKey} must be changed with layout.replace or layout.clear, not as a prose section update.`,
+                `${graph?.layout.sectionKey} must be changed with layout.replace or layout.clear, not as a prose section update.`,
               ),
             ],
           };
@@ -3690,6 +3717,11 @@ export class ProposalToolsProvider {
         ...(groupedAuthoring ? { groupedAuthoring } : {}),
       };
     } catch (error: unknown) {
+      if (error instanceof TestSuiteFullException) {
+        const message = `${error.issue.code}: ${error.issue.reason}`;
+        this.logger.warn(`edit_work_item failed: ${message}`);
+        return mcpError(message);
+      }
       const invalidChangeSet = invalidProposalChangeSetFromError(
         error,
         resolvedWorkItemType,

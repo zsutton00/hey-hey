@@ -5,6 +5,7 @@ import {
   AgentEdgeEndpointEntityType,
   AgentMetaEdgeType,
   AgentEdgeType,
+  AuthorableAgentEdgeType,
   FeatureTag,
   RelationshipDecisionKind,
   TaskPriority,
@@ -14,6 +15,7 @@ import {
   WorkItemDeleteOperation,
   WorkItemLayoutClearOperation,
   WorkItemLayoutReplaceOperation,
+  WorkItemServiceTestingUpdateOperation,
   WorkItemLoopRelationshipCreateOperation,
   WorkItemMetaRelationshipCreateOperation,
   WorkItemRelationshipDeleteOperation,
@@ -43,6 +45,7 @@ import {
   workflowTransitionRoleSchema,
   workflowEdgePredicateSchema,
 } from './workflow-proposal-link.schema';
+import { serviceTestingChoiceInputSchema } from '../service/service-config';
 
 // Status names are open strings; other vocabularies use generated values.
 // Never duplicate these lists in a handwritten validation schema.
@@ -50,6 +53,8 @@ const workStatusSchema = z.string().min(1);
 const taskPrioritySchema = z.nativeEnum(TaskPriority);
 const featureTagSchema = z.nativeEnum(FeatureTag);
 const agentEdgeTypeSchema = z.nativeEnum(AgentEdgeType);
+// Proposals never name the platform-managed CHECKS type.
+const authorableAgentEdgeTypeSchema = z.nativeEnum(AuthorableAgentEdgeType);
 const agentMetaEdgeTypeSchema = z.nativeEnum(AgentMetaEdgeType);
 const agentEdgeCategorySchema = z.nativeEnum(AgentEdgeCategory);
 const agentEdgeDirectionSchema = z.nativeEnum(AgentEdgeDirection);
@@ -270,7 +275,7 @@ const workItemRelationshipUpdateOperationSchema = z
     sourceEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
     target: workItemChangeSetIdentitySchema.optional(),
     targetEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
-    edgeType: agentEdgeTypeSchema.optional(),
+    edgeType: authorableAgentEdgeTypeSchema.optional(),
     category: agentEdgeCategorySchema.optional(),
     direction: agentEdgeDirectionSchema.optional(),
     predicate: z.string().nullable().optional(),
@@ -286,6 +291,7 @@ const workItemRelationshipDeleteOperationSchema = z
   .object({
     op: z.literal('relationship.delete'),
     ref: workItemChangeSetRelationshipIdentitySchema,
+    edgeType: z.literal('TESTED_BY').optional(),
   })
   .strict();
 
@@ -319,7 +325,17 @@ const workItemLayoutClearOperationSchema = z
   })
   .strict();
 
+const workItemServiceTestingUpdateOperationSchema = z
+  .object({
+    op: z.literal('service.testing.update'),
+    serviceId: z.string().uuid(),
+    testing: serviceTestingChoiceInputSchema.nullable(),
+  })
+  .strict();
+
 const operationSchemasByOp = {
+  [WorkItemServiceTestingUpdateOperation.OpEnum.ServiceTestingUpdate]:
+    workItemServiceTestingUpdateOperationSchema,
   [WorkItemDesignDocCreateOperation.OpEnum.DesignDocCreate]:
     workItemDesignDocCreateOperationSchema,
   [WorkItemCreateOperation.OpEnum.WorkItemCreate]:
@@ -405,7 +421,7 @@ const relationshipReplacementSchema = z
     sourceEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
     target: workItemChangeSetIdentitySchema,
     targetEntityType: agentEdgeEndpointEntityTypeSchema.optional(),
-    edgeType: agentEdgeTypeSchema,
+    edgeType: authorableAgentEdgeTypeSchema,
     category: agentEdgeCategorySchema.optional(),
     direction: agentEdgeDirectionSchema.optional(),
     predicate: z.string().nullable().optional(),
@@ -472,6 +488,7 @@ export const workItemChangeSetSchemasAlignWithGeneratedTypes = {
   workItemChangeSetLayoutEntrySchema,
   workItemLayoutReplaceOperationSchema,
   workItemLayoutClearOperationSchema,
+  workItemServiceTestingUpdateOperationSchema,
   workItemChangeSetOperationSchema,
   workItemChangeSetValidationRequestSchema,
   relationshipDecisionSchema,
@@ -507,6 +524,7 @@ export const workItemChangeSetSchemasAlignWithGeneratedTypes = {
   workItemChangeSetLayoutEntrySchema: z.ZodType<WorkItemChangeSetLayoutEntry>;
   workItemLayoutReplaceOperationSchema: z.ZodType<WorkItemLayoutReplaceOperation>;
   workItemLayoutClearOperationSchema: z.ZodType<WorkItemLayoutClearOperation>;
+  workItemServiceTestingUpdateOperationSchema: z.ZodType<WorkItemServiceTestingUpdateOperation>;
   workItemChangeSetOperationSchema: z.ZodType<
     WorkItemChangeSetOperation,
     z.ZodTypeDef,

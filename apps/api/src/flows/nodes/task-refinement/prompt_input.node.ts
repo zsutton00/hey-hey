@@ -3,6 +3,7 @@ import {
   NodeResult,
   NodeType,
   TaskRefinementFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { QuestionsNodeBase } from '../base/';
 import { TASK_REFINEMENT_NODES } from '../../constants/node-ids';
@@ -14,6 +15,8 @@ import { TASK_REFINEMENT_NODES } from '../../constants/node-ids';
  */
 @Injectable()
 export class TaskRefinementPromptNextInputNode extends QuestionsNodeBase<TaskRefinementFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = TASK_REFINEMENT_NODES.PROMPT_INPUT;
   readonly title = 'Waiting for your input';
 

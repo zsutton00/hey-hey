@@ -6,10 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ContextRailCards } from "./ContextRailCards";
 
-const mockUseWorkItems = vi.fn();
+const mockUseVisualChildren = vi.fn();
 
 vi.mock("@hey-hey/ui-common/data", () => ({
-  useWorkItems: (...args: unknown[]) => mockUseWorkItems(...args),
+  useRelatedWorkItemRecords: (_org: string, _project: string, rows: unknown) =>
+    rows,
+  useVisualChildren: (...args: unknown[]) => mockUseVisualChildren(...args),
 }));
 
 vi.mock("../HistoryCard", () => ({
@@ -58,29 +60,10 @@ const related = (
 
 describe("ContextRailCards", () => {
   beforeEach(() => {
-    mockUseWorkItems.mockReset();
-    mockUseWorkItems.mockImplementation(
-      (
-        _org: string,
-        _kind: string,
-        _project: string,
-        _initiative: undefined,
-        options: { taskType: string; parentTaskId?: string },
-      ) => ({
-        workItems:
-          options.taskType === "DIAGRAM" && options.parentTaskId
-            ? [
-                {
-                  id: "child-diagram",
-                  type: "DIAGRAM",
-                  name: "Child Diagram",
-                  parentTaskId: options.parentTaskId,
-                },
-              ]
-            : [],
-        isLoading: false,
-      }),
-    );
+    mockUseVisualChildren.mockReset();
+    mockUseVisualChildren.mockReturnValue([
+      { id: "child-diagram", type: "DIAGRAM", name: "Child Diagram" },
+    ]);
   });
 
   const renderCards = (relatedLoading = false) =>
@@ -113,19 +96,12 @@ describe("ContextRailCards", () => {
     ]);
   });
 
-  it("lists the page's children by parent for Mockup and Diagram types", () => {
+  it("shows the visual children of the page's item", () => {
     renderCards();
-    const requestedTypes = mockUseWorkItems.mock.calls.map(
-      (call) => call[4] as { taskType: string; parentTaskId: string },
-    );
-    expect(requestedTypes).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ taskType: "mockup", parentTaskId: "task-1" }),
-        expect.objectContaining({
-          taskType: "DIAGRAM",
-          parentTaskId: "task-1",
-        }),
-      ]),
+    expect(mockUseVisualChildren).toHaveBeenCalledWith(
+      "org-1",
+      "project-1",
+      "task-1",
     );
   });
 

@@ -23,9 +23,7 @@ export const buildFollowUpSessionPrompt = ({
     instruction: INSTRUCTION,
     items: [
       followUps
-        .map((item) =>
-          formatFollowUpEntry(item, sourceTaskName(item.sourceTaskId)),
-        )
+        .map((item) => formatFollowUpEntry(item, sourceTaskName))
         .join("\n"),
     ],
     notes,

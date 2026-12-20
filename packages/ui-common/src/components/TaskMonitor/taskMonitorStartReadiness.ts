@@ -44,18 +44,23 @@ export interface TaskMonitorStartReadiness {
 
 export const resolveTaskMonitorStartReadiness = ({
   nodes,
+  requiresTaskService,
   updatingServiceTaskIds,
   worktreeBranch,
   worktreeBranchPending,
 }: {
   nodes: readonly TaskMonitorProjectedNode[];
+  requiresTaskService: boolean;
   updatingServiceTaskIds: readonly string[];
   worktreeBranch: string | null;
   worktreeBranchPending: boolean;
 }): TaskMonitorStartReadiness => {
-  const tasksNeedingService = nodes.filter(needsServiceBeforeStart);
+  const tasksNeedingService = requiresTaskService
+    ? nodes.filter(needsServiceBeforeStart)
+    : [];
   const unloadedTasks = nodes.filter((node) => node.task.kind === "missing");
-  const savingServices = updatingServiceTaskIds.length > 0;
+  const savingServices =
+    requiresTaskService && updatingServiceTaskIds.length > 0;
   const emptyWorktreeBranch =
     worktreeBranch !== null && worktreeBranch.trim().length === 0;
 

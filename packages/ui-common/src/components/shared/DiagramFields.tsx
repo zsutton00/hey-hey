@@ -30,6 +30,15 @@ const humanize = (value: string): string =>
     .replace(/_/g, " ")
     .replace(/^\w/, (letter) => letter.toUpperCase());
 
+/** Kinds whose stored value reads differently to people. */
+const DIAGRAM_KIND_LABELS: Readonly<Record<string, string>> = {
+  [DiagramKind.UxFlow]: "User flow",
+};
+
+/** What people call a Diagram kind, such as "User flow" for UX_FLOW. */
+export const diagramKindLabel = (kind: string): string =>
+  DIAGRAM_KIND_LABELS[kind] ?? humanize(kind);
+
 export const parseDiagramMetadata = (value: unknown): DiagramMetadata => {
   if (
     typeof value === "object" &&
@@ -150,7 +159,7 @@ export function DiagramMetadataFields({
       >
         {Object.values(DiagramKind).map((kind) => (
           <MenuItem key={kind} value={kind}>
-            {humanize(kind)}
+            {diagramKindLabel(kind)}
           </MenuItem>
         ))}
       </TextField>

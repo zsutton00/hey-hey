@@ -1,3 +1,4 @@
+import { shippedTaskMonitorKinds } from "../../../../../apps/api/test/setup/shipped-task-monitor-kind";
 import { legacyStatuses } from "../../test/fixtures/workItemStatuses";
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,8 +9,12 @@ import {
   TaskSource,
   WorkStatus,
   type WorkItemTypeSummaryDto,
+  type WorkItemTypeMonitorKind,
 } from "../../api";
-import { resetCapabilityCatalogForTests } from "../AgentSession/capabilityCatalog";
+import {
+  resetCapabilityCatalogForTests,
+  setCapabilityCatalogForTests,
+} from "../AgentSession/capabilityCatalog";
 import {
   TASK_MONITOR_SETUP_SURFACE_ID,
   writeSurfaceSelection,
@@ -33,9 +38,16 @@ vi.mock("../../data/hooks/useWorkItem", () => ({
 vi.mock("../../data/hooks/useWorkItems", () => ({
   useWorkItems: mocks.useWorkItems,
 }));
-vi.mock("../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: mocks.useWorkItemTypes,
-}));
+vi.mock("../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: mocks.useWorkItemTypes,
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 const organizationId = "org-1";
 const projectId = "project-1";
@@ -119,7 +131,17 @@ const registryItem = (key: string): WorkItemTypeSummaryDto => ({
   },
 });
 
+const taskKind = shippedTaskMonitorKinds()[0] as WorkItemTypeMonitorKind;
+const taskMonitorRegistry = (kind = taskKind): WorkItemTypeSummaryDto => {
+  const item = registryItem("TASK_MONITOR");
+  return {
+    ...item,
+    definition: { ...item.definition, capabilities: { monitorKinds: [kind] } },
+  };
+};
+
 const registry = [
+  taskMonitorRegistry(),
   registryItem("PLAN"),
   registryItem("PLAN_STAGE"),
   registryItem("STANDARD"),
@@ -141,9 +163,8 @@ describe("usePlanStageTaskMonitorSetup", () => {
     vi.clearAllMocks();
     localStorage.clear();
     writeSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID, {
-      method: "quick",
       provider: "codex",
-      model: "gpt-5.5",
+      model: "gpt-5.6-sol",
       reasoningEffort: "medium",
     });
     mocks.useWorkItem.mockReturnValue({
@@ -242,13 +263,13 @@ describe("usePlanStageTaskMonitorSetup", () => {
       if (rememberedFastMode === undefined) {
         writeSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID, {
           provider: "codex",
-          model: "gpt-5.5",
+          model: "gpt-5.6-sol",
           reasoningEffort: "medium",
         });
       } else {
         writeSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID, {
           provider: "codex",
-          model: "gpt-5.5",
+          model: "gpt-5.6-sol",
           reasoningEffort: "medium",
           fastMode: rememberedFastMode,
         });
@@ -290,6 +311,57 @@ describe("usePlanStageTaskMonitorSetup", () => {
     expect(
       result.current.setup?.definition.executionPlan[0]?.launchConfiguration,
     ).not.toHaveProperty("fastMode");
+  });
+
+  it("uses an allowed default when the remembered runtime falls outside the kind", () => {
+    mocks.useWorkItemTypes.mockReturnValue({
+      workItemTypes: [
+        ...registry.slice(1),
+        taskMonitorRegistry({
+          ...taskKind,
+          allowedRuntimeProviders: ["claude"],
+          allowedReasoningEfforts: ["high"],
+        }),
+      ],
+      isFetched: true,
+      isReady: true,
+      refetch: vi.fn(),
+    });
+    const { result } = renderHook(() =>
+      usePlanStageTaskMonitorSetup({
+        organizationId,
+        projectId,
+        planId,
+        stageId,
+      }),
+    );
+    expect(
+      result.current.setup?.definition.executionPlan[0]?.launchConfiguration,
+    ).toMatchObject({ provider: "claude", reasoningEffort: "high" });
+  });
+
+  it("seeds a Task monitor with Antigravity when its CLI offers a model", () => {
+    setCapabilityCatalogForTests([
+      {
+        provider: "antigravity",
+        models: [{ id: "gemini", label: "Gemini", efforts: ["high"] }],
+      },
+    ]);
+    const { result } = renderHook(() =>
+      usePlanStageTaskMonitorSetup({
+        organizationId,
+        projectId,
+        planId,
+        stageId,
+      }),
+    );
+    expect(
+      result.current.setup?.definition.executionPlan[0]?.launchConfiguration,
+    ).toMatchObject({
+      provider: "antigravity",
+      model: "gemini",
+      reasoningEffort: "high",
+    });
   });
 
   it("fails closed while required effective registry definitions are absent", () => {

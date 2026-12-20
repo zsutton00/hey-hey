@@ -17,6 +17,7 @@ import { workItemTypeCapabilitiesSchema } from '../work-item-type-capabilities.s
 import { assertTaskMonitorMatchesKind } from '../task-monitor-kind';
 import { canonicalizeTaskMonitorExecutionDefinitionContent } from '../task-monitor-execution-definition.validator';
 import type { TaskService } from '../task.service';
+import type { WorkItemTypeRegistryService } from '../work-item-type-registry.service';
 import { TaskMonitorUnstartedLaunchConfigurationService } from '../task-monitor-unstarted-launch-configuration.service';
 
 const openapiRoot = execFileSync(
@@ -86,11 +87,14 @@ function setup({
   archivedAt = null,
   definition = storedDefinition,
   type = 'TASK_MONITOR',
+  taskStatuses = {},
 }: {
   status?: string;
   archivedAt?: Date | null;
   definition?: TaskMonitorExecutionDefinition | null;
   type?: string;
+  /** Current status of a selected task; BACKLOG when not named. */
+  taskStatuses?: Record<string, string>;
 } = {}) {
   const writes: TaskMonitorExecutionDefinition[] = [];
   const tx = {
@@ -105,7 +109,11 @@ function setup({
       })),
       // Every selected node is a Standard Task, which the shipped kind allows.
       findMany: jest.fn(async (args: { where: { id: { in: string[] } } }) =>
-        args.where.id.in.map((id) => ({ id, type: 'STANDARD' })),
+        args.where.id.in.map((id) => ({
+          id,
+          type: 'STANDARD',
+          status: taskStatuses[id] ?? 'BACKLOG',
+        })),
       ),
     },
     taskSection: {
@@ -149,9 +157,24 @@ function setup({
     ),
     runUpdatePostCommit: jest.fn(async () => undefined),
   };
+  // The project's types: the shipped monitor kind, and a task type that names
+  // its Completed status its own way.
+  const registry = {
+    getDefinition: () => ({
+      definition: { capabilities: { monitorKinds: [TASK_KIND] } },
+    }),
+    getRulesForProject: () => ({
+      statuses: [
+        { name: 'BACKLOG', meaning: { kind: 'CUSTOM' } },
+        { name: 'SHIPPED', meaning: { kind: 'COMPLETED' } },
+        { name: 'DROPPED', meaning: { kind: 'CANCELLED' } },
+      ],
+    }),
+  };
   const service = new TaskMonitorUnstartedLaunchConfigurationService(
     prisma as unknown as PrismaService,
     taskService as unknown as TaskService,
+    registry as unknown as WorkItemTypeRegistryService,
   );
   const apply = (launchConfiguration = applied) =>
     service.apply({
@@ -193,6 +216,41 @@ describe('applying one launch configuration to unstarted Task Monitor tasks', ()
         ({ launchConfiguration: _changed, ...rest }) => rest,
       ),
     });
+  });
+
+  it('leaves Completed and Superseded tasks as they are before Start, and still updates a Cancelled one', async () => {
+    const cancelledTaskId = '12121212-1212-4212-8212-121212121212';
+    const notStarted: TaskMonitorExecutionDefinition = {
+      ...storedDefinition,
+      cursor: 0,
+      executionPlan: [
+        ...storedDefinition.executionPlan,
+        {
+          taskId: cancelledTaskId,
+          dependsOnTaskIds: [],
+          agentSessionId: null,
+          launchConfiguration: unstartedNode.launchConfiguration,
+        },
+      ].map((node) => ({ ...node, agentSessionId: null })),
+    };
+    const { apply, writes } = setup({
+      definition: notStarted,
+      taskStatuses: {
+        [startedNode.taskId]: 'SHIPPED',
+        [unstartedNode.taskId]: 'SUPERSEDED',
+        [cancelledTaskId]: 'DROPPED',
+      },
+    });
+
+    const result = await apply();
+
+    expect(result).toEqual({
+      updatedTaskIds: [ids.customizedTaskId, cancelledTaskId],
+      skippedTaskIds: [startedNode.taskId, unstartedNode.taskId],
+    });
+    expect(writes[0]?.executionPlan.slice(0, 2)).toEqual(
+      notStarted.executionPlan.slice(0, 2),
+    );
   });
 
   it('works while the monitor is paused, skipping the task whose session exists', async () => {

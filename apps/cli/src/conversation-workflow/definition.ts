@@ -1,4 +1,8 @@
 import type { ImplementRuntimeSelection, LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import type {
+  DecisionReportAnswer,
+  ImplementationReadinessDisposition,
+} from '@hey-hey/contracts/api/models';
 import {
   initialTransition,
   setup,
@@ -21,10 +25,18 @@ export interface ConversationWorkflowTurnRequest {
   readonly payload: LocalAnyPromptPayload;
 }
 
-/** Text a step shows the person in the conversation, such as why it cannot go on. */
-export interface ConversationWorkflowNotice {
-  readonly text: string;
-}
+/**
+ * What a step shows the person in the conversation: text, such as why it cannot
+ * go on, or the readiness review card for a finding, answered at `step`.
+ */
+export type ConversationWorkflowNotice =
+  | { readonly text: string }
+  | {
+      readonly implementationReadinessReview: {
+        readonly disposition: ImplementationReadinessDisposition;
+        readonly step: string;
+      };
+    };
 
 /**
  * Definitions are built from this setup. Each top-level state is a step; the
@@ -55,9 +67,18 @@ export interface ConversationWorkflowApprovalHandoff {
   readonly runtime?: ImplementRuntimeSelection;
 }
 
+/**
+ * How a step takes a decision report answer. `asChatReply` turns it into the
+ * plain-text reply the report used to send and delivers that as a reply;
+ * `notAnswerable` refuses it.
+ */
+export type ConversationWorkflowDecisionAnswer = 'asChatReply' | 'notAnswerable';
+
 export interface ConversationWorkflowDefinition {
   readonly workflowType: string;
   readonly machine: AnyStateMachine;
+  /** Every step's declaration of how it takes a decision report answer. */
+  readonly decisionAnswers: Readonly<Record<string, ConversationWorkflowDecisionAnswer>>;
   /**
    * The handoff an accepted input needs before its transition is saved, or null.
    * When the Run cannot apply it, the input is refused and the step stays put.
@@ -169,4 +190,17 @@ export const launchWorkflow = (
   }
 
   return launched;
+};
+
+/**
+ * The plain-text reply a decision report answer stands for: one
+ * `Question: Choice` line per pick in report order, then the notes.
+ */
+export const decisionAnswerAsChatReply = (answer: DecisionReportAnswer): string => {
+  const picks = answer.selections
+    .map((selection) => `${selection.groupTitle}: ${selection.choiceLabel}`)
+    .join('\n');
+  const notes = answer.notes.trim();
+
+  return notes ? `${picks}\n\nGeneral notes:\n${notes}` : picks;
 };

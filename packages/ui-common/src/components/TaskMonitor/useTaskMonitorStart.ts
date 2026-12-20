@@ -9,7 +9,10 @@ import {
   type TaskMonitorLaunchConfig,
   type TaskMonitorStartCommand,
 } from "../../api";
-import { useSubmitTaskMonitorCommand } from "../../data/hooks";
+import {
+  useTestRunFreshness,
+  useSubmitTaskMonitorCommand,
+} from "../../data/hooks";
 import {
   type CapabilityCatalogLoadState,
   listEfforts,
@@ -25,7 +28,13 @@ export interface UseTaskMonitorStartOptions {
   monitorId: string;
   machineId: string | null;
   userMessage?: string | null;
+  testNodes?: readonly TaskMonitorExecutionPlanNode[];
   launchNode: TaskMonitorExecutionPlanNode | null;
+  /**
+   * The run skips the cursor task, so its saved setup need not be launchable.
+   * START still names it: the CLI matches the command against the cursor.
+   */
+  launchNodeSkipped?: boolean;
   launchPolicy: TaskMonitorLaunchPolicy | null;
   coordinatorRuntime: TaskMonitorRuntimeSelection | null;
   reconcileProjection: () => Promise<void>;
@@ -97,6 +106,7 @@ const buildLaunchConfig = (
   launchNode: TaskMonitorExecutionPlanNode | null,
   launchPolicy: TaskMonitorLaunchPolicy | null,
   catalogState: CapabilityCatalogLoadState,
+  launchNodeSkipped: boolean,
 ): TaskMonitorLaunchConfig => {
   if (!launchNode || !launchPolicy) {
     throw new Error("The Task Monitor has no saved launch configuration.");
@@ -114,13 +124,15 @@ const buildLaunchConfig = (
     configuration,
     "The saved Task Monitor",
   );
-  if (catalogIssue) {
+  if (catalogIssue && !launchNodeSkipped) {
     throw new Error(catalogIssue);
   }
   const worktree = resolveWorktree(launchPolicy);
   return {
     taskId: launchNode.taskId,
-    method: configuration.method,
+    ...(configuration.method === undefined
+      ? {}
+      : { method: configuration.method }),
     provider: configuration.provider,
     model: configuration.model,
     reasoningEffort: configuration.reasoningEffort,
@@ -137,7 +149,9 @@ export const useTaskMonitorStart = ({
   monitorId,
   machineId,
   userMessage,
+  testNodes,
   launchNode,
+  launchNodeSkipped = false,
   launchPolicy,
   coordinatorRuntime,
   reconcileProjection,
@@ -146,6 +160,7 @@ export const useTaskMonitorStart = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [commandOutcome, setCommandOutcome] =
     useState<SubmitTaskMonitorCommandResponseDto | null>(null);
+  const getFreshness = useTestRunFreshness();
   const submitMonitorCommand = useSubmitTaskMonitorCommand();
   // The machine the monitor starts on decides which models its CLI can launch.
   const catalogSource = useMemo(
@@ -178,9 +193,33 @@ export const useTaskMonitorStart = ({
         );
       }
       requireCoordinatorRuntimeInCatalog(coordinatorRuntime, catalogState);
+      for (const node of testNodes ?? []) {
+        const comparison = await getFreshness(
+          organizationId,
+          projectId,
+          node.taskId,
+        );
+        const behind =
+          comparison.changedItems.length > 0 ||
+          ["OLDER", "UNKNOWN"].includes(comparison.scriptState);
+        if (
+          behind &&
+          comparison.revision !==
+            node.launchConfiguration.acceptedFreshnessRevision
+        ) {
+          throw new Error(
+            "One or more Tests are behind. Review the affected Tests or apply your choices in Tests are behind.",
+          );
+        }
+      }
       const command: TaskMonitorStartCommand = {
         cause: "START",
-        launchConfig: buildLaunchConfig(launchNode, launchPolicy, catalogState),
+        launchConfig: buildLaunchConfig(
+          launchNode,
+          launchPolicy,
+          catalogState,
+          launchNodeSkipped,
+        ),
         ...(userMessage?.trim() ? { userMessage: userMessage.trim() } : {}),
       };
       const outcome = await submitMonitorCommand.mutate({
@@ -233,6 +272,7 @@ export const useTaskMonitorStart = ({
     isCatalogLoading,
     isSubmitting,
     launchNode,
+    launchNodeSkipped,
     launchPolicy,
     machineId,
     monitorId,
@@ -240,6 +280,8 @@ export const useTaskMonitorStart = ({
     projectId,
     reconcileProjection,
     submitMonitorCommand,
+    getFreshness,
+    testNodes,
     userMessage,
   ]);
 

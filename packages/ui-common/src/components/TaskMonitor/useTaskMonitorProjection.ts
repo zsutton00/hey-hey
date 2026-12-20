@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AgentSessionStatus,
+  UpdateTaskResultStatus,
   WorkStatus,
   type AgentSessionDto,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
@@ -23,6 +24,7 @@ import { agentSessionListQueryOptions } from "../../data/collections/agentSessio
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useAgentSessions, useWorkItem, useWorkItems } from "../../data/hooks";
 import { parseTaskMonitorExecutionDefinition } from "./taskMonitorSchema";
+import { excludeTask, includeTask } from "./taskMonitorSelection";
 
 const TASK_MONITOR_TYPE = "TASK_MONITOR";
 /** How often a save is reapplied when another writer saved first. */
@@ -66,7 +68,10 @@ export interface UseTaskMonitorProjectionOptions {
 export interface UseTaskMonitorProjectionResult {
   monitor: WorkItemResponseDto | null;
   definition: TaskMonitorExecutionDefinition | null;
+  /** The tasks the run will start; tasks that are not included are not here. */
   nodes: readonly TaskMonitorProjectedNode[];
+  /** Tasks left out of the run, kept so they can be included again before Start. */
+  excludedNodes: readonly TaskMonitorProjectedNode[];
   isLoading: boolean;
   isFetched: boolean;
   errorMessage: string | null;
@@ -75,9 +80,24 @@ export interface UseTaskMonitorProjectionResult {
   isRefreshingTasks: boolean;
   refreshTasks: () => Promise<unknown>;
   reconcileAfterCommand: () => Promise<void>;
+  appendItem: (
+    taskId: string,
+    configuration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ) => Promise<void>;
   saveLaunchConfiguration: (
     taskId: string,
     configuration: TaskMonitorExecutionNodeLaunchConfiguration,
+  ) => Promise<void>;
+  /** Includes or leaves out a task before Start; its own setup is kept either way. */
+  setTaskIncluded: (taskId: string, included: boolean) => Promise<void>;
+  saveTestDecisions: (
+    decisions: Map<
+      string,
+      Pick<
+        TaskMonitorExecutionNodeLaunchConfiguration,
+        "testFreshnessAction" | "acceptedFreshnessRevision"
+      >
+    >,
   ) => Promise<void>;
   saveCoordinatorRuntime: (
     runtime: TaskMonitorRuntimeSelection,
@@ -236,7 +256,11 @@ export const useTaskMonitorProjection = ({
 
   const taskIds = useMemo(
     () =>
-      unique(parsed.definition?.executionPlan.map((node) => node.taskId) ?? []),
+      unique([
+        ...(parsed.definition?.executionPlan.map((node) => node.taskId) ?? []),
+        ...(parsed.definition?.excludedTasks?.map((entry) => entry.taskId) ??
+          []),
+      ]),
     [parsed.definition],
   );
   const sessionIds = useMemo(
@@ -308,11 +332,38 @@ export const useTaskMonitorProjection = ({
         isCursor: position === parsed.definition?.cursor,
         task,
         session,
-        visualStatus: visualStatusFor(task, session),
+        visualStatus:
+          node.outcome?.status === "BLOCKED"
+            ? "blocked"
+            : node.outcome?.status === "FAILED"
+              ? "errored"
+              : visualStatusFor(task, session),
         launchConfiguration: node.launchConfiguration,
       };
     });
   }, [parsed.definition, sessionsById, sessionsRead, tasksQuery.workItems]);
+
+  const excludedNodes = useMemo<readonly TaskMonitorProjectedNode[]>(() => {
+    const tasksById = new Map(
+      tasksQuery.workItems.map((task) => [task.id, task]),
+    );
+    return (parsed.definition?.excludedTasks ?? []).map((entry) => {
+      const canonicalTask = tasksById.get(entry.taskId);
+      const task: TaskMonitorProjectedTask = canonicalTask
+        ? { kind: "loaded", task: canonicalTask }
+        : { kind: "missing" };
+      return {
+        position: entry.position,
+        taskId: entry.taskId,
+        dependsOnTaskIds: entry.dependsOnTaskIds,
+        isCursor: false,
+        task,
+        session: { kind: "none" },
+        visualStatus: visualStatusFor(task, { kind: "none" }),
+        launchConfiguration: entry.launchConfiguration,
+      };
+    });
+  }, [parsed.definition, tasksQuery.workItems]);
 
   const tasksRequired = Boolean(parsed.definition && taskIds.length > 0);
   // Only the first session read holds the workspace; later reads, and any
@@ -360,6 +411,7 @@ export const useTaskMonitorProjection = ({
         current: TaskMonitorExecutionDefinition,
       ) => TaskMonitorExecutionDefinition,
       maxAttempts = MAX_DEFINITION_SAVE_ATTEMPTS,
+      monitorAppendItemId?: string,
     ): Promise<void> => {
       if (!parsed.definition || isSavingLaunchConfiguration) {
         throw new Error("The Task Monitor setup is unavailable.");
@@ -382,11 +434,14 @@ export const useTaskMonitorProjection = ({
             executionDefinitionSection(latestMonitor)?.contentRevision;
 
           try {
-            await unifiedApiClient.updateTask({
+            const response = await unifiedApiClient.updateTask({
               organizationId,
               projectId,
               taskId: monitorId,
               updateTaskDto: {
+                ...(monitorAppendItemId === undefined
+                  ? {}
+                  : { monitorAppendItemId }),
                 sections: [
                   {
                     key: EXECUTION_DEFINITION_SECTION,
@@ -396,13 +451,45 @@ export const useTaskMonitorProjection = ({
                 ],
               },
             });
+            if (
+              response.data?.data?.status === UpdateTaskResultStatus.Pending
+            ) {
+              throw new Error("The monitor update is awaiting approval.");
+            }
             break;
           } catch (error) {
             const conflict =
               extractErrorCode(error) ===
               WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict;
             if (!conflict || attempt >= maxAttempts) {
-              throw error;
+              if (monitorAppendItemId === undefined) {
+                throw error;
+              }
+              // The proposal can still be finishing its Graph write, or the
+              // response may have been lost after the plan was saved.
+              const saved = await monitorQuery.refetch();
+              if (
+                !saved ||
+                !parseMonitorDefinition(saved).executionPlan.some(
+                  (node) => node.taskId === monitorAppendItemId,
+                )
+              ) {
+                throw error;
+              }
+              console.warn(
+                "Task Monitor append request failed after saving the item",
+                {
+                  monitorId,
+                  taskId: monitorAppendItemId,
+                  reason: getErrorMessage(
+                    error,
+                    "The append request was interrupted.",
+                  ),
+                },
+              );
+              throw new Error(
+                "The item was saved to the monitor. Its link could not be confirmed and may need repair.",
+              );
             }
             console.warn(
               `Task Monitor ${monitorId}: saving the execution definition hit ${WorkItemSectionRevisionConflictCode.WorkItemSectionRevisionConflict} on attempt ${String(attempt)}; reapplying to a fresh read.`,
@@ -422,6 +509,42 @@ export const useTaskMonitorProjection = ({
       parsed.definition,
       projectId,
     ],
+  );
+  const appendItem = useCallback(
+    async (
+      taskId: string,
+      launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration,
+    ) => {
+      // A task that was left out comes back in its own place, not appended.
+      if (parsed.definition?.excludedTasks?.some((e) => e.taskId === taskId)) {
+        await saveDefinition((current) => includeTask(current, taskId));
+        return;
+      }
+      await saveDefinition(
+        (current) => {
+          if (current.executionPlan.some((node) => node.taskId === taskId)) {
+            return current;
+          }
+          return {
+            ...current,
+            executionPlan: [
+              ...current.executionPlan,
+              { taskId, launchConfiguration, dependsOnTaskIds: [] },
+            ],
+          };
+        },
+        MAX_DEFINITION_SAVE_ATTEMPTS,
+        taskId,
+      );
+    },
+    [parsed.definition, saveDefinition],
+  );
+  const setTaskIncluded = useCallback(
+    (taskId: string, included: boolean): Promise<void> =>
+      saveDefinition((current) =>
+        included ? includeTask(current, taskId) : excludeTask(current, taskId),
+      ),
+    [saveDefinition],
   );
   const saveLaunchConfiguration = useCallback(
     (
@@ -444,8 +567,42 @@ export const useTaskMonitorProjection = ({
               ? { ...node, launchConfiguration: configuration }
               : node,
           ),
+          ...(current.excludedTasks
+            ? {
+                excludedTasks: current.excludedTasks.map((entry) =>
+                  entry.taskId === taskId
+                    ? { ...entry, launchConfiguration: configuration }
+                    : entry,
+                ),
+              }
+            : {}),
         };
       }),
+    [saveDefinition],
+  );
+  const saveTestDecisions = useCallback(
+    (
+      decisions: Map<
+        string,
+        Pick<
+          TaskMonitorExecutionNodeLaunchConfiguration,
+          "testFreshnessAction" | "acceptedFreshnessRevision"
+        >
+      >,
+    ) =>
+      saveDefinition((current) => ({
+        ...current,
+        executionPlan: current.executionPlan.map((node) => {
+          const decision = decisions.get(node.taskId);
+          if (!decision || node.agentSessionId) {
+            return node;
+          }
+          return {
+            ...node,
+            launchConfiguration: { ...node.launchConfiguration, ...decision },
+          };
+        }),
+      })),
     [saveDefinition],
   );
   const saveCoordinatorRuntime = useCallback(
@@ -524,6 +681,7 @@ export const useTaskMonitorProjection = ({
     monitor: monitorQuery.workItem,
     definition: parsed.definition,
     nodes,
+    excludedNodes,
     isLoading:
       enabled &&
       (monitorQuery.isLoading ||
@@ -543,7 +701,10 @@ export const useTaskMonitorProjection = ({
     isRefreshingTasks: tasksQuery.isFetching,
     refreshTasks: tasksQuery.refetch,
     reconcileAfterCommand,
+    appendItem,
     saveLaunchConfiguration,
+    setTaskIncluded,
+    saveTestDecisions,
     saveCoordinatorRuntime,
     saveReviewRuntime,
     saveLaunchPolicy,

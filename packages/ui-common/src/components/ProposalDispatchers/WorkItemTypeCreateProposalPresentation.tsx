@@ -27,7 +27,7 @@ import {
   type WorkItemTypeDefinitionDto,
   type WorkItemTypeSummaryDto,
 } from "../../api";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { getStatusLabel } from "../../utils/statusUtils";
 import {
   getEntityIcon,
@@ -510,7 +510,6 @@ const WorkItemTypePreview: React.FC<{
       key: model.typeKey,
       name: model.title,
       role: model.role,
-      sections: [],
       statuses: [],
       iconKey: model.iconKey,
       colorKey: model.colorKey,
@@ -742,7 +741,7 @@ export const WorkItemTypeCreateProposalPresentation: React.FC<{
   organizationId: string;
   projectId: string;
 }> = ({ definition, organizationId, projectId }) => {
-  const registry = useWorkItemTypes(organizationId, { projectId });
+  const registry = useWorkItemTypeDefinitions(organizationId, { projectId });
   const model = useMemo(
     () =>
       registry.isReady

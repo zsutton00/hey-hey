@@ -1,7 +1,6 @@
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
-  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -11,7 +10,6 @@ import {
   Patch,
   Post,
   Query,
-  Redirect,
   UseGuards,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -19,7 +17,12 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OrganizationGuard } from '../auth/guards/organization.guard';
 
 import {
+  CompleteGitHubAppSetupDto,
   CreateIntegrationDto,
+  GitHubAppSetupStartDto,
+  GitHubAppSetupStartResponse,
+  GitHubAppSetupState,
+  GitHubIntegrationConfig,
   IntegrationConnectionStatus,
   IntegrationResponseDto,
   IntegrationState,
@@ -31,13 +34,12 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { ConnectionTestService } from '../services/connection-test.service';
 import { IntegrationService } from '../services/integrations/integration.service';
-import { GitHubOAuthService } from '../services/integrations/github-oauth.service';
 import { GitHubRepositoryService } from '../services/integrations/github-repository.service';
+import { GitHubAppSetupService } from '../services/integrations/github-app-setup.service';
 import { UserSuggestionService } from '../services/user-suggestion.service';
 import { IntegrationId, OrganizationId, ProjectId, UserId } from '../types';
 import { ExecutionContext } from '../types/execution-context';
 import { ensureStringDate } from '../utils/date.util';
-import { Public } from '../auth/decorators/public.decorator';
 
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/integrations',
@@ -48,9 +50,53 @@ export class IntegrationController {
     private readonly integrationService: IntegrationService,
     private readonly connectionTestService: ConnectionTestService,
     private readonly userSuggestionService: UserSuggestionService,
-    private readonly githubOAuthService: GitHubOAuthService,
     private readonly githubRepositoryService: GitHubRepositoryService,
+    private readonly githubAppSetupService: GitHubAppSetupService,
   ) {}
+
+  @Post('github/app/setup-attempts')
+  async startGitHubAppSetup(
+    @Param('organizationId') organizationId: OrganizationId,
+    @Param('projectId') projectId: ProjectId,
+    @Body() body: GitHubAppSetupStartDto,
+    @CurrentUser('userId') userId: UserId,
+  ): Promise<GitHubAppSetupStartResponse> {
+    return this.githubAppSetupService.start(
+      { organizationId, projectId, userId },
+      body.integrationId,
+    );
+  }
+
+  @Get('github/app/setup-attempts/:attemptId/repositories')
+  async getGitHubAppSetup(
+    @Param('organizationId') organizationId: OrganizationId,
+    @Param('projectId') projectId: ProjectId,
+    @Param('attemptId') attemptId: string,
+    @CurrentUser('userId') userId: UserId,
+    @Query('installationId') installationId?: string,
+  ): Promise<GitHubAppSetupState> {
+    return this.githubAppSetupService.getSetup(
+      { organizationId, projectId, userId },
+      attemptId,
+      installationId ? Number(installationId) : undefined,
+    );
+  }
+
+  @Post('github/app/setup-attempts/:attemptId/complete')
+  async completeGitHubAppSetup(
+    @Param('organizationId') organizationId: OrganizationId,
+    @Param('projectId') projectId: ProjectId,
+    @Param('attemptId') attemptId: string,
+    @Body() body: CompleteGitHubAppSetupDto,
+    @CurrentUser('userId') userId: UserId,
+  ): Promise<IntegrationResponseDto> {
+    return this.githubAppSetupService.complete(
+      { organizationId, projectId, userId },
+      attemptId,
+      body.installationId,
+      body.repositoryIds,
+    );
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -129,111 +175,6 @@ export class IntegrationController {
     return integrations;
   }
 
-  @Get('github/authorize')
-  @Redirect()
-  async authorizeGitHubIntegration(
-    @Param('organizationId') organizationId: OrganizationId,
-    @Param('projectId') projectId: ProjectId,
-    @Query('integrationId') integrationId?: IntegrationId,
-  ): Promise<{ url: string }> {
-    if (!integrationId) {
-      throw new BadRequestException('integrationId is required');
-    }
-
-    const integration = await this.integrationService.findOne(
-      organizationId,
-      projectId,
-      integrationId,
-    );
-
-    if (integration.type !== IntegrationType.Github) {
-      throw new BadRequestException('Integration must be GitHub');
-    }
-
-    const redirectUri = this.buildGitHubCallbackUrl(organizationId, projectId);
-    const { state } = this.githubOAuthService.buildState({
-      integrationId,
-      organizationId,
-      projectId,
-    });
-    const url = this.githubOAuthService.buildAuthorizeUrl({
-      state,
-      redirectUri,
-      scope: 'repo',
-    });
-
-    return { url };
-  }
-
-  @Public()
-  @Get('github/callback')
-  @Redirect()
-  async handleGitHubOAuthCallback(
-    @Param('organizationId') organizationId: OrganizationId,
-    @Param('projectId') projectId: ProjectId,
-    @Query('code') code?: string,
-    @Query('state') state?: string,
-    @Query('error') error?: string,
-    @Query('error_description') errorDescription?: string,
-  ): Promise<{ url: string }> {
-    if (error) {
-      const message = errorDescription || error;
-      if (state) {
-        try {
-          const payload = this.githubOAuthService.parseState(state);
-          await this.integrationService.updateConnectionStatus(
-            payload.integrationId as IntegrationId,
-            IntegrationConnectionStatus.Error,
-            message,
-          );
-        } catch (stateError) {
-          throw new BadRequestException(
-            (stateError as Error).message || message,
-          );
-        }
-      }
-      throw new BadRequestException(message);
-    }
-
-    if (!code || !state) {
-      throw new BadRequestException('Missing OAuth code or state');
-    }
-
-    const payload = this.githubOAuthService.parseState(state);
-    if (
-      payload.organizationId !== organizationId ||
-      payload.projectId !== projectId
-    ) {
-      throw new BadRequestException('OAuth state does not match request');
-    }
-
-    const redirectUri = this.buildGitHubCallbackUrl(organizationId, projectId);
-
-    try {
-      const tokenResponse = await this.githubOAuthService.exchangeCodeForToken(
-        code,
-        redirectUri,
-      );
-      await this.integrationService.storeGitHubOAuthTokens(
-        organizationId,
-        projectId,
-        payload.integrationId as IntegrationId,
-        tokenResponse,
-      );
-    } catch (authError) {
-      const message =
-        authError instanceof Error ? authError.message : 'GitHub OAuth failed';
-      await this.integrationService.updateConnectionStatus(
-        payload.integrationId as IntegrationId,
-        IntegrationConnectionStatus.Error,
-        message,
-      );
-      throw new BadRequestException(message);
-    }
-
-    return { url: this.buildAppRedirectUrl(projectId) };
-  }
-
   @Get(':integrationId')
   async findOneIntegration(
     @Param('organizationId') organizationId: OrganizationId,
@@ -269,7 +210,6 @@ export class IntegrationController {
     @Param('integrationId') integrationId: IntegrationId,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
-    @Query('org') org?: string,
   ): Promise<PaginatedGitHubRepositoryResponse> {
     const parsedPage = page ? Number(page) : undefined;
     const parsedLimit = limit ? Number(limit) : undefined;
@@ -280,7 +220,6 @@ export class IntegrationController {
       integrationId,
       page: parsedPage,
       limit: parsedLimit,
-      org: org?.trim() || undefined,
     });
   }
 
@@ -339,6 +278,7 @@ export class IntegrationController {
     @Param('organizationId') organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
     @Param('integrationId') integrationId: IntegrationId,
+    @CurrentUser('userId') userId: UserId,
   ): Promise<TestIntegrationConnection200ResponseAllOfData> {
     // Get the integration with decrypted config for testing
     const integration =
@@ -359,11 +299,20 @@ export class IntegrationController {
       testResult.message,
     );
 
+    const setupAttemptId =
+      integration.type === IntegrationType.Github
+        ? await this.githubAppSetupService.resumePending(
+            { organizationId, projectId, userId },
+            integrationId,
+            integration.config as GitHubIntegrationConfig,
+          )
+        : undefined;
+
     return {
       connectionStatus: testResult.connectionStatus,
       message: testResult.message,
       testedAt: testResult.testedAt,
-      details: testResult.details,
+      details: setupAttemptId ? { setupAttemptId } : testResult.details,
     };
   }
 
@@ -404,24 +353,5 @@ export class IntegrationController {
       totalCount: result.totalCount,
       cached: result.cached,
     };
-  }
-
-  private buildGitHubCallbackUrl(
-    organizationId: OrganizationId,
-    projectId: ProjectId,
-  ): string {
-    const baseUrl = process.env.API_BASE_URL;
-    if (!baseUrl) {
-      throw new BadRequestException('API_BASE_URL is required');
-    }
-    return `${baseUrl}/api/v1/organizations/${organizationId}/projects/${projectId}/integrations/github/callback`;
-  }
-
-  private buildAppRedirectUrl(projectId: ProjectId): string {
-    const baseUrl = process.env.APP_BASE_URL;
-    if (!baseUrl) {
-      throw new BadRequestException('APP_BASE_URL is required');
-    }
-    return `${baseUrl}/projects/${projectId}`;
   }
 }

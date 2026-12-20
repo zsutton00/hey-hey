@@ -46,6 +46,9 @@ export const genericSystemMessageViolation = (
   if (data.triggersAgent !== undefined) {
     return 'data.triggersAgent is server-owned executable authority';
   }
+  if (data.proposalItemMergeRequest !== undefined) {
+    return 'data.proposalItemMergeRequest is recorded only by the Agent fix request';
+  }
   if (
     isAgentSystemMessageData(data) &&
     data.completesExternalAgentNode !== undefined
@@ -76,6 +79,9 @@ export const genericUserMessageViolation = (
 export const genericMessageUpdateViolation = (data: object): string | null => {
   if ('triggersAgent' in data) {
     return 'data.triggersAgent is server-owned executable authority';
+  }
+  if ('proposalItemMergeRequest' in data) {
+    return 'data.proposalItemMergeRequest is recorded only by the Agent fix request';
   }
   if ('completesExternalAgentNode' in data) {
     return 'data.completesExternalAgentNode must use the typed completion admission boundary';

@@ -1,3 +1,7 @@
+import {
+  TaskSortBy,
+  WorkItemStatusMeaningKind,
+} from '@hey-hey/contracts/api/models';
 import { normalizeStatusFilter } from '../utils/work-item.util';
 import {
   normalizeReferenceSortField,
@@ -10,12 +14,14 @@ import {
 import { normalizeEdgeTypeFilter } from '../utils/edge-type-filter.util';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import { withApiSpan } from 'src/telemetry/api-tracing';
+import { randomUUID } from 'node:crypto';
 import {
   WORK_ITEM_TYPE_KEYS,
   type WorkItemTypeKey,
 } from 'src/services/tasks/work-item-type-keys';
 import {
   Controller,
+  HttpCode,
   Post,
   Get,
   Patch,
@@ -27,6 +33,8 @@ import {
   Req,
   Res,
   BadRequestException,
+  InternalServerErrorException,
+  Logger,
   NotFoundException,
   UseGuards,
 } from '@nestjs/common';
@@ -89,6 +97,10 @@ import {
 } from 'src/types';
 import { OrganizationGuard } from 'src/auth/guards/organization.guard';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import {
+  TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+  validateTaskMonitorExecutionDefinitionContent,
+} from '../services/tasks/task-monitor-execution-definition.validator';
 
 const openApiDateTimeSchema = z.string().datetime({ offset: true });
 
@@ -109,6 +121,8 @@ const assertDueDateMatchesContract = (
 )
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class TaskController {
+  private readonly logger = new Logger(TaskController.name);
+
   constructor(
     private readonly taskService: TaskService,
     private readonly proposalService: ProposalService,
@@ -329,6 +343,8 @@ export class TaskController {
     @Query('includeTrackedEntities') includeTrackedEntities?: string,
     @Query('parentTaskIds') parentTaskIds?: string | string[],
     @Query('includeTrackedWorkSummary') includeTrackedWorkSummary?: string,
+    @Query('includeSamePart') includeSamePart?: string,
+    @Query('statusMeaning') statusMeaning?: string,
   ): Promise<TaskResponseDto[]> {
     const hasParentTaskIdFilter =
       typeof parentTaskId === 'string' && parentTaskId.trim().length > 0;
@@ -381,15 +397,18 @@ export class TaskController {
       throw new BadRequestException('limit must be a positive integer');
     }
 
-    const validSortByValues = [
-      'createdAt',
-      'updatedAt',
-      'title',
-      'status',
-      'priority',
-    ];
+    const validSortByValues = Object.values(TaskSortBy);
+    const resolvedSortBy = validSortByValues.find(
+      (value) => value === (sortBy ?? 'createdAt'),
+    );
+    const resolvedMeaning = Object.values(WorkItemStatusMeaningKind).find(
+      (value) => value === statusMeaning,
+    );
+    if (statusMeaning !== undefined && !resolvedMeaning) {
+      throw new BadRequestException('Unknown work item status meaning');
+    }
     const validSortDirValues = ['asc', 'desc'];
-    if (sortBy !== undefined && !validSortByValues.includes(sortBy)) {
+    if (!resolvedSortBy) {
       throw new BadRequestException(
         `sortBy must be one of: ${validSortByValues.join(', ')}`,
       );
@@ -398,12 +417,6 @@ export class TaskController {
       throw new BadRequestException(`sortDir must be one of: asc, desc`);
     }
 
-    const resolvedSortBy = (sortBy ?? 'createdAt') as
-      | 'createdAt'
-      | 'updatedAt'
-      | 'title'
-      | 'status'
-      | 'priority';
     const resolvedSortDir = (sortDir ?? 'desc') as 'asc' | 'desc';
 
     const filters = {
@@ -417,6 +430,8 @@ export class TaskController {
       projectId,
       ...(requestedEdgeTypes ? { edgeTypes: requestedEdgeTypes } : {}),
       ...(relatedEntity ?? {}),
+      ...(includeSamePart === 'true' ? { includeSamePart: true } : {}),
+      ...(resolvedMeaning ? { statusMeaning: resolvedMeaning } : {}),
       ...(sectionKeys ? { includeSectionKeys: sectionKeys } : {}),
       ...(statuses ? { statuses } : {}),
       ...(requestedTaskIds ? { taskIds: requestedTaskIds } : {}),
@@ -589,14 +604,55 @@ export class TaskController {
     );
   }
 
+  @Get(':workItemId/test-run-freshness')
+  getTestRunFreshness(
+    @Param('workItemId', ParseUUIDPipe) workItemId: TaskId,
+    @Param('projectId', ParseUUIDPipe) projectId: ProjectId,
+    @CurrentOrganization() organizationId: OrganizationId,
+    @AuthToken() token: string | null,
+  ) {
+    return this.taskService.getTestRunFreshness(
+      organizationId,
+      projectId,
+      workItemId,
+      token,
+    );
+  }
+
+  @Post(':workItemId/test-run-freshness')
+  @HttpCode(200)
+  async confirmTestRunFreshness(
+    @Param('workItemId', ParseUUIDPipe) workItemId: TaskId,
+    @Param('projectId', ParseUUIDPipe) projectId: ProjectId,
+    @CurrentOrganization() organizationId: OrganizationId,
+    @AuthToken() token: string | null,
+    @Body() body: unknown,
+  ) {
+    const parsed = z.object({ revision: z.string() }).strict().safeParse(body);
+    if (!parsed.success) {
+      this.logger.warn('test_confirmation.invalid_revision', { workItemId });
+      throw new BadRequestException(
+        'A reviewed Test comparison revision is required.',
+      );
+    }
+    await this.taskService.confirmTestRunFreshness(
+      organizationId,
+      projectId,
+      workItemId,
+      token,
+      parsed.data.revision,
+    );
+    return { success: true };
+  }
+
   @Get(':workItemId/ux-flows')
-  @ApiOperation({ summary: 'List the UX flows that include a work item' })
+  @ApiOperation({ summary: 'List the user flows that include a work item' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
   @ApiParam({ name: 'projectId', description: 'Project ID' })
   @ApiParam({ name: 'workItemId', description: 'Work item ID' })
   @ApiResponse({
     status: 200,
-    description: 'UX flows that include the work item.',
+    description: 'User flows that include the work item.',
   })
   @ApiResponse({ status: 401, description: 'Authentication token is required' })
   @ApiResponse({ status: 404, description: 'Work item not found' })
@@ -1012,8 +1068,32 @@ export class TaskController {
     // `reason` is metadata about the edit, not part of the diff to enact.
     // Strip it at the controller boundary so it never lands in the proposal's
     // `updates` payload (which is replayed verbatim by enactUpdate).
-    const { reason, ...updates } = updateTaskDto;
+    const { reason, monitorAppendItemId, ...updates } = updateTaskDto;
     assertDueDateMatchesContract(updates.dueDate);
+
+    if (monitorAppendItemId !== undefined) {
+      const section = updates.sections?.[0];
+      const definition = validateTaskMonitorExecutionDefinitionContent(
+        section?.content,
+      );
+      const valid =
+        z.string().uuid().safeParse(monitorAppendItemId).success &&
+        Object.keys(updates).length === 1 &&
+        Array.isArray(updates.sections) &&
+        updates.sections.length === 1 &&
+        section?.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY &&
+        definition.success &&
+        definition.value.executionPlan.at(-1)?.taskId === monitorAppendItemId;
+      if (!valid) {
+        this.logger.warn('Invalid monitor append request', {
+          code: 'MONITOR_APPEND_REQUEST_INVALID',
+          taskId,
+        });
+        throw new BadRequestException(
+          'A monitor append must identify the last item in its execution plan update.',
+        );
+      }
+    }
 
     if (Object.keys(updates).length === 0) {
       throw new BadRequestException(
@@ -1042,16 +1122,36 @@ export class TaskController {
       targetEntityId: taskId,
       targetEntityType: 'TASK',
       updates,
+      ...(monitorAppendItemId === undefined
+        ? {}
+        : {
+            edges: [
+              {
+                targetEntityType: 'TASK',
+                targetEntityId: monitorAppendItemId,
+                edgeType: 'RELATED_TO',
+                description: "The monitor's selected work includes this item.",
+              },
+            ],
+          }),
       requestorContext,
       influences: [userInfluence],
     };
 
-    const proposal = await this.proposalService.create(
-      organizationId,
-      projectId,
-      user.userId,
-      dto,
-    );
+    const proposal =
+      monitorAppendItemId === undefined
+        ? await this.proposalService.create(
+            organizationId,
+            projectId,
+            user.userId,
+            dto,
+          )
+        : await this.createMonitorAppendProposal(
+            organizationId,
+            projectId,
+            user.userId,
+            dto,
+          );
 
     const task = await withApiSpan('work_item.patch.response_read', () =>
       this.taskService.findMutationResultByOrganization(organizationId, taskId),
@@ -1064,6 +1164,67 @@ export class TaskController {
       return { status: 'APPLIED', task };
     }
     return { status: 'PENDING', task, proposal };
+  }
+
+  private async createMonitorAppendProposal(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    userId: UserId,
+    dto: StampedCreateProposalDto,
+  ) {
+    const proposalId = randomUUID();
+    try {
+      return await this.proposalService.createWithReservedId(
+        organizationId,
+        projectId,
+        userId,
+        dto,
+        proposalId,
+      );
+    } catch (error) {
+      if (!(error instanceof InternalServerErrorException)) {
+        throw error;
+      }
+      const proposal = await this.proposalService
+        .findOne(proposalId, organizationId, projectId)
+        .catch((lookupError: unknown) => {
+          if (!(lookupError instanceof NotFoundException)) {
+            throw lookupError;
+          }
+          this.logger.warn('Interrupted monitor append has no saved proposal', {
+            proposalId,
+            taskId: dto.targetEntityId,
+            reason: lookupError.message,
+          });
+          throw error;
+        });
+      if (
+        proposal.materialization?.state !== 'RECOVERABLE_FAILURE' ||
+        !proposal.materialization.operations.some(
+          (operation) =>
+            operation.operationKind === 'relationship.create' &&
+            operation.status === 'FAILED',
+        )
+      ) {
+        throw error;
+      }
+      this.logger.warn('Retrying interrupted monitor append', {
+        proposalId,
+        taskId: dto.targetEntityId,
+        reason: proposal.materialization.lastError,
+      });
+      const retried = await this.proposalService.update(
+        proposalId,
+        organizationId,
+        projectId,
+        { status: 'APPROVED' },
+        userId,
+      );
+      if (retried.materialization?.state !== 'PUBLISHED') {
+        throw error;
+      }
+      return retried;
+    }
   }
 
   @Delete(':taskId')

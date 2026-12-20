@@ -58,6 +58,8 @@ const toTaskMonitorSupervisionData = (
       throw new Error('Permission decisions are recorded as permission activity, not supervision.');
     case 'REQUEST_REVIEW':
       throw new Error('Review decisions must be projected through their durable lifecycle.');
+    case 'MARK_NODE_FAILED':
+      throw new Error('Mark-as-failed is recorded on the failed node, not as supervision.');
     case 'REQUEST_CHANGES':
       return { ...common, outcome: 'CHANGES_REQUESTED', guidance: decision.guidance };
     case 'ACCEPT_TASK':

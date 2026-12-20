@@ -24,6 +24,10 @@ const validateStructure: ValidateFunction<TaskMonitorExecutionDefinition> =
     taskMonitorExecutionDefinitionJsonSchema,
   );
 
+export const isTaskMonitorExecutionPlan = ajv.compile<
+  TaskMonitorExecutionDefinition['executionPlan']
+>(taskMonitorExecutionDefinitionJsonSchema.properties.executionPlan);
+
 export type TaskMonitorExecutionDefinitionValidationResult =
   | {
       success: true;
@@ -110,8 +114,21 @@ function taskMonitorInvariantIssues(
     }
   });
 
-  if (definition.cursor >= definition.executionPlan.length) {
-    issues.push('cursor must reference an executionPlan node');
+  const excludedIds = new Set<string>();
+  definition.excludedTasks?.forEach((entry, index) => {
+    if (taskIndexes.has(entry.taskId)) {
+      issues.push(
+        `excludedTasks[${index}] is also in executionPlan; a task is either included or not included`,
+      );
+    } else if (excludedIds.has(entry.taskId)) {
+      issues.push('excludedTasks taskId values must be unique');
+    }
+    excludedIds.add(entry.taskId);
+  });
+
+  // A cursor equal to the plan length means the monitor has passed every node.
+  if (definition.cursor > definition.executionPlan.length) {
+    issues.push('cursor must not exceed the executionPlan length');
   }
 
   definition.followUps?.forEach((followUp, index) => {

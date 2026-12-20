@@ -15,6 +15,8 @@ export interface AdminTabProps {
   metadataItems?: MetadataItem[];
   actions?: React.ReactNode;
   emptyMessage?: string;
+  /** Editable fields shown above the metadata, such as a Test's status. */
+  fields?: React.ReactNode;
 }
 
 const formatAdminDate = (value?: string | Date | null): string | null => {
@@ -22,8 +24,7 @@ const formatAdminDate = (value?: string | Date | null): string | null => {
     return null;
   }
 
-  const date =
-    value instanceof Date ? value : new Date(value);
+  const date = value instanceof Date ? value : new Date(value);
 
   if (Number.isNaN(date.getTime())) {
     return typeof value === "string" ? value : null;
@@ -67,21 +68,27 @@ export const AdminTab: React.FC<AdminTabProps> = ({
   metadataItems = [],
   actions,
   emptyMessage = "No admin metadata available.",
+  fields,
 }) => {
   const hasMetadata = metadataItems.length > 0;
   const hasActions = Boolean(actions);
 
   return (
     <TabContainer>
-      {!hasMetadata && !hasActions ? (
+      {!hasMetadata && !hasActions && !fields ? (
         <Typography variant="body2" color="text.secondary">
           {emptyMessage}
         </Typography>
       ) : (
         <Stack spacing={3}>
+          {fields}
           {hasMetadata && (
             <Box>
-              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+              <Typography
+                variant="subtitle2"
+                color="text.secondary"
+                sx={{ mb: 1 }}
+              >
                 Metadata
               </Typography>
               <MetadataPanel items={metadataItems} />
@@ -89,7 +96,11 @@ export const AdminTab: React.FC<AdminTabProps> = ({
           )}
           {hasActions && (
             <Box>
-              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+              <Typography
+                variant="subtitle2"
+                color="text.secondary"
+                sx={{ mb: 1 }}
+              >
                 Actions
               </Typography>
               <Stack direction="row" spacing={2} flexWrap="wrap">

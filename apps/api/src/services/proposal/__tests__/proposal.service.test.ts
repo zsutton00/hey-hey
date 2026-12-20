@@ -3912,6 +3912,28 @@ describe('ProposalService.findMany — work-item role population', () => {
     expect(findManyCalls[1][0].where.action).toBe(ProposalAction.Update);
   });
 
+  it('applies the future revision split to rows and totals alongside an explicit action', async () => {
+    await service.findMany(testIds.organization, testIds.project, {
+      futureRevision: true,
+    });
+    await service.findMany(testIds.organization, testIds.project, {
+      futureRevision: false,
+      action: ProposalAction.Update,
+    });
+
+    const findManyCalls = (mockPrisma.db as any).proposal.findMany.mock.calls;
+    const countCalls = (mockPrisma.db as any).proposal.count.mock.calls;
+    expect(findManyCalls[0][0].where).toEqual(countCalls[0][0].where);
+    expect(findManyCalls[1][0].where).toEqual(countCalls[1][0].where);
+    expect(findManyCalls[0][0].where.AND).toEqual([
+      { action: 'VERSIONED_UPDATE' },
+    ]);
+    expect(findManyCalls[1][0].where.AND).toEqual([
+      { action: { not: 'VERSIONED_UPDATE' } },
+    ]);
+    expect(findManyCalls[1][0].where.action).toBe(ProposalAction.Update);
+  });
+
   const postgresTest =
     process.env.RUN_PROPOSAL_ROLE_DB_TESTS === '1' ? it : it.skip;
 
@@ -4060,6 +4082,140 @@ describe('ProposalService.findMany — work-item role population', () => {
               matchingProposalId,
             ]);
             expect(result.total).toBe(1);
+            throw rollback;
+          }),
+        ).rejects.toBe(rollback);
+      } finally {
+        await client.$disconnect();
+      }
+    },
+  );
+
+  postgresTest(
+    'splits the project list into future revisions and everything else, with matching totals',
+    async () => {
+      const databaseUrl = process.env.PROJECT_DATABASE_URL;
+      if (
+        !databaseUrl ||
+        !['localhost', '127.0.0.1', '[::1]'].includes(
+          new URL(databaseUrl).hostname,
+        )
+      ) {
+        throw new Error('This test requires a loopback PostgreSQL database.');
+      }
+
+      const client = new PrismaClient();
+      const rollback = new Error('Roll back future revision split fixtures');
+      try {
+        await expect(
+          client.$transaction(async (tx) => {
+            const organizationId = randomUUID() as typeof testIds.organization;
+            const projectId = randomUUID() as typeof testIds.project;
+            const userId = randomUUID();
+            const taskId = randomUUID();
+            const pendingFutureId = randomUUID();
+            const cancelledFutureId = randomUUID();
+            const updateId = randomUUID();
+            const createId = randomUUID();
+
+            await tx.organization.create({
+              data: { id: organizationId, name: 'Split', slug: randomUUID() },
+            });
+            await tx.project.create({
+              data: { id: projectId, organizationId, name: 'Split' },
+            });
+            await tx.user.create({
+              data: {
+                id: userId,
+                name: 'Split',
+                email: `${userId}@example.invalid`,
+                passwordHash: 'unused-test-fixture',
+              },
+            });
+            await tx.task.create({
+              data: {
+                id: taskId,
+                organizationId,
+                projectId,
+                name: 'Task',
+                type: 'STANDARD',
+              },
+            });
+            const base = {
+              organizationId,
+              projectId,
+              requestorId: userId,
+              targetEntityType: 'TASK' as const,
+              targetEntityId: taskId,
+            };
+            // Pending future revisions have no reviewed future row yet; they
+            // still belong to the Future Revisions side of the split.
+            await tx.proposal.createMany({
+              data: [
+                {
+                  ...base,
+                  id: pendingFutureId,
+                  action: 'VERSIONED_UPDATE',
+                  status: 'DRAFT',
+                  updates: { futureId: randomUUID(), name: 'Later' },
+                },
+                {
+                  ...base,
+                  id: cancelledFutureId,
+                  action: 'VERSIONED_UPDATE',
+                  status: 'REJECTED',
+                  updates: { futureId: randomUUID(), name: 'Dropped' },
+                },
+                {
+                  ...base,
+                  id: updateId,
+                  action: 'UPDATE',
+                  updates: { name: 'Now' },
+                },
+                {
+                  ...base,
+                  id: createId,
+                  action: 'CREATE',
+                  targetEntityId: randomUUID(),
+                  updates: { name: 'New', type: 'STANDARD' },
+                },
+              ],
+            });
+
+            (mockPrisma.db as any).proposal.findMany.mockImplementation(
+              (args: any) => tx.proposal.findMany(args),
+            );
+            (mockPrisma.db as any).proposal.count.mockImplementation(
+              (args: any) => tx.proposal.count(args),
+            );
+
+            const futures = await service.findMany(organizationId, projectId, {
+              futureRevision: true,
+            });
+            const standard = await service.findMany(organizationId, projectId, {
+              futureRevision: false,
+            });
+            const standardUpdates = await service.findMany(
+              organizationId,
+              projectId,
+              { futureRevision: false, action: ProposalAction.Update },
+            );
+            const contradictory = await service.findMany(
+              organizationId,
+              projectId,
+              { futureRevision: false, action: ProposalAction.VersionedUpdate },
+            );
+            const ids = (page: typeof futures) =>
+              page.data.map(({ id }) => id).sort();
+
+            expect(ids(futures)).toEqual(
+              [pendingFutureId, cancelledFutureId].sort(),
+            );
+            expect(futures.total).toBe(2);
+            expect(ids(standard)).toEqual([updateId, createId].sort());
+            expect(standard.total).toBe(2);
+            expect(ids(standardUpdates)).toEqual([updateId]);
+            expect(contradictory.total).toBe(0);
             throw rollback;
           }),
         ).rejects.toBe(rollback);

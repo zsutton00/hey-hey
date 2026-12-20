@@ -3,6 +3,7 @@ import type { SaveStatus } from "../../SmartTextAreaCard";
 import type { LatestTurnToolCallsState } from "../../AgentSession/runtime/hooks/useLatestTurnToolCalls";
 import type { FormValue } from "../types";
 import type {
+  DecisionReportAnswer,
   MessageResponseDto,
   PlanApprovalPayload,
   ReportDto,
@@ -290,6 +291,11 @@ export type SecondaryActionSubmitOptions = {
    * The conversation renderer supplies this alongside the action handler.
    */
   nodeId?: string;
+  /**
+   * A decision report answer, as the user gave it. Sent to the waiting step,
+   * which declares how it takes it; the form data is not used.
+   */
+  decisionReportAnswer?: DecisionReportAnswer;
 };
 
 export type SecondaryActionRenderContext = {

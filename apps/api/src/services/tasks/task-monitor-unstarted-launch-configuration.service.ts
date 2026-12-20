@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  WorkItemStatusMeaningKind,
   WorkStatus,
   type ApplyTaskMonitorUnstartedLaunchConfigurationResponseDto,
   type TaskMonitorExecutionDefinition,
@@ -21,6 +22,7 @@ import type {
   UserId,
 } from '../../types';
 import { TaskService } from './task.service';
+import { WorkItemTypeRegistryService } from './work-item-type-registry.service';
 import {
   TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
   TASK_MONITOR_TYPE_KEY,
@@ -39,6 +41,7 @@ const FINISHED_MONITOR_STATUSES: ReadonlySet<string> = new Set([
  * Replaces the launch configuration on every Task Monitor task that has no
  * Agent Session yet, in one transaction that holds the monitor row. Session
  * existence at write time, not monitor status, decides which tasks change.
+ * Before Start, settled tasks are also left alone: setup does not show them.
  */
 @Injectable()
 export class TaskMonitorUnstartedLaunchConfigurationService {
@@ -49,6 +52,7 @@ export class TaskMonitorUnstartedLaunchConfigurationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly taskService: TaskService,
+    private readonly workItemTypeRegistry: WorkItemTypeRegistryService,
   ) {}
 
   async apply(params: {
@@ -97,10 +101,16 @@ export class TaskMonitorUnstartedLaunchConfigurationService {
         }
 
         const definition = await this.readStoredDefinition(tx, monitorId);
+        const settledTaskIds = await this.readHiddenSetupTaskIds(tx, {
+          organizationId,
+          projectId,
+          monitorId,
+          definition,
+        });
         const updatedTaskIds: string[] = [];
         const skippedTaskIds: string[] = [];
         const executionPlan = definition.executionPlan.map((node) => {
-          if (node.agentSessionId) {
+          if (node.agentSessionId || settledTaskIds.has(node.taskId)) {
             skippedTaskIds.push(node.taskId);
             return node;
           }
@@ -110,9 +120,10 @@ export class TaskMonitorUnstartedLaunchConfigurationService {
         if (updatedTaskIds.length === 0) {
           this.reject(monitorId, 'NO_UNSTARTED_TASKS', {
             taskCount: definition.executionPlan.length,
+            settledTaskCount: settledTaskIds.size,
           });
           throw new ConflictException(
-            `Every task in Task Monitor ${monitorId} already has an Agent Session; there are no unstarted tasks to configure.`,
+            `Every task in Task Monitor ${monitorId} already has an Agent Session or is Completed or Superseded; there are no unstarted tasks to configure.`,
           );
         }
 
@@ -168,6 +179,66 @@ export class TaskMonitorUnstartedLaunchConfigurationService {
       },
     );
     return result;
+  }
+
+  /**
+   * The tasks Task Monitor setup hides: before Start, on a kind whose
+   * acceptance completes items, those Superseded or whose type says their
+   * status means Completed.
+   */
+  private async readHiddenSetupTaskIds(
+    tx: Prisma.TransactionClient,
+    params: {
+      organizationId: OrganizationId;
+      projectId: ProjectId;
+      monitorId: TaskId;
+      definition: TaskMonitorExecutionDefinition;
+    },
+  ): Promise<ReadonlySet<string>> {
+    const { organizationId, projectId, monitorId, definition } = params;
+    const started =
+      definition.cursor > 0 ||
+      definition.executionPlan.some((node) => node.agentSessionId);
+    const kind = this.workItemTypeRegistry
+      .getDefinition(projectId, TASK_MONITOR_TYPE_KEY)
+      ?.definition.capabilities?.monitorKinds?.find(
+        ({ key }) => key === definition.kind,
+      );
+    if (started || kind?.acceptance?.type !== 'COMPLETE_ITEM') {
+      return new Set();
+    }
+
+    const tasks = await tx.task.findMany({
+      where: {
+        id: { in: definition.executionPlan.map((node) => node.taskId) },
+        organizationId,
+        projectId,
+      },
+      select: { id: true, type: true, status: true },
+    });
+    const settled = tasks.filter((task) => {
+      if (task.status === WorkStatus.Superseded) {
+        return true;
+      }
+      const rules = this.workItemTypeRegistry.getRulesForProject(
+        task.type,
+        projectId,
+      );
+      if (!rules) {
+        this.logger.warn('Work item type not resolved for status meaning', {
+          monitorId,
+          taskId: task.id,
+          typeKey: task.type,
+          projectId,
+        });
+      }
+      return rules?.statuses.some(
+        (status) =>
+          status.name === task.status &&
+          status.meaning.kind === WorkItemStatusMeaningKind.Completed,
+      );
+    });
+    return new Set(settled.map((task) => task.id));
   }
 
   private async readStoredDefinition(

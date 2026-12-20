@@ -278,12 +278,21 @@ export class TaskMonitorCoordinatorRunner {
     auth: PlatformAuth,
     input: TaskMonitorRunIdentityInput,
   ): Promise<MonitorRunnerResult> {
-    const monitor = await this.dependencies.monitorRuntime.readMonitor({
+    const scope = {
       organizationId: auth.organizationId,
       projectId: auth.projectId,
       monitorId: input.monitorId,
+    };
+    const monitor = await this.dependencies.monitorRuntime.readMonitor(scope);
+    const kind = await this.dependencies.monitorRuntime.kindFor({
+      organizationId: scope.organizationId,
+      projectId: scope.projectId,
+      taskMonitorId: scope.monitorId,
+      kindKey: monitor.definition.kind,
     });
-    const savedRuntime = monitor.definition.coordinatorRuntime;
+    const savedRuntime = kind.showsCoordinatorRuntime
+      ? monitor.definition.coordinatorRuntime
+      : undefined;
     await this.dependencies.agentService.waitForCapabilityCatalog();
     const catalogIssue = savedRuntime ? coordinatorRuntimeCatalogIssue(savedRuntime) : null;
     if (catalogIssue) {
@@ -300,8 +309,8 @@ export class TaskMonitorCoordinatorRunner {
     this.dependencies.logger.debug('task_monitor.coordinator.runtime.resolved', {
       monitorId: input.monitorId,
       saved: taskMonitorRunConfig !== undefined,
-      provider: monitor.definition.coordinatorRuntime?.provider ?? null,
-      model: monitor.definition.coordinatorRuntime?.model ?? null,
+      provider: savedRuntime?.provider ?? null,
+      model: savedRuntime?.model ?? null,
     });
     const ensured = await this.dependencies.agentService.ensureRunForMonitor({
       accessToken: auth.accessToken,

@@ -73,16 +73,25 @@ const typeDefinitions = new Map(
   ]),
 );
 
-vi.mock("../../../../data/hooks/useWorkItemTypes", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../../../../data/hooks/useWorkItemTypes")
-  >()),
-  useMentionWorkItemTypeKey: () => ({ typeKey: "mockup", isResolved: true }),
-  useWorkItemTypeByKey: (_org: string, _project: string, key: string) => ({
-    isFetched: true,
-    workItemTypeDefinition: typeDefinitions.get(key),
-  }),
-}));
+vi.mock("../../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = async (
+    importOriginal,
+  ) => ({
+    ...(await importOriginal<
+      typeof import("../../../../data/hooks/useWorkItemTypes")
+    >()),
+    useMentionWorkItemTypeKey: () => ({ typeKey: "mockup", isResolved: true }),
+    useWorkItemTypeByKey: (_org: string, _project: string, key: string) => ({
+      isFetched: true,
+      workItemTypeDefinition: typeDefinitions.get(key),
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../../../data/hooks/useWorkItemGraph", () => ({
   useWorkItemGraph: () => graphQuery,

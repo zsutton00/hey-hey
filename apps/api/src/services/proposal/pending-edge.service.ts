@@ -44,6 +44,15 @@ import {
   type RequirementCitationEdge,
 } from '../tasks/feature-requirement-citation-edges';
 import {
+  type DiagramConnectionReader,
+  graphDiagramConnectionReader,
+} from '../tasks/test-checked-item-fingerprints';
+import {
+  TEST_CHECKS_EDGE_TYPE,
+  toTestChecksEdgeDto,
+  type TestChecksEdge,
+} from '../tasks/test-checked-items';
+import {
   SERVICE_TOKEN_FACTORY,
   type ServiceTokenFactory,
 } from '../service-token-factory';
@@ -1055,6 +1064,63 @@ export class PendingEdgeService {
     if (failures.length > 0) {
       throw new InternalServerErrorException(
         `Failed to create ${failures.length} requirement citation edge(s) in graph service.`,
+      );
+    }
+  }
+
+  /** Reads Diagram connections for Test snapshots with the service token. */
+  diagramConnectionReader(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+  ): DiagramConnectionReader {
+    return graphDiagramConnectionReader(
+      this.agentEdgeClient,
+      organizationId,
+      projectId,
+      this.tokenFactory(organizationId, projectId),
+    );
+  }
+
+  /** CHECKS links must exist before the Test's list commits. */
+  async materializeTestChecksEdges(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    edges: TestChecksEdge[],
+    onCreated: (edge: MaterializedProposalEdge) => void,
+  ): Promise<void> {
+    if (edges.length === 0) return;
+    const results = await this.agentEdgeClient.createBatch(
+      organizationId,
+      projectId,
+      edges.map(toTestChecksEdgeDto),
+      this.tokenFactory(organizationId, projectId),
+    );
+    for (const result of results) {
+      if (!result.success) continue;
+      const edge = edges[result.index]!;
+      onCreated({
+        edgeId: edge.id,
+        sourceEntityId: edge.testId,
+        sourceEntityType: AgentEdgeEndpointEntityType.Task,
+        targetEntityId: edge.targetId,
+        targetEntityType: AgentEdgeEndpointEntityType.Task,
+        edgeType: TEST_CHECKS_EDGE_TYPE,
+      });
+    }
+    const failures = results.filter((result) => !result.success);
+    if (failures.length > 0) {
+      this.logger.error('CHECKS link creation failed', {
+        organizationId,
+        projectId,
+        failures: failures.map((result) => ({
+          edgeId: edges[result.index]?.id,
+          testId: edges[result.index]?.testId,
+          targetId: edges[result.index]?.targetId,
+          error: result.error,
+        })),
+      });
+      throw new InternalServerErrorException(
+        `Failed to create ${failures.length} CHECKS link(s) in graph service.`,
       );
     }
   }

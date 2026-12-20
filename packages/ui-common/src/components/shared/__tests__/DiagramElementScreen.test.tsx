@@ -370,11 +370,13 @@ describe("Diagram Element Mockup screen cards", () => {
         await within(second).findByTestId("journey-screen-preview"),
       );
       const walkthrough = await screen.findByTestId("ux-flow-walkthrough");
-      expect(within(walkthrough).getByText("Second")).toBeInTheDocument();
+      const currentTitle = () =>
+        within(walkthrough).getByTestId("ux-flow-screen-title-link");
+      expect(currentTitle()).toHaveTextContent("Second");
       fireEvent.keyDown(window, { key: "ArrowRight" });
-      expect(within(walkthrough).getByText("First")).toBeInTheDocument();
+      expect(currentTitle()).toHaveTextContent("First");
       fireEvent.keyDown(window, { key: "ArrowLeft" });
-      expect(within(walkthrough).getByText("Second")).toBeInTheDocument();
+      expect(currentTitle()).toHaveTextContent("Second");
     },
   );
 

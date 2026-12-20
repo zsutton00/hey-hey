@@ -13,7 +13,7 @@ import {
 import { StagedContentAdapter } from '../../interfaces/staged-content-adapter.interface';
 import { ConversationService } from '../../services/conversation.service';
 import { DesignDocService } from '../../services/design-doc/design-doc.service';
-import { OrganizationId, ProjectId } from '../../types';
+import { OrganizationId, ProjectId, UserId } from '../../types';
 import {
   getCurrentSectionForTemplate,
   TEMPLATE_STAGE_SPECS,
@@ -111,6 +111,7 @@ export class DesignDocStagedContentAdapter
     organizationId: string,
     projectId: string,
     planId?: string,
+    userId?: UserId,
   ): Promise<{ id: string; workflowId?: string }> {
     this.logger.log(`Creating conversation for design document: ${entityId}`);
 
@@ -139,6 +140,7 @@ export class DesignDocStagedContentAdapter
           context: {},
         },
         organizationId as OrganizationId,
+        { createdBy: userId },
       );
       if (!conversation) {
         throw new Error('Failed to create conversation');

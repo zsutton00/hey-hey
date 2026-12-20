@@ -81,15 +81,17 @@ const createFetch = (reportsByEntityId: Record<string, object[]>, options?: { st
     }
     if (url.pathname.endsWith('/agent-edges')) {
       return jsonResponse({
-        content: options?.stale
-          ? [
-              {
-                id: 'edge-1',
-                createdAt: '2026-06-30T10:00:00.000Z',
-                updatedAt: '2026-06-30T10:00:00.000Z',
-              },
-            ]
-          : [],
+        data: {
+          content: options?.stale
+            ? [
+                {
+                  id: 'edge-1',
+                  createdAt: '2026-06-30T10:00:00.000Z',
+                  updatedAt: '2026-06-30T10:00:00.000Z',
+                },
+              ]
+            : [],
+        },
       });
     }
     return jsonResponse({}, 404);

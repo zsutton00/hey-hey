@@ -4,6 +4,8 @@ packages:
   - apps/cli
   - apps/desktop
   - apps/graph-search
+  - apps/blog
+  - apps/help-site
   - packages/ui-common
   - packages/contracts
   - openapi

@@ -1,4 +1,4 @@
-import type { WorkItemTypeDefinitionDto } from "../api/api";
+import type { WorkItemTypeListingDefinitionDto } from "../api/api";
 import { getStatusLabel } from "./statusUtils";
 
 const ARCHIVED_STATUS = "ARCHIVED";
@@ -6,7 +6,7 @@ const SUPERSEDED_STATUS = "SUPERSEDED";
 
 /** The slice of an effective type definition that status presentation reads. */
 export type WorkItemStatusVocabulary = Pick<
-  WorkItemTypeDefinitionDto,
+  WorkItemTypeListingDefinitionDto,
   "statuses" | "capabilities"
 >;
 
@@ -100,7 +100,7 @@ export const matchesWorkItemStatusFilter = (
     typedStatusValue(item.type, item.status) === filterValue);
 
 interface StatusFilterSource {
-  definitions: readonly WorkItemTypeDefinitionDto[];
+  definitions: readonly WorkItemTypeListingDefinitionDto[];
   /**
    * Items on the surface: narrows the types considered, and their saved
    * statuses stay filterable even when removed from the type. Omit for

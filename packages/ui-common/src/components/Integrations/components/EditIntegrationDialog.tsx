@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Box, Typography, Divider } from "@mui/material";
 import {
-  IntegrationTargetType,
   type IntegrationResponseDto,
   type UpdateIntegrationDto,
 } from "../../../api";
@@ -17,7 +16,6 @@ import { IntegrationTestButton } from "./base/IntegrationTestButton";
 
 // Integration-specific components
 import { GitHubIntegrationForm } from "./github/GitHubIntegrationForm";
-import { GitHubTokenPermissions } from "./github/GitHubTokenPermissions";
 import {
   JiraIntegrationForm,
   type JiraFormData,
@@ -25,12 +23,7 @@ import {
 import { JiraConnectionHelp } from "./jira/JiraConnectionHelp";
 
 // Types
-import type {
-  BaseFormData,
-  TestResult,
-  GitHubIntegrationConfig,
-  JiraIntegrationConfig,
-} from "./types";
+import type { BaseFormData, TestResult, JiraIntegrationConfig } from "./types";
 
 interface EditIntegrationDialogProps {
   open: boolean;
@@ -139,11 +132,11 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
   };
 
   const buildUpdateDto = (): UpdateIntegrationDto => {
-    let config: GitHubIntegrationConfig | JiraIntegrationConfig | undefined;
+    let config: JiraIntegrationConfig | undefined;
 
     switch (integration.type) {
       case "GITHUB":
-        // OAuth flow - preserve existing config, don't overwrite OAuth tokens
+        // GitHub App setup owns the GitHub configuration
         config = undefined; // Don't update config from edit dialog
         break;
       case "JIRA":
@@ -211,7 +204,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
           result = await IntegrationTestService.testExistingIntegration(
             integration.projectId || "",
             integration.id,
-            currentOrgId
+            currentOrgId,
           );
       }
 
@@ -222,7 +215,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
         success: false,
         message: `Test failed: ${getErrorMessage(
           error,
-          "Unknown error occurred"
+          "Unknown error occurred",
         )}`,
       });
     } finally {
@@ -240,7 +233,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
       await updateIntegration(
         integration.projectId || "",
         integration.id,
-        updateDto
+        updateDto,
       );
       onSuccess();
     } catch (error: unknown) {
@@ -298,7 +291,7 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
 
       <Divider />
 
-      {/* Test Connection - Skip for GitHub OAuth */}
+      {/* Test Connection - Skip for GitHub App */}
       {integration.type !== "GITHUB" && (
         <IntegrationTestButton
           onTest={handleTestConnection}
@@ -312,21 +305,6 @@ export const EditIntegrationDialog: React.FC<EditIntegrationDialogProps> = ({
 
   const renderHelpContent = () => {
     switch (integration.type) {
-      case "GITHUB":
-        return (
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              GitHub OAuth Integration
-            </Typography>
-            <Typography variant="body2" color="text.secondary" paragraph>
-              Use the OAuth connection controls to manage your GitHub account
-              connection. OAuth provides secure, token-free authentication.
-            </Typography>
-            <GitHubTokenPermissions
-              integrationType={IntegrationTargetType.User}
-            />
-          </Box>
-        );
       case "JIRA":
         return <JiraConnectionHelp instanceType={jiraData.instanceType} />;
       default:

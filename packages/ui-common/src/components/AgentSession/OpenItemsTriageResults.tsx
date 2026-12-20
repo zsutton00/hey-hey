@@ -12,11 +12,17 @@ import { useConversation } from "../../data/hooks/useConversation";
 import { useConversationMessages } from "../../data/hooks/useConversationMessages";
 import { OpenItemsTriageReview } from "./OpenItemsTriageReview";
 import { OpenItemsTriageFollowUp } from "./OpenItemsTriageFollowUp";
-import { OpenItemsTriageThinkingConversation } from "./OpenItemsTriageThinkingConversation";
+import { AgentThinkingConversation } from "./AgentThinkingConversation";
 import {
   latestOpenItemsTriageResult,
   openItemsTriageReviewStartedAt,
 } from "./openItemsTriageResult";
+
+/**
+ * What the rendered result still holds: `none` without a result, `applied` when
+ * every suggestion has succeeded or there are none, otherwise `unapplied`.
+ */
+export type OpenItemsTriageResultStatus = "none" | "applied" | "unapplied";
 
 export interface OpenItemsTriageResultsProps {
   organizationId: string;
@@ -37,8 +43,11 @@ export interface OpenItemsTriageResultsProps {
    * no empty state, so a reused conversation never restores an older review.
    */
   requestMessageIds?: readonly string[];
-  /** Reports whether a correlated result is currently rendered. */
-  onResultPresenceChange?: (present: boolean) => void;
+  /**
+   * Reports the rendered result's status. Apply outcomes are read on render, so
+   * the caller re-renders on coordinator changes (`useTriageApplication`).
+   */
+  onResultStatusChange?: (status: OpenItemsTriageResultStatus) => void;
   /** The review session's current state, driving the thinking animation. */
   currentState?: AgentSessionCurrentState;
 }
@@ -55,7 +64,7 @@ export function OpenItemsTriageResults({
   disabled,
   onSend,
   requestMessageIds,
-  onResultPresenceChange,
+  onResultStatusChange,
   currentState,
 }: OpenItemsTriageResultsProps) {
   const { t } = useTranslation();
@@ -67,10 +76,18 @@ export function OpenItemsTriageResults({
     conversationId,
   );
   const result = latestOpenItemsTriageResult(messages.orderedData);
-  const hasResult = !!result;
+  const allApplied = result?.payload.suggestions.every(
+    (suggestion) =>
+      application?.outcome(result.scope, suggestion).state === "success",
+  );
+  const status: OpenItemsTriageResultStatus = !result
+    ? "none"
+    : allApplied
+      ? "applied"
+      : "unapplied";
   useEffect(() => {
-    onResultPresenceChange?.(hasResult);
-  }, [hasResult, onResultPresenceChange]);
+    onResultStatusChange?.(status);
+  }, [status, onResultStatusChange]);
   return (
     <Stack
       spacing={2}
@@ -78,7 +95,7 @@ export function OpenItemsTriageResults({
       sx={{ flex: 1, minHeight: 0 }}
     >
       {(pending || messages.isLoading) && (
-        <OpenItemsTriageThinkingConversation
+        <AgentThinkingConversation
           messages={messages.orderedData}
           startedAt={
             requestMessageIds
@@ -119,7 +136,7 @@ export function OpenItemsTriageResults({
           <Typography data-testid="triage-empty">
             {t(
               "triage.empty",
-              "No suggestions yet. Run triage to review your Open Items.",
+              "No suggestions yet. Run a cleanup to review your Open Items.",
             )}
           </Typography>
         )

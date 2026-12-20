@@ -18,13 +18,13 @@ export const matchesLoadedTaskMonitor = ({ context, event }: GuardArguments): bo
 export const matchesCoordinatedWork = ({ context, event }: GuardArguments): boolean =>
   event.type === 'WORK_SELECTED' &&
   event.taskMonitorId === context.taskMonitorId &&
-  event.cursor >= (context.cursor ?? 0) &&
-  context.executionPlan[event.cursor]?.taskId === event.taskId;
+  (event.cursor >= (context.cursor ?? 0) || context.cursor === context.executionPlan.length) &&
+  (event.executionPlan ?? context.executionPlan)[event.cursor]?.taskId === event.taskId;
 
 export const matchesExhaustedWork = ({ context, event }: GuardArguments): boolean =>
   event.type === 'WORK_EXHAUSTED' &&
   event.taskMonitorId === context.taskMonitorId &&
-  event.cursor === context.executionPlan.length;
+  event.cursor === (event.executionPlan ?? context.executionPlan).length;
 
 export const matchesSelectedWork = ({ context, event }: GuardArguments): boolean =>
   (event.type === 'LAUNCH_VALIDATED' ||

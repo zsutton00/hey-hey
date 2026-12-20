@@ -351,6 +351,7 @@ describe('Run.onAgentOutput upstream provider identity write', () => {
 
     expect(collaborators.runStore.appendRunProviderSessionHistory).toHaveBeenCalledTimes(1);
     expect(collaborators.runStore.appendRunProviderSessionHistory).toHaveBeenCalledWith('run-1', {
+      provider: 'claude',
       providerSessionId: 'real-prov-id',
       providerConversationId: 'conv-prov-1',
       providerSessionAgentId: 'coding_freeform',

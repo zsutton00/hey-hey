@@ -37,6 +37,8 @@ const dependency = (
 });
 
 vi.mock("@hey-hey/ui-common/data", () => ({
+  useRelatedWorkItemRecords: (_org: string, _project: string, rows: unknown) =>
+    rows,
   useAgentSessions: (...args: unknown[]) => mockUseAgentSessions(...args),
   useCreateAgentSession: () => ({
     mutate: mockCreateAgentSession,

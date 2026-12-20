@@ -1330,25 +1330,23 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
 
-  /webhooks/github/{integrationId}:
+  /webhooks/github:
     post:
-      summary: Accept a GitHub webhook delivery
+      summary: Accept a GitHub App webhook delivery
       description: >-
-        Resolves one active GitHub integration from the callback identity,
-        verifies the captured request bytes with that integration's secret,
-        validates repository membership, and durably accepts the delivery once.
-        A retry of an already accepted delivery returns the same successful
-        acknowledgement without repeating downstream effects.
+        The single webhook endpoint of the environment's GitHub App. Verifies the
+        captured request bytes with the App's webhook secret before trusting any
+        installation or repository identity. A repository delivery is handed off
+        once to each project whose active connection bound that installation and
+        repository; the acknowledgement follows the durable handoff, and a retry
+        returns the same acknowledgement without repeating project effects.
+        Installation and repository access changes update which connections
+        receive later deliveries. A verified delivery that no connection is bound
+        to is acknowledged without project effects.
       operationId: acceptGitHubWebhook
       tags: [Webhooks]
       security: []
       parameters:
-        - in: path
-          name: integrationId
-          required: true
-          schema:
-            type: string
-            format: uuid
         - in: header
           name: x-github-event
           required: true
@@ -1377,8 +1375,8 @@ paths:
       responses:
         "200":
           description: >-
-            The verified delivery was durably accepted, including an
-            idempotent retry.
+            The verified delivery was durably handed off to every eligible
+            project, including an idempotent retry, or no project is bound to it.
           content:
             application/json:
               schema:
@@ -1391,13 +1389,15 @@ paths:
                       data:
                         $ref: "#/components/schemas/GitHubWebhookAcceptedResponseDto"
         "400":
-          description: The request is missing required authentication or payload data.
+          description: >-
+            Required headers or body are missing, the signature does not verify,
+            or a bound repository delivery carries an invalid payload.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
-        "404":
-          description: No active GitHub integration matches the callback identity.
+        "500":
+          description: The delivery could not be durably handed off; GitHub may redeliver it.
           content:
             application/json:
               schema:
@@ -4023,6 +4023,65 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
 
+  /organizations/{organizationId}/projects/{projectId}/reports/task-chain/{taskId}:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Organization ID
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Project ID
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Task whose reports are read
+    get:
+      operationId: listTaskReportChain
+      summary: List a task's reports for agent Runs
+      description: >
+        Agent report-chain read. Returns every unexpired report attached to the task, including
+        workflow-only reports, oldest first, as compact entries. User-facing report lists never
+        include workflow-only reports; use this only to seed agent Runs. Returns at most the
+        latest 200 reports.
+      tags: [Reports]
+      responses:
+        "200":
+          description: Task report chain returned successfully.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/TaskReportChainEntryDto"
+        "400":
+          description: Invalid identifiers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
   /organizations/{organizationId}/projects/{projectId}/reports/changes:
     get:
       operationId: listProjectChanges
@@ -4076,6 +4135,20 @@ paths:
           description: A key from listProjectChangePlaces. Matches records with an edit in that place; the not-recorded key matches records with no recorded place. An unknown key returns an empty page.
           schema:
             type: string
+        - name: createdAfter
+          in: query
+          required: false
+          description: Only records created at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: createdBefore
+          in: query
+          required: false
+          description: Only records created before this time.
+          schema:
+            type: string
+            format: date-time
         - name: limit
           in: query
           schema:
@@ -4176,15 +4249,13 @@ paths:
         "403":
           description: Project access denied.
 
-  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-targets:
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-places:
     get:
-      operationId: listProjectChangeCommitTargets
-      summary: List the sessions and Services a bulk commit would commit
+      operationId: listProjectChangeCommitPlaces
+      summary: List the checkouts on a machine that a Changes page commit can run in
       description: >-
-        Session and Service pairs with uncommitted IMPLEMENT records matching
-        the same filters as listProjectChanges, across all pages. Each pair
-        describes all of its uncommitted records. committed=true returns no
-        targets.
+        Service and place pairs with uncommitted change records made by sessions bound to the machine, with
+        record and session counts.
       tags: [Reports]
       parameters:
         - name: organizationId
@@ -4199,42 +4270,15 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: agentSessionId
+        - name: machineId
           in: query
-          required: false
+          required: true
           schema:
             type: string
             format: uuid
-        - name: serviceId
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-        - name: taskId
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-        - name: featureId
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-        - name: committed
-          in: query
-          schema:
-            type: boolean
-        - name: placeKey
-          in: query
-          required: false
-          schema:
-            type: string
       responses:
         "200":
-          description: The commit targets.
+          description: The places.
           content:
             application/json:
               schema:
@@ -4244,72 +4288,65 @@ paths:
                     required: [data]
                     properties:
                       data:
-                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitTargets"
-        "400":
-          description: Invalid filters.
-        "401":
-          description: Authentication required.
-        "403":
-          description: Project access denied.
-
-  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-outcome:
-    get:
-      operationId: getProjectChangeCommitOutcome
-      summary: Read the outcome of one commit request from the Changes page
-      tags: [Reports]
-      parameters:
-        - name: organizationId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: projectId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: agentSessionId
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: serviceId
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: requestId
-          in: query
-          required: true
-          description: The `CommitTargetScope.requestId` the requester chose for the commit.
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: The outcome so far.
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ApiResponse"
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitOutcome"
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitPlaces"
         "400":
           description: Invalid parameters.
         "401":
           description: Authentication required.
         "403":
           description: Project access denied.
-        "404":
-          description: The session or request message was not found in the project.
+
+  /organizations/{organizationId}/projects/{projectId}/reports/changes/commit-requests:
+    get:
+      operationId: listProjectChangeCommitRequests
+      summary: List recent Changes page commit requests with their current results
+      description: The caller's newest Changes page commit requests in the project, newest first.
+      tags: [Reports]
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+        - name: requestId
+          in: query
+          description: Return only this request, however many newer ones exist.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "../schemas/reports.yaml#/ProjectChangeCommitRequests"
+        "400":
+          description: Invalid parameters.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Project access denied.
 
   /organizations/{organizationId}/projects/{projectId}/reports/usage-trends:
     parameters:
@@ -5973,7 +6010,6 @@ paths:
                 - targetEntityType
                 - type
                 - reasoning
-                - createdBySessionId
               properties:
                 sourceNodeId:
                   type: string
@@ -6046,14 +6082,21 @@ paths:
                 createdBySessionId:
                   type: string
                   format: uuid
-                  description: Agent session that created this edge
+                  nullable: true
+                  description: Agent session that created this edge, when agent-authored
       responses:
         "201":
           description: Agent edge created
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentEdgeResponseDto"
         "400":
           description: Invalid request
           content:
@@ -6120,7 +6163,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PaginatedAgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PaginatedAgentEdgeResponseDto"
 
   /organizations/{organizationId}/projects/{projectId}/agent-edges/{agentEdgeId}:
     parameters:
@@ -6155,7 +6204,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentEdgeResponseDto"
         "404":
           description: Agent edge not found
           content:
@@ -6173,8 +6228,6 @@ paths:
           application/json:
             schema:
               type: object
-              required:
-                - lastModifiedBySessionId
               properties:
                 sourceNodeId:
                   type: string
@@ -6240,14 +6293,20 @@ paths:
                 lastModifiedBySessionId:
                   type: string
                   format: uuid
-                  description: Agent session making this update
+                  description: Agent session making this update, when agent-authored
       responses:
         "200":
           description: Agent edge updated
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AgentEdgeResponseDto"
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AgentEdgeResponseDto"
         "404":
           description: Agent edge not found
           content:
@@ -6275,13 +6334,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  deleted:
-                    type: boolean
-                  agentEdgeId:
-                    type: string
-                    format: uuid
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          deleted:
+                            type: boolean
+                          agentEdgeId:
+                            type: string
+                            format: uuid
         "404":
           description: Agent edge not found
           content:
@@ -6683,6 +6748,16 @@ paths:
           schema:
             $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeKey"
           description: Filter by work-item type key (built-in or custom).
+        - name: statusMeaning
+          in: query
+          schema:
+            $ref: "../schemas/work-item-type-definition.yaml#/WorkItemStatusMeaningKind"
+          description: Filter by the status meaning in each work item's effective type.
+        - name: includeSamePart
+          in: query
+          schema:
+            type: boolean
+          description: For a related Diagram Element, also match links from its live placements.
         - name: relatedEntityId
           in: query
           required: false
@@ -6803,6 +6878,12 @@ paths:
           description: Bad Request - Invalid input provided.
         "401":
           description: Unauthorized
+        "409":
+          description: Adding a direct Test would exceed the suite's 500-Test capacity (TEST_SUITE_FULL).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "500":
           description: Server state is inconsistent (WORK_ITEM_CONFIG_STATE_INCONSISTENT)
           content:
@@ -7101,6 +7182,12 @@ paths:
           description: Unauthorized
         "404":
           description: Task not found
+        "409":
+          description: Adding a direct Test would exceed the suite's 500-Test capacity (TEST_SUITE_FULL).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "500":
           description: Server state is inconsistent (WORK_ITEM_CONFIG_STATE_INCONSISTENT)
           content:
@@ -7201,6 +7288,68 @@ paths:
         "404":
           description: Work item not found in the requested project.
 
+  /organizations/{organizationId}/projects/{projectId}/work-items/{workItemId}/test-run-freshness:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: workItemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Check a Test before running
+      operationId: getTestRunFreshness
+      tags: [Tasks]
+      responses:
+        "200":
+          description: Current comparison for this leaf Test.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TestRunFreshness"
+
+    post:
+      summary: Confirm that a Test still holds for the reviewed wording
+      operationId: confirmTestRunFreshness
+      tags: [Tasks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision:
+                  type: string
+      responses:
+        "200":
+          description: The Test's checked-item snapshots have been refreshed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "409":
+          description: The comparison changed after the person reviewed it.
+
   /organizations/{organizationId}/projects/{projectId}/work-items/{workItemId}/ux-flows:
     parameters:
       - name: organizationId
@@ -7222,17 +7371,17 @@ paths:
           type: string
           format: uuid
     get:
-      summary: List the UX flows that include a work item
+      summary: List the user flows that include a work item
       description: >
-        Returns the live UX flow Diagrams in the project that have an element
-        canonically referencing the work item, with the matching element id.
-        Archived Diagrams and elements are excluded. The result is empty when
-        the work item belongs to no UX flow.
+        Returns the live user flow Diagrams (kind UX_FLOW) in the project that
+        have a step canonically referencing the work item, with the matching
+        element id. Archived Diagrams and elements are excluded. The result is
+        empty when the work item belongs to no user flow.
       operationId: organizationsOrganizationIdProjectsProjectIdWorkItemsWorkItemIdUxFlowsGet
       tags: [Tasks]
       responses:
         "200":
-          description: UX flows that include the work item.
+          description: User flows that include the work item.
           content:
             application/json:
               schema:
@@ -7993,6 +8142,44 @@ paths:
                 $ref: "#/components/schemas/ProjectApprovalPolicyRevisionConflictResponse"
         "500":
           description: A saved policy could not be read or validated.
+
+  /organizations/{organizationId}/projects/{projectId}/work-item-type-summaries:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List work-item types without their full definitions
+      description: |
+        Every type in the project, active and archived, with only what is
+        needed to list, label and route it.
+      operationId: organizationsOrganizationIdProjectsProjectIdWorkItemTypeSummariesGet
+      tags: [WorkItemTypes]
+      responses:
+        "200":
+          description: The project's work-item type listing.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/WorkItemTypeListingDto"
+        "401":
+          description: Unauthorized
 
   /organizations/{organizationId}/projects/{projectId}/work-item-types:
     parameters:
@@ -9198,6 +9385,208 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
 
+  /me/settings/{family}:
+    parameters:
+      - name: family
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        description: Stable key of the settings family.
+
+    get:
+      tags: [UserSettings]
+      summary: Get your account-wide settings
+      description: >-
+        Read the signed-in person's own account-wide value for one settings family.
+        With nothing saved, the defaults are returned at revision zero.
+      operationId: getAccountPersonalSettings
+      responses:
+        "200":
+          description: Effective settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: The saved value cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+    put:
+      tags: [UserSettings]
+      summary: Replace your account-wide settings
+      description: >-
+        Atomically replace the signed-in person's own account-wide value for one
+        settings family, using the revision the caller read.
+      operationId: replaceAccountPersonalSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSettingsReplacementRequest"
+      responses:
+        "200":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: Expected persistence revision is stale
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsRevisionConflictResponse"
+        "422":
+          description: Invalid replacement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsValidationErrorResponse"
+
+  /organizations/{organizationId}/projects/{projectId}/me/settings/{family}:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Organization ID
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Project ID
+      - name: family
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+        description: Stable key of the settings family.
+
+    get:
+      tags: [UserSettings]
+      summary: Get your project settings
+      description: >-
+        Read the signed-in person's own project value for one settings family.
+        With nothing saved, the defaults are returned at revision zero.
+      operationId: getProjectPersonalSettings
+      responses:
+        "200":
+          description: Effective settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: No access to the organization or project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: The saved value cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+    put:
+      tags: [UserSettings]
+      summary: Replace your project settings
+      description: >-
+        Atomically replace the signed-in person's own project value for one
+        settings family, using the revision the caller read.
+      operationId: replaceProjectPersonalSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalSettingsReplacementRequest"
+      responses:
+        "200":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalSettingsResponse"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: No access to the organization or project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Settings family not available in this scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: Expected persistence revision is stale
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsRevisionConflictResponse"
+        "422":
+          description: Invalid replacement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettingsValidationErrorResponse"
+
   /organizations/{organizationId}/projects/{projectId}/entity-prompt-templates:
     parameters:
       - name: organizationId
@@ -9889,7 +10278,7 @@ paths:
   # =============================================
   # Integration Routes
   # =============================================
-  /organizations/{organizationId}/projects/{projectId}/integrations/github/authorize:
+  /organizations/{organizationId}/projects/{projectId}/integrations/github/app/setup-attempts:
     parameters:
       - name: organizationId
         in: path
@@ -9897,46 +10286,46 @@ paths:
         schema:
           type: string
           format: uuid
-        description: Organization ID
       - name: projectId
         in: path
         required: true
         schema:
           type: string
           format: uuid
-        description: Project ID
-      - name: integrationId
-        in: query
-        required: true
-        schema:
-          type: string
-          format: uuid
-        description: Integration ID to authorize
-    get:
-      summary: Start GitHub OAuth authorization
-      description: Redirect the user to GitHub to authorize access for the integration
-      operationId: authorizeGitHubIntegration
+    post:
+      summary: Start connecting a project through the GitHub App
+      operationId: startGitHubAppSetup
       tags: [Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GitHubAppSetupStartDto"
       responses:
-        "302":
-          description: Redirect to GitHub authorization screen
-          headers:
-            Location:
-              description: GitHub OAuth authorization URL
+        "201":
+          description: Success
+          content:
+            application/json:
               schema:
-                type: string
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/GitHubAppSetupStartResponse"
         "400":
-          description: Bad Request - Invalid input provided
+          description: Invalid or expired setup request
         "401":
           description: Unauthorized - Invalid or missing authentication token
         "403":
-          description: Forbidden - Insufficient permissions
+          description: The setup request or a selected repository is not authorized for this user
         "404":
           description: Integration or project not found
-        "500":
-          description: Internal Server Error - An unexpected error occurred
+        "502":
+          description: GitHub could not be reached or refused the request
 
-  /organizations/{organizationId}/projects/{projectId}/integrations/github/callback:
+  /organizations/{organizationId}/projects/{projectId}/integrations/github/app/setup-attempts/{attemptId}/repositories:
     parameters:
       - name: organizationId
         in: path
@@ -9944,58 +10333,143 @@ paths:
         schema:
           type: string
           format: uuid
-        description: Organization ID
       - name: projectId
         in: path
         required: true
         schema:
           type: string
           format: uuid
-        description: Project ID
-      - name: code
+      - name: attemptId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: installationId
         in: query
         required: false
         schema:
-          type: string
-        description: OAuth authorization code from GitHub
-      - name: state
-        in: query
-        required: false
-        schema:
-          type: string
-        description: OAuth state for verification
-      - name: error
-        in: query
-        required: false
-        schema:
-          type: string
-        description: OAuth error returned by GitHub
-      - name: error_description
-        in: query
-        required: false
-        schema:
-          type: string
-        description: OAuth error description returned by GitHub
+          type: integer
+          format: int64
     get:
-      summary: GitHub OAuth callback
-      description: Exchange the authorization code for tokens and update the integration
-      operationId: githubOauthCallback
+      summary: List the repositories a user can connect in a GitHub App setup
+      operationId: getGitHubAppSetup
       tags: [Integrations]
-      security: []
       responses:
-        "302":
-          description: Redirect back to the application
-          headers:
-            Location:
-              description: Application URL to continue setup
+        "200":
+          description: Success
+          content:
+            application/json:
               schema:
-                type: string
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/GitHubAppSetupState"
         "400":
-          description: Bad Request - Invalid OAuth response or state
+          description: Invalid or expired setup request
+        "401":
+          description: Unauthorized - Invalid or missing authentication token
+        "403":
+          description: The setup request or a selected repository is not authorized for this user
         "404":
           description: Integration or project not found
-        "500":
-          description: Internal Server Error - An unexpected error occurred
+        "502":
+          description: GitHub could not be reached or refused the request
+
+  /organizations/{organizationId}/projects/{projectId}/integrations/github/app/setup-attempts/{attemptId}/complete:
+    parameters:
+      - name: organizationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: attemptId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Connect the chosen repositories to the project
+      operationId: completeGitHubAppSetup
+      tags: [Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteGitHubAppSetupDto"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/IntegrationResponseDto"
+        "400":
+          description: Invalid or expired setup request
+        "401":
+          description: Unauthorized - Invalid or missing authentication token
+        "403":
+          description: The setup request or a selected repository is not authorized for this user
+        "404":
+          description: Integration or project not found
+        "502":
+          description: GitHub could not be reached or refused the request
+
+  /integrations/github/callback:
+    get:
+      summary: GitHub App user authorization return
+      description: Fixed callback shared by every project. Records nothing; redirects to the project with a new setup ID.
+      operationId: githubAppSetupCallback
+      tags: [Integrations]
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: installation_id
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: setup_action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to GitHub or back to the application
+          headers:
+            Location:
+              schema:
+                type: string
 
   /organizations/{organizationId}/projects/{projectId}/integrations:
     parameters:
@@ -10101,7 +10575,7 @@ paths:
 
     post:
       summary: Create a new integration
-      description: Create a new integration for the specified project
+      description: Create an integration for the specified project. GitHub connections use GitHub App setup.
       operationId: createIntegration
       tags: [Integrations]
       requestBody:
@@ -10382,7 +10856,7 @@ paths:
 
     patch:
       summary: Update an integration
-      description: Update a specific integration's configuration or state
+      description: Update integration metadata or state, or configuration for providers other than GitHub.
       operationId: updateIntegration
       tags: [Integrations]
       requestBody:
@@ -10480,8 +10954,8 @@ paths:
           format: uuid
         description: Integration ID
     get:
-      summary: List accessible GitHub repositories for an integration
-      description: Retrieve repositories accessible by the integration's OAuth token
+      summary: List repositories connected through the GitHub App
+      description: List only the repositories confirmed for this project connection.
       operationId: listGitHubRepositories
       tags: [Integrations]
       parameters:
@@ -10502,12 +10976,6 @@ paths:
             maximum: 100
             default: 20
           description: Number of items per page
-        - name: org
-          in: query
-          required: false
-          schema:
-            type: string
-          description: GitHub organization name to list organization repositories
       responses:
         "200":
           description: List of repositories
@@ -10532,8 +11000,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
-        "429":
-          description: Too Many Requests - GitHub rate limit exceeded
         "500":
           description: Internal Server Error - An unexpected error occurred
 
@@ -10562,7 +11028,7 @@ paths:
         description: Integration ID
     patch:
       summary: Set the primary GitHub repository for an integration
-      description: Validate repository access and store primary repository metadata in the integration config
+      description: Choose a primary repository from the verified selection for this project connection.
       operationId: updateGitHubPrimaryRepository
       tags: [Integrations]
       requestBody:
@@ -10590,13 +11056,13 @@ paths:
         "403":
           description: Forbidden - Insufficient permissions
         "404":
-          description: Integration or repository not found
+          description: Integration not found
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
-        "429":
-          description: Too Many Requests - GitHub rate limit exceeded
+        "409":
+          description: The connection changed while the primary repository was being updated
         "500":
           description: Internal Server Error - An unexpected error occurred
 
@@ -22815,8 +23281,7 @@ paths:
       description: >-
         Server-signed remote control. Verifies the acting user owns the agent
         session and emits a signed `trigger.control` envelope wrapping a
-        `question_answer` body to the conversation owner's machine. Idempotent
-        on the no-conversation case.
+        `question_answer` body to the conversation owner's machine.
       tags: [AgentSessions]
       requestBody:
         required: true
@@ -22826,13 +23291,21 @@ paths:
               $ref: "#/components/schemas/QuestionAnswerRequestDto"
       responses:
         "204":
-          description: Question-answer control envelope emitted (or no-op when no conversation).
+          description: Question-answer control envelope emitted.
         "401":
           description: Unauthorized
         "403":
-          description: Forbidden — acting user does not own the agent session.
+          description: The acting user does not own the session or conversation, or delivery lacks authorization.
         "404":
-          description: Agent session not found.
+          description: The agent session or its conversation was not found.
+        "500":
+          description: Unexpected answer delivery failure.
+        "503":
+          description: The session machine is unavailable. Retry after reconnecting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 
   /organizations/{organizationId}/projects/{projectId}/agent-sessions/{agentSessionId}/restart-plan-generation:
     parameters:
@@ -23197,6 +23670,14 @@ paths:
             minimum: 1
             maximum: 200
             default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          description: Number of reports to skip, for reading past the first page.
         - name: sortBy
           in: query
           required: false
@@ -24286,6 +24767,16 @@ paths:
           in: query
           description: Return the latest reviewed proposal of each future revision that will change this entity. These are the entity's upcoming versions.
           schema: { type: string, format: uuid }
+        - name: futureRevision
+          in: query
+          required: false
+          description: >-
+            Split the list by future revision. `true` returns only future
+            revisions (VERSIONED_UPDATE proposals) in every state; `false`
+            returns every other proposal. Omit to return both. Combines with
+            `action`.
+          schema:
+            type: boolean
         - name: targetEntityId
           in: query
           required: false
@@ -24297,6 +24788,20 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: conversationIds
+          in: query
+          required: false
+          description: >-
+            Return only proposals made in one of these conversations. Repeat the
+            parameter for several. An agent session's subagents share its
+            conversation, so their proposals are included.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
         - name: windowStart
           in: query
           required: false
@@ -24378,6 +24883,12 @@ paths:
           description: Unauthorized
         "404":
           description: Project not found
+        "409":
+          description: The proposal would add a direct Test to a suite at capacity (TEST_SUITE_FULL).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 
   /organizations/{organizationId}/projects/{projectId}/proposals/futures/ready:
     get:
@@ -25121,6 +25632,14 @@ paths:
         Records (or returns the caller's still-unstarted) proposal-refiner Agent Session
         and Conversation for an out-of-date proposal, with the exact run input the app
         must start it with. Accepts no machine or authorization and never dispatches a run.
+        With an item, records a single-item merge (proposal_item_merge) whose result returns to the
+        reviewer's unsaved editor; an unstarted session is reused only for the same item.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProposalAgentFixRequest"
       responses:
         "200":
           description: Recorded Agent fix request
@@ -27066,6 +27585,8 @@ components:
       $ref: "../schemas/project-reports.yaml#/ProjectReportLaunchPayload"
     AgentSessionConfigProjectReportV1:
       $ref: "../schemas/project-reports.yaml#/AgentSessionConfigProjectReportV1"
+    AgentSessionConfigChangesCommitV1:
+      $ref: "../schemas/coding-sessions.yaml#/AgentSessionConfigChangesCommitV1"
     # =============================================
     # Shared Schema References
     # =============================================
@@ -27207,6 +27728,22 @@ components:
       $ref: "../schemas/user-settings.yaml#/UserSettingsValidationErrorResponse"
     UserSettingsRevisionConflictResponse:
       $ref: "../schemas/user-settings.yaml#/UserSettingsRevisionConflictResponse"
+    ConversationTranscriptSharingSettingsFamily:
+      $ref: "../schemas/user-settings.yaml#/ConversationTranscriptSharingSettingsFamily"
+    ConversationTranscriptSharingSettingsValueV1:
+      $ref: "../schemas/user-settings.yaml#/ConversationTranscriptSharingSettingsValueV1"
+    PersonalSettingsAccountScope:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsAccountScope"
+    PersonalSettingsProjectScope:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsProjectScope"
+    PersonalSettingsScope:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsScope"
+    PersonalSettingsResource:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsResource"
+    PersonalSettingsReplacementRequest:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsReplacementRequest"
+    PersonalSettingsResponse:
+      $ref: "../schemas/user-settings.yaml#/PersonalSettingsResponse"
     EntityPromptTemplateKey:
       $ref: "../schemas/entity-prompt-template.yaml#/EntityPromptTemplateKey"
     EntityPromptTemplateSyntaxVersion:
@@ -27497,6 +28034,12 @@ components:
       $ref: "../schemas/proposals.yaml#/CreateProposalReconciliationCandidate"
     ProposalAgentFixRequest:
       $ref: "../schemas/proposals.yaml#/ProposalAgentFixRequest"
+    CreateProposalAgentFixRequest:
+      $ref: "../schemas/proposals.yaml#/CreateProposalAgentFixRequest"
+    ProposalItemMergeItem:
+      $ref: "../schemas/proposals.yaml#/ProposalItemMergeItem"
+    ProposalItemMergeResult:
+      $ref: "../schemas/proposals.yaml#/ProposalItemMergeResult"
     ProposalApprovalExplanationEvidence:
       $ref: "../schemas/approval-policies.yaml#/ProposalApprovalExplanationEvidence"
     ProposalApprovalExplanation:
@@ -27633,6 +28176,8 @@ components:
       $ref: "../schemas/proposals.yaml#/ProposalEdgeType"
     AgentEdgeType:
       $ref: "../schemas/agent-edges.yaml#/AgentEdgeType"
+    AuthorableAgentEdgeType:
+      $ref: "../schemas/agent-edges.yaml#/AuthorableAgentEdgeType"
     ProposalEdgeDeclaration:
       $ref: "../schemas/proposals.yaml#/ProposalEdgeDeclaration"
     ProposalValidationResult:
@@ -27825,6 +28370,8 @@ components:
       $ref: "../schemas/reports.yaml#/CreateReportResponseDto"
     UpdateReportDto:
       $ref: "../schemas/reports.yaml#/UpdateReportDto"
+    TaskReportChainEntryDto:
+      $ref: "../schemas/reports.yaml#/TaskReportChainEntryDto"
     ReportDto:
       $ref: "../schemas/reports.yaml#/ReportDto"
     ValidationAction:
@@ -28375,6 +28922,16 @@ components:
       $ref: "../schemas/services.yaml#/CreateServiceDto"
     UpdateServiceDto:
       $ref: "../schemas/services.yaml#/UpdateServiceDto"
+    ServiceConfig:
+      $ref: "../schemas/services.yaml#/ServiceConfig"
+    ServiceTestingChoiceKind:
+      $ref: "../schemas/services.yaml#/ServiceTestingChoiceKind"
+    ServiceTestingChoiceInput:
+      $ref: "../schemas/services.yaml#/ServiceTestingChoiceInput"
+    ServiceTestingChoice:
+      $ref: "../schemas/services.yaml#/ServiceTestingChoice"
+    ServiceTestingRead:
+      $ref: "../schemas/services.yaml#/ServiceTestingRead"
     ServiceLinkDto:
       $ref: "../schemas/services.yaml#/ServiceLinkDto"
     ServiceTaskRelation:
@@ -28447,6 +29004,14 @@ components:
       $ref: "../schemas/integrations.yaml#/IntegrationConnectionStatus"
     IntegrationTargetType:
       $ref: "../schemas/integrations.yaml#/IntegrationTargetType"
+    GitHubAppSetupStartDto:
+      $ref: "../schemas/integrations.yaml#/GitHubAppSetupStartDto"
+    GitHubAppSetupStartResponse:
+      $ref: "../schemas/integrations.yaml#/GitHubAppSetupStartResponse"
+    GitHubAppSetupState:
+      $ref: "../schemas/integrations.yaml#/GitHubAppSetupState"
+    CompleteGitHubAppSetupDto:
+      $ref: "../schemas/integrations.yaml#/CompleteGitHubAppSetupDto"
     GitHubIntegrationConfig:
       $ref: "../schemas/integrations.yaml#/GitHubIntegrationConfig"
     JiraIntegrationConfig:
@@ -28531,6 +29096,14 @@ components:
       $ref: "../schemas/agent-operation.yaml#/AgentOperationResult"
     WorkflowAnswerInput:
       $ref: "../schemas/agent-operation.yaml#/WorkflowAnswerInput"
+    DecisionReportSelection:
+      $ref: "../schemas/conversations.yaml#/DecisionReportSelection"
+    DecisionReportAnswer:
+      $ref: "../schemas/conversations.yaml#/DecisionReportAnswer"
+    DecisionReportAnswerAcceptance:
+      $ref: "../schemas/conversations.yaml#/DecisionReportAnswerAcceptance"
+    DecisionReportAnswerInput:
+      $ref: "../schemas/agent-operation.yaml#/DecisionReportAnswerInput"
     SubmitWorkflowAnswerRequestDto:
       $ref: "../schemas/agent-operation.yaml#/SubmitWorkflowAnswerRequestDto"
     SubmitWorkflowAnswerResponseDto:
@@ -30678,6 +31251,8 @@ components:
       $ref: "../schemas/conversations.yaml#/PlanShapingFeatureSyncReviewDismissedWorkflowAnswer"
     PlanShapingFeatureSyncReviewRefineWorkflowAnswer:
       $ref: "../schemas/conversations.yaml#/PlanShapingFeatureSyncReviewRefineWorkflowAnswer"
+    ImplementationReadinessDismissWorkflowAnswer:
+      $ref: "../schemas/conversations.yaml#/ImplementationReadinessDismissWorkflowAnswer"
     UIElement:
       $ref: "../schemas/conversations.yaml#/UIElement"
     TaskStubReview:
@@ -30827,6 +31402,10 @@ components:
       $ref: "../schemas/websockets.yaml#/WebSocketProposalApprovedEvent"
     WebSocketProposalGroupLifecycleEvent:
       $ref: "../schemas/websockets.yaml#/WebSocketProposalGroupLifecycleEvent"
+    WebSocketEdgeChangedEvent:
+      $ref: "../schemas/websockets.yaml#/WebSocketEdgeChangedEvent"
+    WebSocketEdgeEndpoint:
+      $ref: "../schemas/websockets.yaml#/WebSocketEdgeEndpoint"
 
     WebSocketMachineSecurityEventEvent:
       $ref: "../schemas/websockets.yaml#/WebSocketMachineSecurityEventEvent"
@@ -31739,6 +32318,8 @@ components:
       $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpState"
     TaskMonitorFollowUpEvidence:
       $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpEvidence"
+    TaskMonitorFollowUpAddedEvidence:
+      $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpAddedEvidence"
     TaskMonitorFollowUpRejectionCode:
       $ref: "../schemas/work-items.yaml#/TaskMonitorFollowUpRejectionCode"
     WorkItemSectionRevisionConflictCode:
@@ -31938,6 +32519,10 @@ components:
       $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeEffectiveSource"
     WorkItemTypeSummaryDto:
       $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeSummaryDto"
+    WorkItemTypeListingDefinitionDto:
+      $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeListingDefinitionDto"
+    WorkItemTypeListingDto:
+      $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeListingDto"
     WorkItemTypeCanonicalComparisonDto:
       $ref: "../schemas/work-item-type-definition.yaml#/WorkItemTypeCanonicalComparisonDto"
     WorkItemTypeEditRequestDto:
@@ -34029,6 +34614,25 @@ components:
     RepositoryGroundingWorkflowContext:
       $ref: "../schemas/workflows.yaml#/RepositoryGroundingWorkflowContext"
 
+    TestCheckedItemSnapshot:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItemSnapshot"
+    TestCheckedItemPart:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItemPart"
+    TestItemCitation:
+      $ref: "../schemas/test-items.yaml#/TestItemCitation"
+    TestCheckedItem:
+      $ref: "../schemas/test-items.yaml#/TestCheckedItem"
+    TestRequirementCitation:
+      $ref: "../schemas/test-items.yaml#/TestRequirementCitation"
+    TestRequirementCitations:
+      $ref: "../schemas/test-items.yaml#/TestRequirementCitations"
+    TestRunFreshness:
+      $ref: "../schemas/test-items.yaml#/TestRunFreshness"
+    TestRunStartInput:
+      $ref: "../schemas/test-items.yaml#/TestRunStartInput"
+    TestReportPayload:
+      $ref: "../schemas/reports.yaml#/TestReportPayload"
+
     EvalMeasurementScope:
       $ref: "../schemas/eval-runs.yaml#/EvalMeasurementScope"
     EvalCaseTarget:
@@ -34111,6 +34715,7 @@ components:
         - $ref: "../schemas/events.yaml#/components/schemas/MentionEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ServiceEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/ProposalEvents"
+        - $ref: "../schemas/events.yaml#/components/schemas/EdgeEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/EvalEvents"
         - $ref: "../schemas/events.yaml#/components/schemas/GitHubWebhookEvents"
 

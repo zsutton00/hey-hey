@@ -11,6 +11,7 @@ import type {
 import { useProjectContext } from "../../../contexts/ProjectContext";
 import { ReportItemCard, ReportLabeledText } from "./reportPrimitives";
 import type { ReportRenderer } from "./rendererContract";
+import { WalkthroughContextLinks } from "./WalkthroughContextLinks";
 import { WalkthroughExcerpts } from "./WalkthroughExcerpts";
 import { WalkthroughMarkdown } from "./WalkthroughMarkdown";
 import { WalkthroughPartPreviews } from "./WalkthroughPartPreviews";
@@ -67,6 +68,11 @@ const FlowStepCard: React.FC<{
         <WalkthroughMarkdown text={step.role} lead />
         {scope && elementIds.length > 0 ? (
           <WalkthroughPartPreviews {...scope} elementIds={elementIds} />
+        ) : null}
+        {scope &&
+        (step.designRefs?.length ||
+          (elementIds.length && step.recentTaskRefs?.length)) ? (
+          <WalkthroughContextLinks {...scope} step={step} />
         ) : null}
         <ReportLabeledText
           label={t("changeWalkthrough.whatChanged")}

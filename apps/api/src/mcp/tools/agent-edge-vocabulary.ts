@@ -61,13 +61,23 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
 /**
  * Edge types the OpenAPI contract carries but the agent surface deliberately
  * does NOT expose. Each is excluded for a distinct reason:
- *   - TRACKS — goal-scoped structural type validated at the attach boundary,
- *     not by raw edge authoring.
+ *   - TESTED_BY — a Service tested by another Service. Not a generic
+ *     relationship: agents create it only through `create_edge` (see
+ *     `CREATE_EDGE_TYPES`), which checks both ends are Services in the
+ *     project and that it describes the tests. They change its description
+ *     or delete it with `update_edge` and `delete_edge`. People editing one
+ *     by hand use reviewable Service relationship operations.
+ *   - TRACKS — a goal tracking work. It is not a generic relationship: only
+ *     `create_edge` offers it (see `CREATE_EDGE_TYPES`), through the goal
+ *     tracking eligibility checks.
  *   - PROPOSED_TOGETHER — symmetric, system-emitted co-authorship edge derived
  *     by the Graph service from approved proposals; read-only on the agent
  *     surface.
  *   - FULFILLED_BY — visible meta fulfillment link for workflow_step items;
  *     created by workflow-aware authoring paths, not raw edge authoring.
+ *   - CHECKS — platform-managed link from a Test to an item it checks,
+ *     derived from the Test's checked-item list on approval; read-only on
+ *     every user and agent surface.
  *   - STANDARD, CONDITIONAL, LOOP — workflow flow links. They describe
  *     workflow graph sequencing and must stay out of generic meta-edge
  *     authoring guidance.
@@ -76,8 +86,10 @@ export type WorkflowEdgeType = (typeof WORKFLOW_EDGE_TYPES)[number];
  * exhaustiveness check below classify the full `AgentEdgeType` union.
  */
 export const EXCLUDED_AGENT_EDGE_TYPES = [
+  'TESTED_BY',
   'TRACKS',
   'PROPOSED_TOGETHER',
+  'CHECKS',
   ...WORKFLOW_EDGE_TYPES,
 ] as const satisfies readonly AgentEdgeType[];
 
@@ -127,7 +139,21 @@ export const FREELY_AUTHORABLE_EDGE_TYPES = AGENT_EDGE_TYPES.filter(
   ...Exclude<AgentEdgeVocabType, 'SUPERSEDES'>[],
 ];
 
+/**
+ * What `create_edge` offers. TESTED_BY and TRACKS are added here and not to
+ * the freely authorable set, so `update_edge` and proposal edges cannot turn
+ * another link into one of them, or one of them into another type, and skip
+ * its checks.
+ */
+export const CREATE_EDGE_TYPES = [
+  ...FREELY_AUTHORABLE_EDGE_TYPES,
+  'TESTED_BY',
+  'TRACKS',
+] as const satisfies readonly AgentEdgeType[];
+
 export const GET_EDGES_VISIBLE_EDGE_TYPES = [
   ...AGENT_EDGE_TYPES,
+  'TESTED_BY',
+  'TRACKS',
   ...WORKFLOW_EDGE_TYPES,
 ] as const satisfies readonly AgentEdgeType[];

@@ -18,6 +18,7 @@ import {
   resetModelSelectionFavoritesForTests,
   saveModelSelectionFavorite,
 } from "../../AgentSession/modelSelectionFavorites";
+import { getCapabilityCatalogLoadState } from "../../AgentSession/capabilityCatalog";
 import { ConversationStartRunRequestDtoProviderEnum } from "../../../api";
 import { TaskMonitorInspectorView } from "../TaskMonitorInspectorView";
 import type { TaskMonitorProjectedNode } from "../useTaskMonitorProjection";
@@ -131,14 +132,14 @@ describe("TaskMonitorInspectorView", () => {
               allowedNodeTypes: ["STANDARD"],
               allowedLaunchMethods: ["plan", "open", "quick"],
               allowedRuntimeProviders: ["claude", "codex", "opencode"],
-              allowedReasoningEfforts: ["high"],
+              allowedReasoningEfforts: ["medium", "high"],
               start: { type: "STATUS_TRANSITION", status: "ACTIVE" },
               done: { type: "ITEM_STATUS", status: "COMPLETED" },
               supervision: { type: "COORDINATOR_REVIEW" },
             },
             {
               key: "requirement-test",
-              allowedNodeTypes: ["REQUIREMENT_TEST"],
+              allowedNodeTypes: ["TEST"],
               allowedLaunchMethods: ["quick"],
               allowedRuntimeProviders: ["codex"],
               allowedReasoningEfforts: ["high"],
@@ -359,29 +360,45 @@ describe("TaskMonitorInspectorView", () => {
     });
   });
 
-  it("offers only the node's current method until the effective kind has loaded", () => {
-    useWorkItemTypeByKeyMock.mockReturnValue({
-      workItemTypeDefinition: undefined,
-    });
+  it.each([
+    { loading: true, errorMessage: null },
+    { loading: false, errorMessage: "Could not load work-item type" },
+  ])(
+    "keeps the saved runtime read-only when the kind is unavailable (%j)",
+    (typeState) => {
+      useWorkItemTypeByKeyMock.mockReturnValue({
+        ...typeState,
+        workItemTypeDefinition: undefined,
+      });
+      const machineId = "machine-1";
+      expect(getCapabilityCatalogLoadState(machineId).status).toBe("ready");
 
-    render(
-      <TaskMonitorLaunchConfigurationEditor
-        organizationId="org-1"
-        projectId="project-1"
-        monitorKindKey="task"
-        machineId={null}
-        node={node({ session: { kind: "none" } })}
-        isSavingLaunchConfiguration={false}
-        onSaveLaunchConfiguration={saveLaunchConfiguration}
-      />,
-    );
+      const unstartedNode = node({ session: { kind: "none" } });
+      render(
+        <TaskMonitorLaunchConfigurationEditor
+          organizationId="org-1"
+          projectId="project-1"
+          monitorKindKey="task"
+          machineId={machineId}
+          node={{
+            ...unstartedNode,
+            launchConfiguration: {
+              ...unstartedNode.launchConfiguration,
+              model: "retired-model",
+            },
+          }}
+          isSavingLaunchConfiguration={false}
+          onSaveLaunchConfiguration={saveLaunchConfiguration}
+        />,
+      );
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Method" }));
-
-    expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Quick"]);
-  });
+      expect(
+        screen.getByTestId("task-monitor-node-launch-configuration"),
+      ).toHaveTextContent("Quick · Codex · retired-model · High");
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+      expect(saveLaunchConfiguration).not.toHaveBeenCalled();
+    },
+  );
 
   it("offers every launch method of a Task monitor's kind", () => {
     render(
@@ -421,6 +438,66 @@ describe("TaskMonitorInspectorView", () => {
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
     ).toEqual(["Quick"]);
+  });
+
+  it("shows saved runtime values and limits the replacement choices to the monitor kind", async () => {
+    saveModelSelectionFavorite("Outside kind", {
+      provider: "codex",
+      model: "gpt-5.6-sol",
+      reasoningEffort: "medium",
+    });
+    render(
+      <TaskMonitorLaunchConfigurationEditor
+        organizationId="org-1"
+        projectId="project-1"
+        monitorKindKey="requirement-test"
+        machineId={null}
+        node={node({
+          session: { kind: "none" },
+          launchConfiguration: {
+            method: "quick",
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+            reasoningEffort: "max",
+          },
+        })}
+        isSavingLaunchConfiguration={false}
+        onSaveLaunchConfiguration={saveLaunchConfiguration}
+      />,
+    );
+
+    const provider = screen.getByRole("combobox", { name: "Provider" });
+    expect(provider).toHaveTextContent("Claude");
+    expect(screen.getByRole("combobox", { name: "Effort" })).toHaveTextContent(
+      "Max",
+    );
+    expect(saveLaunchConfiguration).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Favorite" }));
+    expect(screen.queryByRole("option", { name: "Outside kind" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.mouseDown(provider);
+    expect(screen.getByRole("option", { name: "Claude Code" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.queryByRole("option", { name: "OpenCode" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Codex" }));
+
+    await waitFor(() =>
+      expect(saveLaunchConfiguration).toHaveBeenCalledWith(
+        firstTaskId,
+        expect.objectContaining({
+          provider: "codex",
+          model: "gpt-5.6-sol",
+          reasoningEffort: "high",
+        }),
+      ),
+    );
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Effort" }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["High"]);
   });
 
   it("saves explicit Fast mode against the reopened task configuration", async () => {

@@ -91,7 +91,7 @@ export class OpenItemsTriageHandler implements UserLaunchablePromptTypeHandler<T
       deps.logger.error('open_items_triage.prepare.scope_invalid', {
         runId: run.agentic_session_id,
       });
-      throw new Error('Open Items triage requires matching authenticated project scope.');
+      throw new Error('Open Items Cleanup requires matching authenticated project scope.');
     }
     deps.logger.debug('open_items_triage.prepare.started', {
       runId: run.agentic_session_id,
@@ -140,7 +140,7 @@ export class OpenItemsTriageHandler implements UserLaunchablePromptTypeHandler<T
 
   public buildPrompt(payload: TriagePayload): string {
     if (!payload.triageInput)
-      throw new Error('Open Items triage input must be prepared for every turn.');
+      throw new Error('Open Items Cleanup input must be prepared for every turn.');
     return buildTriagePrompt({ ...payload, triageInput: payload.triageInput });
   }
   public buildStartingMessage(): string {

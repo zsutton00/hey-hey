@@ -40,11 +40,15 @@ import {
   useLocation,
 } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GoalPmConversationLink } from "@hey-hey/ui-common/components";
+import type {
+  ConversationScrollPolicy,
+  GoalPmConversationLink,
+} from "@hey-hey/ui-common/components";
 import { GoalPage } from "./GoalPage";
 import { createCanonicalPageDescriptor } from "@hey-hey/ui-common/context";
 
 let mockConversationParam: string | null = null;
+const mockMainContentRef = { current: null };
 const mockSetConversationParam = vi.fn();
 let mockIsPlatformAdmin = false;
 let mockGoalTask: TaskResponseDto | null;
@@ -86,7 +90,6 @@ const {
   mockCreateConversation,
   mockRefreshConversations,
   mockDeleteConversation,
-  mockSegmentedToggle,
   mockCapabilityCatalogState,
 } = vi.hoisted(() => ({
   mockEntityListItem: vi.fn(),
@@ -94,8 +97,8 @@ const {
   mockPlanAdapter: vi.fn(),
   mockDesignDocAdapter: vi.fn(),
   mockDetailPageContainer: vi.fn(),
-  mockSegmentedToggle: vi.fn(),
   mockGoalConversation: {
+    scrollPolicy: undefined as unknown,
     launch: vi.fn(async () => true),
     createSession: vi.fn(async () => ({ id: "new-goal-session" })),
     request: undefined as ((text: string) => void) | undefined,
@@ -114,23 +117,36 @@ const {
 
 vi.mock("nuqs", async () => {
   const { useCallback, useState } = await import("react");
-  const useConversationParam = (): [
-    string | null,
-    (value: string | null) => Promise<void>,
-  ] => {
-    const [value, setValue] = useState(mockConversationParam);
-    const setParam = useCallback(async (next: string | null) => {
-      mockConversationParam = next;
-      mockSetConversationParam(next);
-      setValue(next);
-    }, []);
+  const useParam = (
+    key: string,
+  ): [unknown, (value: unknown) => Promise<void>] => {
+    const isConversation = key === "conversation";
+    const [value, setValue] = useState<unknown>(
+      isConversation ? mockConversationParam : null,
+    );
+    const setParam = useCallback(
+      async (next: unknown) => {
+        if (isConversation) {
+          mockConversationParam = next as string | null;
+          mockSetConversationParam(next);
+        }
+        setValue(next);
+      },
+      [isConversation],
+    );
     return [value, setParam];
   };
   return {
     parseAsString: {},
-    useQueryState: () => useConversationParam(),
+    parseAsArrayOf: () => ({}),
+    parseAsStringLiteral: () => ({}),
+    useQueryState: (key: string) => useParam(key),
   };
 });
+
+vi.mock("../../components/Layout/LayoutMainScrollOwnerContext", () => ({
+  useLayoutMainScrollOwner: () => ({ mainContentRef: mockMainContentRef }),
+}));
 
 vi.mock("motion/react", () => ({
   AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
@@ -139,8 +155,22 @@ vi.mock("motion/react", () => ({
   },
 }));
 
-vi.mock("@hey-hey/ui-common/components", () => ({
+vi.mock("./GoalAutomateAction", () => ({
+  GoalAutomateAction: ({ goal }: { goal: { id: string } }) => (
+    <div data-testid="goal-automate-action" data-goal-id={goal.id} />
+  ),
+}));
+
+vi.mock("@hey-hey/ui-common/components", async () => ({
+  PaneToggle: (
+    await vi.importActual<
+      typeof import("../../../../../packages/ui-common/src/components/PaneToggle")
+    >("../../../../../packages/ui-common/src/components/PaneToggle")
+  ).PaneToggle,
   activateCapabilityCatalogMachine: vi.fn(),
+  GoalAutomationCard: ({ goalId }: { goalId: string }) => (
+    <div data-testid="goal-automation-card" data-goal-id={goalId} />
+  ),
   Card: ({
     title,
     action,
@@ -342,132 +372,101 @@ vi.mock("@hey-hey/ui-common/context", () => ({
   createCanonicalPageDescriptor: vi.fn(),
 }));
 
-vi.mock("@hey-hey/ui-common/data", () => ({
-  usePlatformAdminAccess: () => ({
-    isPlatformAdmin: mockIsPlatformAdmin,
-    isResolved: true,
-  }),
-  isPlanWorkItem: (item: TaskResponseDto) => item.type === "PLAN",
-  useAgentSessions: () => ({
-    agentSessions: mockGoalConversationSessions,
-    markStale: vi.fn(),
-  }),
-  useConversations: () => ({
-    data: mockGoalConversations,
-    markStale: mockRefreshConversations,
-    isLoading: mockGoalConversationsLoading,
-    isReady: !mockGoalConversationsLoading && !mockGoalConversationsError,
-    error: mockGoalConversationsError,
-  }),
-  useDeleteConversation: () => ({
-    mutate: mockDeleteConversation,
-    isPending: false,
-  }),
-  useCreateAgentSessionConversation: () => ({ mutate: mockCreateConversation }),
-  useCreateAgentSession: () => ({
-    mutate: mockGoalConversation.createSession,
-  }),
-  useProject: () => ({
-    data: { id: "project-1", name: "Project" },
-  }),
-  useTaskHierarchy: (...args: unknown[]) => {
-    mockUseTaskHierarchy(...args);
-    return {
-      task: mockGoalTask,
-      isLoading: mockGoalLoading,
-      error: null,
-    };
-  },
-  useReports: () => ({
-    reports: mockReports,
-  }),
-  useDesignDoc: (_organizationId: string, entityId: string | undefined) => ({
-    data: entityId ? (mockDesignDocs[entityId] ?? null) : null,
-  }),
-  usePlan: (_organizationId: string, _projectId: string, entityId: string) => ({
-    data: mockPlans[entityId] ?? null,
-  }),
-  useWorkItem: (...args: unknown[]) => {
-    mockUseWorkItem(...args);
-    const entityId = typeof args[2] === "string" ? args[2] : "";
-    return {
-      workItem:
-        entityId === "goal-task-1"
-          ? mockGoalWorkItem
-          : (mockTrackedWorkItems[entityId] ?? null),
-      refetch: mockRefetchGoalWorkItem,
-    };
-  },
-  useWorkItems: (...args: unknown[]) => {
-    mockUseWorkItems(...args);
-    return {
-      workItems: Object.values(mockTrackedWorkItems).filter(Boolean),
-      isLoading: mockTrackedTasksLoading,
-    };
-  },
-  useWorkItemTypes: () => ({
-    workItemTypes: mockWorkItemTypes,
-    isFetched: true,
-  }),
-  useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
-  useWorkItemUpdateMethods: () => ({
-    updateTask: mockUpdateTask,
-  }),
-  useDetachFromGoal: () => ({ detach: mockDetach }),
-  useAttachToGoal: () => ({ attach: mockAttach }),
-  useGoalPmRoutingEnactment: () => ({ mutate: mockEnactChoice }),
-  useUserPairedMachines: () => ({
-    machines: [{ machineId: "machine-1", active: true }],
-  }),
-}));
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => {
+  const { withTypeReadMocks } =
+    await import("../../../../../packages/ui-common/src/test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    usePlatformAdminAccess: () => ({
+      isPlatformAdmin: mockIsPlatformAdmin,
+      isResolved: true,
+    }),
+    isPlanWorkItem: (item: TaskResponseDto) => item.type === "PLAN",
+    useAgentSessions: () => ({
+      agentSessions: mockGoalConversationSessions,
+      markStale: vi.fn(),
+    }),
+    useConversations: () => ({
+      data: mockGoalConversations,
+      markStale: mockRefreshConversations,
+      isLoading: mockGoalConversationsLoading,
+      isReady: !mockGoalConversationsLoading && !mockGoalConversationsError,
+      error: mockGoalConversationsError,
+    }),
+    useDeleteConversation: () => ({
+      mutate: mockDeleteConversation,
+      isPending: false,
+    }),
+    useCreateAgentSessionConversation: () => ({
+      mutate: mockCreateConversation,
+    }),
+    useCreateAgentSession: () => ({
+      mutate: mockGoalConversation.createSession,
+    }),
+    useProject: () => ({
+      data: { id: "project-1", name: "Project" },
+    }),
+    useTaskHierarchy: (...args: unknown[]) => {
+      mockUseTaskHierarchy(...args);
+      return {
+        task: mockGoalTask,
+        isLoading: mockGoalLoading,
+        error: null,
+      };
+    },
+    useReports: () => ({
+      reports: mockReports,
+    }),
+    useDesignDoc: (_organizationId: string, entityId: string | undefined) => ({
+      data: entityId ? (mockDesignDocs[entityId] ?? null) : null,
+    }),
+    usePlan: (
+      _organizationId: string,
+      _projectId: string,
+      entityId: string,
+    ) => ({
+      data: mockPlans[entityId] ?? null,
+    }),
+    useWorkItem: (...args: unknown[]) => {
+      mockUseWorkItem(...args);
+      const entityId = typeof args[2] === "string" ? args[2] : "";
+      return {
+        workItem:
+          entityId === "goal-task-1"
+            ? mockGoalWorkItem
+            : (mockTrackedWorkItems[entityId] ?? null),
+        refetch: mockRefetchGoalWorkItem,
+      };
+    },
+    useWorkItems: (...args: unknown[]) => {
+      mockUseWorkItems(...args);
+      return {
+        workItems: Object.values(mockTrackedWorkItems).filter(Boolean),
+        isLoading: mockTrackedTasksLoading,
+      };
+    },
+    useWorkItemTypes: () => ({
+      workItemTypes: mockWorkItemTypes,
+      isFetched: true,
+    }),
+    useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
+    useWorkItemUpdateMethods: () => ({
+      updateTask: mockUpdateTask,
+    }),
+    useDetachFromGoal: () => ({ detach: mockDetach }),
+    useAttachToGoal: () => ({ attach: mockAttach }),
+    useGoalPmRoutingEnactment: () => ({ mutate: mockEnactChoice }),
+    useUserPairedMachines: () => ({
+      machines: [{ machineId: "machine-1", active: true }],
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("@hey-hey/ui-common/data"),
+  );
+});
 
 vi.mock("@hey-hey/ui-common/clients", () => ({
   proposalsClient: { createProposal: mockCreateProposal },
-}));
-
-vi.mock("../../components/SegmentedToggle", () => ({
-  SegmentedToggle: (props: {
-    mobileDropdown?: boolean;
-    onChange: (value: string) => void;
-    segments: readonly { value: string; label: string }[];
-    value: string;
-  }) => {
-    mockSegmentedToggle(props);
-    const isCompact = window.matchMedia("(max-width: 899px)").matches;
-
-    if (props.mobileDropdown && isCompact) {
-      return (
-        <label>
-          Goal view
-          <select
-            aria-label="Goal view"
-            onChange={(event) => props.onChange(event.target.value)}
-            value={props.value}
-          >
-            {props.segments.map((segment) => (
-              <option key={segment.value} value={segment.value}>
-                {segment.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      );
-    }
-
-    return (
-      <div data-testid="goal-segmented-toggle">
-        {props.segments.map((segment) => (
-          <button
-            key={segment.value}
-            type="button"
-            onClick={() => props.onChange(segment.value)}
-          >
-            {segment.label}
-          </button>
-        ))}
-      </div>
-    );
-  },
 }));
 
 vi.mock("@hey-hey/ui-common/hooks", () => ({
@@ -508,7 +507,13 @@ vi.mock("@hey-hey/ui-common/utils", async (importOriginal) => ({
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({
-    t: (_key: string, fallback?: string) => fallback ?? _key,
+    t: (key: string, options?: string | Record<string, unknown>) => {
+      if (typeof options !== "object") return options ?? key;
+      return String(options.defaultValue ?? key).replace(
+        /{{(\w+)}}/g,
+        (_match, name: string) => String(options[name]),
+      );
+    },
   }),
 }));
 
@@ -622,12 +627,14 @@ const GoalPrimaryConversationMock: React.FC<{
   onGoalPmRequestSubmitted?: (text: string) => void;
   initialUserMessage?: string;
   selectedAgentSessionId?: string | null;
+  scrollPolicy?: ConversationScrollPolicy;
   initialDraft?: string;
   goalPm?: {
     conversationInventory: LocalGoalPmConversationInventoryItem[];
   };
   goalPmConversationLink?: GoalPmConversationLink;
 }> = (props) => {
+  mockGoalConversation.scrollPolicy = props.scrollPolicy;
   mockGoalConversation.request = props.onGoalPmRequestSubmitted;
   mockGoalConversation.link = props.goalPmConversationLink;
   mockGoalConversation.handler = async (text, creation) => {
@@ -642,21 +649,6 @@ const GoalPrimaryConversationMock: React.FC<{
       creation,
     );
   };
-  const scrollOwnerRef = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    const scrollOwner = scrollOwnerRef.current;
-    if (!scrollOwner) return;
-
-    const newestContentHeight =
-      props.goalTask.name === "Updated Goal" ? 2200 : 1600;
-    Object.defineProperty(scrollOwner, "scrollHeight", {
-      configurable: true,
-      value: newestContentHeight,
-    });
-    scrollOwner.scrollTop = newestContentHeight;
-  }, [props.goalTask]);
-
   return (
     <div
       data-testid="goal-primary-conversation"
@@ -676,15 +668,7 @@ const GoalPrimaryConversationMock: React.FC<{
       data-goal-pm-inventory={JSON.stringify(
         props.goalPm?.conversationInventory ?? [],
       )}
-    >
-      <div
-        ref={scrollOwnerRef}
-        data-testid="goal-conversation-scroll-owner"
-        style={{ height: 320, overflowY: "auto" }}
-      >
-        <div data-testid="wide-inline-content" style={{ width: 2400 }} />
-      </div>
-    </div>
+    ></div>
   );
 };
 
@@ -829,7 +813,23 @@ const renderGoalPage = () => {
   return render(goalPageRoute());
 };
 
-describe("GoalPage tabs", () => {
+const openConversations = () =>
+  fireEvent.click(screen.getByTestId("goal-conversation-dropdown"));
+
+const conversationOption = (conversationId: string): HTMLElement =>
+  screen
+    .getAllByTestId("goal-conversation-option")
+    .find((option) => option.dataset.conversationId === conversationId)!;
+
+const selectConversation = async (conversationId: string): Promise<void> => {
+  await waitFor(openConversations);
+  fireEvent.click(conversationOption(conversationId));
+};
+
+const paneButton = (name: string): HTMLElement =>
+  within(screen.getByTestId("pane-toggle")).getByRole("button", { name });
+
+describe("GoalPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockEnactChoice.mockResolvedValue({
@@ -845,7 +845,6 @@ describe("GoalPage tabs", () => {
     });
     setViewportMatch(false);
     mockGoalConversation.handler = undefined;
-    mockSegmentedToggle.mockClear();
     localStorage.clear();
     mockUpdateTask.mockResolvedValue(undefined);
     mockDetach.mockResolvedValue(undefined);
@@ -956,57 +955,73 @@ describe("GoalPage tabs", () => {
     },
   );
 
-  it("keeps the responsive Conversations destination without an outer tab bar for ordinary users", async () => {
+  it("shows both panes, hides either one, and never the last", async () => {
     renderGoalPage();
 
-    await waitFor(() => {
-      expect(screen.queryByTestId("detail-page-tabs")).not.toBeInTheDocument();
-      expect(screen.getByTestId("goal-segmented-toggle")).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Conversations" }),
-      ).toBeInTheDocument();
-    });
+    const conversation = () =>
+      screen.queryByTestId("goal-primary-conversation");
+    const tracked = () => screen.queryByTestId("goal-related-work");
+    expect(conversation()).toBeInTheDocument();
+    expect(tracked()).toBeInTheDocument();
+
+    fireEvent.click(paneButton("Conversation"));
+    expect(conversation()).not.toBeInTheDocument();
+    expect(tracked()).toBeInTheDocument();
+
+    fireEvent.click(paneButton("Tracked items"));
+    expect(tracked()).toBeInTheDocument();
+
+    fireEvent.click(paneButton("Conversation"));
+    fireEvent.click(paneButton("Tracked items"));
+    expect(conversation()).toBeInTheDocument();
+    expect(tracked()).not.toBeInTheDocument();
   });
 
-  it("adds a Data Debug subtab for admins without an outer tab bar", async () => {
+  it("shows one pane at a time from a dropdown on narrow screens", () => {
+    setViewportMatch(true);
+
+    renderGoalPage();
+
+    expect(screen.getByTestId("pane-toggle-dropdown")).toBeInTheDocument();
+    expect(screen.getByTestId("goal-primary-conversation")).toBeInTheDocument();
+    expect(screen.queryByTestId("goal-related-work")).not.toBeInTheDocument();
+  });
+
+  it("gives admins a Data Debug entry that the panes replace again", () => {
     mockIsPlatformAdmin = true;
 
     renderGoalPage();
+    fireEvent.click(screen.getByTestId("goal-data-debug-button"));
 
-    await waitFor(() => {
-      expect(screen.queryByTestId("detail-page-tabs")).not.toBeInTheDocument();
-      expect(
-        within(screen.getByTestId("goal-segmented-toggle")).getByRole(
-          "button",
-          { name: "Data Debug" },
-        ),
-      ).toBeInTheDocument();
-    });
+    const debug = screen.getByTestId("goal-data-debug-tab");
+    expect(debug).toHaveAttribute("data-organization-id", "org-1");
+    expect(debug).toHaveAttribute("data-project-id", "project-1");
+    expect(debug).toHaveAttribute("data-entity-id", "goal-task-1");
+    expect(debug).toHaveAttribute("data-entity-type", EntityType.Task);
+    expect(
+      screen.queryByTestId("goal-primary-conversation"),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Data Debug" }));
-
-    await waitFor(() => {
-      const tab = screen.getByTestId("goal-data-debug-tab");
-      expect(tab).toHaveAttribute("data-organization-id", "org-1");
-      expect(tab).toHaveAttribute("data-project-id", "project-1");
-      expect(tab).toHaveAttribute("data-entity-id", "goal-task-1");
-      expect(tab).toHaveAttribute("data-entity-type", EntityType.Task);
-      expect(
-        screen.queryByTestId("goal-primary-conversation"),
-      ).not.toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByTestId("goal-data-debug-button"));
+    expect(screen.getByTestId("goal-primary-conversation")).toBeInTheDocument();
   });
 
-  it("hides the Data Debug subtab from ordinary users", async () => {
+  it("hides Data Debug from ordinary users", () => {
     renderGoalPage();
 
-    await waitFor(() => {
-      expect(screen.getByTestId("goal-segmented-toggle")).toBeInTheDocument();
-    });
     expect(
-      screen.queryByRole("button", { name: "Data Debug" }),
+      screen.queryByTestId("goal-data-debug-button"),
     ).not.toBeInTheDocument();
-    expect(screen.queryByTestId("goal-data-debug-tab")).not.toBeInTheDocument();
+  });
+
+  it("lets the conversation move only the page, and not when it opens", () => {
+    renderGoalPage();
+
+    expect(mockGoalConversation.scrollPolicy).toEqual({
+      mode: "owned",
+      ownerRef: mockMainContentRef,
+      revealLatestOnOpen: false,
+    });
   });
 
   it("creates a canonical child from the selected Goal PM action", async () => {
@@ -1122,25 +1137,6 @@ describe("GoalPage tabs", () => {
     });
   });
 
-  it("renders the goal overview content on the default Goal tab", async () => {
-    renderGoalPage();
-
-    await waitFor(() => {
-      expect(screen.getByTestId("goal-compact-header")).toBeInTheDocument();
-      expect(screen.getByTestId("goal-right-rail")).toBeInTheDocument();
-      expect(screen.getByTestId("goal-conversation-toc")).toBeInTheDocument();
-      expect(
-        screen
-          .getByTestId("goal-conversation-viewer")
-          .compareDocumentPosition(screen.getByTestId("goal-right-rail")),
-      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-      expect(screen.getByTestId("goal-primary-conversation")).toHaveAttribute(
-        "data-has-new-conversation-handler",
-        "false",
-      );
-    });
-  });
-
   it("re-reads its own goal and hierarchy each time the page opens", () => {
     renderGoalPage();
 
@@ -1197,9 +1193,10 @@ describe("GoalPage tabs", () => {
     renderGoalPage();
 
     await waitFor(() => {
-      expect(
-        screen.getByTestId("goal-conversation-toc-row-conversation-new"),
-      ).toHaveAttribute("aria-current", "true");
+      expect(screen.getByTestId("goal-pm-button")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
       expect(
         JSON.parse(
           screen
@@ -1230,9 +1227,7 @@ describe("GoalPage tabs", () => {
       ]);
     });
 
-    fireEvent.click(
-      screen.getByTestId("goal-conversation-toc-row-conversation-old"),
-    );
+    await selectConversation("conversation-old");
 
     await waitFor(() => {
       expect(screen.getByTestId("goal-primary-conversation")).toHaveAttribute(
@@ -1240,12 +1235,20 @@ describe("GoalPage tabs", () => {
         "session-old",
       );
       expect(
-        screen.getByTestId("goal-conversation-toc-row-conversation-old"),
-      ).toHaveAttribute("aria-current", "true");
+        screen.getByTestId("goal-conversation-dropdown"),
+      ).toHaveTextContent("Earlier launch thread");
     });
     expect(mockSetConversationParam).toHaveBeenCalledWith("conversation-old");
     expect(mockGoalConversation.launch).not.toHaveBeenCalled();
     expect(mockGoalConversation.createSession).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("goal-pm-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("goal-primary-conversation")).toHaveAttribute(
+        "data-selected-session-id",
+        "session-new",
+      ),
+    );
   });
 
   it("links Goal PM answers to the created conversation and opens it", async () => {
@@ -1283,14 +1286,6 @@ describe("GoalPage tabs", () => {
     );
   });
 
-  it("does not expose a TOC creation entry", () => {
-    renderGoalPage();
-    expect(
-      screen.queryByTestId("goal-conversation-toc-new"),
-    ).not.toBeInTheDocument();
-    expect(mockGoalConversation.createSession).not.toHaveBeenCalled();
-  });
-
   it("soft archives an active child, refreshes goal conversations, and returns to Goal PM", async () => {
     const goalPmConversation = createGoalConversation(
       "goal-pm",
@@ -1311,21 +1306,11 @@ describe("GoalPage tabs", () => {
 
     renderGoalPage();
 
-    fireEvent.click(
-      await screen.findByTestId("goal-conversation-toc-row-goal-child"),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("goal-conversation-toc-row-goal-child"),
-      ).toHaveAttribute("aria-current", "true"),
-    );
-
+    await selectConversation("goal-child");
+    openConversations();
     fireEvent.click(
       screen.getByRole("button", { name: "Archive Launch planning" }),
     );
-    expect(
-      screen.getByTestId("goal-conversation-toc-row-goal-child"),
-    ).toHaveAttribute("aria-current", "true");
     fireEvent.click(
       screen.getByRole("button", { name: "Archive", exact: true }),
     );
@@ -1340,9 +1325,10 @@ describe("GoalPage tabs", () => {
     );
     await waitFor(() => {
       expect(mockRefreshConversations).toHaveBeenCalled();
-      expect(
-        screen.getByTestId("goal-conversation-toc-row-goal-pm"),
-      ).toHaveAttribute("aria-current", "true");
+      expect(screen.getByTestId("goal-pm-button")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
       expect(screen.getByTestId("goal-primary-conversation")).toHaveAttribute(
         "data-selected-session-id",
         "goal-pm-session",
@@ -1386,8 +1372,8 @@ describe("GoalPage tabs", () => {
         ),
       );
       expect(
-        screen.getByTestId("goal-conversation-toc-row-goal-child"),
-      ).toHaveAttribute("aria-current", "true");
+        screen.getByTestId("goal-conversation-dropdown"),
+      ).toHaveTextContent("Launch planning");
       expect(mockSetConversationParam).not.toHaveBeenCalled();
       expect(mockEnactChoice).not.toHaveBeenCalled();
       expect(mockGoalConversation.launch).not.toHaveBeenCalled();
@@ -1458,116 +1444,6 @@ describe("GoalPage tabs", () => {
         expect(mockSetConversationParam).toHaveBeenCalledWith(null),
       );
     });
-  });
-
-  it("partitions the GoalPage into Overview, Conversations, and Tracked Items", async () => {
-    mockReports = [createGoalReport()];
-    mockGoalTask = createGoalTask({
-      trackedEntities: [
-        {
-          targetEntityId: "tracked-task-1",
-          targetEntityType: EntityType.Task,
-          title: "Tracked task",
-          status: WorkStatus.Active,
-        },
-      ],
-    });
-    mockTrackedWorkItems["tracked-task-1"] = createGoalTask({
-      id: "tracked-task-1",
-      name: "Tracked task",
-      type: WORK_ITEM_TYPE_KEYS.Standard,
-      status: WorkStatus.Active,
-    });
-
-    renderGoalPage();
-
-    await waitFor(() => {
-      expect(screen.getByTestId("goal-segmented-toggle")).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Overview" }),
-      ).toBeInTheDocument();
-      expect(
-        within(screen.getByTestId("goal-segmented-toggle")).getByRole(
-          "button",
-          {
-            name: "Conversations",
-          },
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Tracked Items" }),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("goal-detail-grid")).toBeInTheDocument();
-      expect(
-        screen.getByTestId("goal-primary-conversation"),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("goal-tracked-entities")).toBeInTheDocument();
-    });
-
-    expect(mockSegmentedToggle).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mobileDropdown: true,
-        value: "overview",
-        segments: [
-          { value: "overview", label: "Overview" },
-          { value: "conversations", label: "Conversations" },
-          { value: "tracked-items", label: "Tracked Items" },
-        ],
-      }),
-    );
-
-    fireEvent.click(
-      within(screen.getByTestId("goal-segmented-toggle")).getByRole("button", {
-        name: "Conversations",
-      }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("goal-conversation-view")).toBeInTheDocument();
-      expect(
-        screen.getByTestId("goal-primary-conversation"),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("goal-conversation-toc")).toBeInTheDocument();
-      expect(
-        screen
-          .getByTestId("goal-conversation-viewer")
-          .compareDocumentPosition(screen.getByTestId("goal-conversation-toc")),
-      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-      expect(
-        screen.queryByTestId("goal-tracked-entities"),
-      ).not.toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Tracked Items" }));
-
-    await waitFor(() => {
-      expect(screen.getByTestId("goal-tracked-items-view")).toBeInTheDocument();
-      expect(screen.getByTestId("goal-latest-report")).toBeInTheDocument();
-      expect(screen.getByTestId("goal-tracked-entities")).toBeInTheDocument();
-      expect(
-        screen.getByTestId("goal-tracked-entity-tracked-task-1"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId("goal-primary-conversation"),
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  it("uses the shared destination dropdown on compact layouts", async () => {
-    setViewportMatch(true);
-
-    renderGoalPage();
-
-    await waitFor(() => {
-      expect(
-        screen.getByRole("combobox", { name: "Goal view" }),
-      ).toBeInTheDocument();
-      expect(screen.getAllByRole("option")).toHaveLength(3);
-    });
-
-    expect(mockSegmentedToggle).toHaveBeenCalledWith(
-      expect.objectContaining({ mobileDropdown: true, value: "overview" }),
-    );
   });
 
   it("renders the description after status and due date as a single-line control with full-value access", async () => {
@@ -1744,6 +1620,49 @@ describe("GoalPage tabs", () => {
     });
   });
 
+  it("offers Automate and lists the goal's monitors while the goal is open", () => {
+    mockWorkItemTypes = [
+      createTypeSummary(
+        createTypeDefinition("GOAL", "Goal", [
+          WorkStatus.Active,
+          WorkStatus.Completed,
+        ]),
+      ),
+    ];
+    mockGoalWorkItem = createGoalTask({ status: WorkStatus.Active });
+
+    renderGoalPage();
+
+    expect(screen.getByTestId("goal-automate-action")).toHaveAttribute(
+      "data-goal-id",
+      "goal-task-1",
+    );
+    expect(screen.getByTestId("goal-automation-card")).toHaveAttribute(
+      "data-goal-id",
+      "goal-task-1",
+    );
+  });
+
+  it("does not offer Automate once the goal is finished", () => {
+    mockWorkItemTypes = [
+      createTypeSummary(
+        createTypeDefinition("GOAL", "Goal", [
+          WorkStatus.Active,
+          WorkStatus.Completed,
+        ]),
+      ),
+    ];
+    mockGoalWorkItem = createGoalTask({ status: WorkStatus.Completed });
+
+    renderGoalPage();
+
+    expect(
+      screen.queryByTestId("goal-automate-action"),
+    ).not.toBeInTheDocument();
+    // Monitors started earlier stay reachable from the goal.
+    expect(screen.getByTestId("goal-automation-card")).toBeInTheDocument();
+  });
+
   it("publishes the loaded goal label in canonical presentation", () => {
     mockGoalWorkItem = createGoalTask({ name: "Ship adoption" });
 
@@ -1757,7 +1676,7 @@ describe("GoalPage tabs", () => {
     );
   });
 
-  it("renders the goal's primary conversation thread in the left column", async () => {
+  it("renders the goal's primary conversation thread in the conversation pane", async () => {
     renderGoalPage();
 
     await waitFor(() => {
@@ -1792,7 +1711,7 @@ describe("GoalPage tabs", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the dated latest report before tracked work in the right rail", async () => {
+  it("shows the dated latest report after tracked work in the tracked pane", async () => {
     const report = createGoalReport();
     mockReports = [report];
 
@@ -1807,12 +1726,12 @@ describe("GoalPage tabs", () => {
       expect(
         screen.getByRole("heading", { name: "Tracked work" }),
       ).toBeVisible();
-      expect(reportContainer.compareDocumentPosition(trackedWork)).toBe(
+      expect(trackedWork.compareDocumentPosition(reportContainer)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
       expect(
         screen
-          .getByTestId("goal-right-rail")
+          .getByTestId("goal-related-work")
           .querySelector('[data-testid="goal-latest-report"]'),
       ).not.toBeNull();
       expect(screen.getByTestId("goal-latest-report-date")).toHaveTextContent(
@@ -1824,7 +1743,7 @@ describe("GoalPage tabs", () => {
     });
   });
 
-  it("renders tracked work in the right rail", async () => {
+  it("renders tracked work in the tracked pane", async () => {
     mockGoalWorkItem = createGoalTask({
       trackedEntities: [
         {
@@ -2620,141 +2539,5 @@ describe("GoalPage tabs", () => {
       });
       expect(mockRefetchGoalWorkItem).toHaveBeenCalledOnce();
     });
-  });
-
-  it("maintains responsive grid layout (xs: 1fr, md: 1fr 1fr)", async () => {
-    renderGoalPage();
-
-    await waitFor(() => {
-      const rightRail = screen.getByTestId("goal-right-rail");
-      expect(rightRail).toBeInTheDocument();
-    });
-  });
-
-  it("contains wide inline conversation content within the viewer column", async () => {
-    renderGoalPage();
-
-    await waitFor(() => {
-      expect(screen.getByTestId("wide-inline-content")).toBeInTheDocument();
-    });
-
-    expect(screen.getByTestId("goal-right-rail")).toHaveStyle({
-      minWidth: "0",
-    });
-    expect(screen.getByTestId("detail-page-container-paper")).toHaveStyle({
-      minWidth: "0",
-      minHeight: "0",
-      overflow: "hidden",
-    });
-    expect(screen.getByTestId("goal-conversation-viewer")).toHaveStyle({
-      minWidth: "0",
-      minHeight: "0",
-    });
-    expect(screen.getByTestId("goal-conversation")).toHaveStyle({
-      width: "100%",
-    });
-    expect(screen.getByTestId("goal-tracked-entities")).toBeInTheDocument();
-  });
-
-  it("keeps the complete right rail as one scroll owner", async () => {
-    mockReports = [createGoalReport()];
-    mockGoalConversations = Array.from({ length: 8 }, (_, index) =>
-      createGoalConversation(
-        `conversation-${index}`,
-        `Goal conversation ${index}`,
-        `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
-      ),
-    );
-    const trackedTaskIds = Array.from(
-      { length: 8 },
-      (_, index) => `tracked-task-${index}`,
-    );
-    mockGoalTask = createGoalTask({
-      trackedEntities: trackedTaskIds.map((id, index) => ({
-        targetEntityId: id,
-        targetEntityType: EntityType.Task,
-        title: `Tracked task ${index}`,
-        status: WorkStatus.Active,
-      })),
-    });
-    mockTrackedWorkItems = Object.fromEntries(
-      trackedTaskIds.map((id, index) => [
-        id,
-        createGoalTask({
-          id,
-          name: `Tracked task ${index}`,
-          type: WORK_ITEM_TYPE_KEYS.Standard,
-          status: WorkStatus.Active,
-        }),
-      ]),
-    );
-
-    renderGoalPage();
-
-    const rightColumn = await waitFor(() =>
-      screen.getByTestId("goal-right-rail"),
-    );
-    Object.defineProperty(rightColumn, "scrollHeight", {
-      configurable: true,
-      value: 2400,
-    });
-    rightColumn.scrollTop = 900;
-    const conversationScrollport = screen.getByTestId(
-      "goal-conversation-scroll-owner",
-    );
-    conversationScrollport.scrollTop = 1600;
-
-    expect(rightColumn).toHaveStyle({
-      minWidth: "0",
-      minHeight: "0",
-      overflowX: "hidden",
-      overflowY: "auto",
-    });
-    expect(screen.getByTestId("goal-conversation-toc")).not.toHaveStyle({
-      maxHeight: "50%",
-    });
-    expect(screen.getByTestId("goal-conversation-toc-scrollport")).toHaveStyle({
-      overflowY: "visible",
-    });
-    expect(
-      window.getComputedStyle(screen.getByTestId("goal-related-work"))
-        .overflowY,
-    ).not.toMatch(/^(auto|scroll)$/);
-    expect(screen.getByTestId("goal-latest-report")).toBeInTheDocument();
-    expect(screen.getByTestId("goal-tracked-entities")).toBeInTheDocument();
-    expect(
-      screen.getByTestId("goal-tracked-entity-tracked-task-0"),
-    ).toBeInTheDocument();
-    expect(rightColumn.scrollTop).toBe(900);
-    expect(conversationScrollport.scrollTop).toBe(1600);
-
-    conversationScrollport.scrollTop = 2200;
-    expect(conversationScrollport.scrollTop).toBe(2200);
-    expect(rightColumn.scrollTop).toBe(900);
-  });
-
-  it("keeps initial and subsequent conversation movement in its owned scrollport", async () => {
-    const pageScrollport = document.createElement("main");
-    pageScrollport.scrollTop = 180;
-    const explorerScrollport = document.createElement("aside");
-    explorerScrollport.scrollTop = 260;
-
-    const rendered = renderGoalPage();
-    const conversationScrollport = await waitFor(() =>
-      screen.getByTestId("goal-conversation-scroll-owner"),
-    );
-
-    expect(conversationScrollport.scrollTop).toBe(1600);
-    expect(pageScrollport.scrollTop).toBe(180);
-    expect(explorerScrollport.scrollTop).toBe(260);
-
-    mockGoalTask = createGoalTask({ name: "Updated Goal" });
-    rendered.rerender(goalPageRoute());
-
-    await waitFor(() => {
-      expect(conversationScrollport.scrollTop).toBe(2200);
-    });
-    expect(pageScrollport.scrollTop).toBe(180);
-    expect(explorerScrollport.scrollTop).toBe(260);
   });
 });

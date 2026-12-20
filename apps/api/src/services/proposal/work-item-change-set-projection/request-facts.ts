@@ -88,6 +88,7 @@ export function namedExistingIds(
         visit(operation.root);
         break;
       case 'relationship.delete':
+      case 'service.testing.update':
         break;
     }
   }
@@ -219,6 +220,7 @@ export function deriveRequestFacts(
         facts.relationshipOps.push({
           op: 'delete',
           ref: relKey(operation.ref),
+          ...(operation.edgeType ? { edgeType: operation.edgeType } : {}),
         });
         break;
       case 'layout.replace':
@@ -227,6 +229,9 @@ export function deriveRequestFacts(
           op: operation.op === 'layout.replace' ? 'replace' : 'clear',
           root: nodeKey(operation.root),
         });
+        break;
+      case 'service.testing.update':
+        // Not part of the work-item graph.
         break;
     }
   }

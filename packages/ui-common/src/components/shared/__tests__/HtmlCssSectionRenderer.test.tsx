@@ -1,6 +1,5 @@
 import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   HtmlCssSectionRenderer,
@@ -74,7 +73,7 @@ describe("HtmlCssSectionRenderer", () => {
       validateHtmlCssRevisionLaunch({
         ...base,
         elementsByNodeId: new Map([["save", revisionElementMetadata]]),
-      })
+      }),
     ).toEqual({ canLaunch: true, blocker: null, missingNodeIds: [] });
     expect(
       validateHtmlCssRevisionLaunch({
@@ -90,23 +89,22 @@ describe("HtmlCssSectionRenderer", () => {
             },
           },
         ],
-      })
+      }),
     ).toEqual({ canLaunch: true, blocker: null, missingNodeIds: [] });
     expect(
       validateHtmlCssRevisionLaunch({
         ...base,
         materializedProposalId: undefined,
-      }).blocker
+      }).blocker,
     ).toBe("missing-provenance");
     expect(
-      validateHtmlCssRevisionLaunch({ ...base, renderedSize: null }).blocker
+      validateHtmlCssRevisionLaunch({ ...base, renderedSize: null }).blocker,
     ).toBe("missing-resolved-size");
     expect(
-      validateHtmlCssRevisionLaunch({ ...base, annotations: [] }).blocker
+      validateHtmlCssRevisionLaunch({ ...base, annotations: [] }).blocker,
     ).toBe("no-selected-annotations");
   });
-  it("defaults to a modern style and switches to the shared sketch theme", async () => {
-    const user = userEvent.setup();
+  it("renders every mockup in the modern style with no style switch", () => {
     render(
       <HtmlCssSectionRenderer
         definition={definition}
@@ -115,70 +113,36 @@ describe("HtmlCssSectionRenderer", () => {
           html: '<script>window.top.__escaped=true</script><meta http-equiv="refresh" content="0;url=https://example.com/refresh"><main class="workspace"><h1>Sketch</h1><div class="panel"><a href="https://example.com/link" target="_top">Leave</a><label class="drop-zone"><span class="button">Browse</span></label><button formaction="https://example.com/button">Go</button><input value="Idea"><div class="tabs"><div class="tab" aria-selected="true">Notes</div></div><hr></div></main><img src="https://example.com/x.png" srcset="https://example.com/2x.png 2x"><form action="https://example.com"></form><iframe srcdoc="<a href=https://example.com>nested</a>"></iframe>',
           css: ":root { font-family: Inter, sans-serif; } body { color: rebeccapurple; background: white; } .workspace, .panel, .drop-zone, .button, textarea { border: 1px solid blue; border-radius: 20px; background: white; box-shadow: 0 24px 70px black; }</style><script>window.top.__styleEscaped=true</script>",
         }}
-      />
+      />,
     );
 
     const frame = screen.getByTitle("HTML/CSS mockup preview");
     expect(frame).toHaveAttribute("sandbox", "");
     expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
     const modernDocument = frame.getAttribute("srcdoc") ?? "";
-    expect(screen.getByTestId("html-css-section-style-modern")).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
+    expect(
+      screen.queryByTestId("html-css-section-style-controls"),
+    ).not.toBeInTheDocument();
     expect(modernDocument).toContain('data-host-theme="modern"');
     expect(modernDocument).toContain("Inter, ui-sans-serif, system-ui");
     expect(modernDocument).not.toContain("text-decoration-style: wavy");
-    expect(modernDocument.indexOf("data-host-theme")).toBeLessThan(
-      modernDocument.indexOf("data-authored-css")
-    );
-
-    await user.click(screen.getByTestId("html-css-section-style-sketch"));
-
-    expect(frame).toHaveAttribute(
-      "srcdoc",
-      expect.stringContaining('data-host-theme="sketch"')
-    );
-    expect(screen.getByTestId("html-css-section-style-sketch")).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    const document = frame.getAttribute("srcdoc") ?? "";
+    expect(modernDocument).not.toContain("@font-face");
+    const document = modernDocument;
     expect(document).toContain("default-src 'none'");
     expect(document).toContain("script-src 'none'");
     expect(document).toContain("form-action 'none'");
     expect(document).toContain("connect-src 'none'");
     expect(document.indexOf("data-host-theme")).toBeLessThan(
-      document.indexOf("data-authored-css")
-    );
-    expect(document).toContain("@font-face");
-    expect(document).toContain("text-decoration-style: wavy");
-    expect(document).toContain("cursive !important");
-    expect(document).toContain(".button, button, input, textarea, select");
-    expect(document).toContain(".card, .panel, .drop-zone, [data-sketch-card]");
-    expect(document).toContain(".workspace {");
-    expect(document).toContain("border: 1.5px solid #46423a !important");
-    expect(document).toContain(
-      "border-radius: 130px 13px 116px 12px / 12px 116px 13px 130px"
+      document.indexOf("data-authored-css"),
     );
     expect(document).toContain(
-      "border-radius: 65px 13px 58px 14px / 12px 57px 15px 61px"
-    );
-    expect(document).toContain("border-radius: 46px 12px 0 0 / 11px 41px 0 0");
-    expect(document).toContain("box-shadow: 1px 2px 0 #777064");
-    expect(document).toContain(".card, .panel, .drop-zone, [data-sketch-card]");
-    expect(document).toContain(".tabs, [data-sketch-tabs]");
-    expect(document).toContain('.tab[aria-selected="true"]');
-    expect(document).toContain("hr, .separator, [data-sketch-separator]");
-    expect(document).toContain("background: #f3efe4");
-    expect(document).toContain(
-      "body { color: rebeccapurple; background: white; }"
+      "body { color: rebeccapurple; background: white; }",
     );
     expect(document).toContain(
-      "<\\/style><script>window.top.__styleEscaped=true</script>"
+      "<\\/style><script>window.top.__styleEscaped=true</script>",
     );
     expect(
-      document.indexOf("body { color: rebeccapurple; background: white; }")
+      document.indexOf("body { color: rebeccapurple; background: white; }"),
     ).toBeGreaterThan(document.indexOf("data-host-theme"));
     expect(document.match(/<style/g)).toHaveLength(2);
     expect(document).toContain(">Leave</a>");
@@ -200,10 +164,10 @@ describe("HtmlCssSectionRenderer", () => {
         definition={definition}
         context="inline"
         content={{ html: "<p>missing css</p>" }}
-      />
+      />,
     );
     expect(
-      screen.queryByTitle("HTML/CSS mockup preview")
+      screen.queryByTitle("HTML/CSS mockup preview"),
     ).not.toBeInTheDocument();
     expect(screen.getByText(/cannot be rendered/i)).toBeInTheDocument();
   });
@@ -248,18 +212,18 @@ describe("HtmlCssSectionRenderer", () => {
             },
           ],
         }}
-      />
+      />,
     );
 
     expect(screen.getByTestId("html-css-annotation-pin")).toBeInTheDocument();
     expect(screen.getByTestId("html-css-annotation-layer")).toBeInTheDocument();
     const controls = screen.getByTestId("html-css-section-controls");
     expect(
-      within(controls).getByTestId("html-css-annotation-toolbar")
+      within(controls).getByTestId("html-css-annotation-toolbar"),
     ).toBeInTheDocument();
     expect(
-      within(controls).getByTestId("html-css-section-style-controls")
-    ).toBeInTheDocument();
+      within(controls).queryByTestId("html-css-section-style-controls"),
+    ).not.toBeInTheDocument();
     fireEvent.click(within(controls).getByRole("button", { name: "Expanded" }));
     expect(screen.getByText("Zac")).toBeInTheDocument();
     const srcDoc =
@@ -281,7 +245,7 @@ describe("HtmlCssSectionRenderer", () => {
           css: "main { color: navy; }",
           sizeKey: "panel",
         }}
-      />
+      />,
     );
 
     const frame = screen.getByTitle("HTML/CSS mockup preview");
@@ -321,21 +285,21 @@ describe("HtmlCssSectionRenderer", () => {
       new MessageEvent("message", {
         source: window,
         data: validMessage,
-      })
+      }),
     );
     fireEvent(
       window,
       new MessageEvent("message", {
         source: frame.contentWindow,
         data: { ...validMessage, channelToken: "wrong" },
-      })
+      }),
     );
     fireEvent(
       window,
       new MessageEvent("message", {
         source: frame.contentWindow,
         data: { ...validMessage, element: { ...validMessage.element, x: 2 } },
-      })
+      }),
     );
     expect(onCreateAnnotation).not.toHaveBeenCalled();
 
@@ -344,7 +308,7 @@ describe("HtmlCssSectionRenderer", () => {
       new MessageEvent("message", {
         source: frame.contentWindow,
         data: validMessage,
-      })
+      }),
     );
 
     expect(onCreateAnnotation).toHaveBeenCalledWith({
@@ -352,7 +316,7 @@ describe("HtmlCssSectionRenderer", () => {
       nodeId: "hero",
     });
     expect(
-      screen.getByTestId("html-css-review-element-summary")
+      screen.getByTestId("html-css-review-element-summary"),
     ).toHaveTextContent("Selected <main> — Welcome home");
     expect(frame).toHaveAttribute("sandbox", "");
     expect(frame.getAttribute("srcdoc")).toBe(ordinaryDocument);
@@ -366,13 +330,13 @@ describe("HtmlCssSectionRenderer", () => {
         materializedProposalId="20000000-0000-4000-8000-000000000001"
         onCreateAnnotation={vi.fn()}
         content={{ html: '<button data-hh-id="save">Save</button>', css: "" }}
-      />
+      />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Add element note" }));
     const frame = screen.getByTitle("HTML/CSS mockup preview");
     const reviewDocument = frame.getAttribute("srcdoc") ?? "";
     const channelToken = reviewDocument.match(
-      /var channelToken = "([^"]+)"/
+      /var channelToken = "([^"]+)"/,
     )?.[1];
     fireEvent(
       window,
@@ -392,10 +356,10 @@ describe("HtmlCssSectionRenderer", () => {
             bounds: { x: 10, y: 20, width: 80, height: 32 },
           },
         },
-      })
+      }),
     );
     expect(
-      screen.getByTestId("html-css-review-element-summary")
+      screen.getByTestId("html-css-review-element-summary"),
     ).toHaveTextContent("Hovered <button> — Save");
   });
 
@@ -429,21 +393,21 @@ describe("HtmlCssSectionRenderer", () => {
             },
           ],
         }}
-      />
+      />,
     );
     const frame = screen.getByTitle("HTML/CSS mockup preview");
     const reviewDocument = frame.getAttribute("srcdoc") ?? "";
     const channelToken = reviewDocument.match(
-      /var channelToken = "([^"]+)"/
+      /var channelToken = "([^"]+)"/,
     )?.[1];
     fireEvent.click(screen.getByRole("button", { name: "Expanded" }));
     fireEvent.click(
-      screen.getByRole("checkbox", { name: "Select annotation 1" })
+      screen.getByRole("checkbox", { name: "Select annotation 1" }),
     );
 
     expect(screen.getByTestId("html-css-request-revision")).toBeDisabled();
     expect(
-      screen.getByTestId("html-css-revision-validation")
+      screen.getByTestId("html-css-revision-validation"),
     ).toHaveTextContent("Waiting for rendered context for: save");
 
     fireEvent(
@@ -456,12 +420,12 @@ describe("HtmlCssSectionRenderer", () => {
           interaction: "snapshot",
           elements: [revisionElementMetadata],
         },
-      })
+      }),
     );
 
     expect(screen.getByTestId("html-css-request-revision")).toBeEnabled();
     expect(
-      screen.queryByTestId("html-css-revision-validation")
+      screen.queryByTestId("html-css-revision-validation"),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("html-css-request-revision"));
 
@@ -472,7 +436,7 @@ describe("HtmlCssSectionRenderer", () => {
         materializedProposalId: "20000000-0000-4000-8000-000000000001",
         annotations: [expect.objectContaining({ note: "Increase contrast." })],
         elementsByNodeId: expect.any(Map),
-      })
+      }),
     );
   });
 
@@ -505,7 +469,7 @@ describe("HtmlCssSectionRenderer", () => {
               },
             ],
           }}
-        />
+        />,
       );
 
       const frame = screen.getByTitle("HTML/CSS mockup preview");
@@ -556,7 +520,7 @@ describe("HtmlCssSectionRenderer", () => {
             interaction: "viewport",
             viewport,
           },
-        })
+        }),
       );
       fireEvent(
         window,
@@ -568,7 +532,7 @@ describe("HtmlCssSectionRenderer", () => {
             interaction: "snapshot",
             elements: [element],
           },
-        })
+        }),
       );
 
       const pin = screen.getByTestId("html-css-annotation-pin");
@@ -591,7 +555,7 @@ describe("HtmlCssSectionRenderer", () => {
             interaction: "viewport",
             viewport: { ...viewport, scrollY: viewport.viewportHeight * 0.4 },
           },
-        })
+        }),
       );
 
       expect(pin).toHaveStyle({
@@ -621,15 +585,14 @@ describe("HtmlCssSectionRenderer", () => {
               bounds: { x: 20, y: 40, width: 40, height: 20 },
             },
           },
-        })
+        }),
       );
 
       expect(pin).toHaveStyle({
         top: `${
-          ((viewport.viewportHeight * 0.2 + 20) / viewport.viewportHeight) *
-          100
+          ((viewport.viewportHeight * 0.2 + 20) / viewport.viewportHeight) * 100
         }%`,
       });
-    }
+    },
   );
 });

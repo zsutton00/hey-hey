@@ -568,37 +568,6 @@ describe('validateTriggerPayload', () => {
       expect(result).toEqual(payload);
     });
 
-    it('carries a Changes page commit scope on commit follow-ups only', () => {
-      const commitScope = {
-        requestId: '0b9c6a52-4a8e-4c43-9a3e-6f1d2c7b8e90',
-        serviceId: '55555555-5555-4555-8555-555555555555',
-        implementReportIds: ['6b2e1d4f-3c5e-4f70-9bac-1d2e3f4a5b6c'],
-        place: { kind: 'WORKTREE', branch: 'feature-x', worktreePath: '/repos/api/feature-x' },
-      };
-      const payload = {
-        handlerPromptType: LocalPromptType.Commit,
-        userMessage: '',
-        attachments: [],
-        commitScope,
-      };
-
-      expect(validateUserMessageTriggerPayload(payload, promptTypeRegistry)).toEqual(payload);
-      expect(
-        toRunPromptRequest({
-          promptType: USER_MESSAGE_TRIGGER_SENTINEL,
-          payload: payload as never,
-        }).payload,
-      ).toMatchObject({ promptType: LocalPromptType.Commit, commitScope });
-      expectRejection(
-        { ...payload, handlerPromptType: LocalPromptType.CodeReview, userMessage: 'review' },
-        'commitScope',
-      );
-      expectRejection(
-        { ...payload, commitScope: { ...commitScope, files: ['extra.ts'] } },
-        'commitScope',
-      );
-    });
-
     it('accepts empty userMessage for Open Items triage guidance', () => {
       const payload = {
         handlerPromptType: LocalPromptType.OpenItemsTriage,
@@ -1020,6 +989,38 @@ describe('validateTriggerPayload', () => {
         validateTriggerPayload(START_RUN_TRIGGER_SENTINEL, {
           ...envelope,
           servicePlaceChoices: [{ serviceId: servicePlaceChoices[0]!.serviceId, kind: 'WORKTREE' }],
+        }),
+      ).toThrow();
+    });
+
+    it('starts a Changes page commit only for the one Service and request its config names', () => {
+      const serviceId = '55555555-5555-4555-8555-555555555555';
+      const request = {
+        requestId: '0b9c6a52-4a8e-4c43-9a3e-6f1d2c7b8e90',
+        serviceId,
+        place: { kind: 'WORKTREE', branch: 'feature-x', worktreePath: '/repos/api/feature-x' },
+      };
+      const envelope = {
+        ...buildEnvelope(LocalPromptType.ChangesCommit, {
+          promptType: LocalPromptType.ChangesCommit,
+          request,
+        }),
+        serviceIds: [serviceId],
+        launchServiceId: serviceId,
+        config: { type: 'CHANGES_COMMIT', version: 'v1', model: 'claude-opus-4-7', request },
+      };
+
+      expect(() => validateTriggerPayload(START_RUN_TRIGGER_SENTINEL, envelope)).not.toThrow();
+      expect(() =>
+        validateTriggerPayload(START_RUN_TRIGGER_SENTINEL, {
+          ...envelope,
+          serviceIds: [serviceId, '66666666-6666-4666-8666-666666666666'],
+        }),
+      ).toThrow();
+      expect(() =>
+        validateTriggerPayload(START_RUN_TRIGGER_SENTINEL, {
+          ...envelope,
+          config: { ...envelope.config, request: { ...request, requestId: serviceId } },
         }),
       ).toThrow();
     });

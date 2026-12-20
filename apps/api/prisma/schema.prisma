@@ -10,6 +10,7 @@ datasource db {
 }
 
 model User {
+  userSettings                          UserSetting[]
   projectReportRequests                 ProjectReportRequest[]
   defaultOrganizationId                 String?                           @map("default_organization_id")
   id                                    String                            @id @default(uuid())
@@ -910,6 +911,7 @@ model MessageMention {
 }
 
 model Project {
+  userSettings                      UserSetting[]
   approvalPolicy                    ProjectApprovalPolicyConfiguration?
   maturity                          ProjectMaturity                     @default(TAKING_SHAPE)
   demoGraphCopyIntent               DemoGraphCopyIntent?
@@ -1931,6 +1933,14 @@ model Integration {
   @@map("integrations")
 }
 
+model GitHubAppAccessDelivery {
+  installationId BigInt @map("installation_id")
+  deliveryId     String @map("delivery_id")
+
+  @@id([installationId, deliveryId])
+  @@map("github_app_access_deliveries")
+}
+
 model GitHubWebhookInbox {
   id                 String       @id @default(uuid())
   integrationId      String       @map("integration_id")
@@ -2510,6 +2520,7 @@ enum ReportType {
   DECISION_NEEDED
   SESSION_MONITOR_DEFERRAL
   MONITOR_NODE_RESULT
+  TEST_REPORT
   PHASE_GROUNDING
   VALIDATION_WALKTHROUGH
   FEATURE_TREE_ANALYSIS
@@ -3565,6 +3576,9 @@ model Service {
   language    String?
   framework   String?
   tags        String[]
+
+  // Typed, independently versioned settings (first entry: `testing`)
+  config Json?
 
   // Status and timestamps
   status     String    @default("ACTIVE")
@@ -5007,4 +5021,23 @@ model ProjectApprovalPolicyConfiguration {
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@map("project_approval_policy_configurations")
+}
+
+/// Partial unique indexes (one row per user, scope and family) live in Flyway.
+model UserSetting {
+  id                  String   @id @default(uuid())
+  userId              String   @map("user_id")
+  scope               String
+  projectId           String?  @map("project_id")
+  family              String
+  schemaVersion       Int      @map("schema_version")
+  persistenceRevision Int      @map("persistence_revision")
+  value               Json
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at")
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project             Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("user_settings")
 }

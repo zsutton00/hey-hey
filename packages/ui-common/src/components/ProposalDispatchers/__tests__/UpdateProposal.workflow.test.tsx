@@ -39,58 +39,65 @@ function render(ui: ReactElement) {
   return testingLibraryRender(ui, { wrapper: Wrapper });
 }
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      {
-        definition: {
-          key: "workflow",
-          name: "Workflow",
-          sections: [{ key: "description", label: "Description" }],
-          statuses: legacyStatuses([]),
-          capabilities: {
-            graph: {
-              nodeChildType: "workflow_step",
-              layout: {
-                sectionKey: "layout",
-                schemaRef: "work-item-graph-layout.v1",
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        {
+          definition: {
+            key: "workflow",
+            name: "Workflow",
+            sections: [{ key: "description", label: "Description" }],
+            statuses: legacyStatuses([]),
+            capabilities: {
+              graph: {
+                nodeChildType: "workflow_step",
+                layout: {
+                  sectionKey: "layout",
+                  schemaRef: "work-item-graph-layout.v1",
+                },
+                layoutPreference: {
+                  sectionKey: "layoutPreference",
+                  schemaRef: "work-item-graph-layout-preference.v1",
+                },
+                readableRelationships: [],
+                editableRelationships: [],
+                rendererKey: "work-item-graph",
+                editorKey: "work-item-graph-editor",
+                supportedActions: [],
               },
-              layoutPreference: {
-                sectionKey: "layoutPreference",
-                schemaRef: "work-item-graph-layout-preference.v1",
-              },
-              readableRelationships: [],
-              editableRelationships: [],
-              rendererKey: "work-item-graph",
-              editorKey: "work-item-graph-editor",
-              supportedActions: [],
             },
           },
+          status: "ACTIVE",
+          projectId: null,
         },
-        status: "ACTIVE",
-        projectId: null,
-      },
-      {
-        definition: {
-          key: "workflow_step",
-          name: "Workflow Step",
-          sections: [{ key: "description", label: "Description" }],
-          statuses: legacyStatuses([]),
+        {
+          definition: {
+            key: "workflow_step",
+            name: "Workflow Step",
+            sections: [{ key: "description", label: "Description" }],
+            statuses: legacyStatuses([]),
+          },
+          status: "ACTIVE",
+          projectId: null,
         },
-        status: "ACTIVE",
-        projectId: null,
-      },
-    ],
-    isLoading: false,
-    error: null,
-  }),
-}));
+      ],
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../../data/hooks/useWorkItem", () => ({
   useWorkItem: () => ({

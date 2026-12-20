@@ -15,7 +15,9 @@ const normalizeEntry = (value: unknown): ProviderSessionHistoryEntry | null => {
   const providerSessionId = readNonEmptyString(record['providerSessionId']);
   const observedAt = readNonEmptyString(record['observedAt']);
   if (!providerSessionId || !isRealProviderSessionId(providerSessionId) || !observedAt) return null;
+  const provider = readNonEmptyString(record['provider']);
   return {
+    ...(provider ? { provider } : {}),
     providerSessionId,
     providerConversationId: readNonEmptyString(record['providerConversationId']),
     providerSessionAgentId: readNonEmptyString(record['providerSessionAgentId']),
@@ -35,10 +37,15 @@ export const appendProviderSessionHistoryEntry = (
   history: readonly ProviderSessionHistoryEntry[],
   entry: ProviderSessionHistoryEntry,
 ): ProviderSessionHistoryEntry[] => {
-  if (
-    !isRealProviderSessionId(entry.providerSessionId) ||
-    history.some(({ providerSessionId }) => providerSessionId === entry.providerSessionId)
-  ) {
+  if (!isRealProviderSessionId(entry.providerSessionId)) {
+    return [...history];
+  }
+  const existing = history.find((item) => item.providerSessionId === entry.providerSessionId);
+  if (existing) {
+    const provider = entry.provider;
+    if (!existing.provider && provider) {
+      return history.map((item) => (item === existing ? { ...item, provider } : item));
+    }
     return [...history];
   }
   return [...history, entry];
@@ -109,6 +116,7 @@ const durableEventIdentity = (
 ): Omit<ProviderSessionHistoryEntry, 'observedAt'> | null => {
   if (event.payload.kind === 'provider_identity_observed') {
     return {
+      provider: event.payload.provider,
       providerSessionId: event.payload.providerSessionId,
       providerConversationId: event.payload.providerConversationId,
       providerSessionAgentId: event.payload.providerSessionAgentId,
@@ -119,6 +127,7 @@ const durableEventIdentity = (
     if (!providerSessionId || !isRealProviderSessionId(providerSessionId)) return null;
     return {
       providerSessionId,
+      provider: event.payload.provider,
       providerConversationId: event.payload.providerConversationId,
       providerSessionAgentId: event.payload.providerSessionAgentId,
     };

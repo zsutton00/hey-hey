@@ -1610,7 +1610,7 @@ WorkItemTypeEdgeTarget:
     - targetTypeKeys
   properties:
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     targetTypeKeys:
       type: array
       description: >
@@ -1859,12 +1859,24 @@ WorkItemTypeMonitorKind:
       description: Work-item type keys a node of a monitor of this kind may be.
       items:
         $ref: "#/WorkItemTypeKey"
-    allowedLaunchMethods:
+    allowedNodeRoles:
       type: array
       minItems: 1
-      description: Launch modes a node of this kind may use.
+      description: >
+        Roles whose types a node of a monitor of this kind may be. When set on
+        a declared kind, the registry replaces `allowedNodeTypes` with the keys
+        of every active project-effective type that has one of these roles
+        (`allowedNodeTypes` stays as the fallback when none has). The completed
+        kind sent to readers leaves this field out.
+      items:
+        $ref: "#/WorkItemTypeRole"
+    allowedLaunchMethods:
+      type: array
+      description: Coding session methods this kind offers. Empty when fixedAgentMode is set.
       items:
         $ref: "./work-items.yaml#/TaskMonitorLaunchMethod"
+    fixedAgentMode:
+      $ref: "#/WorkItemTypeMonitorFixedAgentMode"
     allowedRuntimeProviders:
       type: array
       minItems: 1
@@ -1885,6 +1897,214 @@ WorkItemTypeMonitorKind:
       $ref: "#/WorkItemTypeMonitorKindAcceptancePolicy"
     supervision:
       $ref: "#/WorkItemTypeMonitorKindSupervisionPolicy"
+    allowAddingAfterStart:
+      type: boolean
+      description: >
+        Whether items can be appended while this kind's monitor is running or paused.
+        Items can always be added before Start. The registry fills an omitted
+        value from canonical Task.
+    setupSettings:
+      type: array
+      description: >
+        Visible settings, in presentation order. A setting may appear once.
+        The registry fills an omitted list from canonical Task. An explicit
+        empty list shows no settings. Direct acceptance cannot explicitly
+        declare coordinator runtime, Review, or reviewer runtime settings.
+      items:
+        $ref: "#/WorkItemTypeMonitorSetupSetting"
+    itemSource:
+      $ref: "#/WorkItemTypeMonitorItemSource"
+    display:
+      $ref: "#/WorkItemTypeMonitorKindDisplay"
+
+WorkItemTypeMonitorItemSource:
+  type: object
+  additionalProperties: false
+  description: >
+    How items a person chooses become nodes. A kind that declares this can be
+    started from the page of any item of an allowed node type. A kind without it
+    takes its nodes from another source, such as a Plan stage, and adds a chosen
+    item as it is.
+  required: [expansion]
+  properties:
+    expansion:
+      type: string
+      enum:
+        - SELF
+        - LEAF_DESCENDANTS
+      description: >
+        SELF makes each chosen item a node. LEAF_DESCENDANTS replaces a chosen
+        item that has child items of an allowed node type with its leaf
+        descendants in tree order, siblings by creation time then id.
+
+WorkItemTypeMonitorKindDisplay:
+  type: object
+  additionalProperties: false
+  description: >
+    How shared monitor screens show this kind's nodes and describe its run.
+    Every kind fills it the same way. The registry fills an omitted declaration
+    from canonical Task.
+  required:
+    - itemName
+    - itemPluralName
+    - nodeContent
+    - verdicts
+  properties:
+    itemName:
+      type: string
+      minLength: 1
+      description: One node's item as written mid-sentence, e.g. "task" or "Test".
+    itemPluralName:
+      type: string
+      minLength: 1
+      description: The plural of itemName, e.g. "tasks" or "Tests".
+    nodeContent:
+      type: string
+      enum:
+        - WORK_ITEM
+        - VERDICT
+      description: >
+        WORK_ITEM shows each node as its work item, with the item's lifecycle
+        status and Task session setup. VERDICT shows each node as the item's
+        name with its verdict, failure reason and result report, and no other
+        work-item fields.
+    verdicts:
+      type: array
+      minItems: 3
+      maxItems: 4
+      description: >
+        What each verdict the monitor records on a node is called and means.
+        ACCEPTED, FAILED and BLOCKED are each declared exactly once;
+        SETUP_NEEDED may be declared at most once by a kind whose nodes can
+        report it. Run summaries and counts are generated from these entries.
+      items:
+        $ref: "#/WorkItemTypeMonitorVerdict"
+    resultReport:
+      $ref: "#/WorkItemTypeMonitorResultReport"
+
+WorkItemTypeMonitorNodeVerdict:
+  type: string
+  description: >
+    Verdict the monitor records on a node. ACCEPTED means the node was accepted,
+    FAILED that it failed, SETUP_NEEDED that it did not run because what it
+    needs isn't set up (it never satisfies a dependency), BLOCKED that it did
+    not run because a node it depends on failed or needs setup.
+  enum:
+    - ACCEPTED
+    - FAILED
+    - BLOCKED
+    - SETUP_NEEDED
+
+WorkItemTypeMonitorVerdictMeaning:
+  type: string
+  enum:
+    - SUCCESS
+    - FAILURE
+    - NEEDS_ATTENTION
+    - BLOCKED
+
+WorkItemTypeMonitorVerdict:
+  type: object
+  additionalProperties: false
+  required: [verdict, label, meaning]
+  properties:
+    verdict:
+      $ref: "#/WorkItemTypeMonitorNodeVerdict"
+    label:
+      type: string
+      minLength: 1
+      description: Word used for this verdict in rows and counts, e.g. "passed".
+    meaning:
+      $ref: "#/WorkItemTypeMonitorVerdictMeaning"
+    reportOutcome:
+      type: string
+      minLength: 1
+      description: >
+        The `outcome` value in the kind's result report that means this verdict.
+        Used to show an item's latest result before a run.
+
+WorkItemTypeMonitorResultReport:
+  type: object
+  additionalProperties: false
+  description: >
+    The report holding a node's detailed result, recorded on the node's Agent
+    Session and on its item. The monitor never reads it to accept a node;
+    screens link to it and show an item's latest `outcome`.
+  required: [reportType, label]
+  properties:
+    reportType:
+      $ref: "./reports.yaml#/ReportType"
+    label:
+      type: string
+      minLength: 1
+      description: Link text, e.g. "Test report".
+
+WorkItemTypeMonitorFixedAgentMode:
+  type: string
+  description: >
+    Platform-owned agent mode that every node of this kind launches.
+    Nodes of a fixed-mode kind do not store a coding session method.
+  enum:
+    - test_runner
+
+WorkItemTypeMonitorSetupSettingKey:
+  type: string
+  description: >
+    Platform-owned setup controls. Provider, model, effort and Fast mode are
+    individually declarable in the coordinator, reviewer, per-node and
+    run-wide apply-to-unstarted groups.
+  enum:
+    - coordinatorProvider
+    - coordinatorModel
+    - coordinatorEffort
+    - coordinatorFastMode
+    - review
+    - reviewerProvider
+    - reviewerModel
+    - reviewerEffort
+    - reviewerFastMode
+    - nodeMethod
+    - nodeProvider
+    - nodeModel
+    - nodeEffort
+    - nodeFastMode
+    - runMethod
+    - runProvider
+    - runModel
+    - runEffort
+    - runFastMode
+    - machine
+    - worktreeBranch
+    - guidance
+
+WorkItemTypeMonitorSetupSetting:
+  type: object
+  additionalProperties: false
+  required: [setting, required]
+  properties:
+    setting:
+      $ref: "#/WorkItemTypeMonitorSetupSettingKey"
+    required:
+      type: boolean
+      description: Whether setting resolution must produce a value.
+    default:
+      type: string
+      minLength: 1
+      description: >
+        Fixed initial value, if any. When omitted, the setting uses the
+        platform's contextual default, if available. Fast mode uses the
+        values "true" and "false", where supported by the runtime catalog.
+    allowedValues:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items:
+        type: string
+        minLength: 1
+      description: >
+        Optional restriction on the platform's available values for this
+        control. A fixed default must be among these values when supplied.
+        Node and run launch values also respect the kind's launch restrictions.
 
 WorkItemTypeMonitorKindStartPolicy:
   description: >
@@ -2213,7 +2433,7 @@ WorkItemTypeGraphRelationshipDeclaration:
     - targetEndpoint
   properties:
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     category:
       allOf:
         - $ref: "./agent-edges.yaml#/AgentEdgeCategory"
@@ -2292,7 +2512,7 @@ WorkItemTypeGraphSearchableMetaLinkTarget:
     - targetEntityTypes
   properties:
     edgeType:
-      $ref: "./agent-edges.yaml#/AgentEdgeType"
+      $ref: "./agent-edges.yaml#/AuthorableAgentEdgeType"
     targetEntityTypes:
       type: array
       items:
@@ -2524,6 +2744,72 @@ WorkItemTypeSummaryDto:
     projectId:
       $ref: "./common.yaml#/ProjectId"
       description: Project scope in which this effective definition was resolved.
+    effectiveSource:
+      $ref: "#/WorkItemTypeEffectiveSource"
+
+WorkItemTypeListingDefinitionDto:
+  type: object
+  additionalProperties: false
+  description: >
+    The part of a type definition needed to list, label and route types. It
+    omits content sections, agent guidance and writing standards; read the
+    type by key for the complete definition.
+  required:
+    - key
+    - name
+    - role
+    - statuses
+  properties:
+    key:
+      type: string
+    name:
+      type: string
+    role:
+      $ref: "#/WorkItemTypeRole"
+    iconKey:
+      $ref: "#/WorkItemIconKey"
+    colorKey:
+      $ref: "#/WorkItemColorKey"
+    description:
+      type: string
+      nullable: true
+    statuses:
+      type: array
+      items:
+        $ref: "#/WorkItemTypeStatus"
+    allowedParentTypes:
+      type: array
+      items:
+        $ref: "#/WorkItemTypeKey"
+    allowedParentEntityTypes:
+      type: array
+      items:
+        $ref: "./common.yaml#/EntityType"
+    tracking:
+      $ref: "#/WorkItemTypeTracking"
+    capabilities:
+      $ref: "#/WorkItemTypeCapabilities"
+
+WorkItemTypeListingDto:
+  type: object
+  additionalProperties: false
+  description: One project-effective type in the lightweight type listing.
+  required:
+    - id
+    - definition
+    - status
+    - projectId
+    - effectiveSource
+  properties:
+    id:
+      type: string
+      format: uuid
+    definition:
+      $ref: "#/WorkItemTypeListingDefinitionDto"
+    status:
+      $ref: "#/WorkItemTypeLifecycleStatus"
+    projectId:
+      $ref: "./common.yaml#/ProjectId"
     effectiveSource:
       $ref: "#/WorkItemTypeEffectiveSource"
 

@@ -158,6 +158,7 @@ ReportType:
     - COMPETITIVE_ANALYSIS
     - SESSION_MONITOR_DEFERRAL
     - MONITOR_NODE_RESULT
+    - TEST_REPORT
     - EVAL_RUN
     - EVAL_ATTEMPT
     - EVAL_HUMAN_REVIEW
@@ -1214,14 +1215,40 @@ CommitReportPayload:
               implementReportIds:
                 type: array
                 uniqueItems: true
-                description: Previously unclaimed IMPLEMENT reports from this Run and Service. Absent on historical reports.
+                description: >-
+                  The change records (IMPLEMENT reports) this commit includes. A session commit lists the Run's
+                  previously unclaimed records for the Service; a Changes page commit lists the records its agent
+                  reported. Absent on historical reports.
                 items:
                   type: string
                   format: uuid
               requestId:
                 type: string
                 format: uuid
-                description: The scoped commit request (`CommitTargetScope.requestId`) that produced this commit. Absent for unscoped commits.
+                description: The Changes page commit request (`ChangesCommitRequest.requestId`) that produced this entry. Absent for session commits.
+              origin:
+                type: string
+                enum: [created, existing]
+                description: >-
+                  `created` for a commit made by this run; `existing` when this entry only links change records to a
+                  commit that was already in the branch's history, which Hey Hey did not make. Absent means created.
+              subject:
+                type: string
+                description: First line of the commit message, read from git.
+              taskIds:
+                type: array
+                uniqueItems: true
+                description: Tasks named by `Task Id <id>` lines in the commit message. Absent when none.
+                items:
+                  type: string
+                  format: uuid
+              agentSessionIds:
+                type: array
+                uniqueItems: true
+                description: Agent sessions named by `Agent Session Id <id>` lines in the commit message. Absent when none.
+                items:
+                  type: string
+                  format: uuid
               service:
                 type: string
                 description: Session service id of the repository this commit landed in.
@@ -2044,7 +2071,7 @@ ReviewReportCheckLeftForUser:
     key:
       type: string
       maxLength: 64
-      pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+      pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
       description: Short stable name of the check.
     check:
       type: string
@@ -2057,9 +2084,41 @@ ReviewReportCheckLeftForUser:
       pattern: '\S'
       description: What the user can do to verify it.
 
+ReviewReportPlacement:
+  type: object
+  additionalProperties: false
+  minProperties: 1
+  description: >
+    Where this fits: where the reviewed work sits in the project, explained
+    without judging it. Each line is a few sentences of Markdown that may
+    mention entities as @[type:id|title]. Results, findings and questions
+    never belong here. A line is omitted when the project records nothing for
+    it; nothing is guessed.
+  properties:
+    goal:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: What the session set out to do. Only when the session has no originating task.
+    plan:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The Plan and stage the work belongs to with the stage's position, what the stage delivers and what this work makes possible for later stages.
+    feature:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The Feature the work belongs to and the requirements it helps deliver.
+    connectsTo:
+      type: string
+      minLength: 1
+      pattern: '\S'
+      description: The other Features, Services or Contracts the change touches or hands on to.
+
 ReviewReportPayloadV4:
   description: >
-    The result of a Review: its task and criteria checks, a check of each
+    The result of a Review: where the reviewed work fits, its task and criteria checks, a check of each
     Feature requirement the task is cited as fulfilling, demonstrated defects
     rated by behavior mismatch, frequency and product impact, and unrated
     questions, with no overall verdict or combined severity. Set schemaVersion
@@ -2080,6 +2139,11 @@ ReviewReportPayloadV4:
         reportType:
           type: string
           enum: [REVIEW]
+        placement:
+          $ref: "#/ReviewReportPlacement"
+          description: >
+            Where this fits, shown above the assessment. Review always saves
+            it; reports saved before it existed omit it.
         assessment:
           $ref: "#/ReviewReportRequirementAssessment"
         findings:
@@ -2351,8 +2415,8 @@ FeatureSyncDecisionReportPayloadV2:
   description: >
     Independent ordered decisions for new asks. The report is the sole structured
     presentation; chat references it without repeating choices. Set schemaVersion
-    to 2 on the envelope, never inside the payload. A selection is an ordinary
-    response, not proposal approval or a workflow action.
+    to 2 on the envelope, never inside the payload. Answering it records a
+    DecisionReportAnswer, which never approves a proposal.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -2497,9 +2561,13 @@ MonitorNodeResultOutcome:
   enum:
     - ACCEPTED
     - FAILED
+    - SETUP_NEEDED
   description: >
-    The normalized verdict on one monitor node: accept it, or fail it. Only
-    ACCEPTED makes the node done under a normalized-result monitor kind.
+    The normalized verdict on one monitor node: accept it, fail it, or record
+    that it could not run because what it needs isn't set up. Only ACCEPTED
+    makes the node done under a normalized-result monitor kind; SETUP_NEEDED
+    carries a reason the same way FAILED does and never satisfies a
+    dependency.
 
 MonitorNodeResultReportPayload:
   description: >
@@ -2533,8 +2601,107 @@ MonitorNodeResultReportPayload:
           type: string
           minLength: 1
           description: >
-            Why the node was accepted or failed. A failure's reason is shown
-            when the monitor halts.
+            Why the node was accepted, failed or needs setup. A failure's or
+            setup-needed reason is shown on the node's row.
+
+TestReportPayload:
+  description: The observed result of one run of one version of a requirement Test.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      additionalProperties: false
+      required:
+        [
+          reportType,
+          testId,
+          testVersion,
+          requirements,
+          guidance,
+          target,
+          steps,
+          outcome,
+          failureReason,
+          evidence,
+        ]
+      properties:
+        freshness:
+          $ref: "./test-items.yaml#/TestRunFreshness"
+        ranAnyway:
+          type: boolean
+        script:
+          type: object
+          additionalProperties: false
+          required: [path, commit, testVersion, wordingFingerprint]
+          properties:
+            path: { type: string }
+            commit: { type: string }
+            testVersion: { type: string }
+            wordingFingerprint: { type: string }
+        reportType:
+          type: string
+          enum: [TEST_REPORT]
+        testId:
+          type: string
+          format: uuid
+        testVersion:
+          type: string
+          format: date-time
+          description: The last-updated timestamp of the Test read at run start.
+        requirements:
+          type: array
+          items:
+            $ref: "./test-items.yaml#/TestRequirementCitation"
+        guidance:
+          type: string
+          nullable: true
+        target:
+          type: string
+          minLength: 1
+          nullable: true
+          description: What the runner observed it ran against, or null when no target was reached.
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, outcome, detail]
+            properties:
+              name:
+                type: string
+                minLength: 1
+              outcome:
+                type: string
+                enum: [PASSED, FAILED, NOT_RUN]
+              detail:
+                type: string
+                minLength: 1
+        outcome:
+          type: string
+          enum: [PASSED, FAILED, SETUP_NEEDED]
+          description: >
+            PASSED and FAILED mean the Test ran. SETUP_NEEDED means it could
+            not run because tests for what it checks are not set up yet; it is
+            never a pass.
+        failureReason:
+          type: string
+          minLength: 1
+          nullable: true
+          description: >
+            Why the run failed, or for SETUP_NEEDED what setup is missing.
+            Null only when the run passed.
+        evidence:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, url]
+            properties:
+              label:
+                type: string
+                minLength: 1
+              url:
+                type: string
+                format: uri
 
 FeatureSyncHandoffReportNote:
   type: object
@@ -2858,6 +3025,7 @@ ReportPayload:
     - $ref: "#/DecisionNeededReportPayload"
     - $ref: "#/SessionMonitorDeferralReportPayload"
     - $ref: "#/MonitorNodeResultReportPayload"
+    - $ref: "#/TestReportPayload"
     - $ref: "#/PhaseGroundingReportPayload"
     - $ref: "#/ValidationWalkthroughReportPayload"
     - $ref: "#/FeatureTreeAnalysisReportPayload"
@@ -2889,6 +3057,7 @@ ReportPayload:
       DECISION_NEEDED: "#/DecisionNeededReportPayload"
       SESSION_MONITOR_DEFERRAL: "#/SessionMonitorDeferralReportPayload"
       MONITOR_NODE_RESULT: "#/MonitorNodeResultReportPayload"
+      TEST_REPORT: "#/TestReportPayload"
       PHASE_GROUNDING: "#/PhaseGroundingReportPayload"
       VALIDATION_WALKTHROUGH: "#/ValidationWalkthroughReportPayload"
       FEATURE_TREE_ANALYSIS: "#/FeatureTreeAnalysisReportPayload"
@@ -2919,6 +3088,7 @@ OtherReportPayload:
     - $ref: "#/DecisionNeededReportPayload"
     - $ref: "#/SessionMonitorDeferralReportPayload"
     - $ref: "#/MonitorNodeResultReportPayload"
+    - $ref: "#/TestReportPayload"
     - $ref: "#/PhaseGroundingReportPayload"
     - $ref: "#/ValidationWalkthroughReportPayload"
     - $ref: "#/FeatureTreeAnalysisReportPayload"
@@ -3092,6 +3262,7 @@ CreateReportDtoOther:
               COMPETITIVE_ANALYSIS,
               SESSION_MONITOR_DEFERRAL,
               MONITOR_NODE_RESULT,
+              TEST_REPORT,
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
@@ -3227,6 +3398,24 @@ UpdateReportDtoFeatureSyncDecisionV2:
         schemaVersion:
           type: integer
           enum: [2]
+
+TaskReportChainEntryDto:
+  type: object
+  required: [id, reportType, audience, createdAt, summary]
+  properties:
+    id:
+      type: string
+      format: uuid
+    reportType:
+      $ref: "#/ReportType"
+    audience:
+      $ref: "#/ReportAudience"
+    createdAt:
+      type: string
+      format: date-time
+    summary:
+      type: string
+      description: The report's handoff summary, or an empty string when its payload has none.
 
 ReportDto:
   type: object
@@ -3436,6 +3625,7 @@ ReportDtoOther:
               COMPETITIVE_ANALYSIS,
               SESSION_MONITOR_DEFERRAL,
               MONITOR_NODE_RESULT,
+              TEST_REPORT,
               EVAL_RUN,
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
@@ -3804,7 +3994,7 @@ ChangeWalkthroughFlowStep:
     role:
       type: string
       minLength: 1
-      description: 'The job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why.'
+      description: "The job this class, method or utility does in the system: what gives it input, what it does with it, what it hands on to, and why."
     bridgeBefore:
       type: string
       minLength: 1
@@ -3817,6 +4007,17 @@ ChangeWalkthroughFlowStep:
       description: Diagram Elements the part belongs to, set only when a recorded project link (the originating task, the part's Service or Contracts, Contract participation, or FULFILLED_BY) leads to the element. Empty or omitted when no link exists; never guessed from names. Elements that no longer resolve are omitted when the report is shown.
       items:
         $ref: "#/ChangeWalkthroughDiagramElementRef"
+    designRefs:
+      type: array
+      description: Readable Mockups or whole Diagrams selected to explain this step.
+      items:
+        $ref: "#/ChangeWalkthroughWorkItemRef"
+    recentTaskRefs:
+      type: array
+      maxItems: 3
+      description: Completed Tasks selected from the step's verified Diagram Elements.
+      items:
+        $ref: "#/ChangeWalkthroughWorkItemRef"
     whatChanged:
       type: string
       minLength: 1
@@ -3831,6 +4032,13 @@ ChangeWalkthroughFlowStep:
       type: string
       minLength: 1
       description: The observable behavior this step's change produces.
+ChangeWalkthroughWorkItemRef:
+  type: object
+  required: [workItemId]
+  properties:
+    workItemId:
+      type: string
+      format: uuid
 ChangeWalkthroughSupportingChange:
   type: object
   required: [title, explanation]
@@ -3891,7 +4099,7 @@ ChangeWalkthroughReportPayloadV2:
           enum: [CHANGE_WALKTHROUGH]
         summary:
           type: string
-          description: One sentence on what the Run set out to do. Takes precedence over the shared 50-100 word handoff guidance; do not put outcomes, decisions or the steps here.
+          description: A few sentences on what the Run set out to do and where that work fits (its Plan stage or Feature requirements and the neighbouring parts it connects to), only as far as the project records them. Earlier reports hold one sentence on the goal. Takes precedence over the shared 50-100 word handoff guidance; do not put outcomes, decisions or the steps here.
         targetRunId:
           type: string
           format: uuid
@@ -4101,6 +4309,12 @@ ChangeRecordCommit:
       type: string
     branch:
       type: string
+    origin:
+      type: string
+      enum: [created, existing]
+      description: >-
+        `existing` when the record was linked to a commit already in the branch's history, which shows as
+        committed outside Hey Hey. Absent means the commit was made through Hey Hey.
 ProjectChangesPage:
   type: object
   required: [records, hasMore]
@@ -4134,126 +4348,183 @@ ProjectChangePlace:
     recordCount:
       type: integer
       minimum: 0
-ProjectChangeCommitTarget:
+ChangesCommitRequest:
   type: object
   additionalProperties: false
+  required: [requestId, serviceId, place]
   description: >-
-    One session and Service with uncommitted change records. A commit takes
-    the whole pending file set of the pair, so `pendingPlace` and the file
-    count cover every uncommitted record of the pair, not only the records
-    the filters matched.
-  required:
-    - agentSessionId
-    - serviceId
-    - serviceName
-    - subject
-    - title
-    - machineId
-    - provider
-    - providerRunId
-    - conversationId
-    - fileCount
-    - implementReportIds
-    - pendingPlace
-    - activePlace
+    One Changes page commit request: the Service and the checkout (main folder or worktree on a branch) whose
+    changed, staged and untracked files the commit agent commits, on the machine the session is bound to.
   properties:
-    agentSessionId:
+    requestId:
       type: string
       format: uuid
+      description: Chosen by the requester. Stamped on every COMMIT entry and on the final notice this request produces.
+    serviceId:
+      type: string
+      format: uuid
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+      description: >-
+        The checkout to commit. A null branch on the main folder accepts whichever branch is checked out there.
+        The run stops without changing anything when git reports a different place.
+    instructions:
+      type: string
+      maxLength: 4000
+      description: Optional guidance that may change grouping, which files are included, and messages.
+
+ProjectChangeCommitPlace:
+  type: object
+  additionalProperties: false
+  required: [serviceId, serviceName, place, uncommittedRecordCount, sessionCount]
+  description: One checkout a Changes page commit can run in, with the uncommitted change records recorded there.
+  properties:
     serviceId:
       type: string
       format: uuid
     serviceName:
       type: string
-    subject:
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+    uncommittedRecordCount:
+      type: integer
+      minimum: 0
+    sessionCount:
+      type: integer
+      minimum: 0
+      description: Distinct agent sessions among those records.
+
+ProjectChangeCommitPlaces:
+  type: object
+  required: [places]
+  properties:
+    places:
+      type: array
+      description: >-
+        Places with uncommitted change records made by sessions on the machine, newest activity first. Services
+        bound on the machine without such records are not listed; their main folder can still be committed.
+      items:
+        $ref: "#/ProjectChangeCommitPlace"
+
+ProjectChangeCommitEntityRef:
+  type: object
+  additionalProperties: false
+  required: [id]
+  properties:
+    id:
       type: string
-      enum: [TASK, CONVERSATION]
-      description: TASK for a coding session on a task; CONVERSATION for an Entity Conversation.
+      format: uuid
     title:
       type: string
       nullable: true
-      description: >-
-        The task name, or the conversation name. Null when an Entity
-        Conversation has no name.
-    machineId:
-      type: string
-      format: uuid
-      nullable: true
-      description: Machine that ran the session. Null when it was not recorded.
-    provider:
-      type: string
-      nullable: true
-    providerRunId:
-      type: string
-      description: Provider session bound to the Run, or the session id when none is bound.
-    conversationId:
-      type: string
-      format: uuid
-      nullable: true
-    fileCount:
-      type: integer
-      minimum: 0
-      description: Distinct files across the pair's uncommitted records.
-    implementReportIds:
-      type: array
-      description: Every uncommitted change record of the pair.
-      items:
-        type: string
-        format: uuid
-    pendingPlace:
-      $ref: "#/ProjectChangeCommitPendingPlace"
-    activePlace:
-      allOf:
-        - $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
-      nullable: true
-      description: Where the Service works in the session now. Null when not recorded.
+      description: Null when the task or session is not readable in this project.
 
-ProjectChangeCommitPendingPlace:
+ProjectChangeCommitRequestCommit:
   type: object
   additionalProperties: false
-  required: [status]
-  description: >-
-    The place saved with the pair's pending edits. `unknown` when any pending
-    edit has no saved place; `mixed` when they span more than one place.
+  required: [reportId, hash, branch, origin, implementReportIds, tasks, agentSessions]
   properties:
-    status:
+    reportId:
       type: string
-      enum: [recorded, unknown, mixed]
-    place:
-      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
-
-ProjectChangeCommitTargets:
-  type: object
-  required: [targets, hasMore]
-  properties:
-    targets:
-      type: array
-      items:
-        $ref: "#/ProjectChangeCommitTarget"
-    hasMore:
-      type: boolean
-      description: True when more pairs match than were returned.
-
-ProjectChangeCommitOutcome:
-  type: object
-  additionalProperties: false
-  required: [status]
-  description: >-
-    What happened to one commit request, matched by its request id only.
-    `committed` once a COMMIT report records a hash for the Service stamped
-    with the request id; `skipped`, `changed` or `failed` once the session
-    posts a commit outcome notice for the request id and Service; `pending`
-    until either.
-  properties:
-    status:
-      type: string
-      enum: [pending, committed, skipped, changed, failed]
+      format: uuid
     hash:
       type: string
     branch:
       type: string
+    origin:
+      type: string
+      enum: [created, existing]
+    subject:
+      type: string
+    implementReportIds:
+      type: array
+      items:
+        type: string
+        format: uuid
+    tasks:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitEntityRef"
+    agentSessions:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitEntityRef"
+
+ProjectChangeCommitRequest:
+  type: object
+  additionalProperties: false
+  required:
+    - requestId
+    - agentSessionId
+    - machineId
+    - serviceId
+    - serviceName
+    - place
+    - provider
+    - model
+    - createdAt
+    - status
+    - commits
+    - leftUncommitted
+  description: >-
+    One Changes page commit request and its current result. `running` while its session has not settled and no
+    final notice exists; `done` on a completed notice; `failed` on a failed notice, or when the session settled
+    or never started without one.
+  properties:
+    requestId:
+      type: string
+      format: uuid
+    agentSessionId:
+      type: string
+      format: uuid
+    machineId:
+      type: string
+      format: uuid
+      nullable: true
+    serviceId:
+      type: string
+      format: uuid
+    serviceName:
+      type: string
+    place:
+      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
+    instructions:
+      type: string
+    provider:
+      type: string
+    model:
+      type: string
+    effort:
+      type: string
+    fastMode:
+      type: boolean
+    createdAt:
+      type: string
+      format: date-time
+    status:
+      type: string
+      enum: [running, done, failed]
     reason:
       type: string
+      description: Why a failed request failed.
+    commits:
+      type: array
+      description: Commits made, and records linked to existing commits, so far.
+      items:
+        $ref: "#/ProjectChangeCommitRequestCommit"
+    leftUncommitted:
+      type: array
+      items:
+        $ref: "./conversations.yaml#/CommitLeftUncommittedItem"
+
+ProjectChangeCommitRequests:
+  type: object
+  required: [requests]
+  properties:
+    requests:
+      type: array
+      items:
+        $ref: "#/ProjectChangeCommitRequest"
 
 ProjectChangePlaces:
   type: object

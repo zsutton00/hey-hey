@@ -43,6 +43,7 @@ import {
   type ProjectResponseDto,
   type TaskResponseDto,
   type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 import {
   CapsuleAction,
@@ -167,9 +168,13 @@ export interface FeaturePageViewProps {
   task: TaskResponseDto;
   featureAncestors: BreadcrumbFeatureAncestor[];
   workItemTypeDefinition?: WorkItemTypeDefinitionDto;
-  activeChildTypeDefinition?: WorkItemTypeDefinitionDto;
+  activeChildTypeDefinition?: WorkItemTypeListingDefinitionDto;
+  newChildSectionSelection: WorkItemSectionSelection;
   workItemSectionSelection: WorkItemSectionSelection;
-  activeWorkItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  activeWorkItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
   allowedChildTypes: readonly string[];
   children: TaskResponseDto[];
   taskListPaging: FeatureTaskListPagingState;
@@ -241,6 +246,7 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
   featureAncestors,
   workItemTypeDefinition,
   activeChildTypeDefinition,
+  newChildSectionSelection,
   workItemSectionSelection,
   activeWorkItemTypeDefinitions,
   allowedChildTypes,
@@ -1056,15 +1062,7 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
                 onSubmit={onSubmitNewTask}
                 isLoading={isCreatingChildTask}
                 initiativeId=""
-                sectionSelection={
-                  activeChildTypeKey && selectedChildTypeDefinition
-                    ? {
-                        status: "resolved",
-                        typeKey: activeChildTypeKey,
-                        sections: selectedChildTypeDefinition.sections,
-                      }
-                    : { status: "unavailable", reason: "unresolved" }
-                }
+                sectionSelection={newChildSectionSelection}
               />
 
               <NewFeatureModal

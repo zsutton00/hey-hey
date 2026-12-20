@@ -13,11 +13,11 @@ export function OpenItemsTriageAction({
   const { t } = useTranslation();
   const modal = useModal();
   return (
-    <Tooltip title={t("triage.open", "Triage Open Items")}>
+    <Tooltip title={t("triage.open", "Open Items Cleanup")}>
       <IconButton
         size="small"
         data-testid="open-items-triage-action"
-        aria-label={t("triage.open", "Triage Open Items")}
+        aria-label={t("triage.open", "Open Items Cleanup")}
         disabled={!modal}
         onClick={(event) => {
           event.stopPropagation();

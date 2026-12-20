@@ -443,12 +443,17 @@ describe('starting instructions and worktrees', () => {
       'free_form',
       'implement',
       'project_mode',
+      'test_runner',
       'verify_feature',
     ]);
     for (const handler of offering) {
       expect(handler.submissionTools).toContain(requestAgentSessionWorktreeAttachTool);
       // Verify Feature borrows the conversation's tools and edits no repository.
       if (handler.id === 'verify_feature') {
+        continue;
+      }
+      // A Test run's prompt needs a prepared run; test-run-services.test.ts checks it.
+      if (handler.id === 'test_runner') {
         continue;
       }
       expect(handler.buildPrompt({ ...payload, promptType: handler.promptType })).toContain(

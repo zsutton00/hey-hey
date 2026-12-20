@@ -39,4 +39,45 @@ describe("shouldShowForm — interstitial narration", () => {
   it("renders a completed interstitial row even with no user reply", () => {
     expect(shouldShowForm(interstitialMessage)).toBe(true);
   });
+
+  it("renders a completed test setup card after an out-of-band answer", () => {
+    const setupMessage: ConversationMessage = {
+      ...interstitialMessage,
+      message: {
+        ...interstitialMessage.message,
+        type: MessageType.System,
+        data: {
+          type: "QUESTIONS",
+          response: "Where do tests for Billing API live?",
+          uiElements: [
+            {
+              id: "requirement-test-setup:request",
+              type: "requirement_test_setup",
+              label: "Test setup",
+              payload: {
+                requestId: "requirement-test-setup:request",
+                sessionId: "provider-session",
+                agentType: "codex",
+                idempotencyToken: "answer-token",
+                testedService: {
+                  id: "c471c171-e254-4233-84e1-7ddccaae8a55",
+                  name: "Billing API",
+                },
+                services: [
+                  {
+                    id: "c471c171-e254-4233-84e1-7ddccaae8a55",
+                    name: "Billing API",
+                  },
+                ],
+                answer: { choice: "skipped" },
+              },
+            },
+          ],
+        },
+        responses: [],
+      },
+    };
+
+    expect(shouldShowForm(setupMessage)).toBe(true);
+  });
 });

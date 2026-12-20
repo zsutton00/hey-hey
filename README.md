@@ -31,7 +31,7 @@ heyhey local
       Agent sessions, a secure relay for mobile devices, custom agent modes (skills backed by the knowledge graph), and integrated review and commit subagents.
     </td>
     <td width="50%">
-      <a href="docs/session.png"><img src="docs/session.png" alt="An agent conversation inside a Hey Hey project. The question mentions a UX flow, a mockup appears inline with its description, and the agent's answer follows in the same thread."></a>
+      <a href="docs/session.png"><img src="docs/session.png" alt="An agent conversation inside a Hey Hey project. The question mentions a user flow, a mockup appears inline with its description, and the agent's answer follows in the same thread."></a>
     </td>
   </tr>
   <tr>
@@ -87,8 +87,8 @@ Diagrams, design docs, plans, decisions, contracts, and mockups are first-class 
       <a href="docs/plans.png"><img src="docs/plans.png" alt="A plan in Hey Hey: tasks arranged in dependency order, each showing its status and what it is waiting on."></a>
     </td>
     <td width="33%" valign="top">
-      <h3>Mockups and UX flows</h3>
-      <a href="docs/ux-flow.png"><img src="docs/ux-flow.png" alt="A UX flow in Hey Hey for the local install journey: terminal and browser screens connected by the steps between them."></a>
+      <h3>Mockups and user flows</h3>
+      <a href="docs/ux-flow.png"><img src="docs/ux-flow.png" alt="A user flow in Hey Hey for the local install journey: terminal and browser screens connected by the steps between them."></a>
     </td>
     <td width="33%" valign="top">
       <h3>Agent Modes</h3>

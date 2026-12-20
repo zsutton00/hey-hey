@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { useEffect, useMemo, useState, type FC } from "react";
 import {
+  AgentEdgeType,
   ProposalAction,
   ProposalEdgeTargetType,
   ProposalStatus,
@@ -47,10 +48,13 @@ import { useWorkItemGraphProposalReview } from "./useWorkItemGraphProposalReview
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { ProposalTitle } from "./ProposalTitle";
 import { getProposalDisplayTitle } from "./getProposalDisplayTitle";
-import { staticProposalTypePresentation } from "./proposalHeaderType";
+import {
+  resolveWorkItemTypePresentation,
+  staticProposalTypePresentation,
+} from "./proposalHeaderType";
 import type { DiffViewMode } from "../SuggestedContent";
 import { WorkItemGraphChangeSummary } from "./WorkItemGraphChangeSummary";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { getCreatedGraphRootType, isPlaceholderEntityId } from "./types";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
@@ -709,7 +713,7 @@ export const WorkItemGraphProposalRenderer: FC<
   diffDefaultViewMode,
 }) => {
   const published = status.state === "applied";
-  const registry = useWorkItemTypes(organizationId, { projectId });
+  const registry = useWorkItemTypeDefinitions(organizationId, { projectId });
   const existingRootId =
     proposal.updates.root.refType === "existing"
       ? proposal.updates.root.id
@@ -734,6 +738,13 @@ export const WorkItemGraphProposalRenderer: FC<
     !published && reviewState.kind === "ready"
       ? reviewState.projection
       : undefined;
+  const testingOperations = proposal.updates.operations.filter(
+    (operation) =>
+      "edgeType" in operation && operation.edgeType === AgentEdgeType.TestedBy,
+  );
+  const testingOnly =
+    testingOperations.length > 0 &&
+    testingOperations.length === proposal.updates.operations.length;
   const directEntityLinks = useMemo(
     () =>
       getProposalElementEntityLinks({
@@ -773,17 +784,17 @@ export const WorkItemGraphProposalRenderer: FC<
   );
   const graphAuthorized =
     rootTypeDefinition?.capabilities?.graph?.rendererKey === "work-item-graph";
-  const authorityAvailable = graphAuthorized && !registry.error;
+  const authorityAvailable =
+    testingOnly || (graphAuthorized && !registry.error);
   const authorityLoading =
     !published &&
+    !testingOnly &&
     (registry.isLoading ||
       (!registry.error &&
         !rootTypeKey &&
         (reviewState.kind === "validating" || existingRoot.isLoading)));
   const authorityUnavailable =
-    !published &&
-    !authorityLoading &&
-    (Boolean(registry.error) || !graphAuthorized);
+    !published && !authorityLoading && !authorityAvailable;
   const {
     entities: externalEntities,
     isLoading: externalEntitiesLoading,
@@ -791,7 +802,7 @@ export const WorkItemGraphProposalRenderer: FC<
   } = useExternalGraphEntityResolution({
     organizationId,
     projectId,
-    projection,
+    projection: testingOnly ? undefined : projection,
   });
   const resolvedProjection = useMemo<WorkItemGraphDraftProjection | undefined>(
     () =>
@@ -820,7 +831,7 @@ export const WorkItemGraphProposalRenderer: FC<
     disabled ||
     !authorityAvailable ||
     reviewState.kind !== "ready" ||
-    externalEntitiesLoading ||
+    (!testingOnly && externalEntitiesLoading) ||
     materializationActive ||
     status.state === "applying";
 
@@ -834,8 +845,12 @@ export const WorkItemGraphProposalRenderer: FC<
             existingRoot.workItem?.name?.trim() ||
             getProposalDisplayTitle(proposal)
           }
-          typePresentation={staticProposalTypePresentation("Graph Change Set")}
-          hideTypeChip={overrides?.hideTypeChip}
+          typePresentation={
+            rootTypeKey
+              ? resolveWorkItemTypePresentation(rootTypeKey, rootTypeDefinition)
+              : staticProposalTypePresentation("Diagram")
+          }
+          hideTypeChip={overrides?.hideTypeChip || !rootTypeKey}
           titleSx={
             overrides?.titleFontSize
               ? { fontSize: overrides.titleFontSize }
@@ -843,7 +858,7 @@ export const WorkItemGraphProposalRenderer: FC<
           }
         />
       )}
-      {published ? (
+      {published && !testingOnly ? (
         <PublishedWorkItemGraph
           proposal={proposal}
           organizationId={organizationId}
@@ -930,33 +945,73 @@ export const WorkItemGraphProposalRenderer: FC<
               </Stack>
             </Alert>
           ) : null}
-          <ProjectedWorkItemGraph
-            organizationId={organizationId}
-            projectId={projectId}
-            rootId={
-              proposal.updates.root.refType === "existing"
-                ? proposal.updates.root.id
-                : undefined
-            }
-            projection={resolvedProjection}
-            createdElements={createdElements}
-            diffElements={diffElements}
-            presentationState={presentationState}
-            directEntityLinks={directEntityLinks}
-          />
-          <ReviewSummaryWithBaseline
-            organizationId={organizationId}
-            projectId={projectId}
-            rootId={
-              proposal.updates.root.refType === "existing"
-                ? proposal.updates.root.id
-                : undefined
-            }
-            operations={proposal.updates.operations}
-            projection={reviewState.projection}
-            externalEntities={externalEntities}
-            diffDefaultViewMode={diffDefaultViewMode}
-          />
+          {testingOnly ? (
+            reviewState.projection.incidentRelationships
+              .filter((edge) => edge.edgeType === AgentEdgeType.TestedBy)
+              .map((edge) => {
+                const operation = testingOperations.find(
+                  (operation) =>
+                    "ref" in operation &&
+                    graphIdentityKey(operation.ref) ===
+                      graphIdentityKey(edge.identity),
+                );
+                const labels = reviewState.projection.identityLabels;
+                return (
+                  <Stack
+                    key={graphIdentityKey(edge.identity)}
+                    data-testid="testing-relationship-proposal-change"
+                  >
+                    <Typography variant="subtitle2">
+                      {operation?.op === "relationship.delete"
+                        ? "Remove testing relationship"
+                        : operation?.op === "relationship.update"
+                          ? "Edit testing relationship"
+                          : "Add testing relationship"}
+                    </Typography>
+                    <Typography>
+                      {labels?.[graphIdentityKey(edge.source)] ??
+                        "Service unavailable"}
+                      {" is tested by "}
+                      {labels?.[graphIdentityKey(edge.target)] ??
+                        "Service unavailable"}
+                    </Typography>
+                    <Typography sx={{ whiteSpace: "pre-wrap" }}>
+                      {edge.reasoning}
+                    </Typography>
+                  </Stack>
+                );
+              })
+          ) : (
+            <>
+              <ProjectedWorkItemGraph
+                organizationId={organizationId}
+                projectId={projectId}
+                rootId={
+                  proposal.updates.root.refType === "existing"
+                    ? proposal.updates.root.id
+                    : undefined
+                }
+                projection={resolvedProjection}
+                createdElements={createdElements}
+                diffElements={diffElements}
+                presentationState={presentationState}
+                directEntityLinks={directEntityLinks}
+              />
+              <ReviewSummaryWithBaseline
+                organizationId={organizationId}
+                projectId={projectId}
+                rootId={
+                  proposal.updates.root.refType === "existing"
+                    ? proposal.updates.root.id
+                    : undefined
+                }
+                operations={proposal.updates.operations}
+                projection={reviewState.projection}
+                externalEntities={externalEntities}
+                diffDefaultViewMode={diffDefaultViewMode}
+              />
+            </>
+          )}
         </Stack>
       ) : null}
       {!published && authorityAvailable && reviewState.kind === "invalid" ? (

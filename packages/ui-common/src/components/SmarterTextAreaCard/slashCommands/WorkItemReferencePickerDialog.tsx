@@ -15,7 +15,7 @@ import {
   OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortByEnum,
   OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortOrderEnum,
   type WorkItemReferenceDto,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
   type WorkItemTypeEffectiveSource,
 } from "../../../api";
 import { usePreviewHost } from "../../../contexts/PreviewHostContext";
@@ -79,11 +79,12 @@ const useDebouncedValue = (value: string): string => {
 interface WorkItemReferencePickerDialogProps {
   organizationId: string;
   projectId: string;
-  definition: WorkItemTypeDefinitionDto;
+  definition: WorkItemTypeListingDefinitionDto;
   effectiveSource?: WorkItemTypeEffectiveSource;
   onClose: () => void;
   onSelect: (reference: WorkItemReferenceDto) => void;
   onCreate?: () => void;
+  excludedIds?: ReadonlySet<string>;
 }
 
 export const WorkItemReferencePickerDialog: React.FC<
@@ -96,6 +97,7 @@ export const WorkItemReferencePickerDialog: React.FC<
   onClose,
   onSelect,
   onCreate,
+  excludedIds,
 }) => {
   const previewHost = usePreviewHost();
   const [filter, setFilter] = useState("");
@@ -113,7 +115,9 @@ export const WorkItemReferencePickerDialog: React.FC<
     ...resolveSort(sort),
   });
   const responsePage = referenceState.page;
-  const references = responsePage?.items ?? [];
+  const references = (responsePage?.items ?? []).filter(
+    (item) => !excludedIds?.has(item.id),
+  );
   const rows: EntityCollectionPickerRow[] = references.map((reference) => ({
     entityId: reference.id,
     entityType: reference.type,

@@ -119,7 +119,8 @@ export type SessionMethod =
   | 'open'
   | 'design'
   | 'debug'
-  | 'quick';
+  | 'quick'
+  | 'author_tests';
 
 export type AgentSessionMethod = SessionMethod | 'validation';
 
@@ -248,11 +249,7 @@ export interface StartupPlanReviewResponse {
 }
 
 export type FinalAssessmentVerdict =
-  | 'completed'
-  | 'partiallyCompleted'
-  | 'blocked'
-  | 'notCompleted'
-  | 'unknown';
+  'completed' | 'partiallyCompleted' | 'blocked' | 'notCompleted' | 'unknown';
 
 export type FinalAssessmentSourceType = StartupSourceType | 'sessionOutput';
 
@@ -263,10 +260,7 @@ export interface FinalAssessmentSourceRef {
 
 export interface FinalAssessmentTargetRef<
   T extends 'task' | 'designDoc' | 'implementationHint' | 'evidenceItem' =
-    | 'task'
-    | 'designDoc'
-    | 'implementationHint'
-    | 'evidenceItem',
+    'task' | 'designDoc' | 'implementationHint' | 'evidenceItem',
 > {
   entityType: T;
   entityId: string;

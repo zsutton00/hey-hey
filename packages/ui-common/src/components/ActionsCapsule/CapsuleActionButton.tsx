@@ -2,7 +2,7 @@ import ClockIcon from "@mui/icons-material/AccessTime";
 import { Badge, Button, Tooltip, useMediaQuery, useTheme } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedbackSurface } from "./ActionFeedbackSurface";
-import { buttonColors } from "./capsuleActionButtonColors";
+import { buttonColors, quickAccessColor } from "./capsuleActionButtonColors";
 import {
   CAPSULE_CHIP_SIZE,
   CAPSULE_ICON_SIZE,
@@ -15,8 +15,8 @@ import { useGuidableTarget } from "../GuidedWalkthrough/useGuidableTarget";
 
 const actionIconStylesById: Record<string, React.CSSProperties> = {
   search: {
-    backgroundColor: "transparent",
-    border: "solid 1px currentColor",
+    backgroundColor: quickAccessColor,
+    color: "#212121",
   },
   "save-design-doc": {
     backgroundColor: "#2563EB",

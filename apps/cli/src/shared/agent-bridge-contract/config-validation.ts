@@ -59,6 +59,30 @@ const externalRecordConfigSchema = z
   })
   .strict();
 
+const changesCommitConfigSchema = z
+  .object({
+    type: z.literal('CHANGES_COMMIT'),
+    version: z.literal('v1'),
+    model: z.string().trim().min(1),
+    effort: z.string().min(1).optional(),
+    fastMode: z.boolean().optional(),
+    request: z
+      .object({
+        requestId: z.string().uuid(),
+        serviceId: z.string().uuid(),
+        place: z
+          .object({
+            kind: z.enum(['MAIN_FOLDER', 'WORKTREE']),
+            branch: z.string().min(1).nullable(),
+            worktreePath: z.string().min(1).optional(),
+          })
+          .strict(),
+        instructions: z.string().max(4000).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
 /** Validate the agent-session config carried by a signed start-run envelope. */
 export const isAgentSessionConfig = (value: unknown): boolean => {
   if (value === null) return true;
@@ -86,6 +110,10 @@ export const isAgentSessionConfig = (value: unknown): boolean => {
 
   if (value['type'] === 'EXTERNAL_RECORD_AGENT') {
     return externalRecordConfigSchema.safeParse(value).success;
+  }
+
+  if (value['type'] === 'CHANGES_COMMIT') {
+    return changesCommitConfigSchema.safeParse(value).success;
   }
 
   if (value['type'] === 'PROJECT_REPORT') {

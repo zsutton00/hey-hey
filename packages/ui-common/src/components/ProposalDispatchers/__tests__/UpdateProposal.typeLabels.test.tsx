@@ -25,23 +25,30 @@ vi.mock("../useEntityData", () => ({
   useEntityData: () => ({ entities, loading: false, error: null }),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypes: () => ({
-    workItemTypes: definitions.map((definition) => ({
-      definition,
-      status: "ACTIVE",
-      projectId: "project-1",
-    })),
-    isLoading: registryState.isLoading,
-    error: registryState.error,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypes: () => ({
+      workItemTypes: definitions.map((definition) => ({
+        definition,
+        status: "ACTIVE",
+        projectId: "project-1",
+      })),
+      isLoading: registryState.isLoading,
+      error: registryState.error,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../TaskUpdateRenderer", () => ({
   TaskUpdateRenderer: ({

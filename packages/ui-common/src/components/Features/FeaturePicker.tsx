@@ -36,6 +36,7 @@ import {
 } from "../../data/hooks/useFeatureHierarchy";
 import { useFeatureDocumentContent } from "../../data/hooks/useFeatureDocumentContent";
 import { getWorkItemSectionContent } from "../../utils/workItemSections";
+import { WithHoverPreview } from "../shared/WithHoverPreview";
 
 const FEATURE_TITLE_RESULT_LIMIT = 20;
 const EMPTY_FEATURE_IDS: string[] = [];
@@ -107,6 +108,7 @@ interface FeatureTreeNodeProps {
   projectId: string;
   exclusionSet: Set<string>;
   getFeatureHref?: FeatureHrefBuilder;
+  hoverPreview?: boolean;
 }
 
 const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
@@ -118,6 +120,7 @@ const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
   projectId,
   exclusionSet,
   getFeatureHref,
+  hoverPreview,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const { entries: metadata } = useFeatureDocumentContent(
@@ -144,68 +147,81 @@ const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
   );
   return (
     <Box>
-      <ListItemButton
-        data-testid="feature-picker-option"
-        data-feature-id={feature.id}
-        aria-disabled={!selected}
-        role="option"
-        aria-selected={selectedId === feature.id}
-        selected={selectedId === feature.id}
-        sx={{ pl: 1 + level * 2.5 }}
-        {...getLinkProps(getFeatureHref, feature.id, () => {
-          if (selected) onSelect(selected);
-        })}
-        dense
+      <WithHoverPreview
+        target={
+          hoverPreview
+            ? {
+                entityId: feature.id,
+                entityType: "task",
+                organizationId,
+                projectId,
+              }
+            : undefined
+        }
       >
-        <Box component="span" sx={{ mr: 0.5, width: 20 }}>
-          {node.children.length > 0 && (
-            <IconButton
-              size="small"
-              data-testid="feature-picker-expand"
-              data-feature-id={feature.id}
-              aria-label={`Drill into ${feature.name}`}
-              onClick={(event) => {
-                // The row can be a real link; expanding must not follow it.
-                event.preventDefault();
-                event.stopPropagation();
-                setExpanded((previous) => !previous);
-              }}
-              sx={{ p: 0.25 }}
-            >
-              <ChevronRightIcon
-                sx={{
-                  fontSize: 18,
-                  transform: expanded ? "rotate(90deg)" : "none",
+        <ListItemButton
+          data-testid="feature-picker-option"
+          data-feature-id={feature.id}
+          aria-disabled={!selected}
+          role="option"
+          aria-selected={selectedId === feature.id}
+          selected={selectedId === feature.id}
+          sx={{ pl: 1 + level * 2.5 }}
+          {...getLinkProps(getFeatureHref, feature.id, () => {
+            if (selected) onSelect(selected);
+          })}
+          dense
+        >
+          <Box component="span" sx={{ mr: 0.5, width: 20 }}>
+            {node.children.length > 0 && (
+              <IconButton
+                size="small"
+                data-testid="feature-picker-expand"
+                data-feature-id={feature.id}
+                aria-label={`Drill into ${feature.name}`}
+                onClick={(event) => {
+                  // The row can be a real link; expanding must not follow it.
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setExpanded((previous) => !previous);
                 }}
-              />
-            </IconButton>
-          )}
-        </Box>
-        <ListItemText
-          primary={feature.name}
-          primaryTypographyProps={{ variant: "body2" }}
-          secondaryTypographyProps={{
-            variant: "caption",
-            sx: {
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            },
-          }}
-          secondary={
-            !selected
-              ? metadata.get(feature.id)?.status === "error"
-                ? "Feature unavailable"
-                : "Loading feature…"
-              : description ||
-                (document?.status === "error"
-                  ? "Failed to load description"
-                  : document?.status === "ready"
-                    ? undefined
-                    : "Loading description…")
-          }
-        />
-      </ListItemButton>
+                sx={{ p: 0.25 }}
+              >
+                <ChevronRightIcon
+                  sx={{
+                    fontSize: 18,
+                    transform: expanded ? "rotate(90deg)" : "none",
+                  }}
+                />
+              </IconButton>
+            )}
+          </Box>
+          <ListItemText
+            primary={feature.name}
+            primaryTypographyProps={{ variant: "body2" }}
+            secondaryTypographyProps={{
+              variant: "caption",
+              sx: {
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              },
+            }}
+            secondary={
+              !selected
+                ? metadata.get(feature.id)?.status === "error"
+                  ? "Feature unavailable"
+                  : "Loading feature…"
+                : description ||
+                  (document?.status === "error"
+                    ? "Failed to load description"
+                    : document?.status === "ready"
+                      ? undefined
+                      : "Loading description…")
+            }
+          />
+        </ListItemButton>
+      </WithHoverPreview>
       <Collapse in={expanded} unmountOnExit>
         {children.map((child) => (
           <FeatureTreeNode
@@ -218,6 +234,7 @@ const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
             projectId={projectId}
             exclusionSet={exclusionSet}
             getFeatureHref={getFeatureHref}
+            hoverPreview={hoverPreview}
           />
         ))}
       </Collapse>
@@ -247,6 +264,8 @@ export interface FeaturePickerProps {
   inline?: boolean;
   /** When set, feature rows are real links to this href. */
   getFeatureHref?: FeatureHrefBuilder;
+  /** Shows the Entity Hover Preview on inline rows. */
+  hoverPreview?: boolean;
   value: string | null;
   onChange: (featureId: string | null, feature?: TaskResponseDto) => void;
 }
@@ -268,6 +287,7 @@ export const FeaturePicker: React.FC<FeaturePickerProps> = ({
   onClose,
   inline = false,
   getFeatureHref,
+  hoverPreview,
   value,
   onChange,
 }) => {
@@ -525,37 +545,50 @@ export const FeaturePicker: React.FC<FeaturePickerProps> = ({
               {normalizedSearchQuery ? (
                 searchResults.length > 0 ? (
                   searchResults.map((feature) => (
-                    <ListItemButton
+                    <WithHoverPreview
                       key={feature.id}
-                      role="option"
-                      disabled={!searchMetadata.get(feature.id)?.data}
-                      data-testid="feature-picker-search-option"
-                      data-feature-id={feature.id}
-                      aria-selected={value === feature.id}
-                      selected={value === feature.id}
-                      {...getLinkProps(getFeatureHref, feature.id, () => {
-                        const selected = searchMetadata.get(feature.id)?.data;
-                        if (selected) handleSelect(selected);
-                      })}
-                      dense
+                      target={
+                        hoverPreview
+                          ? {
+                              entityId: feature.id,
+                              entityType: "task",
+                              organizationId,
+                              projectId,
+                            }
+                          : undefined
+                      }
                     >
-                      <ListItemText
-                        primary={getDisplayName(feature)}
-                        secondary={getWorkItemSectionContent(
-                          searchDocuments.get(feature.id)?.data?.sections,
-                          "description",
-                        )}
-                        primaryTypographyProps={{ variant: "body2" }}
-                        secondaryTypographyProps={{
-                          variant: "caption",
-                          sx: {
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          },
-                        }}
-                      />
-                    </ListItemButton>
+                      <ListItemButton
+                        role="option"
+                        disabled={!searchMetadata.get(feature.id)?.data}
+                        data-testid="feature-picker-search-option"
+                        data-feature-id={feature.id}
+                        aria-selected={value === feature.id}
+                        selected={value === feature.id}
+                        {...getLinkProps(getFeatureHref, feature.id, () => {
+                          const selected = searchMetadata.get(feature.id)?.data;
+                          if (selected) handleSelect(selected);
+                        })}
+                        dense
+                      >
+                        <ListItemText
+                          primary={getDisplayName(feature)}
+                          secondary={getWorkItemSectionContent(
+                            searchDocuments.get(feature.id)?.data?.sections,
+                            "description",
+                          )}
+                          primaryTypographyProps={{ variant: "body2" }}
+                          secondaryTypographyProps={{
+                            variant: "caption",
+                            sx: {
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            },
+                          }}
+                        />
+                      </ListItemButton>
+                    </WithHoverPreview>
                   ))
                 ) : isLoadingSearch ? (
                   <Box sx={{ display: "flex", justifyContent: "center", p: 2 }}>
@@ -595,6 +628,7 @@ export const FeaturePicker: React.FC<FeaturePickerProps> = ({
                     projectId={projectId}
                     exclusionSet={exclusionSet}
                     getFeatureHref={getFeatureHref}
+                    hoverPreview={hoverPreview}
                   />
                 ))
               )}

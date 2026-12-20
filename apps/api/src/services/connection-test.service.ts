@@ -6,6 +6,10 @@ import {
   GitHubIntegrationConfig,
   JiraIntegrationConfig,
 } from '@hey-hey/contracts/api/models';
+import {
+  GitHubCredentialService,
+  isGitHubAppConfig,
+} from './integrations/github-credential.service';
 
 export interface ConnectionTestResult {
   connectionStatus: IntegrationConnectionStatus;
@@ -17,6 +21,8 @@ export interface ConnectionTestResult {
 @Injectable()
 export class ConnectionTestService {
   private readonly logger = new Logger(ConnectionTestService.name);
+
+  constructor(private readonly gitHubCredentials: GitHubCredentialService) {}
 
   async testConnection(
     integration: IntegrationResponseDto,
@@ -77,65 +83,21 @@ export class ConnectionTestService {
   ): Promise<ConnectionTestResult> {
     const config = integration.config as GitHubIntegrationConfig;
 
-    if (!config?.token) {
+    if (isGitHubAppConfig(config)) {
       return {
-        connectionStatus: IntegrationConnectionStatus.Error,
-        message: 'GitHub token is required',
+        ...(await this.gitHubCredentials.checkAppConnection(config)),
         testedAt,
       };
     }
 
-    try {
-      // Test GitHub API connection with timeout
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
-
-      try {
-        const response = await fetch('https://api.github.com/user', {
-          headers: {
-            Authorization: `token ${config.token}`,
-            'User-Agent': 'HeyHey-Integration-Test',
-          },
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        if (response.ok) {
-          const user = await response.json();
-          return {
-            connectionStatus: IntegrationConnectionStatus.Connected,
-            message: `Successfully connected to GitHub as ${user.login}`,
-            testedAt,
-            details: { username: user.login, userId: user.id },
-          };
-        } else {
-          return {
-            connectionStatus: IntegrationConnectionStatus.Error,
-            message: `GitHub API returned ${response.status}: ${response.statusText}`,
-            testedAt,
-          };
-        }
-      } catch (fetchError) {
-        clearTimeout(timeoutId);
-        throw fetchError;
-      }
-    } catch (error) {
-      // Handle timeout errors specifically
-      if ((error as Error).name === 'AbortError') {
-        return {
-          connectionStatus: IntegrationConnectionStatus.Error,
-          message:
-            'Connection timeout: GitHub API did not respond within 10 seconds',
-          testedAt,
-        };
-      }
-      return {
-        connectionStatus: IntegrationConnectionStatus.Error,
-        message: `Failed to connect to GitHub: ${(error as Error).message}`,
-        testedAt,
-      };
-    }
+    this.logger.warn('github_connection_requires_app_setup', {
+      integrationId: integration.id,
+    });
+    return {
+      connectionStatus: IntegrationConnectionStatus.Disconnected,
+      message: 'Connect this project through the Hey Hey GitHub App',
+      testedAt,
+    };
   }
 
   private async testSlackConnection(

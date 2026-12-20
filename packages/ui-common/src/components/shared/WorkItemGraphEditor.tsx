@@ -1019,8 +1019,8 @@ export const WorkItemGraphEditor: FC<WorkItemGraphEditorProps> = ({
         ref: editingMetaRelationship.identity,
         source: editingMetaRelationship.source,
         target: editingMetaRelationship.target,
-        edgeType: editingMetaRelationship.edgeType,
-        category: editingMetaRelationship.category,
+        edgeType: metaDeclaration.relationship.edgeType,
+        category: metaDeclaration.relationship.category,
         ...(editingMetaRelationship.direction
           ? { direction: editingMetaRelationship.direction }
           : {}),

@@ -18,6 +18,12 @@ import {
 } from '../agents/prompt-type-handler.test-support';
 import type { AgentRunResult } from '../agents/providers/session-runner';
 import { RunStore } from '../run-store/run-store';
+import { LocalAgentService } from '../server/local-agent-service';
+import {
+  createTestRunRegistryWiring,
+  LOCAL_AGENT_SERVICE_TEST_DEPENDENCIES,
+} from '../server/__tests__/helpers/test-run-registry';
+import { SETTLED_CATALOG_AVAILABILITY } from '../test-support/capability-catalog';
 import { LocalAgentEndpoint } from '../server/local-base-url';
 import { NOOP_LOGGER } from '../server/logger';
 import {
@@ -68,6 +74,7 @@ const RUN_ID = 'run-review-identity';
 
 const reviewerSdk = vi.hoisted(() => ({
   startSessionConfigs: [] as Array<Record<string, unknown>>,
+  holdCodex: undefined as Promise<void> | undefined,
   codexStartSessionConfigs: [] as Array<Record<string, unknown>>,
   permission: null as
     | null
@@ -106,7 +113,7 @@ vi.mock('../agent-runtime/index', async () => {
       onServerRequest = vi.fn();
       onTokenUsage = vi.fn();
       getSessionId = vi.fn().mockReturnValue(REVIEWER_SESSION);
-      getContextUsage = vi.fn().mockResolvedValue(null);
+      getContextUsage = vi.fn().mockResolvedValue({ totalTokens: 777, maxTokens: 10000 });
       submitClientResponse = vi.fn();
       startSession(config: Record<string, unknown>): Promise<void> {
         reviewerSdk.codexStartSessionConfigs.push(config);
@@ -119,7 +126,7 @@ vi.mock('../agent-runtime/index', async () => {
           method: 'turn/completed',
           params: { turn: { id: 'turn-1', status: 'completed' } },
         });
-        return Promise.resolve();
+        return reviewerSdk.holdCodex ?? Promise.resolve();
       }
       disconnect = vi.fn().mockResolvedValue(undefined);
     },
@@ -139,7 +146,8 @@ vi.mock('../agents/prompts/session-start-context', () => ({
   }),
 }));
 
-vi.mock('../server/services/run.service', () => ({
+vi.mock('../server/services/run.service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/services/run.service')>()),
   validateResolvedPromptReferences: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -968,6 +976,79 @@ describe.each(['code_review', 'commit'] as const)(
       });
     });
 
+    it('switches Context between live, finished and restored sessions with their own costs', async () => {
+      const harness = await makeHarness(undefined, runSettings);
+      await harness.code('Implement the change.');
+      const { runStore } = harness;
+      const repoStore = createTestRepoMappingStore();
+      const sessionRunnerFacade = createTestSessionRunnerFacade();
+      const resume = vi
+        .spyOn(sessionRunnerFacade, 'readContextUsageByResume')
+        .mockRejectedValue(new Error('unexpected resume'));
+      const service = new LocalAgentService({
+        capabilityCatalog: SETTLED_CATALOG_AVAILABILITY,
+        ...LOCAL_AGENT_SERVICE_TEST_DEPENDENCIES,
+        ...createTestRunRegistryWiring({ runStore, repoStore }),
+        runStore,
+        repoStore,
+        sessionRunnerFacade,
+        readCcusageSessionJson: async (provider) =>
+          JSON.stringify({
+            sessions:
+              provider === 'codex'
+                ? [{ sessionId: REVIEWER_SESSION, costUSD: 3 }]
+                : [{ sessionId: IMPLEMENTER_SESSION, costUSD: 1 }],
+          }),
+      });
+      let release!: () => void;
+      reviewerSdk.holdCodex = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pending = harness.sendFollowUp(handlerPromptType, {
+        provider: 'codex',
+        model: 'gpt-5.5',
+        reasoningEffort: 'medium',
+        fastMode: false,
+      });
+      const review = () => service.readRunContextUsage(harness.run, REVIEWER_SESSION);
+      try {
+        await vi.waitFor(() =>
+          expect(harness.run.session.provider_session_history).toContainEqual(
+            expect.objectContaining({ providerSessionId: REVIEWER_SESSION }),
+          ),
+        );
+        const live = await review();
+        resume.mockResolvedValue(live.contextData);
+        expect(live).toMatchObject({
+          contextData: { totalTokens: 777 },
+          cost: { amountUsd: 3 },
+        });
+        expect(resume).not.toHaveBeenCalled();
+      } finally {
+        reviewerSdk.holdCodex = undefined;
+        release();
+        await pending;
+      }
+      for (const restored of [false, true]) {
+        if (restored) {
+          await harness.restart(true);
+        }
+        expect((await review()).cost).toMatchObject({ amountUsd: 3 });
+        expect(resume).toHaveBeenLastCalledWith(
+          expect.objectContaining({ provider: 'codex' }),
+          REVIEWER_SESSION,
+        );
+        expect(
+          (await service.readRunContextUsage(harness.run, IMPLEMENTER_SESSION)).cost,
+        ).toMatchObject({ amountUsd: 1 });
+        expect(harness.run.provider).toBe('claude');
+      }
+      expect(resume).toHaveBeenLastCalledWith(
+        expect.objectContaining({ provider: 'claude' }),
+        IMPLEMENTER_SESSION,
+      );
+    });
+
     it("runs on the selected provider when it differs from the Run's, never on the Run's", async () => {
       const harness = await makeHarness(undefined, runSettings);
       scriptReviewer();
@@ -987,6 +1068,9 @@ describe.each(['code_review', 'commit'] as const)(
         serviceTier: 'default',
       });
       const persisted = await harness.runStore.getRun(RUN_ID);
+      expect(persisted?.provider_session_history).toContainEqual(
+        expect.objectContaining({ provider: 'codex', providerSessionId: REVIEWER_SESSION }),
+      );
       expect(persisted).toMatchObject({ provider: 'claude', model: 'claude-sonnet-4-6' });
       expect(harness.run.provider).toBe('claude');
     });

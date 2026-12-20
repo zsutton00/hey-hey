@@ -16,6 +16,8 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { EntityRegistryService } from '../services/entity-registry/entity-registry.service';
 import { ReportService } from '../services/reports/report.service';
+import { ChangeCommitRequestService } from '../services/reports/change-commit-request.service';
+import { AgentSessionCurrentStateReadService } from '../services/agent-session-current-state-read.service';
 import { REVIEW_REPORT_V4 } from '../services/reports/__tests__/report-payload.fixtures';
 import { OrganizationId } from '../types';
 import { createMockDomainEventPublisher } from '../utils/testUtils';
@@ -53,7 +55,13 @@ describe('User-facing session report audiences', () => {
       new ProjectAccessService(prisma),
       service,
     );
-    projectController = new ProjectReportsController(service);
+    projectController = new ProjectReportsController(
+      service,
+      new ChangeCommitRequestService(
+        prisma,
+        new AgentSessionCurrentStateReadService(prisma),
+      ),
+    );
 
     await prisma.db.organization.create({
       data: {

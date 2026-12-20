@@ -48,6 +48,7 @@ export * from "./Selectors";
 export * from "./Services";
 export * from "./TaskList";
 export * from "./TaskMonitor";
+export * from "./TestResults";
 export * from "./Tasks";
 export * from "./Topology";
 export * from "./ThinkingIndicator";
@@ -97,6 +98,7 @@ export { Breadcrumbs } from "./Breadcrumbs";
 export type { BreadcrumbsProps } from "./Breadcrumbs";
 export type { WorkItemEditControlsProps } from "./WorkItemEditControls";
 export { WorkItemReadView } from "./shared/WorkItemReadView";
+export { TestRequirementCitationsSection } from "./shared/TestRequirementCitationsSection";
 export { WorkItemMentionInlineRenderer } from "./shared/WorkItemMentionInlineRenderer";
 export {
   MentionExpansionProvider,

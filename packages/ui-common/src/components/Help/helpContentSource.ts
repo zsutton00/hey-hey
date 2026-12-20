@@ -20,11 +20,10 @@ export interface HelpTopicListItem {
   node: HelpNode;
 }
 
-export type ProjectHelpSection = "welcome" | "first-project" | "help";
+export type ProjectHelpSection = "getting-started" | "help";
 
 export interface ProjectHelpRootIdentities {
-  readonly welcomeRootIds: ReadonlySet<string>;
-  readonly firstProjectRootId: string | null;
+  readonly gettingStartedRootId: string | null;
 }
 
 const HELP_ASSET_REFERENCE_PREFIX = "assets/";
@@ -54,14 +53,36 @@ export const helpImageUrlTransform: UrlTransform = (url, key, _node) => {
   return defaultUrlTransform(url);
 };
 
-const WELCOME_ROOT_SLUGS = new Set([
-  "install-agent-bridge",
-  "features-ready",
-  "create-a-service",
-  "create-a-task",
-  "first-agent-session",
-]);
-const FIRST_PROJECT_ROOT_SLUG = "my-first-project";
+const GETTING_STARTED_ROOT_SLUG = "getting-started";
+
+/** A contents-list line whose only content is a link to a Help topic anchor. */
+const HELP_TOPIC_LIST_ITEM =
+  /^[ \t]*[-*+][ \t]+\[[^\]]*\]\(\s*<?#(help-topic-[^\s)>]+)>?\s*\)[ \t]*$/;
+const HELP_TOPIC_LINK = /\[([^\]]*)\]\(\s*<?#(help-topic-[^\s)>]+)>?\s*\)/g;
+
+/**
+ * Articles link to each other through in-app topic anchors. A linked article
+ * may not be on the page (another Help subtab, or hidden for this project),
+ * so drop contents entries that point at it and keep other such links as
+ * plain text instead of leaving dead links.
+ */
+export function withoutLinksToHiddenTopics(
+  markdown: string,
+  shownAnchorIds: ReadonlySet<string>,
+): string {
+  const isShown = (anchorId: string): boolean => shownAnchorIds.has(anchorId);
+
+  const keptLines = markdown.split("\n").filter((line) => {
+    const listItem = HELP_TOPIC_LIST_ITEM.exec(line);
+    return listItem === null || isShown(listItem[1]);
+  });
+
+  return keptLines
+    .join("\n")
+    .replace(HELP_TOPIC_LINK, (link: string, text: string, anchorId: string) =>
+      isShown(anchorId) ? link : text,
+    );
+}
 
 interface IndexedHelpNode {
   node: HelpNode;
@@ -69,7 +90,7 @@ interface IndexedHelpNode {
 }
 
 const HELP_SCENARIO_BY_ID = new Map<string, HelpScenarioEntry>(
-  HELP_SCENARIO_CATALOG.map((scenario) => [scenario.id, scenario] as const)
+  HELP_SCENARIO_CATALOG.map((scenario) => [scenario.id, scenario] as const),
 );
 
 /**
@@ -101,7 +122,7 @@ const createScenarioDisplayEntry = ({
 
 const compareSiblings = (
   left: IndexedHelpNode,
-  right: IndexedHelpNode
+  right: IndexedHelpNode,
 ): number => {
   if (left.node.ordering !== right.node.ordering) {
     return left.node.ordering - right.node.ordering;
@@ -112,63 +133,46 @@ const compareSiblings = (
 const getRootNodes = (tree: HelpTreeResponse): HelpNode[] => {
   const knownNodeIds = new Set(tree.items.map((node) => node.id));
   return tree.items.filter(
-    (node) => node.parentId === null || !knownNodeIds.has(node.parentId)
+    (node) => node.parentId === null || !knownNodeIds.has(node.parentId),
   );
 };
 
 /**
- * Resolve the source-controlled root slugs to the canonical UUIDs returned by
- * the API. Partitioning below uses only those resolved identities, never
+ * Resolve the source-controlled Getting started root slug to the canonical
+ * UUID returned by the API. Partitioning below uses only those resolved identities, never
  * mutable display copy or a client's own replacement IDs.
  */
 export function resolveProjectHelpRootIdentities(
-  tree: HelpTreeResponse
+  tree: HelpTreeResponse,
 ): ProjectHelpRootIdentities {
   const roots = getRootNodes(tree);
 
   return {
-    welcomeRootIds: new Set(
-      roots
-        .filter((root) => WELCOME_ROOT_SLUGS.has(root.slug))
-        .map((root) => root.id)
-    ),
-    firstProjectRootId:
-      roots.find((root) => root.slug === FIRST_PROJECT_ROOT_SLUG)?.id ?? null,
+    gettingStartedRootId:
+      roots.find((root) => root.slug === GETTING_STARTED_ROOT_SLUG)?.id ?? null,
   };
 }
 
 const selectProjectHelpRootIds = (
   tree: HelpTreeResponse,
   section: ProjectHelpSection,
-  identities: ProjectHelpRootIdentities
+  identities: ProjectHelpRootIdentities,
 ): Set<string> => {
   const rootIds = getRootNodes(tree).map((root) => root.id);
+  const isGettingStarted = (id: string): boolean =>
+    id === identities.gettingStartedRootId;
 
-  if (section === "welcome") {
-    return new Set(rootIds.filter((id) => identities.welcomeRootIds.has(id)));
+  if (section === "getting-started") {
+    return new Set(rootIds.filter(isGettingStarted));
   }
 
-  if (section === "first-project") {
-    return new Set(
-      identities.firstProjectRootId === null
-        ? []
-        : [identities.firstProjectRootId]
-    );
-  }
-
-  return new Set(
-    rootIds.filter(
-      (id) =>
-        !identities.welcomeRootIds.has(id) &&
-        id !== identities.firstProjectRootId
-    )
-  );
+  return new Set(rootIds.filter((id) => !isGettingStarted(id)));
 };
 
 export function selectProjectHelpTree(
   tree: HelpTreeResponse,
   section: ProjectHelpSection,
-  identities = resolveProjectHelpRootIdentities(tree)
+  identities = resolveProjectHelpRootIdentities(tree),
 ): HelpTreeResponse {
   const selectedRootIds = selectProjectHelpRootIds(tree, section, identities);
   const nodesById = new Map(tree.items.map((node) => [node.id, node] as const));
@@ -176,7 +180,7 @@ export function selectProjectHelpTree(
 
   const findRootId = (
     nodeId: string,
-    path = new Set<string>()
+    path = new Set<string>(),
   ): string | null => {
     const cached = rootIdByNodeId.get(nodeId);
     if (cached !== undefined) return cached;
@@ -258,7 +262,7 @@ const appendTopicListItems = ({
 };
 
 export function mapHelpTreeToTopicList(
-  tree: HelpTreeResponse
+  tree: HelpTreeResponse,
 ): HelpTopicListItem[] {
   const childrenByParentId = new Map<string | null, IndexedHelpNode[]>();
   const knownNodeIds = new Set(tree.items.map((node) => node.id));
@@ -293,7 +297,7 @@ export function mapHelpTreeToTopicList(
  * can therefore resolve the exact result even when two nodes share a slug.
  */
 export function mapHelpSearchResultsToTopicList(
-  results: readonly HelpSearchResult[]
+  results: readonly HelpSearchResult[],
 ): HelpTopicListItem[] {
   return results.map((result, index) => ({
     id: result.id,

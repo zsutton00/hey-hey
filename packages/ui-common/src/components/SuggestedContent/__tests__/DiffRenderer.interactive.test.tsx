@@ -420,4 +420,25 @@ describe("DiffRenderer interactive review", () => {
     expect(onOperationDecisionChange).toHaveBeenCalledTimes(1);
     expect(onOperationDecisionChange).toHaveBeenCalledWith(0, "accepted");
   });
+
+  it("keeps changed and added list items as real list items in split view", () => {
+    renderWithTheme(
+      <DiffRenderer
+        oldContent={"- First\n- Second item\n- Last"}
+        newContent={"- First\n- Second reworded item\n- Brand new\n- Last"}
+        viewMode="split"
+      />,
+    );
+
+    const newPane = screen.getByTestId("diff-renderer-split-pane-new");
+    const items = within(newPane).getAllByRole("listitem");
+
+    expect(items.map((item) => item.textContent)).toEqual([
+      "First",
+      "Second reworded item",
+      "Brand new",
+      "Last",
+    ]);
+    expect(newPane.textContent).not.toContain("- ");
+  });
 });

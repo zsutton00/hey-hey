@@ -261,3 +261,139 @@ UserSettingsRevisionConflictResponse:
           minimum: 0
           description: Current persisted revision for the settings family.
   description: Explicit stale-writer conflict for a User Settings replacement.
+
+ConversationTranscriptSharingSettingsFamily:
+  type: string
+  enum:
+    - conversation_transcript_sharing
+  description: >-
+    Personal settings family for transcript sharing. Saved per project.
+
+ConversationTranscriptSharingSettingsValueV1:
+  type: object
+  additionalProperties: false
+  required:
+    - shareNewTranscripts
+  properties:
+    shareNewTranscripts:
+      type: boolean
+      description: >-
+        Whether conversations the person starts from now on can be read by
+        others who already have access to the project.
+  description: Version 1 transcript sharing value.
+
+PersonalSettingsAccountScope:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+  properties:
+    type:
+      type: string
+      enum:
+        - account
+  description: A value that follows the person across all their projects.
+
+PersonalSettingsProjectScope:
+  type: object
+  additionalProperties: false
+  required:
+    - type
+    - projectId
+  properties:
+    type:
+      type: string
+      enum:
+        - project
+    projectId:
+      type: string
+      format: uuid
+  description: A value that applies to the person within one project.
+
+PersonalSettingsScope:
+  oneOf:
+    - $ref: "#/PersonalSettingsAccountScope"
+    - $ref: "#/PersonalSettingsProjectScope"
+  discriminator:
+    propertyName: type
+    mapping:
+      account: "#/PersonalSettingsAccountScope"
+      project: "#/PersonalSettingsProjectScope"
+
+PersonalSettingsResource:
+  type: object
+  additionalProperties: false
+  required:
+    - settingsFamily
+    - schemaVersion
+    - scope
+    - persistenceRevision
+    - effectiveValueSource
+    - value
+  properties:
+    settingsFamily:
+      type: string
+      minLength: 1
+      description: Stable key of the settings family.
+    schemaVersion:
+      type: integer
+      minimum: 1
+      description: Current version of the family's value format.
+    scope:
+      $ref: "#/PersonalSettingsScope"
+    persistenceRevision:
+      type: integer
+      minimum: 0
+      description: Revision of the saved value. Zero when nothing is saved.
+    effectiveValueSource:
+      $ref: "#/UserSettingsEffectiveValueSource"
+    value:
+      type: object
+      description: >-
+        The family's value in its current version, with every field present.
+        Each family has its own closed schema, which the server enforces.
+  description: One person's settings for one family and scope.
+
+PersonalSettingsReplacementRequest:
+  type: object
+  additionalProperties: false
+  required:
+    - settingsFamily
+    - schemaVersion
+    - scope
+    - expectedPersistenceRevision
+    - value
+  properties:
+    settingsFamily:
+      type: string
+      minLength: 1
+      description: Must match the family in the path.
+    schemaVersion:
+      type: integer
+      minimum: 1
+      description: Must be the family's current version.
+    scope:
+      $ref: "#/PersonalSettingsScope"
+    expectedPersistenceRevision:
+      type: integer
+      minimum: 0
+      maximum: 2147483646
+      description: >-
+        Revision read by the caller. The replacement is rejected if the saved
+        revision differs.
+    value:
+      type: object
+      description: >-
+        Complete value for the family's current version. Unknown and missing
+        fields are rejected.
+  description: Full replacement of one person's settings family.
+
+PersonalSettingsResponse:
+  allOf:
+    - $ref: "./common.yaml#/ApiResponse"
+    - type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/PersonalSettingsResource"

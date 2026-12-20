@@ -10,7 +10,11 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import type { ProposalResponseDto, ProposalAgentFixRequest } from "../../api";
+import type {
+  ProposalResponseDto,
+  ProposalAgentFixRequest,
+  ProposalItemMergeItem,
+} from "../../api";
 import { useUserIdentity } from "../../hooks";
 import { resolveAgentBridgeRecoveryState } from "../AgentSession/agentBridgeRecoveryState";
 import { RuntimeModelSelector } from "../AgentSession/RuntimeModelSelector";
@@ -28,13 +32,16 @@ import { useProposalAgentFixLaunch } from "./useProposalAgentFixLaunch";
  * model it runs, launches it and returns the recorded session to the conflict surface. A failed
  * launch stays here with its error and a Retry. Confirming never applies
  * anything. Mounted only while open, so proposal cards look up no machines.
+ * With an item, the agent merges only that item and returns it to the unsaved editor.
  */
 export function AgentFixConfirmDialog({
   proposal,
+  item,
   onClose,
   onStarted,
 }: {
   proposal: ProposalResponseDto;
+  item?: ProposalItemMergeItem;
   onClose: () => void;
   onStarted: (request: ProposalAgentFixRequest) => void;
 }) {
@@ -69,13 +76,17 @@ export function AgentFixConfirmDialog({
   const handleConfirm = async () => {
     if (!machineId || !selection?.reasoningEffort) return;
     writeSurfaceSelection(PROPOSAL_AGENT_FIX_SURFACE_ID, selection);
-    const request = await launch(proposal, {
-      machineId,
-      provider: selection.provider,
-      model: selection.model,
-      reasoningEffort: selection.reasoningEffort,
-      fastMode: selection.fastMode,
-    });
+    const request = await launch(
+      proposal,
+      {
+        machineId,
+        provider: selection.provider,
+        model: selection.model,
+        reasoningEffort: selection.reasoningEffort,
+        fastMode: selection.fastMode,
+      },
+      item,
+    );
     if (!request) return;
     onStarted(request);
     onClose();
@@ -88,14 +99,17 @@ export function AgentFixConfirmDialog({
       fullWidth
       data-testid="proposal-agent-fix-confirm"
     >
-      <DialogTitle>Start an agent session?</DialogTitle>
+      <DialogTitle>
+        {item
+          ? `Ask an agent to merge ${item.label}?`
+          : "Start an agent session?"}
+      </DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
           <Typography variant="body2">
-            Working with an agent starts an agent session on your machine. The
-            agent prepares a reconciled result, asks you about real conflicts,
-            and never applies it on its own. You review the result before
-            anything changes.
+            {item
+              ? "This starts an agent session on your machine. The agent merges the current version and the proposal for this item, asks you about real conflicts, and sends its merge back here as the Merged version. Nothing is saved until you choose Update proposal."
+              : "Working with an agent starts an agent session on your machine. The agent prepares a reconciled result, asks you about real conflicts, and never applies it on its own. You review the result before anything changes."}
           </Typography>
           <RuntimeModelSelector
             testIdPrefix="proposal-agent-fix"

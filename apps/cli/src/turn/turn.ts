@@ -143,6 +143,8 @@ export class Turn {
   private readonly owner: Run;
   private _phase: TurnPhase = 'created';
   private _terminalOutcome: ManagedTurnTerminalOutcome = 'ABORTED';
+  /** A card shown this Turn is the whole reply, so no assistant prose is posted after it. */
+  public repliesWithCard = false;
   private _completedAssistantMessageId: string | null = null;
   private _failureReason: string | null = null;
   private _completionPublicationFailed = false;

@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import * as crypto from 'crypto';
 
 export interface GitHubOAuthTokenResponse {
   accessToken: string;
@@ -8,14 +7,6 @@ export interface GitHubOAuthTokenResponse {
   refreshTokenExpiresIn?: number;
   scope?: string;
   tokenType?: string;
-}
-
-export interface GitHubOAuthStatePayload {
-  integrationId: string;
-  organizationId: string;
-  projectId: string;
-  nonce: string;
-  issuedAt: number;
 }
 
 const OAUTH_ERROR_IDENTIFIER = /^[a-z_]{1,64}$/;
@@ -38,9 +29,41 @@ export class GitHubTokenRefreshRejectedError extends Error {
   }
 }
 
-/** This deployment has not set a value the GitHub OAuth app needs. */
+export type GitHubSetting =
+  | 'GITHUB_APP_ID'
+  | 'GITHUB_APP_PRIVATE_KEY'
+  | 'GITHUB_APP_CLIENT_ID'
+  | 'GITHUB_APP_CLIENT_SECRET'
+  | 'GITHUB_APP_SLUG'
+  | 'GITHUB_APP_WEBHOOK_SECRET'
+  | 'API_BASE_URL'
+  | 'APP_BASE_URL';
+
+/** Client credentials of one GitHub app registration. */
+export interface GitHubClientCredentials {
+  clientId: string;
+  clientSecret: string;
+}
+
+export function requireGitHubSetting(setting: GitHubSetting): string {
+  const value = process.env[setting];
+  if (!value) {
+    throw new GitHubOAuthSettingMissingError(setting);
+  }
+  return value;
+}
+
+/** The registration of the environment’s GitHub App. */
+export function gitHubAppClientCredentials(): GitHubClientCredentials {
+  return {
+    clientId: requireGitHubSetting('GITHUB_APP_CLIENT_ID'),
+    clientSecret: requireGitHubSetting('GITHUB_APP_CLIENT_SECRET'),
+  };
+}
+
+/** This deployment has not set a value GitHub integration needs. */
 export class GitHubOAuthSettingMissingError extends Error {
-  constructor(readonly setting: 'GITHUB_CLIENT_ID' | 'GITHUB_CLIENT_SECRET') {
+  constructor(readonly setting: GitHubSetting) {
     super(`${setting} is required`);
     this.name = 'GitHubOAuthSettingMissingError';
   }
@@ -48,74 +71,11 @@ export class GitHubOAuthSettingMissingError extends Error {
 
 @Injectable()
 export class GitHubOAuthService {
-  private readonly authorizeUrl = 'https://github.com/login/oauth/authorize';
   private readonly tokenUrl = 'https://github.com/login/oauth/access_token';
-  private readonly stateTtlMs = 10 * 60 * 1000;
-
-  buildAuthorizeUrl(params: {
-    state: string;
-    redirectUri: string;
-    scope: string;
-  }): string {
-    const clientId = this.getClientId();
-    const url = new URL(this.authorizeUrl);
-    url.searchParams.set('client_id', clientId);
-    url.searchParams.set('redirect_uri', params.redirectUri);
-    url.searchParams.set('scope', params.scope);
-    url.searchParams.set('state', params.state);
-    return url.toString();
-  }
-
-  buildState(payload: Omit<GitHubOAuthStatePayload, 'nonce' | 'issuedAt'>): {
-    state: string;
-    nonce: string;
-  } {
-    const nonce = crypto.randomBytes(16).toString('hex');
-    const fullPayload: GitHubOAuthStatePayload = {
-      ...payload,
-      nonce,
-      issuedAt: Date.now(),
-    };
-    const encodedPayload = Buffer.from(JSON.stringify(fullPayload)).toString(
-      'base64url',
-    );
-    const signature = this.signState(encodedPayload);
-    return {
-      state: `${encodedPayload}.${signature}`,
-      nonce,
-    };
-  }
-
-  parseState(state: string): GitHubOAuthStatePayload {
-    const [encodedPayload, signature] = state.split('.');
-    if (!encodedPayload || !signature) {
-      throw new Error('Invalid OAuth state format');
-    }
-
-    const expectedSignature = this.signState(encodedPayload);
-    const signatureBuffer = Buffer.from(signature, 'base64url');
-    const expectedBuffer = Buffer.from(expectedSignature, 'base64url');
-    if (
-      signatureBuffer.length !== expectedBuffer.length ||
-      !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)
-    ) {
-      throw new Error('Invalid OAuth state signature');
-    }
-
-    const payload = JSON.parse(
-      Buffer.from(encodedPayload, 'base64url').toString('utf8'),
-    ) as GitHubOAuthStatePayload;
-
-    if (Date.now() - payload.issuedAt > this.stateTtlMs) {
-      throw new Error('OAuth state has expired');
-    }
-
-    return payload;
-  }
-
   async exchangeCodeForToken(
     code: string,
     redirectUri: string,
+    credentials: GitHubClientCredentials,
   ): Promise<GitHubOAuthTokenResponse> {
     const response = await fetch(this.tokenUrl, {
       method: 'POST',
@@ -124,8 +84,8 @@ export class GitHubOAuthService {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
-        client_id: this.getClientId(),
-        client_secret: this.getClientSecret(),
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
         code,
         redirect_uri: redirectUri,
       }),
@@ -164,6 +124,7 @@ export class GitHubOAuthService {
 
   async refreshAccessToken(
     refreshToken: string,
+    credentials: GitHubClientCredentials,
   ): Promise<GitHubOAuthTokenResponse> {
     const response = await fetch(this.tokenUrl, {
       method: 'POST',
@@ -172,8 +133,8 @@ export class GitHubOAuthService {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
-        client_id: this.getClientId(),
-        client_secret: this.getClientSecret(),
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
       }),
@@ -212,28 +173,5 @@ export class GitHubOAuthService {
       scope: payload.scope,
       tokenType: payload.token_type,
     };
-  }
-
-  private signState(encodedPayload: string): string {
-    return crypto
-      .createHmac('sha256', this.getClientSecret())
-      .update(encodedPayload)
-      .digest('base64url');
-  }
-
-  private getClientId(): string {
-    const clientId = process.env.GITHUB_CLIENT_ID;
-    if (!clientId) {
-      throw new GitHubOAuthSettingMissingError('GITHUB_CLIENT_ID');
-    }
-    return clientId;
-  }
-
-  private getClientSecret(): string {
-    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    if (!clientSecret) {
-      throw new GitHubOAuthSettingMissingError('GITHUB_CLIENT_SECRET');
-    }
-    return clientSecret;
   }
 }

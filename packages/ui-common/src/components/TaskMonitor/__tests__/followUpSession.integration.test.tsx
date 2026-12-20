@@ -326,6 +326,7 @@ const open = ({
     },
   ]);
   const onClose = vi.fn();
+  const onStarted = vi.fn();
   render(
     <QueryClientProvider client={server.queryClient}>
       <ApolloProvider client={server.graphql.apollo}>
@@ -338,6 +339,7 @@ const open = ({
               followUps={followUps}
               linkedSessionIds={linked}
               monitorMachineId={MONITOR_MACHINE}
+              onStarted={onStarted}
               onClose={onClose}
             />
             <CurrentPath />
@@ -347,7 +349,7 @@ const open = ({
     </QueryClientProvider>,
   );
 
-  return { server, onClose };
+  return { server, onClose, onStarted };
 };
 
 const submitButton = () => screen.getByTestId("follow-up-session-submit");
@@ -421,10 +423,12 @@ describe("Starting one session about selected follow-ups", () => {
   });
 
   it("shows every selected follow-up read-only, asks for the Task, and creates nothing on cancel", async () => {
-    const { server, onClose } = open({ followUps: [bellProblem, inboxCheck] });
+    const { server, onClose, onStarted } = open({
+      followUps: [bellProblem, inboxCheck],
+    });
 
     const dialog = await screen.findByTestId("follow-up-session-dialog");
-    expect(dialog).toHaveTextContent("Start a session about 2 follow-ups");
+    expect(dialog).toHaveTextContent("Discuss 2 follow-ups");
     const shown = within(dialog).getAllByTestId("follow-up-session-follow-up");
     expect(shown.map((item) => item.dataset.followUpId)).toEqual([
       "bell",
@@ -456,13 +460,16 @@ describe("Starting one session about selected follow-ups", () => {
 
     fireEvent.click(screen.getByTestId("follow-up-session-cancel"));
     expect(onClose).toHaveBeenCalled();
+    expect(onStarted).not.toHaveBeenCalled();
     expect(platform.state.events).toEqual([]);
     expect(platform.state.sessions.size).toBe(2);
     expect(workItemWrites(server)).toEqual([]);
   });
 
   it("starts one Quick session on the chosen Task where its session worked, holding every follow-up and the notes", async () => {
-    const { server, onClose } = open({ followUps: [bellProblem, inboxCheck] });
+    const { server, onClose, onStarted } = open({
+      followUps: [bellProblem, inboxCheck],
+    });
 
     await chooseTask("Mark inbox items read");
     fireEvent.change(screen.getByTestId("follow-up-session-notes"), {
@@ -470,6 +477,8 @@ describe("Starting one session about selected follow-ups", () => {
     });
     await submit();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    // The started session is handed back once, so the caller can record it.
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith("session-new");
 
     expect(platform.state.events).toEqual([
       "ping",
@@ -577,7 +586,7 @@ describe("Starting one session about selected follow-ups", () => {
   });
 
   it("keeps the window and notes through a failed start, then retries on the same session", async () => {
-    const { onClose } = open({ followUps: [bellProblem] });
+    const { onClose, onStarted } = open({ followUps: [bellProblem] });
     fireEvent.change(screen.getByTestId("follow-up-session-notes"), {
       target: { value: "Only the bell." },
     });
@@ -590,6 +599,7 @@ describe("Starting one session about selected follow-ups", () => {
       ).toHaveTextContent("failed this operation"),
     );
     expect(onClose).not.toHaveBeenCalled();
+    expect(onStarted).not.toHaveBeenCalled();
     expect(screen.getByTestId("follow-up-session-notes")).toHaveValue(
       "Only the bell.",
     );
@@ -603,5 +613,6 @@ describe("Starting one session about selected follow-ups", () => {
     ).toHaveLength(1);
     expect(platform.state.starts).toHaveLength(2);
     expect(sentStart(1).agentSessionId).toBe("session-new");
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith("session-new");
   });
 });

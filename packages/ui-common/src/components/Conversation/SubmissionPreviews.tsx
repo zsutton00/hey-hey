@@ -1,6 +1,12 @@
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import { Alert, Box, Button, Typography } from "@mui/material";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   inputScope,
   recordShownPreviews,
@@ -25,18 +31,19 @@ export interface SubmissionPreviewsProps {
   projectId: string;
   conversationId: string;
   agentSessionId: string;
+  /** What the agent is currently producing; the queued section sits below it. */
+  children?: ReactNode;
 }
 
 /**
- * Submissions that have not entered the timeline, rendered directly after it.
- * Sending, starting, pending and failed submissions use the shared
- * user-message presentation; queued ones sit as compact cards in a separate
- * queued section, since they are not part of the conversation until they
+ * Submissions that have not entered the timeline. Sending, starting, pending and failed submissions use the shared
+ * user-message presentation directly after it; queued ones sit as compact cards
+ * in a separate queued section below the agent's activity, since they are not part of the conversation until they
  * start. Each submission appears once; its state follows the server's
  * admission disposition.
  */
 export function SubmissionPreviews(props: SubmissionPreviewsProps) {
-  const { organizationId, projectId, conversationId } = props;
+  const { organizationId, projectId, conversationId, children } = props;
   const messages = useConversationMessages(
     organizationId,
     projectId,
@@ -165,19 +172,8 @@ export function SubmissionPreviews(props: SubmissionPreviewsProps) {
     (preview) => preview.state.kind !== "queued",
   );
 
-  if (!previews.length && !notice) return null;
   return (
     <>
-      {notice && (
-        <Alert
-          severity="info"
-          onClose={
-            notice.text === CANCELLED_NOTICE ? undefined : () => setNotice(null)
-          }
-        >
-          {notice.text}
-        </Alert>
-      )}
       {messagePreviews.length > 0 && (
         <Box
           component="section"
@@ -208,6 +204,17 @@ export function SubmissionPreviews(props: SubmissionPreviewsProps) {
             </Box>
           ))}
         </Box>
+      )}
+      {children}
+      {notice && (
+        <Alert
+          severity="info"
+          onClose={
+            notice.text === CANCELLED_NOTICE ? undefined : () => setNotice(null)
+          }
+        >
+          {notice.text}
+        </Alert>
       )}
       {queuedPreviews.length > 0 && (
         <Box

@@ -29,7 +29,7 @@ import {
   useUserIdentity,
 } from "@hey-hey/ui-common/hooks";
 import {
-  AgentEdgeType,
+  AuthorableAgentEdgeType,
   SessionRole,
   EntityType,
   ReportType,
@@ -173,7 +173,7 @@ interface SectionRow {
 type ScalarMembership = "optional" | "required" | "forbidden";
 
 interface EdgeTargetRow {
-  edgeType: AgentEdgeType;
+  edgeType: AuthorableAgentEdgeType;
   targetTypeKeys: EdgeTargetSelectionValue[];
 }
 
@@ -192,7 +192,7 @@ const FORM_TABS = [
 ] as const;
 type FormTab = (typeof FORM_TABS)[number];
 
-const EDGE_TYPE_VALUES = Object.values(AgentEdgeType);
+const EDGE_TYPE_VALUES = Object.values(AuthorableAgentEdgeType);
 const SCALAR_FIELDS = Object.values(WorkItemTypeScalarField);
 const ENTITY_TYPE_VALUES = Object.values(EntityType);
 const REPORT_TYPE_VALUES = Object.values(ReportType);
@@ -248,7 +248,6 @@ const resolveWorkItemIconPreview = (iconKey: WorkItemIconKey) =>
     key: "ICON_PREVIEW",
     name: "Icon preview",
     role: WorkItemTypeRole.WorkItem,
-    sections: [],
     statuses: [],
     iconKey,
   });
@@ -340,7 +339,7 @@ function emptySection(): SectionRow {
 
 function emptyEdgeTarget(): EdgeTargetRow {
   return {
-    edgeType: AgentEdgeType.RelatedTo,
+    edgeType: AuthorableAgentEdgeType.RelatedTo,
     targetTypeKeys: hydrateEdgeTargetSelection([]),
   };
 }
@@ -1982,7 +1981,6 @@ export const WorkItemTypeFormPage: React.FC = () => {
                         workItemTypeSummary?.definition.key ?? "ICON_PREVIEW",
                       name: "Presentation preview",
                       role,
-                      sections: [],
                       statuses: [],
                       ...(iconKey ? { iconKey } : {}),
                       ...(colorKey ? { colorKey } : {}),
@@ -2603,7 +2601,8 @@ export const WorkItemTypeFormPage: React.FC = () => {
                               j === i
                                 ? {
                                     ...ed,
-                                    edgeType: e.target.value as AgentEdgeType,
+                                    edgeType: e.target
+                                      .value as AuthorableAgentEdgeType,
                                   }
                                 : ed,
                             ),

@@ -283,7 +283,38 @@ describe('task monitor execution definition validation', () => {
     );
   });
 
-  it.each([-1, 2])('rejects an invalid cursor value %s', (cursor) => {
+  it('accepts a cursor past every node, where a finished run with failures rests', () => {
+    const definition = clone(fixture.notStarted);
+    definition.cursor = 2;
+
+    expect(validateTaskMonitorExecutionDefinitionContent(definition)).toEqual(
+      expect.objectContaining({ success: true }),
+    );
+  });
+
+  it('accepts a finished run holding a setup-needed node and the dependent it blocked', () => {
+    const definition = clone(fixture.notStarted);
+    const [needsSetup, dependent] = definition.executionPlan as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ];
+    needsSetup.outcome = {
+      status: 'SETUP_NEEDED',
+      reason: 'No Service is recorded as testing Web.',
+    };
+    dependent.outcome = {
+      status: 'BLOCKED',
+      reason: 'No Service is recorded as testing Web.',
+      failedTaskId: needsSetup.taskId,
+    };
+    definition.cursor = 2;
+
+    expect(validateTaskMonitorExecutionDefinitionContent(definition)).toEqual(
+      expect.objectContaining({ success: true }),
+    );
+  });
+
+  it.each([-1, 3])('rejects an invalid cursor value %s', (cursor) => {
     const definition = clone(fixture.notStarted);
     definition.cursor = cursor;
 
@@ -293,7 +324,7 @@ describe('task monitor execution definition validation', () => {
         message: expect.stringMatching(
           cursor < 0
             ? /must be >= 0/u
-            : /must reference an executionPlan node/u,
+            : /must not exceed the executionPlan length/u,
         ),
       }),
     );
@@ -337,5 +368,64 @@ describe('task monitor execution definition validation', () => {
         ),
       }),
     );
+  });
+  describe('tasks that are not included', () => {
+    const withExcluded = (taskId: string) => {
+      const definition = clone(fixture.notStarted) as {
+        executionPlan: {
+          taskId: string;
+          dependsOnTaskIds: string[];
+          launchConfiguration: unknown;
+        }[];
+        excludedTasks?: unknown[];
+      };
+      const [first] = definition.executionPlan;
+      definition.excludedTasks = [
+        {
+          taskId,
+          dependsOnTaskIds: [],
+          dependentTaskIds: [],
+          launchConfiguration: first.launchConfiguration,
+          position: 1,
+        },
+      ];
+      return definition;
+    };
+
+    it('accepts a task kept outside executionPlan', () => {
+      const result = validateTaskMonitorExecutionDefinitionContent(
+        withExcluded('11111111-1111-4111-8111-111111111111'),
+      );
+
+      expect(result.success).toBe(true);
+    });
+
+    it('rejects a task that is both included and not included', () => {
+      const definition = withExcluded('11111111-1111-4111-8111-111111111111');
+      definition.excludedTasks![0] = {
+        ...(definition.excludedTasks![0] as object),
+        taskId: definition.executionPlan[0].taskId,
+      };
+
+      expect(validateTaskMonitorExecutionDefinitionContent(definition)).toEqual(
+        expect.objectContaining({
+          success: false,
+          message: expect.stringContaining('is also in executionPlan'),
+        }),
+      );
+    });
+
+    it('rejects an included task depending on a task that is not included', () => {
+      const excludedId = '11111111-1111-4111-8111-111111111111';
+      const definition = withExcluded(excludedId);
+      definition.executionPlan[0].dependsOnTaskIds = [excludedId];
+
+      expect(validateTaskMonitorExecutionDefinitionContent(definition)).toEqual(
+        expect.objectContaining({
+          success: false,
+          message: expect.stringContaining('outside executionPlan'),
+        }),
+      );
+    });
   });
 });

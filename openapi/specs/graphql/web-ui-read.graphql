@@ -37,6 +37,7 @@ type ConversationPage {
 }
 
 enum EdgeType {
+  Checks
   Conditional
   Consumes
   Contradicts
@@ -51,6 +52,7 @@ enum EdgeType {
   RelatedTo
   Standard
   Supersedes
+  TestedBy
   Tracks
 }
 
@@ -66,6 +68,7 @@ enum EntityType {
   Artifact
   Conversation
   DesignDoc
+  ExternalRecord
   ImplementationHint
   Initiative
   Message
@@ -79,6 +82,11 @@ enum EntityType {
 
 """A value whose shape is defined by the REST contract."""
 scalar JSON
+
+type LinkedWorkItems {
+  items: [WorkItem!]!
+  truncated: Boolean!
+}
 
 type Message {
   awaitingResponse: Boolean
@@ -162,7 +170,7 @@ type Query {
   workItem(id: ID!): WorkItem!
   workItemHierarchy(id: ID!, includeAgentSessionCounts: Boolean, includeDesignDocCounts: Boolean): WorkItemHierarchy!
   workItemReferences(filter: String, limit: Int!, page: Int!, sortBy: String, sortOrder: String, statuses: [String!], type: String!): WorkItemReferencePage!
-  workItems(ids: [ID!], includeDescendants: Boolean, initiativeId: ID, limit: Int, page: Int, parentTaskId: ID, parentTaskIds: [ID!], relatedTo: RelatedEntityFilter, sort: WorkItemSort, statuses: [String!], type: String): [WorkItem!]!
+  workItems(ids: [ID!], includeDescendants: Boolean, initiativeId: ID, limit: Int, page: Int, parentTaskId: ID, parentTaskIds: [ID!], relatedTo: RelatedEntityFilter, sort: WorkItemSort, statusMeaning: WorkItemStatusMeaningKind, statuses: [String!], type: String): [WorkItem!]!
   workflowConversations(limit: Int, page: Int, sortBy: String, sortOrder: String, statuses: [String!], workflowAboutId: String!, workflowName: String!): ConversationPage!
 }
 
@@ -170,6 +178,7 @@ input RelatedEntityFilter {
   edgeTypes: [EdgeType!]!
   entityId: ID!
   entityType: EntityType!
+  includeSamePart: Boolean
 }
 
 type ServiceRelation {
@@ -207,18 +216,25 @@ type WorkItem {
   archivedAt: String
   assigneeId: String
   childCounts: WorkItemChildCounts
+  children(types: [String!]): [WorkItem!]
   codingSessionCount: Int
+  completedAt: String
   config: JSON
   createdAt: String
   designDocCount: Int
+  directTestCount: Int
   dueDate: String
   edges(types: [EdgeType!]): [WorkItemEdge!]
   graph(incidentRelationshipTypes: [String!]): WorkItemGraph!
   hasProposalSupport: Boolean
   id: ID!
   initiativeId: String
+  isTestSuite: Boolean
+  linkedItems(linkTypes: [EdgeType!]!, rankedNeighbors: Boolean, types: [String!]): LinkedWorkItems
   name: String!
+  nearestFeature: WorkItem
   organizationId: String!
+  parent: WorkItem
   parentTaskId: String
   priority: String
   projectId: String!
@@ -289,10 +305,15 @@ type WorkItemHierarchy {
 }
 
 type WorkItemReference {
+  createdAt: String
   id: ID!
   name: String!
   parentTaskId: String
+  priority: String
+  status: String
+  tag: String
   type: String!
+  updatedAt: String
 }
 
 type WorkItemReferencePage {
@@ -325,9 +346,17 @@ input WorkItemSort {
 }
 
 enum WorkItemSortField {
+  completedAt
   createdAt
   priority
   status
   title
   updatedAt
+}
+
+enum WorkItemStatusMeaningKind {
+  Cancelled
+  Completed
+  Custom
+  InProgress
 }

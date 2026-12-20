@@ -398,7 +398,7 @@ export class TriageInputOwner {
       collection = collectionSchema.parse(await this.read(`${this.base}/open-items`));
     } catch {
       this.failed(collectionLimit);
-      throw new Error('Open Items triage cannot read the required collection.');
+      throw new Error('Open Items Cleanup cannot read the required collection.');
     }
     const items =
       collection.state === 'PRESENT'

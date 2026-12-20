@@ -3,9 +3,12 @@ import { latestCodingPlanVersionMessageId } from "../utils/codingPlanConversatio
 import type { ResolvedConversationForm } from "../utils/conversationResponseModel";
 import React, { memo } from "react";
 import {
+  DecisionReportAnswerAcceptance,
   MessageStatus,
   MessageType,
   ReportType,
+  WorkflowName,
+  type MessageResponseDto,
   type QuestionsSystemMessageData,
   type SecondaryActionConfig,
   type SystemMessageData,
@@ -28,7 +31,7 @@ import type {
 } from "../../LlmForms/Registry/types";
 import { useConversationEvents } from "../hooks/useConversationEvents";
 import { ReportViewer } from "../../Reports/ReportViewer";
-import type { FeatureSyncDecisionReportInteractionContext } from "../../Reports/viewer/FeatureSyncDecisionReport";
+import type { FeatureSyncDecisionRecordedAnswer } from "../../Reports/viewer/FeatureSyncDecisionReport";
 import { log } from "../../../utils/logger";
 import { useRepositoryGroundingAnalysisLaunch } from "../../../data/hooks/useRepositoryGroundingAnalysisLaunch";
 
@@ -315,21 +318,32 @@ export const ConversationFormRenderer: React.FC<ConversationFormRendererProps> =
                 <ReportViewer
                   report={report}
                   renderHeader={false}
-                  featureSyncDecisionRecordedResponse={
+                  featureSyncDecisionRecorded={
                     report.reportType === ReportType.FeatureSyncDecision
-                      ? findRecordedUserResponse(conversationMessage)
+                      ? findRecordedDecisionAnswer(conversationMessage)
                       : undefined
                   }
                   featureSyncDecisionInteraction={
                     report.reportType === ReportType.FeatureSyncDecision &&
                     !isReadOnly &&
-                    ownsEmbeddedResponse
-                      ? createFeatureSyncDecisionInteraction({
+                    ownsEmbeddedResponse &&
+                    waitingStepTakesDecisionAnswer(messages)
+                      ? {
                           conversationId: activeConversation.id,
                           disabled: !canInteractWithReport,
-                          handleNext: handleMessageNext,
-                          parentMessageId: conversationMessage.message.id,
-                        })
+                          allNoChangeFinishesReview:
+                            activeConversation.workflowName ===
+                            WorkflowName.PlanFromDesignDoc,
+                          submit: (answer) => {
+                            void handleNext(
+                              {},
+                              conversationMessage.message.id,
+                              {
+                                decisionReportAnswer: answer,
+                              },
+                            );
+                          },
+                        }
                       : undefined
                   }
                   planInteraction={
@@ -355,30 +369,46 @@ export const ConversationFormRenderer: React.FC<ConversationFormRendererProps> =
     },
   );
 
-/** The latest reply the user persisted against this message, if any. */
-const findRecordedUserResponse = (
+/**
+ * What the user sent for the report on this message: the answer saved as
+ * given, or, for replies saved before that, their plain text. A step's own
+ * answer, such as Done, carries no picks and restores none.
+ */
+const findRecordedDecisionAnswer = (
   conversationMessage: ConversationMessage,
-): string | undefined => {
-  const replies = (conversationMessage.message.responses ?? []).filter(
-    (response) => response.type === MessageType.User,
-  );
+): FeatureSyncDecisionRecordedAnswer | undefined => {
+  const reply = (conversationMessage.message.responses ?? [])
+    .filter((response) => response.type === MessageType.User)
+    .at(-1);
+  if (reply?.type !== MessageType.User) return undefined;
 
-  return replies.at(-1)?.data.response;
+  const { decisionReportAnswer, response, action } = reply.data;
+  if (decisionReportAnswer) {
+    return { kind: "answer", answer: decisionReportAnswer };
+  }
+  if (action || !response) return undefined;
+
+  return { kind: "legacy-reply", response };
 };
 
-const createFeatureSyncDecisionInteraction = (input: {
-  conversationId: string;
-  disabled: boolean;
-  handleNext: (
-    data: Record<string, FormValue>,
-    parentMessageId: string,
-  ) => Promise<void>;
-  parentMessageId: string;
-}): FeatureSyncDecisionReportInteractionContext => ({
-  conversationId: input.conversationId,
-  disabled: input.disabled,
-  parentMessageId: input.parentMessageId,
-  submit: (response, parentMessageId) => {
-    void input.handleNext({ response }, parentMessageId);
-  },
-});
+/**
+ * Whether the step the workflow waits on takes a report answer, as stamped on
+ * its latest message. A CLI-run workflow's steps are not stamped; its waiting
+ * step decides when the answer arrives.
+ */
+const waitingStepTakesDecisionAnswer = (
+  messages: readonly MessageResponseDto[],
+): boolean => {
+  const stepMessage = [...messages]
+    .reverse()
+    .find(
+      (message) =>
+        message.type === MessageType.System && Boolean(message.data.nodeId),
+    );
+  if (stepMessage?.type !== MessageType.System) return true;
+
+  return (
+    stepMessage.data.decisionReportAnswer !==
+    DecisionReportAnswerAcceptance.NotAccepted
+  );
+};

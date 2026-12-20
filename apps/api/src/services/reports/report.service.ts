@@ -1,10 +1,5 @@
 import type { ReportsApiListProjectChangesRequest } from '@hey-hey/contracts/api/apis/reports-api';
 import { readReportUsage } from './report-usage.validation';
-import {
-  summarizePendingPairs,
-  toActivePlace,
-  type PendingChangeRow,
-} from './change-commit-targets';
 import { readEvalCaseTarget } from '../eval-runs/eval-case-input.mapper';
 import {
   aggregateUsageTrends,
@@ -54,6 +49,7 @@ import { DomainEventPublisher } from 'src/core/events/domain-event-publisher';
 import { EVENT_TYPES } from 'src/core/events/types/event.types';
 import {
   ChangeRecordCommit,
+  ChangeRecordCommitOriginEnum,
   CodingResearchReportPayload,
   CreateReportDto,
   CreateReportDtoOther,
@@ -79,12 +75,8 @@ import {
   FileTouchWorkHistoryDto,
   ImplementReportPayload,
   ProjectChangePlaces,
+  ProjectChangeCommitPlaces,
   ProjectChangesPage,
-  ProjectChangeCommitOutcome,
-  ProjectChangeCommitOutcomeStatusEnum,
-  ProjectChangeCommitTarget,
-  ProjectChangeCommitTargets,
-  ProjectChangeCommitTargetSubjectEnum,
   LinkedReportEntityRef,
   OtherReportPayload,
   ReportAudience,
@@ -108,6 +100,7 @@ import {
   ReportSummaryDto,
   ReportType,
   SessionMonitorReportGuidance,
+  TaskReportChainEntryDto,
   UpdateReportDto,
 } from '@hey-hey/contracts/api/models';
 import { AnyTransactionClient, PrismaService } from 'src/prisma/prisma.service';
@@ -121,30 +114,32 @@ import {
   USER_VISIBLE_PERSISTED_REPORT_AUDIENCES,
 } from './report-audience';
 
+const ALWAYS_WORKFLOW_ONLY_REPORT_TYPES: ReadonlySet<ReportType> = new Set([
+  ReportType.PhaseGrounding,
+  ReportType.FeatureSync,
+]);
+
+const TASK_REPORT_CHAIN_LIMIT = 200;
+
 type ReportWithEntities = Prisma.ReportGetPayload<{
   include: { reportEntities: true };
 }>;
 
 const REPORT_ENVELOPE_METADATA_KEY = '__reportEnvelope';
 
-type CommitNoticeStatus = Exclude<
-  ProjectChangeCommitOutcome['status'],
-  'pending' | 'committed'
->;
-const COMMIT_NOTICE_STATUSES: ReadonlySet<string> = new Set<CommitNoticeStatus>(
-  [
-    ProjectChangeCommitOutcomeStatusEnum.Skipped,
-    ProjectChangeCommitOutcomeStatusEnum.Changed,
-    ProjectChangeCommitOutcomeStatusEnum.Failed,
-  ],
-);
-const isCommitNoticeStatus = (status: string): status is CommitNoticeStatus =>
-  COMMIT_NOTICE_STATUSES.has(status);
-/** A stored notice status this API does not know reads as failed, never as success. */
-const toCommitNoticeStatus = (status: string): CommitNoticeStatus =>
-  isCommitNoticeStatus(status)
-    ? status
-    : ProjectChangeCommitOutcomeStatusEnum.Failed;
+type CommitRow = Omit<ChangeRecordCommit, 'origin'> & {
+  origin: string | null;
+};
+
+/** Hashes recorded before origins existed, or with an unknown one, carry none. */
+const toChangeRecordCommit = ({
+  origin,
+  ...commit
+}: CommitRow): ChangeRecordCommit =>
+  origin === ChangeRecordCommitOriginEnum.Created ||
+  origin === ChangeRecordCommitOriginEnum.Existing
+    ? { ...commit, origin }
+    : commit;
 
 type FileTouchIndexingResult = {
   reportId: string;
@@ -233,6 +228,7 @@ export type CreateCodingResearchReportInput = {
 // Eval run history is kept until its Eval is deleted, so these records are
 // exempt from the retention expiry.
 const NEVER_EXPIRING_REPORT_TYPES: ReadonlySet<string> = new Set([
+  ReportType.TestReport,
   ReportType.EvalRun,
   ReportType.EvalAttempt,
   ReportType.EvalHumanReview,
@@ -265,6 +261,7 @@ export class ReportService {
     COMPETITIVE_ANALYSIS: 'Competitive Analysis',
     SESSION_MONITOR_DEFERRAL: 'Session Monitor Deferral',
     MONITOR_NODE_RESULT: 'Monitor Node Result',
+    TEST_REPORT: 'Test Report',
     PROJECT_REPORT: 'Project Report',
     EVAL_RUN: 'Eval Run',
     EVAL_ATTEMPT: 'Eval Attempt',
@@ -304,9 +301,10 @@ export class ReportService {
     projectId: string,
     implementReportId: string,
   ) {
-    return this.prisma.db.$queryRaw<ChangeRecordCommit[]>(Prisma.sql`
+    const rows = await this.prisma.db.$queryRaw<CommitRow[]>(Prisma.sql`
       SELECT c.id AS "reportId", h.value->>'service' AS service,
-        h.value->>'hash' AS hash, h.value->>'branch' AS branch
+        h.value->>'hash' AS hash, h.value->>'branch' AS branch,
+        h.value->>'origin' AS origin
       FROM reports c
       CROSS JOIN LATERAL jsonb_array_elements(c.payload->'hashes') h(value)
       WHERE c.organization_id = ${organizationId} AND c.project_id = ${projectId}
@@ -314,6 +312,7 @@ export class ReportService {
         AND c.payload @> ${JSON.stringify({ hashes: [{ implementReportIds: [implementReportId] }] })}::jsonb
         AND h.value @> ${JSON.stringify({ implementReportIds: [implementReportId] })}::jsonb
     `);
+    return rows.map(toChangeRecordCommit);
   }
 
   /** One query for a page of IMPLEMENT reports, keyed by IMPLEMENT report id. */
@@ -328,11 +327,11 @@ export class ReportService {
     }
 
     const rows = await this.prisma.db.$queryRaw<
-      Array<ChangeRecordCommit & { implementReportId: string }>
+      Array<CommitRow & { implementReportId: string }>
     >(Prisma.sql`
       SELECT c.id AS "reportId", h.value->>'service' AS service,
         h.value->>'hash' AS hash, h.value->>'branch' AS branch,
-        i.value AS "implementReportId"
+        h.value->>'origin' AS origin, i.value AS "implementReportId"
       FROM reports c
       CROSS JOIN LATERAL jsonb_array_elements(c.payload->'hashes') h(value)
       CROSS JOIN LATERAL jsonb_array_elements_text(h.value->'implementReportIds') i(value)
@@ -341,9 +340,9 @@ export class ReportService {
         AND i.value IN (${Prisma.join(implementReportIds)})
     `);
 
-    for (const { implementReportId, ...commit } of rows) {
+    for (const { implementReportId, ...row } of rows) {
       const commits = byReport.get(implementReportId) ?? [];
-      commits.push(commit);
+      commits.push(toChangeRecordCommit(row));
       byReport.set(implementReportId, commits);
     }
     return byReport;
@@ -405,10 +404,12 @@ export class ReportService {
     conversationId?: string,
     callerUserId?: UserId,
   ): Promise<CreateReportResponseDto> {
-    const audience =
-      dto.reportType === ReportType.PhaseGrounding
-        ? ReportAudience.WorkflowOnly
-        : dto.audience;
+    // Enforced here, not by callers, so an older CLI asking for a visible
+    // report still gets a hidden one. `update` never applies this, so
+    // reports saved visible earlier stay visible.
+    const audience = ALWAYS_WORKFLOW_ONLY_REPORT_TYPES.has(dto.reportType)
+      ? ReportAudience.WorkflowOnly
+      : dto.audience;
     this.validateReportType(dto.reportType);
     const schemaVersion = this.resolveSchemaVersion(dto.schemaVersion);
     this.assertValidReportPayload(organizationId, {
@@ -735,7 +736,13 @@ export class ReportService {
     projectId: string,
     filters: Pick<
       ReportsApiListProjectChangesRequest,
-      'agentSessionId' | 'serviceId' | 'taskId' | 'featureId' | 'committed'
+      | 'agentSessionId'
+      | 'serviceId'
+      | 'taskId'
+      | 'featureId'
+      | 'committed'
+      | 'createdAfter'
+      | 'createdBefore'
     >,
   ): Prisma.Sql[] {
     const relation = (entityType: string, entityId: string) => Prisma.sql`
@@ -769,6 +776,16 @@ export class ReportService {
         ) SELECT 1 FROM report_entities e JOIN subtree ON subtree.id = e.entity_id
           WHERE e.report_id = reports.id AND e.entity_type::text = 'TASK'
       )`);
+    }
+    if (filters.createdAfter) {
+      conditions.push(
+        Prisma.sql`reports.created_at >= ${new Date(filters.createdAfter)}`,
+      );
+    }
+    if (filters.createdBefore) {
+      conditions.push(
+        Prisma.sql`reports.created_at < ${new Date(filters.createdBefore)}`,
+      );
     }
     if (filters.committed !== undefined) {
       conditions.push(
@@ -884,6 +901,73 @@ export class ReportService {
     return { places };
   }
 
+  /** Pending record counts by recorded location. The machine supplies selectable checkouts. */
+  async listProjectChangeCommitPlaces(
+    organizationId: OrganizationId,
+    projectId: string,
+    machineId: string,
+  ): Promise<ProjectChangeCommitPlaces> {
+    if (
+      ReadPolicyContext.current().excludedReportTypes.includes(
+        PrismaReportType.IMPLEMENT,
+      )
+    ) {
+      return { places: [] };
+    }
+    const conditions = this.projectChangeConditions(organizationId, projectId, {
+      committed: false,
+    });
+    const rows = await this.prisma.db.$queryRaw<
+      Array<{
+        serviceId: string;
+        serviceName: string;
+        kind: 'MAIN_FOLDER' | 'WORKTREE';
+        branch: string;
+        worktreePath: string | null;
+        recordCount: bigint;
+        sessionCount: bigint;
+      }>
+    >(Prisma.sql`
+      SELECT v.entity_id AS "serviceId", svc.name AS "serviceName",
+        edit.value->'place'->>'kind' AS kind,
+        edit.value->'place'->>'branch' AS branch,
+        edit.value->'place'->>'worktreePath' AS "worktreePath",
+        COUNT(DISTINCT reports.id) AS "recordCount",
+        COUNT(DISTINCT session.id) AS "sessionCount"
+      FROM reports
+      JOIN report_entities v ON v.report_id = reports.id
+        AND v.entity_type::text = 'SERVICE'
+      JOIN services svc ON svc.id = v.entity_id
+        AND svc.organization_id = ${organizationId} AND svc.archived_at IS NULL
+      JOIN report_entities s ON s.report_id = reports.id
+        AND s.entity_type::text = 'AGENT_SESSION'
+      JOIN agent_sessions session ON session.id = s.entity_id
+        AND session.machine_id = ${machineId}
+      CROSS JOIN LATERAL ${ReportService.REPORT_EDITS}
+      WHERE ${Prisma.join(conditions, ' AND ')}
+        AND ${ReportService.EDIT_HAS_PLACE}
+        AND edit.value->'place'->>'kind' IN ('MAIN_FOLDER', 'WORKTREE')
+        AND jsonb_typeof(edit.value->'place'->'branch') = 'string'
+      GROUP BY 1, 2, 3, 4, 5
+      ORDER BY 2, 4, 5
+    `);
+    return {
+      places: rows.map((row) => ({
+        serviceId: row.serviceId,
+        serviceName: row.serviceName,
+        place: {
+          kind: row.kind,
+          branch: row.branch,
+          ...(row.worktreePath === null
+            ? {}
+            : { worktreePath: row.worktreePath }),
+        },
+        uncommittedRecordCount: Number(row.recordCount),
+        sessionCount: Number(row.sessionCount),
+      })),
+    };
+  }
+
   async listProjectChanges(
     organizationId: OrganizationId,
     projectId: string,
@@ -946,234 +1030,6 @@ export class ReportService {
       };
     });
     return { records, hasMore: ids.length > filters.limit };
-  }
-
-  /** Most session and Service pairs one bulk-commit preview returns. */
-  private static readonly MAX_COMMIT_TARGETS = 200;
-
-  /**
-   * The session and Service pairs a bulk commit of the filtered Changes list
-   * would commit, across all pages. Filters choose the pairs; each pair then
-   * describes all of its uncommitted records, because a commit takes the
-   * pair's whole file set.
-   */
-  async listProjectChangeCommitTargets(
-    organizationId: OrganizationId,
-    projectId: string,
-    filters: Omit<
-      ReportsApiListProjectChangesRequest,
-      'organizationId' | 'projectId' | 'limit' | 'offset'
-    >,
-  ): Promise<ProjectChangeCommitTargets> {
-    if (
-      filters.committed === true ||
-      ReadPolicyContext.current().excludedReportTypes.includes(
-        PrismaReportType.IMPLEMENT,
-      )
-    ) {
-      return { targets: [], hasMore: false };
-    }
-
-    const conditions = this.projectChangeConditions(organizationId, projectId, {
-      ...filters,
-      committed: false,
-    });
-    if (filters.placeKey !== undefined) {
-      conditions.push(this.implementPlacePredicate(filters.placeKey));
-    }
-    const pairs = await this.prisma.db.$queryRaw<
-      Array<{ agentSessionId: string; serviceId: string }>
-    >(Prisma.sql`
-      SELECT DISTINCT s.entity_id AS "agentSessionId", v.entity_id AS "serviceId"
-      FROM reports
-      JOIN report_entities s ON s.report_id = reports.id
-        AND s.entity_type::text = 'AGENT_SESSION'
-      JOIN report_entities v ON v.report_id = reports.id
-        AND v.entity_type::text = 'SERVICE'
-      WHERE ${Prisma.join(conditions, ' AND ')}
-      ORDER BY 1, 2
-      LIMIT ${ReportService.MAX_COMMIT_TARGETS + 1}
-    `);
-    const hasMore = pairs.length > ReportService.MAX_COMMIT_TARGETS;
-    const selected = pairs.slice(0, ReportService.MAX_COMMIT_TARGETS);
-    if (selected.length === 0) {
-      return { targets: [], hasMore: false };
-    }
-
-    const pendingConditions = this.projectChangeConditions(
-      organizationId,
-      projectId,
-      { committed: false },
-    );
-    const pairValues = Prisma.join(
-      selected.map(
-        (pair) => Prisma.sql`(${pair.agentSessionId}, ${pair.serviceId})`,
-      ),
-    );
-    const rows = await this.prisma.db.$queryRaw<PendingChangeRow[]>(Prisma.sql`
-      SELECT reports.id, s.entity_id AS "agentSessionId", v.entity_id AS "serviceId",
-        reports.payload->'filesChanged' AS files, reports.payload->'edits' AS edits
-      FROM reports
-      JOIN report_entities s ON s.report_id = reports.id
-        AND s.entity_type::text = 'AGENT_SESSION'
-      JOIN report_entities v ON v.report_id = reports.id
-        AND v.entity_type::text = 'SERVICE'
-      WHERE ${Prisma.join(pendingConditions, ' AND ')}
-        AND (s.entity_id, v.entity_id) IN (${pairValues})
-    `);
-    const summaries = summarizePendingPairs(rows);
-
-    const sessionIds = [
-      ...new Set(summaries.map((pair) => pair.agentSessionId)),
-    ];
-    const sessions = await this.prisma.db.agentSession.findMany({
-      where: { id: { in: sessionIds }, organizationId, projectId },
-      select: {
-        id: true,
-        title: true,
-        type: true,
-        entityType: true,
-        entityId: true,
-        conversationId: true,
-        machineId: true,
-        provider: true,
-        providerAgentSessionId: true,
-        conversation: { select: { title: true } },
-        serviceRelations: {
-          select: {
-            serviceId: true,
-            placeKind: true,
-            placeBranch: true,
-            placeWorktreePath: true,
-            service: { select: { name: true } },
-          },
-        },
-      },
-    });
-    const sessionsById = new Map<string, (typeof sessions)[number]>(
-      sessions.map((session) => [session.id, session]),
-    );
-    const taskIds = sessions
-      .filter((session) => session.entityType === 'TASK' && session.entityId)
-      .map((session) => session.entityId as string);
-    const tasks =
-      taskIds.length === 0
-        ? []
-        : await this.prisma.db.task.findMany({
-            where: { id: { in: taskIds }, organizationId, projectId },
-            select: { id: true, name: true },
-          });
-    const taskNames = new Map<string, string>(
-      tasks.map((task) => [task.id, task.name]),
-    );
-
-    const targets: ProjectChangeCommitTarget[] = [];
-    for (const pair of summaries) {
-      const session = sessionsById.get(pair.agentSessionId);
-      const relation = session?.serviceRelations.find(
-        (candidate) => candidate.serviceId === pair.serviceId,
-      );
-      if (!session || !relation) {
-        // A record whose session or Service link is gone cannot be committed.
-        this.logger.warn('report.changes.commit_target_unavailable', {
-          organizationId,
-          projectId,
-          agentSessionId: pair.agentSessionId,
-          serviceId: pair.serviceId,
-          reason: session ? 'service_not_in_session' : 'session_not_found',
-        });
-        continue;
-      }
-      const isConversation = session.type === 'ENTITY_CONVERSATION';
-      targets.push({
-        agentSessionId: session.id,
-        serviceId: pair.serviceId,
-        serviceName: relation.service.name,
-        subject: isConversation
-          ? ProjectChangeCommitTargetSubjectEnum.Conversation
-          : ProjectChangeCommitTargetSubjectEnum.Task,
-        title: isConversation
-          ? session.conversation?.title || null
-          : ((session.entityId && taskNames.get(session.entityId)) ??
-            session.title),
-        machineId: session.machineId,
-        provider: session.provider,
-        providerRunId: session.providerAgentSessionId ?? session.id,
-        conversationId: session.conversationId,
-        fileCount: pair.fileCount,
-        implementReportIds: pair.implementReportIds,
-        pendingPlace: pair.pendingPlace,
-        activePlace: toActivePlace(relation),
-      } satisfies ProjectChangeCommitTarget);
-    }
-    return { targets, hasMore };
-  }
-
-  /**
-   * What happened to one Changes-page commit request, matched only by the
-   * request id the requester chose and the Service: committed once a COMMIT
-   * report hash carries both; skipped, changed or failed once the session posts
-   * a commit outcome notice carrying both. Time order is never used, so a
-   * neighbouring request's result can never answer this one.
-   */
-  async getProjectChangeCommitOutcome(
-    organizationId: OrganizationId,
-    projectId: string,
-    query: {
-      agentSessionId: string;
-      serviceId: string;
-      requestId: string;
-    },
-  ): Promise<ProjectChangeCommitOutcome> {
-    const session = await this.prisma.db.agentSession.findFirst({
-      where: { id: query.agentSessionId, organizationId, projectId },
-      select: { conversationId: true },
-    });
-    if (!session?.conversationId) {
-      throw new NotFoundException(
-        'The agent session was not found in the project, or it has no conversation.',
-      );
-    }
-
-    const [commit] = await this.prisma.db.$queryRaw<
-      Array<{ hash: string; branch: string | null }>
-    >(Prisma.sql`
-      SELECT h.value->>'hash' AS hash, h.value->>'branch' AS branch
-      FROM reports c
-      CROSS JOIN LATERAL jsonb_array_elements(c.payload->'hashes') h(value)
-      WHERE c.organization_id = ${organizationId} AND c.project_id = ${projectId}
-        AND c.report_type = 'COMMIT'
-        AND h.value->>'service' = ${query.serviceId}
-        AND h.value->>'requestId' = ${query.requestId}
-      LIMIT 1
-    `);
-    if (commit) {
-      return {
-        status: ProjectChangeCommitOutcomeStatusEnum.Committed,
-        hash: commit.hash,
-        ...(commit.branch ? { branch: commit.branch } : {}),
-      };
-    }
-
-    const [notice] = await this.prisma.db.$queryRaw<
-      Array<{ status: string; reason: string | null }>
-    >(Prisma.sql`
-      SELECT m.data->'commitOutcome'->>'status' AS status,
-        m.data->>'response' AS reason
-      FROM messages m
-      WHERE m.conversation_id = ${session.conversationId}
-        AND m.project_id = ${projectId}
-        AND m.type::text = 'SYSTEM'
-        AND m.data->'commitOutcome'->>'requestId' = ${query.requestId}
-        AND m.data->'commitOutcome'->>'serviceId' = ${query.serviceId}
-      LIMIT 1
-    `);
-    if (!notice) {
-      return { status: ProjectChangeCommitOutcomeStatusEnum.Pending };
-    }
-
-    const status = toCommitNoticeStatus(notice.status);
-    return { status, ...(notice.reason ? { reason: notice.reason } : {}) };
   }
 
   async findAll(
@@ -1283,6 +1139,55 @@ export class ReportService {
 
     const nameMap = await this.resolveEntityNames(organizationId, reports);
     return reports.map((report) => this.toDto(report, nameMap));
+  }
+
+  /**
+   * Agent-only read of a task's reports, workflow-only included, used to seed
+   * a new Run. Never expose through a user-facing list.
+   */
+  async listTaskReportChain(
+    organizationId: OrganizationId,
+    projectId: string,
+    taskId: string,
+  ): Promise<TaskReportChainEntryDto[]> {
+    const reports = await this.prisma.db.report.findMany({
+      where: restrictReportWhere({
+        organizationId,
+        projectId,
+        reportEntities: {
+          some: { entityType: PrismaEntityType.TASK, entityId: taskId },
+        },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      }),
+      select: {
+        id: true,
+        reportType: true,
+        audience: true,
+        createdAt: true,
+        payload: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: TASK_REPORT_CHAIN_LIMIT,
+    });
+
+    this.logger.log('Listed task report chain', {
+      organizationId,
+      projectId,
+      taskId,
+      count: reports.length,
+    });
+
+    return reports.reverse().map((report) => {
+      const payload = report.payload as { summary?: unknown } | null;
+
+      return {
+        id: report.id,
+        reportType: report.reportType as ReportType,
+        audience: toReportAudience(report.audience),
+        createdAt: report.createdAt.toISOString(),
+        summary: typeof payload?.summary === 'string' ? payload.summary : '',
+      };
+    });
   }
 
   private continueAfterWhere(
@@ -3693,7 +3598,7 @@ export class ReportService {
         reportType: dto.reportType,
       });
       throw new BadRequestException(
-        `neverExpires is only allowed for eval run records, not ${dto.reportType}`,
+        `neverExpires is only allowed for Test and eval run records, not ${dto.reportType}`,
       );
     }
     if (dto.expiresAt) {

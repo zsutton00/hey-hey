@@ -4,7 +4,7 @@ import { useDesignDoc } from "../../../data/hooks/useDesignDoc";
 import { useWorkItem } from "../../../data/hooks/useWorkItem";
 import { formatStatus } from "../../../utils/statusUtils";
 
-import { useWorkItemTypeByKey } from "../../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeListing } from "../../../data/hooks/useWorkItemTypes";
 import { getWorkItemStatusLabel } from "../../../utils/workItemStatusVocabulary";
 
 interface EntityStatusChipProps {
@@ -34,7 +34,7 @@ export const EntityStatusChip: React.FC<EntityStatusChipProps> = memo(
       { projectId, enabled: isTask },
     );
 
-    const { workItemTypeDefinition } = useWorkItemTypeByKey(
+    const { workItemTypeListing } = useWorkItemTypeListing(
       organizationId,
       task?.projectId,
       task?.type,
@@ -80,7 +80,7 @@ export const EntityStatusChip: React.FC<EntityStatusChipProps> = memo(
       <Chip
         label={
           isTask
-            ? getWorkItemStatusLabel(status, workItemTypeDefinition)
+            ? getWorkItemStatusLabel(status, workItemTypeListing?.definition)
             : formatStatus(status)
         }
         size="small"

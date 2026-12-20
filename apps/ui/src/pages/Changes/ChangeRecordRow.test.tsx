@@ -1,5 +1,7 @@
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
-import { MemoryRouter } from "react-router-dom";
+import { NuqsAdapter } from "nuqs/adapters/react-router";
+import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router-dom";
+import { ChangesTab } from "../../components/QuickAccess/ChangesTab";
 import { ChangesView } from "./ChangesView";
 import { FullFileSplitView } from "@hey-hey/ui-common/components/AgentSession/CollatedFileDiffModal/FullFileSplitView";
 import { installDiffViewerLayoutShims } from "@hey-hey/ui-common/components/AgentSession/CollatedFileDiffModal/__tests__/diffViewerLayoutShims";
@@ -10,21 +12,15 @@ import type { ProjectChangeRecord } from "@hey-hey/ui-common/api";
 import { ChangeRecordRow } from "./ChangeRecordRow";
 import { RecordedEditModal } from "./RecordedEditModal";
 
-const { read, changes, placesHook, commitTargetsHook } = vi.hoisted(() => ({
+const { read, changes, placesHook } = vi.hoisted(() => ({
   read: vi.fn(),
   changes: vi.fn(),
   placesHook: vi.fn(() => ({ places: [] as unknown[] })),
-  commitTargetsHook: vi.fn(() => ({
-    targets: [] as unknown[],
-    hasMore: false,
-    refetch: () => Promise.resolve({ data: undefined }),
-  })),
 }));
 vi.mock("@hey-hey/ui-common/data", () => ({
   useRecordedEdit: read,
   useProjectChanges: changes,
   useProjectChangePlaces: placesHook,
-  useProjectChangeCommitTargets: commitTargetsHook,
   useAgentSession: () => ({
     agentSession: { id: "session", title: "History session" },
   }),
@@ -36,6 +32,7 @@ vi.mock("react-i18next", async (importOriginal) => ({
 
 vi.mock("@hey-hey/ui-common/context", () => ({
   useOrganization: () => ({ currentOrganization: { id: "org" } }),
+  useModal: () => null,
 }));
 vi.mock("../../../../../packages/ui-common/src/data/hooks/useServices", () => ({
   useServices: () => ({
@@ -321,40 +318,6 @@ describe("change record places", () => {
 });
 
 describe("change records", () => {
-  it("offers Commit changes only when the filtered list has uncommitted work", () => {
-    changes.mockReturnValue({
-      page: { records: [], hasMore: false },
-      isLoading: false,
-    });
-    const view = () => (
-      <NuqsTestingAdapter searchParams="?taskId=task&placeKey=key&offset=50">
-        <MemoryRouter>
-          <ChangesView organizationId="org" projectId="project" />
-        </MemoryRouter>
-      </NuqsTestingAdapter>
-    );
-    const { unmount } = render(view());
-
-    expect(screen.getByTestId("changes-commit-button")).toBeDisabled();
-    // Every page of the filtered list is considered, not the visible page.
-    expect(commitTargetsHook).toHaveBeenLastCalledWith(
-      expect.objectContaining({ taskId: "task", placeKey: "key" }),
-    );
-    expect(commitTargetsHook).toHaveBeenLastCalledWith(
-      expect.not.objectContaining({ offset: expect.anything() }),
-    );
-
-    commitTargetsHook.mockReturnValue({
-      targets: [{ agentSessionId: "session", serviceId: "service" }],
-      hasMore: false,
-      refetch: () => Promise.resolve({ data: undefined }),
-    });
-    unmount();
-    render(view());
-    expect(screen.getByTestId("changes-commit-button")).toBeEnabled();
-    commitTargetsHook.mockReset();
-  });
-
   it("carries combined URL filters and pagination into the project query", () => {
     changes.mockReturnValue({
       page: { records: [], hasMore: false },
@@ -589,5 +552,44 @@ describe("change record rendering cost", () => {
       "aria-expanded",
       "true",
     );
+  });
+});
+
+describe("opening a change from Quick access", () => {
+  it("expands the selected record among others from the same session", () => {
+    const older = { ...record, report: { ...record.report, id: "older" } };
+    changes.mockReturnValue({
+      page: { records: [record, older], hasMore: false },
+      isLoading: false,
+    });
+    window.history.replaceState(null, "", "/");
+    render(
+      <BrowserRouter>
+        <NuqsAdapter>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <ChangesTab
+                  organizationId="org"
+                  projectId="project"
+                  onNavigated={() => {}}
+                />
+              }
+            />
+            <Route
+              path="/projects/project"
+              element={<ChangesView organizationId="org" projectId="project" />}
+            />
+          </Routes>
+        </NuqsAdapter>
+      </BrowserRouter>,
+    );
+
+    fireEvent.click(screen.getAllByTestId("quick-access-change-row")[1]);
+
+    const toggles = screen.getAllByTestId("change-files-toggle");
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(toggles[1]).toHaveAttribute("aria-expanded", "true");
   });
 });

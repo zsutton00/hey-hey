@@ -16,6 +16,8 @@ import {
   EVAL_CASE_INPUTS_SCHEMA_REF,
   EvalCaseInputsSection,
 } from "../shared/EvalCaseInputsSection";
+import { TestRequirementCitationsSection } from "../shared/TestRequirementCitationsSection";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
 import { MODE_SETTINGS_SCHEMA_REF } from "../shared/modeFilesSection";
 import { ImageSectionRenderer } from "../shared/ImageSectionRenderer";
 import { isImageSectionDefinition } from "../shared/imageSection";
@@ -260,6 +262,20 @@ export const UnifiedWorkItemEditorSection: React.FC<Props> = ({
               content={getContentForSection(section.id)}
               onChange={onChange}
               disabled={disabled || isLoading}
+              mentionConfig={mentionConfig}
+            />
+          </Box>
+        ) : section.kind === "json" &&
+          section.definition?.schemaRef ===
+            TEST_REQUIREMENT_CITATIONS_SCHEMA_REF &&
+          mentionConfig ? (
+          <Box sx={{ padding: "0 14px 16px 14px" }}>
+            <TestRequirementCitationsSection
+              content={getContentForSection(section.id)}
+              onChange={onChange}
+              disabled={disabled || isLoading}
+              organizationId={mentionConfig.organizationId}
+              projectId={mentionConfig.projectId}
               mentionConfig={mentionConfig}
             />
           </Box>

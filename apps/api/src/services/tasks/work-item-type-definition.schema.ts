@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentEdgeType } from '@hey-hey/contracts/api/models';
+import { AuthorableAgentEdgeType } from '@hey-hey/contracts/api/models';
 import { EntityType } from '@hey-hey/contracts/api/models';
 import { ReportType } from '@hey-hey/contracts/api/models';
 import { WorkItemColorKey } from '@hey-hey/contracts/api/models';
@@ -188,7 +188,7 @@ const workItemTypeScalarFieldSchema = z
 const workItemTypeEdgeTargetSchema = z
   .object({
     edgeType: z
-      .nativeEnum(AgentEdgeType)
+      .nativeEnum(AuthorableAgentEdgeType)
       .describe('The typed edge an item of this type may originate.'),
     targetTypeKeys: z
       .array(z.string())

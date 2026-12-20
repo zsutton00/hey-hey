@@ -1,4 +1,12 @@
 export { TaskMonitor } from "./TaskMonitor";
+export { MonitorStartEntry } from "./MonitorStartEntry";
+export type { MonitorStartEntryProps } from "./MonitorStartEntry";
+export { useItemMonitorKinds, useMonitorStart } from "./useMonitorStart";
+export { monitorKindByKey, TASK_MONITOR_TYPE_KEY } from "./useMonitorKind";
+export type {
+  MonitorStartItem,
+  UseMonitorStartOptions,
+} from "./useMonitorStart";
 export type { TaskMonitorProps } from "./TaskMonitor";
 export { TaskMonitorActivityTab } from "./TaskMonitorActivityTab";
 export type { TaskMonitorActivityTabProps } from "./TaskMonitorActivityTab";
@@ -54,3 +62,5 @@ export type {
   TaskMonitorRowSignal,
   TaskMonitorRowStatus,
 } from "./taskMonitorRowSignal";
+
+export { TestFreshnessIndicator } from "./TestFreshnessIndicator";

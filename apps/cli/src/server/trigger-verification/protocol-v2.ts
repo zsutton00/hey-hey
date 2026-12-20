@@ -56,6 +56,7 @@ import {
   AgentTriggerUserMessagePromptTypeEnum,
   AgentTriggerWorkflowInputPromptTypeEnum,
   ConversationWorkflowOwner,
+  WorkflowInputDecisionReportAnswerKindEnum,
   WorkflowInputReviewAnswerKindEnum,
   type SignedAuthorityReductionEnvelope,
 } from '@hey-hey/contracts/api/models';
@@ -444,11 +445,42 @@ const workflowInputReviewAnswerV2Schema = z
   })
   .strict();
 
+/** One pick on a decision report, as the user made it. */
+export const decisionReportSelectionSchema = z
+  .object({
+    groupId: z.string().min(1),
+    groupTitle: z.string(),
+    choiceId: z.string().min(1),
+    choiceLabel: z.string(),
+    choiceDescription: z.string().optional(),
+    isNoChange: z.boolean(),
+  })
+  .strict();
+
+const decisionReportAnswerV2Schema = z
+  .object({
+    reportId: uuid,
+    selections: z.array(decisionReportSelectionSchema).min(1),
+    notes: z.string(),
+  })
+  .strict();
+
+const workflowInputDecisionReportAnswerV2Schema = z
+  .object({
+    kind: z.literal(WorkflowInputDecisionReportAnswerKindEnum.DecisionReportAnswer),
+    nodeId: z.string().min(1).optional(),
+    answer: decisionReportAnswerV2Schema,
+  })
+  .strict();
+
 const workflowInputPromptPayloadV2Schema = z
   .object({
     agentSessionId: uuid,
     workflowName: z.string().min(1),
-    input: workflowInputReviewAnswerV2Schema,
+    input: z.discriminatedUnion('kind', [
+      workflowInputReviewAnswerV2Schema,
+      workflowInputDecisionReportAnswerV2Schema,
+    ]),
   })
   .strict();
 

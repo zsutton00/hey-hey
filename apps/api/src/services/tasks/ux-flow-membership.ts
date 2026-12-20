@@ -36,17 +36,26 @@ export type UxFlowElementRow = Prisma.TaskGetPayload<{
  * mentions any of the entity ids. The text match only narrows candidates; the
  * caller decides on the parsed canonical reference.
  */
+export function liveDiagramElementsWhere(
+  organizationId: string,
+  projectId: string,
+) {
+  return {
+    organizationId,
+    projectId,
+    type: 'DIAGRAM_ELEMENT',
+    ...LIVE,
+    parentTask: { is: { organizationId, projectId, type: 'DIAGRAM', ...LIVE } },
+  } satisfies Prisma.TaskWhereInput;
+}
+
 export function diagramElementsMentioningWhere(params: {
   organizationId: string;
   projectId: string;
   entityIds: readonly string[];
 }) {
   return restrictTaskWhere({
-    organizationId: params.organizationId,
-    projectId: params.projectId,
-    type: 'DIAGRAM_ELEMENT',
-    ...LIVE,
-    parentTask: { is: { type: 'DIAGRAM', ...LIVE } },
+    ...liveDiagramElementsWhere(params.organizationId, params.projectId),
     OR: params.entityIds.map((entityId) => ({
       sections: {
         some: {

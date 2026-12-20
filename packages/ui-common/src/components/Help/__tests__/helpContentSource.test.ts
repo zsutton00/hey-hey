@@ -27,20 +27,20 @@ describe("helpImageUrlTransform", () => {
       helpImageUrlTransform(
         "assets/nested/diagram image.svg",
         "src",
-        {} as never
-      )
+        {} as never,
+      ),
     ).toContain("/help/assets/nested/diagram%20image.svg");
     expect(
-      helpImageUrlTransform("assets/nested/diagram%20image.svg", "src", {})
+      helpImageUrlTransform("assets/nested/diagram%20image.svg", "src", {}),
     ).toContain("/help/assets/nested/diagram%20image.svg");
   });
 
   it("leaves ordinary links on the shared Markdown URL transform", () => {
     expect(
-      helpImageUrlTransform("https://example.com/docs", "href", {} as never)
+      helpImageUrlTransform("https://example.com/docs", "href", {} as never),
     ).toBe("https://example.com/docs");
     expect(
-      helpImageUrlTransform("javascript:alert(1)", "href", {} as never)
+      helpImageUrlTransform("javascript:alert(1)", "href", {} as never),
     ).toBe("");
   });
 });
@@ -192,7 +192,7 @@ describe("mapHelpTreeToTopicList", () => {
       mapHelpTreeToTopicList(tree).map(({ slugPath, readKey }) => [
         slugPath,
         readKey,
-      ])
+      ]),
     ).toEqual([
       ["security", "security"],
       ["security/recovery", "security/recovery"],
@@ -223,7 +223,11 @@ describe("mapHelpTreeToTopicList", () => {
     const topics = mapHelpSearchResultsToTopicList(results);
 
     expect(
-      topics.map(({ id, readKey, scenario }) => [id, readKey, scenario.summary])
+      topics.map(({ id, readKey, scenario }) => [
+        id,
+        readKey,
+        scenario.summary,
+      ]),
     ).toEqual([
       ["child-a", "child-a", "Recovery with a passkey."],
       ["child-b", "child-b", "Recovery after provider transfer."],
@@ -249,9 +253,8 @@ describe("mapHelpTreeToTopicList", () => {
 });
 
 describe("selectProjectHelpTree", () => {
-  const welcomeRootId = "11111111-1111-4111-8111-111111111111";
-  const firstProjectRootId = "22222222-2222-4222-8222-222222222222";
-  const firstProjectChildId = "33333333-3333-4333-8333-333333333333";
+  const gettingStartedRootId = "22222222-2222-4222-8222-222222222222";
+  const gettingStartedChildId = "33333333-3333-4333-8333-333333333333";
   const referenceRootId = "44444444-4444-4444-8444-444444444444";
   const futureRootId = "55555555-5555-4555-8555-555555555555";
 
@@ -262,18 +265,11 @@ describe("selectProjectHelpTree", () => {
         parentId: null,
         slug: "future-library-area",
         title: "Future library area",
-        ordering: 4,
+        ordering: 3,
       }),
       node({
-        id: firstProjectChildId,
-        parentId: firstProjectRootId,
-        slug: "choose-a-feature",
-        title: "Choose a feature",
-        ordering: 1,
-      }),
-      node({
-        id: welcomeRootId,
-        parentId: null,
+        id: gettingStartedChildId,
+        parentId: gettingStartedRootId,
         slug: "create-a-task",
         title: "Create a task",
         ordering: 1,
@@ -281,64 +277,55 @@ describe("selectProjectHelpTree", () => {
       node({
         id: referenceRootId,
         parentId: null,
-        slug: "reference",
-        title: "Reference",
-        ordering: 3,
+        slug: "work-items",
+        title: "Work items",
+        ordering: 2,
       }),
       node({
-        id: firstProjectRootId,
+        id: gettingStartedRootId,
         parentId: null,
-        slug: "my-first-project",
-        title: "My First Project",
-        ordering: 2,
+        slug: "getting-started",
+        title: "Getting started",
+        ordering: 1,
       }),
     ],
   };
 
-  it("resolves known root slugs once and classifies roots by canonical ID", () => {
+  it("resolves the Getting started root once and classifies roots by canonical ID", () => {
     const identities = resolveProjectHelpRootIdentities(tree);
 
-    expect([...identities.welcomeRootIds]).toEqual([welcomeRootId]);
-    expect(identities.firstProjectRootId).toBe(firstProjectRootId);
+    expect(identities.gettingStartedRootId).toBe(gettingStartedRootId);
 
     const renamedTree: HelpTreeResponse = {
       items: tree.items.map((item) =>
-        item.id === firstProjectRootId
+        item.id === gettingStartedRootId
           ? { ...item, slug: "renamed-guide", title: "Renamed guide" }
-          : item
+          : item,
       ),
     };
 
     expect(
-      selectProjectHelpTree(renamedTree, "first-project", identities).items.map(
-        ({ id }) => id
-      )
-    ).toEqual([firstProjectChildId, firstProjectRootId]);
+      selectProjectHelpTree(
+        renamedTree,
+        "getting-started",
+        identities,
+      ).items.map(({ id }) => id),
+    ).toEqual([gettingStartedChildId, gettingStartedRootId]);
   });
 
-  it("keeps the complete selected subtree without changing API input order", () => {
+  it("keeps the complete Getting started subtree in reading order", () => {
     expect(
-      selectProjectHelpTree(tree, "first-project").items.map(({ id }) => id)
-    ).toEqual([firstProjectChildId, firstProjectRootId]);
-
-    expect(
-      mapHelpTreeToTopicList(selectProjectHelpTree(tree, "first-project")).map(
-        ({ id }) => id
-      )
-    ).toEqual([firstProjectRootId, firstProjectChildId]);
+      mapHelpTreeToTopicList(
+        selectProjectHelpTree(tree, "getting-started"),
+      ).map(({ id }) => id),
+    ).toEqual([gettingStartedRootId, gettingStartedChildId]);
   });
 
-  it("places every unrecognized current or future root in Help", () => {
+  it("places every other current or future root in Help", () => {
     expect(
       mapHelpTreeToTopicList(selectProjectHelpTree(tree, "help")).map(
-        ({ id }) => id
-      )
+        ({ id }) => id,
+      ),
     ).toEqual([referenceRootId, futureRootId]);
-  });
-
-  it("keeps only the established getting-started roots in Welcome", () => {
-    expect(
-      selectProjectHelpTree(tree, "welcome").items.map(({ id }) => id)
-    ).toEqual([welcomeRootId]);
   });
 });

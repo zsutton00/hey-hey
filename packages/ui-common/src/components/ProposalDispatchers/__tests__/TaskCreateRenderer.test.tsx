@@ -68,16 +68,23 @@ const useWorkItemTypeByKeyMock = vi.hoisted(() => vi.fn());
 const useServicesMock = vi.hoisted(() => vi.fn());
 const getTaskMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: useWorkItemTypeByKeyMock,
-  useMentionWorkItemTypeKey: () => ({ typeKey: undefined, isResolved: true }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: useWorkItemTypeByKeyMock,
+    useMentionWorkItemTypeKey: () => ({ typeKey: undefined, isResolved: true }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../../data/hooks/useServices", () => ({
   useServices: useServicesMock,

@@ -1,0 +1,33 @@
+---
+import BlogLayout from "../../layouts/BlogLayout.astro";
+import { formatDate, getPublishedPosts, postPath, tagsOf } from "../../posts";
+
+export async function getStaticPaths() {
+  const posts = await getPublishedPosts();
+
+  return tagsOf(posts).map((tag) => ({
+    params: { tag },
+    props: { tag, posts: posts.filter((post) => post.data.tags.includes(tag)) },
+  }));
+}
+
+const { tag, posts } = Astro.props;
+---
+
+<BlogLayout title={`Posts tagged ${tag}`}>
+  <h1>Tagged: {tag}</h1>
+  <ul class="blog-post-list">
+    {
+      posts.map((post) => (
+        <li>
+          <h2><a href={postPath(post)}>{post.data.title}</a></h2>
+          <p class="blog-meta">
+            <time datetime={post.data.date.toISOString()}>{formatDate(post.data.date)}</time>
+          </p>
+          <p>{post.data.summary}</p>
+        </li>
+      ))
+    }
+  </ul>
+  <p><a href={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/`}>All posts</a></p>
+</BlogLayout>

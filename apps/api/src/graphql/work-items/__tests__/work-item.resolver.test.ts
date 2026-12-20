@@ -10,7 +10,10 @@ import {
   TrackedEntityResolver,
   WorkItemGraphReferenceResolver,
 } from '../entity-ref.resolver';
-import { WorkItemResolver } from '../work-item.resolver';
+import {
+  WorkItemReferenceResolver,
+  WorkItemResolver,
+} from '../work-item.resolver';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 const PROJECT = '22222222-2222-4222-8222-222222222222';
@@ -52,6 +55,7 @@ describe('WorkItemResolver', () => {
     getGraphAggregates: jest.fn(),
     findHierarchyByOrganization: jest.fn(),
     findReferences: jest.fn(),
+    findReferenceColumns: jest.fn(),
   };
 
   const query = async (body: string) => {
@@ -76,6 +80,7 @@ describe('WorkItemResolver', () => {
       ],
       providers: [
         WorkItemResolver,
+        WorkItemReferenceResolver,
         EntityRefResolver,
         TrackedEntityResolver,
         WorkItemGraphReferenceResolver,
@@ -119,6 +124,27 @@ describe('WorkItemResolver', () => {
       false,
       TOKEN,
     );
+  });
+
+  it('resolves the parent, and null for one that is not readable', async () => {
+    const parentId = SECOND;
+    taskService.findOneByOrganization.mockResolvedValue(
+      workItem({ parentTaskId: parentId }),
+    );
+    taskService.findAllByOrganizationForAdapter.mockResolvedValueOnce([
+      workItem({ id: parentId, type: 'PLAN_STAGE' }),
+    ]);
+    const parentQuery = `{ workItem(id: "${ITEM}") { parent { id type } } }`;
+
+    const found = await query(parentQuery);
+    expect(found.data.workItem.parent).toEqual({
+      id: parentId,
+      type: 'PLAN_STAGE',
+    });
+
+    taskService.findAllByOrganizationForAdapter.mockResolvedValueOnce([]);
+    const absent = await query(parentQuery);
+    expect(absent.data.workItem.parent).toBeNull();
   });
 
   it('never returns a work item from another project', async () => {
@@ -269,6 +295,38 @@ describe('WorkItemResolver', () => {
     expect(sectionsCall).toBeUndefined();
   });
 
+  it('returns a linked-only Mockup for the serialized Review design query', async () => {
+    const { linkedDesignQuery, designEdgeNames } = await import(
+      '../../../../../cli/src/agents/review-subagent/linked-design-query'
+    );
+    taskService.findAllByOrganizationForAdapter
+      .mockReset()
+      .mockImplementation(async (_org, filter) =>
+        filter.relatedEntityId === LINKED &&
+        filter.taskType === 'mockup' &&
+        filter.edgeTypes.includes('RELATED_TO')
+          ? [workItem({ type: 'mockup', name: 'Preview' })]
+          : [],
+      );
+    const response = await request(app.getHttpServer())
+      .post(`/o/${ORG}/p/${PROJECT}/graphql`)
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        query: linkedDesignQuery,
+        variables: {
+          id: LINKED,
+          type: 'mockup',
+          edges: designEdgeNames,
+          page: 1,
+          limit: 500,
+        },
+      });
+    expect(response.body.errors).toBeUndefined();
+    expect(response.body.data.workItems).toEqual([
+      expect.objectContaining({ id: ITEM, name: 'Preview', type: 'mockup' }),
+    ]);
+  });
+
   it('passes the related-entity filter and sort to the list read', async () => {
     taskService.findAllByOrganizationForAdapter.mockResolvedValue([]);
 
@@ -284,6 +342,28 @@ describe('WorkItemResolver', () => {
         edgeTypes: ['DEPENDS_ON'],
         sortBy: 'title',
         sortDir: 'asc',
+      }),
+    );
+  });
+
+  it('queries completed work across the same Diagram part and exposes completion evidence', async () => {
+    taskService.findAllByOrganizationForAdapter.mockResolvedValue([
+      { ...workItem(), completedAt: '2026-11-02T00:00:00.000Z' },
+    ]);
+    const body = await query(
+      `{ workItems(relatedTo: { entityId: "${LINKED}", entityType: Task, edgeTypes: [FulfilledBy], includeSamePart: true }, statusMeaning: Completed, sort: { field: completedAt }, limit: 3) { completedAt } }`,
+    );
+    expect(body.data?.workItems).toEqual([
+      { completedAt: '2026-11-02T00:00:00.000Z' },
+    ]);
+    expect(taskService.findAllByOrganizationForAdapter).toHaveBeenCalledWith(
+      ORG,
+      expect.objectContaining({
+        relatedEntityId: LINKED,
+        includeSamePart: true,
+        statusMeaning: 'COMPLETED',
+        sortBy: 'completedAt',
+        limit: 3,
       }),
     );
   });
@@ -580,6 +660,49 @@ describe('WorkItemResolver', () => {
         'competitor',
         2,
         500,
+      );
+    });
+
+    it('reads display columns once for all references, only when selected', async () => {
+      taskService.findReferences.mockResolvedValue({
+        items: [page.items[0], { ...page.items[0], id: SECOND }],
+        pagination: { ...page.pagination, total: 2 },
+      });
+      const columns = {
+        status: 'RESEARCHING',
+        priority: null,
+        tag: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      };
+      // The second item was removed while the query ran.
+      taskService.findReferenceColumns.mockResolvedValue(
+        new Map([[ITEM, columns]]),
+      );
+
+      await query(`{ allWorkItemReferences(type: "competitor") { id name } }`);
+      expect(taskService.findReferenceColumns).not.toHaveBeenCalled();
+
+      const body = await query(
+        `{ allWorkItemReferences(type: "competitor") { id status priority tag createdAt updatedAt } }`,
+      );
+
+      expect(body.data.allWorkItemReferences).toEqual([
+        { id: ITEM, ...columns },
+        {
+          id: SECOND,
+          status: null,
+          priority: null,
+          tag: null,
+          createdAt: null,
+          updatedAt: null,
+        },
+      ]);
+      expect(taskService.findReferenceColumns).toHaveBeenCalledTimes(1);
+      expect(taskService.findReferenceColumns).toHaveBeenCalledWith(
+        ORG,
+        PROJECT,
+        [ITEM, SECOND],
       );
     });
 

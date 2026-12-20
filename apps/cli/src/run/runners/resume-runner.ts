@@ -1,3 +1,4 @@
+import { sessionPromptDeclarationsOf } from '../../agents/prompts/platform-prompt-context';
 import { TurnContinuation } from './turn-continuation';
 import type { ServerLogger } from '../../server/logger';
 import type { SessionRunnerFacade } from '../../server/runtime/providers/select';
@@ -108,6 +109,12 @@ export class ResumeRunner implements Runner {
     const readOnlyFilesystem = handler.readOnlyFilesystem;
     const result = await this.deps.sessionRunnerFacade.resumeSession(run, {
       session: run.session,
+      ...(handler.leanRuntimeProfile
+        ? {
+            promptDeclarations: sessionPromptDeclarationsOf(handler),
+            replaceProviderSystemPrompt: true,
+          }
+        : {}),
       attachmentRunId: run.runId,
       attachments: input.attachments ?? [],
       ...(providerPrompt ? { prompt: providerPrompt } : {}),

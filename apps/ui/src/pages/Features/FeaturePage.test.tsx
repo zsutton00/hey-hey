@@ -154,42 +154,57 @@ vi.mock("@hey-hey/ui-common/utils", () => ({
     ),
 }));
 
-vi.mock("@hey-hey/ui-common/data", () => ({
-  usePlatformAdminAccess: () => ({ isPlatformAdmin: false, isResolved: true }),
-  // Cached hierarchy unavailable, so pages use the server-derived ancestry.
-  useFeatureLookup: () => ({
-    isReady: false,
-    isLoading: false,
-    get: () => undefined,
-    resolveAncestry: () => ({ ancestors: [], complete: false }),
-  }),
-  useProject: () => ({ data: { id: "project-1", name: "Project" } }),
-  useFullEntityContext: () => ({ data: { featureHierarchy } }),
-  useProjectPlans: () => ({ plans: [], isLoading: false }),
-  useWorkItemTypeByKey: () => ({
-    workItemTypeDefinition: parentDefinition,
-    isFetched: true,
-  }),
-  useAllowedChildWorkItemTypes: () => ({
-    workItemTypes: mockWorkItemTypes,
-    allowedChildTypes: mockAllowedChildTypes,
-    isFetched: mockWorkItemTypesFetched,
-    isReady: mockWorkItemTypesFetched,
-    error: null,
-  }),
-  useWorkItems: (...args: unknown[]) => {
-    mockUseWorkItems(...args);
-    const options = args[4] as { enabled?: boolean } | undefined;
-    return {
-      createTask: mockCreateTask,
-      remove: vi.fn(),
-      workItems: [],
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => {
+  const { withTypeReadMocks } =
+    await import("../../../../../packages/ui-common/src/test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    usePlatformAdminAccess: () => ({
+      isPlatformAdmin: false,
+      isResolved: true,
+    }),
+    // Cached hierarchy unavailable, so pages use the server-derived ancestry.
+    useFeatureLookup: () => ({
+      isReady: false,
       isLoading: false,
-      isFetched: options?.enabled === true,
-    };
-  },
-  useWorkItemUpdateMethods: () => ({ updateTask: mockUpdateTask }),
-}));
+      get: () => undefined,
+      resolveAncestry: () => ({ ancestors: [], complete: false }),
+    }),
+    useProject: () => ({ data: { id: "project-1", name: "Project" } }),
+    useFullEntityContext: () => ({ data: { featureHierarchy } }),
+    useProjectPlans: () => ({ plans: [], isLoading: false }),
+    useWorkItemTypeByKey: (_org: string, _project: string, key?: string) => ({
+      workItemTypeDefinition:
+        mockWorkItemTypes.find(
+          ({ definition }) =>
+            definition.key === key && key !== parentDefinition?.key,
+        )?.definition ?? parentDefinition,
+      isFetched: true,
+    }),
+    useAllowedChildWorkItemTypes: () => ({
+      workItemTypes: mockWorkItemTypes,
+      allowedChildTypes: mockAllowedChildTypes,
+      isFetched: mockWorkItemTypesFetched,
+      isReady: mockWorkItemTypesFetched,
+      error: null,
+    }),
+    useWorkItems: (...args: unknown[]) => {
+      mockUseWorkItems(...args);
+      const options = args[4] as { enabled?: boolean } | undefined;
+      return {
+        createTask: mockCreateTask,
+        remove: vi.fn(),
+        workItems: [],
+        isLoading: false,
+        isFetched: options?.enabled === true,
+      };
+    },
+    useWorkItemUpdateMethods: () => ({ updateTask: mockUpdateTask }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("@hey-hey/ui-common/data"),
+  );
+});
 
 vi.mock("../../utils/statusUtils", () => ({ isTaskRefining: () => false }));
 

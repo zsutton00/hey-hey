@@ -1,3 +1,4 @@
+import { testRunnerHandler } from '../../agents/test-runner/test-runner.handler';
 import { codingPlanHandler } from '../../agents/coding-plan/coding-plan.handler';
 import { asProjectId } from '../../test-utils/contract-ids';
 import { describe, expect, it, vi } from 'vitest';
@@ -111,6 +112,28 @@ const sessionRunnerFacadeFor = (
 };
 
 describe('ResumeRunner', () => {
+  it('forwards the Test handler configuration when resuming a persisted session', async () => {
+    const run = new Run(makeRunArgs({ hasProviderSession: true }), makeCollaborators());
+    const resumeSession = vi.fn().mockResolvedValue({
+      providerSessionId: 'session-abc',
+      providerConversationId: null,
+      errorCount: 0,
+    });
+    await new ResumeRunner(
+      { ...makeCtx(run, 'continue the Test'), handler: testRunnerHandler },
+      { sessionRunnerFacade: sessionRunnerFacadeFor(resumeSession), logger: makeLogger() },
+    ).run(new AbortController().signal);
+
+    expect(resumeSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        promptDeclarations: { leanRuntimeProfile: testRunnerHandler.leanRuntimeProfile },
+        replaceProviderSystemPrompt: true,
+        mcpToolUseCase: 'test_runner',
+        builtinTools: testRunnerHandler.builtinTools,
+      }),
+    );
+  });
+
   it('logs retained startup provenance when resuming the provider session', async () => {
     const run = new Run(makeRunArgs({ hasProviderSession: true }), makeCollaborators());
     const logger = makeLogger();

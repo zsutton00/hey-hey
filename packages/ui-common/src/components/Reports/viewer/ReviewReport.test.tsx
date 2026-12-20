@@ -93,6 +93,56 @@ describe("REVIEW report", () => {
     ).toHaveLength(1);
   });
 
+  it("shows where the work fits above the assessment, leaving out unrecorded lines", () => {
+    open(
+      buildReviewReport(
+        {
+          ...requirementReviewPayload,
+          placement: {
+            plan: "Stage 2 of 3 of the Faster paging plan, which cuts the cost of each page. Stage 3 relies on this.",
+            connectsTo: "The record list screen, which shows the pages.",
+          },
+        },
+        4,
+      ),
+    );
+
+    const section = screen.getByTestId(
+      "report-viewer-review-report-review-placement",
+    );
+    expect(
+      within(section).getByRole("heading", { name: "Where this fits" }),
+    ).toBeInTheDocument();
+    expect(
+      within(section)
+        .getAllByTestId("review-placement-line")
+        .map((line) => [
+          line.previousElementSibling?.textContent,
+          line.textContent,
+        ]),
+    ).toEqual([
+      [
+        "Plan",
+        "Stage 2 of 3 of the Faster paging plan, which cuts the cost of each page. Stage 3 relies on this.",
+      ],
+      ["Connects to", "The record list screen, which shows the pages."],
+    ]);
+    expect(
+      section.compareDocumentPosition(
+        screen.getByTestId("review-assessment-table"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows no placement for a report saved without one", () => {
+    open(buildReviewReport(requirementReviewPayload, 4));
+
+    expect(screen.getByTestId("review-assessment-table")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("report-viewer-review-report-review-placement"),
+    ).not.toBeInTheDocument();
+  });
+
   it.each([
     [
       "a report naming no requirements",

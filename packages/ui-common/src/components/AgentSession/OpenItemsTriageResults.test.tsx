@@ -224,7 +224,7 @@ describe("feature-owned triage results", () => {
   it("shows generation followed by structured suggestions, without an execution transcript", async () => {
     const { props, ports } = setup();
     const view = render(<OpenItemsTriageResults {...props} pending />);
-    expect(screen.getByTestId("triage-generating")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-thinking")).toBeInTheDocument();
     expect(screen.queryByTestId("triage-follow-up")).not.toBeInTheDocument();
     mocks.messages = [reply("output", payload)];
     view.rerender(<OpenItemsTriageResults {...props} />);
@@ -283,7 +283,9 @@ describe("feature-owned triage results", () => {
       />,
     );
     expect(screen.getByTestId("thinking-indicator-gif")).toBeInTheDocument();
-    expect(screen.queryByTestId("triage-narration")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("agent-thinking-narration"),
+    ).not.toBeInTheDocument();
     mocks.messages = [
       ...mocks.messages,
       narration("current", "2026-10-14T09:00:10Z", "Looking at your items"),
@@ -326,24 +328,24 @@ describe("feature-owned triage results", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mocks.refetch).toHaveBeenCalledOnce();
   });
-  it("shows a review's result that follows narration and reports its presence", () => {
+  it("shows a review's result that follows narration and reports its status", () => {
     const { props } = setup();
-    const onResultPresenceChange = vi.fn();
+    const onResultStatusChange = vi.fn();
     const view = () => (
       <OpenItemsTriageResults
         {...props}
         requestMessageIds={["fresh"]}
-        onResultPresenceChange={onResultPresenceChange}
+        onResultStatusChange={onResultStatusChange}
       />
     );
     mocks.messages = [];
     const rendered = render(view());
     expect(screen.queryByTestId("triage-empty")).not.toBeInTheDocument();
-    expect(onResultPresenceChange).toHaveBeenLastCalledWith(false);
+    expect(onResultStatusChange).toHaveBeenLastCalledWith("none");
     mocks.messages = [{ ...reply("new", payload), parentMessageId: "thought" }];
     rendered.rerender(view());
     expect(screen.getByText(payload.summary)).toBeInTheDocument();
-    expect(onResultPresenceChange).toHaveBeenLastCalledWith(true);
+    expect(onResultStatusChange).toHaveBeenLastCalledWith("unapplied");
   });
   it("uses the latest structured triage result and ignores ordinary agent messages", () => {
     const newer = { ...payload, summary: "Updated suggestions" };

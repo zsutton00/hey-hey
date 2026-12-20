@@ -4,7 +4,13 @@ import {
   SystemMessageData,
   SystemMessageResponseType,
 } from '@hey-hey/contracts/api/models';
-import { NodeResult, NodeType } from 'src/types/flow-internal.types';
+import {
+  decisionAnswerAcceptance,
+  INode,
+  isWaitingNode,
+  NodeResult,
+  NodeType,
+} from 'src/types/flow-internal.types';
 
 function getResponseTypeForNode(nodeType: string): SystemMessageResponseType {
   switch (nodeType) {
@@ -27,9 +33,10 @@ function getResponseTypeForNode(nodeType: string): SystemMessageResponseType {
 
 export function convertNodeResultToSystemMessage(
   nodeResult: NodeResult,
-  nodeType: string,
-  nodeId: string,
+  node: INode,
 ): SystemMessageData {
+  const nodeType = node.type;
+  const nodeId = node.id;
   let responseType: SystemMessageResponseType;
   if ('type' in nodeResult && nodeResult.type) {
     responseType = getResponseTypeForNode(nodeResult.type);
@@ -40,6 +47,9 @@ export function convertNodeResultToSystemMessage(
   const baseData = {
     type: responseType as SystemMessageData['type'],
     nodeId,
+    ...(isWaitingNode(node)
+      ? { decisionReportAnswer: decisionAnswerAcceptance(node.decisionAnswer) }
+      : {}),
     response: nodeResult.message || `Starting...`,
     triggersAgent: nodeResult.triggersAgent,
     ...nodeResult.data,

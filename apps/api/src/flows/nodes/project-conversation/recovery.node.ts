@@ -4,12 +4,15 @@ import {
   NodeType,
   ProjectConversationFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PROJECT_CONVERSATION_NODES } from '../../constants';
 
 @Injectable()
 export class ProjectConversationRecoveryNode extends QuestionsNodeBase<ProjectConversationFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PROJECT_CONVERSATION_NODES.RECOVERY;
   readonly title = 'Project Conversation Recovery';
 

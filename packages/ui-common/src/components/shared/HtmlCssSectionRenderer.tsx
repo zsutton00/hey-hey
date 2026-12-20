@@ -1,12 +1,4 @@
-import {
-  Alert,
-  Box,
-  Button,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import React, {
   useCallback,
   useEffect,
@@ -32,10 +24,7 @@ import type { MockupPageSource } from "../../utils/mockupPageUrl";
 import { MockupBrowserPencil } from "./MockupBrowserPencil";
 import {
   DEFAULT_HTML_CSS_PRESENTATION_STYLE,
-  HTML_CSS_PRESENTATION_STYLE_LABELS,
-  HTML_CSS_PRESENTATION_STYLES,
   type HtmlCssHostRuntime,
-  type HtmlCssPresentationStyle,
 } from "./htmlCssSketchTheme";
 import {
   createHtmlCssReviewRuntime,
@@ -171,8 +160,6 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
   const [reviewChannelToken] = useState(() => crypto.randomUUID());
   const [reviewNonce] = useState(() => crypto.randomUUID());
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
-  const [presentationStyle, setPresentationStyle] =
-    useState<HtmlCssPresentationStyle>(DEFAULT_HTML_CSS_PRESENTATION_STYLE);
   const [annotationMode, setAnnotationMode] =
     useState<HtmlCssAnnotationDisplayMode>("pins");
   const [annotationPlacementMode, setAnnotationPlacementMode] =
@@ -286,7 +273,7 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
     setReviewViewport(null);
     setElementMetadataViewports(new Map());
     reviewViewportRef.current = null;
-  }, [decoded, presentationStyle, reviewRuntime]);
+  }, [decoded, reviewRuntime]);
   useEffect(() => {
     if (!reviewRuntimeActive) {
       setHoveredElement(null);
@@ -502,29 +489,6 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
             </>
           ) : null}
         </Stack>
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          value={presentationStyle}
-          onChange={(_event, nextStyle: HtmlCssPresentationStyle | null) => {
-            if (nextStyle) {
-              setPresentationStyle(nextStyle);
-            }
-          }}
-          aria-label="HTML/CSS preview style"
-          data-testid="html-css-section-style-controls"
-        >
-          {HTML_CSS_PRESENTATION_STYLES.map((style) => (
-            <ToggleButton
-              key={style}
-              value={style}
-              aria-label={`${style} HTML/CSS preview style`}
-              data-testid={`html-css-section-style-${style}`}
-            >
-              {HTML_CSS_PRESENTATION_STYLE_LABELS[style]}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
       </Stack>
       {annotationControlsEnabled &&
       selectedAnnotations.length > 0 &&
@@ -564,7 +528,7 @@ export const HtmlCssSectionRenderer: React.FC<HtmlCssSectionRendererProps> = ({
           title={title}
           html={decoded.html}
           css={decoded.css}
-          presentationStyle={presentationStyle}
+          presentationStyle={DEFAULT_HTML_CSS_PRESENTATION_STYLE}
           runtime={reviewRuntime}
         />
         {materializedProposalId && annotationControlsEnabled ? (

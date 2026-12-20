@@ -1,4 +1,8 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import type {
   ReportAudience,
   ReportEntityRelation,
@@ -11,6 +15,7 @@ import type {
   ProjectReportPreviewRequestDto,
   ProjectReportRequestDto,
   ProjectReportHistoryPageDto,
+  ReportDto,
 } from "../../api";
 import { ProjectReportStatus } from "../../api";
 import {
@@ -131,6 +136,36 @@ export function reportsQueryOptions(
     queryFn: async ({ signal }) => {
       const response = await unifiedApiClient.listReports(
         { organizationId, ...filters },
+        { ...requestOptions, signal },
+      );
+      return response.data.data ?? [];
+    },
+  });
+}
+/**
+ * The same list read as reportsQueryOptions, newest first, one page of
+ * `limit` reports at a time so that every older report stays reachable.
+ */
+export function reportHistoryQueryOptions(
+  organizationId: string,
+  filters: ReportsFilters & { limit: number },
+) {
+  const requestOptions = captureRequestOptions();
+  const { projectId, ...params } = filters;
+  return infiniteQueryOptions({
+    ...dataLayerQueryPolicy,
+    queryKey: [
+      ...reportKeys.entityList(organizationId, projectId),
+      "history",
+      params,
+    ] as const,
+    initialPageParam: 0,
+    // A short page is the last one.
+    getNextPageParam: (last: ReportDto[], _pages, offset: number) =>
+      last.length < filters.limit ? undefined : offset + last.length,
+    queryFn: async ({ pageParam: offset, signal }): Promise<ReportDto[]> => {
+      const response = await unifiedApiClient.listReports(
+        { organizationId, ...filters, offset },
         { ...requestOptions, signal },
       );
       return response.data.data ?? [];

@@ -14,7 +14,7 @@ import { ARCHITECTURE_PROPOSED_RING_COLOR } from "./diagramArchitecturePresentat
 import type { GraphWorkItem } from "./diagramElementMetadata";
 import type { WorkflowGraphDiffStatus } from "./WorkflowMentionInlineRenderer";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
-import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeListing } from "../../data/hooks/useWorkItemTypes";
 import { getPathService } from "../../services/webPathService";
 import {
   getEntityColors,
@@ -175,7 +175,7 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
     enabled: isTaskTarget && link.targetWorkItemType === undefined,
   });
   const taskType = link.targetWorkItemType ?? taskQuery.workItem?.type;
-  const taskTypeQuery = useWorkItemTypeByKey(
+  const taskTypeQuery = useWorkItemTypeListing(
     isTaskTarget ? organizationId : undefined,
     isTaskTarget ? projectId : undefined,
     taskType,
@@ -184,8 +184,8 @@ const WorkflowGraphDirectEntityLinkButton: React.FC<{
     isTaskTarget && taskType && taskTypeQuery.isReady
       ? resolveWorkItemIconPresentation(
           taskType,
-          taskTypeQuery.workItemTypeDefinition,
-          taskTypeQuery.workItemTypeSummary?.effectiveSource,
+          taskTypeQuery.workItemTypeListing?.definition,
+          taskTypeQuery.workItemTypeListing?.effectiveSource,
         )
       : undefined;
   const Icon = taskPresentation?.Icon ?? link.Icon;

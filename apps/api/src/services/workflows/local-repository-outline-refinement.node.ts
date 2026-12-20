@@ -13,6 +13,7 @@ import {
   MutableContextHandle,
   RepositoryImportFlowContext,
   isGenerateNode,
+  notAnswerable,
 } from '../../types/flow-internal.types';
 import { featureGenerationResponseSchema } from '../../flows/utils/shared-schemas';
 import { NodeRegistry } from '../../flows/nodes/node-registry.service';
@@ -23,6 +24,8 @@ export class LocalRepositoryOutlineRefinementNode
   extends ExternalAgentNodeBase<RepositoryImportFlowContext>
   implements OnModuleInit
 {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = LOCAL_REPOSITORY_OUTLINE_REFINEMENT_NODE;
   readonly title = 'Revise Feature outline';
   readonly promptType = LocalPromptType.repository_outline_refinement;

@@ -7,15 +7,18 @@ import type {
   TaskMonitorLaunchConfig,
   TaskMonitorPlanGuidance,
 } from '@hey-hey/contracts/agent-bridge';
-import type { ReportType, TaskMonitorRuntimeSelection } from '@hey-hey/contracts/api/models';
+import type {
+  ReportType,
+  TaskMonitorExecutionPlanNode,
+  TaskMonitorRuntimeSelection,
+  WorkItemTypeMonitorFixedAgentMode,
+} from '@hey-hey/contracts/api/models';
 import type { RunWorktreeCollision } from '../../run-scope';
 import type { TaskMonitorCoordinationCause } from '../task-monitor-coordination';
 import type {
   TaskMonitorCoordinationDecision,
   TaskMonitorPermissionDecision,
 } from '../task-monitor-permission-decision';
-
-type TaskMonitorSessionMethod = 'plan' | 'open' | 'quick';
 
 export interface TaskMonitorWorktree {
   readonly enabled: boolean;
@@ -24,7 +27,7 @@ export interface TaskMonitorWorktree {
 
 export interface TaskMonitorRequestedLaunchConfig {
   readonly taskId: string;
-  readonly method: TaskMonitorLaunchConfig['method'];
+  readonly method?: TaskMonitorLaunchConfig['method'];
   readonly provider: TaskMonitorLaunchConfig['provider'];
   readonly model: string;
   readonly reasoningEffort: TaskMonitorLaunchConfig['reasoningEffort'];
@@ -33,14 +36,17 @@ export interface TaskMonitorRequestedLaunchConfig {
 }
 
 export interface TaskMonitorExecutionNode {
+  readonly testFreshnessAction?: TaskMonitorExecutionPlanNode['launchConfiguration']['testFreshnessAction'];
+  readonly acceptedFreshnessRevision?: string | undefined;
   readonly taskId: string;
   readonly dependsOnTaskIds: readonly string[];
-  readonly method: TaskMonitorSessionMethod;
+  readonly method?: TaskMonitorLaunchConfig['method'];
   readonly provider: TaskMonitorLaunchConfig['provider'];
   readonly model: string;
   readonly reasoningEffort: TaskMonitorLaunchConfig['reasoningEffort'];
   readonly fastMode?: TaskMonitorLaunchConfig['fastMode'];
   readonly agentSessionId: string | null;
+  readonly outcome?: TaskMonitorExecutionPlanNode['outcome'];
 }
 
 export interface TaskMonitorTerminalPolicy {
@@ -68,6 +74,8 @@ export type TaskMonitorPlanGuidanceProjection = TaskMonitorPlanGuidance;
 export type TaskMonitorLaunchFailure = RunWorktreeCollision;
 
 export interface TaskMonitorLaunchDeclaration {
+  readonly testFreshnessAction?: TaskMonitorExecutionPlanNode['launchConfiguration']['testFreshnessAction'];
+  readonly acceptedFreshnessRevision?: string | undefined;
   readonly authorityCommandId?: string | undefined;
   readonly taskMonitorId: string;
   readonly organizationId: string;
@@ -77,8 +85,9 @@ export interface TaskMonitorLaunchDeclaration {
   readonly taskType: string;
   readonly taskDescription: string;
   readonly taskAcceptanceCriteria: string | null;
+  readonly fixedAgentMode?: WorkItemTypeMonitorFixedAgentMode | undefined;
   readonly cursor: number;
-  readonly method: TaskMonitorSessionMethod;
+  readonly method?: TaskMonitorLaunchConfig['method'];
   readonly provider: TaskMonitorLaunchConfig['provider'];
   readonly model: string;
   readonly reasoningEffort: TaskMonitorLaunchConfig['reasoningEffort'];
@@ -217,8 +226,7 @@ export interface TaskMonitorPendingIntervention {
 export interface TaskMonitorMonitorRuling {
   readonly coordinatorAttemptId: string;
   readonly ruling?:
-    | import('../task-monitor-permission-decision').TaskMonitorPermissionDecision
-    | undefined;
+    import('../task-monitor-permission-decision').TaskMonitorPermissionDecision | undefined;
   readonly action: TaskMonitorPermissionDecision['action'];
 }
 
@@ -343,6 +351,5 @@ export interface TaskMonitorCoordinatorDecisionRecord {
   readonly action: TaskMonitorCoordinationDecision['action'] | null;
   readonly decision?: TaskMonitorCoordinationDecision | undefined;
   readonly evaluation?:
-    | import('./effects').ApplyTaskMonitorSupervisionDecisionEffect['evaluation']
-    | undefined;
+    import('./effects').ApplyTaskMonitorSupervisionDecisionEffect['evaluation'] | undefined;
 }

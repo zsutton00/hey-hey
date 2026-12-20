@@ -51,6 +51,12 @@ import {
   supportsFastMode,
 } from "./capabilityCatalog";
 import {
+  isRuntimeAllowed,
+  selectableRuntimeEfforts,
+  selectableRuntimeModels,
+  type RuntimeAllowlist,
+} from "./surfaceSelectionMemory";
+import {
   modelSelectionConfigurationsEqual,
   type FavoriteMutationResult,
   type ModelSelectionConfiguration,
@@ -126,6 +132,8 @@ const ProviderOptionContent = ({
   );
 };
 
+export type RuntimeSettingField = "provider" | "model" | "effort" | "fastMode";
+
 interface ModelSelectorBaseProps {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
@@ -137,6 +145,8 @@ interface ModelSelectorBaseProps {
   onReasoningEffortChange: (
     effort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
   ) => void;
+  runtimeAllowlist?: RuntimeAllowlist;
+  visibleRuntimeFields?: ReadonlySet<RuntimeSettingField>;
   testIdPrefix?: string;
   disabled?: boolean;
   machineSelection?: ModelSelectorMachineSelectionProps;
@@ -259,6 +269,8 @@ interface ModelSelectorControlsProps {
   onReasoningEffortChange: (
     event: SelectChangeEvent<ConversationStartRunRequestDtoReasoningEffortEnum>,
   ) => void;
+  runtimeAllowlist?: RuntimeAllowlist;
+  visibleRuntimeFields?: ReadonlySet<RuntimeSettingField>;
   providers: readonly ConversationStartRunRequestDtoProviderEnum[];
   models: readonly CapabilityModel[];
   efforts: readonly CapabilityEffort[];
@@ -279,6 +291,8 @@ const ModelSelectorControls = ({
   onProviderChange,
   onModelChange,
   onReasoningEffortChange,
+  runtimeAllowlist,
+  visibleRuntimeFields,
   providers,
   models,
   efforts,
@@ -295,128 +309,151 @@ const ModelSelectorControls = ({
   const favoriteLabelId = `${testIdPrefix}-favorite-label`;
   const effortLabelId = `${testIdPrefix}-effort-label`;
 
+  const hasField = (field: RuntimeSettingField) =>
+    visibleRuntimeFields === undefined || visibleRuntimeFields.has(field);
+  const showFavorites =
+    hasField("provider") &&
+    hasField("model") &&
+    hasField("effort") &&
+    hasField("fastMode");
+
   return (
     <Stack
       direction={direction ?? { xs: "column", sm: "row" }}
       spacing={1}
       data-testid={`${testIdPrefix}-controls`}
     >
-      <FormControl
-        size="small"
-        sx={{ minWidth: 160, width: { xs: "100%", sm: "auto" } }}
-        disabled={disabled}
-      >
-        <InputLabel id={providerLabelId}>Provider</InputLabel>
-        <Select<ConversationStartRunRequestDtoProviderEnum>
-          labelId={providerLabelId}
-          value={provider}
-          label="Provider"
-          onChange={onProviderChange}
+      {hasField("provider") && (
+        <FormControl
+          size="small"
+          sx={{ minWidth: 160, width: { xs: "100%", sm: "auto" } }}
           disabled={disabled}
-          data-testid={`${testIdPrefix}-provider-select`}
-          renderValue={(selected) => (
-            <ProviderOptionContent provider={selected} />
-          )}
         >
-          {providers.map((option) => (
-            <MenuItem
-              key={option}
-              value={option}
-              data-testid={`${testIdPrefix}-provider-option-${option}`}
-            >
-              <ProviderOptionContent provider={option} />
-            </MenuItem>
-          ))}
-        </Select>
-      </FormControl>
-
-      <FormControl
-        size="small"
-        sx={{ minWidth: 130, width: { xs: "100%", sm: "auto" } }}
-        disabled={disabled}
-      >
-        <InputLabel id={favoriteLabelId} shrink>
-          Favorite
-        </InputLabel>
-        <Select<string>
-          labelId={favoriteLabelId}
-          value={selectedFavorite?.id ?? ""}
-          displayEmpty
-          label="Favorite"
-          onChange={onFavoriteChange}
-          disabled={disabled}
-          data-testid={`${testIdPrefix}-favorite-select`}
-          renderValue={(value) =>
-            favorites.find((favorite) => favorite.id === value)?.name ??
-            "Custom"
-          }
-        >
-          <MenuItem value="" disabled>
-            Custom
-          </MenuItem>
-          {favorites.map((favorite) => (
-            <MenuItem
-              key={favorite.id}
-              value={favorite.id}
-              data-testid={`${testIdPrefix}-favorite-option`}
-              data-favorite-id={favorite.id}
-            >
-              {favorite.name}
-            </MenuItem>
-          ))}
-          {favorites.length > 0 ? (
-            <MenuItem
-              value={MANAGE_FAVORITES_VALUE}
-              data-testid={`${testIdPrefix}-favorite-manage`}
-              sx={{ borderTop: 1, borderColor: "divider" }}
-            >
-              Manage favorites…
-            </MenuItem>
-          ) : null}
-        </Select>
-      </FormControl>
-
-      <Box sx={{ minWidth: 160, width: { xs: "100%", sm: "auto" } }}>
-        <Autocomplete<CapabilityModel, false, true, false>
-          disableClearable
-          options={models}
-          value={models.find((option) => option.id === model)!}
-          getOptionLabel={(option) => option.label}
-          isOptionEqualToValue={(option, value) => option.id === value.id}
-          onChange={(_, option) => onModelChange(option.id)}
-          disabled={disabled}
-          fullWidth
-          data-testid={`${testIdPrefix}-model-select`}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              id={`${testIdPrefix}-model`}
-              label="Model"
-              size="small"
-              slotProps={{
-                htmlInput: {
-                  ...params.inputProps,
-                  "data-testid": `${testIdPrefix}-model-input`,
-                },
-              }}
-            />
-          )}
-          renderOption={(props, option) => {
-            const { key, ...optionProps } = props;
-            return (
-              <li
-                key={key}
-                {...optionProps}
-                data-testid={`${testIdPrefix}-model-option-${option.id}`}
+          <InputLabel id={providerLabelId}>Provider</InputLabel>
+          <Select<ConversationStartRunRequestDtoProviderEnum>
+            labelId={providerLabelId}
+            value={provider}
+            label="Provider"
+            onChange={onProviderChange}
+            disabled={disabled}
+            data-testid={`${testIdPrefix}-provider-select`}
+            renderValue={(selected) => (
+              <ProviderOptionContent provider={selected} />
+            )}
+          >
+            {providers.map((option) => (
+              <MenuItem
+                key={option}
+                value={option}
+                disabled={
+                  runtimeAllowlist !== undefined &&
+                  selectableRuntimeModels(option, runtimeAllowlist).length === 0
+                }
+                data-testid={`${testIdPrefix}-provider-option-${option}`}
               >
-                {option.label}
-              </li>
-            );
-          }}
-        />
-      </Box>
+                <ProviderOptionContent provider={option} />
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      )}
 
-      {efforts.length > 0 ? (
+      {showFavorites && (
+        <FormControl
+          size="small"
+          sx={{ minWidth: 130, width: { xs: "100%", sm: "auto" } }}
+          disabled={disabled}
+        >
+          <InputLabel id={favoriteLabelId} shrink>
+            Favorite
+          </InputLabel>
+          <Select<string>
+            labelId={favoriteLabelId}
+            value={selectedFavorite?.id ?? ""}
+            displayEmpty
+            label="Favorite"
+            onChange={onFavoriteChange}
+            disabled={disabled}
+            data-testid={`${testIdPrefix}-favorite-select`}
+            renderValue={(value) =>
+              favorites.find((favorite) => favorite.id === value)?.name ??
+              "Custom"
+            }
+          >
+            <MenuItem value="" disabled>
+              Custom
+            </MenuItem>
+            {favorites.map((favorite) => (
+              <MenuItem
+                key={favorite.id}
+                value={favorite.id}
+                data-testid={`${testIdPrefix}-favorite-option`}
+                data-favorite-id={favorite.id}
+              >
+                {favorite.name}
+              </MenuItem>
+            ))}
+            {favorites.length > 0 ? (
+              <MenuItem
+                value={MANAGE_FAVORITES_VALUE}
+                data-testid={`${testIdPrefix}-favorite-manage`}
+                sx={{ borderTop: 1, borderColor: "divider" }}
+              >
+                Manage favorites…
+              </MenuItem>
+            ) : null}
+          </Select>
+        </FormControl>
+      )}
+
+      {hasField("model") && (
+        <Box sx={{ minWidth: 160, width: { xs: "100%", sm: "auto" } }}>
+          <Autocomplete<CapabilityModel, false, true, false>
+            disableClearable
+            options={models}
+            value={models.find((option) => option.id === model)!}
+            getOptionLabel={(option) => option.label}
+            getOptionDisabled={(option) =>
+              runtimeAllowlist !== undefined &&
+              selectableRuntimeEfforts(provider, option.id, runtimeAllowlist)
+                .length === 0
+            }
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            onChange={(_, option) => onModelChange(option.id)}
+            disabled={disabled}
+            fullWidth
+            data-testid={`${testIdPrefix}-model-select`}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                id={`${testIdPrefix}-model`}
+                label="Model"
+                size="small"
+                slotProps={{
+                  htmlInput: {
+                    ...params.inputProps,
+                    "data-testid": `${testIdPrefix}-model-input`,
+                  },
+                }}
+              />
+            )}
+            renderOption={(props, option) => {
+              const { key, ...optionProps } = props;
+              return (
+                <li
+                  key={key}
+                  {...optionProps}
+                  data-testid={`${testIdPrefix}-model-option-${option.id}`}
+                >
+                  {option.label}
+                </li>
+              );
+            }}
+          />
+        </Box>
+      )}
+
+      {hasField("effort") && efforts.length > 0 ? (
         <FormControl
           size="small"
           sx={{ minWidth: 110, width: { xs: "100%", sm: "auto" } }}
@@ -435,6 +472,10 @@ const ModelSelectorControls = ({
               <MenuItem
                 key={option}
                 value={option}
+                disabled={
+                  runtimeAllowlist !== undefined &&
+                  !runtimeAllowlist.allowedReasoningEfforts.includes(option)
+                }
                 data-testid={`${testIdPrefix}-effort-option-${option}`}
               >
                 {EFFORT_LABELS[option]}
@@ -444,34 +485,36 @@ const ModelSelectorControls = ({
         </FormControl>
       ) : null}
 
-      <Box
-        sx={{
-          width: 40,
-          height: 40,
-          flex: "0 0 40px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-        data-testid={`${testIdPrefix}-favorite-save-slot`}
-      >
-        {!selectedFavorite ? (
-          <Tooltip title="Save as favorite">
-            <span>
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={onOpenFavoriteSave}
-                disabled={disabled}
-                aria-label="Save as favorite"
-                data-testid={`${testIdPrefix}-favorite-save`}
-              >
-                <SaveOutlinedIcon fontSize="small" />
-              </IconButton>
-            </span>
-          </Tooltip>
-        ) : null}
-      </Box>
+      {showFavorites && (
+        <Box
+          sx={{
+            width: 40,
+            height: 40,
+            flex: "0 0 40px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          data-testid={`${testIdPrefix}-favorite-save-slot`}
+        >
+          {!selectedFavorite ? (
+            <Tooltip title="Save as favorite">
+              <span>
+                <IconButton
+                  size="small"
+                  color="primary"
+                  onClick={onOpenFavoriteSave}
+                  disabled={disabled}
+                  aria-label="Save as favorite"
+                  data-testid={`${testIdPrefix}-favorite-save`}
+                >
+                  <SaveOutlinedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+          ) : null}
+        </Box>
+      )}
       {rowEnd ? (
         <Box
           sx={{ minWidth: ROW_END_MIN_WIDTH, flex: { sm: 1 } }}
@@ -500,7 +543,8 @@ const ModelSelectorEditor = ({
 }: ModelSelectorEditorProps) => (
   <Stack spacing={1}>
     <ModelSelectorControls {...controlsProps} />
-    {fastModeSupported ? (
+    {fastModeSupported &&
+    (controlsProps.visibleRuntimeFields?.has("fastMode") ?? true) ? (
       <FormControlLabel
         sx={{ m: 0, minHeight: 40 }}
         control={
@@ -648,6 +692,8 @@ export const ModelSelector = ({
   onApplyFavorite,
   onRenameFavorite,
   onDeleteFavorite,
+  runtimeAllowlist,
+  visibleRuntimeFields,
   testIdPrefix = "model-selector",
   disabled = false,
   machineSelection,
@@ -686,11 +732,49 @@ export const ModelSelector = ({
   const [editorOpen, setEditorOpen, editorOpenOwnerKey] = useModalState(false);
   // A provider that reported zero models is explained by the CLI's notice
   // (shown by RuntimeModelSelector); it is not something to pick.
-  const providers = listProviders().filter(
-    (candidate) => listModels(candidate).length > 0,
+  const selectableProviders = listProviders().filter(
+    (candidate) =>
+      selectableRuntimeModels(candidate, runtimeAllowlist).length > 0,
   );
-  const models = listModels(provider);
-  const efforts = listEfforts(provider, model);
+  const providers =
+    runtimeAllowlist && !selectableProviders.includes(provider)
+      ? [...selectableProviders, provider]
+      : selectableProviders;
+  const selectableModels = selectableRuntimeModels(provider, runtimeAllowlist);
+  const catalogModel = listModels(provider).find(({ id }) => id === model);
+  const models =
+    runtimeAllowlist && !selectableModels.some(({ id }) => id === model)
+      ? [
+          ...selectableModels,
+          catalogModel ?? { id: model, label: model, efforts: [] },
+        ]
+      : selectableModels;
+  const selectableEfforts = selectableRuntimeEfforts(
+    provider,
+    model,
+    runtimeAllowlist,
+  );
+  const efforts =
+    runtimeAllowlist &&
+    reasoningEffort !== null &&
+    !selectableEfforts.includes(reasoningEffort)
+      ? [...selectableEfforts, reasoningEffort]
+      : selectableEfforts;
+  const selectableFavorites = runtimeAllowlist
+    ? favorites.filter(
+        (favorite) =>
+          isRuntimeAllowed(
+            favorite.provider,
+            favorite.reasoningEffort,
+            runtimeAllowlist,
+          ) &&
+          selectableRuntimeEfforts(
+            favorite.provider,
+            favorite.model,
+            runtimeAllowlist,
+          ).some((effort) => effort === favorite.reasoningEffort),
+      )
+    : favorites;
   const selectionSupportsFastMode = supportsFastMode(provider, model);
   const hasCompleteSelection =
     models.some((option) => option.id === model) &&
@@ -707,7 +791,7 @@ export const ModelSelector = ({
     }),
     [provider, model, reasoningEffort, fastMode],
   );
-  const matchingFavorites = favorites.filter((favorite) =>
+  const matchingFavorites = selectableFavorites.filter((favorite) =>
     modelSelectionConfigurationsEqual(favorite, configuration),
   );
   const selectedFavorite =
@@ -805,15 +889,30 @@ export const ModelSelector = ({
       return;
     }
     activateOwnCatalog();
-    const supplied = resolveProviderSwitch?.(newProvider) ?? null;
-    const newModel = supplied?.model ?? listModels(newProvider)[0]?.id;
+    const allowedModels = selectableRuntimeModels(
+      newProvider,
+      runtimeAllowlist,
+    );
+    const candidate = resolveProviderSwitch?.(newProvider);
+    const supplied = allowedModels.some(({ id }) => id === candidate?.model)
+      ? candidate
+      : null;
+    const newModel = supplied?.model ?? allowedModels[0]?.id;
     if (!newModel) {
       return;
     }
     onProviderChange(newProvider);
     onModelChange(newModel);
-    const newEfforts = listEfforts(newProvider, newModel);
-    if (supplied) {
+    const newEfforts = selectableRuntimeEfforts(
+      newProvider,
+      newModel,
+      runtimeAllowlist,
+    );
+    if (
+      supplied &&
+      (supplied.reasoningEffort === null ||
+        newEfforts.includes(supplied.reasoningEffort))
+    ) {
       onReasoningEffortChange(supplied.reasoningEffort);
     } else if (
       reasoningEffort === null ||
@@ -832,7 +931,11 @@ export const ModelSelector = ({
     }
     activateOwnCatalog();
     onModelChange(newModel);
-    const newEfforts = listEfforts(provider, newModel);
+    const newEfforts = selectableRuntimeEfforts(
+      provider,
+      newModel,
+      runtimeAllowlist,
+    );
     if (reasoningEffort === null || !newEfforts.includes(reasoningEffort)) {
       onReasoningEffortChange(newEfforts.length > 0 ? newEfforts[0] : null);
     }
@@ -860,7 +963,7 @@ export const ModelSelector = ({
       setManageFavoritesOpen(true);
       return;
     }
-    const favorite = favorites.find(
+    const favorite = selectableFavorites.find(
       (candidate) => candidate.id === event.target.value,
     );
     if (favorite) {
@@ -883,10 +986,12 @@ export const ModelSelector = ({
       onProviderChange={handleProviderChange}
       onModelChange={handleModelChange}
       onReasoningEffortChange={handleEffortChange}
+      runtimeAllowlist={runtimeAllowlist}
+      visibleRuntimeFields={visibleRuntimeFields}
       providers={providers}
       models={models}
       efforts={efforts}
-      favorites={favorites}
+      favorites={selectableFavorites}
       selectedFavorite={selectedFavorite}
       onFavoriteChange={handleFavoriteChange}
       onOpenFavoriteSave={() => openFavoriteDialog({ kind: "save" })}
@@ -916,7 +1021,10 @@ export const ModelSelector = ({
     );
   }
   const editor = buildEditor(testIdPrefix, undefined, true, rowEnd);
-  const rowEndBelow = presentation === "full" ? null : rowEnd;
+  const useInlineEditor =
+    presentation === "full" ||
+    (visibleRuntimeFields !== undefined && visibleRuntimeFields.size < 4);
+  const rowEndBelow = useInlineEditor ? null : rowEnd;
   const buildChipsSummary = (prefix: string) => (
     <ModelSelectionSummary
       provider={provider}
@@ -990,7 +1098,7 @@ export const ModelSelector = ({
         </Box>
       </Box>
 
-      {presentation === "full" ? (
+      {useInlineEditor ? (
         editor
       ) : presentation === "chips" ? (
         chipsSummary

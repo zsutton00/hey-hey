@@ -9,7 +9,10 @@ import {
   diagramElementMetadataSchema,
   parseDiagramJson,
 } from './diagram-metadata';
-import { diagramElementsMentioningWhere } from './ux-flow-membership';
+import {
+  diagramElementsMentioningWhere,
+  liveDiagramElementsWhere,
+} from './ux-flow-membership';
 
 export const DIAGRAM_ELEMENT_LOOKUP_LIMITS = Object.freeze({
   identityCount: 20,
@@ -128,6 +131,64 @@ export class DiagramElementLookupService {
     });
 
     return { hits, truncated };
+  }
+
+  async findSamePartIds(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    elementId: string,
+  ): Promise<string[] | undefined> {
+    const live = liveDiagramElementsWhere(organizationId, projectId);
+    const seed = await this.prisma.db.task.findFirst({
+      where: restrictTaskWhere({ ...live, id: elementId }),
+      select: ELEMENT_SELECT,
+    });
+    if (!seed) {
+      const ordinaryItem = await this.prisma.db.task.findFirst({
+        where: restrictTaskWhere({
+          id: elementId,
+          organizationId,
+          projectId,
+          type: { not: 'DIAGRAM_ELEMENT' },
+          archivedAt: null,
+          status: { not: 'ARCHIVED' },
+        }),
+        select: { id: true },
+      });
+      return ordinaryItem ? undefined : [];
+    }
+
+    const identity = this.placementIdentity(seed);
+    if (!identity) {
+      return [];
+    }
+
+    const referenced = diagramElementsMentioningWhere({
+      organizationId,
+      projectId,
+      entityIds: [identity.entityId],
+    });
+    const placements = await this.prisma.db.task.findMany({
+      where: restrictTaskWhere({
+        ...live,
+        OR: [
+          referenced,
+          ...(identity.entityType === 'TASK'
+            ? [{ id: identity.entityId }]
+            : []),
+        ],
+      }),
+      select: ELEMENT_SELECT,
+    });
+    return placements
+      .filter((placement) => {
+        const reference = this.placementIdentity(placement);
+        return (
+          reference?.entityType === identity.entityType &&
+          reference.entityId === identity.entityId
+        );
+      })
+      .map(({ id }) => id);
   }
 
   private async canonicalHits(
@@ -295,6 +356,16 @@ export class DiagramElementLookupService {
     });
 
     return new Set(rows.map((row) => row.id));
+  }
+
+  private placementIdentity(row: ElementRow) {
+    const ownIdentity = { entityType: 'TASK' as const, entityId: row.id };
+    if (!row.sections[0]?.materializedMarkdown) {
+      // Older placements can have no metadata and still carry explicit fulfillment.
+      return ownIdentity;
+    }
+    const metadata = this.parseMetadata(row);
+    return metadata ? (metadata.canonicalReference ?? ownIdentity) : undefined;
   }
 
   private parseMetadata(row: ElementRow) {

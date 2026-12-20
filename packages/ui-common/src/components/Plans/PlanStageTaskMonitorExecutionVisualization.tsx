@@ -271,7 +271,7 @@ export const PlanStageTaskMonitorExecutionVisualization = ({
                             <Select
                               labelId={`task-monitor-method-${node.taskId}`}
                               label="Method"
-                              value={node.launchConfiguration.method}
+                              value={node.launchConfiguration.method ?? ""}
                               onChange={(event) =>
                                 launchConfigurationEditing.onChangeMethod(
                                   node.taskId,

@@ -8,23 +8,28 @@ import {
   listCompatibleSessionMethods,
   listDiscussSessionMethods,
   listSessionMethods,
+  listSessionMethodsWithoutWorkItem,
 } from "./sessionMethodRegistry";
 
 describe("session method work-item compatibility", () => {
-  const existingMethods = Object.keys(SESSION_METHOD_REGISTRY);
+  const taskMethods = [
+    "plan",
+    "open",
+    "quick",
+    "design",
+    "debug",
+    "split_by_service",
+    "split_by_function",
+  ];
 
   it.each(["STANDARD", "BUG"])(
-    "preserves the full existing catalog for %s",
+    "preserves every task method for %s",
     (workItemTypeKey) => {
       expect(listCompatibleSessionMethods(workItemTypeKey)).toEqual(
-        existingMethods,
+        taskMethods,
       );
     },
   );
-
-  it("offers only Design for a Feature", () => {
-    expect(listCompatibleSessionMethods("FEATURE")).toEqual(["design"]);
-  });
 
   it("lists Design in its own group, dispatched to the System Design agent", () => {
     const listing = SESSION_METHOD_GROUP_LISTINGS.find(
@@ -61,12 +66,34 @@ describe("session method work-item compatibility", () => {
     expect(listing?.methods).toEqual(["debug"]);
   });
 
+  it("offers Author Tests on a Feature and starts Test authoring on it", () => {
+    expect(listCompatibleSessionMethods("FEATURE")).toEqual([
+      "design",
+      "author_tests",
+    ]);
+
+    const { dispatch } = SESSION_METHOD_REGISTRY.author_tests;
+    expect(dispatch.kind).toBe("handler");
+    if (dispatch.kind !== "handler") return;
+    expect(dispatch.handlerPromptType).toBe("test_authoring");
+    expect(
+      dispatch.buildPayload({
+        entity: { entityType: "TASK", entityId: "feature-1" },
+        userMessage: "Cover sign-in first",
+      }),
+    ).toEqual({
+      entity: { entityType: "TASK", entityId: "feature-1" },
+      promptType: "test_authoring",
+      userMessage: "Cover sign-in first",
+    });
+  });
+
   it("fails closed for a type no method declares", () => {
     expect(listCompatibleSessionMethods("EVAL")).toEqual([]);
   });
 
-  it("lists the complete catalog for sessions without a work item", () => {
-    expect(listSessionMethods()).toEqual(existingMethods);
+  it("offers every task method, and not Author Tests, without a work item", () => {
+    expect(listSessionMethodsWithoutWorkItem()).toEqual(taskMethods);
   });
 });
 

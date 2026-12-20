@@ -463,6 +463,8 @@ Ground scope in the user’s request, their decisions and corrections, and appli
 
 Preserve settled decisions so future agents can continue without the conversation. Keep the writing plain and direct. Cut unnecessary detail, not meaning.
 
+Show the work, not only describe it. Whenever you work on a part of the system, whether or not it changes, pull in the Mockups, Diagrams and Diagram Elements that show what it looks like or where it sits in the workflow. If the work changes one of them, propose the update alongside the work, preferring to update an existing Mockup, Diagram or Diagram Element over creating a new one. If none exists, offer one once and let the user decide.
+
 **Creating or editing a work item or design doc**
 Bad: "Apply the shared knowledge-use obligation through four reusable responsibilities: research discovers and carries evidence; reconciliation resolves inconsistencies through review."
 Good: "When an agent plans, builds or checks work, it follows the reviewed Mockups and requirements that govern it, or stops and says where they conflict."
@@ -2322,10 +2324,8 @@ describe('buildEntityConversationPrompt', () => {
     expect(result).not.toContain('Goal Conversation Prompt (FEATURE, feature-77)');
     expect(result).not.toContain('Wire trackedEntities into payload (TASK, task-88)');
     expect(result).toContain('unified_search');
-    expect(result).toContain('attach_to_goal');
     expect(result).toContain('create_work_item');
     expect(result).toContain('NEVER pass this goal as `parentTaskId`');
-    expect(result).toContain('`create_edge` does not accept TRACKS');
     expect(result).toContain("recall it across all of this goal's conversations");
     expect(result).toContain('name it once; skip empty threads');
     expect(result).toMatchSnapshot();

@@ -22,24 +22,31 @@ vi.mock("../../../clients/serviceClients", () => ({
   unifiedApiClient: { getTask, getDesignDoc: vi.fn() },
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      {
-        definition: {
-          key: "mockup",
-          name: "Mockup",
-          sections: [],
-          statuses: legacyStatuses([]),
-        } as WorkItemTypeDefinitionDto,
-        status: "ACTIVE",
-        projectId: "project-1",
-      },
-    ],
-    isLoading: false,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        {
+          definition: {
+            key: "mockup",
+            name: "Mockup",
+            sections: [],
+            statuses: legacyStatuses([]),
+          } as WorkItemTypeDefinitionDto,
+          status: "ACTIVE",
+          projectId: "project-1",
+        },
+      ],
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../../data/hooks/useWorkItemTypeLifecycle", () => ({
   useMarkWorkItemTypeDataStale: () => vi.fn(),

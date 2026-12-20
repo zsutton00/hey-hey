@@ -21,6 +21,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock("./ServiceTestingRelationships", () => ({
+  ServiceTestingRelationships: () => null,
+}));
+
 vi.mock("nuqs", () => ({
   parseAsStringLiteral: () => ({
     withDefault: () => ({}),

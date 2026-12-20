@@ -105,6 +105,8 @@ import * as activities from '../activities';
 import { SqlitePrismaWrapper } from './sqlite-prisma-wrapper';
 import { WorkflowSignals } from '../../utils/workflow-signals.util';
 import { taskGenerationFlow } from 'src/flows/templates/task-generation.flow';
+import { personalSettingsFamilies } from '../../services/personal-settings/personal-settings.families';
+import { PersonalSettingsService } from '../../services/personal-settings/personal-settings.service';
 
 const requireNonNull = <T>(value: T | null, label: string): T => {
   if (value === null) {
@@ -833,6 +835,7 @@ describeTaskFunctional(
                 projectService,
                 artifactService,
                 workflowTypeRegistryService,
+                new PersonalSettingsService(prisma, personalSettingsFamilies),
               ),
             inject: [
               PrismaService,

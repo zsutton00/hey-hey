@@ -21,20 +21,15 @@ import {
   useDroppable,
   useDndContext as useCoreDndContext,
 } from "@dnd-kit/core";
-import {
-  EntityType,
-  FeatureHierarchyEntryDtoRelationshipTypeEnum,
-  TargetEntityType,
-  type FeatureHierarchyEntryDto,
-} from "../../api";
-import type { WorkItemResponseDto } from "../../data/collections/workItems";
+import { TargetEntityType, type FeatureHierarchyEntryDto } from "../../api";
+import type { FeatureTreeFeature } from "../../data/hooks/useFeatureTree";
 import {
   useFeatureTree,
   type LocalFeatureNeighborhoodContext,
 } from "../../data/hooks/useFeatureTree";
 import type { UseFeatureTreeReturn } from "../../data/hooks/useFeatureTree";
 import type { FeatureTreeNode as TreeNodeType } from "../../data/hooks/useFeatureTree";
-import { useFullEntityContext } from "../../data/hooks/useFullEntityContext";
+import { useRelatedFeatures } from "../../data/hooks/useRelatedFeatures";
 import { useFeatureTreePageData } from "../../data/hooks/useFeatureHierarchy";
 import { usePathService } from "../../contexts";
 import { InteractionComponent } from "../InteractionComponent";
@@ -115,7 +110,7 @@ function getFeatureTreePresentationState({
 
   const requiredReads = contextRead ? [treeRead, contextRead] : [treeRead];
   const readsAreReady = requiredReads.every(
-    (read) => read.isFetched && !read.isLoading
+    (read) => read.isFetched && !read.isLoading,
   );
   if (!readsAreReady) {
     return { status: "loading" };
@@ -181,7 +176,7 @@ function FeatureTreeReadyReveal({
 
 function getAncestorIds(
   nodeId: string,
-  parentMap: Map<string, string | null>
+  parentMap: Map<string, string | null>,
 ): Set<string> {
   const ancestors = new Set<string>();
   let current = parentMap.get(nodeId);
@@ -234,7 +229,7 @@ interface FilterResult {
 function computeFilter(
   roots: TreeNodeType[],
   searchQuery: string,
-  focusedFeatureId: string | undefined
+  focusedFeatureId: string | undefined,
 ): FilterResult {
   const parentMap = buildParentMap(roots);
   const matchIds = new Set<string>();
@@ -397,7 +392,7 @@ interface TreeBranchProps {
   onNodeRef: (featureId: string, el: HTMLDivElement | null) => void;
   connectionPointRef?: (el: HTMLDivElement | null) => void;
   relatedEntries: FeatureHierarchyEntryDto[];
-  allFeatures: WorkItemResponseDto[];
+  allFeatures: FeatureTreeFeature[];
   relatedExpanded: boolean;
   onToggleRelatedExpanded: () => void;
 }
@@ -436,7 +431,7 @@ function TreeBranch({
       onNodeRef(node.feature.id, el);
       connectionPointRef?.(el);
     },
-    [connectionPointRef, node.feature.id, onNodeRef]
+    [connectionPointRef, node.feature.id, onNodeRef],
   );
 
   const visibleChildren = useMemo(() => {
@@ -449,7 +444,7 @@ function TreeBranch({
   const isHighlighted = matchIds.has(node.feature.id);
   const childIds = useMemo(
     () => visibleChildren.map((c) => c.feature.id),
-    [visibleChildren]
+    [visibleChildren],
   );
 
   // Auto-collapse siblings that aren't on the focus path
@@ -458,7 +453,7 @@ function TreeBranch({
   const featureId = node.feature.id;
   const handleClearError = useCallback(
     () => onClearError(featureId),
-    [onClearError, featureId]
+    [onClearError, featureId],
   );
 
   return (
@@ -491,7 +486,7 @@ function TreeBranch({
             isCollapsed={isCollapsed}
             taskCount={Math.max(
               0,
-              (node.feature.childCounts?.total ?? 0) - node.children.length
+              (node.feature.childCounts?.total ?? 0) - node.children.length,
             )}
             onToggleCollapse={() => onToggleCollapse(node.feature.id)}
             onClick={onNodeClick}
@@ -619,7 +614,7 @@ const ProjectFeatureTreeVisualization: React.FC<
 > = (props) => {
   const treeData = useFeatureTreePageData(
     props.organizationId,
-    props.projectId
+    props.projectId,
   );
   return <FeatureTreeVisualizationView {...props} treeData={treeData} />;
 };
@@ -633,9 +628,7 @@ export const FeatureTreeVisualization: React.FC<
     <ProjectFeatureTreeVisualization {...props} />
   );
 
-const FeatureTreeVisualizationView: React.FC<
-  FeatureTreeVisualizationProps
-> = ({
+const FeatureTreeVisualizationView: React.FC<FeatureTreeVisualizationProps> = ({
   organizationId,
   projectId,
   projectName,
@@ -672,7 +665,7 @@ const FeatureTreeVisualizationView: React.FC<
       if (el) nodeRefs.current.set(featureId, el);
       else nodeRefs.current.delete(featureId);
     },
-    []
+    [],
   );
 
   // The ref guard makes active-feature identity the trigger. Running after each
@@ -717,21 +710,11 @@ const FeatureTreeVisualizationView: React.FC<
   });
 
   const {
-    data: seedContext,
-    isLoading: isContextLoading,
-    isFetched: isContextFetched,
-    error: contextError,
-  } = useFullEntityContext({
-    organizationId,
-    projectId,
-    entityType: EntityType.Task,
-    entityId: activeFeatureId ?? "",
-    enabled: !!activeFeatureId,
-    includeFeatureHierarchy: true,
-    includeRelatedEntities: false,
-    includeProposals: false,
-    includeAvailableMcpTools: false,
-  });
+    entries: relatedEntries,
+    isLoading: isRelatedLoading,
+    isFetched: isRelatedFetched,
+    error: relatedError,
+  } = useRelatedFeatures(organizationId, projectId, activeFeatureId);
 
   const localNeighborhood: LocalFeatureNeighborhoodContext | undefined =
     dataSource === "local-neighborhood" && activeFeatureId
@@ -756,26 +739,16 @@ const FeatureTreeVisualizationView: React.FC<
     dataSource === "local-neighborhood" ? localNeighborhood : undefined,
   );
 
-  const relatedEntries = useMemo<FeatureHierarchyEntryDto[]>(() => {
-    const hierarchy = seedContext?.featureHierarchy ?? [];
-    return hierarchy.filter(
-      (e) =>
-        e.relationshipType !==
-        FeatureHierarchyEntryDtoRelationshipTypeEnum.Structural
-    );
-  }, [seedContext]);
-
   useEffect(() => {
     setRelatedExpanded(false);
   }, [activeFeatureId]);
 
   const { active } = useCoreDndContext();
   const activeData = active?.data.current as
-    | Partial<ReparentDragData>
-    | undefined;
+    Partial<ReparentDragData> | undefined;
   const isFeatureReparentDrag = activeData?.type === "feature-reparent";
   const activeReparentFeatureId = isFeatureReparentDrag
-    ? activeData?.featureId ?? null
+    ? (activeData?.featureId ?? null)
     : null;
 
   const descendantsOfActive = useMemo(() => {
@@ -787,7 +760,7 @@ const FeatureTreeVisualizationView: React.FC<
     (featureId: string): string => {
       return pathService.feature({ projectId, featureId });
     },
-    [pathService, projectId]
+    [pathService, projectId],
   );
 
   const handleNodeClick = useCallback(
@@ -803,7 +776,7 @@ const FeatureTreeVisualizationView: React.FC<
       event.preventDefault();
       navigate(getFeatureHref(featureId));
     },
-    [navigate, getFeatureHref]
+    [navigate, getFeatureHref],
   );
 
   const handleToggleCollapse = useCallback((id: string) => {
@@ -836,21 +809,21 @@ const FeatureTreeVisualizationView: React.FC<
         // Failure is captured in errorMap and rendered on the dragged card.
       }
     },
-    [allFeatures, descendantsMap, reparent, relatedEntries]
+    [allFeatures, descendantsMap, reparent, relatedEntries],
   );
 
   const handleReparentDropOnNode = useCallback(
     (draggedFeatureId: string, targetFeatureId: string) => {
       dispatchReparent(draggedFeatureId, targetFeatureId);
     },
-    [dispatchReparent]
+    [dispatchReparent],
   );
 
   const handleRootDrop = useCallback(
     ({ sourceId }: { sourceId: string }) => {
       dispatchReparent(sourceId, null);
     },
-    [dispatchReparent]
+    [dispatchReparent],
   );
 
   const draggedFeature = activeReparentFeatureId
@@ -872,7 +845,7 @@ const FeatureTreeVisualizationView: React.FC<
 
   const { visibleIds, matchIds, focusAncestorPath } = useMemo(
     () => computeFilter(roots, searchQuery, focusedFeatureId),
-    [roots, searchQuery, focusedFeatureId]
+    [roots, searchQuery, focusedFeatureId],
   );
 
   const visibleRoots = useMemo(() => {
@@ -886,13 +859,14 @@ const FeatureTreeVisualizationView: React.FC<
       isFetched,
       error: error?.message ?? null,
     },
-    contextRead: activeFeatureId && dataSource !== "local-neighborhood"
-      ? {
-          isLoading: isContextLoading,
-          isFetched: isContextFetched,
-          error: contextError,
-        }
-      : null,
+    contextRead:
+      activeFeatureId && dataSource !== "local-neighborhood"
+        ? {
+            isLoading: isRelatedLoading,
+            isFetched: isRelatedFetched,
+            error: relatedError,
+          }
+        : null,
     hasFeatures: roots.length > 0,
   });
 

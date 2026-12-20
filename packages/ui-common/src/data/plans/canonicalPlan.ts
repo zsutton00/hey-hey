@@ -135,7 +135,8 @@ const compareWorkItems = (
     : first.id.localeCompare(second.id);
 };
 
-const dependencyIdsFor = (
+/** The DEPENDS_ON targets an item names among the allowed items. */
+export const dependencyIdsFor = (
   item: WorkItemResponseDto,
   allowedTargetIds: ReadonlySet<string>,
 ): string[] => [
@@ -150,60 +151,95 @@ const dependencyIdsFor = (
   ),
 ];
 
+export type DependencyOrder<T> =
+  { ok: true; ordered: T[] } | { ok: false; unresolved: T[] };
+
+/**
+ * Orders items so each comes after the items it depends on. Among items that
+ * are ready at the same time, `compare` decides. Items caught in a dependency
+ * loop (including one that depends on itself) are returned as unresolved.
+ */
+export const orderByDependencies = <T extends { id: string }>(
+  items: readonly T[],
+  dependenciesById: ReadonlyMap<string, readonly string[]>,
+  compare: (first: T, second: T) => number,
+): DependencyOrder<T> => {
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  const dependentsById = new Map<string, string[]>();
+  const remainingById = new Map<string, number>();
+  for (const item of items) {
+    const dependencies = dependenciesById.get(item.id) ?? [];
+    remainingById.set(item.id, dependencies.length);
+    for (const dependencyId of dependencies) {
+      dependentsById.set(dependencyId, [
+        ...(dependentsById.get(dependencyId) ?? []),
+        item.id,
+      ]);
+    }
+  }
+
+  const ready = items
+    .filter((item) => remainingById.get(item.id) === 0)
+    .sort(compare);
+  const ordered: T[] = [];
+  while (ready.length > 0) {
+    const item = ready.shift();
+    if (!item) {
+      break;
+    }
+    ordered.push(item);
+    for (const dependentId of dependentsById.get(item.id) ?? []) {
+      const remaining = (remainingById.get(dependentId) ?? 0) - 1;
+      remainingById.set(dependentId, remaining);
+      const dependent = itemsById.get(dependentId);
+      if (remaining === 0 && dependent) {
+        ready.push(dependent);
+        ready.sort(compare);
+      }
+    }
+  }
+
+  if (ordered.length === items.length) {
+    return { ok: true, ordered };
+  }
+  const orderedIds = new Set(ordered.map((item) => item.id));
+  return {
+    ok: false,
+    unresolved: items.filter((item) => !orderedIds.has(item.id)),
+  };
+};
+
 const topologicallyOrder = <T extends WorkItemResponseDto>(input: {
   items: readonly T[];
   dependenciesById: ReadonlyMap<string, readonly string[]>;
   cycleMessage: string;
   messages: string[];
 }): T[] | null => {
-  const itemsById = new Map(input.items.map((item) => [item.id, item]));
-  if (itemsById.size !== input.items.length) {
+  const itemIds = new Set(input.items.map((item) => item.id));
+  if (itemIds.size !== input.items.length) {
     addMessage(
       input.messages,
       "Canonical Plan Work Item identities must be unique.",
     );
     return null;
   }
-  const dependentsById = new Map<string, string[]>();
-  const remainingById = new Map<string, number>();
-  for (const item of input.items) {
-    const dependencies = input.dependenciesById.get(item.id) ?? [];
-    if (dependencies.includes(item.id)) {
-      addMessage(input.messages, "A Work Item cannot depend on itself.");
-      return null;
-    }
-    remainingById.set(item.id, dependencies.length);
-    for (const dependencyId of dependencies) {
-      const dependents = dependentsById.get(dependencyId) ?? [];
-      dependents.push(item.id);
-      dependentsById.set(dependencyId, dependents);
-    }
+  const dependsOnItself = input.items.some((item) =>
+    (input.dependenciesById.get(item.id) ?? []).includes(item.id),
+  );
+  if (dependsOnItself) {
+    addMessage(input.messages, "A Work Item cannot depend on itself.");
+    return null;
   }
-  const ready = input.items
-    .filter((item) => remainingById.get(item.id) === 0)
-    .sort(compareWorkItems);
-  const ordered: T[] = [];
-  while (ready.length > 0) {
-    const item = ready.shift();
-    if (!item) break;
-    ordered.push(item);
-    for (const dependentId of dependentsById.get(item.id) ?? []) {
-      const remaining = (remainingById.get(dependentId) ?? 0) - 1;
-      remainingById.set(dependentId, remaining);
-      if (remaining === 0) {
-        const dependent = itemsById.get(dependentId);
-        if (dependent) {
-          ready.push(dependent);
-          ready.sort(compareWorkItems);
-        }
-      }
-    }
-  }
-  if (ordered.length !== input.items.length) {
+  const order = orderByDependencies(
+    input.items,
+    input.dependenciesById,
+    compareWorkItems,
+  );
+  if (!order.ok) {
     addMessage(input.messages, input.cycleMessage);
     return null;
   }
-  return ordered;
+  return order.ordered;
 };
 
 export const buildCanonicalPlanTaskGraph = (

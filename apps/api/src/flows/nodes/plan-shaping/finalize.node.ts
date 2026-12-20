@@ -16,6 +16,7 @@ import {
   NodeType,
   PlanFromDesignDocFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
@@ -56,6 +57,8 @@ import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
  */
 @Injectable()
 export class PlanShapingFinalizeNode extends QuestionsNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.FINALIZE;
   readonly title = 'Plan Shaping — Finalize';
 

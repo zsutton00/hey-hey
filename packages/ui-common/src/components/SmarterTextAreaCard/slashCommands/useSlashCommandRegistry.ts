@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { WorkItemTypeSummaryDto } from "../../../api";
+import type { WorkItemTypeListingDto } from "../../../api";
 import { WorkItemTypeLifecycleStatus } from "../../../api";
 import { useWorkItemTypes } from "../../../data/hooks/useWorkItemTypes";
 import {
@@ -139,7 +139,7 @@ const filterCommandsForSurface = (
   return commands.filter(isTypedInlineEntitySearchCommand);
 };
 
-function workItemTypeToCommand(type: WorkItemTypeSummaryDto): Command {
+function workItemTypeToCommand(type: WorkItemTypeListingDto): Command {
   const { key, name, description } = type.definition;
   return {
     id: `hey-hey-builtin:work-item-type:${key}`,

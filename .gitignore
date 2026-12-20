@@ -106,6 +106,7 @@ apps/cli/release-manifest.json
 /apps/api/src/generated/future-revision.schema.ts
 /apps/api/src/generated/goal-pm-decision.schema.ts
 /apps/api/src/generated/open-items.schemas.ts
+/apps/api/src/generated/personal-settings.schema.ts
 /apps/api/src/generated/work-item-execution-state.schemas.ts
 /apps/api/src/generated/private-beta-access-request-decision.schema.ts
 /apps/api/src/generated/private-beta-access-request-submission.schema.ts

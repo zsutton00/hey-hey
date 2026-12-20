@@ -19,7 +19,7 @@ import {
   type ContextRelatedEntityDto,
   type TaskResponseDto,
   type TrackedEntitySnapshot,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
   WorkflowName,
 } from "@hey-hey/contracts/api";
 import type {
@@ -36,6 +36,7 @@ import {
   planAdapter,
   EntityListItem,
   formatStatus,
+  GoalAutomationCard,
   getCapabilityCatalogLoadState,
   getGoalConversationSurfaceId,
   InteractionComponent,
@@ -45,7 +46,9 @@ import {
   useMachineResolution,
   taskAdapter,
   subscribeCapabilityCatalog,
+  type ConversationScrollPolicy,
   type ModelSelectorMachineSelectionProps,
+  PaneToggle,
   type SurfaceSelection,
   WorkItemMetadata,
   writeSurfaceSelection,
@@ -63,7 +66,7 @@ import {
   useWorkItem,
   useWorkItems,
   useWorkItemTypes,
-  useWorkItemTypeByKey,
+  useWorkItemTypeListing,
   useWorkItemUpdateMethods,
   usePlatformAdminAccess,
 } from "@hey-hey/ui-common/data";
@@ -76,10 +79,12 @@ import { getPathService, WebPathService } from "@hey-hey/ui-common/services";
 import {
   deriveGoalStatus,
   goalStatusChipDescriptor,
+  isFinishedMeaning,
 } from "@hey-hey/ui-common/utils";
 import {
   Alert,
   Box,
+  Button,
   Chip,
   CircularProgress,
   Checkbox,
@@ -94,7 +99,12 @@ import {
   useTheme,
 } from "@mui/material";
 import type { SelectChangeEvent } from "@mui/material";
-import { parseAsString, useQueryState } from "nuqs";
+import {
+  parseAsArrayOf,
+  parseAsString,
+  parseAsStringLiteral,
+  useQueryState,
+} from "nuqs";
 import React, {
   useCallback,
   useEffect,
@@ -107,20 +117,15 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { GoalPrimaryConversation } from "../../components/Conversation";
 import { GoalDescriptionEditor } from "./GoalDescriptionEditor";
-import { GoalConversationToc } from "./GoalConversationToc";
+import { GoalConversationPicker } from "./GoalConversationPicker";
+import { GoalAutomateAction } from "./GoalAutomateAction";
 import {
-  SegmentedToggle,
-  type Segment,
-} from "../../components/SegmentedToggle";
-import {
-  DetailPageBody,
   DetailPageContainer,
   DetailPageHeader,
   PageBreadcrumbs,
 } from "../../components/Layout";
 import { DataDebugTab } from "../../components/Tabs/DataDebugTab";
-import { useSuppressLayoutMainBottomSpacing } from "../../components/Layout/LayoutMainBottomSpacingContext";
-import { useRemainingViewportHeight } from "../../hooks/useRemainingViewportHeight";
+import { useLayoutMainScrollOwner } from "../../components/Layout/LayoutMainScrollOwnerContext";
 
 const trackedEntityHref = (
   entity: TrackedEntitySnapshot,
@@ -160,7 +165,10 @@ const trackedEntityFilterStatus = (
     string,
     Pick<TaskResponseDto, "type" | "status">
   >,
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>,
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >,
 ): TaskResponseDto["status"] | undefined => {
   if (entity.targetEntityType !== EntityType.Task) {
     return entity.status;
@@ -294,7 +302,10 @@ interface TrackedEntityRowProps {
   organizationId: string;
   projectId: string;
   task?: TaskResponseDto;
-  workItemTypeDefinitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  workItemTypeDefinitions: ReadonlyMap<
+    string,
+    WorkItemTypeListingDefinitionDto
+  >;
   onRemoveFromGoal: (entity: TrackedEntitySnapshot) => void;
 }
 
@@ -375,7 +386,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
   workItemTypeDefinitions,
   onRemoveFromGoal,
 }) => {
-  const presentationRegistry = useWorkItemTypeByKey(
+  const presentationRegistry = useWorkItemTypeListing(
     organizationId,
     projectId,
     task?.type,
@@ -410,7 +421,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
         showEntityKind: true,
         workItemTypeDefinition: resolvedDefinition,
         workItemTypeEffectiveSource:
-          presentationRegistry.workItemTypeSummary?.effectiveSource,
+          presentationRegistry.workItemTypeListing?.effectiveSource,
       });
       const resolvedKindLabel =
         props.entityKindLabel ?? resolvedDefinition?.name.trim();
@@ -445,7 +456,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
     projectId,
     pathService,
     workItemTypeDefinitions,
-    presentationRegistry.workItemTypeSummary?.effectiveSource,
+    presentationRegistry.workItemTypeListing?.effectiveSource,
   ]);
 
   const dependencies =
@@ -511,13 +522,9 @@ export interface GoalPageProps {
   preview?: boolean;
 }
 
-type GoalSubtab = "overview" | "conversations" | "tracked-items" | "data-debug";
+const GOAL_PANES = ["conversation", "tracked"] as const;
 
-const GOAL_SUBTAB_SEGMENTS: readonly Segment<GoalSubtab>[] = [
-  { value: "overview", label: "Overview" },
-  { value: "conversations", label: "Conversations" },
-  { value: "tracked-items", label: "Tracked Items" },
-];
+type GoalPane = (typeof GOAL_PANES)[number];
 
 const surfaceSelectionsEqual = (
   left: SurfaceSelection | null,
@@ -577,6 +584,7 @@ export const GoalPage: React.FC<GoalPageProps> = ({
       enabled: !!organizationId && !!projectId && !!taskId,
       refetchOnMount: true,
       preferStale: true,
+      includeTrackedEntities: true,
     },
   );
 
@@ -584,13 +592,11 @@ export const GoalPage: React.FC<GoalPageProps> = ({
     (goalWorkItem as TaskResponseDto | null) ??
     (task as TaskResponseDto | null);
 
-  const [selectedGoalSubtab, setSelectedGoalSubtab] =
-    useState<GoalSubtab>("overview");
-  const [isContextualRailVisible, setIsContextualRailVisible] = useState(true);
-
-  const handleToggleContextualRail = useCallback(() => {
-    setIsContextualRailVisible((previous) => !previous);
-  }, []);
+  const [paneParam, setPaneParam] = useQueryState(
+    "panes",
+    parseAsArrayOf(parseAsStringLiteral(GOAL_PANES)),
+  );
+  const [isDataDebugOpen, setIsDataDebugOpen] = useState(false);
 
   const { updateTask } = useWorkItemUpdateMethods(
     organizationId,
@@ -980,6 +986,16 @@ export const GoalPage: React.FC<GoalPageProps> = ({
     () => indexWorkItemTypeDefinitions(workItemTypes),
     [workItemTypes],
   );
+  const goalStatus = goalTask?.status;
+  const isGoalOpen =
+    goalStatus !== undefined &&
+    goalStatus !== "ARCHIVED" &&
+    goalStatus !== "SUPERSEDED" &&
+    !isFinishedMeaning(
+      workItemTypeDefinitions
+        .get(WORK_ITEM_TYPE_KEYS.Goal)
+        ?.statuses.find((status) => status.name === goalStatus)?.meaning,
+    );
   const trackedStatusOptions = useMemo(() => {
     const options = new Set<TaskResponseDto["status"]>();
     for (const entity of trackedEntities) {
@@ -1080,24 +1096,6 @@ export const GoalPage: React.FC<GoalPageProps> = ({
 
   const latestGoalReport = reports[0] ?? null;
 
-  const goalSubtabSegments = useMemo<readonly Segment<GoalSubtab>[]>(
-    () =>
-      isPlatformAdmin
-        ? [
-            ...GOAL_SUBTAB_SEGMENTS,
-            {
-              value: "data-debug",
-              label: t("goals.tabDataDebug", "Data Debug"),
-            },
-          ]
-        : GOAL_SUBTAB_SEGMENTS,
-    [isPlatformAdmin, t],
-  );
-  const resolvedGoalSubtab: GoalSubtab =
-    !isPlatformAdmin && selectedGoalSubtab === "data-debug"
-      ? "overview"
-      : selectedGoalSubtab;
-
   const handleStatusChange = useCallback(
     async (newStatus: TaskResponseDto["status"]) => {
       if (!goalTask?.id) return;
@@ -1128,15 +1126,41 @@ export const GoalPage: React.FC<GoalPageProps> = ({
     [goalTask?.id, refetchGoalWorkItem, updateTask],
   );
 
-  // On desktop the goal workspace owns its scroll areas: <main> stops
-  // scrolling and the container fills exactly the viewport height left below
-  // the page chrome, so no fixed chrome offset is needed.
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-  const bounded = !preview && !isMobile;
-  useSuppressLayoutMainBottomSpacing(bounded);
-  const { containerRef: boundedContainerRef, height: boundedHeight } =
-    useRemainingViewportHeight(bounded, 0);
+  // The page's main area is the only scroller, and opening a conversation
+  // leaves the reader where they are.
+  const mainContentRef = useLayoutMainScrollOwner()?.mainContentRef ?? null;
+  const conversationScrollPolicy = useMemo<ConversationScrollPolicy>(
+    () =>
+      mainContentRef
+        ? {
+            mode: "owned",
+            ownerRef: mainContentRef,
+            revealLatestOnOpen: false,
+          }
+        : { mode: "disabled" },
+    [mainContentRef],
+  );
+
+  const chosenPanes: readonly GoalPane[] = paneParam?.length
+    ? paneParam
+    : GOAL_PANES;
+  // A narrow screen has room for one pane.
+  const visiblePanes = isMobile ? chosenPanes.slice(0, 1) : chosenPanes;
+  const handlePanesChange = useCallback(
+    (panes: readonly GoalPane[]) => {
+      setIsDataDebugOpen(false);
+      void setPaneParam([...panes]);
+    },
+    [setPaneParam],
+  );
+
+  const handleGoalPmSelect = useCallback(() => {
+    setNewConversationDraft("");
+    setTransferredGoalRequest("");
+    void setSelectedGoalConversationId(null);
+  }, [setSelectedGoalConversationId]);
 
   const breadcrumbs = (
     <PageBreadcrumbs
@@ -1237,32 +1261,30 @@ export const GoalPage: React.FC<GoalPageProps> = ({
         }),
       };
 
+  const isGoalPmActive = activeGoalConversation
+    ? activeGoalConversation.workflowName === WorkflowName.GoalPm
+    : !selectedGoalConversationId;
+
   const goalConversationViewer = (
-    <Box
+    <Stack
+      spacing={1.5}
       data-testid="goal-conversation-viewer"
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        minWidth: 0,
-        minHeight: 0,
-        height: { xs: "auto", md: "100%" },
-      }}
+      sx={{ minWidth: 0 }}
     >
-      <Box
-        data-testid="goal-conversation"
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          flex: 1,
-          minHeight: 0,
-          minWidth: 0,
-          width: "100%",
-          maxWidth: "100%",
-          overflowX: "hidden",
-          overflowY: "hidden",
-          maxHeight: { xs: "calc(100dvh - 280px)", md: "none" },
-        }}
-      >
+      {!preview && (
+        <GoalConversationPicker
+          organizationId={organizationId}
+          projectId={projectId}
+          conversations={goalConversations}
+          activeConversationId={activeGoalConversationId}
+          isGoalPmActive={isGoalPmActive}
+          isLoading={areGoalConversationsLoading}
+          onGoalPmSelect={handleGoalPmSelect}
+          onConversationSelect={handleGoalConversationSelect}
+          onConversationArchived={handleGoalConversationArchived}
+        />
+      )}
+      <Box data-testid="goal-conversation" sx={{ minWidth: 0 }}>
         {!preview && goalConversationsError && (
           <Alert
             severity="error"
@@ -1293,73 +1315,32 @@ export const GoalPage: React.FC<GoalPageProps> = ({
             initialDraft={newConversationDraft}
             initialUserMessage={transferredGoalRequest || undefined}
             onInitialUserMessageSent={() => setTransferredGoalRequest("")}
+            scrollPolicy={conversationScrollPolicy}
             onGoalPmAction={handleGoalPmAction}
             onGoalPmRequestSubmitted={setPendingGoalPmRequest}
             goalPmConversationLink={goalPmConversationLink}
             goalPm={
-              (
-                activeGoalConversation
-                  ? activeGoalConversation.workflowName === WorkflowName.GoalPm
-                  : !selectedGoalConversationId
-              )
+              isGoalPmActive
                 ? { conversationInventory: goalConversationInventory }
                 : undefined
             }
           />
         )}
       </Box>
-    </Box>
-  );
-
-  const goalConversationTocProps = {
-    organizationId,
-    projectId,
-    conversations: goalConversations,
-    activeConversationId: activeGoalConversationId,
-    isLoading: areGoalConversationsLoading,
-    onConversationSelect: handleGoalConversationSelect,
-    onConversationArchived: handleGoalConversationArchived,
-  };
-
-  const goalConversationToc = (
-    <GoalConversationToc {...goalConversationTocProps} />
-  );
-
-  const goalRightRailConversationToc = (
-    <GoalConversationToc {...goalConversationTocProps} scrollOwner="parent" />
+    </Stack>
   );
 
   const goalRelatedWorkContent = (
-    <Stack
-      spacing={2}
-      data-testid="goal-related-work"
-      sx={{
-        flex: "0 0 auto",
-        minWidth: 0,
-        height: "auto",
-      }}
-    >
-      {latestGoalReport && (
-        <Card
-          title={t("goals.latestReport", "Latest progress report")}
-          dataTestId="goal-latest-report"
-        >
-          <Stack spacing={1.25} sx={{ minWidth: 0 }}>
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              data-testid="goal-latest-report-date"
-            >
-              {new Date(latestGoalReport.createdAt).toLocaleString()}
-            </Typography>
-            <ReportCard
-              report={latestGoalReport}
-              organizationId={organizationId}
-              projectId={projectId}
-              embeddedInGoalPage
-            />
-          </Stack>
-        </Card>
+    <Stack spacing={2} data-testid="goal-related-work" sx={{ minWidth: 0 }}>
+      {!preview && (
+        <GoalAutomationCard
+          organizationId={organizationId}
+          projectId={projectId}
+          goalId={taskId}
+          buildMonitorPath={(monitorId) =>
+            WebPathService.task({ projectId, taskId: monitorId })
+          }
+        />
       )}
 
       <Card
@@ -1449,137 +1430,49 @@ export const GoalPage: React.FC<GoalPageProps> = ({
           )}
         </Stack>
       </Card>
+
+      {latestGoalReport && (
+        <Card
+          title={t("goals.latestReport", "Latest progress report")}
+          dataTestId="goal-latest-report"
+        >
+          <Stack spacing={1.25} sx={{ minWidth: 0 }}>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              data-testid="goal-latest-report-date"
+            >
+              {new Date(latestGoalReport.createdAt).toLocaleString()}
+            </Typography>
+            <ReportCard
+              report={latestGoalReport}
+              organizationId={organizationId}
+              projectId={projectId}
+              embeddedInGoalPage
+            />
+          </Stack>
+        </Card>
+      )}
     </Stack>
-  );
-
-  const goalRightRail = (
-    <Stack
-      spacing={2}
-      data-testid="goal-right-rail"
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        flex: 1,
-        minHeight: 0,
-        minWidth: 0,
-        overflowX: "hidden",
-        overflowY: "auto",
-      }}
-    >
-      {goalRightRailConversationToc}
-      {goalRelatedWorkContent}
-    </Stack>
-  );
-
-  const contextualRail = {
-    id: `goal-contextual-rail-${taskId}`,
-    label: "Goal context",
-    expanded: isContextualRailVisible,
-    onToggle: handleToggleContextualRail,
-    sx: {
-      position: "relative",
-      top: -30,
-    },
-  };
-
-  const overviewGoalContent = (
-    <Box
-      data-testid="goal-detail-grid"
-      sx={{
-        display: "flex",
-        flex: 1,
-        minWidth: 0,
-        minHeight: 0,
-      }}
-    >
-      <DetailPageBody
-        widthStrategy="equal-split"
-        gap={3}
-        sidebarSide="right"
-        fillHeight
-        contextualRail={contextualRail}
-        content={goalConversationViewer}
-        sidebar={goalRightRail}
-      />
-    </Box>
-  );
-
-  const conversationGoalContent = (
-    <Box
-      data-testid="goal-conversation-view"
-      sx={{
-        display: "flex",
-        flex: 1,
-        minWidth: 0,
-        minHeight: 0,
-      }}
-    >
-      <DetailPageBody
-        widthStrategy="equal-split"
-        gap={3}
-        sidebarSide="right"
-        fillHeight
-        contextualRail={contextualRail}
-        content={goalConversationViewer}
-        sidebar={
-          <Box sx={{ minHeight: 0, minWidth: 0 }}>{goalConversationToc}</Box>
-        }
-      />
-    </Box>
-  );
-
-  const trackedItemsGoalContent = (
-    <Box
-      data-testid="goal-tracked-items-view"
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        flex: 1,
-        minWidth: 0,
-        minHeight: 0,
-        overflowX: "hidden",
-        overflowY: "auto",
-      }}
-    >
-      {goalRelatedWorkContent}
-    </Box>
   );
 
   return (
     <CanonicalPageBoundary composition={pageComposition}>
       <>
         {breadcrumbs}
-        <DetailPageContainer
-          ref={bounded ? boundedContainerRef : undefined}
-          rootSx={
-            bounded
-              ? {
-                  boxSizing: "border-box",
-                  height:
-                    boundedHeight === null ? undefined : `${boundedHeight}px`,
-                  display: "flex",
-                  flexDirection: "column",
-                  minHeight: 0,
-                }
-              : undefined
-          }
-          paperSx={{
-            minWidth: 0,
-            minHeight: 0,
-            overflow: "hidden",
-            // When bounded, the card is the outer scroller: anything that does
-            // not fit (header, short viewports) scrolls inside it
-            // rather than being clipped.
-            ...(bounded
-              ? {
-                  flex: 1,
-                  display: "flex",
-                  flexDirection: "column",
-                  overflowY: "auto",
-                }
-              : {}),
-          }}
-        >
+        <DetailPageContainer paperSx={{ minWidth: 0 }}>
+          {!preview && isGoalOpen && (
+            <GoalAutomateAction
+              organizationId={organizationId}
+              projectId={projectId}
+              goal={{ id: goalTask.id, name: goalTask.name }}
+              trackedEntities={trackedEntities}
+              trackedTasks={hydratedTrackedTasks}
+              isTrackedWorkLoading={
+                trackedTaskIds.length > 0 && isTrackedTasksLoading
+              }
+            />
+          )}
           {newConversationError ? (
             <Alert
               severity="error"
@@ -1661,37 +1554,70 @@ export const GoalPage: React.FC<GoalPageProps> = ({
               }
             />
           </Box>
-          <Stack
-            spacing={1.5}
-            sx={{
-              minWidth: 0,
-              minHeight: 0,
-              flex: bounded ? 1 : undefined,
-              // Floor so the panes stay usable; below it the card scrolls.
-              ...(bounded ? { minHeight: 560 } : {}),
-            }}
-          >
-            <SegmentedToggle<GoalSubtab>
-              mobileDropdown
-              segments={goalSubtabSegments}
-              value={resolvedGoalSubtab}
-              onChange={setSelectedGoalSubtab}
+          <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+            <Box
               sx={{
-                alignSelf: "flex-start",
-                width: { xs: "100%", md: "auto" },
+                display: "flex",
+                flexDirection: { xs: "column", md: "row" },
+                alignItems: { xs: "stretch", md: "center" },
+                justifyContent: "space-between",
+                gap: 1,
               }}
-            />
+            >
+              <Box>
+                <PaneToggle<GoalPane>
+                  ariaLabel={t("goals.panes.label", "Goal panes")}
+                  segments={[
+                    {
+                      value: "conversation",
+                      label: t("goals.panes.conversation", "Conversation"),
+                    },
+                    {
+                      value: "tracked",
+                      label: t("goals.panes.tracked", "Tracked items"),
+                    },
+                  ]}
+                  visibleValues={visiblePanes}
+                  onChange={handlePanesChange}
+                />
+              </Box>
+              {isPlatformAdmin && (
+                <Button
+                  size="small"
+                  variant={isDataDebugOpen ? "contained" : "text"}
+                  aria-pressed={isDataDebugOpen}
+                  onClick={() => setIsDataDebugOpen((open) => !open)}
+                  data-testid="goal-data-debug-button"
+                >
+                  {t("goals.tabDataDebug", "Data Debug")}
+                </Button>
+              )}
+            </Box>
 
-            {resolvedGoalSubtab === "overview" && overviewGoalContent}
-            {resolvedGoalSubtab === "conversations" && conversationGoalContent}
-            {resolvedGoalSubtab === "tracked-items" && trackedItemsGoalContent}
-            {resolvedGoalSubtab === "data-debug" && (
+            {isPlatformAdmin && isDataDebugOpen ? (
               <DataDebugTab
                 organizationId={organizationId}
                 projectId={projectId}
                 entityId={taskId}
                 entityType={EntityType.Task}
               />
+            ) : (
+              <Box
+                data-testid="goal-panes"
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: {
+                    xs: "minmax(0, 1fr)",
+                    md: `repeat(${visiblePanes.length}, minmax(0, 1fr))`,
+                  },
+                  alignItems: "start",
+                  gap: 3,
+                }}
+              >
+                {visiblePanes.includes("conversation") &&
+                  goalConversationViewer}
+                {visiblePanes.includes("tracked") && goalRelatedWorkContent}
+              </Box>
             )}
           </Stack>
         </DetailPageContainer>

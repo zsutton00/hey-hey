@@ -48,6 +48,7 @@ export function useModalPresentation(
         }
       : null;
   return {
+    instanceId,
     hidden,
     visible,
     minimize: parentMinimize ?? minimizeSelf,

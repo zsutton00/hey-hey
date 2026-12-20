@@ -1,3 +1,9 @@
+import { RequirementTestSetupChoice } from '@hey-hey/contracts/api/models';
+import type { FinishedTestRun, TestRunProgress } from '../test-runner/test-run-progress';
+import { buildTestRunReports } from '../test-runner/test-runner-result';
+import { readTestRun, testRunProgress } from '../test-runner/test-runner.handler';
+import { hasExecuted, testRunConclusion } from '../test-runner/test-run-progress';
+import type { Turn } from '../../turn/turn';
 import { ReportUsageSnapshotter } from '../../provider-usage/report-usage-snapshotter';
 import {
   parseChangeWalkthroughPayload,
@@ -221,6 +227,13 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     'contract in the active prompt; call get_report_schema first when that reportType is available there.';
   public readonly inputSchema = CREATE_REPORT_INPUT_SCHEMA as unknown as Record<string, unknown>;
   private readonly now: () => string;
+  private readonly testSubmissions = new WeakMap<
+    Turn,
+    {
+      testReport?: CreateReportProxyResult;
+      inFlight?: Promise<CreateReportProxyResult>;
+    }
+  >();
   private readonly projectReportSubmissionRuns = new WeakSet<Run>();
 
   public constructor(
@@ -244,6 +257,12 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       throw new Error(
         'create_report wrapper: run.session.promptType is required to derive chain entry phase',
       );
+    }
+
+    const turn = run.activeTurn;
+    if (turn?.handler?.promptType === LocalPromptType.TestRunner) {
+      const result = await this.persistTestRun(run, turn, ctx.args);
+      return { content: result.content };
     }
 
     // release_notes submits the same PROJECT_REPORT payload under the same
@@ -449,6 +468,167 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       isProjectReportRun: false,
       serviceId: input.serviceId,
     });
+  }
+
+  private async persistTestRun(
+    run: Run,
+    turn: Turn,
+    args: Record<string, unknown>,
+  ): Promise<CreateReportProxyResult> {
+    try {
+      if (args['reportType'] !== ReportType.TestReport) {
+        throw new Error(
+          'A Test runner submits TEST_REPORT. The runtime derives MONITOR_NODE_RESULT.',
+        );
+      }
+      const { runId, progress } = await readTestRun(run);
+      const saved = this.testSubmissions.get(turn) ?? {};
+      if (!saved.inFlight) {
+        const conclusion = testRunConclusion.parse(args['payload']);
+        await this.checkTestSetup(run, runId, progress, conclusion);
+        this.testSubmissions.set(turn, saved);
+        const entities = [
+          {
+            entityType: ReportRelatedEntityType.Task,
+            entityId: progress.test.testId,
+            relation: 'PRIMARY',
+          },
+          {
+            entityType: ReportRelatedEntityType.AgentSession,
+            entityId: run.session.agentic_session_id,
+            relation: 'CONTEXT',
+          },
+        ];
+        const persist = (
+          payload: ReturnType<typeof buildTestRunReports>['report' | 'verdict'],
+          audience: ReportAudience,
+        ) =>
+          this.persist(
+            run.runId,
+            run,
+            LocalPromptType.TestRunner,
+            {
+              reportType: payload.reportType,
+              audience,
+              payload,
+              entities,
+              ragEnabled: false,
+              ...(payload.reportType === ReportType.TestReport ? { neverExpires: true } : {}),
+            },
+            { isProjectReportRun: false },
+          );
+
+        saved.inFlight = (async () => {
+          const result = await testRunProgress.finish(runId, conclusion);
+          const { report, verdict } = buildTestRunReports(result);
+          saved.testReport ??= await persist(report, ReportAudience.ProjectVisible);
+          await persist(verdict, ReportAudience.WorkflowOnly);
+          await this.concludeTestSetup(run, result, report);
+          return saved.testReport;
+        })().catch((error: unknown) => {
+          if (saved.testReport) {
+            delete saved.inFlight;
+          } else {
+            this.testSubmissions.delete(turn);
+          }
+          throw error;
+        });
+      }
+      return await saved.inFlight;
+    } catch (error) {
+      this.logger.warn('test_runner.report.submission_failed', {
+        runId: run.runId,
+        turnId: turn.turnId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+
+  /** Refuses a result while the setup card still waits, or one that cannot prove the setup. */
+  private async checkTestSetup(
+    run: Run,
+    runId: string,
+    { setupRequestId, conclusion: fixed }: TestRunProgress,
+    conclusion: ReturnType<typeof testRunConclusion.parse>,
+  ): Promise<void> {
+    const setup = run.requirementTestSetup;
+    if (!setupRequestId || !setup || fixed?.setupNeeded) {
+      return;
+    }
+    const state = await setup.state(setupRequestId);
+    if (state === 'unanswered') {
+      const shownAgain = await run.showRequirementTestSetupAgain(setupRequestId).then(
+        () => true,
+        (error: unknown) => {
+          this.logger.error('test_runner.report.setup_card_reshow_failed', {
+            runId,
+            requestId: setupRequestId,
+            error,
+          });
+          return false;
+        },
+      );
+      throw new Error(
+        `The setup card is still waiting for the person${shownAgain ? ', so it was posted again at the bottom of the conversation' : ''}. End your turn without recording a result.`,
+      );
+    }
+    if (conclusion.setupNeeded) {
+      return;
+    }
+    if (state === 'skipped') {
+      throw new Error(
+        'Setup was skipped, so nothing can run. Submit setupNeeded naming the Service nothing tests.',
+      );
+    }
+    const selection = await setup.selection(setupRequestId);
+    const proof = conclusion.setup;
+    const needsTester = selection?.answer.choice === RequirementTestSetupChoice.NeedsSetup;
+    const testerKnown = selection?.services.some(({ id }) => id === proof?.testingServiceId);
+    if (!proof || (needsTester && (!testerKnown || !proof.description))) {
+      this.logger.warn('test_runner.report.setup_missing', { runId, requestId: setupRequestId });
+      throw new Error(
+        needsTester
+          ? 'Add setup with command, the testingServiceId of a project Service and a description.'
+          : 'Add setup with the command that ran the Test.',
+      );
+    }
+  }
+
+  /**
+   * Saves how the setup run ended on its card. The saved Test result stands even when this fails.
+   * Recording the setup is the agent's own next step, never a reaction to the saved report.
+   */
+  private async concludeTestSetup(
+    run: Run,
+    result: FinishedTestRun,
+    report: ReturnType<typeof buildTestRunReports>['report'],
+  ): Promise<void> {
+    const { setupRequestId, conclusion } = result;
+    if (!setupRequestId || !run.requirementTestSetup) {
+      return;
+    }
+    // Only executed checks prove a setup; a run that never started does not.
+    const ran = !conclusion.setupNeeded && result.results.some(hasExecuted);
+    const detail = report.failureReason;
+    try {
+      await run.requirementTestSetup.conclude(run, setupRequestId, {
+        testName: result.test.name,
+        outcome: ran ? (report.outcome === 'PASSED' ? 'PASSED' : 'FAILED') : 'SETUP_NEEDED',
+        ...(detail ? { detail } : {}),
+        ...(conclusion.setup ? { command: conclusion.setup.command } : {}),
+        ...(conclusion.setup?.testingServiceId
+          ? { testingServiceId: conclusion.setup.testingServiceId }
+          : {}),
+        ...(conclusion.setup?.description ? { description: conclusion.setup.description } : {}),
+      });
+    } catch (error) {
+      this.logger.error('test_runner.setup_card.conclude_failed', {
+        runId: run.runId,
+        requestId: setupRequestId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** Agents supply only a summary and decisions; the CLI owns the file record. */

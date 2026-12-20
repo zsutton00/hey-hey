@@ -90,12 +90,14 @@ import { HintsService as GraphsHintsService } from 'src/generated/graphs/api/hin
 import { HintService } from 'src/services/hints/hint.service';
 import { AdminHintListingService } from 'src/services/hints/admin-hint-listing.service';
 import { AgentEdgeClientService } from 'src/services/agent-edge-client.service';
+import { AgentEdgeEventService } from 'src/services/agent-edge-events.service';
 import { ProjectModeEligibilityService } from 'src/services/tasks/project-mode-eligibility.service';
 import { PlanDesignDocLinksService } from 'src/services/design-doc/plan-design-doc-links.service';
 import { MentionProcessingService } from 'src/services/mentions/mention-processing.service';
 import { MentionRelationService } from 'src/services/mentions/mention-relation.service';
 import { ReportRetentionService } from 'src/services/reports/report-retention.service';
 import { ReportService } from 'src/services/reports/report.service';
+import { ChangeCommitRequestService } from 'src/services/reports/change-commit-request.service';
 import { PlanLineageBoostService } from 'src/services/unified-search/plan-lineage-boost.service';
 import { UnifiedSearchService } from 'src/services/unified-search/unified-search.service';
 import { EntityStarService } from 'src/services/entity-star/entity-star.service';
@@ -188,6 +190,7 @@ export const DOMAIN_SERVICES: Provider[] = [
   PlanHierarchyRollupService,
   PlanDependenciesService,
   AgentEdgeClientService,
+  AgentEdgeEventService,
   ProjectModeEligibilityService,
   PlanDesignDocLinksService,
   ApiKeyService,
@@ -242,6 +245,7 @@ export const DOMAIN_SERVICES: Provider[] = [
   ProjectService,
   LocalDefaultProjectService,
   ReportService,
+  ChangeCommitRequestService,
   ReportRetentionService,
   SecurityLoggerService,
   TagService,
@@ -391,6 +395,7 @@ export const DOMAIN_EXPORTS = [
   ProjectService,
   LocalDefaultProjectService,
   ReportService,
+  ChangeCommitRequestService,
   SecurityLoggerService,
   TagService,
   TaskService,

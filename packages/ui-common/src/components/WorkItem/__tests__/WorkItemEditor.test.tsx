@@ -32,6 +32,8 @@ const mockUseStagedContentReveal = vi.fn((_options?: unknown) => ({
 let mockHasUnsavedChanges = true;
 let mockWorkItemType: WorkItemTypeKey = "STANDARD";
 let mockWorkItemTypeFetched = true;
+let mockWorkItemTypeSource = "CANONICAL";
+let mockIsTestSuite: boolean | undefined;
 let mockWorkItemTypeDefinition: WorkItemTypeDefinitionDto | undefined;
 let mockWorkItemSections = [
   {
@@ -123,6 +125,7 @@ vi.mock("../../../data/hooks/useWorkItem", () => ({
       type: mockWorkItemType,
       status: WorkStatus.RefiningDescription,
       sections: mockWorkItemSections,
+      isTestSuite: mockIsTestSuite,
     },
     isLoading: false,
     error: null,
@@ -147,6 +150,12 @@ vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
   }),
   useWorkItemTypeByKey: () => ({
     workItemTypeDefinition: mockWorkItemTypeDefinition,
+    workItemTypeSummary: mockWorkItemTypeDefinition
+      ? {
+          definition: mockWorkItemTypeDefinition,
+          effectiveSource: mockWorkItemTypeSource,
+        }
+      : undefined,
     isLoading: false,
     isFetched: mockWorkItemTypeFetched,
     error: null,
@@ -361,6 +370,8 @@ describe("WorkItemEditor progressive sections", () => {
     mockHasUnsavedChanges = false;
     mockWorkItemType = "STANDARD";
     mockWorkItemTypeFetched = true;
+    mockWorkItemTypeSource = "CANONICAL";
+    mockIsTestSuite = undefined;
     mockWorkItemTypeDefinition = standardDefinition;
     mockWorkItemSections = [
       {
@@ -562,6 +573,66 @@ describe("WorkItemEditor progressive sections", () => {
         sources: "Primary evidence",
         findings: "Research result",
       }),
+    );
+  });
+
+  describe("Test sections follow the effective built-in Test type", () => {
+    const testSections = [
+      { key: "purpose", label: "Purpose" },
+      { key: "scope", label: "Scope" },
+      { key: "steps", label: "Steps" },
+      { key: "expectedOutcome", label: "Expected outcome" },
+    ];
+    const stored = (key: string) => ({
+      id: `section-${key}`,
+      key,
+      order: 0,
+      materializedMarkdown: `${key} text`,
+      crdtSnapshotSeq: null,
+    });
+
+    it.each([
+      {
+        isSuite: false,
+        shown: ["steps", "expectedOutcome"],
+        hidden: ["purpose", "scope"],
+      },
+      {
+        isSuite: true,
+        shown: ["purpose", "scope"],
+        hidden: ["steps", "expectedOutcome"],
+      },
+      {
+        isSuite: undefined,
+        shown: [],
+        hidden: testSections.map(({ key }) => key),
+      },
+    ])(
+      "offers the built-in Test only the fields of its reported shape (suite: $isSuite)",
+      async ({ isSuite, shown, hidden }) => {
+        mockWorkItemType = "TEST" as WorkItemTypeKey;
+        mockWorkItemTypeSource = "CANONICAL";
+        mockIsTestSuite = isSuite;
+        mockWorkItemTypeDefinition = {
+          key: "TEST",
+          name: "Test",
+          sections: testSections,
+          statuses: legacyStatuses([]),
+        };
+        mockWorkItemSections = testSections.map(({ key }) => stored(key));
+
+        renderEditor();
+        await waitForConversationReady();
+
+        for (const key of shown) {
+          expect(screen.getByTestId(`section-${key}`)).toBeInTheDocument();
+        }
+        for (const key of hidden) {
+          expect(
+            screen.queryByTestId(`section-${key}`),
+          ).not.toBeInTheDocument();
+        }
+      },
     );
   });
 

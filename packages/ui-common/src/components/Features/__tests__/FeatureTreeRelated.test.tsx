@@ -2,6 +2,8 @@ import { beforeEach as beforeEachWorkItemRead } from "vitest";
 import { unifiedApiClient as workItemRestClient } from "../../../clients/serviceClients";
 import { workItemHandlersFromClient } from "../../../test/workItemGraphQLHandlers";
 import React from "react";
+import { http, HttpResponse } from "msw";
+import { edgeTypeName } from "../../../data/graphql/records";
 import {
   fireEvent,
   render,
@@ -14,6 +16,7 @@ import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { DndContext } from "@dnd-kit/core";
 import {
+  type AgentEdgeType,
   TaskSource,
   WorkStatus,
   FeatureHierarchyEntryDtoDirectionEnum,
@@ -120,15 +123,64 @@ function makeRelatedEntry(
   } as FeatureHierarchyEntryDto;
 }
 
-function setContextResponse(hierarchy: FeatureHierarchyEntryDto[]): void {
-  mockedContext.getEntityContext.mockResolvedValue({
+let relatedLinks: FeatureHierarchyEntryDto[] = [];
+let unreturnedIds = new Set<string>();
+
+function setRelatedLinks(entries: FeatureHierarchyEntryDto[]): void {
+  relatedLinks = entries;
+}
+
+/** Answers the tree's linked-Feature read the way the server shapes it. */
+const relatedFeaturesHandler = http.post("*/graphql", async ({ request }) => {
+  const { operationName, variables } = (await request.clone().json()) as {
+    operationName: string;
+    variables: { id: string };
+  };
+  if (operationName !== "GetRelatedFeatures") {
+    return;
+  }
+
+  const edges = relatedLinks.map((entry, index) => {
+    const inbound =
+      entry.direction === FeatureHierarchyEntryDtoDirectionEnum.Inbound;
+
+    return {
+      __typename: "WorkItemEdge",
+      id: `edge-${index}`,
+      type: edgeTypeName(entry.relationshipType as AgentEdgeType),
+      reasoning: entry.reasoning ?? "",
+      source: {
+        __typename: "EntityRef",
+        entityId: inbound ? entry.id : variables.id,
+      },
+      target: {
+        __typename: "EntityRef",
+        entityId: inbound ? variables.id : entry.id,
+      },
+    };
+  });
+  const items = relatedLinks
+    .filter((entry) => !unreturnedIds.has(entry.id))
+    .map((entry) => ({
+      __typename: "WorkItem",
+      id: entry.id,
+      name: entry.name,
+      type: "FEATURE",
+      tag: null,
+      parentTaskId: null,
+    }));
+
+  return HttpResponse.json({
     data: {
-      data: {
-        featureHierarchy: hierarchy,
+      workItem: {
+        __typename: "WorkItem",
+        id: variables.id,
+        edges,
+        linkedItems: { __typename: "LinkedWorkItems", items },
       },
     },
-  } as never);
-}
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -144,7 +196,8 @@ beforeEach(() => {
   mockedUnified.updateTask.mockResolvedValue({
     data: { data: {} },
   } as never);
-  setContextResponse([]);
+  setRelatedLinks([]);
+  unreturnedIds = new Set();
 });
 
 async function openRelatedAttachment(): Promise<void> {
@@ -159,7 +212,7 @@ async function openRelatedAttachment(): Promise<void> {
 
 describe("FeatureTreeVisualization — related attachment rendering", () => {
   it("keeps the top-down attachment inside its branch and preserves expansion", async () => {
-    setContextResponse([
+    setRelatedLinks([
       makeRelatedEntry(
         "B",
         FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
@@ -189,7 +242,7 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
   });
 
   it("(a) renders one collapsed attachment when a RELATED_TO entry is present", async () => {
-    setContextResponse([
+    setRelatedLinks([
       makeRelatedEntry(
         "B",
         FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
@@ -229,7 +282,7 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
       data: { data: [A, ...fixtureFeatures] },
     } as never);
 
-    setContextResponse(types.map((t, i) => makeRelatedEntry(`R${i}`, t)));
+    setRelatedLinks(types.map((t, i) => makeRelatedEntry(`R${i}`, t)));
 
     renderTree("A");
 
@@ -244,7 +297,7 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
   });
 
   it("(c) shows the edge-type label on the connector", async () => {
-    setContextResponse([
+    setRelatedLinks([
       makeRelatedEntry(
         "B",
         FeatureHierarchyEntryDtoRelationshipTypeEnum.DependsOn,
@@ -265,7 +318,7 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
   });
 
   it("(d) distinguishes outbound vs inbound direction", async () => {
-    setContextResponse([
+    setRelatedLinks([
       makeRelatedEntry(
         "B",
         FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
@@ -296,7 +349,7 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
   });
 
   it("(e) clicking the related node navigates to its feature path", async () => {
-    setContextResponse([
+    setRelatedLinks([
       makeRelatedEntry(
         "B",
         FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
@@ -315,7 +368,7 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
   });
 
   it("closes the attachment when the active seed changes", async () => {
-    setContextResponse([
+    setRelatedLinks([
       makeRelatedEntry(
         "B",
         FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
@@ -380,27 +433,23 @@ describe("FeatureTreeVisualization — related attachment rendering", () => {
     expect(mockedContext.getEntityContext).not.toHaveBeenCalled();
   });
 
-  it("filters out structural entries from the related attachment", async () => {
-    setContextResponse([
-      {
-        id: "B",
-        name: "Sibling B",
-        relationshipType:
-          FeatureHierarchyEntryDtoRelationshipTypeEnum.Structural,
-        relationship: "sibling",
-        distance: 1,
-      } as FeatureHierarchyEntryDto,
-      makeRelatedEntry(
-        "C",
-        FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
+  it("leaves out a link whose Feature the server does not return", async () => {
+    // Archived, unreadable and non-Feature ends keep their edge but no item.
+    unreturnedIds = new Set(["B"]);
+    setRelatedLinks(
+      ["B", "C"].map((id) =>
+        makeRelatedEntry(
+          id,
+          FeatureHierarchyEntryDtoRelationshipTypeEnum.RelatedTo,
+        ),
       ),
-    ]);
+    );
 
     renderTree("A");
 
-    await screen.findByTestId("related-feature-attachment");
     await openRelatedAttachment();
 
+    expect(screen.getByTestId("related-feature-node-C")).toBeInTheDocument();
     expect(
       screen.queryByTestId("related-feature-node-B"),
     ).not.toBeInTheDocument();
@@ -414,4 +463,5 @@ beforeEachWorkItemRead(() => {
       workItemRestClient as unknown as Record<string, unknown>,
     ),
   );
+  globalThis.mswServer.use(relatedFeaturesHandler);
 });

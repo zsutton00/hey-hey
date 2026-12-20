@@ -32,6 +32,7 @@ import {
 } from "../AgentConversationView";
 import type { AgentBridgeRecoveryState } from "../agentBridgeRecoveryState";
 import type { ConversationScrollPolicy } from "../../Conversation/ConversationViewer";
+import { AgentSessionCurrentStateIndicator } from "../AgentSessionCurrentStateIndicator";
 import type { ResponseTargetChangeHandler } from "../../Conversation/Components/conversationFormTypes";
 import { NO_RESPONSE_TARGET } from "../../Conversation/utils/conversationResponseModel";
 
@@ -81,6 +82,8 @@ vi.mock("../../../data/hooks/usePlatformAdminAccess", () => ({
 vi.mock("../../Conversation/ConversationViewer", () => ({
   ConversationViewer: (props: {
     conversation: ConversationResponseDto;
+    agentSessionCurrentState?: AgentSessionCurrentState | null;
+    showAgentSessionCurrentStateIndicator: boolean;
     onResponseTargetChange?: ResponseTargetChangeHandler;
     scrollPolicy:
       | { mode: "owned"; ownerRef: React.RefObject<HTMLElement | null> }
@@ -130,6 +133,13 @@ vi.mock("../../Conversation/ConversationViewer", () => ({
             </li>
           ))}
         </ul>
+        {props.showAgentSessionCurrentStateIndicator &&
+        props.agentSessionCurrentState ? (
+          <AgentSessionCurrentStateIndicator
+            currentState={props.agentSessionCurrentState}
+            presentation="animated"
+          />
+        ) : null}
       </div>
     );
   },

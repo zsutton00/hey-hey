@@ -178,6 +178,9 @@ export interface PersistedConversationViewerProps {
    */
   className?: string;
 
+  /** How many of the newest messages show on open. Unset shows everything. */
+  maxVisibleMessages?: number;
+
   /** Declares the sole element this viewer may move, or disables automatic scrolling. */
   scrollPolicy: ConversationScrollPolicy;
 
@@ -362,6 +365,7 @@ const ConversationViewerContent: React.FC<{
   combineSameSections?: boolean;
   timelineAnimationMode?: ConversationTimelineAnimationMode;
   renderTimestamp?: boolean;
+  maxVisibleMessages?: number;
   onCreateNewConversation?: (draftText: string) => Promise<void>;
   confirmBeforeNewConversation?: boolean;
   hideRetryButton?: boolean;
@@ -385,6 +389,7 @@ const ConversationViewerContent: React.FC<{
   combineSameSections = false,
   timelineAnimationMode = "all",
   renderTimestamp = false,
+  maxVisibleMessages,
   onCreateNewConversation,
   confirmBeforeNewConversation = false,
   hideRetryButton = false,
@@ -553,6 +558,36 @@ const ConversationViewerContent: React.FC<{
   const showContent = true;
   const hasToolbar = toolbarButtons && toolbarButtons.length > 0;
   const sidebarWidth = sidebarMode === "minimal" ? 280 : undefined;
+
+  const agentActivity = (
+    <>
+      {!isPrivate &&
+      agentSessionId &&
+      !latestMessageHostsToolCalls &&
+      isTurnActive &&
+      liveToolCalls ? (
+        <LatestTurnToolCalls
+          toolCalls={liveToolCalls.toolCalls}
+          visibleLimit={TOOL_CALLS_BEFORE_NARRATION_LIMIT}
+          newestEntryId={liveToolCalls.toolCalls.at(-1)?.entryId ?? null}
+          hiddenCount={liveToolCalls.hiddenCount}
+        />
+      ) : null}
+
+      {showAgentSessionCurrentStateIndicator &&
+      agentSessionId &&
+      agentSessionCurrentState ? (
+        <AgentSessionCurrentStateIndicator
+          currentState={agentSessionCurrentState}
+          presentation="animated"
+          sx={{ marginTop: "20px", marginBottom: "40px" }}
+        />
+      ) : null}
+
+      {/* Workflow status indicator */}
+      <ConversationStatusIndicator data-testid="conversation-status" />
+    </>
+  );
 
   return (
     <>
@@ -730,6 +765,7 @@ const ConversationViewerContent: React.FC<{
                 data-testid="conversation-timeline"
                 messageAnimationMode={timelineAnimationMode}
                 renderTimestamp={renderTimestamp}
+                maxVisibleMessages={maxVisibleMessages}
                 lastMessageRef={lastMessageRef}
               />
             ) : null
@@ -743,43 +779,18 @@ const ConversationViewerContent: React.FC<{
             />
           )}
 
-          {!isPrivate &&
-            activeTab === "active" &&
-            agentSessionId &&
-            project && (
-              <SubmissionPreviews
-                organizationId={project.organizationId}
-                projectId={project.id}
-                conversationId={activeConversation.id}
-                agentSessionId={agentSessionId}
-              />
-            )}
-
-          {!isPrivate &&
-          agentSessionId &&
-          !latestMessageHostsToolCalls &&
-          isTurnActive &&
-          liveToolCalls ? (
-            <LatestTurnToolCalls
-              toolCalls={liveToolCalls.toolCalls}
-              visibleLimit={TOOL_CALLS_BEFORE_NARRATION_LIMIT}
-              newestEntryId={liveToolCalls.toolCalls.at(-1)?.entryId ?? null}
-              hiddenCount={liveToolCalls.hiddenCount}
-            />
-          ) : null}
-
-          {showAgentSessionCurrentStateIndicator &&
-          agentSessionId &&
-          agentSessionCurrentState ? (
-            <AgentSessionCurrentStateIndicator
-              currentState={agentSessionCurrentState}
-              presentation="animated"
-              sx={{ marginTop: "20px", marginBottom: "40px" }}
-            />
-          ) : null}
-
-          {/* Workflow status indicator */}
-          <ConversationStatusIndicator data-testid="conversation-status" />
+          {!isPrivate && activeTab === "active" && agentSessionId && project ? (
+            <SubmissionPreviews
+              organizationId={project.organizationId}
+              projectId={project.id}
+              conversationId={activeConversation.id}
+              agentSessionId={agentSessionId}
+            >
+              {agentActivity}
+            </SubmissionPreviews>
+          ) : (
+            agentActivity
+          )}
 
           {/* Toolbar buttons at bottom */}
           {!isPrivate && (hasToolbar || !isReadOnly) && (
@@ -928,6 +939,7 @@ const PersistedConversationViewer: React.FC<
   timelineAnimationMode = "all",
   renderNestedUserMessages = false,
   renderTimestamp = false,
+  maxVisibleMessages,
   hideAnalysisAction = false,
   hideProcessingPlaceholder = false,
   agentSessionId,
@@ -1067,6 +1079,7 @@ const PersistedConversationViewer: React.FC<
           combineSameSections={combineSameSections}
           timelineAnimationMode={timelineAnimationMode}
           renderTimestamp={renderTimestamp}
+          maxVisibleMessages={maxVisibleMessages}
           onCreateNewConversation={onCreateNewConversation}
           confirmBeforeNewConversation={confirmBeforeNewConversation}
           hideRetryButton={hideRetryButton}

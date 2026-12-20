@@ -38,6 +38,7 @@ import { AgentCompleteField } from "./AgentCompleteField";
 import { AgentHiddenField } from "./AgentHiddenField";
 import { AgentSearchResultsField } from "./AgentSearchResultsField";
 import { AgentPermissionRequestField } from "./AgentPermissionRequestField";
+import { RequirementTestSetupField } from "./RequirementTestSetupField";
 import { AgentQuestionField } from "./AgentQuestionField";
 import { AgentServiceScopeRequestField } from "./AgentServiceScopeRequestField";
 import { AgentWorktreeAttachRequestField } from "./AgentWorktreeAttachRequestField";
@@ -1051,6 +1052,14 @@ export const FIELD_REGISTRY: Record<string, FieldRegistryEntry> = {
     ...getFieldResponseMetadata("agent_request_permission"),
     Component:
       AgentPermissionRequestField as unknown as React.FC<FieldComponentProps>,
+    getHasContent: () => true,
+    shouldShowButtons: () => false,
+    hideSystemMessage: true,
+  },
+  requirement_test_setup: {
+    ...getFieldResponseMetadata("requirement_test_setup"),
+    Component:
+      RequirementTestSetupField as unknown as React.FC<FieldComponentProps>,
     getHasContent: () => true,
     shouldShowButtons: () => false,
     hideSystemMessage: true,

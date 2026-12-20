@@ -63,6 +63,16 @@ describe("MachineListItem", () => {
     expect(screen.getByTestId("settings-remove-agent-bridge")).toBeEnabled();
   });
 
+  it("separates Status, Settings for this computer and Passkeys into labelled groups", () => {
+    render(<MachineListItem machine={buildMachine()} onRevoke={vi.fn()} />);
+
+    expect(screen.getByRole("group", { name: "Status" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Settings for this computer" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Passkeys" })).toBeInTheDocument();
+  });
+
   it("renders a relative last-seen label when lastSeen is set", () => {
     const machine = buildMachine();
     render(<MachineListItem machine={machine} onRevoke={vi.fn()} />);

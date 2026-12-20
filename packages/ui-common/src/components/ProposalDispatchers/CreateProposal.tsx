@@ -40,7 +40,7 @@ import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 import { WorkItemGraphProposalRenderer } from "./WorkItemGraphProposalRenderer";
 import { resolveProposalTaskType } from "./proposalHeaderType";
 import { definesVisualSections } from "./isVisualProposal";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { MentionExpansionProvider } from "../shared/MentionExpansionContext";
 
 /**
@@ -168,9 +168,12 @@ export const CreateProposal: React.FC<CreateProposalProps> = ({
 }) => {
   const { getState, applyItem, rejectItem } = useProposalState(proposals);
   const markWorkItemTypeDataStale = useMarkWorkItemTypeDataStale();
-  const { workItemTypes } = useWorkItemTypes(proposals[0]?.organizationId, {
-    projectId: proposals[0]?.projectId,
-  });
+  const { workItemTypes } = useWorkItemTypeDefinitions(
+    proposals[0]?.organizationId,
+    {
+      projectId: proposals[0]?.projectId,
+    },
+  );
   const workItemTypeDefinitionsByKey = useMemo(
     () =>
       new Map<string, WorkItemTypeDefinitionDto>(

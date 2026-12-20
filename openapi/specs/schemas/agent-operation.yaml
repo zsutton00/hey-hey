@@ -105,6 +105,35 @@ WorkflowAnswerInput:
           type: object
           additionalProperties: true
 
+DecisionReportAnswerInput:
+  type: object
+  additionalProperties: false
+  required: [kind, workflowName, parentMessageId, answer]
+  description: >-
+    A decision report answer for the step that is waiting. The API saves the
+    answer as given on the user's reply. For a workflow the workflow service
+    runs, the waiting step's declared translation turns it into that step's
+    own action and payload, which are then checked and delivered like any
+    other answer. For a workflow the CLI runs, it is forwarded unchanged.
+  properties:
+    kind:
+      type: string
+      enum: [DECISION_REPORT_ANSWER]
+    workflowName:
+      $ref: "./conversations.yaml#/WorkflowName"
+    nodeId:
+      type: string
+      minLength: 1
+      description: >-
+        The step waiting for the user when the answer was given. Required for
+        a workflow the workflow service runs. Omitted for a workflow the CLI
+        runs, whose waiting step only the CLI knows.
+    parentMessageId:
+      $ref: "./common.yaml#/MessageId"
+      description: The SYSTEM message the report is shown on.
+    answer:
+      $ref: "./conversations.yaml#/DecisionReportAnswer"
+
 SubmitWorkflowAnswerRequestDto:
   type: object
   additionalProperties: false
@@ -127,7 +156,14 @@ SubmitWorkflowAnswerRequestDto:
     authorization:
       $ref: "./controller-authorization.yaml#/AdmissionEnvelopeAuthorization"
     input:
-      $ref: "#/WorkflowAnswerInput"
+      oneOf:
+        - $ref: "#/WorkflowAnswerInput"
+        - $ref: "#/DecisionReportAnswerInput"
+      discriminator:
+        propertyName: kind
+        mapping:
+          WORKFLOW_ANSWER: "#/WorkflowAnswerInput"
+          DECISION_REPORT_ANSWER: "#/DecisionReportAnswerInput"
 
 SubmitWorkflowAnswerResponseDto:
   type: object

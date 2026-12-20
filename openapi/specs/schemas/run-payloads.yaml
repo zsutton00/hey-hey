@@ -28,6 +28,8 @@ LocalPromptType:
     - system_design
     - run_eval
     - local_onboarding
+    - test_runner
+    - test_authoring
     - quick
     - daily_session
     - rollup_proposal
@@ -35,6 +37,7 @@ LocalPromptType:
     - feature_refiner
     - design_doc_refiner
     - proposal_refiner
+    - proposal_item_merge
     - commit
     - agent_search
     - report_update
@@ -72,6 +75,7 @@ LocalPromptType:
     - project_mode
     - project_report
     - release_notes
+    - changes_commit
   description: |
     Discriminator for typed prompt payloads.
 
@@ -335,15 +339,19 @@ RunCreatePayload:
     - $ref: "#/RunCreatePayloadSystemDesign"
     - $ref: "#/RunCreatePayloadRunEval"
     - $ref: "#/RunCreatePayloadLocalOnboarding"
+    - $ref: "#/RunCreatePayloadTestRunner"
+    - $ref: "#/RunCreatePayloadTestAuthoring"
     - $ref: "#/RunCreatePayloadQuick"
     - $ref: "#/RunCreatePayloadProjectMode"
     - $ref: "#/RunCreatePayloadDailySession"
     - $ref: "#/RunCreatePayloadProjectReport"
     - $ref: "#/RunCreatePayloadReleaseNotes"
+    - $ref: "#/RunCreatePayloadChangesCommit"
     - $ref: "#/RunCreatePayloadTaskRefiner"
     - $ref: "#/RunCreatePayloadFeatureRefiner"
     - $ref: "#/RunCreatePayloadDesignDocRefiner"
     - $ref: "#/RunCreatePayloadProposalRefiner"
+    - $ref: "#/RunCreatePayloadProposalItemMerge"
     - $ref: "#/RunCreatePayloadAgentSearch"
     - $ref: "#/RunCreatePayloadReportUpdate"
     - $ref: "#/RunCreatePayloadFeatureTreeConversation"
@@ -385,15 +393,19 @@ RunCreatePayload:
       system_design: "#/RunCreatePayloadSystemDesign"
       run_eval: "#/RunCreatePayloadRunEval"
       local_onboarding: "#/RunCreatePayloadLocalOnboarding"
+      test_runner: "#/RunCreatePayloadTestRunner"
+      test_authoring: "#/RunCreatePayloadTestAuthoring"
       quick: "#/RunCreatePayloadQuick"
       project_mode: "#/RunCreatePayloadProjectMode"
       daily_session: "#/RunCreatePayloadDailySession"
       project_report: "#/RunCreatePayloadProjectReport"
       release_notes: "#/RunCreatePayloadReleaseNotes"
+      changes_commit: "#/RunCreatePayloadChangesCommit"
       task_refiner: "#/RunCreatePayloadTaskRefiner"
       feature_refiner: "#/RunCreatePayloadFeatureRefiner"
       design_doc_refiner: "#/RunCreatePayloadDesignDocRefiner"
       proposal_refiner: "#/RunCreatePayloadProposalRefiner"
+      proposal_item_merge: "#/RunCreatePayloadProposalItemMerge"
       agent_search: "#/RunCreatePayloadAgentSearch"
       report_update: "#/RunCreatePayloadReportUpdate"
       feature_tree_conversation: "#/RunCreatePayloadFeatureTreeConversation"
@@ -680,6 +692,30 @@ RunCreatePayloadProposalRefiner:
         entity:
           $ref: "./run-entity.yaml#/RunEntityReference"
     - $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalProposalRefinerPromptPayload"
+
+RunCreatePayloadProposalItemMerge:
+  # Close the complete wire object; a closed allOf constituent rejects the envelope fields.
+  type: object
+  additionalProperties: false
+  x-heyhey-prompt-payload:
+    $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalProposalItemMergePromptPayload"
+  required: [promptType, entity, payloadVersion, proposal, item, userMessage]
+  properties:
+    promptType:
+      type: string
+      enum:
+        - proposal_item_merge
+    entity:
+      $ref: ./run-entity.yaml#/RunEntityReference
+    payloadVersion:
+      type: integer
+      enum: [1]
+    proposal:
+      $ref: "../agent-bridge/openapi.yaml#/components/schemas/LocalPromptProposalInput"
+    item:
+      $ref: "./proposals.yaml#/ProposalItemMergeItem"
+    userMessage:
+      type: string
 
 RunCreatePayloadAgentSearch:
   allOf:
@@ -1227,6 +1263,24 @@ RunCreatePayloadReleaseNotes:
     Launches a RELEASE_NOTES project report request. Unlike project_report, the run is bound to every active
     project Service repository and has read-only git and file access to them.
 
+RunCreatePayloadChangesCommit:
+  type: object
+  additionalProperties: false
+  required:
+    - promptType
+    - request
+  properties:
+    promptType:
+      type: string
+      enum:
+        - changes_commit
+    request:
+      $ref: ./reports.yaml#/ChangesCommitRequest
+  description: >-
+    Starts one Changes page commit request: a commit agent that reads every changed, staged and untracked file in
+    one Service checkout, groups the work into commits, links the change records each commit includes, and never
+    pushes. The session's AgentSessionConfig is CHANGES_COMMIT v1 carrying the same request.
+
 RunCreatePayloadLocalOnboarding:
   type: object
   additionalProperties: false
@@ -1240,3 +1294,32 @@ RunCreatePayloadLocalOnboarding:
     conversationId:
       type: string
       format: uuid
+
+RunCreatePayloadTestRunner:
+  type: object
+  additionalProperties: false
+  required: [promptType, testRun]
+  properties:
+    promptType:
+      type: string
+      enum: [test_runner]
+    testRun:
+      $ref: "./test-items.yaml#/TestRunStartInput"
+
+RunCreatePayloadTestAuthoring:
+  type: object
+  additionalProperties: false
+  description: >
+    Starts Test authoring on one Feature. The agent drafts Tests from the
+    Feature's requirements and proposes them for review; nothing is created
+    until a person approves each proposal.
+  required: [promptType, entity, userMessage]
+  properties:
+    promptType:
+      type: string
+      enum: [test_authoring]
+    entity:
+      $ref: "./run-entity.yaml#/RunEntityReference"
+    userMessage:
+      type: string
+      description: Optional guidance from the person, such as which requirements to cover. May be empty.

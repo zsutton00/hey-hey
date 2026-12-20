@@ -1,0 +1,61 @@
+---
+import "../styles/blog.css";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const githubIcon =
+  "M12 1.27a11 11 0 00-3.48 21.46c.55.09.73-.28.73-.55v-1.84c-3.03.64-3.67-1.46-3.67-1.46-.55-1.29-1.28-1.65-1.28-1.65-.92-.65.1-.65.1-.65 1.1 0 1.73 1.1 1.73 1.1.92 1.65 2.57 1.2 3.21.92a2 2 0 01.64-1.47c-2.47-.27-5.04-1.19-5.04-5.5 0-1.1.46-2.1 1.2-2.84a3.76 3.76 0 010-2.93s.91-.28 3.11 1.1c1.8-.49 3.7-.49 5.5 0 2.1-1.38 3.02-1.1 3.02-1.1a3.76 3.76 0 010 2.93c.83.74 1.2 1.74 1.2 2.94 0 4.21-2.57 5.13-5.04 5.4.45.37.82.92.82 2.02v3.03c0 .27.1.64.73.55A11 11 0 0012 1.27";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>{title === "Blog" ? "Hey Hey Blog" : `${title} | Hey Hey Blog`}</title>
+    {description && <meta name="description" content={description} />}
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@600;900&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&family=Monoton:wght@400&display=swap"
+    />
+    <link
+      rel="alternate"
+      type="application/rss+xml"
+      title="Hey Hey Blog"
+      href={`${base}/rss.xml`}
+    />
+  </head>
+  <body>
+    <header class="blog-header">
+      <a class="blog-brand" href="/" aria-label="Hey Hey home"
+        ><span>H</span>ey <span>H</span>ey</a
+      >
+      <nav class="blog-top-links" aria-label="Hey Hey resources">
+        <a class="blog-top-link" href={`${base}/`}>Blog</a>
+        <a class="blog-top-link" href="/help/">Help</a>
+        <a class="blog-top-link" href="https://github.com/zsutton00/hey-hey">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={githubIcon}></path></svg>
+          GitHub
+        </a>
+      </nav>
+    </header>
+    <main class="blog-main"><slot /></main>
+    <footer class="blog-footer" aria-label="Legal disclosures">
+      <span>Hey Hey beta</span>
+      <nav aria-label="Legal disclosures">
+        <a href={`${base}/rss.xml`}>RSS</a>
+        <a href="/terms">Terms</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/security">Security</a>
+      </nav>
+    </footer>
+  </body>
+</html>

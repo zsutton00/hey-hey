@@ -25,7 +25,10 @@ import type { ProjectHelpSection } from "./helpContentSource";
 import { useHelp } from "./HelpContext";
 import { HELP_SCENARIO_CATALOG } from "./helpScenarioCatalog";
 import { HelpScenarioCard } from "./HelpScenarioCard";
-import { HelpTableOfContents } from "./HelpTableOfContents";
+import {
+  getHelpTopicAnchorId,
+  HelpTableOfContents,
+} from "./HelpTableOfContents";
 import { HelpTopicCard } from "./HelpTopicCard";
 
 const renderDemo = (demo: PlatformDemo | HelpDemoFallback): React.ReactNode => {
@@ -37,13 +40,13 @@ const renderDemo = (demo: PlatformDemo | HelpDemoFallback): React.ReactNode => {
 
 const hasScenarioDemo = (
   demos: HelpDemoMap,
-  scenarioId: string
+  scenarioId: string,
 ): scenarioId is keyof HelpDemoMap =>
   Object.prototype.hasOwnProperty.call(demos, scenarioId);
 
 const renderScenarioDemo = (
   scenarioId: string,
-  demos: HelpDemoMap
+  demos: HelpDemoMap,
 ): React.ReactNode => {
   if (!hasScenarioDemo(demos, scenarioId)) {
     return null;
@@ -58,11 +61,14 @@ export interface DeepHelpViewProps {
 
 const filterAndRenumberTopics = <
   T extends { id: string; slug: string; number: number },
->(topics: readonly T[], excludedTopicIds: ReadonlySet<string>): T[] =>
+>(
+  topics: readonly T[],
+  excludedTopicIds: ReadonlySet<string>,
+): T[] =>
   topics
     .filter(
       (topic) =>
-        !excludedTopicIds.has(topic.id) && !excludedTopicIds.has(topic.slug)
+        !excludedTopicIds.has(topic.id) && !excludedTopicIds.has(topic.slug),
     )
     .map((topic, index) => ({ ...topic, number: index + 1 }));
 
@@ -71,11 +77,7 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
   excludedTopicIds = [],
 }) => {
   const { data, demos } = useHelp();
-  const {
-    tree,
-    isLoading: isTreeLoading,
-    error: treeError,
-  } = useHelpTree();
+  const { tree, isLoading: isTreeLoading, error: treeError } = useHelpTree();
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim();
   const {
@@ -85,7 +87,7 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
   } = useHelpSearch(query);
   const excludedTopicIdSet = useMemo(
     () => new Set(excludedTopicIds),
-    [excludedTopicIds]
+    [excludedTopicIds],
   );
 
   const browseTopics = useMemo(
@@ -93,25 +95,29 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
       filterAndRenumberTopics(
         tree
           ? mapHelpTreeToTopicList(
-              rootSection ? selectProjectHelpTree(tree, rootSection) : tree
+              rootSection ? selectProjectHelpTree(tree, rootSection) : tree,
             )
           : [],
-        excludedTopicIdSet
+        excludedTopicIdSet,
       ),
-    [excludedTopicIdSet, rootSection, tree]
+    [excludedTopicIdSet, rootSection, tree],
   );
   const searchedTopics = useMemo(
     () =>
       filterAndRenumberTopics(
         mapHelpSearchResultsToTopicList(searchResults),
-        excludedTopicIdSet
+        excludedTopicIdSet,
       ),
-    [excludedTopicIdSet, searchResults]
+    [excludedTopicIdSet, searchResults],
   );
   const isSearching = normalizedQuery.length > 0;
   const topics = isSearching ? searchedTopics : browseTopics;
   const isLoading = isSearching ? isSearchLoading : isTreeLoading;
   const error = isSearching ? searchError : treeError;
+  const shownTopicAnchorIds = useMemo(
+    () => new Set(topics.map(getHelpTopicAnchorId)),
+    [topics],
+  );
   const showCatalogFallback =
     !isSearching && !isLoading && !error && tree?.items.length === 0;
 
@@ -151,7 +157,9 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
             variant="body1"
             color="text.secondary"
           >
-            {isSearching ? "Searching help topics..." : "Loading help topics..."}
+            {isSearching
+              ? "Searching help topics..."
+              : "Loading help topics..."}
           </Typography>
         ) : showCatalogFallback ? (
           <>
@@ -163,7 +171,7 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
               Getting started
             </Typography>
             {HELP_SCENARIO_CATALOG.filter(
-              (scenario) => !excludedTopicIdSet.has(scenario.id)
+              (scenario) => !excludedTopicIdSet.has(scenario.id),
             ).map((scenario, index) => (
               <HelpScenarioCard
                 key={scenario.id}
@@ -189,6 +197,7 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
             <HelpTopicCard
               key={topic.id}
               topic={topic}
+              shownTopicAnchorIds={shownTopicAnchorIds}
               features={data.features}
               demo={renderScenarioDemo(topic.slug, demos)}
             />
@@ -214,6 +223,7 @@ export const DeepHelpView: React.FC<DeepHelpViewProps> = ({
                   <HelpTopicCard
                     key={topic.id}
                     topic={topic}
+                    shownTopicAnchorIds={shownTopicAnchorIds}
                     features={data.features}
                     demo={renderScenarioDemo(topic.slug, demos)}
                   />

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OpenItemsTriageMode } from "@hey-hey/contracts/api";
 import type { OpenItemsTriageRunOptions } from "@hey-hey/ui-common/components";
 import {
+  confirmingStopsRun,
   initialTriageReview,
   reduceTriageReview,
   type TriageReviewEvent,
@@ -24,15 +25,23 @@ const run: TriageReviewEvent = { type: "run", options };
 const play = (...events: TriageReviewEvent[]): TriageReviewState =>
   events.reduce(reduceTriageReview, initialTriageReview);
 
+function activity(
+  kind: "running" | "results",
+  runActive: boolean,
+  resultStatus: "none" | "applied" | "unapplied" = "none",
+): TriageReviewEvent {
+  return { type: "activity", activity: kind, runActive, resultStatus };
+}
+
 const running: TriageReviewEvent[] = [
   run,
   { type: "resolved", agentSessionId: "session" },
   { type: "freshPassSubmitted", messageId: "fresh" },
-  { type: "activity", activity: "running", runActive: true },
+  activity("running", true),
 ];
 const results: TriageReviewEvent[] = [
   ...running,
-  { type: "activity", activity: "results", runActive: false },
+  activity("results", false, "unapplied"),
 ];
 
 describe("triage review lifecycle", () => {
@@ -45,6 +54,7 @@ describe("triage review lifecycle", () => {
       agentSessionId: "s",
       activity: "running",
       runActive: false,
+      resultStatus: "none",
     });
   });
 
@@ -114,10 +124,10 @@ describe("triage review lifecycle", () => {
       play(
         run,
         { type: "resolved", agentSessionId: "s" },
-        { type: "activity", activity: "running", runActive: true },
+        activity("running", true),
         { type: "requestClose" },
       ).gate,
-    ).toEqual({ kind: "confirmCancel" });
+    ).toEqual({ kind: "confirm" });
   });
 
   it("turns a session load failure into a retryable error", () => {
@@ -165,14 +175,15 @@ describe("triage review lifecycle", () => {
       agentSessionId: "session-2",
       activity: "running",
       runActive: false,
+      resultStatus: "none",
     });
     expect(again.requestMessageIds).toEqual([]);
   });
 
   describe("at results", () => {
-    it("asks to discard, and Keep reviewing leaves results intact", () => {
+    it("warns about unapplied suggestions, and Cancel keeps the results", () => {
       const gated = play(...results, { type: "requestClose" });
-      expect(gated.gate).toEqual({ kind: "confirmDiscard" });
+      expect(gated.gate).toEqual({ kind: "confirm" });
       expect(gated.closed).toBe(false);
       const kept = reduceTriageReview(gated, { type: "keepReviewing" });
       expect(kept.gate).toEqual({ kind: "none" });
@@ -180,31 +191,30 @@ describe("triage review lifecycle", () => {
       expect(kept.requestMessageIds).toEqual(["fresh"]);
     });
 
-    it("dismissing the discard warning discards the review and closes", () => {
-      const closed = play(
-        ...results,
-        { type: "requestClose" },
-        { type: "requestClose" },
+    it("Close on the warning closes without stopping anything", () => {
+      const gated = play(...results, { type: "requestClose" });
+      expect(confirmingStopsRun(gated)).toBe(false);
+      expect(reduceTriageReview(gated, { type: "confirmClose" }).closed).toBe(
+        true,
       );
-      expect(closed.closed).toBe(true);
-      expect(closed.gate).toEqual({ kind: "none" });
     });
 
-    it("Discard and close closes without stopping anything", () => {
-      const closed = play(
-        ...results,
-        { type: "requestClose" },
-        { type: "confirmClose" },
-      );
-      expect(closed.closed).toBe(true);
-      expect(closed.gate).toEqual({ kind: "none" });
-    });
+    it.each(["applied", "none"] as const)(
+      "closes at once when the finished result is %s",
+      (status) => {
+        const state = play(...running, activity("results", false, status), {
+          type: "requestClose",
+        });
+        expect(state.closed).toBe(true);
+      },
+    );
   });
 
   describe("during progress", () => {
     it("asks to cancel, and declining leaves the run running", () => {
       const gated = play(...running, { type: "requestClose" });
-      expect(gated.gate).toEqual({ kind: "confirmCancel" });
+      expect(gated.gate).toEqual({ kind: "confirm" });
+      expect(confirmingStopsRun(gated)).toBe(true);
       const kept = reduceTriageReview(gated, { type: "keepReviewing" });
       expect(kept.gate).toEqual({ kind: "none" });
       expect(kept.phase).toMatchObject({
@@ -227,11 +237,10 @@ describe("triage review lifecycle", () => {
       const admitted = reduceTriageReview(stopping, { type: "stopAdmitted" });
       expect(admitted.gate).toEqual({ kind: "stopping", admitted: true });
       expect(admitted.closed).toBe(false);
-      const stopped = reduceTriageReview(admitted, {
-        type: "activity",
-        activity: "results",
-        runActive: false,
-      });
+      const stopped = reduceTriageReview(
+        admitted,
+        activity("results", false, "unapplied"),
+      );
       expect(stopped.closed).toBe(true);
     });
 
@@ -240,7 +249,7 @@ describe("triage review lifecycle", () => {
         ...running,
         { type: "requestClose" },
         { type: "confirmClose" },
-        { type: "activity", activity: "running", runActive: false },
+        activity("running", false),
       );
       expect(stopping.closed).toBe(false);
       expect(stopping.gate).toEqual({ kind: "stopping", admitted: false });
@@ -254,7 +263,7 @@ describe("triage review lifecycle", () => {
         ...running,
         { type: "requestClose" },
         { type: "confirmClose" },
-        { type: "activity", activity: "running", runActive: false },
+        activity("running", false),
         { type: "stopAdmitted" },
       );
       expect(state.closed).toBe(true);
@@ -280,15 +289,40 @@ describe("triage review lifecycle", () => {
       ).toEqual({ kind: "none" });
     });
 
-    it("switches to the discard warning when the run finishes under the confirmation", () => {
-      expect(
-        play(
+    it.each(["unapplied", "none"] as const)(
+      "keeps the warning when the run finishes with the result %s",
+      (status) => {
+        const state = play(
           ...running,
           { type: "requestClose" },
-          { type: "activity", activity: "results", runActive: false },
-        ).gate,
-      ).toEqual({ kind: "confirmDiscard" });
-    });
+          activity("results", false, status),
+        );
+        expect(state.gate).toEqual({ kind: "confirm" });
+        expect(state.closed).toBe(false);
+      },
+    );
+
+    it.each([
+      ["the warning", [{ type: "requestClose" }]],
+      [
+        "the stop error",
+        [
+          { type: "requestClose" },
+          { type: "confirmClose" },
+          { type: "stopFailed", message: "x" },
+        ],
+      ],
+    ] as const)(
+      "closes by itself when nothing is left to apply under %s",
+      (_name, events) => {
+        const state = play(
+          ...running,
+          ...events,
+          activity("results", false, "applied"),
+        );
+        expect(state.closed).toBe(true);
+      },
+    );
   });
 
   it("ignores every event once closed", () => {

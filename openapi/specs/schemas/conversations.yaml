@@ -4039,6 +4039,7 @@ TaskMonitorSupervisionSystemMessageData:
     - $ref: "#/TaskMonitorPermissionDecidedSystemMessageData"
     - $ref: "#/TaskMonitorPermissionAnswerResultSystemMessageData"
     - $ref: "#/TaskMonitorFollowUpRecordedSystemMessageData"
+    - $ref: "#/TaskMonitorFollowUpUpdatedSystemMessageData"
   discriminator:
     propertyName: outcome
     mapping:
@@ -4055,6 +4056,7 @@ TaskMonitorSupervisionSystemMessageData:
       PERMISSION_DECIDED: "#/TaskMonitorPermissionDecidedSystemMessageData"
       PERMISSION_ANSWER_RESULT: "#/TaskMonitorPermissionAnswerResultSystemMessageData"
       FOLLOW_UP_RECORDED: "#/TaskMonitorFollowUpRecordedSystemMessageData"
+      FOLLOW_UP_UPDATED: "#/TaskMonitorFollowUpUpdatedSystemMessageData"
   x-discriminator-value: TASK_MONITOR_SUPERVISION
 
 TaskMonitorSupervisionMessageType:
@@ -4106,6 +4108,54 @@ TaskMonitorFollowUpRecordedSystemMessageData:
         settledBy:
           type: string
           minLength: 1
+
+TaskMonitorFollowUpUpdatedSystemMessageData:
+  allOf:
+    - $ref: "#/SystemMessageData"
+    - type: object
+      additionalProperties: false
+      description: >-
+        Supervision activity naming one follow-up the Task Monitor updated
+        instead of recording a near-repeat, and the Task it found it on again.
+        The follow-up on the monitor remains authoritative.
+      required:
+        [
+          type,
+          response,
+          agentIdentity,
+          outcome,
+          followUpId,
+          followUpKind,
+          summary,
+          settledBy,
+          sourceTaskId,
+        ]
+      properties:
+        type:
+          $ref: "#/TaskMonitorSupervisionMessageType"
+        response:
+          type: string
+        agentIdentity:
+          type: string
+          enum: [task-monitor-coordinator]
+        outcome:
+          type: string
+          enum: [FOLLOW_UP_UPDATED]
+        followUpId:
+          type: string
+          minLength: 1
+        followUpKind:
+          $ref: "./work-items.yaml#/TaskMonitorFollowUpKind"
+        summary:
+          type: string
+          minLength: 1
+        settledBy:
+          type: string
+          minLength: 1
+        sourceTaskId:
+          type: string
+          format: uuid
+          description: The Task whose assessment found the follow-up again.
 
 TaskMonitorPermissionDecidedSystemMessageData:
   allOf:
@@ -4617,12 +4667,23 @@ SystemMessageData:
       description: Structured uncertainty statement, separate from assistant response text.
     proposalSuggestion:
       $ref: "./proposals.yaml#/ProposalReconciliationSuggestion"
+    proposalItemMergeRequest:
+      $ref: "./proposals.yaml#/ProposalItemMergeItem"
+      description: >-
+        Server-recorded single-item merge request that opens an Ask agent conversation. Written only by
+        the API when the request is recorded; generic message writes cannot set it.
+    proposalItemMerge:
+      $ref: "./proposals.yaml#/ProposalItemMergeResult"
+      description: >-
+        An agent's merged value for the requested item, returned to the reviewer's unsaved editor.
     flowId:
       type: string
       description: ID of the conversational flow this message belongs to
     nodeId:
       type: string
       description: ID of the specific node/step within the flow
+    decisionReportAnswer:
+      $ref: "#/DecisionReportAnswerAcceptance"
     response:
       type: string
       description: Human-readable response message from the system
@@ -4906,6 +4967,7 @@ UIElement:
       agent-request-worktree-attach: "#/AgentRequestWorktreeAttachElement"
       agent-request-review-file-scope: "#/AgentRequestReviewFileScopeElement"
       agent_question: "#/AgentQuestionElement"
+      requirement_test_setup: "#/RequirementTestSetupElement"
       adr_context_starter: "#/AdrContextStarterElement"
       coding_prompt: "#/CodingPromptElement"
       text: "#/TextElement"
@@ -5009,6 +5071,7 @@ UIElement:
         - $ref: "#/AgentRequestWorktreeAttachPayload"
         - $ref: "#/AgentRequestReviewFileScopePayload"
         - $ref: "#/AgentQuestionPayload"
+        - $ref: "#/RequirementTestSetupPayload"
         - $ref: "#/FileDiffPayload"
         - $ref: "#/PlanGenerationFinalizePayload"
         - $ref: "#/PlanGenerationJourneyReviewPayload"
@@ -5216,6 +5279,14 @@ AgentQuestionElement:
       required:
       properties:
   x-discriminator-value: agent_question
+
+RequirementTestSetupElement:
+  allOf:
+    - $ref: "#/UIElement"
+    - type: object
+      properties:
+        payload:
+          $ref: "#/RequirementTestSetupPayload"
 
 AdrContextStarterElement:
   allOf:
@@ -6823,6 +6894,135 @@ AgentGroupedPermissionRequest:
       nullable: true
       description: ISO timestamp of when this request's decision was recorded
 
+RequirementTestSetupService:
+  type: object
+  required: [id, name]
+  properties:
+    id:
+      type: string
+      format: uuid
+    name:
+      type: string
+
+RequirementTestSetupPayload:
+  type: object
+  required:
+    [requestId, sessionId, agentType, idempotencyToken, testedService, services]
+  properties:
+    requestId:
+      type: string
+    sessionId:
+      type: string
+    agentType:
+      type: string
+      enum: [claude, codex, opencode, antigravity]
+    idempotencyToken:
+      type: string
+    testedService:
+      $ref: "#/RequirementTestSetupService"
+    services:
+      type: array
+      items:
+        $ref: "#/RequirementTestSetupService"
+    answer:
+      $ref: "#/RequirementTestSetupAnswer"
+    proposalId:
+      type: string
+      format: uuid
+      deprecated: true
+      description: >
+        A tested-by proposal from before the agent recorded setups itself.
+        Kept so cards already stored in conversations still render.
+    recording:
+      $ref: "#/RequirementTestSetupRecording"
+    setupGuide:
+      $ref: "#/RequirementTestSetupGuide"
+    lead:
+      type: string
+      description: Why the card appeared. Absent on cards shown before it was recorded.
+    run:
+      $ref: "#/RequirementTestSetupRun"
+    proposalError:
+      type: string
+      deprecated: true
+      description: >
+        Why a tested-by proposal from before the agent recorded setups itself
+        could not be created. Kept so stored cards still render.
+
+RequirementTestSetupRecording:
+  type: object
+  description: >
+    Whether the agent recorded the setup a run proved. A failed recording
+    names the reason Hey Hey gave; a card still open for an answer offers
+    Try again, which records without running the Test again.
+  required: [state]
+  properties:
+    state:
+      type: string
+      enum: [RECORDED, FAILED]
+    code:
+      type: string
+      description: Why recording failed, as a stable code. Present when FAILED.
+    detail:
+      type: string
+      description: The reason Hey Hey gave, safe to show. Present when FAILED.
+
+RequirementTestSetupRun:
+  type: object
+  description: >
+    The latest run of a Test with the setup chosen on the card. Passed and Failed
+    both prove the setup. Setup needed means the run could not start.
+  required: [outcome, testName]
+  properties:
+    outcome:
+      type: string
+      enum: [PASSED, FAILED, SETUP_NEEDED]
+    testName:
+      type: string
+    testingServiceId:
+      type: string
+      format: uuid
+    command:
+      type: string
+      description: The command that ran the Test.
+    detail:
+      type: string
+      description: The failed check, or what blocks the run.
+
+RequirementTestSetupGuide:
+  type: object
+  description: >
+    Fixed explanation of how to set up tests, shown after a person says tests
+    still need setting up. The agent is given the same text.
+  required: [heading, intro, steps, note]
+  properties:
+    heading:
+      type: string
+    intro:
+      type: string
+    steps:
+      type: array
+      items:
+        type: string
+    note:
+      type: string
+
+RequirementTestSetupAnswer:
+  type: object
+  required: [choice]
+  properties:
+    choice:
+      $ref: "#/RequirementTestSetupChoice"
+    testingServiceId:
+      type: string
+      format: uuid
+    description:
+      type: string
+
+RequirementTestSetupChoice:
+  type: string
+  enum: [existing, needs_setup, skipped]
+
 AgentQuestionOption:
   type: object
   additionalProperties: false
@@ -7787,7 +7987,7 @@ PlanShapingFeatureSyncItemDecision:
     note:
       type: string
 
-PlanShapingFeatureSyncReportSelection:
+DecisionReportSelection:
   type: object
   additionalProperties: false
   required:
@@ -7797,9 +7997,9 @@ PlanShapingFeatureSyncReportSelection:
     - choiceLabel
     - isNoChange
   description: >
-    The choice the user picked for one question on the Feature Sync
-    decision report. Directs the next revision pass only; it never
-    approves a proposal.
+    The choice the user picked for one question on a decision report, copied
+    from the report so the pick stays readable on its own. It never approves
+    a proposal.
   properties:
     groupId:
       type: string
@@ -7811,9 +8011,44 @@ PlanShapingFeatureSyncReportSelection:
       minLength: 1
     choiceLabel:
       type: string
+    choiceDescription:
+      type: string
     isNoChange:
       type: boolean
       description: True when the picked choice is the question's "no change" option.
+
+DecisionReportAnswer:
+  type: object
+  additionalProperties: false
+  required:
+    - reportId
+    - selections
+    - notes
+  description: >
+    What the user decided on one decision report: one pick per question, in
+    report order, plus their notes. It carries no workflow action; the step
+    waiting for the user declares how it turns this answer into its own input.
+  properties:
+    reportId:
+      type: string
+      format: uuid
+    selections:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/DecisionReportSelection"
+    notes:
+      type: string
+
+DecisionReportAnswerAcceptance:
+  type: string
+  enum:
+    - ACCEPTED
+    - NOT_ACCEPTED
+  description: >
+    Stamped on the message a waiting workflow step writes. Whether that step
+    takes a decision report answer. When it is NOT_ACCEPTED, a report shown
+    while the step waits offers no Submit.
 
 PlanShapingFeatureSyncReviewRefineAnswerPayload:
   type: object
@@ -7829,7 +8064,7 @@ PlanShapingFeatureSyncReviewRefineAnswerPayload:
     reportSelections:
       type: array
       items:
-        $ref: "#/PlanShapingFeatureSyncReportSelection"
+        $ref: "#/DecisionReportSelection"
       description: >
         The choice the user picked for each question on the Feature Sync
         decision report, in report order.
@@ -7845,6 +8080,34 @@ PlanShapingFeatureSyncReviewDismissedWorkflowAnswer:
       enum: [DISMISSED]
     payload:
       $ref: "#/PlanShapingFeatureSyncReviewDismissedAnswerPayload"
+
+ImplementationReadinessDismissWorkflowAnswer:
+  type: object
+  additionalProperties: false
+  required: [action, payload]
+  description: >-
+    The confirmed Dismiss of a displayed implementation-readiness finding,
+    sent to the readiness review step of a CLI-sequenced Coding Plan. It names
+    the Run and source revision of the finding it accepts; the workflow
+    refuses it for any other finding.
+  properties:
+    action:
+      type: string
+      enum: [implementation_readiness_dismiss]
+    payload:
+      type: object
+      additionalProperties: false
+      required: [runId, sourceRevision, confirmed]
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        sourceRevision:
+          type: string
+          minLength: 1
+        confirmed:
+          type: boolean
+          enum: [true]
 
 PlanShapingFeatureSyncReviewRefineWorkflowAnswer:
   type: object
@@ -8742,6 +9005,25 @@ UserMessageDataProposalRefiner:
           additionalProperties: true
           description: The proposal entity being refined.
 
+UserMessageDataProposalItemMerge:
+  allOf:
+    - $ref: "#/UserMessageDataBase"
+    - type: object
+      required: [promptType, payloadVersion, proposal, item]
+      properties:
+        promptType:
+          type: string
+          enum: [proposal_item_merge]
+        payloadVersion:
+          type: integer
+          minimum: 1
+        proposal:
+          type: object
+          additionalProperties: true
+          description: The proposal whose item is merged.
+        item:
+          $ref: "./proposals.yaml#/ProposalItemMergeItem"
+
 UserMessageDataAgentSearch:
   allOf:
     - $ref: "#/UserMessageDataBase"
@@ -8880,68 +9162,51 @@ UserMessageDataCommit:
             `user_message` trigger payload's `runtime` so the commit sub-agent
             for that one Turn runs on exactly this selection. Absent when the
             user made no selection.
-        scope:
-          $ref: "#/CommitTargetScope"
-          description: >-
-            Limits this commit to one Service of the Run and the place the user
-            confirmed for it. Copied onto the signed trigger payload's
-            `commitScope`, so it is part of the exact authorized action. Absent
-            for a commit of every Service in the Run.
-
-CommitTargetScope:
-  type: object
-  additionalProperties: false
-  required: [requestId, serviceId, place, implementReportIds]
-  description: >-
-    One Service of a Run, the branch or worktree its commit must land in, and
-    the change records the user confirmed. The runtime commits only that
-    Service's canonical Run files, and stops before staging when the
-    Service's active workspace or checked-out branch no longer matches
-    `place`, or when its uncommitted change records are no longer exactly
-    `implementReportIds`.
-  properties:
-    requestId:
-      type: string
-      format: uuid
-      description: >-
-        Chosen by the requester for this one commit request. The runtime
-        stamps it on the COMMIT report hash and on any outcome notice, so the
-        requester reads this request's result and no other.
-    serviceId:
-      type: string
-      format: uuid
-    place:
-      $ref: "./coding-sessions.yaml#/AgentSessionServiceLocation"
-    implementReportIds:
-      type: array
-      minItems: 1
-      uniqueItems: true
-      description: The uncommitted change records (IMPLEMENT reports) the user confirmed.
-      items:
-        type: string
-        format: uuid
 
 CommitOutcomeMarker:
   type: object
   additionalProperties: false
   required: [status, requestId, serviceId]
   description: >-
-    Marks a notice as the outcome of a scoped commit request that did not
-    commit. `skipped` means nothing was left to commit; `changed` means the
-    Service's uncommitted change records differ from the confirmed ones and
-    nothing was staged; `failed` means the commit stopped with the reason in
-    the notice text.
+    Marks a notice as the final outcome of one Changes page commit request. `completed` means the commit agent
+    finished and lists what it left uncommitted; `failed` means the request stopped, with the reason in the notice
+    text. `skipped` and `changed` appear only on notices written by the earlier record-based commit.
   properties:
     status:
       type: string
-      enum: [skipped, changed, failed]
+      enum: [completed, failed, skipped, changed]
     requestId:
       type: string
       format: uuid
-      description: The `CommitTargetScope.requestId` this outcome answers.
+      description: The `ChangesCommitRequest.requestId` this outcome answers.
     serviceId:
       type: string
       format: uuid
+    leftUncommitted:
+      type: array
+      description: Present on `completed`. Change records and files the agent left uncommitted, each with a reason.
+      items:
+        $ref: "#/CommitLeftUncommittedItem"
+
+CommitLeftUncommittedItem:
+  type: object
+  additionalProperties: false
+  required: [kind, reason]
+  description: One change record (`implementReportId`) or file (`path`, relative to the checkout) left uncommitted.
+  properties:
+    kind:
+      type: string
+      enum: [record, file]
+    implementReportId:
+      type: string
+      format: uuid
+    path:
+      type: string
+      minLength: 1
+    reason:
+      type: string
+      minLength: 1
+      maxLength: 500
 
 UserMessageDataCodeReview:
   allOf:
@@ -9025,6 +9290,12 @@ UserMessageData:
     comment:
       type: string
       description: Optional general comment from the user
+    decisionReportAnswer:
+      $ref: "#/DecisionReportAnswer"
+      description: >
+        The decision report answer exactly as the user gave it. Saved on the
+        reply that answers the report so a reopened report shows only these
+        picks.
     triggersAgent:
       $ref: "#/AgentTrigger"
       description: >-
@@ -9092,6 +9363,7 @@ UserMessageAgentInput:
     - $ref: "#/UserMessageDataFeatureRefiner"
     - $ref: "#/UserMessageDataDesignDocRefiner"
     - $ref: "#/UserMessageDataProposalRefiner"
+    - $ref: "#/UserMessageDataProposalItemMerge"
     - $ref: "#/UserMessageDataCommit"
     - $ref: "#/UserMessageDataAgentSearch"
     - $ref: "#/UserMessageDataReportUpdate"

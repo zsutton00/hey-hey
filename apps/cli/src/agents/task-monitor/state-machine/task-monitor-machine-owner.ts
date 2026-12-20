@@ -51,6 +51,8 @@ import {
   TaskMonitorSettledRunEvaluationEffectHandler,
 } from './supervision-effect-handlers';
 import { TaskMonitorConversationInputEffectHandler } from './conversation-input-effect-handlers';
+import { TaskMonitorNodeServices } from '../kinds/task-monitor-node-services';
+import type { RepoMappingStore } from '../../../repo/index';
 
 export type TaskMonitorEffectHandlers = Readonly<
   Record<
@@ -67,6 +69,7 @@ export interface TaskMonitorMachineOwnerDependencies {
   readonly runStore: RunStore;
   readonly runRegistry: RunRegistry;
   readonly keyPairStore: KeyPairStore;
+  readonly repoStore: RepoMappingStore;
   readonly agentSessionReader: AgentSessionReader;
   readonly messagePoster: MessagePoster;
   readonly decisionStore: TaskMonitorDecisionStore;
@@ -98,6 +101,11 @@ export class TaskMonitorMachineOwner {
     );
     this.launchValidationEffectHandler = new TaskMonitorLaunchValidationEffectHandler(
       this.runtime,
+      new TaskMonitorNodeServices({
+        apiRuntime: dependencies.apiRuntime,
+        repoStore: dependencies.repoStore,
+        logger: dependencies.logger.child({ component: 'task-monitor.node-services' }),
+      }),
       dependencies.logger.child({ component: 'task-monitor.machine.launch-validation' }),
     );
     const launchReconciliation = new TaskMonitorLaunchReconciliationEffectHandler(

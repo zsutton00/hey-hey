@@ -19,6 +19,7 @@ import type {
   WorkItemChangeSetRelationshipIdentity,
 } from "../../api";
 import { DiffRenderer } from "../SuggestedContent";
+import { diagramKindLabel } from "../shared/DiagramFields";
 import type { DiffViewMode } from "../SuggestedContent";
 import type { WorkItemGraphDraftProjection } from "../shared/workItemGraphDraft";
 import {
@@ -77,7 +78,7 @@ const formatSectionContent = (key: string, content: unknown): string => {
     typeof value.kind === "string" &&
     typeof value.level === "string"
   ) {
-    return `Kind: ${humanize(value.kind.toLowerCase())}\nLevel: ${humanize(
+    return `Kind: ${diagramKindLabel(value.kind)}\nLevel: ${humanize(
       value.level.toLowerCase(),
     )}`;
   }
@@ -517,6 +518,30 @@ const summarizeOperation = (
           "Explicitly cleared",
         ),
       };
+    case "service.testing.update":
+      return operation.testing === null
+        ? {
+            key,
+            kind: "deleted",
+            title: "Cleared Service testing choice",
+            content: "Explicitly cleared",
+          }
+        : {
+            key,
+            kind: "changed",
+            title: "Service testing choice",
+            content: [
+              operation.testing.choice === "not_wanted"
+                ? "Not wanted"
+                : "Not yet",
+              operation.testing.reason,
+              operation.testing.scope
+                ? `Covers: ${operation.testing.scope}`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          };
   }
 };
 

@@ -233,6 +233,12 @@ export const FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE = {
   ].join('\n'),
 };
 
+const CONTRACT_PARTICIPATION_EVIDENCE_GUIDANCE =
+  'Only explicit responsibility establishes Contract participation. Role, ' +
+  'shape, source-code location, proximity, or ordinary flow cannot establish ' +
+  'provider authority, and prose mentions materialize no GUARANTEES, ' +
+  'IMPLEMENTS or CONSUMES relationship; author the link itself.';
+
 const FLOW_RELATIONSHIP_VARIANT_GUIDANCE = [
   '',
   '## Flow relationship variants',
@@ -303,7 +309,7 @@ const FLOW_RELATIONSHIP_VARIANT_GUIDANCE = [
   '',
   '### Transition role (optional, any flow variant)',
   '',
-  'Set `transitionRole` on a STANDARD, CONDITIONAL or LOOP relationship only when you know what the transition means: `PRIMARY_PROGRESSION` is the main depicted journey, `ERROR_PATH` is an unsuccessful or exceptional branch, `RECOVERY` is a route back toward usable progress after something went wrong, and `RETURN` is a move back to an earlier step with no failure involved, such as breadcrumb or back navigation. The role is separate from `actionLabel`, the variant and the predicate; never infer it from a label, position or topology. Outside `UX_FLOW` Diagrams, when a transition is uncertain or none of the meanings apply, omit `transitionRole` so it stays unclassified. It is rejected on non-flow relationships. A Diagram can have several `PRIMARY_PROGRESSION` transitions: every forward step of the intended journey is primary, including each alternative choice from a screen (for example Sign in and Sign up). Do not mark a transition `ERROR_PATH` merely because it is a less common choice. In a `UX_FLOW` Diagram every transition must declare a role, so classify each one; the proposal is rejected otherwise.',
+  'Set `transitionRole` on a STANDARD, CONDITIONAL or LOOP relationship only when you know what the transition means: `PRIMARY_PROGRESSION` is the main depicted journey, `ERROR_PATH` is an unsuccessful or exceptional branch, `RECOVERY` is a route back toward usable progress after something went wrong, and `RETURN` is a move back to an earlier step with no failure involved, such as breadcrumb or back navigation. The role is separate from `actionLabel`, the variant and the predicate; never infer it from a label, position or topology. Outside user flows (`UX_FLOW` Diagrams), when a transition is uncertain or none of the meanings apply, omit `transitionRole` so it stays unclassified. It is rejected on non-flow relationships. A Diagram can have several `PRIMARY_PROGRESSION` transitions: every forward step of the intended journey is primary, including each alternative choice from a screen or a decision (for example Sign in and Sign up). Do not mark a transition `ERROR_PATH` merely because it is a less common choice. In a user flow every transition must declare a role, so classify each one; the proposal is rejected otherwise.',
   'Set on create, or change on update, by sending the value; send `"transitionRole": null` in a `relationship.update` to clear it; omit the field to keep the current value.',
   '```json',
   '{ "op": "relationship.update", "ref": { "refType": "existing", "id": "<relationship-id>" }, "transitionRole": "ERROR_PATH" }',
@@ -399,7 +405,8 @@ function buildWorkItemGuidanceBody(
       'members use `{ kind: "persistedWorkItem", workItemId }` or',
       '`{ kind: "temporaryWorkItem", temporaryRef }` and must be elements of',
       'this graph. Group edits never move saved positions; do not send',
-      'coordinates for groups.',
+      'coordinates for groups. Groups and boundaries are local to this graph',
+      'and never create edges, parentage, or Contract participation.',
     ];
   };
 
@@ -507,10 +514,11 @@ function buildWorkItemGuidanceBody(
           'project registry checks each link type against the target type, and',
           'every invalid link is reported by element before the proposal is',
           'saved. The type guidance below explains when each link applies.',
+          CONTRACT_PARTICIPATION_EVIDENCE_GUIDANCE,
           '',
           '## Grouped authoring: Mockups and a Diagram together',
           '',
-          'A UX_FLOW Diagram whose screens are Mockups created in the same',
+          'A user flow (`UX_FLOW` Diagram) whose screens are Mockups created in the same',
           'round is authored as one explicit proposal group',
           "(`start_proposal_group`), because each screen's",
           '`canonicalReference` must resolve against a same-round Mockup',
@@ -548,7 +556,10 @@ function buildWorkItemGuidanceBody(
           '   primary screen — this is',
           '   how a screen names its Mockup, not a `diagramElements[].edges`',
           '   link. The project-effective element reference policy must',
-          '   allow a Mockup target for this role. Update `expectedRevision`',
+          '   allow a Mockup target for this role. A described step (such as',
+          '   "Receives receipt email") or a decision has no canonical',
+          '   reference: give a decision role `DECISION`, and a described step',
+          '   that starts the flow role `START`. Update `expectedRevision`',
           '   from `response.groupedAuthoring.currentRevision` again.',
           "5. Referencing another member's reserved identity is a real",
           '   group prerequisite: before finalizing, call',
@@ -701,6 +712,11 @@ function buildWorkItemGuidanceBody(
       )
         ? [FLOW_RELATIONSHIP_VARIANT_GUIDANCE]
         : []),
+      ...(cfg.graph.editableRelationships.some(
+        (relationship) => relationship.edgeType === 'GUARANTEES',
+      )
+        ? ['', CONTRACT_PARTICIPATION_EVIDENCE_GUIDANCE]
+        : []),
       '',
       'Layout is stored in the declared `' +
         cfg.graph.layout.sectionKey +
@@ -737,8 +753,8 @@ function buildWorkItemGuidanceBody(
           '`parentTaskId`: when the new type requires a parent, set',
           '`parentTaskId` to the feature or task that structurally owns the',
           'new work, not to a goal-like tracking source that cannot have',
-          'children. Use `attach_to_goal` only when the target entity already',
-          'exists.',
+          'children. Use `create_edge` with type TRACKS only when the target',
+          'entity already exists.',
         ]
       : [];
 

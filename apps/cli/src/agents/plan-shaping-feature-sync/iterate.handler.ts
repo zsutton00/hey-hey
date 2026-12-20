@@ -35,6 +35,7 @@ export const planShapingFeatureSyncIterateHandler: UserLaunchablePromptTypeHandl
         designDocId: payload.designDocId,
         discrepancies: payload.discrepancies,
         decisions: payload.decisions,
+        reportSelections: payload.reportSelections,
       });
     },
 

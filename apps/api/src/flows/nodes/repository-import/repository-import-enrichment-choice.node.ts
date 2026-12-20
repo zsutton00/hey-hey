@@ -8,6 +8,7 @@ import {
   NodeType,
   QuestionsNodeBase,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 import { getRepositoryGroundingAnswers } from '../onboarding/repository-grounding.contract';
@@ -17,6 +18,8 @@ const choiceSchema = z.nativeEnum(RepositoryFeatureEnrichmentChoice);
 
 @Injectable()
 export class RepositoryImportEnrichmentChoiceNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.ENRICHMENT_CHOICE;
   private readonly logger = new Logger(
     RepositoryImportEnrichmentChoiceNode.name,

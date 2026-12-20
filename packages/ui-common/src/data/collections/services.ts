@@ -42,10 +42,21 @@ export const serviceKeys = {
     [...serviceKeys.all(organizationId), "byId", serviceId] as const,
 };
 
+/** Testing relationships shown on one Service's page, in either direction. */
+export const serviceTestingRelationshipKeys = {
+  all: (organizationId: string, projectId: string) =>
+    ["service-testing-relationships", organizationId, projectId] as const,
+  forService: (organizationId: string, projectId: string, serviceId: string) =>
+    [
+      ...serviceTestingRelationshipKeys.all(organizationId, projectId),
+      serviceId,
+    ] as const,
+};
+
 async function fetchService(
   organizationId: string,
   serviceId: string,
-  requestOptions: AxiosRequestConfig = captureRequestOptions()
+  requestOptions: AxiosRequestConfig = captureRequestOptions(),
 ): Promise<ServiceDto | null> {
   logger.info("data_core", "[servicesCollection] Fetch service", {
     organizationId,
@@ -74,7 +85,7 @@ async function fetchService(
 async function fetchServices(
   organizationId: string,
   filters: ServicesFilters,
-  requestOptions: AxiosRequestConfig = captureRequestOptions()
+  requestOptions: AxiosRequestConfig = captureRequestOptions(),
 ): Promise<ServiceDto[]> {
   logger.info("data_core", "[servicesCollection] Fetch services", {
     organizationId,
@@ -98,7 +109,7 @@ async function fetchServices(
         organizationId,
         filters,
         dataType: typeof data,
-      }
+      },
     );
     return [];
   }
@@ -123,7 +134,7 @@ function normalizeFilters(filters: ServicesFilters): Record<string, string> {
 
 export function servicesQueryOptions(
   organizationId: string,
-  filters: ServicesFilters = {}
+  filters: ServicesFilters = {},
 ) {
   return queryOptions({
     ...dataLayerQueryPolicy,
@@ -161,7 +172,7 @@ export function serviceQueryOptions(organizationId: string, serviceId: string) {
  */
 export function createServiceInvalidator(
   organizationId: string,
-  invalidate: (queryKey: TanStackQueryKey) => void
+  invalidate: (queryKey: TanStackQueryKey) => void,
 ): CollectionInvalidator<TanStackQueryKey> {
   return {
     dispatch: (action) => invalidate(action.queryKey),

@@ -51,6 +51,7 @@ import {
   type WebSocketAgentSessionOutputAttentionChangedEvent,
   type WebSocketConversationPhaseChangedEvent,
   type WebSocketProposalGroupLifecycleEvent,
+  type WebSocketEdgeChangedEvent,
   type WebSocketProposalApprovedEvent,
   type EvalAttemptUpdatedEvent,
   type EvalRunUpdatedEvent,
@@ -1461,6 +1462,18 @@ export class WebSocketService {
       },
     );
 
+    // Each link event names its own endpoints; throttling by type would drop
+    // the refresh for other links changed in the same burst.
+    for (const eventType of [
+      WebSocketSubscriptionRequestEventTypesEnum.EdgeCreated,
+      WebSocketSubscriptionRequestEventTypesEnum.EdgeUpdated,
+      WebSocketSubscriptionRequestEventTypesEnum.EdgeDeleted,
+    ]) {
+      socket.on(eventType, (event: WebSocketEdgeChangedEvent) =>
+        this.handleAuthorizedEvent(event),
+      );
+    }
+
     // Each event carries one run or attempt; throttling by type would drop
     // progress for other attempts in the same burst.
     socket.on(
@@ -1612,6 +1625,9 @@ export class WebSocketService {
       WebSocketSubscriptionRequestEventTypesEnum.ConversationPhaseChanged,
       WebSocketSubscriptionRequestEventTypesEnum.ProposalGroupLifecycle,
       WebSocketSubscriptionRequestEventTypesEnum.ProposalApproved,
+      WebSocketSubscriptionRequestEventTypesEnum.EdgeCreated,
+      WebSocketSubscriptionRequestEventTypesEnum.EdgeUpdated,
+      WebSocketSubscriptionRequestEventTypesEnum.EdgeDeleted,
       WebSocketSubscriptionRequestEventTypesEnum.EvalRunUpdated,
       WebSocketSubscriptionRequestEventTypesEnum.EvalAttemptUpdated,
       WebSocketSubscriptionRequestEventTypesEnum.SystemNotification,

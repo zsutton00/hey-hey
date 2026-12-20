@@ -5,6 +5,7 @@ import {
   RepositoryImportFlowContext,
   NodeResult,
   NodeType,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { ExtendedUIFieldType } from '@hey-hey/contracts/api/models';
 import { MutableContext } from 'src/utils/mutable-context';
@@ -21,6 +22,8 @@ import { OnboardingNextStepsService } from '../../../services/onboarding-next-st
  */
 @Injectable()
 export class OnboardingFinalizeNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = ONBOARDING_NODES.FINALIZE;
   readonly title = 'Setup Complete';
 

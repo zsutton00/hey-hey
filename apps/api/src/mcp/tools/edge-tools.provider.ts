@@ -3,15 +3,19 @@ import { Tool, Context } from '@rekog/mcp-nest';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Request } from 'express';
+import { EntityType } from '@hey-hey/contracts/api/models';
+import { PrismaService } from '../../prisma/prisma.service';
 import { AgentEdgeClientService } from '../../services/agent-edge-client.service';
+import { GoalTracksService } from '../../services/tasks/goal-tracks.service';
 import { EntityContextService } from '../../services/entity-context/entity-context.service';
 import { EntityRegistryService } from '../../services/entity-registry/entity-registry.service';
 import type { CreateAgentEdgeDto } from '../../generated/graphs/model/createAgentEdgeDto';
 import type { UpdateAgentEdgeDto } from '../../generated/graphs/model/updateAgentEdgeDto';
 import { AgentEdgeEndpointEntityType } from '../../generated/graphs/model/agentEdgeEndpointEntityType';
-import { OrganizationId, ProjectId } from '../../types';
+import { OrganizationId, ProjectId, TaskId } from '../../types';
 import {
   AGENT_EDGE_TYPES,
+  CREATE_EDGE_TYPES,
   FREELY_AUTHORABLE_EDGE_TYPES,
   GET_EDGES_VISIBLE_EDGE_TYPES,
   WORKFLOW_FLOW_EDGE_TYPES,
@@ -27,10 +31,10 @@ import {
   resolveProjectId,
   isProjectId,
 } from './mcp-tool.utils';
+import { assertEdgeNotPlatformManaged } from '../../services/graphs/platform-managed-edges';
 import { validateAuthoringRootProof } from './authoring-guidance';
 import { admitWholeRecords, SIZE_BUDGET_REASON } from './response-budget';
 
-const FREELY_AUTHORABLE_TYPE_LIST = FREELY_AUTHORABLE_EDGE_TYPES.join(', ');
 const AGENT_EDGE_TYPE_LIST = AGENT_EDGE_TYPES.join(', ');
 const WORKFLOW_META_EDGE_TYPE_LIST = WORKFLOW_META_EDGE_TYPES.join(', ');
 const WORKFLOW_FLOW_EDGE_TYPE_LIST = WORKFLOW_FLOW_EDGE_TYPES.join(', ');
@@ -38,6 +42,7 @@ const GET_EDGES_TYPE_LIST = [
   ...GET_EDGES_VISIBLE_EDGE_TYPES,
   'INFLUENCES',
   'PROPOSED_TOGETHER',
+  'CHECKS',
 ].join(', ');
 
 function requireToken(auth: AuthContext): string | CallToolResult {
@@ -60,13 +65,7 @@ export const createEdgeParameters = z.object({
     ),
   sourceNodeId: z.string().uuid().describe('Entity ID of the source node'),
   targetNodeId: z.string().uuid().describe('Entity ID of the target node'),
-  type: z
-    .enum(FREELY_AUTHORABLE_EDGE_TYPES)
-    .describe(
-      `Relationship type, one of: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-        'SUPERSEDES is not accepted here — it must flow through the ' +
-        'supersede transition (status flip + edge), not raw create_edge.',
-    ),
+  type: z.enum(CREATE_EDGE_TYPES).describe('Relationship type'),
   reasoning: z
     .string()
     .min(1)
@@ -98,11 +97,7 @@ const updateEdgeParameters = z.object({
   type: z
     .enum(FREELY_AUTHORABLE_EDGE_TYPES)
     .optional()
-    .describe(
-      `Updated relationship type, one of: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-        'SUPERSEDES is not accepted here — it must flow through the ' +
-        'supersede transition, not raw update_edge.',
-    ),
+    .describe('Updated relationship type'),
   reasoning: z
     .string()
     .min(1)
@@ -146,6 +141,12 @@ const SUPPORTED_ENDPOINT_ENTITY_TYPES = new Set<string>(
 );
 
 const getEdgesParameters = z.object({
+  edgeType: z
+    .literal('TESTED_BY')
+    .optional()
+    .describe(
+      'Return every testing relationship, including self-links and notes. Outgoing links name Services that test the seed.',
+    ),
   entities: z
     .array(
       z.object({
@@ -186,19 +187,35 @@ const getEdgesEntityEdgeSchema = z.object({
         'edge source, `in` when it is the target.',
     ),
   edgeType: z
-    .enum([...GET_EDGES_VISIBLE_EDGE_TYPES, 'INFLUENCES', 'PROPOSED_TOGETHER'])
+    .enum([
+      ...GET_EDGES_VISIBLE_EDGE_TYPES,
+      'INFLUENCES',
+      'PROPOSED_TOGETHER',
+      'CHECKS',
+    ])
     .describe(
       'Relationship type: one of the meta agent edge types ' +
         `(${AGENT_EDGE_TYPE_LIST}), visible workflow meta edge types ` +
         `(${WORKFLOW_META_EDGE_TYPE_LIST}), workflow flow edge types ` +
         `(${WORKFLOW_FLOW_EDGE_TYPE_LIST}), INFLUENCES for proposal-influence ` +
         'edges, or PROPOSED_TOGETHER for symmetric, system-emitted edges ' +
-        'between entities co-authored by the same approved proposal. ' +
+        'between entities co-authored by the same approved proposal, or ' +
+        'CHECKS for a Test (out) checking an item (in), kept by Hey Hey ' +
+        "from the Test's checked-item list. " +
         'Workflow flow edge types are read-only sequencing links, and ' +
-        'PROPOSED_TOGETHER is read-only — `create_edge` rejects them; only ' +
+        'PROPOSED_TOGETHER and CHECKS are read-only — create_edge, ' +
+        'update_edge and delete_edge reject them; only ' +
         'workflow-aware paths or the Graph service emit them.',
     ),
   otherEndpoint: getEdgesEndpointSchema,
+  edgeId: z
+    .string()
+    .optional()
+    .describe('Relationship ID for a TESTED_BY or TRACKS link'),
+  reasoning: z
+    .string()
+    .optional()
+    .describe('Plain-language test description for TESTED_BY'),
   createdAt: z.string().describe('When the edge was created (ISO 8601)'),
   reasonType: z
     .string()
@@ -215,7 +232,39 @@ const getEdgesOmissionSchema = z.object({
   entityId: z.string().describe('Entity ID of the omitted seed'),
 });
 
+const getEdgesTestingSchema = z.object({
+  unreadable: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when the stored choice could not be read; treat as unknown',
+    ),
+  choice: z
+    .enum(['not_wanted', 'not_yet'])
+    .optional()
+    .describe(
+      'not_wanted: no tests wanted (wholly, or for the parts in scope). ' +
+        'not_yet: tests wanted but no runner set up.',
+    ),
+  reason: z.string().optional().describe("The person's wording"),
+  scope: z
+    .string()
+    .optional()
+    .describe('Which parts the choice covers; absent means the whole Service'),
+  recordedAt: z.string().optional().describe('When it was recorded (ISO 8601)'),
+  recordedBy: z.string().optional().describe('Who recorded it'),
+});
+
 const getEdgesOutput = z.object({
+  testingByService: z
+    .record(getEdgesTestingSchema)
+    .optional()
+    .describe(
+      "A Service's recorded testing choice, keyed by Service ID, for every " +
+        'Service that is a seed or a far endpoint here and has one. Absent ' +
+        'or missing key means no choice recorded. Read it with the date and ' +
+        'use judgement; it is not a rule.',
+    ),
   edgesByEntity: z
     .record(z.array(getEdgesEntityEdgeSchema))
     .describe(
@@ -283,29 +332,128 @@ export class EdgeToolsProvider {
     private readonly agentEdgeClient: AgentEdgeClientService,
     private readonly entityContextService: EntityContextService,
     private readonly entityRegistryService: EntityRegistryService,
+    private readonly goalTracksService: GoalTracksService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /**
+   * Why a tested-by link cannot be created, or null when it can. Both ends must
+   * be live Services in this project (a Service may test itself), and the
+   * description is what a Test runner follows, so it cannot be blank.
+   */
+  private async testedByRejection(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    params: { sourceNodeId: string; targetNodeId: string; reasoning: string },
+  ): Promise<{ code: string; message: string } | null> {
+    if (!params.reasoning.trim()) {
+      return {
+        code: 'MISSING_TEST_DESCRIPTION',
+        message:
+          'TESTED_BY needs reasoning that says what the tests are and how they run.',
+      };
+    }
+
+    const endpointIds = [
+      ...new Set([params.sourceNodeId, params.targetNodeId]),
+    ];
+    const services = await this.prisma.db.service.findMany({
+      where: {
+        id: { in: endpointIds },
+        organizationId,
+        projectId,
+        archivedAt: null,
+        status: { not: 'ARCHIVED' },
+      },
+      select: { id: true },
+    });
+    const found = new Set(services.map(({ id }) => id));
+    const missing = endpointIds.filter((id) => !found.has(id));
+    if (missing.length > 0) {
+      return {
+        code: 'INVALID_TESTING_SERVICE',
+        message: `TESTED_BY runs from the tested Service to the Service that tests it, and both must be Services in this project. Not a Service here: ${missing.join(', ')}.`,
+      };
+    }
+    return null;
+  }
+
+  /** Refuses changing a tested-by link into another type; its type is fixed. */
+  private async assertTypeChangeAllowed(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    edgeId: string,
+    token: string,
+  ): Promise<void> {
+    const existing = await this.agentEdgeClient.get(
+      organizationId,
+      projectId,
+      edgeId,
+      token,
+    );
+    if (existing.type !== 'TESTED_BY') {
+      return;
+    }
+    this.logger.warn('update_edge refused a tested-by type change', {
+      organizationId,
+      projectId,
+      edgeId,
+      code: 'TESTED_BY_TYPE_FIXED',
+    });
+    throw new Error(
+      'A TESTED_BY link keeps its type. Change its reasoning, or delete it and create the link you need.',
+    );
+  }
+
+  private async readTestingByService(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    seeds: readonly { entityType: string; entityId: string }[],
+    edgesByEntity: GetEdgesOutput['edgesByEntity'],
+  ): Promise<NonNullable<GetEdgesOutput['testingByService']>> {
+    const serviceIds = new Set<string>();
+    for (const seed of seeds) {
+      if (seed.entityType === 'SERVICE') {
+        serviceIds.add(seed.entityId);
+      }
+    }
+    for (const edges of Object.values(edgesByEntity)) {
+      for (const edge of edges) {
+        if (edge.otherEndpoint.entityType === 'SERVICE') {
+          serviceIds.add(edge.otherEndpoint.entityId);
+        }
+      }
+    }
+
+    try {
+      return await this.entityContextService.getServiceTesting(
+        organizationId,
+        projectId,
+        [...serviceIds],
+      );
+    } catch (error) {
+      this.logger.warn('get_edges: failed to read Service testing choices', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return {};
+    }
+  }
 
   @Tool({
     name: 'get_edges',
     description:
-      'Read the direct (1-hop) edges incident on a batch of up to ten ' +
-      'entities, in a single call. Returns, keyed by entityId, the typed ' +
-      `edges (${GET_EDGES_TYPE_LIST}) touching each seed, with direction ` +
-      '(relative to the seed), the far endpoint, and when the edge was ' +
-      'created. Seeds are returned whole in request order within an ' +
-      '8,000-token estimated budget; the first seed is always returned ' +
-      'whole. Seeds that do not fit are listed in omittedEntities with ' +
-      'their entityType and entityId — re-request exactly those pairs and ' +
-      'repeat until none remain. FULFILLED_BY is a visible workflow meta edge; STANDARD, ' +
-      'CONDITIONAL, and LOOP are workflow flow edges, not generic meta ' +
-      'links. PROPOSED_TOGETHER is the symmetric, system-emitted ' +
-      'co-authorship edge — read-only on the agent surface. Use to ' +
-      'discover how entities connect across the hierarchy before ' +
-      'proposing new edges or changes. Prefer it over get_context when you ' +
-      'only need the direct links around several identified items; use ' +
+      'Read the direct (1-hop) edges of up to ten entities in one call. ' +
+      `For each seed: every edge's type (${GET_EDGES_TYPE_LIST}), direction, ` +
+      'far endpoint and creation time. Services also come back with their ' +
+      'recorded testing choice (not wanted / not yet, with date and who) in ' +
+      'testingByService. Results fit an 8,000-token budget; ' +
+      're-request any seeds listed in omittedEntities. TRACKS runs from a ' +
+      'goal (out) to the work it tracks and carries the edgeId delete_edge ' +
+      'needs. STANDARD, CONDITIONAL and LOOP are workflow sequencing, not ' +
+      'general links. PROPOSED_TOGETHER (co-authored in one proposal) and ' +
+      'CHECKS (a Test checking an item) are system-kept and read-only. Use ' +
       'get_context for hierarchy, proposal history or consequences, and ' +
-      'get_entity_identities for titles. Project is resolved from the ' +
-      'X-Project-ID request header.',
+      'get_entity_identities for titles.',
     parameters: getEdgesParameters,
     outputSchema: getEdgesOutput,
   })
@@ -344,8 +492,18 @@ export class EdgeToolsProvider {
         projectId as ProjectId,
         entities,
         token,
+        ...(params.edgeType ? ([params.edgeType] as const) : []),
       );
-      return budgetEdges(entities, edgesByEntity);
+      const budgeted = budgetEdges(entities, edgesByEntity);
+      const testingByService = await this.readTestingByService(
+        auth.organizationId as OrganizationId,
+        projectId as ProjectId,
+        entities,
+        budgeted.edgesByEntity,
+      );
+      return Object.keys(testingByService).length > 0
+        ? { ...budgeted, testingByService }
+        : budgeted;
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       const stack = error instanceof Error ? (error.stack ?? '') : '';
@@ -357,15 +515,17 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'create_edge',
     description:
-      'Create an agent-authored edge between two entities. Use when you ' +
-      'discover a meaningful connection between entities (tasks, features, ' +
-      'design docs, etc.) that is not captured by the existing graph. ' +
-      `Allowed relationship types: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-      'Workflow flow edges (STANDARD, CONDITIONAL, LOOP) and FULFILLED_BY ' +
-      'are not accepted here; use workflow-aware authoring paths for those. ' +
-      'SUPERSEDES must go through the supersede transition instead. ' +
-      'Project is resolved from the X-Project-ID request header; agent ' +
-      'session from X-Agent-Session-ID.',
+      'Link two entities (work items, design docs and so on) to record a ' +
+      'meaningful connection the graph lacks. To add existing work to a ' +
+      'goal, use TRACKS with the goal as source and the work as target ' +
+      '(re-adding returns the existing link); to remove it, delete_edge ' +
+      'that link (get_edges gives its edgeId). This overrides older goal ' +
+      'instructions that name other goal tools or say create_edge rejects ' +
+      'TRACKS. TESTED_BY runs from the tested Service to the Service that ' +
+      'tests it (the same Service when it tests itself); its reasoning says ' +
+      'what the tests are and how they run. SUPERSEDES goes through the ' +
+      'supersede transition, and FULFILLED_BY and workflow flow links ' +
+      'through workflow authoring.',
     parameters: createEdgeParameters,
     outputSchema: createEdgeOutput,
   })
@@ -409,6 +569,48 @@ export class EdgeToolsProvider {
         sourceNodeId,
         targetNodeId,
       );
+
+      if (type === 'TESTED_BY') {
+        const rejection = await this.testedByRejection(
+          auth.organizationId,
+          projectId as ProjectId,
+          params,
+        );
+        if (rejection) {
+          this.logger.warn('create_edge refused a tested-by link', {
+            organizationId: auth.organizationId,
+            projectId,
+            sourceNodeId,
+            targetNodeId,
+            code: rejection.code,
+          });
+          return mcpError(`${rejection.message} (${rejection.code})`);
+        }
+      }
+
+      if (type === 'TRACKS') {
+        const { edge } = await this.goalTracksService.attachToGoal(
+          auth.organizationId,
+          projectId as ProjectId,
+          sourceNodeId as TaskId,
+          {
+            targetEntityId: targetNodeId,
+            targetEntityType: endpointTypes.targetEntityType as EntityType,
+          },
+          agentSessionId,
+          token,
+          reasoning,
+        );
+        return {
+          id: edge.id,
+          sourceNodeId: edge.sourceNodeId,
+          targetNodeId: edge.targetNodeId,
+          type: edge.type,
+          reasoning: edge.reasoning,
+          createdBySessionId: edge.createdBySessionId,
+        };
+      }
+
       const dto: CreateAgentEdgeDto = {
         sourceNodeId,
         sourceEntityType: endpointTypes.sourceEntityType,
@@ -497,14 +699,10 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'update_edge',
     description:
-      'Update an existing agent-authored edge. Use to refine or correct ' +
-      'the relationship type or reasoning of a previously created edge. ' +
-      `Allowed relationship types: ${FREELY_AUTHORABLE_TYPE_LIST}. ` +
-      'Workflow flow edges (STANDARD, CONDITIONAL, LOOP) and FULFILLED_BY ' +
-      'are not accepted here; use workflow-aware authoring paths for those. ' +
-      'SUPERSEDES must go through the supersede transition instead. ' +
-      'Project is resolved from the X-Project-ID request header; agent ' +
-      'session from X-Agent-Session-ID.',
+      "Change an existing link's type or reasoning. A TESTED_BY link's " +
+      'reasoning can change but not its type. SUPERSEDES goes through ' +
+      'the supersede transition, and FULFILLED_BY and workflow flow links ' +
+      'through workflow authoring.',
     parameters: updateEdgeParameters,
     outputSchema: updateEdgeOutput,
   })
@@ -545,6 +743,23 @@ export class EdgeToolsProvider {
     });
 
     try {
+      await assertEdgeNotPlatformManaged(
+        this.agentEdgeClient,
+        auth.organizationId,
+        projectId as ProjectId,
+        edgeId,
+        token,
+        this.logger,
+      );
+      if (type !== undefined) {
+        await this.assertTypeChangeAllowed(
+          auth.organizationId,
+          projectId as ProjectId,
+          edgeId,
+          token,
+        );
+      }
+
       const dto: UpdateAgentEdgeDto = {
         lastModifiedBySessionId: agentSessionId,
         ...(type !== undefined && { type }),
@@ -576,9 +791,8 @@ export class EdgeToolsProvider {
   @Tool({
     name: 'delete_edge',
     description:
-      'Delete an agent-authored edge that proved incorrect or is no ' +
-      'longer relevant. Provide an optional reason for the audit trail. ' +
-      'Project is resolved from the X-Project-ID request header.',
+      'Delete a link that is wrong or no longer relevant. Deleting a TRACKS ' +
+      'link removes that work from its goal.',
     parameters: deleteEdgeParameters,
     outputSchema: deleteEdgeOutput,
   })
@@ -612,6 +826,15 @@ export class EdgeToolsProvider {
     });
 
     try {
+      await assertEdgeNotPlatformManaged(
+        this.agentEdgeClient,
+        auth.organizationId,
+        projectId as ProjectId,
+        edgeId,
+        token,
+        this.logger,
+      );
+
       await this.agentEdgeClient.delete(
         auth.organizationId,
         projectId as ProjectId,

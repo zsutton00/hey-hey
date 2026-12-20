@@ -12,7 +12,7 @@ export function useOpenItemsTriageSession() {
       const result = (
         await openItemsClient.resolveOpenItemsTriageSession(scope)
       ).data.data;
-      if (!result) throw new Error("Triage session is unavailable.");
+      if (!result) throw new Error("Cleanup session is unavailable.");
       return result;
     },
   );

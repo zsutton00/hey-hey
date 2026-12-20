@@ -7,6 +7,11 @@ import {
 import { JourneyCanvas } from "../ProposalGroupReview/JourneyCanvas";
 import { JourneyScreenPlaceholder } from "../ProposalGroupReview/JourneyScreen";
 import { SavedJourneyScreen } from "../ProposalGroupReview/SavedJourneyScreen";
+import { UserFlowStepCard } from "../ProposalGroupReview/UserFlowStepCard";
+import {
+  getUserFlowStepDescription,
+  getUserFlowStepKind,
+} from "./diagramElementMetadata";
 import {
   getDiagramElementMetadata,
   type WorkflowGraphSurfaceData,
@@ -17,12 +22,12 @@ interface Size {
   height: number;
 }
 
-/** A preview shows only this many screens; the rest are counted, not loaded. */
+/** A preview shows only this many steps; the rest are counted, not loaded. */
 export const UX_FLOW_THUMBNAIL_MAX_SCREENS = 5;
 
 /**
- * Read-only miniature of a UX flow: the same bare-screen grid shown under a
- * Mockup, scaled to fit a fixed-height box. Not interactive; the host card
+ * Read-only miniature of a user flow: the same map of screens and step cards
+ * shown under a Mockup, scaled to fit a fixed-height box. Not interactive; the host card
  * owns clicks.
  */
 export const UxFlowThumbnail: React.FC<{
@@ -116,6 +121,17 @@ export const UxFlowThumbnail: React.FC<{
           edges={edges}
           savedPositions={savedPositions}
           renderScreen={(step) => {
+            const kind = getUserFlowStepKind(step);
+            if (kind !== "screen") {
+              return (
+                <UserFlowStepCard
+                  kind={kind}
+                  name={step.name}
+                  description={getUserFlowStepDescription(step)}
+                  size="map"
+                />
+              );
+            }
             const reference =
               getDiagramElementMetadata(step)?.canonicalReference;
             return reference?.entityType === "TASK" ? (

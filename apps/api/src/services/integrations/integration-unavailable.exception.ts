@@ -6,6 +6,7 @@ export type IntegrationUnavailableReason =
   | 'missing'
   | 'wrong_provider_type'
   | 'inactive'
+  | 'github_app_required'
   | 'missing_refresh_token'
   | 'token_refresh_failed'
   | 'decryption_failed';
@@ -23,6 +24,7 @@ const STATUS_BY_REASON: Record<IntegrationUnavailableReason, HttpStatus> = {
   missing: HttpStatus.NOT_FOUND,
   wrong_provider_type: HttpStatus.BAD_REQUEST,
   inactive: HttpStatus.BAD_REQUEST,
+  github_app_required: HttpStatus.BAD_REQUEST,
   missing_refresh_token: HttpStatus.BAD_REQUEST,
   token_refresh_failed: HttpStatus.BAD_GATEWAY,
   decryption_failed: HttpStatus.INTERNAL_SERVER_ERROR,

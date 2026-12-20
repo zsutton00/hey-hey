@@ -359,6 +359,7 @@ const SHAPES: ShapeRow[] = [
     rules: [
       'ref.existence',
       'relationship.existence',
+      'relationship.platform_managed',
       'op.refResolves',
       'identity.boundary',
     ],

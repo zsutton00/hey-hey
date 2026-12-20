@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { graphql } from '@octokit/graphql';
-import { Integration, IntegrationTargetType, Prisma } from '@prisma/client';
+import { Integration, Prisma } from '@prisma/client';
 import {
   ArtifactSourceType,
   ArtifactStatus,
@@ -15,24 +15,23 @@ import {
   Priority,
   IssueData,
   GitHubWebhookAcceptedEvent,
+  IntegrationConnectionStatus,
 } from '@hey-hey/contracts/api/models';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ArtifactService } from '../../services/artifacts/artifact.service';
 import { ConfigEncryptionService } from '../../services/config-encryption.service';
 import { SuggestedUser } from '../../services/user-suggestion.service';
+import {
+  GitHubCredentialService,
+  isGitHubAppConfig,
+} from '../../services/integrations/github-credential.service';
 import { OrganizationId, ProjectId } from '../../types';
 import {
   GitHubGraphQLIssue,
   GitHubGraphQLPullRequest,
   GitHubGraphQLRepository,
-  ORGANIZATION_REPOSITORIES_QUERY,
-  OrganizationRepositoriesQueryResponse,
   REPOSITORY_SYNC_QUERY,
-  SINGLE_REPOSITORY_QUERY,
-  USER_REPOSITORIES_QUERY,
-  UserRepositoriesQueryResponse,
-  VIEWER_QUERY,
   isValidGitHubRepository,
   safeGetAssignees,
   safeGetLabels,
@@ -71,6 +70,7 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     private readonly artifactTypedService: ArtifactService,
     private readonly prisma: PrismaService,
     private readonly domainEventPublisher: DomainEventPublisher,
+    private readonly credentials: GitHubCredentialService,
   ) {
     super();
   }
@@ -84,33 +84,21 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     organizationId: OrganizationId,
   ): Promise<ConnectionTestResult> {
     try {
-      const decryptedConfig = await this.getDecryptedConfig(
-        config,
-        organizationId,
-      );
-      const graphqlWithAuth = this.createGraphQLClient(decryptedConfig.token);
-      const result = await graphqlWithAuth<{
-        viewer: {
-          login: string;
-          name: string;
-          email: string;
-          avatarUrl: string;
+      if (!isGitHubAppConfig(config)) {
+        this.logger.warn('github_connection_requires_app_setup', {
+          organizationId,
+        });
+        return {
+          connected: false,
+          error: 'Connect this project through the Hey Hey GitHub App',
         };
-      }>(VIEWER_QUERY);
-      const user = result.viewer;
+      }
 
-      this.logger.log(
-        `GitHub connection test successful for user: ${user.login}`,
-      );
-
-      return {
-        connected: true,
-        details: {
-          username: user.login,
-          name: user.name,
-          email: user.email,
-        },
-      };
+      const { connectionStatus, message } =
+        await this.credentials.checkAppConnection(config);
+      const connected =
+        connectionStatus === IntegrationConnectionStatus.Connected;
+      return { connected, error: connected ? undefined : message };
     } catch (error) {
       this.logger.error('GitHub connection test failed:', error);
       return {
@@ -148,24 +136,14 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     );
     const graphqlWithAuth = this.createGraphQLClient(decryptedConfig.token);
 
-    let repositories: GitHubRepository[] = [];
+    const { repositories: connected = [] } =
+      integration.config as GitHubIntegrationConfig;
+    let repositories = connected.map(({ owner, fullName }) => ({
+      owner,
+      repo: fullName.slice(owner.length + 1),
+      fullName,
+    }));
 
-    if (integration.targetType === IntegrationTargetType.ORGANIZATION) {
-      this.logger.log(`Syncing GitHub organization: ${decryptedConfig.owner}`);
-      repositories = await this.syncOrganization(
-        graphqlWithAuth,
-        decryptedConfig.owner,
-      );
-    } else {
-      this.logger.log(`Syncing GitHub user: ${decryptedConfig.owner}`);
-      repositories = await this.syncUser(
-        graphqlWithAuth,
-        decryptedConfig.repositoryUrl,
-        decryptedConfig.owner,
-      );
-    }
-
-    // PERFORMANCE: Limit the number of repositories to prevent memory exhaustion
     const maxRepositories = parseInt(
       process.env.GITHUB_MAX_REPOSITORIES || '50',
     );
@@ -232,122 +210,6 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     }
   }
 
-  private async syncUser(
-    graphqlWithAuth: typeof graphql,
-    repositoryUrl: string | undefined,
-    username: string,
-  ): Promise<GitHubRepository[]> {
-    try {
-      // If repositoryUrl is specified, fetch only that repository
-      if (repositoryUrl) {
-        const { owner, repo } = this.parseRepositoryUrl(repositoryUrl);
-
-        // Fetch single repository using a different query
-        const result = await graphqlWithAuth<{
-          repository: {
-            id: string;
-            owner: {
-              login: string;
-            };
-            name: string;
-          };
-        }>(SINGLE_REPOSITORY_QUERY, {
-          owner,
-          name: repo,
-        });
-
-        const repoData = result.repository;
-        if (!repoData || !isValidGitHubRepository(repoData)) {
-          throw new Error(
-            `Invalid repository data received for ${owner}/${repo}`,
-          );
-        }
-        return [
-          {
-            owner: repoData.owner.login,
-            repo: repoData.name,
-            fullName: `${repoData.owner.login}/${repoData.name}`,
-          },
-        ];
-      }
-
-      // Otherwise, fetch all user repositories (existing logic)
-      const repositories: GitHubRepository[] = [];
-      let cursor: string | null = null;
-      let hasNextPage = true;
-
-      while (hasNextPage) {
-        const result: UserRepositoriesQueryResponse = await graphqlWithAuth(
-          USER_REPOSITORIES_QUERY,
-          {
-            user: username,
-            cursor,
-          },
-        );
-
-        if (!result.user) {
-          throw new Error(`User ${username} not found`);
-        }
-
-        const repoData = result.user.repositories;
-        const repos = repoData.nodes.map((repo) => ({
-          owner: repo.owner.login,
-          repo: repo.name,
-          fullName: `${repo.owner.login}/${repo.name}`,
-        }));
-
-        repositories.push(...repos);
-        hasNextPage = repoData.pageInfo.hasNextPage;
-        cursor = repoData.pageInfo.endCursor;
-      }
-
-      return repositories;
-    } catch (error) {
-      throw this.createAPIError('GitHub', `sync user ${username}`, error);
-    }
-  }
-
-  private async syncOrganization(
-    graphqlWithAuth: typeof graphql,
-    org: string,
-  ): Promise<GitHubRepository[]> {
-    try {
-      const repositories: GitHubRepository[] = [];
-      let cursor: string | null = null;
-      let hasNextPage = true;
-
-      while (hasNextPage) {
-        const result: OrganizationRepositoriesQueryResponse =
-          await graphqlWithAuth(ORGANIZATION_REPOSITORIES_QUERY, {
-            org,
-            cursor,
-          });
-
-        if (!result.organization) {
-          throw new Error(`Organization ${org} not found`);
-        }
-
-        const repoData = result.organization.repositories;
-        const repos = repoData.nodes.map((repo) => ({
-          owner: repo.owner.login,
-          repo: repo.name,
-          fullName: `${repo.owner.login}/${repo.name}`,
-        }));
-
-        repositories.push(...repos);
-        hasNextPage = repoData.pageInfo.hasNextPage;
-        cursor = repoData.pageInfo.endCursor;
-      }
-
-      return repositories;
-    } catch (error) {
-      throw this.createAPIError('GitHub', `sync organization ${org}`, error);
-    }
-  }
-
-  /**
-   * Process a single repository to create artifacts for documentation, issues, and PRs
-   */
   private async processRepository(
     graphqlWithAuth: typeof graphql,
     repository: GitHubRepository,
@@ -662,12 +524,15 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     }
 
     const gitHubConfig = decrypted as Record<string, unknown>;
-    if (typeof gitHubConfig.token !== 'string') {
+    const token = await this.credentials.readToken(
+      decrypted as GitHubIntegrationConfig,
+    );
+    if (typeof token !== 'string') {
       throw new Error('Invalid GitHub config: token must be a string');
     }
 
     const typedConfig: GitHubConfig = {
-      token: gitHubConfig.token,
+      token,
       owner: typeof gitHubConfig.owner === 'string' ? gitHubConfig.owner : '',
       repositoryUrl:
         typeof gitHubConfig.repositoryUrl === 'string'
@@ -713,10 +578,21 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     input: GitHubWebhookAcceptanceInput,
     integration: Integration,
   ): Promise<GitHubWebhookAcceptanceResult> {
+    const [result] = await this.handOffDelivery(input, [integration]);
+    return result!;
+  }
+
+  /**
+   * Durably hands one verified delivery to each given project connection, all in one
+   * transaction, so the acknowledgement can follow the whole handoff. Each project gets its
+   * own inbox row and accepted event; a retry finds the rows and repeats nothing.
+   */
+  async handOffDelivery(
+    input: GitHubWebhookAcceptanceInput,
+    integrations: Integration[],
+  ): Promise<GitHubWebhookAcceptanceResult[]> {
     const issue =
-      input.eventName === 'issues'
-        ? this.normalizeIssue(input, integration.id)
-        : undefined;
+      input.eventName === 'issues' ? this.normalizeIssue(input) : undefined;
     const normalized = {
       ...this.normalizeWebhookPayload(input.payload),
       ...(issue ? { issue } : {}),
@@ -724,80 +600,77 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
     const payloadHash = createHash('sha256')
       .update(input.rawBody)
       .digest('hex');
-    const lockKey = `${integration.id}:${input.deliveryId}`;
+    const lockKey = `github-delivery:${input.deliveryId}`;
 
     return this.prisma.$transaction(
       async (tx) => {
-        await tx.$queryRaw(
-          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
-        );
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
 
-        const existing = await tx.gitHubWebhookInbox.findUnique({
-          where: {
-            integrationId_deliveryId: {
-              integrationId: integration.id,
+        const results: GitHubWebhookAcceptanceResult[] = [];
+        for (const integration of integrations) {
+          const existing = await tx.gitHubWebhookInbox.findFirst({
+            where: {
+              projectId: integration.projectId,
               deliveryId: input.deliveryId,
             },
-          },
-        });
+          });
 
-        if (existing) {
-          this.logger.debug('GitHub webhook duplicate acknowledged', {
+          if (existing) {
+            this.logger.debug('GitHub webhook duplicate acknowledged', {
+              integrationId: integration.id,
+              deliveryId: input.deliveryId,
+              inboxId: existing.id,
+            });
+            results.push({
+              accepted: true,
+              duplicate: true,
+              inboxId: existing.id,
+            });
+            continue;
+          }
+
+          const inbox = await tx.gitHubWebhookInbox.create({
+            data: {
+              integrationId: integration.id,
+              organizationId: integration.organizationId,
+              projectId: integration.projectId,
+              deliveryId: input.deliveryId,
+              eventName: input.eventName,
+              repositoryFullName: normalized.repository.fullName,
+              payloadHash,
+              normalizedEvent: normalized,
+            },
+          });
+
+          const event = {
+            type: 'github.webhook.accepted',
+            aggregateId: inbox.id,
+            payload: {
+              organizationId: integration.organizationId as OrganizationId,
+              projectId: integration.projectId as ProjectId,
+              integrationId: integration.id,
+              inboxId: inbox.id,
+              deliveryId: input.deliveryId,
+              eventName: input.eventName,
+              ...normalized,
+              acceptedAt: inbox.acceptedAt.toISOString(),
+            },
+          } satisfies Omit<GitHubWebhookAcceptedEvent, 'id'>;
+
+          await this.domainEventPublisher.publishInTransaction(tx, event);
+          this.logger.debug('GitHub webhook accepted and persisted', {
             integrationId: integration.id,
             deliveryId: input.deliveryId,
-            inboxId: existing.id,
+            inboxId: inbox.id,
+            projectId: integration.projectId,
+            eventName: input.eventName,
           });
-          return {
-            accepted: true,
-            duplicate: true,
-            inboxId: existing.id,
-          };
+          results.push({ accepted: true, duplicate: false, inboxId: inbox.id });
         }
 
-        const inbox = await tx.gitHubWebhookInbox.create({
-          data: {
-            integrationId: integration.id,
-            organizationId: integration.organizationId,
-            projectId: integration.projectId,
-            deliveryId: input.deliveryId,
-            eventName: input.eventName,
-            repositoryFullName: normalized.repository.fullName,
-            payloadHash,
-            normalizedEvent: normalized,
-          },
-        });
-
-        const event = {
-          type: 'github.webhook.accepted',
-          aggregateId: inbox.id,
-          payload: {
-            organizationId: integration.organizationId as OrganizationId,
-            projectId: integration.projectId as ProjectId,
-            integrationId: integration.id,
-            inboxId: inbox.id,
-            deliveryId: input.deliveryId,
-            eventName: input.eventName,
-            ...normalized,
-            acceptedAt: inbox.acceptedAt.toISOString(),
-          },
-        } satisfies Omit<GitHubWebhookAcceptedEvent, 'id'>;
-
-        await this.domainEventPublisher.publishInTransaction(tx, event);
-        this.logger.debug('GitHub webhook accepted and persisted', {
-          integrationId: integration.id,
-          deliveryId: input.deliveryId,
-          inboxId: inbox.id,
-          projectId: integration.projectId,
-          eventName: input.eventName,
-        });
-
-        return {
-          accepted: true,
-          duplicate: false,
-          inboxId: inbox.id,
-        };
+        return results;
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
   }
 
@@ -897,14 +770,10 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
    * Issue facts feed External Record projection and are not an acceptance condition: a
    * malformed issue is logged and left off the event, and the delivery is still accepted.
    */
-  private normalizeIssue(
-    input: GitHubWebhookAcceptanceInput,
-    integrationId: string,
-  ) {
+  private normalizeIssue(input: GitHubWebhookAcceptanceInput) {
     const parsed = gitHubWebhookIssueSchema.safeParse(input.payload.issue);
     if (!parsed.success) {
       this.logger.warn('GitHub webhook issue facts are unusable', {
-        integrationId,
         deliveryId: input.deliveryId,
         reason: [
           ...new Set(
@@ -947,26 +816,10 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
   }
 
   async validateConfig(config: unknown): Promise<boolean> {
-    return this.isValidGitHubConfig(config);
-  }
-
-  private isValidGitHubConfig(
-    config: unknown,
-  ): config is GitHubIntegrationConfig {
-    if (!config || typeof config !== 'object') {
-      return false;
-    }
-    const configObj = config as Record<string, unknown>;
-    const hasToken =
-      'token' in configObj && typeof configObj.token === 'string';
-    const hasOwner =
-      'owner' in configObj && typeof configObj.owner === 'string';
-    const hasRepositoryUrl =
-      'repositoryUrl' in configObj &&
-      typeof configObj.repositoryUrl === 'string';
-
-    // Valid if we have a token and either an owner field or a repositoryUrl to extract owner from
-    return hasToken && (hasOwner || hasRepositoryUrl);
+    return (
+      isGitHubAppConfig(config) &&
+      Boolean(config.installationId && config.repositories?.length)
+    );
   }
 
   private extractStatusCode(error: unknown): number | undefined {
@@ -991,7 +844,7 @@ export class GitHubIntegrationHandler extends BaseIntegrationHandler<
   }
 
   getRequiredConfigFields(): string[] {
-    return ['token', 'owner OR repositoryUrl'];
+    return ['connectionKind', 'installationId', 'repositories'];
   }
 
   async getSuggestedUsers(

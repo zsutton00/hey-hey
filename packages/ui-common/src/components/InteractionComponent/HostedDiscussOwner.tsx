@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { DiscussModal, type DiscussModalSubmitInput } from "./DiscussModal";
 import { useEntityConversationLauncher } from "./useEntityConversationLauncher";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
+import { useFetchGoalTrackedEntities } from "../../data/hooks/useFetchGoalTrackedEntities";
 import { useAgentSession } from "../../data/hooks/useAgentSession";
 import { EntityType } from "../../api";
 import type { DiscussOpeningRequest } from "../../contexts/types/persistentModalRequest";
@@ -46,6 +47,10 @@ export function HostedDiscussOwner({
       projectId,
       enabled: !!organizationId && entityType === EntityType.Task,
     },
+  );
+  const fetchGoalTrackedEntities = useFetchGoalTrackedEntities(
+    organizationId,
+    projectId,
   );
   // A session-scoped discussion is about that session, so title it with the
   // session rather than leaving the subject blank.
@@ -98,12 +103,25 @@ export function HostedDiscussOwner({
           currentWorkItem = null;
         }
       }
-      if (entityType === EntityType.Task && !currentWorkItem) {
+      const failContextLoad = () => {
         setGoalContextError({
           code: null,
           message: "Unable to load the current work item context.",
         });
         return false;
+      };
+      if (entityType === EntityType.Task && !currentWorkItem) {
+        return failContextLoad();
+      }
+      // Only a Goal has tracked work, so no other type asks for it.
+      if (currentWorkItem?.type === "GOAL") {
+        try {
+          const trackedEntities = await fetchGoalTrackedEntities(entityId);
+          currentWorkItem = { ...currentWorkItem, trackedEntities };
+        } catch (error) {
+          console.error("Failed to load a Goal's tracked work", error);
+          return failContextLoad();
+        }
       }
       const currentGoalSnapshot = getGoalSnapshotFromWorkItem(currentWorkItem);
       const context = {
@@ -128,6 +146,7 @@ export function HostedDiscussOwner({
       entityId,
       entityTitle,
       entityType,
+      fetchGoalTrackedEntities,
       isFetching,
       launcher,
       refetch,

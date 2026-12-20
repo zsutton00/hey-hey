@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import type { SafeStartupCause } from '@hey-hey/cli/local-supervisor';
 
 /** The services the native supervisor runs, in start order. */
 export const NATIVE_SERVICES = [
@@ -12,6 +13,14 @@ export const NATIVE_SERVICES = [
   'ui',
 ] as const;
 export type NativeService = (typeof NATIVE_SERVICES)[number];
+
+/** The last failed update, kept for diagnosis. Holds safe cause fields only. */
+export interface UpdateFailureRecord {
+  timestamp: string;
+  release: string;
+  workspaceStopped: boolean;
+  cause: SafeStartupCause;
+}
 
 /** Ports that must never move: passkeys and sessions are bound to the web origin. */
 export interface StablePorts {
@@ -274,6 +283,12 @@ export class DesktopProfile {
     await this.atomicWrite(this.updatePreferencesPath, {
       includePrerelease,
     } satisfies UpdatePreferences);
+  }
+
+  /** Replaces the previous record, so the file stays small however often updates fail. */
+  async recordUpdateFailure(record: UpdateFailureRecord): Promise<void> {
+    await mkdir(this.diagnostics, { recursive: true, mode: 0o700 });
+    await this.atomicWrite(join(this.diagnostics, 'last-update-failure.json'), record);
   }
 
   private async atomicWrite(path: string, value: unknown): Promise<void> {

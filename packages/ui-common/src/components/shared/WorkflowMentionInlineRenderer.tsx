@@ -7,7 +7,9 @@ import {
   SequenceCanvas,
   SequenceLegend,
   getSequenceGeometry,
+  getSequenceGeometryFor,
   getSequenceParticipantRects,
+  type SequenceParticipantsAccess,
 } from "./SequenceCanvas";
 import {
   buildSequenceModel,
@@ -41,6 +43,8 @@ import {
 } from "../../clients/contractIdentifierAdapters";
 import { SavedJourneyScreen } from "../ProposalGroupReview/SavedJourneyScreen";
 import { UxFlowScreenWalkthrough } from "../ProposalGroupReview/UxFlowScreenWalkthrough";
+import { UserFlowStepCard } from "../ProposalGroupReview/UserFlowStepCard";
+import { JourneyScreenPlaceholder } from "../ProposalGroupReview/JourneyScreen";
 import { useModalState } from "../Modals/useModalState";
 import { ModalWorkOwner } from "../Modals/ModalWorkOwner";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
@@ -106,6 +110,8 @@ import {
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import {
   getDiagramElementMetadata,
+  getUserFlowStepDescription,
+  getUserFlowStepKind,
   parseJsonSection,
   type GraphWorkItem,
 } from "./diagramElementMetadata";
@@ -144,6 +150,8 @@ import {
   Box,
   Alert,
   Button,
+  ButtonBase,
+  Link,
   CircularProgress,
   DialogContent,
   DialogTitle,
@@ -219,6 +227,12 @@ import { MentionEditorContext } from "../SmarterTextAreaCard/EditorContext";
 import { renderInlineMentions } from "../SmarterTextAreaCard/renderInlineMentions";
 import type { EntityMention } from "../SmarterTextAreaCard/types";
 import { InteractionComponent } from "../InteractionComponent";
+import {
+  DiagramStepsView,
+  DiagramViewToggle,
+  type DiagramView,
+} from "./diagramSteps/DiagramStepsView";
+import { deriveDiagramSteps } from "./diagramSteps/deriveDiagramSteps";
 import { getPathService } from "../../services/webPathService";
 import { resolveWorkItemIcon } from "../../utils/entityIcons";
 import {
@@ -6916,7 +6930,7 @@ const WorkflowGraphViewportSurface: React.FC<
               <Stack direction="row" spacing={0.5} alignItems="center">
                 <LoginIcon fontSize="small" />
                 <Typography variant="caption">
-                  UI Start: entrance or primary screen of a UX flow
+                  UI Start: entrance or primary screen of a user flow
                 </Typography>
               </Stack>
             ) : null}
@@ -7188,10 +7202,10 @@ const WorkflowGraphViewportSurface: React.FC<
                   }
                 }}
                 panOnDrag
-                zoomOnScroll={false}
+                zoomOnScroll={fillsViewport}
                 zoomOnPinch={false}
                 zoomOnDoubleClick={false}
-                preventScrolling={false}
+                preventScrolling={fillsViewport}
                 proOptions={{ hideAttribution: true }}
               >
                 {boundaryBoxes.length > 0 && (
@@ -7518,7 +7532,10 @@ const getUxFlowScreenScope = (workflow: GraphWorkItem) => ({
   projectId: toOpenApiProjectId(workflow.projectId),
 });
 
-/** The screen a UX-flow step shows: its linked work item, read live. */
+/**
+ * What a user flow step shows on the map: a screen shows its Mockup, read
+ * live; a described step or decision shows its card.
+ */
 const renderLinkedScreen = ({
   step,
   scope,
@@ -7530,10 +7547,34 @@ const renderLinkedScreen = ({
   fullSize?: boolean;
   onOpenFullSize?: () => void;
 }): React.ReactElement => {
-  const reference = getDiagramElementMetadata(step)?.canonicalReference;
+  const kind = getUserFlowStepKind(step);
+  if (kind !== "screen") {
+    const card = (
+      <UserFlowStepCard
+        kind={kind}
+        name={step.name}
+        description={getUserFlowStepDescription(step)}
+        size="map"
+      />
+    );
 
+    return onOpenFullSize ? (
+      <ButtonBase
+        onClick={onOpenFullSize}
+        aria-label={`Open ${step.name}`}
+        data-testid="user-flow-step-open"
+        sx={{ display: "block", width: "100%", textAlign: "inherit" }}
+      >
+        {card}
+      </ButtonBase>
+    ) : (
+      card
+    );
+  }
+
+  const reference = getDiagramElementMetadata(step)?.canonicalReference;
   if (reference?.entityType !== "TASK") {
-    return <Alert severity="info">Screen unavailable</Alert>;
+    return <JourneyScreenPlaceholder name={step.name} />;
   }
 
   return (
@@ -7555,7 +7596,32 @@ const renderHighlightedScreen = (
   </Box>
 );
 
-/** A saved UX flow as a grid of screens; any screen opens in the one-at-a-time walkthrough. */
+/** The Diagram as it will be: elements a proposal removes are left out. */
+const withoutRemovedElements = (
+  graphData: WorkflowGraphSurfaceData,
+  changes: UxFlowChangeLookup | undefined,
+): WorkflowGraphSurfaceData => {
+  if (!changes) {
+    return graphData;
+  }
+  const steps = graphData.steps.filter(
+    ({ id }) => changes.steps.get(id) !== "removed",
+  );
+  const stepIds = new Set(steps.map(({ id }) => id));
+
+  return {
+    ...graphData,
+    steps,
+    edges: graphData.edges.filter(
+      (edge) =>
+        changes.edges.get(edge.id) !== "removed" &&
+        stepIds.has(edge.sourceNodeId) &&
+        stepIds.has(edge.targetNodeId),
+    ),
+  };
+};
+
+/** A saved user flow as a map of steps; any step opens in the one-at-a-time walkthrough. */
 const UxFlowSavedView: React.FC<{
   graphData: WorkflowGraphSurfaceData;
   savedPositions: ReadonlyMap<string, { x: number; y: number }>;
@@ -7567,6 +7633,7 @@ const UxFlowSavedView: React.FC<{
   createdElements?: WorkflowGraphCreatedElements;
   diffElements?: WorkflowGraphDiffElements;
   presentationState: WorkflowGraphPresentationState;
+  directEntityLinks: readonly WorkflowGraphDirectEntityLink[];
 }> = ({
   graphData: fullGraphData,
   savedPositions,
@@ -7577,6 +7644,7 @@ const UxFlowSavedView: React.FC<{
   createdElements,
   diffElements,
   presentationState,
+  directEntityLinks,
 }) => {
   const highlightedStepIds = toHighlightedIds(highlightedStepId);
   const changes = useMemo(
@@ -7593,26 +7661,10 @@ const UxFlowSavedView: React.FC<{
   );
   // The grid shows the flow as it will be; removals are inspected in the
   // proposal's Proposed changes list.
-  const graphData = useMemo(() => {
-    if (!changes) {
-      return fullGraphData;
-    }
-    const steps = fullGraphData.steps.filter(
-      ({ id }) => changes.steps.get(id) !== "removed",
-    );
-    const stepIds = new Set(steps.map(({ id }) => id));
-
-    return {
-      ...fullGraphData,
-      steps,
-      edges: fullGraphData.edges.filter(
-        (edge) =>
-          changes.edges.get(edge.id) !== "removed" &&
-          stepIds.has(edge.sourceNodeId) &&
-          stepIds.has(edge.targetNodeId),
-      ),
-    };
-  }, [changes, fullGraphData]);
+  const graphData = useMemo(
+    () => withoutRemovedElements(fullGraphData, changes),
+    [changes, fullGraphData],
+  );
   const journeyChangeStates = useMemo(() => {
     if (!changes) {
       return undefined;
@@ -7635,6 +7687,42 @@ const UxFlowSavedView: React.FC<{
     null,
   );
   const scope = getUxFlowScreenScope(graphData.workflow);
+  const linkedItemsByStepId = useMemo(() => {
+    const stepIds = new Set(graphData.steps.map(({ id }) => id));
+    const linksByStepId = getDirectEntityLinksByNodeId(
+      graphData.steps,
+      graphData.edges,
+      directEntityLinks,
+      scope.projectId,
+      undefined,
+    );
+
+    // A link to another step of this flow is a move, not a linked item.
+    return new Map(
+      [...linksByStepId].map(([stepId, links]) => [
+        stepId,
+        links
+          .filter(({ targetEntityId }) => !stepIds.has(targetEntityId))
+          .map((link) => ({
+            key: `${link.relationshipType}:${link.targetEntityId}`,
+            title: link.targetTitle,
+            href: link.href,
+            Icon: link.Icon,
+          })),
+      ]),
+    );
+  }, [directEntityLinks, graphData.edges, graphData.steps, scope.projectId]);
+  const [view, setView] = useState<DiagramView>("map");
+  const outline = useMemo(
+    () =>
+      deriveDiagramSteps({
+        kind: "UX_FLOW",
+        steps: graphData.steps,
+        edges: graphData.edges,
+        savedPositions: walkthroughPositions,
+      }),
+    [graphData.edges, graphData.steps, walkthroughPositions],
+  );
   const renderScreen = (step: GraphWorkItem, fullSize = false) => {
     const savedScreen = renderLinkedScreen({
       step,
@@ -7687,14 +7775,34 @@ const UxFlowSavedView: React.FC<{
 
   return (
     <>
-      <JourneyCanvas
-        steps={graphData.steps}
-        edges={graphData.edges}
-        savedPositions={savedPositions}
-        sizing={sizing}
-        changeStates={journeyChangeStates}
-        renderScreen={(step) => renderScreen(step)}
-      />
+      {sizing === "container" ? null : (
+        <DiagramViewToggle view={view} onChange={setView} />
+      )}
+      {view === "steps" && sizing !== "container" ? (
+        <DiagramStepsView
+          outline={outline}
+          changeStates={journeyChangeStates?.steps}
+          renderStepTitle={({ stepId, name }) => (
+            <ButtonBase
+              data-testid="diagram-steps-open"
+              data-step-id={stepId}
+              onClick={() => setWalkthroughStepId(stepId)}
+              sx={{ font: "inherit", fontWeight: "inherit", textAlign: "left" }}
+            >
+              {name}
+            </ButtonBase>
+          )}
+        />
+      ) : (
+        <JourneyCanvas
+          steps={graphData.steps}
+          edges={graphData.edges}
+          savedPositions={savedPositions}
+          sizing={sizing}
+          changeStates={journeyChangeStates}
+          renderScreen={(step) => renderScreen(step)}
+        />
+      )}
       <Dialog
         open={walkthroughStepId !== null}
         onClose={() => setWalkthroughStepId(null)}
@@ -7712,6 +7820,17 @@ const UxFlowSavedView: React.FC<{
 
                 return step ? renderScreen(step, true) : null;
               }}
+              stepDetails={(stepId) => {
+                const step = graphData.steps.find(({ id }) => id === stepId);
+
+                return step
+                  ? {
+                      kind: getUserFlowStepKind(step),
+                      description: getUserFlowStepDescription(step),
+                    }
+                  : { kind: "described", description: null };
+              }}
+              linkedItems={(stepId) => linkedItemsByStepId.get(stepId) ?? []}
               screenHref={(screenId) => {
                 const step = graphData.steps.find(({ id }) => id === screenId);
                 const reference = step
@@ -7817,6 +7936,63 @@ const buildSequenceModelFor = (
     positions: getSequencePositions(graphData, projection),
     groups: getDiagramGroups(graphData),
   });
+
+/**
+ * What each participant opens and shows, as other Diagram elements do: its
+ * element page, its direct links, and the Diagram a linked-Diagram
+ * participant stands for. Unsaved participants and disabled links have no
+ * page to open.
+ */
+const buildSequenceParticipantsAccess = (
+  graphData: WorkflowGraphSurfaceData,
+  directEntityLinks: readonly WorkflowGraphDirectEntityLink[],
+  disableLinks: boolean,
+): SequenceParticipantsAccess => {
+  const { workflow, steps, edges, workflowTypeDefinition } = graphData;
+  const linksByStepId = getDirectEntityLinksByNodeId(
+    steps,
+    edges,
+    directEntityLinks,
+    workflow.projectId,
+    undefined,
+  );
+  const byParticipantId = new Map(
+    steps.map((step) => {
+      const canOpen = !disableLinks && !step.id.startsWith("temporary:");
+      const reference = getDiagramElementMetadata(step);
+      const isDiagramReference = reference?.role === "DIAGRAM_REFERENCE";
+      const target = reference?.canonicalReference;
+      const linkedDiagramHref =
+        canOpen &&
+        isDiagramReference &&
+        target?.entityType === TargetEntityType.Task &&
+        !target.entityId.startsWith("temporary:")
+          ? getPathService().task({
+              projectId: step.projectId,
+              taskId: target.entityId,
+            })
+          : undefined;
+      return [
+        step.id,
+        {
+          href: canOpen ? buildWorkflowStepHref(step) : undefined,
+          linkedDiagramHref,
+          links: arrangeCardEntityLinks(
+            linksByStepId.get(step.id) ?? [],
+            false,
+          ),
+        },
+      ] as const;
+    }),
+  );
+
+  return {
+    organizationId: workflow.organizationId,
+    projectId: workflow.projectId,
+    byParticipantId,
+    DiagramIcon: resolveWorkItemIcon("DIAGRAM", workflowTypeDefinition),
+  };
+};
 
 /** The Sequence model of a saved Diagram. */
 export const buildSurfaceSequenceModel = (
@@ -7992,6 +8168,7 @@ export const SequenceDiagramLoading: React.FC = () => (
 
 type SequenceFlowNodeData = {
   model: SequenceModel;
+  participantAccess?: SequenceParticipantsAccess;
   highlightedIds: ReadonlySet<string>;
   selectedMessageId: string | null;
   onSelectMessage?: (messageId: string) => void;
@@ -8003,6 +8180,7 @@ const SequenceFlowNode: React.FC<
 > = ({ data }) => (
   <SequenceCanvas
     model={data.model}
+    participantAccess={data.participantAccess}
     highlightedIds={data.highlightedIds}
     selectedMessageId={data.selectedMessageId}
     onSelectMessage={data.onSelectMessage}
@@ -8034,12 +8212,13 @@ const SequenceViewportPane: React.FC<
   testIdPrefix,
   onOpenFullscreen,
   model,
+  participantAccess,
   highlightedIds,
   selectedMessageId,
   onSelectMessage,
 }) => {
   const [flow, setFlow] = useState<ReactFlowInstance | null>(null);
-  const geometry = getSequenceGeometry(model);
+  const geometry = getSequenceGeometryFor(model, participantAccess);
   const hasParticipants = model.participants.length > 0;
   const nodes = useMemo(
     (): Node<SequenceFlowNodeData, "sequence">[] => [
@@ -8054,13 +8233,20 @@ const SequenceViewportPane: React.FC<
         // Message rows stay clickable inside a node that is neither dragged
         // nor selected.
         style: { pointerEvents: "all" },
-        data: { model, highlightedIds, selectedMessageId, onSelectMessage },
+        data: {
+          model,
+          participantAccess,
+          highlightedIds,
+          selectedMessageId,
+          onSelectMessage,
+        },
       },
     ],
     [
       geometry.width,
       geometry.height,
       model,
+      participantAccess,
       highlightedIds,
       selectedMessageId,
       onSelectMessage,
@@ -8201,10 +8387,10 @@ const SequenceViewportPane: React.FC<
               elementsSelectable={false}
               deleteKeyCode={null}
               panOnDrag
-              zoomOnScroll={false}
+              zoomOnScroll={fills}
               zoomOnPinch={false}
               zoomOnDoubleClick={false}
-              preventScrolling={false}
+              preventScrolling={fills}
               proOptions={{ hideAttribution: true }}
             />
           </ReactFlowProvider>
@@ -8326,6 +8512,130 @@ const useHydratedDiagramData = (
   return hydratedGraphData;
 };
 
+/** A Process Diagram read as numbered steps; each step opens as it does on the graph. */
+const ProcessStepsView: React.FC<{
+  graphData: WorkflowGraphSurfaceData;
+  savedPositions: ReadonlyMap<string, { x: number; y: number }>;
+  disableLinks: boolean;
+  createdElements?: WorkflowGraphCreatedElements;
+  diffElements?: WorkflowGraphDiffElements;
+  presentationState: WorkflowGraphPresentationState;
+  directEntityLinks: readonly WorkflowGraphDirectEntityLink[];
+}> = ({
+  graphData: fullGraphData,
+  savedPositions,
+  disableLinks,
+  createdElements,
+  diffElements,
+  presentationState,
+  directEntityLinks,
+}) => {
+  const changes = useMemo(
+    () =>
+      createdElements || diffElements
+        ? buildUxFlowChangeLookup(
+            fullGraphData,
+            createdElements,
+            diffElements,
+            presentationState,
+          )
+        : undefined,
+    [fullGraphData, createdElements, diffElements, presentationState],
+  );
+  const graphData = useMemo(
+    () => withoutRemovedElements(fullGraphData, changes),
+    [changes, fullGraphData],
+  );
+  const outline = useMemo(
+    () =>
+      deriveDiagramSteps({
+        kind: "PROCESS",
+        steps: graphData.steps,
+        edges: graphData.edges,
+        savedPositions,
+      }),
+    [graphData.edges, graphData.steps, savedPositions],
+  );
+  const stepById = useMemo(
+    () => new Map(graphData.steps.map((step) => [step.id, step])),
+    [graphData.steps],
+  );
+  const linksByStepId = useMemo(
+    () =>
+      getDirectEntityLinksByNodeId(
+        graphData.steps,
+        graphData.edges,
+        directEntityLinks,
+        graphData.workflow.projectId,
+        undefined,
+      ),
+    [
+      directEntityLinks,
+      graphData.edges,
+      graphData.steps,
+      graphData.workflow.projectId,
+    ],
+  );
+
+  return (
+    <DiagramStepsView
+      outline={outline}
+      changeStates={changes?.steps}
+      renderStepTitle={({ stepId, name }) => {
+        const step = stepById.get(stepId);
+        if (!step || disableLinks || step.id.startsWith("temporary:")) {
+          return name;
+        }
+
+        return (
+          <InteractionComponent
+            entityId={step.id}
+            entityType={TargetEntityType.Task}
+            entitySubtype={step.type}
+            entityTitle={step.name}
+            organizationId={step.organizationId}
+            projectId={step.projectId}
+            hasProposalSupport
+            draggable={false}
+            showIndicator={false}
+            idScope={WORKFLOW_GRAPH_INTERACTION_SCOPE}
+          >
+            <Link
+              component={RouterLink}
+              to={buildWorkflowStepHref(step)}
+              data-testid="diagram-steps-open"
+              data-step-id={step.id}
+              underline="hover"
+              color="inherit"
+            >
+              {name}
+            </Link>
+          </InteractionComponent>
+        );
+      }}
+      renderStepLinks={(stepId) => {
+        const step = stepById.get(stepId);
+        const links = arrangeCardEntityLinks(
+          linksByStepId.get(stepId) ?? [],
+          false,
+        );
+        if (!step || links.length === 0) {
+          return null;
+        }
+
+        return (
+          <WorkflowGraphDirectEntityLinkStrip
+            links={links}
+            organizationId={step.organizationId}
+            projectId={step.projectId}
+            inset={{ left: 0, bottom: 0 }}
+          />
+        );
+      }}
+    />
+  );
+};
+
 export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   graphData,
   sizing,
@@ -8352,6 +8662,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
   const [graphSizeMode, setGraphSizeMode] = useState<WorkflowGraphSizeMode>(
     DEFAULT_WORKFLOW_GRAPH_SIZE_MODE,
   );
+  const [diagramView, setDiagramView] = useState<DiagramView>("map");
   const [highlightedEdgeId, setHighlightedEdgeId] = useState<string>();
   const [hoveredNodeId, setHoveredNodeId] = useState<string>();
   const explorationReturnFocus = useRef<HTMLElement | null>(null);
@@ -8447,6 +8758,7 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         createdElements={createdElements}
         diffElements={diffElements}
         presentationState={presentationState}
+        directEntityLinks={directEntityLinks ?? []}
       />
     );
   }
@@ -8492,6 +8804,11 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
         variant={sizing === "container" ? "fill" : "inline"}
         allowFullscreen={allowFullscreen && sizing !== "container"}
         selectedMessageId={null}
+        participantAccess={buildSequenceParticipantsAccess(
+          hydratedGraphData,
+          directEntityLinks ?? [],
+          disableLinks,
+        )}
         model={buildSequenceModelFor(
           {
             ...hydratedGraphData,
@@ -8595,7 +8912,42 @@ export const WorkflowGraphSurface: React.FC<WorkflowGraphSurfaceProps> = ({
     </>
   );
 
-  return hasRouter ? content : <MemoryRouter>{content}</MemoryRouter>;
+  const offersSteps =
+    mode === "view" &&
+    sizing !== "container" &&
+    getDiagramMetadata(hydratedGraphData.workflow)?.kind ===
+      DiagramKind.Process;
+  const surface = offersSteps ? (
+    <>
+      <DiagramViewToggle view={diagramView} onChange={setDiagramView} />
+      {diagramView === "steps" ? (
+        <ProcessStepsView
+          graphData={hydratedGraphData}
+          savedPositions={
+            new Map(
+              (hydratedGraphData.layout?.nodes ?? []).flatMap(
+                ({ node, position }) =>
+                  node.kind === "persistedWorkItem"
+                    ? [[node.workItemId, position] as const]
+                    : [],
+              ),
+            )
+          }
+          disableLinks={resolvedDisableLinks}
+          createdElements={createdElements}
+          diffElements={diffElements}
+          presentationState={presentationState}
+          directEntityLinks={directEntityLinks ?? []}
+        />
+      ) : (
+        content
+      )}
+    </>
+  ) : (
+    content
+  );
+
+  return hasRouter ? surface : <MemoryRouter>{surface}</MemoryRouter>;
 };
 
 interface DiagramCloseupProps {

@@ -56,6 +56,17 @@ vi.mock("../../contexts", () => ({
   },
 }));
 
+// The unit under test is the wiring; what setup hides is covered with real reads.
+vi.mock("./useSetupVisibleTasks", () => ({
+  useSetupVisibleTasks: (input: { nodes: []; excludedNodes: [] }) => ({
+    isLoading: false,
+    errorMessage: null,
+    nodes: input.nodes,
+    excludedNodes: input.excludedNodes,
+    hiddenTaskIds: new Set(),
+  }),
+}));
+
 vi.mock("./useTaskMonitorProjection", () => ({
   useTaskMonitorProjection: mocks.useTaskMonitorProjection,
 }));

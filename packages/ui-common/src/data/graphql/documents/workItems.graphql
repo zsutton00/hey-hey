@@ -18,6 +18,8 @@ fragment WorkItemFields on WorkItem {
   archivedAt
   hasProposalSupport
   config
+  isTestSuite
+  directTestCount
   childCounts {
     total
     done
@@ -120,6 +122,7 @@ query GetWorkItems(
   $ids: [ID!]
   $type: String
   $statuses: [String!]
+  $statusMeaning: WorkItemStatusMeaningKind
   $includeDescendants: Boolean
   $relatedTo: RelatedEntityFilter
   $sort: WorkItemSort
@@ -142,6 +145,7 @@ query GetWorkItems(
     ids: $ids
     type: $type
     statuses: $statuses
+    statusMeaning: $statusMeaning
     includeDescendants: $includeDescendants
     relatedTo: $relatedTo
     sort: $sort
@@ -149,6 +153,7 @@ query GetWorkItems(
     limit: $limit
   ) {
     ...WorkItemParts
+    completedAt
   }
 }
 
@@ -200,6 +205,16 @@ query GetWorkItemHierarchy(
   }
 }
 
+# A Goal's tracked work alone, for callers that already hold the item.
+query GetGoalTrackedEntities($id: ID!) {
+  workItem(id: $id) {
+    id
+    trackedEntities {
+      ...WorkItemTrackedEntityFields
+    }
+  }
+}
+
 fragment WorkItemGraphMember on WorkItem {
   ...WorkItemFields
   sections {
@@ -242,9 +257,16 @@ fragment WorkItemReferenceFields on WorkItemReference {
   parentTaskId
 }
 
+# The project skeleton: every item of a type with the few fields the sidebar,
+# breadcrumbs and trees need.
 query GetAllWorkItemReferences($type: String!) {
   references: allWorkItemReferences(type: $type) {
     ...WorkItemReferenceFields
+    status
+    priority
+    tag
+    createdAt
+    updatedAt
   }
 }
 

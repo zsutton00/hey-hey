@@ -1,4 +1,17 @@
+import { z } from 'zod';
+import { DiagramElementLookupService } from './diagram-element-lookup.service';
+import type { WorkItemStatusMeaningKind } from '@hey-hey/contracts/api/models';
+import {
+  legacyScriptMatchesWording,
+  readRecordedTestScript,
+} from './test-script-provenance';
+import { createHash } from 'node:crypto';
+import {
+  axiosResponseToLoggable,
+  errorToLoggable,
+} from '../../utils/logging.util';
 import { restrictTaskWhere } from 'src/read-restriction/read-policy';
+import { isDeepStrictEqual } from 'node:util';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { withApiSpan } from 'src/telemetry/api-tracing';
 import type { ProjectModeSettings } from '@hey-hey/contracts/api/models';
@@ -28,14 +41,21 @@ import {
   validateDiagramGroups,
 } from './diagram-groups';
 import {
+  isBuiltInTestType,
+  isTestSuite,
+  assertTestSuiteCapacity,
+} from './test-suite';
+import {
   WORK_ITEM_TYPE_KEYS,
   type WorkItemTypeKey,
 } from 'src/services/tasks/work-item-type-keys';
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Optional,
@@ -78,6 +98,7 @@ import {
   UxFlowMembershipResponseDto,
   FulfilledRequirementsResponseDto,
   WorkItemGraphDerivedReference,
+  type WorkItemReferenceDto,
   WorkItemGraphLayoutValue,
   WorkItemGraphParticipationType,
   WorkItemSectionInput,
@@ -261,9 +282,17 @@ type ChildCounts = {
   done: number;
   inProgress: number;
   backlog: number;
+  /** Direct children that are Tests; decides whether a Test is a suite. */
+  testChildren: number;
 };
 
 const INCIDENT_AGENT_EDGE_TYPES = new Set<string>(Object.values(AgentEdgeType));
+/** The linked work-item ids found for each source item. */
+interface LinkedTaskMatches {
+  matches: Map<string, Set<string>>;
+  truncatedSeedIds: Set<string>;
+}
+
 const TRAVERSAL_ONLY_INCIDENT_EDGE_TYPES = new Set<RelationshipType>([
   RelationshipType.ProposedTogether,
 ]);
@@ -278,6 +307,22 @@ const toIncidentAgentEdgeType = (
   }
   return relationshipType as AgentEdgeType;
 };
+
+/** What lists and trees show of a work item beside its reference. */
+export interface WorkItemReferenceColumns {
+  status: string;
+  priority: string | null;
+  tag: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The items linked to one work item. */
+export interface LinkedWorkItems {
+  items: TaskResponseDto[];
+  /** The graph kept only part of this item's neighbours, so matches may be missing. */
+  truncated: boolean;
+}
 
 const TASK_SECTION_FIELDS = Object.values(TaskSectionKey);
 
@@ -318,9 +363,27 @@ type TaskSectionCreatePayload = {
   materializedMarkdown: string | null;
 };
 
+import type { TestRunFreshness } from '@hey-hey/contracts/api/models';
+import { restrictReportWhere } from '../../read-restriction/read-policy';
+import {
+  createCheckedItemFingerprinter,
+  graphDiagramConnectionReader,
+} from './test-checked-item-fingerprints';
+import {
+  readTestCheckedItems,
+  testWordingFingerprint,
+  checkedItemKey,
+} from './test-checked-items';
+
+const taskCompletionTransition = z.object({
+  previousStatus: z.string(),
+  newStatus: z.string(),
+});
+
 @Injectable()
 export class TaskService {
   private readonly logger = new Logger(TaskService.name);
+  private readonly diagramElements: DiagramElementLookupService;
   private readonly taskSectionSchemaValidators: TaskSectionSchemaValidatorRegistry;
 
   constructor(
@@ -338,6 +401,10 @@ export class TaskService {
     @Optional()
     private readonly featureRequirementAuthoringService?: FeatureRequirementAuthoringService,
   ) {
+    this.diagramElements = new DiagramElementLookupService(
+      prisma,
+      agentEdgeClient,
+    );
     this.taskSectionSchemaValidators = new TaskSectionSchemaValidatorRegistry();
     console.log('🔥 TASK SERVICE DEBUG: Constructor called', {
       prismaExists: !!prisma,
@@ -354,6 +421,7 @@ export class TaskService {
       done: 0,
       inProgress: 0,
       backlog: 0,
+      testChildren: 0,
     };
   }
 
@@ -1384,8 +1452,13 @@ export class TaskService {
       updateKeys.includes(TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY);
     // Holding the row keeps the stored content read below current until this
     // write commits, for the revision check and the monitor's own rules.
+    let monitorStatus: string | undefined;
     if (revisionChecks.length > 0 || writesMonitorDefinition) {
-      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId} FOR UPDATE`;
+      const [locked] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId}
+        FOR UPDATE
+      `;
+      monitorStatus = locked?.status;
     }
     const sections = await tx.taskSection.findMany({
       where: {
@@ -1420,21 +1493,58 @@ export class TaskService {
           ?.materializedMarkdown,
       );
     }
+    const monitorDefinitionUpdate = writesMonitorDefinition
+      ? updates
+          .filter(
+            (update) =>
+              update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+          )
+          .at(-1)
+      : undefined;
+    const storedMonitorDefinition = sectionMap.get(
+      TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+    )?.materializedMarkdown;
+
+    // A runtime writer may have read the list immediately before an append.
+    // Preserve the saved suffix when that writer updates the running prefix.
+    if (monitorDefinitionUpdate && monitorStatus === WorkStatus.Active) {
+      const stored = validateTaskMonitorExecutionDefinitionContent(
+        storedMonitorDefinition,
+      );
+      const incoming = validateTaskMonitorExecutionDefinitionContent(
+        monitorDefinitionUpdate.content,
+      );
+      const kind = stored.success
+        ? this.workItemTypeRegistry
+            .getDefinition(projectId, effectiveTaskType)
+            ?.definition.capabilities?.monitorKinds?.find(
+              (candidate) => candidate.key === stored.value.kind,
+            )
+        : undefined;
+      if (stored.success && incoming.success && kind?.allowAddingAfterStart) {
+        const prior = stored.value.executionPlan;
+        const next = incoming.value.executionPlan;
+        if (
+          next.length > 0 &&
+          next.length < prior.length &&
+          next.every((node, index) => node.taskId === prior[index]?.taskId)
+        ) {
+          monitorDefinitionUpdate.content = JSON.stringify({
+            ...incoming.value,
+            executionPlan: [...next, ...prior.slice(next.length)],
+          });
+        }
+      }
+    }
+
     await this.assertMonitorNodesMatchKind(tx, {
       organizationId,
       projectId,
       monitorId: taskId,
       type: effectiveTaskType,
-      // The entry persisted for a key is the last one written.
-      executionDefinitionContent: updates
-        .filter(
-          (update) =>
-            update.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
-        )
-        .at(-1)?.content,
-      storedExecutionDefinitionContent: sectionMap.get(
-        TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
-      )?.materializedMarkdown,
+      executionDefinitionContent: monitorDefinitionUpdate?.content,
+      storedExecutionDefinitionContent: storedMonitorDefinition,
+      storedStatus: monitorStatus,
     });
     const sectionDefinitions = this.workItemTypeRegistry.getSectionDefinitions(
       effectiveTaskType,
@@ -1596,6 +1706,15 @@ export class TaskService {
     };
   }
 
+  private isBuiltInTest(task: Pick<TaskEntity, 'projectId' | 'type'>): boolean {
+    const summary = this.workItemTypeRegistry.getDefinition(
+      task.projectId,
+      task.type,
+    );
+
+    return isBuiltInTestType(task.type, summary?.effectiveSource);
+  }
+
   private toTaskResponse(
     task: TaskEntity,
     childCounts?: ChildCounts,
@@ -1607,6 +1726,13 @@ export class TaskService {
     trackedEntities?: TrackedEntitySnapshot[],
     trackedWorkSummary?: GoalTrackedWorkSummary,
   ): TaskResponseDto {
+    // Test-child counts are known only when the caller counted children; a
+    // response built without them leaves the suite flag unknown, never false.
+    const { testChildren, ...publicChildCounts } = childCounts ?? {
+      ...this.createEmptyChildCounts(),
+      testChildren: undefined,
+    };
+
     return {
       ...task,
       parentTaskId: task.parentTaskId || null,
@@ -1618,7 +1744,13 @@ export class TaskService {
         ? { config: readWorkItemConfig(task.config) }
         : {}),
       tag: task.tag ?? undefined,
-      childCounts: childCounts ?? this.createEmptyChildCounts(),
+      childCounts: publicChildCounts,
+      ...(testChildren !== undefined && this.isBuiltInTest(task)
+        ? {
+            isTestSuite: isTestSuite(testChildren),
+            directTestCount: testChildren,
+          }
+        : {}),
       designDocCount: designDocCount ?? null,
       codingSessionCount: agentSessionCounts?.codingSessionCount ?? null,
       agentSessionCount: agentSessionCounts?.agentSessionCount ?? null,
@@ -1658,9 +1790,9 @@ export class TaskService {
   private async buildChildCountsMap(
     organizationId: OrganizationId,
     initiativeId: InitiativeId | null | undefined,
-    parentTaskIds: string[],
+    parents: readonly Pick<TaskEntity, 'id' | 'projectId'>[],
   ): Promise<Map<string, ChildCounts>> {
-    if (parentTaskIds.length === 0) {
+    if (parents.length === 0) {
       return new Map();
     }
 
@@ -1668,16 +1800,18 @@ export class TaskService {
       organizationId,
       archivedAt: null,
       parentTaskId: {
-        in: parentTaskIds,
+        in: parents.map(({ id }) => id),
       },
+      ...(initiativeId !== undefined
+        ? { OR: [{ initiativeId }, { type: WORK_ITEM_TYPE_KEYS.Test }] }
+        : {}),
     };
 
-    if (initiativeId !== undefined) {
-      where.initiativeId = initiativeId;
-    }
-
+    const parentProjects = new Map(
+      parents.map(({ id, projectId }) => [id, projectId]),
+    );
     const grouped = await this.prisma.db.task.groupBy({
-      by: ['parentTaskId', 'status', 'type', 'projectId'],
+      by: ['parentTaskId', 'status', 'type', 'projectId', 'initiativeId'],
       where: restrictTaskWhere(where),
       _count: {
         _all: true,
@@ -1697,6 +1831,17 @@ export class TaskService {
         countsMap.set(row.parentTaskId, counts);
       }
 
+      if (
+        row.projectId === parentProjects.get(row.parentTaskId) &&
+        row.status !== WorkStatus.Archived &&
+        row.type === WORK_ITEM_TYPE_KEYS.Test &&
+        this.isBuiltInTest(row)
+      ) {
+        counts.testChildren += row._count._all;
+      }
+      if (initiativeId !== undefined && row.initiativeId !== initiativeId) {
+        continue;
+      }
       counts.total += row._count._all;
 
       const meaning = this.findStatusDefinition(row)?.meaning;
@@ -1748,6 +1893,7 @@ export class TaskService {
     relatedEntityType: AgentEdgeEndpointEntityType | undefined,
     edgeTypes: readonly RelationshipType[] | undefined,
     userToken: string | null | undefined,
+    includeSamePart?: boolean,
   ): Promise<Set<string> | undefined> {
     const hasId = relatedEntityId !== undefined;
     const hasType = relatedEntityType !== undefined;
@@ -1775,49 +1921,323 @@ export class TaskService {
       );
     }
 
-    const edges = await this.findIncidentEdges(
+    const placements =
+      includeSamePart && relatedEntityType === 'TASK'
+        ? await this.diagramElements.findSamePartIds(
+            organizationId,
+            projectId,
+            relatedEntityId,
+          )
+        : undefined;
+    const sourceIds = placements ?? [relatedEntityId];
+    if (sourceIds.length === 0) {
+      return new Set();
+    }
+
+    const { edges } = await this.findIncidentEdges(
       organizationId,
       projectId,
-      [relatedEntityId],
+      sourceIds,
       edgeTypes,
       userToken,
     );
+    // A same-part placement's FULFILLED_BY link points back at the item it
+    // places, not at a related item.
+    const matches = this.matchLinkedTaskIds(
+      edges,
+      sourceIds,
+      relatedEntityType,
+      placements ? new Set(['FULFILLED_BY']) : undefined,
+    );
 
-    const taskIds = new Set<string>();
-    const endpointMatches = (
+    return new Set([...matches.values()].flatMap((ids) => [...ids]));
+  }
+
+  /** The work items at the other end of each source entity's edges. */
+  private matchLinkedTaskIds(
+    edges: readonly AgentEdge[],
+    sourceIds: readonly string[],
+    sourceType: AgentEdgeEndpointEntityType,
+    skipIncoming: ReadonlySet<string> = new Set(),
+  ): Map<string, Set<string>> {
+    const matches = new Map(
+      sourceIds.map((sourceId) => [sourceId, new Set<string>()]),
+    );
+    const matchesFor = (
       nodeId: string,
       entityType: AgentEdgeEndpointEntityType | undefined,
-    ): boolean =>
-      nodeId === relatedEntityId &&
-      (entityType === undefined || entityType === relatedEntityType);
+    ): Set<string> | undefined =>
+      entityType === undefined || entityType === sourceType
+        ? matches.get(nodeId)
+        : undefined;
     const isTaskEndpoint = (
       entityType: AgentEdgeEndpointEntityType | undefined,
     ): boolean => entityType === undefined || entityType === 'TASK';
 
     for (const edge of edges) {
       const touchesRequestedId =
-        edge.sourceNodeId === relatedEntityId ||
-        edge.targetNodeId === relatedEntityId;
+        matches.has(edge.sourceNodeId) || matches.has(edge.targetNodeId);
       if (!touchesRequestedId) {
         throw new Error(
           `Incident edge ${edge.id} did not touch the requested related entity`,
         );
       }
-      if (
-        endpointMatches(edge.sourceNodeId, edge.sourceEntityType) &&
-        isTaskEndpoint(edge.targetEntityType)
-      ) {
-        taskIds.add(edge.targetNodeId);
+      if (isTaskEndpoint(edge.targetEntityType)) {
+        matchesFor(edge.sourceNodeId, edge.sourceEntityType)?.add(
+          edge.targetNodeId,
+        );
       }
       if (
-        endpointMatches(edge.targetNodeId, edge.targetEntityType) &&
+        !skipIncoming.has(edge.type) &&
         isTaskEndpoint(edge.sourceEntityType)
       ) {
-        taskIds.add(edge.sourceNodeId);
+        matchesFor(edge.targetNodeId, edge.targetEntityType)?.add(
+          edge.sourceNodeId,
+        );
       }
     }
 
-    return taskIds;
+    return matches;
+  }
+
+  /**
+   * Direct children of several work items in one read, filtered as the list
+   * read filters and never capped. Child counts are not computed.
+   */
+  async findChildrenByParentIds(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    parentTaskIds: TaskId[],
+    taskTypes?: string[],
+  ): Promise<Map<TaskId, TaskResponseDto[]>> {
+    const children = await this.findRelationItems(organizationId, projectId, {
+      parentTaskId: { in: parentTaskIds },
+      ...(taskTypes ? { type: { in: taskTypes } } : {}),
+    });
+
+    return new Map(
+      parentTaskIds.map((parentId) => [
+        parentId,
+        children.filter((child) => child.parentTaskId === parentId),
+      ]),
+    );
+  }
+
+  /**
+   * Work items joined to each source item by a link of the given types, in
+   * either direction. The graph supplies only the links; which items may be
+   * returned is decided here. Child counts are not computed.
+   *
+   * `rankedNeighbors` first keeps the graph's top-ranked neighbors of each
+   * source item, chosen over every authored link and entity type, and applies
+   * the link and work-item types to those.
+   */
+  async findLinkedByItemIds(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    itemIds: TaskId[],
+    edgeTypes: readonly RelationshipType[],
+    userToken: string | null,
+    taskTypes?: string[],
+    rankedNeighbors = false,
+  ): Promise<Map<TaskId, LinkedWorkItems>> {
+    if (!userToken) {
+      throw new BadRequestException(
+        'An authenticated user token is required to read linked items',
+      );
+    }
+
+    let links: LinkedTaskMatches;
+    try {
+      links = rankedNeighbors
+        ? await this.findRankedLinkMatches(
+            organizationId,
+            projectId,
+            itemIds,
+            edgeTypes,
+            userToken,
+          )
+        : await this.findLinkMatches(
+            organizationId,
+            projectId,
+            itemIds,
+            edgeTypes,
+            userToken,
+          );
+    } catch (error) {
+      this.logger.error('[findLinkedByItemIds] graph link lookup failed', {
+        organizationId,
+        projectId,
+        itemCount: itemIds.length,
+        edgeTypes,
+        error: errorToLoggable(error),
+        downstream: axiosResponseToLoggable(error),
+      });
+      throw new BadGatewayException({
+        code: 'WORK_ITEM_LINKS_UNAVAILABLE',
+        message: 'Linked work items could not be read from the graph service',
+      });
+    }
+
+    const linkedIds = [
+      ...new Set([...links.matches.values()].flatMap((ids) => [...ids])),
+    ];
+    const linked =
+      linkedIds.length > 0
+        ? await this.findRelationItems(organizationId, projectId, {
+            id: { in: linkedIds },
+            ...(taskTypes ? { type: { in: taskTypes } } : {}),
+          })
+        : [];
+
+    return new Map(
+      itemIds.map((itemId) => [
+        itemId,
+        {
+          items: linked.filter((item) =>
+            links.matches.get(itemId)?.has(item.id),
+          ),
+          truncated: links.truncatedSeedIds.has(itemId),
+        },
+      ]),
+    );
+  }
+
+  /** Every link of the given types. */
+  private async findLinkMatches(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    itemIds: TaskId[],
+    edgeTypes: readonly RelationshipType[],
+    userToken: string,
+  ): Promise<LinkedTaskMatches> {
+    const { edges, truncatedSeedIds } = await this.findIncidentEdges(
+      organizationId,
+      projectId,
+      itemIds,
+      edgeTypes,
+      userToken,
+    );
+
+    return {
+      matches: this.matchLinkedTaskIds(edges, itemIds, 'TASK'),
+      truncatedSeedIds,
+    };
+  }
+
+  /**
+   * Links of the given types to each item's top-ranked neighbors. The request
+   * names every authored label, as the entity-context read does, because the
+   * graph ranks neighbors over the whole set it is asked for.
+   */
+  private async findRankedLinkMatches(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    itemIds: TaskId[],
+    edgeTypes: readonly RelationshipType[],
+    userToken: string,
+  ): Promise<LinkedTaskMatches> {
+    const response = await this.graphsClient.readIncidentEdges(
+      organizationId,
+      projectId,
+      {
+        seedEntityIds: itemIds,
+        relationshipTypes: [...AGENT_EDGE_LABELS, 'AGENT_LINKED'],
+      },
+      userToken,
+    );
+
+    const requestedTypes = new Set<string>(edgeTypes);
+    const matches = new Map<string, Set<string>>();
+    const truncatedSeedIds = new Set<string>();
+    // Matched group by group: a link between two source items counts only for
+    // the one that kept the other as a neighbor.
+    for (const group of response.groups) {
+      const edges = (group.relationships ?? [])
+        .map(graphRelationshipToAgentEdge)
+        .filter((edge) => edge !== null)
+        .filter((edge) => requestedTypes.has(edge.type));
+      const seedId = group.seedEntityId;
+      const groupMatches = this.matchLinkedTaskIds(edges, [seedId], 'TASK');
+      matches.set(seedId, groupMatches.get(seedId) ?? new Set<string>());
+
+      if (group.neighborTotal > TaskService.TASK_EDGES_PAGE_SIZE) {
+        truncatedSeedIds.add(seedId);
+      }
+    }
+
+    return { matches, truncatedSeedIds };
+  }
+
+  /**
+   * For each start id, the first Feature found at that item or above it. Like
+   * the hierarchy the Web UI resolves, the walk passes through other types and
+   * does not skip archived ancestors.
+   */
+  async findNearestFeatures(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    startIds: TaskId[],
+  ): Promise<Map<TaskId, TaskResponseDto>> {
+    const rows = new Map<string, TaskEntity>();
+    const requested = new Set<string>();
+    const isFeature = (row: TaskEntity): boolean =>
+      this.workItemTypeRegistry.isHierarchyNode(row.type, projectId);
+
+    let frontier: string[] = [...new Set(startIds)];
+    while (frontier.length > 0) {
+      frontier.forEach((id) => requested.add(id));
+      // Only ancestry is followed here; nothing but a Feature is returned.
+      const level = (await this.prisma.db.task.findMany({
+        where: { id: { in: frontier }, organizationId, projectId },
+      })) as TaskEntity[];
+      level.forEach((row) => rows.set(row.id, row));
+
+      const parents = level
+        .filter((row) => !isFeature(row))
+        .map((row) => row.parentTaskId)
+        .filter((id): id is string => !!id && !requested.has(id));
+      frontier = [...new Set(parents)];
+    }
+
+    const features = new Map<TaskId, TaskResponseDto>();
+    const responses = new Map<string, TaskResponseDto>();
+    for (const startId of startIds) {
+      const visited = new Set<string>();
+      let row = rows.get(startId);
+      while (row && !isFeature(row) && !visited.has(row.id)) {
+        visited.add(row.id);
+        row = row.parentTaskId ? rows.get(row.parentTaskId) : undefined;
+      }
+      if (!row || !isFeature(row)) {
+        continue;
+      }
+
+      const response = responses.get(row.id) ?? this.toTaskResponse(row);
+      responses.set(row.id, response);
+      features.set(startId, response);
+    }
+
+    return features;
+  }
+
+  /** The list read's visibility filtering, without its page limit or counts. */
+  private async findRelationItems(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    where: Prisma.TaskWhereInput,
+  ): Promise<TaskResponseDto[]> {
+    const tasks = (await this.prisma.db.task.findMany({
+      where: restrictTaskWhere({
+        ...where,
+        organizationId,
+        projectId,
+        archivedAt: null,
+      }),
+      orderBy: { createdAt: 'desc' },
+    })) as TaskEntity[];
+
+    return tasks.map((task) => this.toTaskResponse(task));
   }
 
   private async buildTaskEdgesMap(
@@ -1838,7 +2258,7 @@ export class TaskService {
       return new Map();
     }
 
-    const edges = await this.findIncidentEdges(
+    const { edges } = await this.findIncidentEdges(
       organizationId,
       projectId,
       taskIds,
@@ -1904,7 +2324,7 @@ export class TaskService {
     nodeIds: string[],
     relationshipTypes: readonly RelationshipType[],
     userToken: string,
-  ): Promise<AgentEdge[]> {
+  ): Promise<{ edges: AgentEdge[]; truncatedSeedIds: Set<string> }> {
     const traversalOnlyTypes = relationshipTypes.filter((type) =>
       TRAVERSAL_ONLY_INCIDENT_EDGE_TYPES.has(type),
     );
@@ -1919,7 +2339,7 @@ export class TaskService {
       traversalOnlyTypes,
     });
 
-    const [incidentEdges, traversalEdges] = await Promise.all([
+    const [incidentEdges, traversal] = await Promise.all([
       authorableTypes.length > 0
         ? this.agentEdgeClient.findIncident(
             organizationId,
@@ -1939,9 +2359,13 @@ export class TaskService {
             traversalOnlyTypes,
             userToken,
           )
-        : Promise.resolve([]),
+        : Promise.resolve({ edges: [], truncatedSeedIds: new Set<string>() }),
     ]);
-    return [...incidentEdges, ...traversalEdges];
+
+    return {
+      edges: [...incidentEdges, ...traversal.edges],
+      truncatedSeedIds: traversal.truncatedSeedIds,
+    };
   }
 
   private async findTraversalOnlyIncidentEdges(
@@ -1950,7 +2374,7 @@ export class TaskService {
     taskIds: string[],
     relationshipTypes: readonly RelationshipType[],
     userToken: string,
-  ): Promise<AgentEdge[]> {
+  ): Promise<{ edges: AgentEdge[]; truncatedSeedIds: Set<string> }> {
     const pageSize = TaskService.TASK_EDGES_PAGE_SIZE;
     const response = await this.graphsClient.readIncidentEdges(
       organizationId,
@@ -1962,8 +2386,10 @@ export class TaskService {
       userToken,
     );
 
+    const truncatedSeedIds = new Set<string>();
     for (const group of response.groups) {
       if (group.neighborTotal > pageSize) {
+        truncatedSeedIds.add(group.seedEntityId);
         this.logger.warn(
           '[findTraversalOnlyIncidentEdges] edges may be truncated',
           {
@@ -1996,7 +2422,7 @@ export class TaskService {
         edges.push(edge);
       }
     }
-    return edges;
+    return { edges, truncatedSeedIds };
   }
 
   private assertRequestedGraphEdgeTypesAllowed(
@@ -2811,7 +3237,7 @@ export class TaskService {
     const countsMap = await this.buildChildCountsMap(
       organizationId,
       initiativeId,
-      tasks.map((task) => task.id),
+      tasks,
     );
     const sectionsByTaskId = await this.resolveTaskSectionsMap(
       tasks,
@@ -2828,7 +3254,7 @@ export class TaskService {
       );
       return this.toTaskResponse(
         task,
-        countsMap.get(task.id),
+        countsMap.get(task.id) ?? this.createEmptyChildCounts(),
         designDocCountsMap?.get(task.id),
         agentSessionCountsMap?.get(task.id),
         sectionsByTaskId.get(task.id),
@@ -2924,7 +3350,7 @@ export class TaskService {
         const counts = await this.buildChildCountsMap(
           organizationId,
           initiativeId as InitiativeId | null,
-          groupTasks.map((task) => task.id),
+          groupTasks,
         );
         initiativeCounts.set(initiativeId, counts);
       }),
@@ -3242,6 +3668,27 @@ export class TaskService {
       projectId,
     });
 
+    if (
+      parentTask?.type === WORK_ITEM_TYPE_KEYS.Test &&
+      parentTask.projectId === projectId
+    ) {
+      await assertTestSuiteCapacity(
+        {
+          db: tx,
+          registry: this.workItemTypeRegistry,
+          organizationId,
+          projectId,
+        },
+        {
+          childType: taskType,
+          childStatus: createTaskDto.status,
+          parentId: parentTask.id,
+          field: 'parentTaskId',
+          operation: 'create',
+        },
+      );
+    }
+
     const createSections = withDiagramDefaults(
       taskType,
       await this.sectionsForTaskCreate(taskType, createTaskDto, {
@@ -3520,6 +3967,22 @@ export class TaskService {
             undefined,
             taskType,
           );
+          if (draft.parentTaskId) {
+            await assertTestSuiteCapacity(
+              {
+                db: tx,
+                registry: this.workItemTypeRegistry,
+                organizationId,
+                projectId,
+              },
+              {
+                childType: taskType,
+                parentId: draft.parentTaskId,
+                field: 'parentTaskId',
+                operation: 'create',
+              },
+            );
+          }
           return tx.task.create({
             data: {
               name: draft.title, // LLM 'title' maps to DB 'name'
@@ -3831,6 +4294,41 @@ export class TaskService {
     }
   }
 
+  /** The display columns of the given items, for reference reads that ask. */
+  async findReferenceColumns(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    ids: TaskId[],
+  ): Promise<Map<TaskId, WorkItemReferenceColumns>> {
+    const rows = await this.prisma.db.task.findMany({
+      where: restrictTaskWhere({
+        organizationId,
+        projectId,
+        id: { in: ids },
+        archivedAt: null,
+      }),
+      select: {
+        id: true,
+        status: true,
+        priority: true,
+        tag: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return new Map(
+      rows.map(({ id, createdAt, updatedAt, ...columns }) => [
+        id as TaskId,
+        {
+          ...columns,
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        },
+      ]),
+    );
+  }
+
   async findReferences(
     organizationId: OrganizationId,
     projectId: ProjectId,
@@ -3914,14 +4412,23 @@ export class TaskService {
       userToken?: string | null;
       edgeTypes?: RelationshipType[];
       relatedEntityId?: string;
+      includeSamePart?: boolean;
+      statusMeaning?: WorkItemStatusMeaningKind;
       relatedEntityType?: AgentEdgeEndpointEntityType;
       statuses?: TaskResponseDto['status'][];
       taskIds?: TaskId[];
       includeSectionKeys?: string[];
       taskType?: string;
+      taskTypes?: string[];
       page?: number;
       limit?: number;
-      sortBy?: 'createdAt' | 'updatedAt' | 'title' | 'status' | 'priority';
+      sortBy?:
+        | 'createdAt'
+        | 'updatedAt'
+        | 'title'
+        | 'status'
+        | 'priority'
+        | 'completedAt';
       sortDir?: 'asc' | 'desc';
     },
   ): Promise<TaskResponseDto[]> {
@@ -3946,6 +4453,7 @@ export class TaskService {
       filters?.relatedEntityType,
       filters?.edgeTypes,
       filters?.userToken,
+      filters?.includeSamePart,
     );
     const candidateTaskIds = relatedTaskIds
       ? requestedTaskIds
@@ -4001,6 +4509,20 @@ export class TaskService {
     if (filters?.taskType) {
       where.type = filters.taskType;
     }
+    if (
+      filters?.taskType === WORK_ITEM_TYPE_KEYS.Test &&
+      filters.parentTaskId
+    ) {
+      where.status = {
+        ...(filters.statuses?.length ? { in: filters.statuses } : {}),
+        not: WorkStatus.Archived,
+      };
+    }
+
+    if (filters?.taskTypes) {
+      where.type = { in: filters.taskTypes };
+      where.AND = [{ status: { not: 'ARCHIVED' } }];
+    }
 
     const taskInclude = this.buildTaskInclude(organizationId, {
       includeDesignDocCounts: filters?.includeDesignDocCounts,
@@ -4009,14 +4531,27 @@ export class TaskService {
 
     const sortBy = filters?.sortBy ?? 'createdAt';
     const sortDir = filters?.sortDir ?? 'desc';
-    const prismaSortBy = sortBy === 'title' ? 'name' : sortBy;
+    const completionOrder = sortBy === 'completedAt';
+    if (filters?.includeSamePart || filters?.statusMeaning || completionOrder) {
+      where.AND = [{ status: { not: 'ARCHIVED' } }];
+    }
+    const selection = await this.selectTaskListPage(
+      where,
+      filters?.statusMeaning,
+      completionOrder,
+      sortDir,
+      skip,
+      limit,
+    );
+    const prismaSortBy =
+      sortBy === 'title' ? 'name' : completionOrder ? 'createdAt' : sortBy;
 
     const findManyArgs: Prisma.TaskFindManyArgs = {
-      where: restrictTaskWhere(where),
-      orderBy: {
-        [prismaSortBy]: sortDir,
-      },
-      skip,
+      where: selection?.where ?? restrictTaskWhere(where),
+      // The id breaks ties so pages never overlap or skip rows that share a
+      // sort value, such as siblings created in one transaction.
+      orderBy: [{ [prismaSortBy]: sortDir }, { id: sortDir }],
+      skip: selection ? 0 : skip,
       take: limit,
     };
     if (taskInclude) {
@@ -4078,7 +4613,7 @@ export class TaskService {
       trackedRowsByGoal,
       trackedProjections,
     );
-    return responses;
+    return this.applyCompletionPage(responses, selection);
   }
 
   async findManyByIds(
@@ -4297,6 +4832,308 @@ export class TaskService {
       userToken,
       edgeTypes,
     );
+  }
+
+  async getTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+  ): Promise<TestRunFreshness> {
+    return (
+      await this.compareTestRunFreshness(
+        organizationId,
+        projectId,
+        workItemId,
+        token,
+      )
+    ).freshness;
+  }
+
+  async notifyTestsCheckingChangedItems(
+    tx: Prisma.TransactionClient,
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    testIds: ReadonlySet<string>,
+    token: string,
+  ) {
+    const tests = await tx.task.findMany({
+      where: {
+        organizationId,
+        projectId,
+        archivedAt: null,
+        id: { in: [...testIds] },
+        type: WORK_ITEM_TYPE_KEYS.Test,
+      },
+      select: {
+        id: true,
+        sections: {
+          where: { key: 'requirements' },
+          select: { materializedMarkdown: true },
+        },
+      },
+    });
+    const fingerprint = createCheckedItemFingerprinter({
+      db: tx,
+      organizationId,
+      projectId,
+      allowMissingTargets: true,
+      readDiagramConnections: graphDiagramConnectionReader(
+        this.agentEdgeClient,
+        organizationId,
+        projectId,
+        token,
+      ),
+    });
+    for (const test of tests) {
+      const entries = readTestCheckedItems(
+        test.sections[0]?.materializedMarkdown,
+      );
+      const current = await fingerprint(entries);
+      // A change can restore the snapshot wording, so invalidate both transitions.
+      this.logger.debug('test_review.compared', {
+        testId: test.id,
+        changed: entries.filter(
+          (entry) =>
+            !entry.snapshot ||
+            entry.snapshot.fingerprint !== current.get(checkedItemKey(entry)),
+        ).length,
+      });
+      await this.publishTaskUpdatedEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: test.id as TaskId,
+        initiativeId: null,
+        update: {},
+      });
+    }
+  }
+
+  async confirmTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+    revision: string,
+  ): Promise<void> {
+    const { freshness, entries, current, original } =
+      await this.compareTestRunFreshness(
+        organizationId,
+        projectId,
+        workItemId,
+        token,
+      );
+    if (freshness.revision !== revision) {
+      this.logger.warn('test_confirmation.comparison_changed', {
+        organizationId,
+        projectId,
+        workItemId,
+      });
+      throw new ConflictException(
+        'The comparison changed. Review the Test again.',
+      );
+    }
+    if (freshness.changedItems.length === 0) {
+      return;
+    }
+    const takenAt = new Date().toISOString();
+    const citations = entries.map((entry) => {
+      const fingerprint = current.get(checkedItemKey(entry));
+      if (!fingerprint) {
+        this.logger.warn('test_confirmation.checked_item_missing', {
+          workItemId,
+          key: checkedItemKey(entry),
+        });
+        throw new ConflictException(
+          'A checked item is missing. Update what the Test checks.',
+        );
+      }
+      return entry.snapshot?.fingerprint === fingerprint
+        ? entry
+        : { ...entry, snapshot: { fingerprint, takenAt } };
+    });
+    await this.prisma.withTransaction(async (tx) => {
+      await this.assertWorkItemWriteAllowed(tx, organizationId, projectId, [
+        workItemId,
+      ]);
+      const saved = await tx.taskSection.updateMany({
+        where: {
+          taskId: workItemId,
+          key: 'requirements',
+          materializedMarkdown: original,
+        },
+        data: { materializedMarkdown: JSON.stringify({ citations }) },
+      });
+      if (saved.count !== 1) {
+        this.logger.warn('test_confirmation.snapshots_changed', {
+          organizationId,
+          projectId,
+          workItemId,
+        });
+        throw new ConflictException(
+          'What this Test checks changed during confirmation.',
+        );
+      }
+      await this.publishTaskUpdatedEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: workItemId,
+        initiativeId: null,
+        update: {},
+      });
+    });
+  }
+
+  private async compareTestRunFreshness(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    workItemId: TaskId,
+    token: string | null,
+  ) {
+    const task = await this.findOneByOrganization(
+      organizationId,
+      workItemId,
+      false,
+      false,
+      false,
+      false,
+      token,
+    );
+    if (!task || task.projectId !== projectId || task.isTestSuite !== false) {
+      this.logger.warn('test_run_freshness.invalid_target', {
+        organizationId,
+        projectId,
+        workItemId,
+        code: task ? 'not_leaf_test' : 'test_not_found',
+      });
+      if (!task || task.projectId !== projectId) {
+        throw new NotFoundException('Test not found');
+      }
+      throw new BadRequestException(
+        'Freshness can be checked only for a leaf Test',
+      );
+    }
+    const section = (key: string) =>
+      task.sections?.find((row) => row.key === key)?.materializedMarkdown ?? '';
+    const entries = readTestCheckedItems(section('requirements') || undefined);
+    const labels = new Map<string, string>();
+    const current = await this.prisma.withTransaction((db) =>
+      createCheckedItemFingerprinter({
+        db,
+        organizationId,
+        projectId,
+        allowMissingTargets: true,
+        labels,
+        readDiagramConnections: async (ids) => {
+          if (!token) {
+            throw new BadRequestException(
+              'Diagram comparison requires an authenticated token',
+            );
+          }
+          return graphDiagramConnectionReader(
+            this.agentEdgeClient,
+            organizationId,
+            projectId,
+            token,
+          )(ids);
+        },
+      })(entries),
+    );
+    const compared = entries.map((entry) => [
+      checkedItemKey(entry),
+      current.get(checkedItemKey(entry)) ?? null,
+    ]);
+    const changedItems = entries
+      .filter(
+        (entry) =>
+          !entry.snapshot ||
+          entry.snapshot.fingerprint !== current.get(checkedItemKey(entry)),
+      )
+      .map((item) => ({
+        item,
+        label: labels.get(checkedItemKey(item)) ?? checkedItemKey(item),
+      }));
+    const wordingFingerprint = testWordingFingerprint(
+      section('steps'),
+      section('expectedOutcome'),
+    );
+    const previous = await this.prisma.db.report.findFirst({
+      where: restrictReportWhere({
+        organizationId,
+        projectId,
+        reportType: 'TEST_REPORT',
+        reportEntities: {
+          some: {
+            entityId: workItemId,
+            entityType: 'TASK',
+            relation: 'PRIMARY',
+          },
+        },
+        OR: [
+          { payload: { path: ['script'], not: Prisma.AnyNull } },
+          {
+            AND: [
+              { payload: { path: ['freshness'], equals: Prisma.AnyNull } },
+              { payload: { path: ['summary'], string_contains: '\nScript: ' } },
+            ],
+          },
+        ],
+      }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { payload: true },
+    });
+    const script = previous
+      ? readRecordedTestScript(previous.payload)
+      : undefined;
+    const scriptVersion = script?.testVersion;
+    const scriptPath = script?.path;
+    const scriptCommit = script?.commit;
+    const matchesLegacy =
+      script &&
+      !script.wordingFingerprint &&
+      legacyScriptMatchesWording(
+        await this.prisma.db.taskSection.findMany({
+          where: {
+            taskId: workItemId,
+            key: { in: ['steps', 'expectedOutcome'] },
+          },
+          select: { key: true, createdAt: true, updatedAt: true },
+        }),
+        script.testVersion,
+      );
+    const scriptState = !previous
+      ? 'NONE'
+      : !script
+        ? 'UNKNOWN'
+        : script.wordingFingerprint
+          ? script.wordingFingerprint === wordingFingerprint
+            ? 'CURRENT'
+            : 'OLDER'
+          : matchesLegacy
+            ? 'CURRENT'
+            : 'UNKNOWN';
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          workItemId,
+          entries,
+          compared,
+          wordingFingerprint,
+          script ?? null,
+          scriptState,
+        ]),
+      )
+      .digest('hex');
+    const freshness: TestRunFreshness = {
+      revision,
+      wordingFingerprint,
+      changedItems,
+      scriptState,
+      ...(scriptVersion ? { scriptVersion } : {}),
+      ...(scriptPath ? { scriptPath } : {}),
+      ...(scriptCommit ? { scriptCommit } : {}),
+    };
+    return { freshness, entries, current, original: section('requirements') };
   }
 
   async getUxFlowMemberships(
@@ -5157,7 +5994,7 @@ export class TaskService {
       };
     }
 
-    const existingTask = await tx.task.findFirst({
+    let existingTask = await tx.task.findFirst({
       where: { id: taskId, organizationId, archivedAt: null },
     });
     if (!existingTask) {
@@ -5187,6 +6024,87 @@ export class TaskService {
       materializationId,
     );
 
+    if (
+      updateTaskDto.parentTaskId !== undefined &&
+      this.isBuiltInTest(existingTask)
+    ) {
+      // Another move may have committed while this request waited for the lock.
+      existingTask = await tx.task.findFirst({
+        where: { id: taskId, organizationId, archivedAt: null },
+      });
+      if (!existingTask) {
+        throw new NotFoundException(`Task with ID ${taskId} not found.`);
+      }
+    }
+
+    const { expectedMonitorExecutionPlan } = updateTaskDto;
+    if (expectedMonitorExecutionPlan !== undefined) {
+      if (
+        targetTaskType !== WORK_ITEM_TYPE_KEYS.TaskMonitor ||
+        updateTaskDto.status !== WorkStatus.Completed ||
+        updateTaskDto.sections?.some(
+          (section) =>
+            section.key === TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+        )
+      ) {
+        this.logger.warn('Monitor completion precondition is inapplicable', {
+          code: 'MONITOR_COMPLETION_PRECONDITION_INVALID',
+          taskId,
+          type: targetTaskType,
+          status: updateTaskDto.status,
+        });
+        throw new BadRequestException(
+          'expectedMonitorExecutionPlan requires a Task Monitor completion.',
+        );
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM tasks WHERE id = ${taskId} AND organization_id = ${organizationId}
+        FOR UPDATE
+      `;
+      const section = await tx.taskSection.findUnique({
+        where: {
+          taskId_key: {
+            taskId,
+            key: TASK_MONITOR_EXECUTION_DEFINITION_SECTION_KEY,
+          },
+        },
+        select: { materializedMarkdown: true },
+      });
+      const stored = validateTaskMonitorExecutionDefinitionContent(
+        section?.materializedMarkdown,
+      );
+      if (!stored.success) {
+        this.logger.error(
+          'Monitor completion encountered an invalid stored plan',
+          {
+            code: 'MONITOR_COMPLETION_PLAN_INVALID',
+            taskId,
+            detail: stored.message,
+          },
+        );
+        throw new InternalServerErrorException({
+          code: 'MONITOR_COMPLETION_PLAN_INVALID',
+          message: 'The stored monitor execution plan is invalid.',
+        });
+      }
+      if (
+        !isDeepStrictEqual(
+          stored.value.executionPlan,
+          expectedMonitorExecutionPlan,
+        )
+      ) {
+        this.logger.warn('Monitor completion plan changed before the write', {
+          code: 'MONITOR_COMPLETION_PLAN_CHANGED',
+          taskId,
+        });
+        throw new ConflictException({
+          code: 'MONITOR_COMPLETION_PLAN_CHANGED',
+          message: 'The monitor execution plan has changed.',
+        });
+      }
+    }
+
     const isReparenting =
       updateTaskDto.parentTaskId !== undefined &&
       updateTaskDto.parentTaskId !== existingTask.parentTaskId;
@@ -5214,6 +6132,23 @@ export class TaskService {
         parentType: targetParentTask?.type ?? null,
         projectId,
       });
+      if (targetParentTask?.type === WORK_ITEM_TYPE_KEYS.Test) {
+        await assertTestSuiteCapacity(
+          {
+            db: tx,
+            registry: this.workItemTypeRegistry,
+            organizationId,
+            projectId,
+          },
+          {
+            childType: targetTaskType,
+            childStatus: updateTaskDto.status ?? existingTask.status,
+            parentId: targetParentTask.id,
+            field: 'parentTaskId',
+            operation: 'move',
+          },
+        );
+      }
     }
 
     if (
@@ -5295,9 +6230,13 @@ export class TaskService {
       }
     }
 
-    const { requirementOps: _requirementOps, ...updateWithoutRequirementOps } =
-      updateTaskDto;
+    const {
+      requirementOps: _requirementOps,
+      expectedMonitorExecutionPlan: _expectedMonitorExecutionPlan,
+      ...updateWithoutRequirementOps
+    } = updateTaskDto;
     void _requirementOps;
+    void _expectedMonitorExecutionPlan;
     const effectiveSections = structuredRequirementsSection
       ? [...(updateTaskDto.sections ?? []), structuredRequirementsSection]
       : updateTaskDto.sections;
@@ -5801,6 +6740,7 @@ export class TaskService {
       type: string;
       executionDefinitionContent: unknown;
       storedExecutionDefinitionContent?: unknown;
+      storedStatus?: string;
     },
   ): Promise<void> {
     if (
@@ -5820,8 +6760,14 @@ export class TaskService {
       projectId: params.projectId,
       monitorId: params.monitorId,
       kinds: effectiveKinds,
+      roleByTypeKey: new Map(
+        this.workItemTypeRegistry
+          .getDefinitions(params.projectId)
+          .map((summary) => [summary.definition.key, summary.definition.role]),
+      ),
       executionDefinitionContent: params.executionDefinitionContent,
       storedExecutionDefinitionContent: params.storedExecutionDefinitionContent,
+      storedStatus: params.storedStatus,
     });
   }
 
@@ -6247,6 +7193,38 @@ export class TaskService {
         undefined,
         targetTaskType,
       );
+      if (
+        (updates.parentTaskId !== undefined || isChangingTaskType) &&
+        this.isBuiltInTest({ type: targetTaskType, projectId: taskProjectId })
+      ) {
+        const current = await tx.task.findFirstOrThrow({
+          where: { id: taskId, organizationId, archivedAt: null },
+          select: { parentTaskId: true, status: true, type: true },
+        });
+        const parentId =
+          updates.parentTaskId === undefined
+            ? current.parentTaskId
+            : updates.parentTaskId;
+        if (parentId) {
+          await assertTestSuiteCapacity(
+            {
+              db: tx,
+              registry: this.workItemTypeRegistry,
+              organizationId,
+              projectId: taskProjectId,
+            },
+            {
+              childType: targetTaskType,
+              childStatus: updates.status ?? current.status,
+              parentId,
+              previousParentId:
+                current.type === targetTaskType ? current.parentTaskId : null,
+              field: 'parentTaskId',
+              operation: 'move',
+            },
+          );
+        }
+      }
       const updated = await tx.task.update({
         where: {
           id: taskId,
@@ -6432,13 +7410,21 @@ export class TaskService {
       userToken?: string | null;
       edgeTypes?: RelationshipType[];
       relatedEntityId?: string;
+      includeSamePart?: boolean;
+      statusMeaning?: WorkItemStatusMeaningKind;
       relatedEntityType?: AgentEdgeEndpointEntityType;
       initiativeId?: InitiativeId;
       projectId?: ProjectId;
       includeSectionKeys?: string[];
       taskIds?: TaskId[];
       taskType?: string;
-      sortBy?: 'createdAt' | 'updatedAt' | 'title' | 'status' | 'priority';
+      sortBy?:
+        | 'createdAt'
+        | 'updatedAt'
+        | 'title'
+        | 'status'
+        | 'priority'
+        | 'completedAt';
       sortDir?: 'asc' | 'desc';
     },
   ): Promise<TaskResponseDto[]> {
@@ -6463,6 +7449,7 @@ export class TaskService {
       filters?.relatedEntityType,
       filters?.edgeTypes,
       filters?.userToken,
+      filters?.includeSamePart,
     );
     const candidateTaskIds = relatedTaskIds
       ? requestedTaskIds
@@ -6516,10 +7503,32 @@ export class TaskService {
     if (filters?.taskType) {
       where.type = filters.taskType;
     }
+    if (
+      filters?.taskType === WORK_ITEM_TYPE_KEYS.Test &&
+      filters.parentTaskId
+    ) {
+      where.status = {
+        ...(filters.statuses?.length ? { in: filters.statuses } : {}),
+        not: WorkStatus.Archived,
+      };
+    }
 
     const sortBy = filters?.sortBy ?? 'createdAt';
     const sortDir = filters?.sortDir ?? 'desc';
-    const prismaSortBy = sortBy === 'title' ? 'name' : sortBy;
+    const completionOrder = sortBy === 'completedAt';
+    if (filters?.includeSamePart || filters?.statusMeaning || completionOrder) {
+      where.AND = [{ status: { not: 'ARCHIVED' } }];
+    }
+    const selection = await this.selectTaskListPage(
+      where,
+      filters?.statusMeaning,
+      completionOrder,
+      sortDir,
+      skip,
+      limit,
+    );
+    const prismaSortBy =
+      sortBy === 'title' ? 'name' : completionOrder ? 'createdAt' : sortBy;
 
     const taskInclude = this.buildTaskInclude(organizationId, {
       includeDesignDocCounts: filters?.includeDesignDocCounts,
@@ -6527,11 +7536,9 @@ export class TaskService {
     });
 
     const findManyArgs: Prisma.TaskFindManyArgs = {
-      where: restrictTaskWhere(where),
-      orderBy: {
-        [prismaSortBy]: sortDir,
-      },
-      skip,
+      where: selection?.where ?? restrictTaskWhere(where),
+      orderBy: [{ [prismaSortBy]: sortDir }, { id: sortDir }],
+      skip: selection ? 0 : skip,
       take: limit,
     };
     if (taskInclude) {
@@ -6582,7 +7589,7 @@ export class TaskService {
           )
         : undefined;
 
-    return this.mapMixedInitiativeTasksWithChildCounts(
+    const responses = await this.mapMixedInitiativeTasksWithChildCounts(
       tasks,
       organizationId,
       designDocCountsMap,
@@ -6592,6 +7599,121 @@ export class TaskService {
       trackedRowsByGoal,
       trackedProjections,
     );
+    return this.applyCompletionPage(responses, selection);
+  }
+
+  private async selectTaskListPage(
+    where: Prisma.TaskWhereInput,
+    statusMeaning: WorkItemStatusMeaningKind | undefined,
+    completionOrder: boolean,
+    direction: 'asc' | 'desc',
+    skip: number,
+    limit: number,
+  ) {
+    if (!statusMeaning && !completionOrder) {
+      return undefined;
+    }
+
+    const candidates = await this.prisma.db.task.findMany({
+      where: restrictTaskWhere(where),
+      select: {
+        id: true,
+        status: true,
+        projectId: true,
+        type: true,
+        createdAt: true,
+      },
+    });
+    const matching = statusMeaning
+      ? candidates.filter(
+          (row) =>
+            this.findStatusDefinition(row)?.meaning?.kind === statusMeaning,
+        )
+      : candidates;
+
+    if (!completionOrder) {
+      where.id = { in: matching.map(({ id }) => id) };
+      return undefined;
+    }
+
+    const completed = new Map<string, Date>();
+    const byId = new Map<string, (typeof matching)[number]>(
+      matching.map((row) => [row.id, row]),
+    );
+    if (matching.length > 0) {
+      const events = await this.prisma.db.outboxEvent.findMany({
+        where: {
+          aggregateId: { in: [...byId.keys()] },
+          eventType: EVENT_TYPES.TASK.STATUS_CHANGED,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { aggregateId: true, createdAt: true, payload: true },
+      });
+      for (const event of events) {
+        const row = byId.get(event.aggregateId);
+        if (!row || completed.has(row.id)) {
+          continue;
+        }
+        const status = taskCompletionTransition.safeParse(event.payload);
+        if (!status.success) {
+          this.logger.warn('Unreadable task status transition', {
+            taskId: row.id,
+            issues: status.error.issues,
+          });
+          continue;
+        }
+        const { previousStatus, newStatus } = status.data;
+        if (
+          this.findStatusDefinition({ ...row, status: newStatus })?.meaning
+            ?.kind === 'COMPLETED' &&
+          this.findStatusDefinition({ ...row, status: previousStatus })?.meaning
+            ?.kind !== 'COMPLETED'
+        ) {
+          completed.set(row.id, event.createdAt);
+        }
+      }
+    }
+
+    const sign = direction === 'asc' ? 1 : -1;
+    matching.sort((left, right) => {
+      const leftCompletion = completed.get(left.id);
+      const rightCompletion = completed.get(right.id);
+      if (Boolean(leftCompletion) !== Boolean(rightCompletion)) {
+        return leftCompletion ? -1 : 1;
+      }
+      const byDate =
+        leftCompletion && rightCompletion
+          ? leftCompletion.getTime() - rightCompletion.getTime()
+          : left.createdAt.getTime() - right.createdAt.getTime();
+      return sign * (byDate || left.id.localeCompare(right.id));
+    });
+    const ids = matching.slice(skip, skip + limit).map(({ id }) => id);
+    return {
+      ids,
+      completed,
+      where: restrictTaskWhere({ ...where, id: { in: ids } }),
+    };
+  }
+
+  private applyCompletionPage(
+    items: TaskResponseDto[],
+    selection: Awaited<ReturnType<TaskService['selectTaskListPage']>>,
+  ): TaskResponseDto[] {
+    if (!selection) {
+      return items;
+    }
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return selection.ids.flatMap((id) => {
+      const item = byId.get(id);
+      return item
+        ? [
+            {
+              ...item,
+              completedAt: selection.completed.get(id)?.toISOString() ?? null,
+            },
+          ]
+        : [];
+    });
   }
 
   private validateUuidFilterList<T extends string>(

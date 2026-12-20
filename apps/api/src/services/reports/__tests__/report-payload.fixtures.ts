@@ -297,6 +297,30 @@ export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
       outcome: 'ACCEPTED',
       reason: 'All requirement checks passed.',
     },
+    TEST_REPORT: {
+      reportType: 'TEST_REPORT',
+      summary: 'Checkout passed.',
+      testId: STUB_UUID,
+      testVersion: NOW,
+      requirements: [{ featureId: STUB_UUID, requirementId: STUB_UUID }],
+      guidance: 'Use the seeded account.',
+      target: 'Local checkout app',
+      steps: [
+        {
+          name: 'Place order',
+          outcome: 'PASSED',
+          detail: 'Order confirmation appeared.',
+        },
+      ],
+      outcome: 'PASSED',
+      failureReason: null,
+      evidence: [
+        {
+          label: 'Checkout trace',
+          url: 'https://example.com/checkout-trace.zip',
+        },
+      ],
+    },
     SNAPSHOT: { reportType: 'SNAPSHOT', summary: 'Snapshot stub.' },
     PLAN: {
       reportType: 'PLAN',

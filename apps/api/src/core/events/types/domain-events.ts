@@ -96,6 +96,9 @@ import { EvalRunUpdatedEvent } from '@hey-hey/contracts/api/models';
 import { EvalRunUpdatedEventPayload } from '@hey-hey/contracts/api/models';
 import { ProposalGroupLifecycleEvent } from '@hey-hey/contracts/api/models';
 import { ProposalGroupLifecycleEventPayload } from '@hey-hey/contracts/api/models';
+import { EdgeCreatedEvent } from '@hey-hey/contracts/api/models';
+import { EdgeDeletedEvent } from '@hey-hey/contracts/api/models';
+import { EdgeUpdatedEvent } from '@hey-hey/contracts/api/models';
 import { GitHubWebhookAcceptedEvent } from '@hey-hey/contracts/api/models';
 import { HelpContentChangedEvent } from '@hey-hey/contracts/api/models';
 import { HelpContentChangedEventPayload } from '@hey-hey/contracts/api/models';
@@ -337,6 +340,13 @@ export type ProposalEvents = ProposalApprovedEvent;
 export type { ProposalGroupLifecycleEvent, ProposalGroupLifecycleEventPayload };
 export type ProposalGroupEvents = ProposalGroupLifecycleEvent;
 
+// ---------------------------------------------------------------------------
+// Authored-link events
+// ---------------------------------------------------------------------------
+
+export type { EdgeCreatedEvent, EdgeUpdatedEvent, EdgeDeletedEvent };
+export type EdgeEvents = EdgeCreatedEvent | EdgeUpdatedEvent | EdgeDeletedEvent;
+
 export type {
   EvalRunUpdatedEvent,
   EvalRunUpdatedEventPayload,
@@ -451,6 +461,7 @@ export type ServiceEvent =
   | SubfacetEvents
   | ProposalEvents
   | ProposalGroupEvents
+  | EdgeEvents
   | EvalEvents
   | GitHubWebhookEvents
   | HelpEvents
@@ -985,6 +996,11 @@ export const isProposalGroupEvents = (
 ): event is ProposalGroupEvents => {
   return event.type === EVENT_TYPES.PROPOSAL_GROUP.LIFECYCLE;
 };
+
+export const isEdgeEvents = (event: ServiceEvent): event is EdgeEvents =>
+  event.type === EVENT_TYPES.EDGE.CREATED ||
+  event.type === EVENT_TYPES.EDGE.UPDATED ||
+  event.type === EVENT_TYPES.EDGE.DELETED;
 
 export const isGitHubWebhookEvents = (
   event: ServiceEvent,

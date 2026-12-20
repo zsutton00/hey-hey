@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { EntityType, TargetEntityType } from "../../api";
+import {
+  AgentSessionServicePlaceKind,
+  EntityType,
+  TargetEntityType,
+} from "../../api";
 import {
   PROJECT_COLLECTION_KINDS,
   VISUAL_PREVIEW_KINDS,
@@ -39,6 +43,36 @@ const reviewFinding = z
   })
   .strict();
 const triage = z.object({ type: z.literal("triage"), ...scope }).strict();
+/** The form refilled from an earlier request: same machine, place and instructions. */
+const commitRetry = z
+  .object({
+    /** The request being retried, so each retry is its own dialog. */
+    requestId: z.string().min(1),
+    machineId: z.string().min(1).nullable(),
+    serviceId: z.string().min(1),
+    serviceName: z.string(),
+    place: z
+      .object({
+        kind: z.nativeEnum(AgentSessionServicePlaceKind),
+        branch: z.string().nullable(),
+        worktreePath: z.string().optional(),
+      })
+      .strict(),
+    instructions: z.string().optional(),
+  })
+  .strict();
+/**
+ * Commit changes: the form, one request's results (`requestId`, which wins),
+ * or a retry.
+ */
+const commit = z
+  .object({
+    type: z.literal("commit"),
+    ...scope,
+    requestId: z.string().min(1).optional(),
+    retry: commitRetry.optional(),
+  })
+  .strict();
 const preview = z
   .object({
     type: z.literal("preview"),
@@ -73,11 +107,13 @@ const schema = z.discriminatedUnion("type", [
   discuss,
   reviewFinding,
   triage,
+  commit,
   preview,
 ]);
 export type PersistentModalRequest = z.infer<typeof schema>;
 export type DiscussOpeningRequest = z.infer<typeof discuss>;
 export type ReviewFindingOpeningRequest = z.infer<typeof reviewFinding>;
+export type CommitOpeningRequest = z.infer<typeof commit>;
 
 /** Inspect descriptors before parsing: accessors must never execute at this boundary. */
 export function isPlainOpeningData(
@@ -138,6 +174,13 @@ export function persistentModalIdentity(
       return `${prefix}:${request.reportId}:${request.findingPosition}`;
     case "triage":
       return prefix;
+    case "commit":
+      if (request.requestId) {
+        return `${prefix}:request:${request.requestId}`;
+      }
+      return request.retry
+        ? `${prefix}:retry:${request.retry.requestId}`
+        : `${prefix}:form`;
     case "preview": {
       if ("kind" in request.target) {
         return `${prefix}:collection:${request.target.collection}`;

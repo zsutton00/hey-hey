@@ -1,6 +1,7 @@
 import { Alert, Box, Chip, Paper, Stack, Typography } from "@mui/material";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorktreeSetupControls } from "../AgentSession/WorktreeSetupControls";
+import type { MonitorWords } from "./monitorKindDisplay";
 import { MarkdownLexicalEditor } from "../LexicalEditor/MarkdownLexicalEditor";
 
 /** Branch typing settles before it is saved, so one pause is one save. */
@@ -52,10 +53,12 @@ export function TaskMonitorSettingsSection({
  * Render-only; a settled change is reported through the callback.
  */
 export function TaskMonitorWorktreeBranchSetting({
+  words,
   worktreeBranch,
   onChangeWorktreeBranch,
   onWorktreeBranchPendingChange,
 }: {
+  words: MonitorWords;
   worktreeBranch: string | null;
   onChangeWorktreeBranch: (branch: string | null) => void;
   /**
@@ -94,7 +97,7 @@ export function TaskMonitorWorktreeBranchSetting({
     <Box data-testid="task-monitor-worktree">
       <Typography variant="subtitle2">Worktree</Typography>
       <Typography variant="body2" color="text.secondary">
-        Run every task session on a shared branch.
+        Run every {words.item} session on a shared branch.
       </Typography>
       <WorktreeSetupControls
         branch={branchDraft}
@@ -110,7 +113,7 @@ export function TaskMonitorWorktreeBranchSetting({
           sx={{ mt: 1.5 }}
           data-testid="task-monitor-worktree-branch-error"
         >
-          Enter a branch name before starting the Task Monitor.
+          Enter a branch name before starting the {words.monitor}.
         </Alert>
       ) : null}
     </Box>
@@ -120,9 +123,13 @@ export function TaskMonitorWorktreeBranchSetting({
 /** The optional guidance sent with Start; a browser draft, never stored. */
 export function TaskMonitorGuidanceSetting({
   startMessage,
+  placeholder,
+  note,
   onChangeStartMessage,
 }: {
   startMessage: string;
+  placeholder: string;
+  note: string;
   onChangeStartMessage: (message: string) => void;
 }) {
   return (
@@ -131,10 +138,10 @@ export function TaskMonitorGuidanceSetting({
         value={startMessage}
         onTextChange={onChangeStartMessage}
         isLoading={false}
-        placeholder="Add an optional message for the Task Monitor…"
+        placeholder={placeholder}
       />
       <Typography variant="caption" color="text.secondary">
-        Sent with Start. It is not stored on the Task Monitor.
+        {note}
       </Typography>
     </Stack>
   );

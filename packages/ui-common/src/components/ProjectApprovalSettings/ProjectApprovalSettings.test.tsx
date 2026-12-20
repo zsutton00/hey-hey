@@ -262,7 +262,7 @@ function setup(
         };
         return reply({ data: saved });
       }
-      if (config.url?.endsWith("/work-item-types")) {
+      if (config.url?.endsWith("/work-item-type-summaries")) {
         return reply({
           data: ["marketing", "FEATURE", "retired"].map((key) => ({
             id: key,

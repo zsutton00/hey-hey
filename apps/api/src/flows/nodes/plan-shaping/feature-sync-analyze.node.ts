@@ -10,6 +10,7 @@ import {
   ExternalAgentTriggerMessage,
   FlowUserMessage,
   PlanFromDesignDocFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PlanFromDesignDocSeedService } from 'src/services/plan/plan-from-design-doc-seed.service';
@@ -40,6 +41,8 @@ import {
  */
 @Injectable()
 export class PlanShapingFeatureSyncAnalyzeNode extends ExternalAgentNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.FEATURE_SYNC_ANALYZE;
   readonly title = 'Plan Shaping — Feature Sync Analyze';
 

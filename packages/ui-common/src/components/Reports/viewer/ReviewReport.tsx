@@ -1,6 +1,6 @@
 import FindInPageOutlinedIcon from "@mui/icons-material/FindInPageOutlined";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
-import { Box, Chip, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Stack, Typography } from "@mui/material";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +13,7 @@ import {
   type ReviewReportPayloadV2,
   type ReviewReportPayloadV3,
   type ReviewReportPayloadV4,
+  type ReviewReportPlacement,
   type ReviewReportQuestion,
   type ReviewReportRequirementAssessment,
 } from "../../../api";
@@ -24,9 +25,14 @@ import {
   DiscussCircleControl,
 } from "../../Conversation/Card";
 import {
+  StartedSessions,
+  type StartedSession,
+} from "../../FollowOnSession/StartedSessions";
+import {
   ReviewFindingLaunchOffer,
-  type StartFindingSession,
+  type FindingOffer,
 } from "../../ReviewFinding/ReviewFindingLaunchOffer";
+import type { UnsavedFindingSession } from "../../ReviewFinding/reviewFindingSessions";
 import { ReportLabeledText, ReportPanel } from "./reportPrimitives";
 import type { ReportRenderer, ReportRendererProps } from "./rendererContract";
 import { ReviewAssessmentTable } from "./ReviewAssessmentTable";
@@ -53,14 +59,34 @@ const FindingCard = <F extends RatedFinding>({
   finding,
   position,
   onStartSession,
+  started,
+  unsaved,
 }: {
   dimensions: ReadonlyArray<RatingDimension<F>>;
   finding: F;
   position: number;
   /** Shows the start control after the correction; the host opens the window. */
   onStartSession?: () => void;
+  /** Sessions already started from this finding, newest first. */
+  started?: {
+    organizationId: string;
+    projectId: string;
+    sessions: readonly StartedSession[];
+  };
+  /** Started sessions whose link to this finding could not be saved. */
+  unsaved?: {
+    sessions: readonly UnsavedFindingSession[];
+    onRetry: (key: string) => void;
+    onDismiss: (key: string) => void;
+  };
 }): React.ReactElement => {
   const { t } = useTranslation();
+  const startedLabels = {
+    started: t("reviewFinding.started"),
+    open: t("reviewFinding.openSession"),
+    startedTimes: (count: number) => t("reviewFinding.startedTimes", { count }),
+    menu: t("reviewFinding.startedMenu"),
+  };
 
   return (
     <ConversationCard
@@ -136,6 +162,52 @@ const FindingCard = <F extends RatedFinding>({
             ) : null
           }
         />
+        {started ? (
+          <StartedSessions
+            organizationId={started.organizationId}
+            projectId={started.projectId}
+            sessions={started.sessions}
+            Icon={StartCodingSessionIcon}
+            labels={startedLabels}
+            testIds={{
+              indicator: "review-finding-started",
+              open: "review-finding-open-session",
+              menu: "review-finding-sessions",
+              item: "review-finding-started-session",
+            }}
+          />
+        ) : null}
+        {unsaved?.sessions.map(({ key, agentSessionId }) => (
+          <Alert
+            key={key}
+            severity="error"
+            data-testid="review-finding-session-record-error"
+            data-agent-session-id={agentSessionId}
+            sx={{ mt: 1 }}
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-testid="review-finding-session-record-retry"
+                  onClick={() => unsaved.onRetry(key)}
+                >
+                  {t("reviewFinding.recordRetry")}
+                </Button>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-testid="review-finding-session-record-dismiss"
+                  onClick={() => unsaved.onDismiss(key)}
+                >
+                  {t("reviewFinding.recordDismiss")}
+                </Button>
+              </Stack>
+            }
+          >
+            {t("reviewFinding.recordFailed")}
+          </Alert>
+        ))}
       </ConversationCardSection>
     </ConversationCard>
   );
@@ -171,17 +243,94 @@ const QuestionCard: React.FC<{
   );
 };
 
+const PLACEMENT_LINES = [
+  { field: "goal", labelKey: "reviewReport.placement.goal" },
+  { field: "plan", labelKey: "reviewReport.placement.plan" },
+  { field: "feature", labelKey: "reviewReport.placement.feature" },
+  { field: "connectsTo", labelKey: "reviewReport.placement.connectsTo" },
+] as const satisfies ReadonlyArray<{
+  field: keyof ReviewReportPlacement;
+  labelKey: string;
+}>;
+
+/** Where the reviewed work sits, as saved; a line Review left out is not shown. */
+const PlacementPanel: React.FC<{
+  placement: ReviewReportPlacement;
+  testId: string;
+}> = ({ placement, testId }) => {
+  const { t } = useTranslation();
+
+  return (
+    <Stack
+      component="section"
+      data-testid={testId}
+      spacing={0.75}
+      sx={{
+        border: 1,
+        borderColor: "divider",
+        borderRadius: 1,
+        backgroundColor: "background.paper",
+        px: 2,
+        py: 1.5,
+      }}
+    >
+      <Typography component="h2" variant="subtitle2">
+        {t("reviewReport.placement")}
+      </Typography>
+      <Box
+        component="dl"
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "1fr", sm: "max-content 1fr" },
+          columnGap: 1.5,
+          rowGap: 0.75,
+          m: 0,
+        }}
+      >
+        {PLACEMENT_LINES.map(({ field, labelKey }) => {
+          const text = placement[field];
+          if (!text) {
+            return null;
+          }
+
+          return (
+            <React.Fragment key={field}>
+              <Box
+                component="dt"
+                sx={{ color: "text.secondary", fontWeight: 600 }}
+              >
+                {t(labelKey)}
+              </Box>
+              <Box
+                component="dd"
+                data-placement={field}
+                data-testid="review-placement-line"
+                sx={{ m: 0, minWidth: 0 }}
+              >
+                <ReviewProse text={text} />
+              </Box>
+            </React.Fragment>
+          );
+        })}
+      </Box>
+    </Stack>
+  );
+};
+
 /** A Review's criteria checks, independently rated findings and questions. */
 const RatedReviewReport = <F extends RatedFinding>({
   assessment,
   dimensions,
   findings,
+  placement,
   questions,
   report,
   reportTestId,
   offersSessions,
 }: {
   assessment: ReviewReportAssessment | ReviewReportRequirementAssessment;
+  /** Absent on reports saved before Review wrote it. */
+  placement: ReviewReportPlacement | undefined;
   dimensions: ReadonlyArray<RatingDimension<F>>;
   findings: F[];
   questions: ReviewReportQuestion[];
@@ -220,6 +369,12 @@ const RatedReviewReport = <F extends RatedFinding>({
       >
         {counts.join(" · ")}
       </Typography>
+      {placement ? (
+        <PlacementPanel
+          placement={placement}
+          testId={`${reportTestId}-review-placement`}
+        />
+      ) : null}
       <ReportPanel
         testId={`${reportTestId}-review-assessment`}
         title={t("reviewReport.assessment")}
@@ -236,13 +391,31 @@ const RatedReviewReport = <F extends RatedFinding>({
           offered={offersSessions && findings.length > 0}
           report={report}
         >
-          {(startSession?: StartFindingSession) => (
+          {({ startSession, started }: FindingOffer) => (
             <Stack spacing={1.5}>
               {findings.map((finding, index) => (
                 <FindingCard
                   dimensions={dimensions}
                   finding={finding}
                   key={index}
+                  started={
+                    started
+                      ? {
+                          organizationId: started.organizationId,
+                          projectId: started.projectId,
+                          sessions: started.sessionsFor(index + 1),
+                        }
+                      : undefined
+                  }
+                  unsaved={
+                    started
+                      ? {
+                          sessions: started.unsavedFor(index + 1),
+                          onRetry: started.retry,
+                          onDismiss: started.dismiss,
+                        }
+                      : undefined
+                  }
                   onStartSession={
                     startSession
                       ? () =>
@@ -297,6 +470,7 @@ export const ReviewReport: React.FC<
     dimensions={DEFECT_RATING_DIMENSIONS}
     findings={payload.findings}
     offersSessions={offersSessions}
+    placement={"placement" in payload ? payload.placement : undefined}
     questions={payload.questions}
     report={report}
     reportTestId={reportTestId}
@@ -312,6 +486,7 @@ export const ReachabilityReviewReport: React.FC<
     dimensions={HISTORICAL_RATING_DIMENSIONS}
     findings={payload.findings}
     offersSessions={offersSessions}
+    placement={undefined}
     questions={payload.questions}
     report={report}
     reportTestId={reportTestId}

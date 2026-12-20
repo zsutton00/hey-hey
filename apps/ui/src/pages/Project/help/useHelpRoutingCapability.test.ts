@@ -10,11 +10,11 @@ vi.mock("@hey-hey/ui-common/services", () => ({
 import { useHelpRoutingCapability } from "./useHelpRoutingCapability";
 
 describe("useHelpRoutingCapability", () => {
-  it("opens the Your First Project Help subtab", () => {
+  it("opens the guide in the Getting started Help subtab", () => {
     const { result } = renderHook(() => useHelpRoutingCapability("project-1"));
 
     expect(result.current.buildHref("read-first-project")).toBe(
-      "/projects/project-1?tab=help&helpSubTab=first-project",
+      "/projects/project-1?tab=help&helpSubTab=getting-started#getting-started-guide",
     );
   });
 

@@ -876,6 +876,23 @@ export class UnifiedApiClient {
     return this.clients.integrations.getExternalRecordCurrentSource(...args);
   }
 
+  // GitHub App setup methods
+  startGitHubAppSetup(
+    ...args: Parameters<IntegrationsApi["startGitHubAppSetup"]>
+  ) {
+    return this.clients.integrations.startGitHubAppSetup(...args);
+  }
+
+  getGitHubAppSetup(...args: Parameters<IntegrationsApi["getGitHubAppSetup"]>) {
+    return this.clients.integrations.getGitHubAppSetup(...args);
+  }
+
+  completeGitHubAppSetup(
+    ...args: Parameters<IntegrationsApi["completeGitHubAppSetup"]>
+  ) {
+    return this.clients.integrations.completeGitHubAppSetup(...args);
+  }
+
   // GitHub Integration Repository methods
   listGitHubRepositories(
     ...args: Parameters<IntegrationsApi["listGitHubRepositories"]>
@@ -887,18 +904,6 @@ export class UnifiedApiClient {
     ...args: Parameters<IntegrationsApi["updateGitHubPrimaryRepository"]>
   ) {
     return this.clients.integrations.updateGitHubPrimaryRepository(...args);
-  }
-
-  authorizeGitHubIntegration(
-    ...args: Parameters<IntegrationsApi["authorizeGitHubIntegration"]>
-  ) {
-    return this.clients.integrations.authorizeGitHubIntegration(...args);
-  }
-
-  githubOauthCallback(
-    ...args: Parameters<IntegrationsApi["githubOauthCallback"]>
-  ) {
-    return this.clients.integrations.githubOauthCallback(...args);
   }
 
   // Initiative Service methods
@@ -922,6 +927,23 @@ export class UnifiedApiClient {
 
   removeInitiative(...args: Parameters<InitiativesApi["removeInitiative"]>) {
     return this.clients.initiatives.removeInitiative(...args);
+  }
+
+  confirmTestRunFreshness(
+    ...args: Parameters<ApiClientSet["tasks"]["confirmTestRunFreshness"]>
+  ) {
+    return this.clients.tasks.confirmTestRunFreshness(...args);
+  }
+
+  getTestRunFreshness(
+    params: {
+      organizationId: string;
+      projectId: string;
+      workItemId: string;
+    },
+    options?: AxiosRequestConfig,
+  ) {
+    return this.clients.tasks.getTestRunFreshness(params, options);
   }
 
   async getUxFlowsForWorkItem(
@@ -1146,16 +1168,16 @@ export class UnifiedApiClient {
     return this.clients.reports.listProjectChangePlaces(...args);
   }
 
-  listProjectChangeCommitTargets(
-    ...args: Parameters<ReportsApi["listProjectChangeCommitTargets"]>
+  listProjectChangeCommitPlaces(
+    ...args: Parameters<ReportsApi["listProjectChangeCommitPlaces"]>
   ) {
-    return this.clients.reports.listProjectChangeCommitTargets(...args);
+    return this.clients.reports.listProjectChangeCommitPlaces(...args);
   }
 
-  getProjectChangeCommitOutcome(
-    ...args: Parameters<ReportsApi["getProjectChangeCommitOutcome"]>
+  listProjectChangeCommitRequests(
+    ...args: Parameters<ReportsApi["listProjectChangeCommitRequests"]>
   ) {
-    return this.clients.reports.getProjectChangeCommitOutcome(...args);
+    return this.clients.reports.listProjectChangeCommitRequests(...args);
   }
 
   listProjectReports(...args: Parameters<ReportsApi["listProjectReports"]>) {

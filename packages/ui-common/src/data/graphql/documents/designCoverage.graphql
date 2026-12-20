@@ -1,0 +1,33 @@
+# Only what tells which artifact types are present, so no shared work-item parts.
+fragment DesignArtifactPresence on WorkItem {
+  children(types: $types) {
+    id
+    type
+  }
+  linkedItems(linkTypes: $linkTypes, types: $types) {
+    items {
+      id
+      type
+    }
+  }
+}
+
+# A Feature is checked on its own, so it does not ask for the Feature above it.
+query GetDesignCoverage(
+  $id: ID!
+  $types: [String!]!
+  $linkTypes: [EdgeType!]!
+  $includeNearestFeature: Boolean!
+) {
+  workItem(id: $id) {
+    id
+    type
+    ...DesignArtifactPresence
+    nearestFeature @include(if: $includeNearestFeature) {
+      id
+      type
+      name
+      ...DesignArtifactPresence
+    }
+  }
+}

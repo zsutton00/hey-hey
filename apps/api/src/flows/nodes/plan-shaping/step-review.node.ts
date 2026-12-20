@@ -14,6 +14,7 @@ import {
   ExternalAgentTriggerMessage,
   FlowUserMessage,
   PlanFromDesignDocFlowContext,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
@@ -177,6 +178,8 @@ export const synthesizeStageIdxMismatchCompletion = (params: {
  */
 @Injectable()
 export class PlanShapingStepReviewNode extends ExternalAgentNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.STEP_REVIEW;
   readonly title = 'Plan Shaping — Step Review';
 

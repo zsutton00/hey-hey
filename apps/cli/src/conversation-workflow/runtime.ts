@@ -9,6 +9,7 @@ import type { ServerLogger } from '../server/logger';
 import { LocalAgentApiError } from '../shared/agent-bridge-contract/errors';
 import {
   applyWorkflowEvent,
+  decisionAnswerAsChatReply,
   launchWorkflow,
   type ConversationWorkflowApprovalHandoff,
   type ConversationWorkflowDefinition,
@@ -19,6 +20,7 @@ import {
   conversationWorkflowInputId,
   type ConversationWorkflowLaunchEntity,
   type DeliveredConversationWorkflowEvent,
+  READINESS_DISMISS_ACTION,
 } from './events';
 import { ConversationWorkflowRegistry } from './registry';
 import {
@@ -491,8 +493,24 @@ export class ConversationWorkflowRuntime {
     ) {
       return ignore('ignored_foreign_turn', 'step_is_not_waiting_on_this_turn_request');
     }
-    if (event.type === 'review_answer' && event.step !== workflow.routing.step) {
+    if (
+      (event.type === 'review_answer' || event.type === 'decision_report_answer') &&
+      event.step !== undefined &&
+      event.step !== workflow.routing.step
+    ) {
       return ignore('ignored_not_accepted', 'answer_was_accepted_for_another_step');
+    }
+    const definition = this.registry.require(workflow.workflowType);
+    if (event.type === 'decision_report_answer') {
+      // The waiting step declares how it takes a report answer.
+      if (definition.decisionAnswers[workflow.routing.step] !== 'asChatReply') {
+        return ignore('ignored_not_accepted', 'step_does_not_take_a_decision_report_answer');
+      }
+      event = {
+        type: 'text_reply',
+        messageId: event.messageId,
+        text: decisionAnswerAsChatReply(event.answer),
+      };
     }
 
     const pending = this.store.pendingApproval(workflowId);
@@ -506,7 +524,11 @@ export class ConversationWorkflowRuntime {
       }
       event = pending.event;
     }
-    const definition = this.registry.require(workflow.workflowType);
+    if (event.type === 'review_answer' && event.action === READINESS_DISMISS_ACTION) {
+      // The workflow keeps only which card is open; the finding is read from the Run.
+      const run = await this.requireRun(workflow.runId);
+      event = { ...event, readinessOnRun: run.readImplementationReadiness() };
+    }
     const next = applyWorkflowEvent(definition, workflow.routing, event);
     if (!next) {
       return ignore('ignored_not_accepted', 'step_does_not_accept_this_event');
@@ -678,8 +700,16 @@ export class ConversationWorkflowRuntime {
       };
       try {
         const run = await this.requireRun(binding.runId);
-        await run.postWorkflowNotice(notice.text);
-        this.logger.info('local.conversation_workflow.notice.posted', context);
+        if ('implementationReadinessReview' in notice) {
+          const { disposition, step } = notice.implementationReadinessReview;
+          await run.postImplementationReadinessReview(disposition, step);
+        } else {
+          await run.postWorkflowNotice(notice.text);
+        }
+        this.logger.info('local.conversation_workflow.notice.posted', {
+          ...context,
+          kind: 'implementationReadinessReview' in notice ? 'implementation_readiness' : 'text',
+        });
       } catch (error) {
         this.logger.error('local.conversation_workflow.notice.failed', { ...context, error });
       }

@@ -9,7 +9,7 @@ import type { AgentSessionId, ConversationId } from '../../types';
 import { AgentSessionService } from '../agent-session.service';
 import type { OpenItemsScope } from './open-items.repository';
 
-export const OPEN_ITEMS_TRIAGE_SESSION_TITLE = 'Open Items triage';
+export const OPEN_ITEMS_TRIAGE_SESSION_TITLE = 'Open Items Cleanup';
 
 export type CreatedOpenItemsTriageSession = {
   agentSessionId: AgentSessionId;

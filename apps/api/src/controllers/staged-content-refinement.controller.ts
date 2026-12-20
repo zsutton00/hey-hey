@@ -29,7 +29,7 @@ import { OrganizationGuard } from '../auth/guards/organization.guard';
 import { StageOperationResult } from '@hey-hey/contracts/api/models';
 import { ContentTypeRegistryService } from '../services/staged-content/content-type-registry.service';
 import { StagedContentService } from '../services/staged-content/staged-content.service';
-import { OrganizationId, ProjectId } from '../types';
+import { OrganizationId, ProjectId, UserId } from '../types';
 import {
   AdvanceRequest,
   ContentTypeId,
@@ -140,6 +140,7 @@ export class StagedContentRefinementController {
       entityId,
       organizationId: organizationId,
       projectId,
+      userId: userId as UserId,
       operationType: 'advance',
       payload: {
         targetStage: advanceRequest.targetStage,
@@ -219,6 +220,7 @@ export class StagedContentRefinementController {
       entityId,
       organizationId,
       projectId,
+      userId: userId as UserId,
       operationType: 'refine',
       payload: {
         message: refineRequest.message,

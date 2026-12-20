@@ -74,3 +74,33 @@ describe('report.created replay schema', () => {
     ).toBe(false);
   });
 });
+
+describe('task event status names', () => {
+  const statusChanged = (previousStatus: string, newStatus: string) => ({
+    payloadType: 'task.status_changed',
+    organizationId: '0b9f6c1e-3a52-4d17-9c88-5f2e7a1d4b60',
+    projectId: '7e4d2a90-61bc-4f35-8a0d-c93b5e6f1827',
+    previousStatus,
+    newStatus,
+  });
+
+  it('accepts the status names a work-item type defines', () => {
+    const schema = SCHEMAS['task.status_changed']!;
+
+    expect(schema.safeParse(statusChanged('BACKLOG', 'Draft')).success).toBe(
+      true,
+    );
+    expect(schema.safeParse(statusChanged('Draft', 'Ready')).success).toBe(
+      true,
+    );
+    expect(schema.safeParse(statusChanged('Ready', '')).success).toBe(false);
+    expect(
+      SCHEMAS['task.updated']!.safeParse({
+        payloadType: 'task.updated',
+        organizationId: '0b9f6c1e-3a52-4d17-9c88-5f2e7a1d4b60',
+        projectId: '7e4d2a90-61bc-4f35-8a0d-c93b5e6f1827',
+        update: { description: 'Pay for a basket.', status: 'Paused' },
+      }).success,
+    ).toBe(true);
+  });
+});

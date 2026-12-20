@@ -23,14 +23,24 @@ vi.mock("@hey-hey/ui-common/context", async (original) => ({
   ...(await original<typeof import("@hey-hey/ui-common/context")>()),
   useAuth: () => ({ user: { id: "reviewer" } }),
 }));
-vi.mock("@hey-hey/ui-common/data", async (original) => ({
-  ...(await original<typeof import("@hey-hey/ui-common/data")>()),
-  useWorkItem: boundary.item,
-  useWorkItemTypeByKey: boundary.type,
-  useWorkItemGraph: boundary.graph,
-  useDiagramElementReferences: boundary.element,
-  useEntityNames: () => ({ names: new Map() }),
-}));
+vi.mock("@hey-hey/ui-common/data", async (importOriginal) => {
+  const { withTypeReadMocks } =
+    await import("../../../../packages/ui-common/src/test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = async (
+    original,
+  ) => ({
+    ...(await original<typeof import("@hey-hey/ui-common/data")>()),
+    useWorkItem: boundary.item,
+    useWorkItemTypeByKey: boundary.type,
+    useWorkItemGraph: boundary.graph,
+    useDiagramElementReferences: boundary.element,
+    useEntityNames: () => ({ names: new Map() }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("@hey-hey/ui-common/data"),
+  );
+});
 vi.mock("../../../../packages/ui-common/src/data/hooks/useWorkItem", () => ({
   useWorkItem: boundary.item,
 }));
@@ -42,23 +52,35 @@ vi.mock(
 );
 vi.mock(
   "../../../../packages/ui-common/src/data/hooks/useWorkItemTypes",
-  async (original) => ({
-    ...(await original<
-      typeof import("../../../../packages/ui-common/src/data/hooks/useWorkItemTypes")
-    >()),
-    useWorkItemTypeByKey: boundary.type,
-    useMentionWorkItemTypeKey: (
-      _organization: string,
-      _project: string,
-      kind?: string,
+  async (importOriginal) => {
+    const { withTypeReadMocks } =
+      await import("../../../../packages/ui-common/src/test/typeReadMocks");
+    const factory: (original: typeof importOriginal) => unknown = async (
+      original,
     ) => ({
-      typeKey:
-        kind === "diagram" || kind === "diagram_element"
-          ? kind.toUpperCase()
-          : kind,
-      isResolved: Boolean(kind),
-    }),
-  }),
+      ...(await original<
+        typeof import("../../../../packages/ui-common/src/data/hooks/useWorkItemTypes")
+      >()),
+      useWorkItemTypeByKey: boundary.type,
+      useMentionWorkItemTypeKey: (
+        _organization: string,
+        _project: string,
+        kind?: string,
+      ) => ({
+        typeKey:
+          kind === "diagram" || kind === "diagram_element"
+            ? kind.toUpperCase()
+            : kind,
+        isResolved: Boolean(kind),
+      }),
+    });
+    return withTypeReadMocks(
+      (await factory(importOriginal)) as Record<string, unknown>,
+      await vi.importActual(
+        "../../../../packages/ui-common/src/data/hooks/useWorkItemTypes",
+      ),
+    );
+  },
 );
 
 const { graph, mockup } = capture;

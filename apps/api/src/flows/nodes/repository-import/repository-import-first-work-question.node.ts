@@ -6,6 +6,7 @@ import {
   NodeType,
   QuestionsNodeBase,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 import { getRepositoryGroundingAnswers } from '../onboarding/repository-grounding.contract';
@@ -14,6 +15,8 @@ export const FIRST_WORK_REQUEST_FIELD = 'repository_first_work_request';
 
 @Injectable()
 export class RepositoryImportFirstWorkQuestionNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.FIRST_WORK_QUESTION;
   readonly title = 'Choose your first piece of work';
   private readonly logger = new Logger(

@@ -90,9 +90,9 @@ vi.mock("./OpenItemsTriageContent", () => ({
         data-machine={review.options.machineId}
         data-runtime={JSON.stringify(review.options.runtime)}
       >
-        <h2 id="open-items-triage-title">Open Items triage</h2>
+        <h2 id="open-items-triage-title">Open Items Cleanup</h2>
         <button data-testid="mock-page-close" onClick={onClose}>
-          Close triage
+          Close cleanup
         </button>
         {review.closeGate}
         <button
@@ -106,15 +106,19 @@ vi.mock("./OpenItemsTriageContent", () => ({
         />
         <button
           data-testid="sim-running"
-          onClick={() => review.onActivity("running", true)}
+          onClick={() => review.onActivity("running", true, "none")}
         />
         <button
           data-testid="sim-finished-unseen"
-          onClick={() => review.onActivity("running", false)}
+          onClick={() => review.onActivity("running", false, "none")}
         />
         <button
           data-testid="sim-results"
-          onClick={() => review.onActivity("results", false)}
+          onClick={() => review.onActivity("results", false, "unapplied")}
+        />
+        <button
+          data-testid="sim-applied"
+          onClick={() => review.onActivity("results", false, "applied")}
         />
       </div>
     );
@@ -229,7 +233,7 @@ describe("Open Items triage modal", () => {
     await click("sim-submitted");
     act(() => {
       abandoned.onFreshPassSubmitted("old-request");
-      abandoned.onActivity("running", true);
+      abandoned.onActivity("running", true, "none");
       abandoned.onLaunchFailed("Late failure");
     });
     expect(screen.getByTestId("triage-page")).toHaveAttribute(
@@ -294,7 +298,7 @@ describe("Open Items triage modal", () => {
     expect(help).toHaveTextContent("Removes items you no longer need");
     expect(help).toHaveTextContent("Groups related items together");
     expect(help).toHaveTextContent("Tracks ongoing work on a Goal");
-    const dialog = screen.getByRole("dialog", { name: "Open Items triage" });
+    const dialog = screen.getByRole("dialog", { name: "Open Items Cleanup" });
     expect(dialog).toHaveAccessibleDescription(
       expect.stringContaining("Run an agent to tidy up your Open Items."),
     );
@@ -347,7 +351,7 @@ describe("Open Items triage modal", () => {
     expect(page).toHaveAttribute("data-preview", "false");
     expect(page).toHaveAttribute("data-requests", "");
     expect(
-      screen.getByRole("dialog", { name: "Open Items triage" }),
+      screen.getByRole("dialog", { name: "Open Items Cleanup" }),
     ).toHaveStyle({ width: "80vw" });
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/projects/project-1/tasks/t",
@@ -372,48 +376,37 @@ describe("Open Items triage modal", () => {
     ["Escape", () => userEvent.keyboard("{Escape}")],
     ["backdrop", () => userEvent.click(backdrop())],
   ])("dismissing results from the %s", (_path, dismiss) => {
-    it("warns, and Keep reviewing leaves the results intact", async () => {
+    it("closes at once when everything is applied", async () => {
+      mount();
+      await atResults();
+      await click("sim-applied");
+      await dismiss();
+      await expectClosed();
+      expect(mocks.stop).not.toHaveBeenCalled();
+    });
+
+    it("warns about unapplied suggestions, and Cancel keeps the results", async () => {
       mount();
       await atResults();
       await dismiss();
-      const gate = await screen.findByTestId("triage-confirm-discard");
+      const gate = await screen.findByTestId("triage-confirm-close");
       expect(gate).toHaveTextContent(
-        "Closing triage will discard these results. You won’t be able to return to them. Changes you’ve already applied will remain.",
-      );
-      expect(screen.getByTestId("triage-close-confirm")).toHaveTextContent(
-        "Discard and close",
+        "This session will close and cannot be recovered. You can start a new session at any time",
       );
       await click("triage-close-keep");
-      expect(screen.queryByTestId("triage-confirm-discard")).toBeNull();
+      expect(screen.queryByTestId("triage-confirm-close")).toBeNull();
       expect(screen.getByTestId("triage-page")).toHaveAttribute(
         "data-requests",
         "fresh",
       );
-      expect(mocks.stop).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ["close control", () => click("open-items-triage-close")],
-      ["Escape", () => userEvent.keyboard("{Escape}")],
-    ])(
-      "a second dismissal from the %s discards and closes",
-      async (_second, dismissAgain) => {
-        mount();
-        await atResults();
-        await dismiss();
-        await screen.findByTestId("triage-confirm-discard");
-        await dismissAgain();
-        await expectClosed();
-        expect(mocks.stop).not.toHaveBeenCalled();
-      },
-    );
-
-    it("Discard and close closes without stopping and keeps the route", async () => {
+    it("a second dismissal closes without stopping and keeps the route", async () => {
       mount();
       await atResults();
       await dismiss();
-      await screen.findByTestId("triage-confirm-discard");
-      await click("triage-close-confirm");
+      await screen.findByTestId("triage-confirm-close");
+      await dismiss();
       await expectClosed();
       expect(mocks.stop).not.toHaveBeenCalled();
       expect(screen.getByTestId("location")).toHaveTextContent(
@@ -427,25 +420,23 @@ describe("Open Items triage modal", () => {
     ["Escape", () => userEvent.keyboard("{Escape}")],
     ["backdrop", () => userEvent.click(backdrop())],
   ])("dismissing progress from the %s", (_path, dismiss) => {
-    it("asks first, and declining leaves the run running", async () => {
+    it("asks first, and Cancel leaves the run running", async () => {
       mount();
       await atProgress();
       await dismiss();
-      expect(
-        await screen.findByTestId("triage-confirm-cancel"),
-      ).toHaveTextContent("Closing will cancel this run");
+      await screen.findByTestId("triage-confirm-close");
       await click("triage-close-keep");
-      expect(screen.queryByTestId("triage-confirm-cancel")).toBeNull();
+      expect(screen.queryByTestId("triage-confirm-close")).toBeNull();
       expect(screen.getByTestId("triage-page")).toBeInTheDocument();
       expect(mocks.stop).not.toHaveBeenCalled();
     });
 
-    it("confirming stops the run and closes once it is no longer active", async () => {
+    it("a second dismissal stops the run and closes once it is inactive", async () => {
       mount();
       await atProgress();
       await dismiss();
-      await screen.findByTestId("triage-confirm-cancel");
-      await click("triage-close-confirm");
+      await screen.findByTestId("triage-confirm-close");
+      await dismiss();
       expect(mocks.stop).toHaveBeenCalledTimes(1);
       expect(await screen.findByTestId("triage-stopping")).toBeInTheDocument();
       // Further dismissal is ignored while stopping.
@@ -501,11 +492,11 @@ describe("Open Items triage modal", () => {
     expect(mocks.mutate).toHaveBeenCalledOnce();
     expect(mocks.stop).not.toHaveBeenCalled();
     await click("open-items-triage-close");
-    expect(screen.getByTestId("triage-confirm-cancel")).toBeVisible();
+    expect(screen.getByTestId("triage-confirm-close")).toBeVisible();
     await click("modal-minimize");
     await click("modal-restore");
     await waitFor(() =>
-      expect(screen.getByTestId("triage-confirm-cancel")).toBeVisible(),
+      expect(screen.getByTestId("triage-confirm-close")).toBeVisible(),
     );
     expect(mocks.stop).not.toHaveBeenCalled();
     expect(mocks.mutate).toHaveBeenCalledOnce();
@@ -539,7 +530,7 @@ describe("Open Items triage modal", () => {
     expect(error).toHaveTextContent("Review could not start");
     expect(error).toHaveTextContent("Cannot resolve session");
     expect(
-      screen.getByRole("dialog", { name: "Open Items triage" }),
+      screen.getByRole("dialog", { name: "Open Items Cleanup" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("preview-modal-content")).toContainElement(error);
     expect(screen.getByTestId("header")).not.toContainElement(error);
@@ -557,7 +548,7 @@ describe("Open Items triage modal", () => {
       await screen.findByTestId("open-items-triage-loading"),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("dialog", { name: "Open Items triage" }),
+      screen.getByRole("dialog", { name: "Open Items Cleanup" }),
     ).toBeInTheDocument();
     await click("open-items-triage-close");
     await expectClosed();
@@ -577,7 +568,7 @@ describe("Open Items triage modal", () => {
       () => {
         mocks.agentSession = { id: "session", conversationId: null };
       },
-      "The triage conversation is unavailable.",
+      "The cleanup conversation is unavailable.",
     ],
   ])("shows %s inside the titled modal", async (_case, arrange, message) => {
     arrange();
@@ -588,7 +579,7 @@ describe("Open Items triage modal", () => {
       await screen.findByTestId("open-items-triage-session-error"),
     ).toHaveTextContent(message);
     expect(
-      screen.getByRole("dialog", { name: "Open Items triage" }),
+      screen.getByRole("dialog", { name: "Open Items Cleanup" }),
     ).toBeInTheDocument();
     await click("open-items-triage-close");
     await expectClosed();

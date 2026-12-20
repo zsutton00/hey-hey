@@ -12,6 +12,7 @@ import {
   checkFollowedSession,
   supportsQuickSessions,
 } from "../FollowOnSession/followedSession";
+import { followUpEvidenceEntries } from "./followUpSources";
 
 /** The chosen Task as the window has read it. */
 export type ChosenTaskRead =
@@ -30,7 +31,7 @@ const unavailable = (reason: string): Resolved => ({
 /**
  * Where a session about follow-ups works: where the session that ran the chosen
  * Task works. That session is the monitor's linked session for the Task, or
- * else the one a follow-up's evidence names, and is never guessed from the
+ * else the one a follow-up's evidence for that Task names, and is never guessed from the
  * Task. With neither, every Service works in its main folder on the monitor's
  * computer.
  */
@@ -53,9 +54,10 @@ export const useFollowUpSessionPlace = ({
 }): FollowOnPlaceState => {
   const taskId = chosen.status === "loaded" ? chosen.task.id : null;
   const evidenceSessionId =
-    followUps.find(
-      (item) => item.sourceTaskId === taskId && item.evidence.agentSessionId,
-    )?.evidence.agentSessionId ?? null;
+    followUps
+      .flatMap(followUpEvidenceEntries)
+      .find((entry) => entry.sourceTaskId === taskId && entry.agentSessionId)
+      ?.agentSessionId ?? null;
   const candidateId = taskId ? (linkedSessionId ?? evidenceSessionId) : null;
   const fromEvidence = candidateId !== null && linkedSessionId === null;
   const sessionRead = useAgentSession(

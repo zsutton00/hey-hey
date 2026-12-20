@@ -15,7 +15,6 @@ import { createTestOAuthClient as createProviderTestOAuthClient } from '../../au
 import {
   ENTITY_CONVERSATION_HELP_TOOLS,
   EntityConversationHandler,
-  GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS,
 } from './entity-conversation.handler';
 
 const workflowAboutReader = vi.spyOn(WorkflowAboutReader.prototype, 'read');
@@ -186,88 +185,6 @@ describe('buildEntityConversationHandler', () => {
     ]);
   });
 
-  it('adds goal-tracking tools for a TASK Run with a prepared GOAL subtype', () => {
-    const handler = buildEntityConversationHandler(makeDeps());
-    const taskRun = makeRun({
-      entity: { entityId: 'entity-1', entityType: EntityType.Task },
-    });
-    const goalPayload = makePayload(EntityType.Task);
-    goalPayload.entity.taskType = 'GOAL';
-
-    expect(resolveAdditionalAllowedTools(handler, taskRun, goalPayload)).toEqual([
-      'propose_future_revision',
-      'create_design_doc',
-      'edit_design_doc',
-      'list_services',
-      ...ENTITY_CONVERSATION_HELP_TOOLS,
-      ...GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS,
-    ]);
-    expect(GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS).toEqual(['attach_to_goal', 'detach_from_goal']);
-  });
-
-  it('does not grant goal-tracking tools for a TASK Run with a non-GOAL subtype', () => {
-    const handler = buildEntityConversationHandler(makeDeps());
-    const taskRun = makeRun({
-      entity: { entityId: 'entity-1', entityType: EntityType.Task },
-    });
-    const standardPayload = makePayload(EntityType.Task);
-    standardPayload.entity.taskType = 'STANDARD';
-
-    expect(resolveAdditionalAllowedTools(handler, taskRun, standardPayload)).toEqual([
-      'propose_future_revision',
-      'create_design_doc',
-      'edit_design_doc',
-      'list_services',
-      ...ENTITY_CONVERSATION_HELP_TOOLS,
-    ]);
-    expect(resolveAdditionalAllowedTools(handler, taskRun, standardPayload)).not.toEqual(
-      expect.arrayContaining([...GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS]),
-    );
-  });
-
-  it('does not grant goal-tracking tools from a GOAL payload when the Run entity is not a TASK', () => {
-    const handler = buildEntityConversationHandler(makeDeps());
-    const goalPayload = makePayload(EntityType.Task);
-    goalPayload.entity.taskType = 'GOAL';
-    const nonTaskRun = makeRun({
-      entity: { entityId: 'entity-1', entityType: EntityType.AgentSession },
-    });
-
-    expect(resolveAdditionalAllowedTools(handler, nonTaskRun, goalPayload)).toEqual([
-      'propose_future_revision',
-      'create_design_doc',
-      'edit_design_doc',
-      'list_services',
-      ...ENTITY_CONVERSATION_HELP_TOOLS,
-    ]);
-  });
-
-  it('keeps goal-tracking tools on a payload-less reply from the durable task scope', async () => {
-    const handler = buildEntityConversationHandler(
-      makeDeps({ workflowAboutId: 'entity-1', workflowAboutType: 'task' }),
-    );
-    const taskRun = makeRun({
-      entity: { entityId: 'entity-1', entityType: EntityType.Task },
-    });
-    const goalPayload = makePayload(EntityType.Task);
-    goalPayload.entity.taskType = 'GOAL';
-    const prepared = await handler.prepare?.(taskRun, goalPayload, makePromptDeps());
-    expect(prepared?.sessionContext).toBeDefined();
-    const resumedRun = makeRun({
-      entity: { entityId: 'entity-1', entityType: EntityType.Task },
-      sessionContext: prepared!.sessionContext!,
-    });
-
-    expect(resolveAdditionalAllowedTools(handler, resumedRun, undefined)).toEqual([
-      'propose_future_revision',
-      'create_design_doc',
-      'edit_design_doc',
-      'list_services',
-      ...ENTITY_CONVERSATION_HELP_TOOLS,
-      ...GOAL_ENTITY_CONVERSATION_ALLOWED_TOOLS,
-    ]);
-  });
-
   it('safely handles a payload-less reply without stale task subtype context', () => {
     const handler = buildEntityConversationHandler(makeDeps());
     const featureRun = makeRun({
@@ -359,12 +276,6 @@ describe('buildEntityConversationHandler', () => {
       taskType: 'GOAL',
       dueDate: '2026-09-30',
     });
-    expect(result?.sessionContext).toEqual({
-      'entityConversation.taskScope': {
-        entityId: 'entity-1',
-        taskType: 'GOAL',
-      },
-    });
     expect(handler.buildPrompt(result!.payload)).toContain('The input entity is a goal.');
     expect(info).toHaveBeenCalledWith('entity_conversation.prepare.run_entity_verified', {
       runId: 'run-1',
@@ -406,9 +317,6 @@ describe('buildEntityConversationHandler', () => {
         entityType: EntityType.Task,
         taskType,
       });
-      expect(result?.sessionContext).toEqual({
-        'entityConversation.taskScope': { entityId: 'entity-1', taskType },
-      });
     },
   );
 
@@ -425,12 +333,6 @@ describe('buildEntityConversationHandler', () => {
     } as never);
 
     expect(result?.payload.entity.taskType).toBe('DIAGRAM');
-    expect(result?.sessionContext).toEqual({
-      'entityConversation.taskScope': {
-        entityId: 'entity-1',
-        taskType: 'DIAGRAM',
-      },
-    });
   });
 
   it('prepares a follow-up without launch payload identity from the persisted Run entity', async () => {
@@ -495,12 +397,6 @@ describe('buildEntityConversationHandler', () => {
     );
 
     expect(result?.payload.entity.taskType).toBe('GOAL');
-    expect(result?.sessionContext).toEqual({
-      'entityConversation.taskScope': {
-        entityId: 'entity-1',
-        taskType: 'GOAL',
-      },
-    });
     expect(handler.buildPrompt(result!.payload)).toContain('The input entity is a goal.');
   });
 

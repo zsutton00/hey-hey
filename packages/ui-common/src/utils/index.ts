@@ -40,6 +40,7 @@ export {
 } from "./workItemSections";
 export * from "./structuredRequirements";
 export * from "./featureRequirementsSection";
+export * from "./testItem";
 export {
   getEntityIcon,
   getEntityColors,
@@ -69,6 +70,7 @@ export type {
   GoalStatusChipColor,
   GoalStatusChipDescriptor,
 } from "./goalStatus";
+export { isFinishedMeaning } from "./workItemStatusMeaning";
 export { buildEntityHref } from "./buildEntityHref";
 export type { EntityHrefTarget } from "./buildEntityHref";
 export { resolvePrismLanguage } from "./prismLanguage";
@@ -99,3 +101,4 @@ export {
   type WorkItemStatusFilterOption,
   type WorkItemStatusVocabulary,
 } from "./workItemStatusVocabulary";
+export * from "./testResults";

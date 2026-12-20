@@ -7,6 +7,7 @@ import {
 import { ExternalRecordRetrievalException } from 'src/common/exceptions/external-record-retrieval.exception';
 import { describeSafeError } from 'src/common/errors/safe-error-cause';
 import { IntegrationService } from 'src/services/integrations/integration.service';
+import { GitHubCredentialService } from 'src/services/integrations/github-credential.service';
 import {
   ExternalRecordService,
   UnsupportedStoredLocatorException,
@@ -39,6 +40,7 @@ export class ExternalRecordCurrentSourceService {
     private readonly integrations: IntegrationService,
     private readonly gitHubPullRequests: GitHubPullRequestSourceService,
     private readonly gitHubIssues: GitHubIssueSourceService,
+    private readonly credentials: GitHubCredentialService,
   ) {}
 
   /**
@@ -124,16 +126,16 @@ export class ExternalRecordCurrentSourceService {
         throw translateIntegrationLookupFailure(error);
       });
 
-    const token = (integration.config as GitHubIntegrationConfig | undefined)
-      ?.token;
-    if (!token) {
-      throw new ExternalRecordRetrievalFailure(
-        'integration_unconfigured',
-        undefined,
-        'integration_missing_token',
-      );
-    }
-
+    const token = await this.credentials
+      .readToken(
+        integration.config as GitHubIntegrationConfig | undefined,
+        record.locator.type === 'GITHUB_PULL_REQUEST'
+          ? { pull_requests: 'read' }
+          : { issues: 'read' },
+      )
+      .catch((error: unknown) => {
+        throw translateIntegrationLookupFailure(error);
+      });
     switch (record.locator.type) {
       case 'GITHUB_PULL_REQUEST':
         return this.gitHubPullRequests.read(record, record.locator, token);

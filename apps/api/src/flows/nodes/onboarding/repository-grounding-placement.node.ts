@@ -16,6 +16,7 @@ import {
   FlowUserMessage,
   MutableContextHandle,
   RepositoryImportFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 import {
@@ -26,6 +27,8 @@ import {
 
 @Injectable()
 export class RepositoryGroundingPlacementNode extends ExternalAgentNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.PLACEMENT_AGENT;
   readonly title = 'Suggest imported Feature placement';
   readonly promptType = LocalPromptType.repository_placement;

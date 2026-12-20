@@ -14,9 +14,9 @@ import type { Run } from '../run';
 import { AGENT_QUESTION_UI_ELEMENT_PREFIX } from './agent-question';
 
 export const handleQuestionAnswered = async (
-  event: QuestionAnsweredEvent,
+  event: Pick<QuestionAnsweredEvent, 'requestId' | 'answers' | 'answeredAt'>,
   ctx: Run,
-  deps: HandlerDeps,
+  deps: Pick<HandlerDeps, 'poster' | 'logger'>,
 ): Promise<void> => {
   const entry = ctx.getQuestionMessage(event.requestId);
   if (!entry) {

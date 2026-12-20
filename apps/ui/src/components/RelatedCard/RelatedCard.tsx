@@ -1,7 +1,7 @@
 import {
   type ContextRelatedEntityDto,
   type EntityContextDtoProposalsInner,
-  type WorkItemTypeDefinitionDto,
+  type WorkItemTypeListingDefinitionDto,
 } from "@hey-hey/contracts/api";
 import { Card, isVisualArtifactTypeKey } from "@hey-hey/ui-common/components";
 import { useWorkItemTypes } from "@hey-hey/ui-common/data";
@@ -99,7 +99,7 @@ export const RelatedCard: React.FC<RelatedCardProps> = ({
   }, [workItemTypes, taskBuckets]);
 
   const workItemTypeDefinitions = useMemo<
-    ReadonlyMap<string, WorkItemTypeDefinitionDto>
+    ReadonlyMap<string, WorkItemTypeListingDefinitionDto>
   >(
     () =>
       new Map(

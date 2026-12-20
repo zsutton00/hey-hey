@@ -30,27 +30,36 @@ vi.mock("../../../data/hooks/useWorkItem", () => ({
 }));
 
 vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
-  const { resolveMentionWorkItemTypeAlias } =
-    await import("../../../utils/mentionWorkItemType");
-  return {
-    ...(await importOriginal<
-      typeof import("../../../data/hooks/useWorkItemTypes")
-    >()),
-    useWorkItemTypeByKey: hooks.useWorkItemTypeByKey,
-    // The fixture registry holds every custom kind mentioned here; the
-    // generic `task` kind names no registered type.
-    useMentionWorkItemTypeKey: (
-      _organizationId: string | undefined,
-      _projectId: string | undefined,
-      kind: string | undefined,
-    ) => ({
-      typeKey:
-        kind && kind !== "task"
-          ? (resolveMentionWorkItemTypeAlias(kind) ?? kind)
-          : undefined,
-      isResolved: kind !== undefined,
-    }),
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = async (
+    importOriginal,
+  ) => {
+    const { resolveMentionWorkItemTypeAlias } =
+      await import("../../../utils/mentionWorkItemType");
+    return {
+      ...(await importOriginal<
+        typeof import("../../../data/hooks/useWorkItemTypes")
+      >()),
+      useWorkItemTypeByKey: hooks.useWorkItemTypeByKey,
+      // The fixture registry holds every custom kind mentioned here; the
+      // generic `task` kind names no registered type.
+      useMentionWorkItemTypeKey: (
+        _organizationId: string | undefined,
+        _projectId: string | undefined,
+        kind: string | undefined,
+      ) => ({
+        typeKey:
+          kind && kind !== "task"
+            ? (resolveMentionWorkItemTypeAlias(kind) ?? kind)
+            : undefined,
+        isResolved: kind !== undefined,
+      }),
+    };
   };
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
 });
 
 const task: TaskResponseDto = {

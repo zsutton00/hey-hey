@@ -224,9 +224,9 @@ export class WorkflowTypeRegistryService {
     this.workflowConfigs.set(WorkflowName.OpenItemsTriage, {
       workflowAboutType: 'agent-session',
       flowId: WorkflowName.OpenItemsTriage,
-      displayName: 'Open Items Triage',
+      displayName: 'Open Items Cleanup',
       description:
-        'Non-Temporal standing Open Items triage conversation for one user in a project',
+        'Non-Temporal standing Open Items Cleanup conversation for one user in a project',
       isSupported: false,
     });
 

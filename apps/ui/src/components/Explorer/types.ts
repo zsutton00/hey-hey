@@ -44,6 +44,9 @@ export interface ExplorerNode {
   /** Registry key for a generic work-item node */
   workItemTypeKey?: string;
 
+  /** The node is the built-in Test type, not a project type that reuses its key */
+  isBuiltInTest?: boolean;
+
   /** Icon key resolved from the work-item type definition */
   iconType?: string;
   workItemIcon?: WorkItemIconIdentity;

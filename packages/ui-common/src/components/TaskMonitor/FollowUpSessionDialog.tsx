@@ -8,14 +8,22 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { TaskMonitorFollowUpKind, type TaskMonitorFollowUp } from "../../api";
+import {
+  TaskMonitorFollowUpKind,
+  type TaskMonitorFollowUp,
+  type TaskMonitorFollowUpAddedEvidence,
+} from "../../api";
 import { usePathService } from "../../contexts";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useWorkItems } from "../../data/hooks/useWorkItems";
 import { FOLLOW_UP_SESSION_SURFACE_ID } from "../AgentSession/surfaceSelectionMemory";
 import { FollowOnSessionDialog } from "../FollowOnSession/FollowOnSessionDialog";
+import {
+  followUpEvidenceEntries,
+  followUpSourceTaskIds,
+} from "./followUpSources";
 import { buildFollowUpSessionPrompt } from "./followUpSessionPrompt";
 import { FOLLOW_UP_KIND_LABELS } from "./followUpWorkItemDraft";
 import {
@@ -39,21 +47,22 @@ function FollowUpPreview({
   projectId: string;
   followUp: TaskMonitorFollowUp;
   position: number;
-  taskName: string | null;
+  taskName: (taskId: string) => string | null;
 }) {
   const pathService = usePathService();
-  const { evidence } = followUp;
-  const evidenceHref = evidence.messageId
-    ? pathService.resolveMessageById({
-        projectId,
-        messageId: evidence.messageId,
-      })
-    : evidence.agentSessionId
-      ? pathService.agentSession({
+  const sourceTaskIds = followUpSourceTaskIds(followUp);
+  const evidenceHref = (evidence: TaskMonitorFollowUpAddedEvidence) =>
+    evidence.messageId
+      ? pathService.resolveMessageById({
           projectId,
-          agentSessionId: evidence.agentSessionId,
+          messageId: evidence.messageId,
         })
-      : null;
+      : evidence.agentSessionId
+        ? pathService.agentSession({
+            projectId,
+            agentSessionId: evidence.agentSessionId,
+          })
+        : null;
 
   return (
     <Box
@@ -99,30 +108,43 @@ function FollowUpPreview({
         <dd>{followUp.settledBy}</dd>
         <dt>From</dt>
         <dd>
-          {taskName ? (
-            <Link
-              href={pathService.task({
-                projectId,
-                taskId: followUp.sourceTaskId,
-              })}
-            >
-              {taskName}
-            </Link>
-          ) : (
-            "A task outside this monitor's selection"
-          )}
+          {sourceTaskIds.map((taskId, index) => {
+            const name = taskName(taskId);
+            return (
+              <Fragment key={taskId}>
+                {index > 0 ? ", " : null}
+                {name ? (
+                  <Link href={pathService.task({ projectId, taskId })}>
+                    {name}
+                  </Link>
+                ) : (
+                  "A task outside this monitor's selection"
+                )}
+              </Fragment>
+            );
+          })}
         </dd>
         <dt>Evidence</dt>
         <dd>
-          {evidence.summary}
-          {evidenceHref ? (
-            <>
-              {" · "}
-              <Link href={evidenceHref}>
-                {evidence.messageId ? "session message" : "session"}
-              </Link>
-            </>
-          ) : null}
+          {followUpEvidenceEntries(followUp).map((evidence, index) => {
+            const href = evidenceHref(evidence);
+            const name =
+              sourceTaskIds.length > 1 ? taskName(evidence.sourceTaskId) : null;
+            return (
+              <Box key={index}>
+                {name ? `${name}: ` : null}
+                {evidence.summary}
+                {href ? (
+                  <>
+                    {" · "}
+                    <Link href={href}>
+                      {evidence.messageId ? "session message" : "session"}
+                    </Link>
+                  </>
+                ) : null}
+              </Box>
+            );
+          })}
         </dd>
       </Box>
     </Box>
@@ -139,13 +161,15 @@ export interface FollowUpSessionDialogProps {
   linkedSessionIds: ReadonlyMap<string, string>;
   /** The computer the monitor runs on, for a Task with no known session. */
   monitorMachineId: string | null;
+  /** Called with the session once it has started; a failed start never calls it. */
+  onStarted: (agentSessionId: string) => void;
   onClose: () => void;
 }
 
 /**
  * Starts one Quick session about every selected follow-up, on one of their
  * source Tasks and where that Task's session worked. It changes no follow-up;
- * the person resolves them afterwards.
+ * the person resolves them afterwards, and the caller records the session.
  */
 export function FollowUpSessionDialog({
   organizationId,
@@ -154,11 +178,12 @@ export function FollowUpSessionDialog({
   followUps,
   linkedSessionIds,
   monitorMachineId,
+  onStarted,
   onClose,
 }: FollowUpSessionDialogProps) {
   const { t } = useTranslation();
   const sourceTaskIds = useMemo(
-    () => uniq(followUps.map((item) => item.sourceTaskId)),
+    () => uniq(followUps.flatMap(followUpSourceTaskIds)),
     [followUps],
   );
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(
@@ -278,7 +303,7 @@ export function FollowUpSessionDialog({
               projectId={projectId}
               followUp={item}
               position={index + 1}
-              taskName={taskName(item.sourceTaskId)}
+              taskName={taskName}
             />
           ))}
         </Box>
@@ -291,6 +316,7 @@ export function FollowUpSessionDialog({
           notesHeading: t("followUpSession.notesHeading"),
         })
       }
+      onStarted={onStarted}
       onClose={onClose}
     />
   );

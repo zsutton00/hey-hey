@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { z as durable } from 'zod/v4';
 import { LocalPromptType, type AgentTrigger } from '@hey-hey/contracts/agent-bridge';
 import {
-  storedReviewEntryV20Schema,
-  storedTriggerFrameV20Schema,
-  type StoredDirectPromptTypeV20,
-  type StoredTriggerFrameV20,
-} from './storage-schema/v20';
+  storedReviewEntryV21Schema,
+  storedTriggerFrameV21Schema,
+  type StoredDirectPromptTypeV21,
+  type StoredTriggerFrameV21,
+} from './storage-schema/v21';
 import type { ReadableInputRecord } from './input-admission-codec';
 const id = z.string().uuid();
 export const collaborationPayloadSchema = z.object({
@@ -56,6 +56,27 @@ const runFollowUpPayloadSchema = z.discriminatedUnion('origin', [
       userMessage: z.string().optional(),
     }),
   }),
+  // A person's answer to a question a Hey Hey tool showed; it starts the agent's next turn.
+  z.object({
+    kind: z.literal('run_follow_up'),
+    origin: z.literal('question_answer'),
+    requestId: z.string().min(1),
+    agentInput: z.union([
+      z.object({
+        promptType: z.literal(LocalPromptType.CodingFreeform),
+        userMessage: z.string().min(1),
+      }),
+      // A setup chosen while authoring is proven by the general Test runner.
+      z.object({
+        promptType: z.literal(LocalPromptType.TestRunner),
+        testRun: z.object({
+          targetItemId: z.string().min(1),
+          guidance: z.string().min(1),
+          setupRequestId: z.string().min(1),
+        }),
+      }),
+    ]),
+  }),
 ]);
 export type RunFollowUpPayload = z.infer<typeof runFollowUpPayloadSchema>;
 
@@ -97,7 +118,7 @@ type AdmittedDirectPromptType = Exclude<
 >;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const admittedPromptTypesAreStorable: Same<AdmittedDirectPromptType, StoredDirectPromptTypeV20> =
+const admittedPromptTypesAreStorable: Same<AdmittedDirectPromptType, StoredDirectPromptTypeV21> =
   true;
 
 /** Maps an already-verified, already-validated wire trigger into its stored v2 shape. */
@@ -105,22 +126,22 @@ export const toStoredTriggerFrame = (
   conversationId: string | null,
   signedEvent: AgentTrigger,
   validatedPayload: unknown,
-): StoredTriggerFrameV20 =>
-  storedTriggerFrameV20Schema.parse({
+): StoredTriggerFrameV21 =>
+  storedTriggerFrameV21Schema.parse({
     conversationId,
     signedEvent: durable.json().parse(signedEvent),
     event: {
       ...signedEvent,
       ...(validatedPayload !== undefined ? { payload: validatedPayload } : {}),
     },
-  }) as StoredTriggerFrameV20;
+  }) as StoredTriggerFrameV21;
 
 /** The replay check reads only the stored conversation and signed bytes, never the event. */
-export const storedSignedTriggerSchema = storedTriggerFrameV20Schema.pick({
+export const storedSignedTriggerSchema = storedTriggerFrameV21Schema.pick({
   conversationId: true,
   signedEvent: true,
 });
 
 /** Recognize the canonical shared Review entry point from the stored record, in any state. */
 export const isReviewAdmission = (record: ReadableInputRecord): boolean =>
-  record.kind === 'trigger_frame' && storedReviewEntryV20Schema.safeParse(record.payload).success;
+  record.kind === 'trigger_frame' && storedReviewEntryV21Schema.safeParse(record.payload).success;

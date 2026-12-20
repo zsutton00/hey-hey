@@ -59,9 +59,3 @@ export const EDGE_TOOL_NAMES = {
   UPDATE_EDGE: 'update_edge',
   DELETE_EDGE: 'delete_edge',
 } as const;
-
-/** Canonical MCP tool names for goal-tracks attach/detach. */
-export const GOAL_TRACKS_TOOL_NAMES = {
-  ATTACH_TO_GOAL: 'attach_to_goal',
-  DETACH_FROM_GOAL: 'detach_from_goal',
-} as const;

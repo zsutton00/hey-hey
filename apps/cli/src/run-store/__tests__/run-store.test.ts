@@ -1504,6 +1504,7 @@ describe('RunStore', () => {
     it('appends each real membership once and retains it across clear and restart', async () => {
       const created = await store.createRun(createTaskInput());
       const entry = {
+        provider: 'codex',
         providerSessionId: 'real-provider-id',
         providerConversationId: 'provider-conversation-id',
         providerSessionAgentId: 'coding_freeform',
@@ -1573,6 +1574,7 @@ describe('RunStore', () => {
       expect(reconciled?.provider_session_id).toBe('pending_legacy');
       expect(reconciled?.provider_session_history).toEqual([
         {
+          provider: 'claude',
           providerSessionId: 'legacy-provider-id',
           providerConversationId: 'legacy-conversation-id',
           providerSessionAgentId: null,

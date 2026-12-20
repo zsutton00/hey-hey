@@ -1,5 +1,6 @@
 import { useFutureOfferCheck } from "../../../data/hooks/useFutureOfferCheck";
 import { Stack } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useMemo, useRef } from "react";
 import {
   type ProposalResponseDto,
@@ -9,6 +10,8 @@ import {
 import { proposalsClient } from "../../../clients/serviceClients";
 import { useInvalidateProposalReview } from "../../../data/hooks/useInvalidateProposalReview";
 import { useInvalidateConversation } from "../../../data/hooks/useInvalidateConversation";
+import { useLiveProposals } from "../../../data/hooks/useLiveProposals";
+import { proposalKeys } from "../../../data/collections/proposals";
 import { log } from "../../../utils/logger";
 import {
   CreateProposal,
@@ -22,10 +25,7 @@ import type {
 } from "../../ProposalDispatchers";
 import { ProposalGroupReview } from "../../ProposalGroupReview";
 import { setLifecycle } from "../../ProposalDispatchers/proposalSelectedStateCache";
-import {
-  getProposalMaterializationStatus,
-  isExistingTaskPlanProposal,
-} from "../../ProposalDispatchers/types";
+import { getProposalMaterializationStatus } from "../../ProposalDispatchers/types";
 import {
   classifyProposal,
   hasMessageEmitted,
@@ -62,6 +62,23 @@ export const useMessageProposalActions = (
   const invalidateConversation = useInvalidateConversation();
   const checkAppliedProposal = useFutureOfferCheck();
   const invalidateReview = useInvalidateProposalReview();
+  const queryClient = useQueryClient();
+
+  // Every message showing this proposal reads the same cached record, so
+  // the server's answer updates all of them, not only the clicked card.
+  const storeDecision = useCallback(
+    (decided: ProposalResponseDto) => {
+      queryClient.setQueryData(
+        proposalKeys.detail(
+          decided.organizationId,
+          decided.projectId,
+          decided.id,
+        ),
+        decided,
+      );
+    },
+    [queryClient],
+  );
 
   const onProposalsAcceptedRef = useRef(onProposalsAccepted);
   onProposalsAcceptedRef.current = onProposalsAccepted;
@@ -94,6 +111,9 @@ export const useMessageProposalActions = (
           },
         });
         approvedProposal = response.data.data;
+        if (approvedProposal) {
+          storeDecision(approvedProposal);
+        }
       } catch (error) {
         // The API recomputes out-of-date status while approving. Refresh the
         // message snapshot after a conflict so a proposal that became stale
@@ -121,10 +141,8 @@ export const useMessageProposalActions = (
       checkAppliedProposal(approvedProposal);
       invalidateConversation(conversationId);
 
-      if (
-        isExistingTaskPlanProposal(approvedProposal) &&
-        approvedProposal.status !== ProposalStatus.Approved
-      ) {
+      // A vote below the approval threshold leaves the proposal a draft.
+      if (approvedProposal.status !== ProposalStatus.Approved) {
         return approvedProposal;
       }
       const materializationStatus =
@@ -178,6 +196,7 @@ export const useMessageProposalActions = (
       conversationId,
       invalidateConversation,
       triggeringMessage,
+      storeDecision,
       ungroupedProposals,
     ],
   );
@@ -195,12 +214,16 @@ export const useMessageProposalActions = (
         reason,
       });
 
-      await proposalsClient.rejectProposal({
+      const response = await proposalsClient.rejectProposal({
         organizationId: proposal.organizationId,
         projectId: proposal.projectId,
         proposalId,
         rejectProposalDto: { reason },
       });
+      const rejectedProposal = response.data.data?.proposal;
+      if (rejectedProposal) {
+        storeDecision(rejectedProposal);
+      }
 
       await invalidateReview(proposal.organizationId, proposal.projectId).catch(
         (error: unknown) => {
@@ -218,6 +241,7 @@ export const useMessageProposalActions = (
       conversationId,
       invalidateConversation,
       invalidateReview,
+      storeDecision,
       ungroupedProposals,
     ],
   );
@@ -246,8 +270,9 @@ export const useMessageProposalActions = (
 
 /**
  * Renders CREATE and UPDATE proposal dispatchers below a conversation message.
- * Reads proposals from the message, splits by action, and provides
- * an onApply callback that PATCHes the proposal status to APPROVED.
+ * The message decides which proposals it shows and in what order; each
+ * proposal's state is the live cached proposal record, so a change made
+ * anywhere reaches every message that shows it.
  */
 export const MessageProposals: React.FC<MessageProposalsProps> = ({
   conversationMessage,
@@ -255,7 +280,7 @@ export const MessageProposals: React.FC<MessageProposalsProps> = ({
 }) => {
   const { project } = useConversationContext();
 
-  const proposals: ProposalResponseDto[] = useMemo(
+  const messageProposals: ProposalResponseDto[] = useMemo(
     () =>
       [...(conversationMessage.message.proposals ?? [])].sort(
         (a, b) =>
@@ -263,6 +288,7 @@ export const MessageProposals: React.FC<MessageProposalsProps> = ({
       ),
     [conversationMessage.message],
   );
+  const proposals = useLiveProposals(messageProposals);
 
   const groupIds = useMemo(
     () =>

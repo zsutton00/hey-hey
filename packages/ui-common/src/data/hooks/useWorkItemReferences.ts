@@ -4,13 +4,12 @@ import type {
   OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortByEnum,
   OrganizationsOrganizationIdProjectsProjectIdWorkItemsReferencesGetSortOrderEnum,
   PaginatedWorkItemReferenceResponseDto,
-  WorkItemReferenceDto,
 } from "../../api";
 import {
   type WorkItemReferencePageQuery,
+  type WorkItemSkeletonEntry,
   workItemReferencePageRead,
   workItemReferencesRead,
-  WORK_ITEM_REFERENCE_CACHE_AGE_MS,
   WORK_ITEM_REFERENCE_PICKER_PAGE_LIMIT,
 } from "../collections/workItemReferences";
 import { useGraphQLRead } from "../graphql/useGraphQLRead";
@@ -27,12 +26,12 @@ export type WorkItemReferencesState =
   | { status: "loading"; references: readonly []; isFetching: true }
   | {
       status: "updating";
-      references: readonly WorkItemReferenceDto[];
+      references: readonly WorkItemSkeletonEntry[];
       isFetching: true;
     }
   | {
       status: "ready";
-      references: readonly WorkItemReferenceDto[];
+      references: readonly WorkItemSkeletonEntry[];
       isFetching: false;
     }
   | { status: "empty"; references: readonly []; isFetching: false }
@@ -65,10 +64,8 @@ export function useWorkItemReferences({
       }),
     [hasCompleteScope, organizationId, projectId, workItemType],
   );
-  const { data, ...query } = useGraphQLRead(spec, {
-    enabled: isEnabled,
-    staleTimeMs: WORK_ITEM_REFERENCE_CACHE_AGE_MS,
-  });
+  // The skeleton carries statuses, so it ages like any other work-item read.
+  const { data, ...query } = useGraphQLRead(spec, { enabled: isEnabled });
 
   useWebsocketSubscriptions(
     {

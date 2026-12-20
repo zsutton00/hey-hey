@@ -7,6 +7,7 @@ import {
 } from '../agents/task-monitor/state-machine/task-monitor-machine-owner';
 import type { TaskMonitorDecisionStore } from '../agents/task-monitor/task-monitor-decision-store';
 import type { KeyPairStore } from '../credentials';
+import type { RepoMappingStore } from '../repo/index';
 import type { MessagePoster } from '../run/message-poster';
 import type { RunStore } from '../run-store';
 import type { RunRegistry } from '../run/run-registry';
@@ -52,6 +53,7 @@ export interface MonitorApplicationRuntimeDependencies {
   runStore: RunStore;
   runRegistry: RunRegistry;
   keyPairStore: KeyPairStore;
+  repoStore: RepoMappingStore;
   platformWebSocketManager: PlatformWebSocketManager;
   agentSessionReader: AgentSessionReader;
   agentSource: AgentSource;
@@ -100,6 +102,7 @@ export class MonitorApplicationRuntime {
       runStore: dependencies.runStore,
       runRegistry: dependencies.runRegistry,
       keyPairStore: dependencies.keyPairStore,
+      repoStore: dependencies.repoStore,
       agentSessionReader: dependencies.agentSessionReader,
       messagePoster: dependencies.messagePoster,
       decisionStore: dependencies.taskMonitorDecisionStore,

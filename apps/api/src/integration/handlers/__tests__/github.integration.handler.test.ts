@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { GitHubCredentialService } from '../../../services/integrations/github-credential.service';
 import { GitHubIntegrationHandler } from '../github.integration.handler';
 import { ConfigEncryptionService } from '../../../services/config-encryption.service';
 import { ArtifactService } from '../../../services/artifacts/artifact.service';
@@ -63,6 +64,10 @@ describe('GitHubIntegrationHandler - getSuggestedUsers', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         GitHubIntegrationHandler,
+        {
+          provide: GitHubCredentialService,
+          useValue: { readToken: jest.fn(async (config) => config?.token) },
+        },
         {
           provide: ConfigEncryptionService,
           useValue: {
@@ -265,9 +270,9 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       acceptedAt: new Date('2026-08-18T18:01:00.000Z'),
     };
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       gitHubWebhookInbox: {
-        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue(inbox),
       },
     };
@@ -284,6 +289,7 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       {} as ArtifactService,
       prisma as unknown as PrismaService,
       publisher as unknown as DomainEventPublisher,
+      undefined!,
     );
     const rawBody = Buffer.from(JSON.stringify(payload));
 
@@ -373,6 +379,7 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       {} as ArtifactService,
       { $transaction: jest.fn() } as unknown as PrismaService,
       { publishInTransaction: jest.fn() } as unknown as DomainEventPublisher,
+      undefined!,
     );
     const invalidPayload = {
       ...payload,
@@ -401,9 +408,9 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       acceptedAt: new Date('2026-08-18T18:01:00.000Z'),
     };
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       gitHubWebhookInbox: {
-        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue(inbox),
       },
     };
@@ -419,6 +426,7 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
         ),
       } as unknown as PrismaService,
       publisher as unknown as DomainEventPublisher,
+      undefined!,
     );
     const nonMergedPayload = {
       ...payload,
@@ -442,10 +450,10 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       integration,
     );
 
-    const normalizedEvent = tx.gitHubWebhookInbox.create.mock.calls[0][0].data
-      .normalizedEvent;
-    const acceptedPayload = publisher.publishInTransaction.mock.calls[0][1]
-      .payload;
+    const normalizedEvent =
+      tx.gitHubWebhookInbox.create.mock.calls[0][0].data.normalizedEvent;
+    const acceptedPayload =
+      publisher.publishInTransaction.mock.calls[0][1].payload;
     expect(normalizedEvent.pullRequest).toEqual(
       expect.objectContaining({
         title: 'Preserve accepted merge facts',
@@ -453,17 +461,15 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
         mergedByLogin: null,
       }),
     );
-    expect(acceptedPayload.pullRequest).toEqual(
-      normalizedEvent.pullRequest,
-    );
+    expect(acceptedPayload.pullRequest).toEqual(normalizedEvent.pullRequest);
   });
 
   it('converges concurrent delivery replays on one inbox and outbox effect', async () => {
     const stored = new Map<string, { id: string; acceptedAt: Date }>();
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       gitHubWebhookInbox: {
-        findUnique: jest.fn(async () => stored.get('delivery-1') ?? null),
+        findFirst: jest.fn(async () => stored.get('delivery-1') ?? null),
         create: jest.fn(async () => {
           const row = {
             id: 'ef0099ee-468b-4841-a473-df9f9363a15f',
@@ -495,6 +501,7 @@ describe('GitHubIntegrationHandler - webhook acceptance', () => {
       {} as ArtifactService,
       prisma as unknown as PrismaService,
       publisher as unknown as DomainEventPublisher,
+      undefined!,
     );
     const input = {
       payload,

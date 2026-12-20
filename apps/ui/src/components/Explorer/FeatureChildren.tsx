@@ -1,10 +1,8 @@
 import React, { useMemo } from "react";
 import { Box, CircularProgress } from "@mui/material";
-import {
-  useFeatureHierarchy,
-  useFeatureDocumentContent,
-} from "@hey-hey/ui-common/data";
+import { useFeatureHierarchy } from "@hey-hey/ui-common/data";
 import { ExplorerTreeNode } from "./ExplorerTreeNode";
+import { TestChildren, type TestChildrenByParent } from "./TestChildren";
 import type { ExplorerNode } from "./types";
 
 interface FeatureChildrenProps {
@@ -16,10 +14,11 @@ interface FeatureChildrenProps {
   onToggleNode: (nodeId: string) => void;
   onSelectNode: (node: ExplorerNode) => void;
   parentDepth: number;
+  testChildrenByParent: TestChildrenByParent;
 }
 
 /**
- * Fetches and renders child features for an expanded feature node.
+ * Renders child features for an expanded feature node.
  * Supports recursive expansion of subfeatures.
  */
 export const FeatureChildren: React.FC<FeatureChildrenProps> = ({
@@ -31,40 +30,27 @@ export const FeatureChildren: React.FC<FeatureChildrenProps> = ({
   onToggleNode,
   onSelectNode,
   parentDepth,
+  testChildrenByParent,
 }) => {
   const hierarchy = useFeatureHierarchy(organizationId, projectId);
   const children = hierarchy.nodes.get(parentFeatureId)?.children;
-  const ids = children?.map((node) => node.feature.id) ?? [];
-  const { entries } = useFeatureDocumentContent(
-    organizationId,
-    projectId,
-    ids,
-    undefined,
-    "metadata"
-  );
   const isLoading = hierarchy.isLoading;
   const childNodes = useMemo<ExplorerNode[]>(
     () =>
-      (children ?? []).map((node) => {
-        const metadata = entries.get(node.feature.id)?.data;
-        return {
-          id: node.feature.id,
-          type: "feature",
-          name: node.feature.name,
-          status: metadata?.status,
-          priority: metadata?.priority,
-          hasChildren: node.children.length > 0,
-          depth: parentDepth + 1,
-          parentId: node.feature.parentTaskId ?? undefined,
-          updatedAt: metadata?.updatedAt
-            ? new Date(metadata.updatedAt)
-            : undefined,
-          createdAt: metadata?.createdAt
-            ? new Date(metadata.createdAt)
-            : undefined,
-        };
-      }),
-    [children, entries, parentDepth]
+      (children ?? []).map(({ feature, children: grandchildren }) => ({
+        id: feature.id,
+        type: "feature",
+        name: feature.name,
+        status: feature.status,
+        priority: feature.priority,
+        hasChildren:
+          grandchildren.length > 0 || testChildrenByParent.has(feature.id),
+        depth: parentDepth + 1,
+        parentId: feature.parentTaskId ?? undefined,
+        updatedAt: feature.updatedAt ? new Date(feature.updatedAt) : undefined,
+        createdAt: feature.createdAt ? new Date(feature.createdAt) : undefined,
+      })),
+    [children, parentDepth, testChildrenByParent],
   );
 
   if (isLoading && childNodes.length === 0) {
@@ -84,6 +70,17 @@ export const FeatureChildren: React.FC<FeatureChildrenProps> = ({
 
   return (
     <Box sx={{ pl: 1 }}>
+      <TestChildren
+        parentId={parentFeatureId}
+        testChildrenByParent={testChildrenByParent}
+        expandedNodes={expandedNodes}
+        selectedNodeId={selectedNodeId}
+        onToggleNode={onToggleNode}
+        onSelectNode={onSelectNode}
+        organizationId={organizationId}
+        projectId={projectId}
+        parentDepth={parentDepth}
+      />
       {childNodes.map((node) => {
         const isExpanded = expandedNodes.has(node.id);
         return (
@@ -107,6 +104,7 @@ export const FeatureChildren: React.FC<FeatureChildrenProps> = ({
                 onToggleNode={onToggleNode}
                 onSelectNode={onSelectNode}
                 parentDepth={node.depth}
+                testChildrenByParent={testChildrenByParent}
               />
             )}
           </Box>

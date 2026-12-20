@@ -1,6 +1,7 @@
 import type { TaskResponseDto } from '@hey-hey/contracts/api/models';
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { taskMonitorExecutionDefinitionJsonSchema } from '@hey-hey/contracts/agent-bridge/custom/task-monitor-contract.schema';
 import {
@@ -11,7 +12,10 @@ import {
   WorkItemSectionRevisionConflictCode,
   type TaskMonitorExecutionDefinition,
   type TaskMonitorFollowUp,
+  type TaskMonitorFollowUpAddedEvidence,
   type TaskMonitorOperationEvidence,
+  type TaskMonitorNodeFailureOutcome,
+  type UpdateTaskDto,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from './logger';
 import type { PlatformAuthContext } from './platform-auth-context';
@@ -89,19 +93,18 @@ export interface TaskMonitorStartMonitor {
   definition: TaskMonitorExecutionDefinition;
 }
 
-export interface TaskMonitorCompletionCommand {
+export interface TaskMonitorHaltCommand {
   monitorId: string;
   organizationId: string;
   projectId: string;
-}
-
-export interface TaskMonitorCompletionResult {
-  status: 'completed';
-}
-
-export interface TaskMonitorHaltCommand extends TaskMonitorCompletionCommand {
   failureContext: string;
 }
+
+export type TaskMonitorCompletionResult =
+  | { status: 'completed' }
+  | { status: 'plan-changed'; monitor: TaskMonitorStartMonitor };
+
+class TaskMonitorCompletionPlanChangedError extends Error {}
 
 export interface TaskMonitorHaltResult {
   status: 'halted';
@@ -112,6 +115,77 @@ export type TaskMonitorFollowUpRecording = Omit<
   TaskMonitorFollowUp,
   'state' | 'recordedAt' | 'resolvedAt' | 'resolvedBy'
 >;
+
+/**
+ * What the monitor found again: replacements for the follow-up's wording, and the evidence. The
+ * update's identity is derived from its content, so a replay carries the same one.
+ */
+export interface TaskMonitorFollowUpUpdate {
+  readonly updateId: string;
+  readonly summary?: string;
+  readonly whyNotBlocking?: string;
+  readonly settledBy?: string;
+  readonly evidence: TaskMonitorFollowUpAddedEvidence;
+}
+
+export type TaskMonitorFollowUpUpdateResult =
+  | { status: 'updated' | 'unchanged'; followUp: TaskMonitorFollowUp }
+  | { status: 'refused'; reason: string };
+
+type FollowUpUpdateOutcome =
+  | { status: 'updated'; followUp: TaskMonitorFollowUp }
+  | { status: 'unchanged'; followUp: TaskMonitorFollowUp }
+  | { status: 'refused'; reason: string };
+
+/**
+ * Applies an update to a saved follow-up. Only an OPEN one that points at no pending proposal
+ * changes: the user decided on any other, or a proposal was drafted from its content. An update
+ * whose identity the follow-up already lists was applied, so a replay changes nothing even after
+ * a later update changed the wording. Evidence already added is not added again.
+ */
+const applyFollowUpUpdate = (
+  saved: TaskMonitorFollowUp | undefined,
+  followUpId: string,
+  update: TaskMonitorFollowUpUpdate,
+  now: string,
+): FollowUpUpdateOutcome => {
+  if (!saved) {
+    return { status: 'refused', reason: `no follow-up "${followUpId}" is saved on the monitor` };
+  }
+  if (saved.state !== TaskMonitorFollowUpState.Open) {
+    return {
+      status: 'refused',
+      reason: `follow-up "${followUpId}" is ${saved.state}: the user resolved it, so it cannot be updated`,
+    };
+  }
+  if (saved.proposalId !== undefined) {
+    return {
+      status: 'refused',
+      reason: `follow-up "${followUpId}" points at pending proposal ${saved.proposalId}, so it cannot be updated`,
+    };
+  }
+
+  const updateIds = saved.updateIds ?? [];
+  if (updateIds.includes(update.updateId)) {
+    return { status: 'unchanged', followUp: saved };
+  }
+
+  const addedEvidence = saved.addedEvidence ?? [];
+  const evidenceIsNew = !addedEvidence.some((entry) => isDeepStrictEqual(entry, update.evidence));
+  const next: TaskMonitorFollowUp = {
+    ...saved,
+    summary: update.summary ?? saved.summary,
+    whyNotBlocking: update.whyNotBlocking ?? saved.whyNotBlocking,
+    settledBy: update.settledBy ?? saved.settledBy,
+    addedEvidence: evidenceIsNew ? [...addedEvidence, update.evidence] : addedEvidence,
+    updateIds: [...updateIds, update.updateId],
+    updatedAt: now,
+  };
+
+  return { status: 'updated', followUp: next };
+};
+
+class FollowUpUpdateRefusedError extends Error {}
 
 /** How often a definition write is reapplied when another writer got there first. */
 const MAX_DEFINITION_WRITE_ATTEMPTS = 5;
@@ -323,12 +397,38 @@ export class TaskMonitorStartRuntime {
   }
 
   public async completeMonitor(
-    command: TaskMonitorCompletionCommand,
+    monitor: TaskMonitorStartMonitor,
   ): Promise<TaskMonitorCompletionResult> {
-    const monitor = await this.readMonitor(command);
-    if (monitor.status !== WorkStatus.Completed) await this.persistCompletion({ monitor });
+    if (monitor.definition.executionPlan.some((node) => node.outcome)) {
+      throw new Error('A monitor with failed or blocked nodes cannot be completed.');
+    }
+    if (monitor.status !== WorkStatus.Completed) {
+      try {
+        await this.persistMonitorStatus({
+          monitor,
+          status: WorkStatus.Completed,
+          reason: 'Complete Task Monitor after every selected operation is satisfied.',
+          expectedMonitorExecutionPlan: monitor.definition.executionPlan,
+        });
+      } catch (error) {
+        if (!(error instanceof TaskMonitorCompletionPlanChangedError)) {
+          throw error;
+        }
+        this.dependencies.logger.info('task_monitor.completion.plan_changed', {
+          monitorId: monitor.id,
+        });
+        const latest = await this.readMonitor({
+          monitorId: monitor.id,
+          organizationId: monitor.organizationId,
+          projectId: monitor.projectId,
+        });
+        return latest.status === WorkStatus.Completed
+          ? { status: 'completed' }
+          : { status: 'plan-changed', monitor: latest };
+      }
+    }
     this.dependencies.logger.info('task_monitor.completion.completed', {
-      monitorId: command.monitorId,
+      monitorId: monitor.id,
       status: WorkStatus.Completed,
     });
     return { status: 'completed' };
@@ -595,10 +695,12 @@ export class TaskMonitorStartRuntime {
     monitor,
     status,
     reason,
+    expectedMonitorExecutionPlan,
   }: {
     monitor: TaskMonitorStartMonitor;
     status: TaskResponseDto['status'];
     reason: string;
+    expectedMonitorExecutionPlan?: UpdateTaskDto['expectedMonitorExecutionPlan'];
   }): Promise<TaskMonitorStartMonitor> {
     const token = await this.dependencies.authContext.getAccessToken();
     const response = await this.dependencies.fetchImpl(
@@ -612,9 +714,28 @@ export class TaskMonitorStartRuntime {
         body: JSON.stringify({
           status,
           reason,
-        }),
+          ...(expectedMonitorExecutionPlan === undefined ? {} : { expectedMonitorExecutionPlan }),
+        } satisfies UpdateTaskDto),
       },
     );
+    if (expectedMonitorExecutionPlan !== undefined && response.status === 409) {
+      const body: unknown = await response
+        .clone()
+        .json()
+        .catch((error: unknown) => {
+          this.dependencies.logger.debug('task_monitor.completion.conflict_response_invalid', {
+            monitorId: monitor.id,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        });
+      const conflict = z
+        .object({ code: z.literal('MONITOR_COMPLETION_PLAN_CHANGED') })
+        .safeParse(body);
+      if (conflict.success) {
+        throw new TaskMonitorCompletionPlanChangedError(conflict.data.code);
+      }
+    }
     await requireOk(response, `Task Monitor work-item ${status} update`);
     const mutation = parseTaskMonitorMutationResponse(await response.text());
     this.requireAppliedTaskMonitorMutation(
@@ -665,6 +786,83 @@ export class TaskMonitorStartRuntime {
       followUpId: followUp.id,
     });
     return findSaved(persisted.definition) ?? recorded;
+  }
+
+  /**
+   * Updates a saved follow-up and resolves once the API has confirmed it. A follow-up the user
+   * resolved, or one pointing at a pending proposal, is refused, including when that happens
+   * between this read and the save: the save then conflicts, the fresh read refuses, and the
+   * user's change stands. Replaying an applied update writes nothing.
+   */
+  public async updateFollowUp(
+    monitor: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
+    followUpId: string,
+    update: TaskMonitorFollowUpUpdate,
+  ): Promise<TaskMonitorFollowUpUpdateResult> {
+    const now = new Date().toISOString();
+    const find = (definition: TaskMonitorExecutionDefinition) =>
+      definition.followUps?.find((candidate) => candidate.id === followUpId);
+    const refuse = (reason: string): TaskMonitorFollowUpUpdateResult => {
+      this.dependencies.logger.warn('task_monitor.follow_up.update_refused', {
+        monitorId: monitor.id,
+        followUpId,
+        reason,
+      });
+      return { status: 'refused', reason };
+    };
+
+    const { monitor: current } = await this.readMonitorSnapshot({
+      organizationId: monitor.organizationId,
+      projectId: monitor.projectId,
+      monitorId: monitor.id,
+    });
+    const first = applyFollowUpUpdate(find(current.definition), followUpId, update, now);
+    if (first.status === 'refused') {
+      return refuse(first.reason);
+    }
+    if (first.status === 'unchanged') {
+      return first;
+    }
+
+    let updated: TaskMonitorFollowUp | undefined;
+    try {
+      await this.persistDefinition(
+        monitor,
+        (definition) => {
+          const outcome = applyFollowUpUpdate(find(definition), followUpId, update, now);
+          if (outcome.status === 'refused') {
+            throw new FollowUpUpdateRefusedError(outcome.reason);
+          }
+          updated = outcome.followUp;
+          if (outcome.status === 'unchanged') {
+            return definition;
+          }
+          return {
+            ...definition,
+            followUps: (definition.followUps ?? []).map((candidate) =>
+              candidate.id === followUpId ? outcome.followUp : candidate,
+            ),
+          };
+        },
+        'Update a Task Monitor follow-up with what the monitor found again.',
+      );
+    } catch (error) {
+      if (error instanceof FollowUpUpdateRefusedError) {
+        return refuse(error.message);
+      }
+      throw error;
+    }
+    if (!updated) {
+      throw new Error(`Task Monitor follow-up ${followUpId} update produced no follow-up.`);
+    }
+
+    this.dependencies.logger.info('task_monitor.follow_up.updated', {
+      monitorId: monitor.id,
+      followUpId,
+      updateId: update.updateId,
+      sourceTaskId: update.evidence.sourceTaskId,
+    });
+    return { status: 'updated', followUp: updated };
   }
 
   /**
@@ -733,6 +931,101 @@ export class TaskMonitorStartRuntime {
     );
   }
 
+  public persistNodeFailure(
+    monitor: TaskMonitorStartMonitor,
+    taskId: string,
+    reason: string,
+    /** SETUP_NEEDED records that the node could not run because what it needs isn't set up. */
+    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+  ): Promise<TaskMonitorStartMonitor> {
+    return this.persistDefinition(
+      monitor,
+      (current) => {
+        const cursor = current.executionPlan.findIndex((node) => node.taskId === taskId);
+        if (cursor < current.cursor) {
+          throw new Error('The node failure no longer matches the selected monitor node.');
+        }
+        return {
+          ...current,
+          cursor,
+          executionPlan: current.executionPlan.map((entry) =>
+            entry.taskId === taskId ? { ...entry, outcome: { status, reason } } : entry,
+          ),
+        };
+      },
+      status === 'SETUP_NEEDED'
+        ? 'Record that the selected monitor node needs setup.'
+        : 'Record the selected monitor node failure.',
+    );
+  }
+
+  public persistFailureProgress(
+    monitor: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
+    outcomes: ReadonlyMap<string, TaskMonitorNodeFailureOutcome>,
+    cursor: number,
+  ): Promise<TaskMonitorStartMonitor> {
+    return this.persistDefinition(
+      monitor,
+      (current) => ({
+        ...current,
+        cursor,
+        executionPlan: current.executionPlan.map((node) => {
+          const outcome = outcomes.get(node.taskId);
+          return outcome ? { ...node, outcome } : node;
+        }),
+      }),
+      'Advance the monitor past failed and blocked work.',
+    );
+  }
+
+  public retryFailedNode(
+    monitor: Pick<TaskMonitorStartMonitor, 'id' | 'organizationId' | 'projectId'>,
+    taskId: string,
+  ): Promise<TaskMonitorStartMonitor> {
+    return this.persistDefinition(
+      monitor,
+      (current) => {
+        const cursor = current.executionPlan.findIndex((node) => node.taskId === taskId);
+        const selected = current.executionPlan[cursor];
+        if (
+          current.cursor === cursor &&
+          selected &&
+          !selected.outcome &&
+          !selected.agentSessionId
+        ) {
+          return current;
+        }
+        if (
+          selected?.outcome?.status !== 'FAILED' ||
+          current.cursor !== current.executionPlan.length
+        ) {
+          throw new Error('The requested node is no longer failed in an exhausted monitor.');
+        }
+        this.dependencies.logger.info('task_monitor.node.retry', {
+          monitorId: monitor.id,
+          taskId,
+          reason: selected.outcome.reason,
+        });
+        return {
+          ...current,
+          cursor,
+          executionPlan: current.executionPlan.map((node) => {
+            if (node.taskId === taskId) {
+              const { outcome: _outcome, operationEvidence: _evidence, ...entry } = node;
+              return { ...entry, agentSessionId: null };
+            }
+            if (node.outcome?.status === 'BLOCKED' && node.outcome.failedTaskId === taskId) {
+              const { outcome: _outcome, ...entry } = node;
+              return entry;
+            }
+            return node;
+          }),
+        };
+      },
+      'Retry a failed monitor node at the user’s request.',
+    );
+  }
+
   public async persistCursor({
     monitor,
     cursor,
@@ -787,18 +1080,6 @@ export class TaskMonitorStartRuntime {
       },
       'Record the Coding Agent Session launched for the current Task Monitor entry.',
     );
-  }
-
-  public persistCompletion({
-    monitor,
-  }: {
-    monitor: TaskMonitorStartMonitor;
-  }): Promise<TaskMonitorStartMonitor> {
-    return this.persistMonitorStatus({
-      monitor,
-      status: WorkStatus.Completed,
-      reason: 'Complete Task Monitor after every selected operation is satisfied.',
-    });
   }
 
   public persistHalt({

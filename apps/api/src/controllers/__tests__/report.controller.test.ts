@@ -25,6 +25,7 @@ import {
   ReportController,
 } from '../report.controller';
 import { ReportService } from '../../services/reports/report.service';
+import { ChangeCommitRequestService } from '../../services/reports/change-commit-request.service';
 
 describe('ReportController', () => {
   let controller: ReportController;
@@ -247,11 +248,14 @@ describe('ReportController', () => {
       '1',
       ReportSortBy.CreatedAt,
       ReportSortOrder.Desc,
+      undefined,
+      '200',
     );
 
     expect(mockService.findAll).toHaveBeenCalledWith('org-1', {
       accessibleProjectIds: ['allowed-project'],
       limit: 1,
+      offset: 200,
       sortBy: ReportSortBy.CreatedAt,
       sortOrder: ReportSortOrder.Desc,
     });
@@ -355,6 +359,7 @@ describe('ProjectReportsController', () => {
           provide: ReportService,
           useValue: mockService,
         },
+        { provide: ChangeCommitRequestService, useValue: {} },
       ],
     }).compile();
 

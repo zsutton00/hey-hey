@@ -308,94 +308,101 @@ vi.mock("../../../data/hooks/useWorkItem", () => ({
   }),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypes: () => ({
-    workItemTypes: [
-      {
-        definition: {
-          key: "DIAGRAM",
-          name: "Diagram",
-          role: WorkItemTypeRole.ProjectInfo,
-          sections: [
-            {
-              key: "layout",
-              kind: "json",
-              schemaRef: "work-item-graph-layout.v1",
-            },
-          ],
-          statuses: legacyStatuses([]),
-          capabilities: {
-            graph: {
-              nodeChildType: "DIAGRAM_ELEMENT",
-              layout: {
-                sectionKey: "layout",
-                schemaRef: "work-item-graph-layout.v1",
-              },
-              layoutPreference: {
-                sectionKey: "layoutPreference",
-                schemaRef: "work-item-graph-layout-preference.v1",
-              },
-              readableRelationships: [],
-              editableRelationships: [],
-              rendererKey: "work-item-graph",
-              editorKey: "work-item-graph-editor",
-              supportedActions: [],
-            },
-          },
-        },
-        status: "ACTIVE",
-        projectId: "project-1",
-      },
-    ],
-    isLoading: false,
-    error: workItemRegistryError,
-  }),
-  useWorkItemTypeTrackingEligibility: () => ({
-    isAllowed: true,
-    isReady: true,
-    isLoading: false,
-    error: null,
-  }),
-  useWorkItemTypeByKey: (
-    _organizationId: string,
-    _projectId: string,
-    typeKey: string | undefined,
-  ) => ({
-    workItemTypeDefinition: workItemTypeMetadataAvailable
-      ? [
-          { key: "STANDARD", name: "Task", iconKey: "task" },
-          { key: "CONTRACT", name: "Contract", iconKey: "contract" },
-          {
-            key: "mockup",
-            name: "Mockup",
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: () => ({
+      workItemTypes: [
+        {
+          definition: {
+            key: "DIAGRAM",
+            name: "Diagram",
+            role: WorkItemTypeRole.ProjectInfo,
             sections: [
               {
-                key: "mockup",
-                label: "Mockup",
-                kind: "structured-mockup",
-                defaultSizeKey: "panel",
-                sizeProfiles: [
-                  {
-                    key: "panel",
-                    label: "Panel",
-                    breakpoints: [
-                      {
-                        minContainerWidth: 0,
-                        inline: { width: 400, height: 260 },
-                        page: { width: 800, height: 600 },
-                      },
-                    ],
-                  },
-                ],
+                key: "layout",
+                kind: "json",
+                schemaRef: "work-item-graph-layout.v1",
               },
             ],
+            statuses: legacyStatuses([]),
+            capabilities: {
+              graph: {
+                nodeChildType: "DIAGRAM_ELEMENT",
+                layout: {
+                  sectionKey: "layout",
+                  schemaRef: "work-item-graph-layout.v1",
+                },
+                layoutPreference: {
+                  sectionKey: "layoutPreference",
+                  schemaRef: "work-item-graph-layout-preference.v1",
+                },
+                readableRelationships: [],
+                editableRelationships: [],
+                rendererKey: "work-item-graph",
+                editorKey: "work-item-graph-editor",
+                supportedActions: [],
+              },
+            },
           },
-        ].find((definition) => definition.key === typeKey)
-      : undefined,
-    isLoading: false,
-    error: null,
-  }),
-}));
+          status: "ACTIVE",
+          projectId: "project-1",
+        },
+      ],
+      isLoading: false,
+      error: workItemRegistryError,
+    }),
+    useWorkItemTypeTrackingEligibility: () => ({
+      isAllowed: true,
+      isReady: true,
+      isLoading: false,
+      error: null,
+    }),
+    useWorkItemTypeByKey: (
+      _organizationId: string,
+      _projectId: string,
+      typeKey: string | undefined,
+    ) => ({
+      workItemTypeDefinition: workItemTypeMetadataAvailable
+        ? [
+            { key: "STANDARD", name: "Task", iconKey: "task" },
+            { key: "CONTRACT", name: "Contract", iconKey: "contract" },
+            {
+              key: "mockup",
+              name: "Mockup",
+              sections: [
+                {
+                  key: "mockup",
+                  label: "Mockup",
+                  kind: "structured-mockup",
+                  defaultSizeKey: "panel",
+                  sizeProfiles: [
+                    {
+                      key: "panel",
+                      label: "Panel",
+                      breakpoints: [
+                        {
+                          minContainerWidth: 0,
+                          inline: { width: 400, height: 260 },
+                          page: { width: 800, height: 600 },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ].find((definition) => definition.key === typeKey)
+        : undefined,
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock(
   "../../shared/WorkflowMentionInlineRenderer",
@@ -726,6 +733,29 @@ describe("ProposalGroupReview", () => {
       "declined-proposal",
       "Explain how to retry payment",
     );
+    await user.click(within(review).getByTestId("diagram-view-steps"));
+    const stepTitles = within(review).getAllByTestId("journey-step-title");
+    for (const name of ["Payment", "Cart"]) {
+      await user.click(stepTitles.find((t) => t.textContent === name)!);
+      const stepScreen = await screen.findByTestId("journey-step-screen");
+      expect(
+        await within(stepScreen).findByTestId(
+          "structured-mockup-section-renderer",
+        ),
+      ).toHaveAttribute("data-rendering-context", "page");
+      if (name === "Payment") {
+        expect(
+          within(stepScreen).getByTestId("journey-proposed-screen-review"),
+        ).toHaveAttribute("data-proposal-id", "payment-proposal");
+      }
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("journey-step-screen"),
+        ).not.toBeInTheDocument(),
+      );
+    }
+    await user.click(within(review).getByTestId("diagram-view-map"));
     expect(
       screen.queryByTestId("journey-review-send-feedback"),
     ).not.toBeInTheDocument();
@@ -735,10 +765,10 @@ describe("ProposalGroupReview", () => {
       "journey-member",
     ]);
     const flowCard = flatCards[0];
-    expect(within(flowCard).getByText(/links the screens above/)).toBeVisible();
+    expect(within(flowCard).getByText(/links the steps above/)).toBeVisible();
     expect(
       within(flowCard).getByTestId("proposal-group-member-type"),
-    ).toHaveTextContent("UX flow");
+    ).toHaveTextContent("User flow");
     expect(
       within(flowCard).getByTestId("proposal-group-member-approve"),
     ).toHaveTextContent("Approve flow");
@@ -1018,7 +1048,7 @@ describe("ProposalGroupReview", () => {
     },
   );
 
-  it("keeps the journey view for a UX_FLOW revision whose screens are already accepted", () => {
+  it("keeps the journey view, with every kind of step, for a user flow revision whose screens are already accepted", () => {
     const journey = member("journey-member", 0, {
       ...proposal(
         "journey-proposal",
@@ -1059,6 +1089,32 @@ describe("ProposalGroupReview", () => {
               },
             },
           },
+          {
+            op: "workItem.create",
+            ref: { refType: "temporary", tempId: "email" },
+            parent: { refType: "temporary", tempId: "journey" },
+            type: "DIAGRAM_ELEMENT",
+            name: "Receives receipt email",
+          },
+          {
+            op: "section.replace",
+            ref: { refType: "temporary", tempId: "email" },
+            key: "diagramElementMetadata",
+            content: { role: "GENERIC" },
+          },
+          {
+            op: "workItem.create",
+            ref: { refType: "temporary", tempId: "keep" },
+            parent: { refType: "temporary", tempId: "journey" },
+            type: "DIAGRAM_ELEMENT",
+            name: "Keep the order?",
+          },
+          {
+            op: "section.replace",
+            ref: { refType: "temporary", tempId: "keep" },
+            key: "diagramElementMetadata",
+            content: { role: "DECISION" },
+          },
         ],
       },
     });
@@ -1081,6 +1137,19 @@ describe("ProposalGroupReview", () => {
     expect(
       within(review).getByRole("button", { name: /View .* full size/ }),
     ).toBeInTheDocument();
+    const steps = within(review).getAllByTestId("user-flow-step-card");
+    expect(
+      steps.map((card) => [card.dataset.stepKind, card.textContent]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["decision", expect.stringContaining("Keep the order?")],
+        ["described", expect.stringContaining("Receives receipt email")],
+      ]),
+    );
+    expect(steps).toHaveLength(2);
+    expect(
+      within(review).queryAllByTestId("journey-proposed-screen-review"),
+    ).toHaveLength(0);
   });
 
   it("preserves API member order and renders mixed action content", () => {

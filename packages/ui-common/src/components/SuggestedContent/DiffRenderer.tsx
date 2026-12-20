@@ -84,7 +84,8 @@ interface UncontrolledDiffViewModeProps {
 }
 
 type DiffRendererViewModeProps =
-  ControlledDiffViewModeProps | UncontrolledDiffViewModeProps;
+  | ControlledDiffViewModeProps
+  | UncontrolledDiffViewModeProps;
 
 export type DiffRendererProps = DiffRendererBaseProps &
   DiffRendererViewModeProps;
@@ -939,6 +940,228 @@ const DiffSplitPane: React.FC<DiffSplitPaneProps> = ({
   );
 };
 
+type DiffLineBlock =
+  | { kind: "blank" }
+  | { kind: "text"; tokens: InlineDiffToken[] }
+  | { kind: "heading"; level: number; tokens: InlineDiffToken[] }
+  | {
+      kind: "list";
+      ordered: boolean;
+      items: { depth: number; number: number; tokens: InlineDiffToken[] }[];
+    };
+
+const splitTokensIntoLines = (
+  tokens: InlineDiffToken[],
+): InlineDiffToken[][] => {
+  const lines: InlineDiffToken[][] = [[]];
+
+  for (const token of tokens) {
+    const parts = token.text.split("\n");
+    parts.forEach((part, index) => {
+      if (index > 0) {
+        lines.push([]);
+      }
+      if (part) {
+        lines[lines.length - 1].push({ ...token, text: part });
+      }
+    });
+  }
+
+  return lines;
+};
+
+const stripLeadingText = (
+  tokens: InlineDiffToken[],
+  length: number,
+): InlineDiffToken[] => {
+  let remaining = length;
+  const result: InlineDiffToken[] = [];
+
+  for (const token of tokens) {
+    if (remaining >= token.text.length) {
+      remaining -= token.text.length;
+      continue;
+    }
+    result.push({ ...token, text: token.text.slice(remaining) });
+    remaining = 0;
+  }
+
+  return result;
+};
+
+const LIST_LINE_PATTERN = /^( *)([-*+]|(\d+)[.)])[ \t]+/;
+const HEADING_LINE_PATTERN = /^#{1,6}[ \t]+/;
+
+/**
+ * Group a word-diffed chunk into the same block structure Markdown shows for
+ * unchanged content, so changed list items and headings keep their markers.
+ * The markers come from the pane's own text, so each side shows its own.
+ */
+const buildDiffLineBlocks = (tokens: InlineDiffToken[]): DiffLineBlock[] => {
+  const blocks: DiffLineBlock[] = [];
+  let inFence = false;
+
+  for (const lineTokens of splitTokensIntoLines(tokens)) {
+    const text = lineTokens.map((token) => token.text).join("");
+
+    if (/^\s*(```|~~~)/.test(text)) {
+      inFence = !inFence;
+    }
+    if (inFence || !text.trim()) {
+      blocks.push(
+        text.trim() ? { kind: "text", tokens: lineTokens } : { kind: "blank" },
+      );
+      continue;
+    }
+
+    const listMatch = LIST_LINE_PATTERN.exec(text);
+    if (listMatch) {
+      const ordered = listMatch[3] !== undefined;
+      const item = {
+        depth: Math.floor(listMatch[1].length / 2),
+        number: ordered ? Number(listMatch[3]) : 0,
+        tokens: stripLeadingText(lineTokens, listMatch[0].length),
+      };
+      const previous = blocks[blocks.length - 1];
+      if (previous?.kind === "list" && previous.ordered === ordered) {
+        previous.items.push(item);
+      } else {
+        blocks.push({ kind: "list", ordered, items: [item] });
+      }
+      continue;
+    }
+
+    const headingMatch = HEADING_LINE_PATTERN.exec(text);
+    if (headingMatch) {
+      blocks.push({
+        kind: "heading",
+        level: headingMatch[0].trim().length,
+        tokens: stripLeadingText(lineTokens, headingMatch[0].length),
+      });
+      continue;
+    }
+
+    blocks.push({ kind: "text", tokens: lineTokens });
+  }
+
+  return blocks;
+};
+
+const HEADING_FONT_SIZES = [
+  "2rem",
+  "1.5rem",
+  "1.25rem",
+  "1.25em",
+  "1.1em",
+  "1em",
+];
+
+const renderDiffTokens = (
+  tokens: InlineDiffToken[],
+  theme: Theme,
+): React.ReactNode =>
+  tokens.map((token, tokenIndex) => {
+    if (token.type === "equal") {
+      return (
+        <React.Fragment key={tokenIndex}>
+          {renderInlineRichText(token.text, "equal")}
+        </React.Fragment>
+      );
+    }
+
+    const isInsert = token.type === "insert";
+    return (
+      <Box
+        key={tokenIndex}
+        component={isInsert ? "ins" : "del"}
+        sx={{
+          color: getDiffTextColor(
+            isInsert ? "insert" : "delete",
+            theme.palette.mode,
+          ),
+          textDecoration: isInsert ? "none" : "line-through",
+          ...(isInsert ? {} : removedFormulaSx),
+        }}
+      >
+        {renderInlineRichText(token.text, isInsert ? "insert" : "delete")}
+      </Box>
+    );
+  });
+
+interface WordDiffBlocksProps {
+  tokens: InlineDiffToken[];
+  theme: Theme;
+}
+
+/** Word-level diff of a replaced chunk, laid out like rendered Markdown. */
+const WordDiffBlocks: React.FC<WordDiffBlocksProps> = ({ tokens, theme }) => {
+  const blocks = buildDiffLineBlocks(tokens);
+
+  return (
+    <Box
+      sx={{
+        fontSize: "1.125rem",
+        lineHeight: 1.6,
+        overflowWrap: "anywhere",
+        mb: 1,
+        "&:last-child": { mb: 0 },
+      }}
+    >
+      {blocks.map((block, index) => {
+        const key = `block-${String(index)}`;
+
+        if (block.kind === "blank") {
+          return <Box key={key} sx={{ height: "0.5em" }} />;
+        }
+
+        if (block.kind === "heading") {
+          return (
+            <Box
+              key={key}
+              component={`h${String(block.level)}` as "h1"}
+              sx={{
+                fontSize: HEADING_FONT_SIZES[block.level - 1],
+                fontWeight: 600,
+                lineHeight: 1.2,
+                m: "0.5em 0",
+              }}
+            >
+              {renderDiffTokens(block.tokens, theme)}
+            </Box>
+          );
+        }
+
+        if (block.kind === "list") {
+          return (
+            <Box
+              key={key}
+              component={block.ordered ? "ol" : "ul"}
+              sx={{ pl: "1.5em", my: "0.5em" }}
+            >
+              {block.items.map((item, itemIndex) => (
+                <Box
+                  key={itemIndex}
+                  component="li"
+                  value={block.ordered ? item.number : undefined}
+                  sx={{ mb: "0.25em", ml: `${String(item.depth * 1.5)}em` }}
+                >
+                  {renderDiffTokens(item.tokens, theme)}
+                </Box>
+              ))}
+            </Box>
+          );
+        }
+
+        return (
+          <Box key={key} sx={{ whiteSpace: "pre-wrap" }}>
+            {renderDiffTokens(block.tokens, theme)}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+};
+
 interface MarkdownDiffSegmentsProps {
   segments: MarkdownDiffSegment[];
   markdownComponents?: Components;
@@ -996,46 +1219,7 @@ const MarkdownDiffSegments: React.FC<MarkdownDiffSegmentsProps> = ({
         }
 
         return (
-          <Box
-            key={key}
-            sx={{
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-              mb: 1,
-              "&:last-child": { mb: 0 },
-            }}
-          >
-            {segment.tokens.map((token, tokenIndex) => {
-              if (token.type === "equal") {
-                return (
-                  <React.Fragment key={tokenIndex}>
-                    {renderInlineRichText(token.text, "equal")}
-                  </React.Fragment>
-                );
-              }
-
-              const isInsert = token.type === "insert";
-              return (
-                <Box
-                  key={tokenIndex}
-                  component={isInsert ? "ins" : "del"}
-                  sx={{
-                    color: getDiffTextColor(
-                      isInsert ? "insert" : "delete",
-                      theme.palette.mode,
-                    ),
-                    textDecoration: isInsert ? "none" : "line-through",
-                    ...(isInsert ? {} : removedFormulaSx),
-                  }}
-                >
-                  {renderInlineRichText(
-                    token.text,
-                    isInsert ? "insert" : "delete",
-                  )}
-                </Box>
-              );
-            })}
-          </Box>
+          <WordDiffBlocks key={key} tokens={segment.tokens} theme={theme} />
         );
       })}
     </>

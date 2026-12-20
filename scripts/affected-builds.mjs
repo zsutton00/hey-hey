@@ -34,8 +34,27 @@ export const TARGETS = [
     ],
   },
   {
+    id: "help-site",
+    directory: "apps/help-site",
+    // Public Help is built from the API's Help Markdown with the API's parser,
+    // so editing an article must rebuild the UI image that serves /help/.
+    sourceInputs: [
+      "apps/api/content/help/",
+      "apps/api/src/services/help-content-source.ts",
+      "packages/ui-common/src/components/Help/helpFeatureFlags.ts",
+    ],
+    checks: ["pnpm --filter @hey-hey/help-site test"],
+  },
+  {
+    id: "blog",
+    directory: "apps/blog",
+    checks: ["pnpm --filter @hey-hey/blog test"],
+  },
+  {
     id: "ui",
     directory: "apps/ui",
+    // The UI image packages and serves the public Help and blog builds.
+    sourceDependencies: ["help-site", "blog"],
     checks: ["pnpm --filter hey-hey type-check", "pnpm --filter hey-hey test"],
     image: "ui-service",
   },
@@ -69,6 +88,14 @@ const DOCUMENTATION = [/^docs\//, /^[^/]+\.md$/, /^LICENSE$/];
 
 const ownerOf = (file) =>
   TARGETS.find(({ directory }) => file.startsWith(`${directory}/`));
+
+// Targets that read a file outside their own directory.
+const readersOf = (file) =>
+  TARGETS.filter(({ sourceInputs = [] }) =>
+    sourceInputs.some((input) =>
+      input.endsWith("/") ? file.startsWith(input) : file === input,
+    ),
+  );
 
 // target id -> ids of targets whose manifests depend on it (workspace:*).
 export const readDependents = (root = checkoutRoot) => {
@@ -117,6 +144,7 @@ export const selectAffected = (changedFiles, dependents = readDependents()) => {
   };
 
   for (const file of changedFiles) {
+    for (const { id } of readersOf(file)) selectWithDependents(id);
     const owner = ownerOf(file);
     if (owner?.id === "openapi") {
       everything = true;

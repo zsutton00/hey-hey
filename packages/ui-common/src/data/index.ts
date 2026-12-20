@@ -8,10 +8,7 @@ export * from "./hooks/useAccountDefaultOrganization";
 export { isInitiative, isTask } from "./collections/workItems";
 export type { WorkItemResponseDto } from "./collections/workItems";
 export * from "./featureReferenceIndex";
-export {
-  workItemReferencesRead,
-  WORK_ITEM_REFERENCE_CACHE_AGE_MS,
-} from "./collections/workItemReferences";
+export { workItemReferencesRead } from "./collections/workItemReferences";
 export type {
   WorkItemReferenceDto,
   WorkItemReferenceScope,
@@ -22,6 +19,7 @@ export {
   invalidateProjectWorkItemQueries,
 } from "./query/dataLayerInvalidation";
 export { GraphQLProvider } from "./graphql/GraphQLProvider";
+export { serviceTestingRelationshipKeys } from "./collections/services";
 export { DataHooksProvider } from "./DataHooksProvider";
 export {
   buildCrossProjectActivityRequest,
@@ -159,6 +157,10 @@ export {
   useWorkItemTypeCascadeImpact,
 } from "./hooks/useWorkItemTypeLifecycle";
 export { useWorkItemTypeCanonicalComparison } from "./hooks/useWorkItemTypeCanonicalComparison";
+export {
+  useTestRunServiceNeedsReader,
+  type TestRunServiceNeeds,
+} from "./hooks/useTestRunServiceNeeds";
 
 // Export WebSocket debug utilities
 export { useWebSocketDebug, useWebSocketDebugger } from "./websockets/debug";
@@ -218,8 +220,8 @@ export * from "./hooks/useProviderSessionTranscript";
 export { evalRunStatusLabel } from "./evalRunStatusLabel";
 export * from "./hooks/useProjectChanges";
 export * from "./hooks/useProjectChangePlaces";
-export * from "./hooks/useProjectChangeCommitTargets";
-export * from "./hooks/useProjectChangeCommitOutcome";
+export * from "./hooks/useProjectChangeCommitPlaces";
+export * from "./hooks/useProjectChangeCommitRequests";
 export * from "./hooks/useRecordedEdit";
 export {
   useVisualArtifacts,
@@ -227,3 +229,6 @@ export {
 } from "./hooks/useVisualArtifacts";
 
 export { openItemsApiKey } from "./openItemsMapping";
+export { useWorkItemPage, useVisualChildren } from "./hooks/useWorkItemPage";
+export { useRelatedWorkItemRecords } from "./hooks/useRelatedWorkItemRecords";
+export type { WorkItemPageParent } from "./collections/workItemPage";

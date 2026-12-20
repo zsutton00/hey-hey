@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import { Link as RouterLink } from "react-router-dom";
-import { useWorkItemTypes } from "@hey-hey/ui-common/data";
+import { useWorkItemTypeDefinitions } from "@hey-hey/ui-common/data";
 import {
   useProjectCapabilities,
   useUserIdentity,
@@ -95,9 +95,12 @@ export const WorkItemTypesList: React.FC<WorkItemTypesListProps> = ({
     projectId,
   );
   const [showArchived, setShowArchived] = React.useState(false);
-  const { workItemTypes, isLoading, error } = useWorkItemTypes(currentOrgId, {
-    projectId,
-  });
+  const { workItemTypes, isLoading, error } = useWorkItemTypeDefinitions(
+    currentOrgId,
+    {
+      projectId,
+    },
+  );
   const hasProjectContext = Boolean(currentOrgId && projectId.trim());
   const visibleProjectTypes = getProjectWorkItemTypes(
     workItemTypes,

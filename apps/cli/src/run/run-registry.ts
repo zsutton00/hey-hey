@@ -1,3 +1,6 @@
+import { TEST_SETUP_REQUEST_PREFIX } from '../agents/test-setup/test-setup';
+import { TOOL_QUESTION_PREFIX } from './tool-question';
+import type { QuestionAcceptance, QuestionAnswerInput } from './pending-question-store';
 import type { TaskMonitorServiceScopeAdmission } from '../server/task-monitor-service-scope-admission';
 import { DeterministicE2EEvidence } from './runners/deterministic-e2e-evidence';
 /**
@@ -48,12 +51,7 @@ export type PermissionDecisionDeliveryOutcome =
  * - `dropped` — the Run or a question-capable runner was not available.
  * - `failed` — the runner threw while delivering the answer.
  */
-export type QuestionAnswerDeliveryOutcome =
-  | { outcome: 'delivered' }
-  | { outcome: 'duplicate' }
-  | { outcome: 'stale'; reason: string }
-  | { outcome: 'dropped'; reason: string }
-  | { outcome: 'failed'; reason: string };
+export type QuestionAnswerDeliveryOutcome = QuestionAcceptance;
 
 export type PermissionDecisionOwner =
   | { kind: 'service_scope' }
@@ -383,13 +381,20 @@ export class RunRegistry {
    * Deliver a user's answers to the Run's waiting `AskUserQuestion` call, then
    * publish the resumed phase through the Run.
    */
-  public submitQuestionAnswer(
+  public async submitQuestionAnswer(
     runId: string,
-    input: { requestId: string; idempotencyToken: string; answers: Record<string, string> },
-  ): QuestionAnswerDeliveryOutcome {
+    input: QuestionAnswerInput,
+  ): Promise<QuestionAnswerDeliveryOutcome> {
     const run = this.runs.get(runId);
     if (!run) {
       return { outcome: 'dropped', reason: 'no_run_registered' };
+    }
+    // Hey Hey's own question cards do not pause a turn: their answer starts the next one.
+    if (input.requestId.startsWith(TEST_SETUP_REQUEST_PREFIX)) {
+      return run.answerRequirementTestSetup(input);
+    }
+    if (input.requestId.startsWith(TOOL_QUESTION_PREFIX)) {
+      return run.toolQuestion.accept(run, input);
     }
     const runner = run.runner;
     if (!runner?.submitQuestionAnswer) {

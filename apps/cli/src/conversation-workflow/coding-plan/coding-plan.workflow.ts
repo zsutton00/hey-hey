@@ -11,17 +11,24 @@ import { assign } from 'xstate';
 import { z } from 'zod';
 
 import { FEATURE_SYNC_ACTIONS } from '../../agents/feature-sync/submission-tools';
-import { parseImplementationReadinessDisposition } from '../../agents/implementation-readiness/readiness-disposition';
-import { CodingPlanVersionApprovalSchema } from '../../generated/coding-plan.schemas';
+import {
+  parseImplementationReadinessDisposition,
+  resolveDispositionForRun,
+} from '../../agents/implementation-readiness/readiness-disposition';
+import {
+  CodingPlanVersionApprovalSchema,
+  ImplementationReadinessDismissWorkflowAnswerSchema,
+} from '../../generated/coding-plan.schemas';
 import { featureSyncDiscrepancySchema } from '../../server/conversation-dispatch/trigger-payload-schemas';
 import type { LocalImplementPromptPayload } from '../../shared/agent-bridge-contract/runtime-types';
 import {
   conversationWorkflowSetup,
+  type ConversationWorkflowDecisionAnswer,
   type ConversationWorkflowDefinition,
   type ConversationWorkflowReferences,
   type ConversationWorkflowTurnRequest,
 } from '../definition';
-import type { ConversationWorkflowEvent } from '../events';
+import { type ConversationWorkflowEvent, READINESS_DISMISS_ACTION } from '../events';
 
 /**
  * Step names. The planner step keeps the review node id the approval control
@@ -39,19 +46,89 @@ export const CODING_PLAN_STEPS = {
 
 const APPROVED = 'APPROVED';
 
-const readinessReviewNotice = (event: TurnOutcome): string => {
-  const { finding } = parseImplementationReadinessDisposition(
+const STALE_DISMISS_NOTICE =
+  'This dismissal was not applied because it is for an earlier readiness finding. ' +
+  'Review the latest finding and dismiss it there.';
+
+/** The REVIEW_REQUIRED finding a task check reported; the card shows it. */
+const outcomeReviewDisposition = (event: TurnOutcome): ImplementationReadinessDisposition => {
+  const disposition = parseImplementationReadinessDisposition(
     event.result?.payload?.['disposition'],
   );
-  if (!finding) {
-    throw new Error('A readiness review requires a finding.');
+  if (disposition.state !== 'REVIEW_REQUIRED' || !disposition.finding) {
+    throw new Error('A readiness review requires a REVIEW_REQUIRED finding.');
   }
 
-  const decision =
-    'userRequest' in finding
-      ? [finding.problem, finding.userRequest]
-      : [finding.unresolvedDecision, finding.answerKind];
-  return [...decision, 'Reply here to clarify and the task check will run again.'].join('\n\n');
+  return disposition;
+};
+
+/** Which card is open: its Run and source revision. The finding itself stays on the Run. */
+const shownCardReference = (disposition: ImplementationReadinessDisposition): string =>
+  JSON.stringify({
+    runId: disposition.sourceSnapshot.runId,
+    sourceRevision: disposition.sourceSnapshot.sourceRevision,
+  });
+
+/**
+ * The finding on the open card, as the Run records it at delivery. It is the
+ * shown one only while it is still awaiting review for the card's revision.
+ */
+const shownReviewDisposition = ({
+  context,
+  event,
+}: {
+  context: CodingPlanReferences;
+  event: CodingPlanEvent;
+}): ImplementationReadinessDisposition | null => {
+  const card = context['readinessCard'];
+  if (event.type !== 'review_answer' || !event.readinessOnRun || !card) {
+    return null;
+  }
+  const onRun = event.readinessOnRun;
+  const matchesCard = onRun.state === 'REVIEW_REQUIRED' && shownCardReference(onRun) === card;
+
+  return matchesCard ? onRun : null;
+};
+
+const isReadinessDismiss = ({ event }: { event: CodingPlanEvent }): boolean =>
+  event.type === 'review_answer' && event.action === READINESS_DISMISS_ACTION;
+
+/** A confirmed Dismiss names the Run and source revision of the finding on the card. */
+const dismissMatchesShownFinding = (input: {
+  context: CodingPlanReferences;
+  event: CodingPlanEvent;
+}): boolean => {
+  const { event } = input;
+  if (!isReadinessDismiss({ event }) || event.type !== 'review_answer') {
+    return false;
+  }
+  const answer = ImplementationReadinessDismissWorkflowAnswerSchema.safeParse({
+    action: event.action,
+    payload: event.payload,
+  });
+  const shown = shownReviewDisposition(input);
+  if (!answer.success || !shown) {
+    return false;
+  }
+  const { runId, sourceRevision } = shown.sourceSnapshot;
+
+  return (
+    answer.data.payload.runId === runId && answer.data.payload.sourceRevision === sourceRevision
+  );
+};
+
+/** The shown finding, dismissed for its own Run and source revision. */
+const dismissedDisposition = (
+  input: { context: CodingPlanReferences; event: CodingPlanEvent },
+  resolvedAt: string,
+): ImplementationReadinessDisposition => {
+  const shown = shownReviewDisposition(input);
+  if (!shown) {
+    throw new Error('The readiness Dismiss no longer matches the open card.');
+  }
+  const { runId, sourceRevision } = shown.sourceSnapshot;
+
+  return resolveDispositionForRun(shown, runId, sourceRevision, resolvedAt);
 };
 const APPROVAL_WITHOUT_PLAN_NOTICE =
   'This approval could not start implementation because it did not name the reviewed plan. ' +
@@ -220,8 +297,26 @@ const approvalNamesReviewedPlan = ({ event }: { event: CodingPlanEvent }): boole
  * checked again. While planning, replies go to the planner and never approve.
  * Only an accepted approval of the current plan starts Implement, in this Run.
  */
+type CodingPlanStep = (typeof CODING_PLAN_STEPS)[keyof typeof CODING_PLAN_STEPS];
+
+/**
+ * Every step that takes a reply takes a decision report answer as the same
+ * plain-text reply the report always sent; Feature Sync's agent decides what
+ * it means.
+ */
+const CODING_PLAN_DECISION_ANSWERS = {
+  [CODING_PLAN_STEPS.STARTING]: 'notAnswerable',
+  [CODING_PLAN_STEPS.ANALYZE]: 'asChatReply',
+  [CODING_PLAN_STEPS.ITERATE]: 'asChatReply',
+  [CODING_PLAN_STEPS.READINESS_REVIEW]: 'asChatReply',
+  [CODING_PLAN_STEPS.PLANNER]: 'asChatReply',
+  [CODING_PLAN_STEPS.IMPLEMENT]: 'asChatReply',
+  [CODING_PLAN_STEPS.FINISHED]: 'notAnswerable',
+} as const satisfies Record<CodingPlanStep, ConversationWorkflowDecisionAnswer>;
+
 export const codingPlanWorkflow: ConversationWorkflowDefinition = {
   workflowType: WorkflowName.FeatureSync,
+  decisionAnswers: CODING_PLAN_DECISION_ANSWERS,
   // Before the approval is accepted, the Run takes the plan's Services and the chosen runtime.
   approvalHandoff: (event, next) => {
     if (
@@ -289,10 +384,21 @@ export const codingPlanWorkflow: ConversationWorkflowDefinition = {
             {
               guard: isOutcome(FEATURE_SYNC_ACTIONS.READINESS_REVIEW_REQUIRED),
               target: CODING_PLAN_STEPS.READINESS_REVIEW,
-              actions: {
-                type: 'postNotice',
-                params: ({ event }) => ({ text: readinessReviewNotice(event) }),
-              },
+              actions: [
+                // Only which card is open is kept; the Run records the finding.
+                assign(({ event }) => ({
+                  readinessCard: shownCardReference(outcomeReviewDisposition(event as TurnOutcome)),
+                })),
+                {
+                  type: 'postNotice',
+                  params: ({ event }: { event: CodingPlanEvent }) => ({
+                    implementationReadinessReview: {
+                      disposition: outcomeReviewDisposition(event as TurnOutcome),
+                      step: CODING_PLAN_STEPS.READINESS_REVIEW,
+                    },
+                  }),
+                },
+              ],
             },
             {
               guard: isOutcome(FEATURE_SYNC_ACTIONS.DISCREPANCY),
@@ -335,20 +441,54 @@ export const codingPlanWorkflow: ConversationWorkflowDefinition = {
         },
       },
 
-      // A reply is the clarification: the task check runs again with it.
+      // A reply is the clarification: the task check runs again with it. A confirmed
+      // Dismiss of the finding on the card settles readiness and starts planning.
       [CODING_PLAN_STEPS.READINESS_REVIEW]: {
         on: {
           text_reply: {
             target: CODING_PLAN_STEPS.ANALYZE,
-            actions: {
-              type: 'requestTurn',
-              params: ({ context, event }) =>
-                analyzeTurn(
-                  requireTaskId(context),
-                  event.type === 'text_reply' ? event.text : undefined,
-                ),
-            },
+            actions: [
+              assign({ readinessCard: '' }),
+              {
+                type: 'requestTurn',
+                params: ({
+                  context,
+                  event,
+                }: {
+                  context: CodingPlanReferences;
+                  event: CodingPlanEvent;
+                }) =>
+                  analyzeTurn(
+                    requireTaskId(context),
+                    event.type === 'text_reply' ? event.text : undefined,
+                  ),
+              },
+            ],
           },
+          review_answer: [
+            {
+              guard: dismissMatchesShownFinding,
+              target: CODING_PLAN_STEPS.PLANNER,
+              actions: [
+                // The planner Turn records DISMISSED on the Run before it is admitted.
+                {
+                  type: 'requestTurn',
+                  params: (input: { context: CodingPlanReferences; event: CodingPlanEvent }) =>
+                    plannerTurn(input.context, {
+                      implementationReadiness: dismissedDisposition(
+                        input,
+                        new Date().toISOString(),
+                      ),
+                    }),
+                },
+                assign({ readinessCard: '' }),
+              ],
+            },
+            {
+              guard: isReadinessDismiss,
+              actions: { type: 'postNotice', params: { text: STALE_DISMISS_NOTICE } },
+            },
+          ],
         },
       },
 

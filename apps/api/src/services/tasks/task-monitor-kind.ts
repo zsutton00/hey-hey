@@ -1,12 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
 import { BadRequestException, Logger } from '@nestjs/common';
+import { WorkStatus } from '@hey-hey/contracts/api/models';
 import type {
   TaskMonitorExecutionDefinition,
   WorkItemTypeMonitorKind,
 } from '@hey-hey/contracts/api/models';
 import { assertTaskMonitorFollowUpsPreserved } from './task-monitor-follow-ups';
 import { validateTaskMonitorExecutionDefinitionContent } from './task-monitor-execution-definition.validator';
-import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
+import {
+  monitorNodeLaunchIssues,
+  monitorOperationPolicyIssues,
+  monitorSetupSettingUnavailableReason,
+} from '@hey-hey/contracts/monitor-kind-policy';
 
 const logger = new Logger('TaskMonitorKind');
 
@@ -34,8 +39,9 @@ export function monitorKindByKey(
 /**
  * The effective kinds of a TASK_MONITOR definition. A definition that declares
  * no kinds takes the canonical TASK_MONITOR kinds. Each declared kind that
- * omits a policy takes it from the canonical `task` kind. Explicitly declared
- * kinds, restrictions and policies are kept exactly as declared.
+ * omits a policy, setup list or display takes it from the canonical `task`
+ * kind. Explicitly declared kinds, restrictions and policies are kept exactly
+ * as declared.
  */
 export function resolveMonitorKindsCompatibility(
   declared: readonly WorkItemTypeMonitorKind[] | undefined,
@@ -66,6 +72,20 @@ export function resolveMonitorKindsCompatibility(
       if (resolved[field] === undefined && policySource[field] !== undefined) {
         Object.assign(resolved, { [field]: policySource[field] });
       }
+    }
+    resolved.allowAddingAfterStart ??=
+      policySource.allowAddingAfterStart ?? false;
+    if (resolved.display === undefined && policySource.display !== undefined) {
+      resolved.display = policySource.display;
+    }
+    if (
+      resolved.setupSettings === undefined &&
+      policySource.setupSettings !== undefined
+    ) {
+      resolved.setupSettings = policySource.setupSettings.filter(
+        ({ setting }) =>
+          monitorSetupSettingUnavailableReason(resolved, setting) === undefined,
+      );
     }
     return resolved;
   });
@@ -135,6 +155,7 @@ export function taskMonitorKindIssues(
   definition: TaskMonitorExecutionDefinition,
   kind: WorkItemTypeMonitorKind,
   nodeTypesByTaskId: ReadonlyMap<string, string>,
+  roleByTypeKey: ReadonlyMap<string, string> = new Map(),
 ): string[] {
   const issues: string[] = [];
 
@@ -147,27 +168,18 @@ export function taskMonitorKindIssues(
         `${nodeLabel} does not identify a work item in this project, so its type cannot be checked against the "${kind.key}" monitor kind`,
       );
     } else if (!kind.allowedNodeTypes.includes(nodeType)) {
+      const role = roleByTypeKey.get(nodeType);
+      const roleNote = role === undefined ? '' : ` (role ${role})`;
       issues.push(
-        `${nodeLabel} has work-item type "${nodeType}", which the "${kind.key}" monitor kind does not allow (allowed: ${kind.allowedNodeTypes.join(', ')})`,
+        `${nodeLabel} has work-item type "${nodeType}"${roleNote}, which the "${kind.key}" monitor kind does not allow (allowed: ${kind.allowedNodeTypes.join(', ')})`,
       );
     }
 
-    const launch = node.launchConfiguration;
-    const launchChecks = [
-      ['launch method', launch.method, kind.allowedLaunchMethods],
-      ['runtime provider', launch.provider, kind.allowedRuntimeProviders],
-      [
-        'reasoning effort',
-        launch.reasoningEffort,
-        kind.allowedReasoningEfforts,
-      ],
-    ] as const;
-    for (const [what, value, allowed] of launchChecks) {
-      if (!(allowed as readonly string[]).includes(value)) {
-        issues.push(
-          `${nodeLabel} uses ${what} "${value}", which the "${kind.key}" monitor kind does not allow (allowed: ${allowed.join(', ')})`,
-        );
-      }
+    for (const issue of monitorNodeLaunchIssues(
+      kind,
+      node.launchConfiguration,
+    )) {
+      issues.push(`${nodeLabel} ${issue}`);
     }
   });
 
@@ -218,8 +230,11 @@ export async function assertTaskMonitorMatchesKind(params: {
   projectId: string;
   monitorId?: string;
   kinds: readonly WorkItemTypeMonitorKind[] | undefined;
+  /** Project-effective role of each type key, named in node-type rejections. */
+  roleByTypeKey?: ReadonlyMap<string, string>;
   executionDefinitionContent: unknown;
   storedExecutionDefinitionContent?: unknown;
+  storedStatus?: string;
 }): Promise<void> {
   if (params.executionDefinitionContent === undefined) {
     return;
@@ -289,6 +304,54 @@ export async function assertTaskMonitorMatchesKind(params: {
     return;
   }
 
+  if (stored?.success) {
+    const previous = stored.value;
+    const next = parsed.value;
+    const previousIds = new Set(
+      previous.executionPlan.map((node) => node.taskId),
+    );
+    const hasAdditions = next.executionPlan.some(
+      (node) => !previousIds.has(node.taskId),
+    );
+    if (hasAdditions) {
+      const beforeStart =
+        params.storedStatus === WorkStatus.Backlog &&
+        !previous.executionPlan.some((node) => node.agentSessionId);
+      const allowsDuringRun =
+        kind.allowAddingAfterStart === true &&
+        (params.storedStatus === WorkStatus.Active ||
+          params.storedStatus === WorkStatus.OnHold);
+      if (!beforeStart && !allowsDuringRun) {
+        rejectMonitor('Items cannot be added at this stage of the monitor.', {
+          ...context,
+          code: 'MONITOR_ADD_NOT_ALLOWED',
+          kind: kind.key,
+          status: params.storedStatus,
+        });
+      }
+
+      const { executionPlan, ...state } = next;
+      const expected = {
+        ...state,
+        executionPlan: executionPlan.slice(0, previous.executionPlan.length),
+      };
+      const appended = executionPlan.slice(previous.executionPlan.length);
+      if (
+        !isDeepStrictEqual(previous, expected) ||
+        appended.some((node) => node.agentSessionId || node.operationEvidence)
+      ) {
+        rejectMonitor(
+          'New items must be appended without changing existing monitor state.',
+          {
+            ...context,
+            code: 'MONITOR_APPEND_CHANGED_EXISTING_STATE',
+            kind: kind.key,
+          },
+        );
+      }
+    }
+  }
+
   assertMonitorKindRunnable(kind, context);
 
   const taskIds = parsed.value.executionPlan.map((node) => node.taskId);
@@ -302,7 +365,12 @@ export async function assertTaskMonitorMatchesKind(params: {
   });
   const nodeTypesByTaskId = new Map(nodes.map((node) => [node.id, node.type]));
 
-  const issues = taskMonitorKindIssues(parsed.value, kind, nodeTypesByTaskId);
+  const issues = taskMonitorKindIssues(
+    parsed.value,
+    kind,
+    nodeTypesByTaskId,
+    params.roleByTypeKey,
+  );
   if (issues.length === 0) {
     return;
   }

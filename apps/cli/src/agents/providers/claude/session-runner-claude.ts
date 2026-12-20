@@ -70,7 +70,10 @@ import { buildPlatformMcpProxyMcpConfig } from '../../platform-mcp-proxy/mcp-con
 import type { LocalAgentEndpoint } from '../../../server/local-base-url';
 import type { SubmissionToolRegistry } from '../../submission-tools/registry';
 import type { ProviderPhase } from '../../../run/types';
-import { buildSubmissionToolsMcpConfig } from '../../submission-tools/mcp-config';
+import {
+  buildSubmissionToolsMcpConfig,
+  longestSubmissionToolDurationMs,
+} from '../../submission-tools/mcp-config';
 import { buildPlatformSystemPrompt } from '../../prompts/common';
 import {
   readSessionStartContext,
@@ -1437,6 +1440,13 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           }
 
           if (eventType === 'system' && readTrimmed(eventRecord['subtype']) === 'init') {
+            requestContext.log(this.logger, 'info', 'local.runner.claude.session.initialized', {
+              runId,
+              sessionId: session.agentic_session_id,
+              providerSessionId: eventSessionId,
+              providerCwd: readTrimmed(eventRecord['cwd']),
+              turnCwd: runCwd,
+            });
             requestContext.log(this.logger, 'info', 'local.runner.claude.tool_search.init_diff', {
               runId,
               sessionId: session.agentic_session_id,
@@ -1850,6 +1860,13 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       );
 
       this.inertExecution = session.inert === true;
+      const leanMode =
+        Boolean(promptDeclarations?.leanRuntimeProfile) || mcpToolUseCase === 'test_runner';
+      if (leanMode && (!platformMcpProxyMount || !this.localAgentEndpoint.get())) {
+        throw new Error(
+          'Lean mode requires the scoped platform MCP proxy to expose only the declared tools.',
+        );
+      }
       if (session.inert && (!platformMcpProxyMount || !this.localAgentEndpoint.get())) {
         throw new Error('Inert execution requires the scoped platform MCP proxy.');
       }
@@ -1857,6 +1874,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       let allowedTools: string[] | undefined;
       let platformAllowedTools: readonly string[] | undefined;
       let activeSubmissionToolNames: readonly string[] | undefined;
+      let mcpToolTimeoutMs: number | null = null;
       let browserAllowedTools: readonly string[] | undefined;
       const researchBuiltinTools = repositoryResearch
         ? resolveClaudeRepositoryResearchTools(repositoryResearch.delegation)
@@ -1928,7 +1946,9 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       }
 
       if (!hasExistingSession) {
-        if (!session.inert && !canResumeFromPersisted) {
+        if (leanMode) {
+          this.mintedUserMcpConfig = null;
+        } else if (!session.inert && !canResumeFromPersisted) {
           this.mintedUserMcpConfig = await loadClaudeUserMcpConfig(this.logger);
         }
         if (
@@ -1962,6 +1982,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           allowedTools = [...(allowedTools ?? []), ...submissionConfig.allowedTools];
           activeSubmissionToolNames =
             runRegistration.activeToolNames ?? runRegistration.tools.map((tool) => tool.name);
+          mcpToolTimeoutMs = longestSubmissionToolDurationMs(runRegistration.tools);
           requestContext.log(
             this.logger,
             'debug',
@@ -1971,6 +1992,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               sessionId: session.agentic_session_id,
               toolCount: runRegistration.tools.length,
               allowedTools: submissionConfig.allowedTools,
+              mcpToolTimeoutMs,
             },
           );
         } else if (runRegistration && cliBaseUrl === null) {
@@ -2102,6 +2124,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       // or empty ontology. Held for the next phase's prompt builder to consume.
       if (
         !hasExistingSession &&
+        !promptDeclarations?.leanRuntimeProfile &&
         this.oauthClient &&
         mcpToolUseCase !== 'project_report' &&
         mcpToolUseCase !== 'release_notes'
@@ -2138,7 +2161,9 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               productDevelopment: sessionStartContext.productDevelopment,
             },
           )
-        : null;
+        : !hasExistingSession
+          ? promptDeclarations?.leanRuntimeProfile?.systemInstructions
+          : null;
       const freshPlatformPromptDelivery = platformSystemPrompt
         ? composeFreshPlatformPromptDelivery({
             mode: resolveProviderPlatformPromptDeliveryMode('claude', replaceProviderSystemPrompt),
@@ -2198,7 +2223,9 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
             ...(canResumeFromPersisted && persistedProviderSessionId
               ? { resumeSessionId: persistedProviderSessionId }
               : {}),
+            ...(leanMode ? { strictMcpConfig: true } : {}),
             ...(mcpServers ? { mcpServers } : {}),
+            ...(mcpToolTimeoutMs === null ? {} : { mcpToolTimeoutMs }),
             ...(allowedTools ? { allowedTools } : {}),
             ...(resolvedBuiltins === undefined ? {} : { builtinTools: resolvedBuiltins }),
             ...((model ?? session.model) ? { model: (model ?? session.model) as string } : {}),
@@ -2507,6 +2534,8 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
   }
 
   public async resumeSession({
+    promptDeclarations,
+    replaceProviderSystemPrompt,
     reportingRepair,
     session,
     prompt,
@@ -2592,10 +2621,11 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       prompt: hasUserPrompt ? prompt! : DEFAULT_RESUME_PROMPT,
       // A cold resume launches a new Claude process, which needs the original
       // handler's replacement policy again; warm resumes reuse the process.
-      ...(session.promptType === researchHandler.promptType &&
-      researchHandler.replaceProviderSystemPrompt
-        ? { replaceProviderSystemPrompt: true }
-        : {}),
+      ...(promptDeclarations ? { promptDeclarations } : {}),
+      replaceProviderSystemPrompt:
+        replaceProviderSystemPrompt ??
+        (session.promptType === researchHandler.promptType &&
+          researchHandler.replaceProviderSystemPrompt === true),
       // A warm resume keeps the process it was minted with and ignores the
       // tool surface below. A cold resume starts a new process and builds the
       // surface again, so the handler's restrictions must be forwarded or the

@@ -1,5 +1,9 @@
 import { parseEffectiveWorkItemTypeDefinition } from '../../prompts/work-item-type-registry';
-import { monitorOperationPolicyIssues } from '@hey-hey/contracts/monitor-kind-policy';
+import {
+  monitorHasCoordinatorRuntimeSettings,
+  monitorNodeLaunchIssues,
+  monitorOperationPolicyIssues,
+} from '@hey-hey/contracts/monitor-kind-policy';
 import { z } from 'zod';
 import {
   type TaskMonitorLaunchConfig,
@@ -11,6 +15,7 @@ import type { TaskMonitorPlanGuidance } from '@hey-hey/contracts/agent-bridge';
 import { taskMonitorConversationWorkflow } from '../../../commands/agent-session-starter';
 import {
   isDeliveredStatus,
+  isSettledForRun,
   resolveCompletionStatus,
   workItemTypeStatusesEnvelopeSchema,
 } from '../task-finished-status';
@@ -57,18 +62,34 @@ export type TaskMonitorAcceptanceResult =
   | { readonly accepted: true }
   | { readonly accepted: false; readonly reason: string };
 
-/** What direct acceptance hands the monitor: accept the node, or fail it with a reason. */
+/**
+ * What direct acceptance hands the monitor: accept the node, or record it as failed or needing
+ * setup with a reason. Neither of the latter is done.
+ */
 export type TaskMonitorDirectVerdict =
   | { readonly accept: true }
-  | { readonly accept: false; readonly reason: string };
+  | {
+      readonly accept: false;
+      readonly outcome: 'FAILED' | 'SETUP_NEEDED';
+      readonly reason: string;
+    };
 
 /** A kind whose every policy is declared and whose policies form a supported combination. */
 export type TaskMonitorKindConfiguration = Required<
   Pick<
     WorkItemTypeMonitorKind,
-    'key' | 'allowedNodeTypes' | 'start' | 'done' | 'supervision' | 'acceptance'
+    | 'key'
+    | 'allowedNodeTypes'
+    | 'allowedLaunchMethods'
+    | 'allowedRuntimeProviders'
+    | 'allowedReasoningEfforts'
+    | 'start'
+    | 'done'
+    | 'supervision'
+    | 'acceptance'
   >
->;
+> &
+  Pick<WorkItemTypeMonitorKind, 'fixedAgentMode' | 'setupSettings'>;
 
 /** A monitor's effective kind cannot run; the message names the kind, field, value and cause. */
 export class TaskMonitorKindConfigurationError extends Error {
@@ -109,12 +130,12 @@ export function taskMonitorKindConfiguration(
   if (issues.length > 0) {
     throw new TaskMonitorKindConfigurationError(issues.join('; '));
   }
-  return { key, allowedNodeTypes: kind.allowedNodeTypes, start, done, supervision, acceptance };
+  return { ...kind, key, start, done, supervision, acceptance };
 }
 
 /** Reads current project policy without consumer defaults or policy pinning. */
 export async function resolveTaskMonitorKindConfiguration(
-  deps: { apiBaseUrl: string; fetchImpl: typeof fetch },
+  deps: { apiBaseUrl: string; fetchImpl: typeof fetch; logger?: Pick<ServerLogger, 'warn'> },
   scope: { organizationId: string; projectId: string; kindKey: string; accessToken: string },
 ): Promise<TaskMonitorKindConfiguration> {
   const response = await deps.fetchImpl(
@@ -124,7 +145,7 @@ export async function resolveTaskMonitorKindConfiguration(
   if (!response.ok) {
     throw new Error(`Task Monitor type definition read failed (${response.status}).`);
   }
-  const definition = parseEffectiveWorkItemTypeDefinition(await response.json());
+  const definition = parseEffectiveWorkItemTypeDefinition(await response.json(), deps.logger);
   return taskMonitorKindConfiguration(
     scope.kindKey,
     definition.capabilities?.monitorKinds?.find((kind) => kind.key === scope.kindKey),
@@ -167,6 +188,10 @@ export class TaskMonitorKind {
   /** `COORDINATOR_REVIEW` runs the coordinator under Review; `DIRECT_ACCEPTANCE` starts none. */
   public get supervision(): WorkItemTypeMonitorKindSupervisionPolicy['type'] {
     return this.configuration.supervision.type;
+  }
+
+  public get showsCoordinatorRuntime(): boolean {
+    return monitorHasCoordinatorRuntimeSettings(this.configuration);
   }
 
   public async readNode(scope: TaskMonitorNodeScope): Promise<TaskMonitorStartTask> {
@@ -224,6 +249,14 @@ export class TaskMonitorKind {
     });
   }
 
+  public get fixedAgentMode(): WorkItemTypeMonitorKind['fixedAgentMode'] {
+    return this.configuration.fixedAgentMode;
+  }
+
+  public launchIssues(launch: Parameters<typeof monitorNodeLaunchIssues>[1]): string[] {
+    return monitorNodeLaunchIssues(this.configuration, launch);
+  }
+
   /** Maps the node to its launch conversation: Plan runs FeatureSync, others AgentSession. */
   public conversationTarget(method: TaskMonitorLaunchConfig['method'], nodeId: string) {
     return {
@@ -248,7 +281,7 @@ export class TaskMonitorKind {
       if (this.configuration.acceptance.type === 'COMPLETE_ITEM' && node.status !== undefined) {
         const accessToken = await this.dependencies.authContext.getAccessToken();
         const statuses = await this.readTypeStatuses({ ...scope, accessToken }, node.type);
-        return isDeliveredStatus(statuses, node.status);
+        return isSettledForRun(statuses, node.status);
       }
       return node.status === done.status;
     }
@@ -261,7 +294,7 @@ export class TaskMonitorKind {
     if (done.type === 'ITEM_STATUS') {
       const item = await this.readItemStatus(auth, recorded.nodeId);
       if (this.configuration.acceptance.type === 'COMPLETE_ITEM') {
-        return isDeliveredStatus(await this.readTypeStatuses(auth, item.type), item.status);
+        return isSettledForRun(await this.readTypeStatuses(auth, item.type), item.status);
       }
       return item.status === done.status;
     }
@@ -273,14 +306,20 @@ export class TaskMonitorKind {
 
   /**
    * Direct acceptance's verdict on a node: its durable normalized result. At settlement, pass the
-   * Turn's report IDs so only a result that Turn produced can settle it. A missing, failed or
-   * malformed result fails the node.
+   * Turn's report IDs so only a result that Turn produced can settle it. A setup-needed result
+   * keeps that outcome; a missing, failed or malformed result fails the node.
    */
   public async judgeSettled(scope: TaskMonitorNodeResultScope): Promise<TaskMonitorDirectVerdict> {
     const result = await this.dependencies.results.read(scope);
-    return result.outcome === 'ACCEPTED'
-      ? { accept: true }
-      : { accept: false, reason: result.reason };
+    switch (result.outcome) {
+      case 'ACCEPTED':
+        return { accept: true };
+      case 'SETUP_NEEDED':
+        return { accept: false, outcome: 'SETUP_NEEDED', reason: result.reason };
+      case 'FAILED':
+      case 'MISSING':
+        return { accept: false, outcome: 'FAILED', reason: result.reason };
+    }
   }
 
   /**

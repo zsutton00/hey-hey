@@ -1,7 +1,7 @@
 import {
   EntityType,
   WorkItemTypeLifecycleStatus,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDto,
 } from "../api";
 
 export interface TrackingRules {
@@ -45,55 +45,55 @@ export class WorkItemTypeRelationshipIndex {
     Set<string>
   >();
 
-  private constructor(activeDefinitions: readonly WorkItemTypeSummaryDto[]) {
+  private constructor(activeDefinitions: readonly WorkItemTypeListingDto[]) {
     this.activeTypes = new Set(
-      activeDefinitions.map(({ definition }) => definition.key)
+      activeDefinitions.map(({ definition }) => definition.key),
     );
 
     for (const { definition } of activeDefinitions) {
       this.indexParentage(definition.key, definition.allowedParentTypes ?? []);
       this.indexEntityTypeParentage(
         definition.key,
-        definition.allowedParentEntityTypes ?? []
+        definition.allowedParentEntityTypes ?? [],
       );
       this.indexTracking(
         definition.key,
         definition.tracking ?? {
           allowedSourceEntityTypes: [],
           allowedSourceTaskTypes: [],
-        }
+        },
       );
     }
   }
 
   private indexEntityTypeParentage(
     childType: string,
-    allowedParentEntityTypes: readonly EntityType[]
+    allowedParentEntityTypes: readonly EntityType[],
   ): void {
     this.parentEntityTypesByChildType.set(
       childType,
-      new Set(allowedParentEntityTypes)
+      new Set(allowedParentEntityTypes),
     );
   }
 
   static build(
-    completeSnapshot: readonly WorkItemTypeSummaryDto[]
+    completeSnapshot: readonly WorkItemTypeListingDto[],
   ): WorkItemTypeRelationshipIndex {
     return new WorkItemTypeRelationshipIndex(
       completeSnapshot.filter(
-        ({ status }) => status === WorkItemTypeLifecycleStatus.Active
-      )
+        ({ status }) => status === WorkItemTypeLifecycleStatus.Active,
+      ),
     );
   }
 
   private indexParentage(
     childType: string,
-    allowedParentTypes: readonly string[]
+    allowedParentTypes: readonly string[],
   ): void {
     const parentTypes = new Set(
       allowedParentTypes.filter((parentType) =>
-        this.activeTypes.has(parentType)
-      )
+        this.activeTypes.has(parentType),
+      ),
     );
     this.parentTypesByChildType.set(childType, parentTypes);
 
@@ -107,15 +107,15 @@ export class WorkItemTypeRelationshipIndex {
 
   private indexTracking(
     targetType: string,
-    tracking: TrackingDeclaration
+    tracking: TrackingDeclaration,
   ): void {
     const allowsTaskSources = tracking.allowedSourceEntityTypes.includes(
-      EntityType.Task
+      EntityType.Task,
     );
     const allowedSourceTaskTypes = new Set(
       tracking.allowedSourceTaskTypes.filter((sourceType) =>
-        this.activeTypes.has(sourceType)
-      )
+        this.activeTypes.has(sourceType),
+      ),
     );
     const activeRules = {
       allowedSourceEntityTypes: allowsTaskSources ? [EntityType.Task] : [],
@@ -157,7 +157,10 @@ export class WorkItemTypeRelationshipIndex {
    * An empty configured list means the active child type imposes no
    * EntityType-level parent constraint.
    */
-  canParentEntityType(parentEntityType: EntityType, childType: string): boolean {
+  canParentEntityType(
+    parentEntityType: EntityType,
+    childType: string,
+  ): boolean {
     if (!this.activeTypes.has(childType)) return false;
     const allowedParentEntityTypes =
       this.parentEntityTypesByChildType.get(childType);
@@ -170,15 +173,13 @@ export class WorkItemTypeRelationshipIndex {
 
   getAllowedParentEntityTypes(childType: string): readonly EntityType[] {
     if (!this.activeTypes.has(childType)) return [];
-    return [
-      ...(this.parentEntityTypesByChildType.get(childType) ?? []),
-    ].sort();
+    return [...(this.parentEntityTypesByChildType.get(childType) ?? [])].sort();
   }
 
   isTrackingSourceAllowed(
     targetType: string,
     sourceEntityType: EntityType,
-    sourceTaskType?: string
+    sourceTaskType?: string,
   ): boolean {
     if (!this.activeTypes.has(targetType)) return false;
     const rules = this.trackingRulesByTargetType.get(targetType);
@@ -216,7 +217,7 @@ export class WorkItemTypeRelationshipIndex {
 }
 
 export function buildWorkItemTypeRelationshipIndex(
-  completeSnapshot: readonly WorkItemTypeSummaryDto[] | undefined
+  completeSnapshot: readonly WorkItemTypeListingDto[] | undefined,
 ): WorkItemTypeRelationshipIndex | undefined {
   return completeSnapshot
     ? WorkItemTypeRelationshipIndex.build(completeSnapshot)
@@ -225,14 +226,14 @@ export function buildWorkItemTypeRelationshipIndex(
 
 export function selectAllowedChildWorkItemTypes(
   index: WorkItemTypeRelationshipIndex | undefined,
-  parentType: string
+  parentType: string,
 ): readonly string[] | undefined {
   return index?.getAllowedChildWorkItemTypes(parentType);
 }
 
 export function selectAllowedParentEntityTypes(
   index: WorkItemTypeRelationshipIndex | undefined,
-  childType: string
+  childType: string,
 ): readonly EntityType[] | undefined {
   return index?.getAllowedParentEntityTypes(childType);
 }
@@ -240,14 +241,14 @@ export function selectAllowedParentEntityTypes(
 export function selectCanParentEntityType(
   index: WorkItemTypeRelationshipIndex | undefined,
   parentEntityType: EntityType,
-  childType: string
+  childType: string,
 ): boolean | undefined {
   return index?.canParentEntityType(parentEntityType, childType);
 }
 
 export function selectTrackingTargetTaskTypes(
   index: WorkItemTypeRelationshipIndex | undefined,
-  sourceType: string
+  sourceType: string,
 ): readonly string[] | undefined {
   return index?.getTrackingTargetTaskTypes(sourceType);
 }
@@ -256,11 +257,11 @@ export function selectIsTrackingSourceAllowed(
   index: WorkItemTypeRelationshipIndex | undefined,
   targetType: string,
   sourceEntityType: EntityType,
-  sourceTaskType?: string
+  sourceTaskType?: string,
 ): boolean | undefined {
   return index?.isTrackingSourceAllowed(
     targetType,
     sourceEntityType,
-    sourceTaskType
+    sourceTaskType,
   );
 }

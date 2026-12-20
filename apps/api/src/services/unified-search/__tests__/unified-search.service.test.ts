@@ -186,7 +186,7 @@ describe('UnifiedSearchService', () => {
       intent: 'relationship',
       common: {
         types: [ApiEntityType.Task, ApiEntityType.Artifact],
-        statuses: ['active'],
+        statuses: ['ACTIVE'],
         dateRange: {
           from: '2026-05-01T00:00:00Z',
           to: '2026-05-31T23:59:59Z',
@@ -572,7 +572,7 @@ describe('UnifiedSearchService', () => {
       requestId: 'request-1',
       common: {
         types: [ApiEntityType.Initiative, ApiEntityType.Artifact],
-        statuses: ['active'],
+        statuses: ['ACTIVE'],
         dateRange: {
           from: '2024-01-01T00:00:00Z',
           to: '2024-02-01T00:00:00Z',
@@ -1762,7 +1762,7 @@ describe('UnifiedSearchService', () => {
     const request: UnifiedSearchRequest = {
       intent: 'relationship',
       common: {
-        statuses: ['active'],
+        statuses: ['ACTIVE'],
       },
       graph: {
         seedEntityIds: ['task-1'],
@@ -1780,6 +1780,51 @@ describe('UnifiedSearchService', () => {
     expect(result.results?.[0]?.entityId).toBe('task-1');
   });
 
+  it('matches a mixed-case custom status exactly as the type defines it', async () => {
+    graphsClient.searchGraph.mockResolvedValue({
+      results: [
+        {
+          entityId: 'task-1',
+          entityType: 'TASK',
+          score: 2,
+          node: { id: 'node-1', properties: { status: 'In Testing' } },
+        },
+        {
+          entityId: 'task-2',
+          entityType: 'TASK',
+          score: 1.9,
+          node: { id: 'node-2', properties: { status: 'IN TESTING' } },
+        },
+      ],
+      totalElements: 2,
+      totalPages: 1,
+      page: 0,
+      size: 20,
+    } as any);
+
+    const result = await service.search(
+      organizationId,
+      projectId,
+      {
+        intent: 'relationship',
+        debug: true,
+        common: { statuses: [' In Testing ', 'In Testing'] },
+        graph: { seedEntityIds: ['task-1'] },
+      },
+      userToken,
+    );
+
+    expect(graphsClient.searchGraph).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        filters: expect.objectContaining({ statuses: ['In Testing'] }),
+      }),
+      expect.anything(),
+    );
+    expect(result.results?.map((r) => r.entityId)).toEqual(['task-1']);
+  });
+
   it('returns applied filter diagnostics in debug mode', async () => {
     graphsClient.searchGraph.mockResolvedValue({
       results: [],
@@ -1794,7 +1839,7 @@ describe('UnifiedSearchService', () => {
       debug: true,
       common: {
         types: [ApiEntityType.Task],
-        statuses: ['active'],
+        statuses: ['ACTIVE'],
       },
       graph: {
         seedEntityIds: ['task-1'],
@@ -1810,7 +1855,7 @@ describe('UnifiedSearchService', () => {
 
     expect(result.execution.diagnostics?.filters?.common).toEqual(
       expect.objectContaining({
-        statuses: ['active'],
+        statuses: ['ACTIVE'],
       }),
     );
     expect(result.execution.diagnostics?.filters?.graph).toEqual(

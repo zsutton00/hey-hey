@@ -60,7 +60,15 @@ import {
   HostAffectingActionType,
   MessageStatus,
   SystemMessageData,
+  type ProposalItemMergeResult,
 } from '@hey-hey/contracts/api/models';
+import Ajv from 'ajv';
+import { proposalItemMergeResultSchema } from '@hey-hey/contracts/api/custom/proposal-reconciliation.schema';
+
+const validateProposalItemMergeResult = new Ajv({
+  allErrors: true,
+  strict: false,
+}).compile<ProposalItemMergeResult>(proposalItemMergeResultSchema);
 
 const agentUncertaintySystemMessageDataSchema = z.object({
   type: z.literal('AGENT_UNCERTAINTY'),
@@ -782,6 +790,19 @@ export class MessageController {
   }
 
   private assertValidInboundSystemMessageData(data: SystemMessageData): void {
+    if (
+      data.proposalItemMerge !== undefined &&
+      !validateProposalItemMergeResult(data.proposalItemMerge)
+    ) {
+      this.logger.warn('Rejected proposalItemMerge message data', {
+        issues: validateProposalItemMergeResult.errors?.map(
+          ({ instancePath, keyword }) => ({ instancePath, keyword }),
+        ),
+      });
+      throw new BadRequestException(
+        'proposalItemMerge data does not match its contract.',
+      );
+    }
     if (data.type === SystemMessageData.TypeEnum.AgentUncertainty) {
       const parsed = agentUncertaintySystemMessageDataSchema.safeParse(data);
       if (!parsed.success) {

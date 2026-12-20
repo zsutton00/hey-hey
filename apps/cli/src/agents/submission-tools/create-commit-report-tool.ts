@@ -54,6 +54,14 @@ const CREATE_COMMIT_REPORT_INPUT_SCHEMA = {
             items: { type: 'string', format: 'uuid' },
           },
           requestId: { type: 'string', format: 'uuid' },
+          origin: { type: 'string', enum: ['created', 'existing'] },
+          subject: { type: 'string' },
+          taskIds: { type: 'array', uniqueItems: true, items: { type: 'string', format: 'uuid' } },
+          agentSessionIds: {
+            type: 'array',
+            uniqueItems: true,
+            items: { type: 'string', format: 'uuid' },
+          },
         },
       },
     },
@@ -116,10 +124,21 @@ export class CommitReportTool implements PassThroughSubmissionToolDeclaration {
             .refine((ids) => new Set(ids).size === ids.length)
             .default([]),
           requestId: z.string().uuid().optional(),
+          origin: z.enum(['created', 'existing']).optional(),
+          subject: z.string().optional(),
+          taskIds: z.array(z.string().uuid()).optional(),
+          agentSessionIds: z.array(z.string().uuid()).optional(),
         }),
       )
       .parse(hashesRaw)
-      .map(({ requestId, ...hash }) => ({ ...hash, ...(requestId ? { requestId } : {}) }));
+      .map(({ requestId, origin, subject, taskIds, agentSessionIds, ...hash }) => ({
+        ...hash,
+        ...(requestId ? { requestId } : {}),
+        ...(origin ? { origin } : {}),
+        ...(subject ? { subject } : {}),
+        ...(taskIds?.length ? { taskIds } : {}),
+        ...(agentSessionIds?.length ? { agentSessionIds } : {}),
+      }));
 
     const entities =
       !commitsAsAgentSession(run) && run.taskId

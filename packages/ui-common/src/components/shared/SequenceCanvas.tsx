@@ -1,5 +1,15 @@
-import React, { useId } from "react";
-import { Box, Typography, useTheme, type Theme } from "@mui/material";
+import React, { useId, type ComponentType } from "react";
+import {
+  Box,
+  IconButton,
+  Tooltip,
+  Typography,
+  useTheme,
+  type SvgIconProps,
+  type Theme,
+} from "@mui/material";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import { Link as RouterLink } from "react-router-dom";
 import { blue, green, orange, purple, red, teal } from "@mui/material/colors";
 import sum from "lodash/sum.js";
 import type { DiagramGroupColor } from "../../api";
@@ -7,7 +17,11 @@ import {
   DIAGRAM_DRAWING_ATTRIBUTES,
   diagramDrawingFontSx,
 } from "./diagramDrawing";
-import { formatDiagramSemanticLabel } from "./diagramElementDirectLinks";
+import {
+  formatDiagramSemanticLabel,
+  WorkflowGraphDirectEntityLinkStrip,
+  type WorkflowGraphRenderedEntityLink,
+} from "./diagramElementDirectLinks";
 import { getDiagramRoleIcon } from "./diagramElementRoles";
 import {
   describeSequenceMessage,
@@ -32,6 +46,10 @@ const NAME_FONT_SIZE = 14;
 const NAME_LINE_HEIGHT = 18;
 const ROLE_LINE_HEIGHT = 16;
 const HEAD_BOTTOM_GAP = 10;
+/** The row of linked-entity icons under a participant's role. */
+const LINK_ICON_SIZE = 24;
+const LINK_ICON_GAP = 2;
+const LINK_ROW_HEIGHT = LINK_ICON_SIZE + 4;
 const CAPTION_FONT_SIZE = 13;
 const CAPTION_LINE_HEIGHT = 18;
 /** Space either side of a caption, so it never touches a lifeline. */
@@ -161,7 +179,10 @@ const captionBox = (
  * Where the canvas draws everything, from participant and message order and
  * the length of their text. Names and captions wrap; rows grow to hold them.
  */
-export const getSequenceGeometry = (model: SequenceModel): SequenceGeometry => {
+export const getSequenceGeometry = (
+  model: SequenceModel,
+  hasLinkRow = false,
+): SequenceGeometry => {
   const columns = Math.max(model.participants.length, 1);
   const centerX = (index: number) =>
     PADDING + index * COLUMN_WIDTH + COLUMN_WIDTH / 2;
@@ -203,6 +224,7 @@ export const getSequenceGeometry = (model: SequenceModel): SequenceGeometry => {
     ICON_GAP +
     nameLines * NAME_LINE_HEIGHT +
     (hasRoles ? ROLE_LINE_HEIGHT : 0) +
+    (hasLinkRow ? LINK_ROW_HEIGHT : 0) +
     HEAD_BOTTOM_GAP;
 
   let top = headTop + headHeight + ROW_TOP_GAP;
@@ -247,6 +269,78 @@ export const getSequenceParticipantRects = (
         height: geometry.height - geometry.headTop,
       },
     ]),
+  );
+};
+
+/** The participant's Diagram-open control and linked-entity icons, centered. */
+const ParticipantLinkRow: React.FC<{
+  access: SequenceParticipantAccess;
+  context: SequenceParticipantsAccess;
+  participantName: string;
+}> = ({ access, context, participantName }) => {
+  const { links, linkedDiagramHref } = access;
+  if (links.length === 0 && linkedDiagramHref === undefined) {
+    return null;
+  }
+
+  const DiagramIcon = context.DiagramIcon ?? OpenInNewIcon;
+  const available =
+    COLUMN_WIDTH -
+    HEAD_INSET * 2 -
+    (linkedDiagramHref ? LINK_ICON_SIZE + LINK_ICON_GAP : 0);
+  const stripWidth = Math.min(
+    links.length * (LINK_ICON_SIZE + LINK_ICON_GAP) - LINK_ICON_GAP,
+    available,
+  );
+
+  return (
+    <Box
+      data-testid="sequence-participant-links"
+      sx={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: HEAD_BOTTOM_GAP,
+        height: LINK_ICON_SIZE,
+        display: "flex",
+        justifyContent: "center",
+        alignItems: "center",
+        gap: `${LINK_ICON_GAP}px`,
+      }}
+    >
+      {linkedDiagramHref ? (
+        <Tooltip title={`Open linked Diagram: ${participantName}`}>
+          <IconButton
+            component={RouterLink}
+            to={linkedDiagramHref}
+            className="nodrag nopan"
+            aria-label={`Open linked Diagram: ${participantName}`}
+            data-testid="sequence-participant-open-diagram"
+            sx={{ width: LINK_ICON_SIZE, height: LINK_ICON_SIZE, p: 0 }}
+          >
+            <DiagramIcon sx={{ fontSize: "1rem" }} />
+          </IconButton>
+        </Tooltip>
+      ) : null}
+      {links.length > 0 ? (
+        <Box
+          sx={{
+            position: "relative",
+            width: stripWidth,
+            height: LINK_ICON_SIZE,
+          }}
+        >
+          <WorkflowGraphDirectEntityLinkStrip
+            links={links}
+            organizationId={context.organizationId}
+            projectId={context.projectId}
+            inset={{ left: 0, bottom: 0 }}
+            maxWidth={available}
+            buttonSize={LINK_ICON_SIZE}
+          />
+        </Box>
+      ) : null}
+    </Box>
   );
 };
 
@@ -337,8 +431,43 @@ const TONE_COLORS: Record<MessageTone, { light: string; dark: string }> = {
   highlighted: HIGHLIGHT_COLOR,
 };
 
+/** What a participant offers beyond its drawing: its page, links and Diagram. */
+export interface SequenceParticipantAccess {
+  /** The element page; absent where links are disabled or it is unsaved. */
+  href?: string;
+  /** The Diagram a linked-Diagram participant stands for. */
+  linkedDiagramHref?: string;
+  links: readonly WorkflowGraphRenderedEntityLink[];
+}
+
+export interface SequenceParticipantsAccess {
+  organizationId: string;
+  projectId: string;
+  byParticipantId: ReadonlyMap<string, SequenceParticipantAccess>;
+  /** The Diagram work-item icon, for the open-linked-Diagram control. */
+  DiagramIcon: ComponentType<SvgIconProps> | undefined;
+}
+
+const hasParticipantLinkRow = (
+  access: SequenceParticipantsAccess | undefined,
+): boolean =>
+  access !== undefined &&
+  [...access.byParticipantId.values()].some(
+    ({ links, linkedDiagramHref }) =>
+      links.length > 0 || linkedDiagramHref !== undefined,
+  );
+
+/** Geometry with room for the link row exactly when a participant needs it. */
+export const getSequenceGeometryFor = (
+  model: SequenceModel,
+  access: SequenceParticipantsAccess | undefined,
+): SequenceGeometry =>
+  getSequenceGeometry(model, hasParticipantLinkRow(access));
+
 export interface SequenceCanvasProps {
   model: SequenceModel;
+  /** Makes participants open their page and show their linked items. */
+  participantAccess?: SequenceParticipantsAccess;
   /** Participants and messages a review or close-up calls out. */
   highlightedIds: ReadonlySet<string>;
   selectedMessageId: string | null;
@@ -357,11 +486,12 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
   highlightedIds,
   selectedMessageId,
   onSelectMessage,
+  participantAccess,
 }) => {
   const theme = useTheme();
   const mode = theme.palette.mode;
   const markerPrefix = `sequence-arrow-${useId().replace(/:/g, "")}`;
-  const geometry = getSequenceGeometry(model);
+  const geometry = getSequenceGeometryFor(model, participantAccess);
 
   if (model.participants.length === 0) {
     return (
@@ -538,6 +668,7 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
           const RoleIcon = getDiagramRoleIcon(participant.role ?? "GENERIC");
           const iconColor =
             participant.index === 0 ? ICON_COLOR.first : ICON_COLOR.other;
+          const access = participantAccess?.byParticipantId.get(participant.id);
           return (
             <Box
               component="li"
@@ -575,7 +706,10 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
                 }}
               />
               <Box
-                component="span"
+                component={access?.href ? RouterLink : "span"}
+                {...(access?.href
+                  ? { to: access.href, className: "nodrag nopan" }
+                  : {})}
                 data-testid="sequence-participant-name"
                 sx={{
                   maxWidth: "100%",
@@ -583,6 +717,17 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
                   fontWeight: 700,
                   lineHeight: `${NAME_LINE_HEIGHT}px`,
                   overflowWrap: "anywhere",
+                  color: "inherit",
+                  ...(access?.href
+                    ? {
+                        textDecoration: "none",
+                        borderRadius: 0.5,
+                        "&:hover": { textDecoration: "underline" },
+                        "&:focus-visible": {
+                          outline: `2px solid ${theme.palette.primary.main}`,
+                        },
+                      }
+                    : {}),
                 }}
               >
                 {participant.name}
@@ -600,6 +745,13 @@ export const SequenceCanvas: React.FC<SequenceCanvasProps> = ({
                 >
                   {formatDiagramSemanticLabel(participant.role)}
                 </Box>
+              ) : null}
+              {participantAccess && access ? (
+                <ParticipantLinkRow
+                  access={access}
+                  context={participantAccess}
+                  participantName={participant.name}
+                />
               ) : null}
             </Box>
           );

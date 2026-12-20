@@ -497,7 +497,7 @@ export class LocalRepositoryImportService {
         reply,
       );
       state.context = tracker.getContext();
-      const data = convertNodeResultToSystemMessage(result, node.type, node.id);
+      const data = convertNodeResultToSystemMessage(result, node);
       const placement = (state.context as RepositoryImportFlowContext)
         .repositoryPlacementCompletion;
       if (

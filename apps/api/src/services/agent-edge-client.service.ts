@@ -26,6 +26,8 @@ import { AgentEdgesService } from 'src/generated/graphs/api/agentEdges.service';
 import type { RelationshipType } from 'src/generated/graphs/model/relationshipType';
 import { OrganizationId, ProjectId } from 'src/types';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { clearNotYetTesting } from 'src/services/service/service-config';
+import { AgentEdgeEventService } from 'src/services/agent-edge-events.service';
 import {
   workflowEdgeActionLabelSchema,
   workflowMessageOrderSchema,
@@ -76,6 +78,9 @@ function toCallerError(error: unknown): unknown {
     : new HttpException(data, status);
 }
 
+const isNotFound = (error: unknown): boolean =>
+  isAxiosError(error) && error.response?.status === 404;
+
 @Injectable()
 export class AgentEdgeClientService {
   private readonly logger = new Logger(AgentEdgeClientService.name);
@@ -83,6 +88,7 @@ export class AgentEdgeClientService {
   constructor(
     private readonly agentEdgesService: AgentEdgesService,
     private readonly prisma: PrismaService,
+    private readonly edgeEvents?: AgentEdgeEventService,
   ) {}
 
   private authHeaders(userToken: string) {
@@ -105,7 +111,17 @@ export class AgentEdgeClientService {
       projectId,
       [dto.sourceNodeId, dto.targetNodeId],
       materializationId,
-      () => this.createGraphEdge(organizationId, projectId, dto, userToken),
+      async () => {
+        const edge = await this.createGraphEdge(
+          organizationId,
+          projectId,
+          dto,
+          userToken,
+        );
+        await this.edgeEvents?.created(organizationId, projectId, edge);
+        await this.clearNotYetForTestedBy([dto]);
+        return edge;
+      },
     );
   }
 
@@ -143,9 +159,68 @@ export class AgentEdgeClientService {
             )),
           );
         }
+
+        for (const { edge } of results) {
+          if (edge) {
+            await this.edgeEvents?.created(organizationId, projectId, edge);
+          }
+        }
+        await this.clearNotYetForTestedBy(
+          results.flatMap(({ edge }) =>
+            edge && edge.type === AgentEdgeType.TestedBy
+              ? [{ type: edge.type, sourceNodeId: edge.sourceNodeId }]
+              : [],
+          ),
+        );
         return results;
       },
     );
+  }
+
+  /**
+   * Recording a tested-by link clears a "not yet" testing choice on the
+   * tested Service (the edge source). "Not wanted" stays. A failure here is
+   * logged with its cause and never fails the link that was recorded.
+   */
+  private async clearNotYetForTestedBy(
+    edges: readonly { type: string; sourceNodeId: string }[],
+  ): Promise<void> {
+    const serviceIds = new Set(
+      edges
+        .filter((edge) => edge.type === AgentEdgeType.TestedBy)
+        .map((edge) => edge.sourceNodeId),
+    );
+
+    for (const serviceId of serviceIds) {
+      try {
+        const cleared = await clearNotYetTesting(
+          {
+            read: async (id) =>
+              (
+                await this.prisma.db.service.findUnique({
+                  where: { id },
+                  select: { config: true },
+                })
+              )?.config,
+            write: async (id, config) => {
+              await this.prisma.db.service.update({
+                where: { id },
+                data: { config },
+              });
+            },
+          },
+          serviceId,
+        );
+        if (cleared) {
+          this.logger.log('Cleared "not yet" testing choice', { serviceId });
+        }
+      } catch (error) {
+        this.logger.error('Failed to clear "not yet" testing choice', {
+          serviceId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   private async createGraphEdgeBatchChunk(
@@ -223,6 +298,33 @@ export class AgentEdgeClientService {
     userToken: string,
   ): Promise<AgentEdge> {
     this.validateCreateDto(dto);
+    if (dto.type === AgentEdgeType.TestedBy) {
+      const ids = [...new Set([dto.sourceNodeId, dto.targetNodeId])];
+      const count = await this.prisma.db.service.count({
+        where: {
+          id: { in: ids },
+          organizationId,
+          projectId,
+          archivedAt: null,
+          status: { not: 'ARCHIVED' },
+        },
+      });
+      if (count !== ids.length) {
+        this.logger.warn(
+          'Rejected testing relationship: Service endpoint is unavailable in this project',
+          {
+            organizationId,
+            projectId,
+            sourceNodeId: dto.sourceNodeId,
+            targetNodeId: dto.targetNodeId,
+            code: 'INVALID_TESTING_SERVICE',
+          },
+        );
+        throw new BadRequestException(
+          'Both testing relationship endpoints must be Services in this project.',
+        );
+      }
+    }
 
     this.logger.log('Creating agent edge', {
       organizationId,
@@ -249,7 +351,7 @@ export class AgentEdgeClientService {
         organizationId,
         projectId,
       });
-      throw error;
+      throw toCallerError(error);
     }
   }
 
@@ -591,15 +693,40 @@ export class AgentEdgeClientService {
         (id): id is string => id !== undefined,
       ),
       materializationId,
-      () =>
-        this.updateGraphEdge(
+      async () => {
+        this.validateUpdateDto(dto);
+
+        // A reconnect moves the link off an endpoint whose views must refresh
+        // too, and Graph's answer only names the new endpoints.
+        const reconnects =
+          dto.sourceNodeId !== undefined || dto.targetNodeId !== undefined;
+        const previous = reconnects
+          ? await this.get(
+              organizationId,
+              projectId,
+              agentEdgeId,
+              userToken,
+            ).catch((error: unknown) => {
+              throw toCallerError(error);
+            })
+          : null;
+
+        const edge = await this.updateGraphEdge(
           organizationId,
           projectId,
           agentEdgeId,
           dto,
           userToken,
           expectedUpdatedAt,
-        ),
+        );
+        await this.edgeEvents?.updated(
+          organizationId,
+          projectId,
+          edge,
+          previous,
+        );
+        return edge;
+      },
     );
   }
 
@@ -611,8 +738,6 @@ export class AgentEdgeClientService {
     userToken: string,
     expectedUpdatedAt?: string,
   ): Promise<AgentEdge> {
-    this.validateUpdateDto(dto);
-
     this.logger.log('Updating agent edge', {
       agentEdgeId,
       type: dto.type,
@@ -656,16 +781,57 @@ export class AgentEdgeClientService {
       projectId,
       [],
       materializationId,
-      () =>
-        this.deleteGraphEdge(
+      async () => {
+        // Graph answers a delete with no body, so the link's endpoints are
+        // read first for the live event.
+        const removed = await this.findForDeletion(
+          organizationId,
+          projectId,
+          agentEdgeId,
+          userToken,
+        );
+
+        await this.deleteGraphEdge(
           organizationId,
           projectId,
           agentEdgeId,
           userToken,
           reason,
           expectedUpdatedAt,
-        ),
+        );
+
+        if (removed) {
+          await this.edgeEvents?.deleted(organizationId, projectId, removed);
+        }
+      },
     );
+  }
+
+  /**
+   * The link about to be deleted. Absent when it is already gone, as on a
+   * retried delete: Graph still answers that delete, and the view-refreshing
+   * event belonged to the attempt that removed it.
+   */
+  private async findForDeletion(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    agentEdgeId: string,
+    userToken: string,
+  ): Promise<AgentEdge | null> {
+    try {
+      return await this.get(organizationId, projectId, agentEdgeId, userToken);
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw toCallerError(error);
+      }
+
+      this.logger.warn('Deleting a link Graph no longer holds; no live event', {
+        organizationId,
+        projectId,
+        agentEdgeId,
+      });
+      return null;
+    }
   }
 
   private async deleteGraphEdge(

@@ -228,6 +228,14 @@ PlanShapingFeatureSyncIteratePromptPayload:
       type: array
       items:
         $ref: "./conversations.yaml#/PlanShapingFeatureSyncItemDecision"
+    reportSelections:
+      type: array
+      items:
+        $ref: "./conversations.yaml#/DecisionReportSelection"
+      description: >
+        The user's picks on the Feature Sync decision report, one per
+        question in report order. Present only when the user answered the
+        report.
     userMessage:
       type: string
       description: >
@@ -2126,7 +2134,6 @@ TaskMonitorLaunchConfig:
   additionalProperties: false
   required:
     - taskId
-    - method
     - provider
     - model
     - reasoningEffort
@@ -2135,6 +2142,7 @@ TaskMonitorLaunchConfig:
       type: string
       format: uuid
     method:
+      description: Required for a kind that offers coding methods. Omitted for a fixed-mode kind.
       $ref: "./work-items.yaml#/TaskMonitorLaunchMethod"
     provider:
       $ref: "./work-items.yaml#/TaskMonitorLaunchProvider"
@@ -2390,12 +2398,6 @@ UserMessagePromptPayload:
         Absent when the user made no selection, in which case the sub-agent
         uses the Run's current settings. Valid only for those two
         handlerPromptType values.
-    commitScope:
-      $ref: "./conversations.yaml#/CommitTargetScope"
-      description: >
-        The one Service and confirmed place a `commit` follow-up is limited
-        to, preserved from UserMessageData.agentInput.scope. Absent for a
-        commit of every Service in the Run. Valid only for `commit`.
     includeWalkthrough:
       type: boolean
       description: >
@@ -2495,7 +2497,44 @@ WorkflowInputPromptPayload:
         The conversation's workflow name. Value-set mirrors the `WorkflowName`
         enum; carried as a plain string like `StartRunPromptPayload.workflowName`.
     input:
-      $ref: "#/WorkflowInputReviewAnswer"
+      $ref: "#/WorkflowInput"
+
+WorkflowInput:
+  description: >
+    One accepted user input for the CLI workflow, discriminated by `kind`.
+  oneOf:
+    - $ref: "#/WorkflowInputReviewAnswer"
+    - $ref: "#/WorkflowInputDecisionReportAnswer"
+  discriminator:
+    propertyName: kind
+    mapping:
+      review_answer: "#/WorkflowInputReviewAnswer"
+      decision_report_answer: "#/WorkflowInputDecisionReportAnswer"
+
+WorkflowInputDecisionReportAnswer:
+  type: object
+  additionalProperties: false
+  required:
+    - kind
+    - answer
+  description: >
+    A decision report answer, saved as the user gave it and forwarded
+    unchanged. The CLI step that is waiting turns it into its own input as
+    that step declares; a CLI built before this kind existed refuses it.
+  properties:
+    kind:
+      type: string
+      enum:
+        - decision_report_answer
+    nodeId:
+      type: string
+      minLength: 1
+      description: >
+        The step the user answered, when the user's client knew it. When
+        present, the CLI delivers it only while the bound workflow is at this
+        step; when absent, the step waiting when it arrives takes it.
+    answer:
+      $ref: "./conversations.yaml#/DecisionReportAnswer"
 
 StagedBrowserTabReference:
   type: object

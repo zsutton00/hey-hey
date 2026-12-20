@@ -194,6 +194,24 @@ declare module "@mui/material/styles" {
   }
 }
 
+// Small, uppercase caption for labelling a group or field. Pair with
+// color="text.secondary".
+declare module "@mui/material/styles" {
+  interface TypographyVariants {
+    label: React.CSSProperties;
+  }
+
+  interface TypographyVariantsOptions {
+    label?: React.CSSProperties;
+  }
+}
+
+declare module "@mui/material/Typography" {
+  interface TypographyPropsVariantOverrides {
+    label: true;
+  }
+}
+
 declare module "@mui/material/Paper" {
   interface PaperPropsVariantOverrides {
     banner: true;
@@ -583,6 +601,13 @@ export const createHeyTheme = (mode: ThemeMode) => {
           fontSize: "0.9375rem",
           lineHeight: 1.3,
         },
+      },
+      label: {
+        fontSize: "0.6875rem",
+        fontWeight: 600,
+        letterSpacing: "0.08em",
+        lineHeight: 1.4,
+        textTransform: "uppercase",
       },
       body1: {
         // Let MUI handle colors automatically based on palette mode

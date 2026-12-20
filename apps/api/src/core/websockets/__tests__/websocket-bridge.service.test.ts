@@ -1,5 +1,6 @@
 import { EVENT_TYPES } from '../../events/types/event.types';
 import { RealtimeBridge } from '../websocket-bridge.service';
+import { WebsocketGateway } from '../websocket.gateway';
 import { v4 as uuidv4 } from 'uuid';
 
 const assertDefined = <T>(value: T | undefined, label: string): T => {
@@ -31,6 +32,7 @@ class MockGateway {
   emitConversationUpdated = jest.fn();
   emitConversationStatusChanged = jest.fn();
   emitProposalGroupLifecycle = jest.fn();
+  emitEdgeChanged = jest.fn();
   emitEvalRunUpdated = jest.fn();
   emitEvalAttemptUpdated = jest.fn();
 }
@@ -262,6 +264,38 @@ describe('RealtimeBridge initiative.created routing', () => {
       groupId: 'group-1',
       revision: 7,
       changedMemberIds: new Set(['member-1', 'member-2']),
+    });
+  });
+
+  it.each([
+    EVENT_TYPES.EDGE.CREATED,
+    EVENT_TYPES.EDGE.UPDATED,
+    EVENT_TYPES.EDGE.DELETED,
+  ])('relays %s with the link and its endpoints only', (eventType) => {
+    const handler = assertDefined(router.handlers[eventType], eventType);
+    const link = {
+      organizationId: 'org-1',
+      projectId: 'project-1',
+      edgeId: 'edge-1',
+      edgeType: 'DEPENDS_ON',
+      source: { entityId: 'source-1', entityType: 'TASK' },
+      target: { entityId: 'target-2', entityType: 'TASK' },
+      previousTarget: { entityId: 'target-1', entityType: 'TASK' },
+    };
+
+    handler({
+      event: {
+        id: uuidv4(),
+        type: eventType,
+        aggregateId: 'edge-1',
+        payload: { payloadType: eventType, ...link },
+      },
+    });
+
+    expect(gateway.emitEdgeChanged).toHaveBeenCalledWith({
+      type: eventType,
+      timestamp: expect.any(String),
+      ...link,
     });
   });
 
@@ -534,5 +568,32 @@ describe('RealtimeBridge initiative.created routing', () => {
     expect(
       triggerEmitter.emitConversationTriggerForMessage,
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('WebsocketGateway link events', () => {
+  it('sends a link change only to the project room, which only project members join', () => {
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    const gateway = Object.create(
+      WebsocketGateway.prototype,
+    ) as WebsocketGateway;
+    Object.assign(gateway, { server: { to } });
+    const event = {
+      type: 'edge.deleted',
+      timestamp: '2026-12-07T00:00:00.000Z',
+      organizationId: 'org-1',
+      projectId: 'project-1',
+      edgeId: 'edge-1',
+      edgeType: 'RELATED_TO',
+      source: { entityId: 'source-1', entityType: 'TASK' },
+      target: { entityId: 'target-1', entityType: 'TASK' },
+    } as const;
+
+    gateway.emitEdgeChanged(event);
+
+    expect(to).toHaveBeenCalledTimes(1);
+    expect(to).toHaveBeenCalledWith('project:project-1');
+    expect(emit).toHaveBeenCalledWith('edge.deleted', event);
   });
 });

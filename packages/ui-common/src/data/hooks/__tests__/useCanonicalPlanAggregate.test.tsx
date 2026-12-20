@@ -24,9 +24,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../useWorkItem", () => ({ useWorkItem: mocks.useWorkItem }));
 vi.mock("../useWorkItems", () => ({ useWorkItems: mocks.useWorkItems }));
-vi.mock("../useWorkItemTypes", () => ({
-  useWorkItemTypes: mocks.useWorkItemTypes,
-}));
+vi.mock("../useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypes: mocks.useWorkItemTypes,
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../useWorkItemTypes"),
+  );
+});
 
 const plan: PlanWorkItem = {
   id: "plan-1",

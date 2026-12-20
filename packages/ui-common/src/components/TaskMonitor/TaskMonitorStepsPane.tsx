@@ -1,4 +1,4 @@
-import { Alert, Box, Stack, Typography } from "@mui/material";
+import { Alert, Box, Checkbox, Chip, Stack, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 import { TaskMonitorResultEvidence } from "./TaskMonitorResultEvidence";
 import { EntityListItem, taskAdapter } from "../Entity";
@@ -7,12 +7,20 @@ import {
   TaskMonitorTaskSetup,
   type TaskMonitorTaskSetupContext,
 } from "./TaskMonitorTaskSetup";
+import type { TaskMonitorOrderedTask } from "./taskMonitorSelection";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
 export interface TaskMonitorStepsPaneProps {
   results?: boolean;
   organizationId?: string;
+  /** The tasks the run will start. */
   nodes: readonly TaskMonitorProjectedNode[];
+  /** Tasks left out of the run, shown dimmed in their place. */
+  excludedNodes?: readonly TaskMonitorProjectedNode[];
+  /** Every task in its full order, included or not. Defaults to the run's tasks. */
+  order?: readonly TaskMonitorOrderedTask[];
+  /** Includes or leaves out a task; null once the monitor can no longer change. */
+  onSetTaskIncluded?: ((taskId: string, included: boolean) => void) | null;
   projectId: string;
   /** The task the live snapshot says the monitor is working on. */
   activeTaskId: string | null;
@@ -27,8 +35,19 @@ export interface TaskMonitorStepsPaneProps {
   header: ReactNode;
 }
 
+const includeInputAttributes = (node: TaskMonitorProjectedNode) => ({
+  "aria-label": `Include ${
+    node.task.kind === "loaded" ? node.task.task.name : "this task"
+  }`,
+  "data-testid": "task-monitor-task-include",
+  "data-task-id": node.taskId,
+});
+
 export const TaskMonitorStepsPane = ({
   nodes,
+  excludedNodes = [],
+  order,
+  onSetTaskIncluded = null,
   results = false,
   organizationId,
   projectId,
@@ -39,7 +58,16 @@ export const TaskMonitorStepsPane = ({
   taskSetup,
   header,
 }: TaskMonitorStepsPaneProps) => {
-  if (nodes.length === 0) {
+  const cards = (
+    order ?? nodes.map((node) => ({ taskId: node.taskId, included: true }))
+  ).flatMap(({ taskId, included }) => {
+    const node = [...nodes, ...excludedNodes].find(
+      (candidate) => candidate.taskId === taskId,
+    );
+    return node ? [{ node, included }] : [];
+  });
+
+  if (cards.length === 0) {
     return (
       <Alert severity="info" data-testid="task-monitor-steps-empty">
         No execution work has been selected.
@@ -54,7 +82,7 @@ export const TaskMonitorStepsPane = ({
       sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 2 }}
     >
       {header}
-      {nodes.map((node) => {
+      {cards.map(({ node, included }) => {
         if (node.task.kind === "missing") {
           return (
             <Box key={node.taskId}>
@@ -86,6 +114,7 @@ export const TaskMonitorStepsPane = ({
         });
 
         const needsService =
+          included &&
           taskSetup !== null &&
           taskSetup.editable &&
           needsServiceBeforeStart(node);
@@ -110,89 +139,122 @@ export const TaskMonitorStepsPane = ({
                     ? "primary.main"
                     : "divider",
               borderRadius: 1,
-              bgcolor: "background.paper",
+              borderStyle: included ? "solid" : "dashed",
+              bgcolor: included ? "background.paper" : "background.default",
             }}
           >
-            <Box
-              component="span"
-              aria-label={`Step ${node.position + 1}`}
-              data-testid="task-monitor-step-number"
-              sx={{
-                position: "absolute",
-                top: -10,
-                left: -10,
-                zIndex: 1,
-                width: 24,
-                height: 24,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                border: 1,
-                borderColor: "divider",
-                borderRadius: "50%",
-                bgcolor: "background.paper",
-                color: "text.secondary",
-                fontSize: "0.75rem",
-                fontWeight: 700,
-                lineHeight: 1,
-                pointerEvents: "none",
-              }}
-            >
-              {node.position + 1}
-            </Box>
-            <EntityListItem
-              {...itemProps}
-              href={undefined}
-              displayMode="list"
-              statusLeadingAdornment={
-                isActive ? (
-                  <Box
-                    component="span"
-                    aria-label="Active task"
-                    data-testid="task-monitor-active-step"
-                    sx={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: "50%",
-                      bgcolor: "primary.main",
-                      flexShrink: 0,
-                    }}
-                  />
-                ) : undefined
-              }
-            />
-            {isWaiting ? (
-              <Typography
-                variant="caption"
-                data-testid="task-monitor-step-waiting"
+            {included ? null : (
+              <Chip
+                size="small"
+                label="Not included"
+                data-testid="task-monitor-task-not-included"
                 sx={{
-                  display: "block",
-                  px: 1.25,
-                  pb: 1,
-                  color: "warning.dark",
-                  fontWeight: 600,
+                  position: "absolute",
+                  top: 8,
+                  right: 8,
+                  zIndex: 1,
+                  bgcolor: "grey.300",
+                  color: "text.primary",
+                }}
+              />
+            )}
+            {included ? (
+              <Box
+                component="span"
+                aria-label={`Step ${node.position + 1}`}
+                data-testid="task-monitor-step-number"
+                sx={{
+                  position: "absolute",
+                  top: -10,
+                  left: -10,
+                  zIndex: 1,
+                  width: 24,
+                  height: 24,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  border: 1,
+                  borderColor: "divider",
+                  borderRadius: "50%",
+                  bgcolor: "background.paper",
+                  color: "text.secondary",
+                  fontSize: "0.75rem",
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  pointerEvents: "none",
                 }}
               >
-                Waiting on your judgment
-              </Typography>
-            ) : null}
-            {taskSetup ? (
-              <Box sx={{ px: 1.25, pb: 1.25 }}>
-                <TaskMonitorTaskSetup
-                  node={node}
-                  projectId={projectId}
-                  setup={taskSetup}
-                  onOpenSession={() => onSelectTask(node.taskId)}
-                />
+                {node.position + 1}
               </Box>
             ) : null}
-            {results && organizationId ? (
-              <TaskMonitorResultEvidence
-                organizationId={organizationId}
-                projectId={projectId}
-                node={node}
-              />
-            ) : null}
+            <Box sx={{ display: "flex", alignItems: "flex-start" }}>
+              {onSetTaskIncluded ? (
+                <Checkbox
+                  checked={included}
+                  onChange={(event) =>
+                    onSetTaskIncluded(node.taskId, event.target.checked)
+                  }
+                  slotProps={{ input: includeInputAttributes(node) }}
+                  sx={{ flexShrink: 0, mt: 0.5 }}
+                />
+              ) : null}
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <EntityListItem
+                  {...itemProps}
+                  href={undefined}
+                  displayMode="list"
+                  statusLeadingAdornment={
+                    isActive ? (
+                      <Box
+                        component="span"
+                        aria-label="Active task"
+                        data-testid="task-monitor-active-step"
+                        sx={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          bgcolor: "primary.main",
+                          flexShrink: 0,
+                        }}
+                      />
+                    ) : undefined
+                  }
+                />
+                {isWaiting ? (
+                  <Typography
+                    variant="caption"
+                    data-testid="task-monitor-step-waiting"
+                    sx={{
+                      display: "block",
+                      px: 1.25,
+                      pb: 1,
+                      color: "warning.dark",
+                      fontWeight: 600,
+                    }}
+                  >
+                    Waiting on your judgment
+                  </Typography>
+                ) : null}
+                {taskSetup ? (
+                  <Box sx={{ px: 1.25, pb: 1.25 }}>
+                    <TaskMonitorTaskSetup
+                      node={node}
+                      included={included}
+                      projectId={projectId}
+                      setup={taskSetup}
+                      onOpenSession={() => onSelectTask(node.taskId)}
+                    />
+                  </Box>
+                ) : null}
+                {results && organizationId ? (
+                  <TaskMonitorResultEvidence
+                    organizationId={organizationId}
+                    projectId={projectId}
+                    node={node}
+                  />
+                ) : null}
+              </Box>
+            </Box>
           </Box>
         );
       })}

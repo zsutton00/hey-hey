@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { FadeIn } from "../../../animations";
 import { ConversationMessage } from "./ConversationMessage";
 import { useConversationContext } from "./ConversationContext";
+import { useVisibleTimelineWindow } from "../hooks/useVisibleTimelineWindow";
 import {
   inputScope,
   wasShownAsPreview,
@@ -18,6 +19,8 @@ interface ConversationTimelineProps {
   "data-testid"?: string;
   messageAnimationMode?: ConversationTimelineAnimationMode;
   renderTimestamp?: boolean;
+  /** How many of the newest messages show on open. Unset shows everything. */
+  maxVisibleMessages?: number;
   /** Ref to the last message element for scrolling */
   lastMessageRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -35,6 +38,7 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
     "data-testid": dataTestId,
     messageAnimationMode = "all",
     renderTimestamp = false,
+    maxVisibleMessages,
     lastMessageRef,
   }) => {
     const { t } = useTranslation();
@@ -48,7 +52,17 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
       isLoadingOlderMessages,
       olderMessagesError,
       loadOlderMessages,
+      messagesRefreshed,
+      responseTargetMessageId,
     } = useConversationContext();
+    const { firstVisibleIndex, revealLoadedMessages } =
+      useVisibleTimelineWindow({
+        timeline: conversationTimeline,
+        maxVisibleMessages,
+        isSettled: messagesRefreshed,
+        requiredMessageId: responseTargetMessageId,
+      });
+    const hasHiddenMessages = firstVisibleIndex > 0;
     const internalLastMessageRef = useRef<HTMLDivElement>(null);
     const previousConversationIdRef = useRef<string | null>(null);
     const seenMessageIdsRef = useRef<Set<string>>(new Set());
@@ -84,6 +98,14 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
       activeConversation.id,
     );
 
+    const handleShowOlder = () => {
+      revealLoadedMessages();
+      // Loaded messages come back first; only then is an older page read.
+      if (!hasHiddenMessages) {
+        void loadOlderMessages().catch(() => {});
+      }
+    };
+
     return (
       <Box
         data-testid={dataTestId}
@@ -97,7 +119,7 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },
         }}
       >
-        {hasOlderMessages && (
+        {(hasOlderMessages || hasHiddenMessages) && (
           <Box
             sx={{
               display: "flex",
@@ -110,9 +132,7 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
               variant="text"
               size="small"
               startIcon={<ExpandMoreIcon />}
-              onClick={() => {
-                void loadOlderMessages().catch(() => {});
-              }}
+              onClick={handleShowOlder}
               disabled={isLoadingOlderMessages}
               data-testid="show-older-messages-button"
             >
@@ -136,6 +156,10 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
           </Box>
         )}
         {conversationTimeline.map((conversationMessage, index) => {
+          if (index < firstVisibleIndex) {
+            return null;
+          }
+
           const isLastMessage = index === conversationTimeline.length - 1;
           const messageId = conversationMessage.message.id;
           // The wrapper chosen on first sight is pinned for the message's

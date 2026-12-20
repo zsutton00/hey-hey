@@ -16,6 +16,7 @@ export const AGENT_EDGE_LABELS = [
   RelationshipType.Contradicts,
   RelationshipType.RelatedTo,
   RelationshipType.Evolves,
+  RelationshipType.TestedBy,
 ] as const;
 
 function readEnumProp<T extends string>(

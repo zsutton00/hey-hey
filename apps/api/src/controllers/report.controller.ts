@@ -30,8 +30,8 @@ import {
   ReportAudience,
   ProjectChangePlaces,
   ProjectChangesPage,
-  ProjectChangeCommitOutcome,
-  ProjectChangeCommitTargets,
+  ProjectChangeCommitPlaces,
+  ProjectChangeCommitRequests,
   CreateReportDto,
   CreateReportEntityDto,
   CreateReportResponseDto,
@@ -51,13 +51,26 @@ import {
   ReportUsageTrendGranularity,
   ReportUsageTrendKind,
   ReportUsageTrends,
+  TaskReportChainEntryDto,
   UpdateReportDto,
 } from '@hey-hey/contracts/api/models';
 import {
   ListReportsFilters,
   ReportService,
 } from 'src/services/reports/report.service';
+import { ChangeCommitRequestService } from 'src/services/reports/change-commit-request.service';
 import { OrganizationId, UserId } from 'src/types';
+
+function parseNonNegativeInteger(value: string, fieldName: string): number {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new BadRequestException(
+      `${fieldName} must be a non-negative integer`,
+    );
+  }
+
+  return parsed;
+}
 
 @ApiTags('Reports')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
@@ -133,6 +146,7 @@ export class ReportController {
   @ApiQuery({ name: 'includeExpired', required: false, type: Boolean })
   @ApiQuery({ name: 'ragEnabled', required: false, type: Boolean })
   @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'offset', required: false, type: Number })
   @ApiQuery({ name: 'sortBy', required: false, enum: ReportSortBy })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ReportSortOrder })
   @ApiQuery({ name: 'afterCreatedAt', required: false, type: String })
@@ -155,6 +169,7 @@ export class ReportController {
     @Query('ragEnabled') ragEnabled?: string,
     @Query('afterCreatedAt') afterCreatedAt?: string,
     @Query('afterId', new ParseUUIDPipe({ optional: true })) afterId?: string,
+    @Query('offset') offset?: string,
   ): Promise<ReportDto[]> {
     const continueAfter = this.parseContinueAfter(afterCreatedAt, afterId);
     const filters: ListReportsFilters = {
@@ -185,6 +200,9 @@ export class ReportController {
         : {}),
       ...(limit !== undefined
         ? { limit: this.parseOptionalPositiveInteger(limit, 'limit') }
+        : {}),
+      ...(offset !== undefined
+        ? { offset: parseNonNegativeInteger(offset, 'offset') }
         : {}),
       ...(sortBy !== undefined ? { sortBy } : {}),
       ...(sortOrder !== undefined ? { sortOrder } : {}),
@@ -405,7 +423,10 @@ export class ReportController {
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @Controller('api/v1/organizations/:organizationId/projects/:projectId/reports')
 export class ProjectReportsController {
-  constructor(private readonly reportService: ReportService) {}
+  constructor(
+    private readonly reportService: ReportService,
+    private readonly changeCommitRequests: ChangeCommitRequestService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -461,13 +482,33 @@ export class ProjectReportsController {
         ? { limit: this.parsePositiveInteger(limit, 'limit') }
         : {}),
       ...(offset !== undefined
-        ? { offset: this.parseNonNegativeInteger(offset, 'offset') }
+        ? { offset: parseNonNegativeInteger(offset, 'offset') }
         : {}),
       ...(sortBy !== undefined ? { sortBy } : {}),
       ...(sortOrder !== undefined ? { sortOrder } : {}),
     };
 
     return this.reportService.findAll(organizationId, filters);
+  }
+
+  @Get('task-chain/:taskId')
+  @ApiOperation({
+    operationId: 'listTaskReportChain',
+    summary: "List a task's reports for agent Runs",
+    description:
+      'Agent report-chain read: every unexpired report on the task, ' +
+      'workflow-only included, oldest first. Not a user-facing list.',
+  })
+  async listTaskReportChain(
+    @CurrentOrganization() organizationId: OrganizationId,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('taskId', ParseUUIDPipe) taskId: string,
+  ): Promise<TaskReportChainEntryDto[]> {
+    return this.reportService.listTaskReportChain(
+      organizationId,
+      projectId,
+      taskId,
+    );
   }
 
   @Get('changes')
@@ -487,6 +528,8 @@ export class ProjectReportsController {
     featureId?: string,
     @Query('committed') committed?: string,
     @Query('placeKey') placeKey?: string,
+    @Query('createdAfter') createdAfter?: string,
+    @Query('createdBefore') createdBefore?: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ): Promise<ProjectChangesPage> {
@@ -504,11 +547,25 @@ export class ProjectReportsController {
         ? {}
         : { committed: this.parseBoolean(committed, 'committed') }),
       ...(placeKey ? { placeKey } : {}),
+      ...(createdAfter
+        ? {
+            createdAfter: this.parseDate(
+              createdAfter,
+              'createdAfter',
+            ).toISOString(),
+          }
+        : {}),
+      ...(createdBefore
+        ? {
+            createdBefore: this.parseDate(
+              createdBefore,
+              'createdBefore',
+            ).toISOString(),
+          }
+        : {}),
       limit: pageSize,
       offset:
-        offset === undefined
-          ? 0
-          : this.parseNonNegativeInteger(offset, 'offset'),
+        offset === undefined ? 0 : parseNonNegativeInteger(offset, 'offset'),
     });
   }
 
@@ -544,56 +601,49 @@ export class ProjectReportsController {
     );
   }
 
-  @Get('changes/commit-targets')
+  @Get('changes/commit-places')
   @ApiOperation({
-    operationId: 'listProjectChangeCommitTargets',
-    summary: 'List the sessions and Services a bulk commit would commit',
+    operationId: 'listProjectChangeCommitPlaces',
+    summary:
+      'List the checkouts on a machine that a Changes page commit can run in',
   })
-  async listProjectChangeCommitTargets(
+  async listProjectChangeCommitPlaces(
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId', ParseUUIDPipe) projectId: string,
-    @Query('agentSessionId', new ParseUUIDPipe({ optional: true }))
-    agentSessionId?: string,
-    @Query('serviceId', new ParseUUIDPipe({ optional: true }))
-    serviceId?: string,
-    @Query('taskId', new ParseUUIDPipe({ optional: true })) taskId?: string,
-    @Query('featureId', new ParseUUIDPipe({ optional: true }))
-    featureId?: string,
-    @Query('committed') committed?: string,
-    @Query('placeKey') placeKey?: string,
-  ): Promise<ProjectChangeCommitTargets> {
-    return this.reportService.listProjectChangeCommitTargets(
+    @Query('machineId', ParseUUIDPipe) machineId: string,
+  ): Promise<ProjectChangeCommitPlaces> {
+    return this.reportService.listProjectChangeCommitPlaces(
       organizationId,
       projectId,
-      {
-        ...(agentSessionId ? { agentSessionId } : {}),
-        ...(serviceId ? { serviceId } : {}),
-        ...(taskId ? { taskId } : {}),
-        ...(featureId ? { featureId } : {}),
-        ...(committed === undefined
-          ? {}
-          : { committed: this.parseBoolean(committed, 'committed') }),
-        ...(placeKey ? { placeKey } : {}),
-      },
+      machineId,
     );
   }
 
-  @Get('changes/commit-outcome')
+  @Get('changes/commit-requests')
   @ApiOperation({
-    operationId: 'getProjectChangeCommitOutcome',
-    summary: 'Read the outcome of one commit request from the Changes page',
+    operationId: 'listProjectChangeCommitRequests',
+    summary:
+      'List recent Changes page commit requests with their current results',
   })
-  async getProjectChangeCommitOutcome(
+  async listProjectChangeCommitRequests(
     @CurrentOrganization() organizationId: OrganizationId,
+    @CurrentUser('userId') userId: UserId,
     @Param('projectId', ParseUUIDPipe) projectId: string,
-    @Query('agentSessionId', ParseUUIDPipe) agentSessionId: string,
-    @Query('serviceId', ParseUUIDPipe) serviceId: string,
-    @Query('requestId', ParseUUIDPipe) requestId: string,
-  ): Promise<ProjectChangeCommitOutcome> {
-    return this.reportService.getProjectChangeCommitOutcome(
+    @Query('limit') limit?: string,
+    @Query('requestId', new ParseUUIDPipe({ optional: true }))
+    requestId?: string,
+  ): Promise<ProjectChangeCommitRequests> {
+    const pageSize =
+      limit === undefined ? 10 : this.parsePositiveInteger(limit, 'limit');
+    if (pageSize > 20) {
+      throw new BadRequestException('limit must not exceed 20');
+    }
+    return this.changeCommitRequests.listRecent(
       organizationId,
       projectId,
-      { agentSessionId, serviceId, requestId },
+      userId,
+      pageSize,
+      requestId,
     );
   }
 
@@ -907,16 +957,6 @@ export class ProjectReportsController {
     const parsed = Number.parseInt(value, 10);
     if (!Number.isInteger(parsed) || parsed < 1) {
       throw new BadRequestException(`${fieldName} must be a positive integer`);
-    }
-    return parsed;
-  }
-
-  private parseNonNegativeInteger(value: string, fieldName: string): number {
-    const parsed = Number.parseInt(value, 10);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      throw new BadRequestException(
-        `${fieldName} must be a non-negative integer`,
-      );
     }
     return parsed;
   }

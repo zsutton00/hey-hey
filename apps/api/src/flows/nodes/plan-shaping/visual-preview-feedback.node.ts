@@ -21,6 +21,7 @@ import {
   QuestionsActionValidationError,
   QuestionsNodeBase,
   validateQuestionsAction,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { MutableContextHandle } from 'src/utils/mutable-context';
@@ -52,6 +53,8 @@ const firstParagraph = (markdown: string): string =>
 
 @Injectable()
 export class PlanShapingVisualPreviewFeedbackNode extends QuestionsNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.VISUAL_PREVIEW_FEEDBACK;
   readonly title = 'Plan Shaping — Visual Preview Feedback';
   readonly actions = planShapingVisualPreviewFeedbackActions;

@@ -19,6 +19,8 @@ export function projectReconciliationChangeSet(
     ]),
   );
   for (const operation of request.operations) {
+    // A Service setting has no reviewed work-item content to track.
+    if (operation.op === 'service.testing.update') continue;
     const ref = 'ref' in operation ? operation.ref : operation.root;
     const type =
       operation.op === 'designDoc.create'

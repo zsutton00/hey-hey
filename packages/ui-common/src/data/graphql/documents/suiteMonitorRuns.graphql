@@ -1,0 +1,36 @@
+fragment SuiteMonitorRunFields on WorkItem {
+  ...WorkItemFields
+  sections(keys: ["executionDefinition"]) {
+    ...WorkItemSectionFields
+  }
+}
+
+# The monitors that may have run a suite's Tests: those started from the suite
+# or from one of its Tests, and those linked to a Test, which is how a monitor
+# records a Test it was given beyond the one it started from. A monitor's
+# execution definition says which Tests it actually ran.
+query GetSuiteMonitorRuns(
+  $suiteId: ID!
+  $leafIds: [ID!]!
+  $linkTypes: [EdgeType!]!
+  $monitorTypes: [String!]!
+) {
+  suite: workItem(id: $suiteId) {
+    id
+    children(types: $monitorTypes) {
+      ...SuiteMonitorRunFields
+    }
+  }
+  leaves: workItems(ids: $leafIds, limit: 500) {
+    id
+    children(types: $monitorTypes) {
+      ...SuiteMonitorRunFields
+    }
+    linkedItems(linkTypes: $linkTypes, types: $monitorTypes) {
+      truncated
+      items {
+        ...SuiteMonitorRunFields
+      }
+    }
+  }
+}

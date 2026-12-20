@@ -1,20 +1,20 @@
 name: Release macOS desktop (Apple Silicon)
+run-name: ${{ inputs.operation == 'candidate' && format('Mac candidate {0} (build {1})', inputs.version, github.run_number) || format('Mac promote of candidate run {0}', inputs.candidate_run_id) }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Build a signed candidate, or publish one as a pre-release or public release
+        description: Build a candidate and publish it to opted-in Macs, or promote one to everyone
         type: choice
-        options: [candidate, prerelease, promote]
+        options: [candidate, promote]
         default: candidate
         required: true
       version:
-        description: Desktop version (three numeric components)
+        description: Desktop version (candidate only; three numeric components)
         type: string
-        required: true
       candidate_run_id:
-        description: Successful candidate workflow run ID (prerelease and promote)
+        description: Successful candidate workflow run ID (promote only)
         type: string
 
 permissions:
@@ -29,13 +29,24 @@ jobs:
     needs: contracts
     runs-on: macos-15
     timeout-minutes: 90
+    outputs:
+      artifact-id: ${{ steps.candidate.outputs.artifact-id }}
     env:
       DESKTOP_VERSION: ${{ inputs.version }}
+      # Increases with every run, so a rebuild of a version is a higher build the app will offer.
+      DESKTOP_BUILD: ${{ github.run_number }}
       # Built into every app. Only a Mac promotion writes to the mac-latest release.
       HEYHEY_DESKTOP_UPDATE_URL: https://github.com/${{ github.repository }}/releases/download/mac-latest/releases.json
-      # Read only by installs that opted in. Only a Mac pre-release writes to mac-prerelease.
+      # Read only by installs that opted in. Only a candidate's publish job writes to mac-prerelease.
       HEYHEY_DESKTOP_PRERELEASE_UPDATE_URL: https://github.com/${{ github.repository }}/releases/download/mac-prerelease/releases.json
     steps:
+      - name: Require a desktop version
+        run: |
+          number='(0|[1-9][0-9]{0,7})'
+          [[ "$DESKTOP_VERSION" =~ ^$number\.$number\.$number$ ]] || {
+            echo "Provide a desktop version such as 0.9.1." >&2
+            exit 1
+          }
       - uses: actions/checkout@v4
       - uses: ./.github/actions/restore-contracts
       - uses: pnpm/action-setup@v4
@@ -89,32 +100,34 @@ jobs:
           security list-keychains -d user -s "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN"
           xcrun notarytool store-credentials "$HEYHEY_DESKTOP_NOTARY_PROFILE" --keychain "$HEYHEY_DESKTOP_SIGNING_KEYCHAIN" \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
-          node apps/desktop/scripts/release.mjs release "$DESKTOP_VERSION" "$RUNNER_TEMP/heyhey-runtime" "$RUNNER_TEMP/heyhey-desktop-release"
+          node apps/desktop/scripts/release.mjs release "$DESKTOP_VERSION" "$RUNNER_TEMP/heyhey-runtime" "$RUNNER_TEMP/heyhey-desktop-release" "$DESKTOP_BUILD"
       - id: candidate
         uses: actions/upload-artifact@v4
         with:
-          name: heyhey-desktop-candidate-${{ env.DESKTOP_VERSION }}-arm64
+          name: heyhey-desktop-candidate-${{ env.DESKTOP_VERSION }}-${{ env.DESKTOP_BUILD }}-arm64
           path: ${{ runner.temp }}/heyhey-desktop-release/
           if-no-files-found: error
           compression-level: 0
 
-      - name: Record how to try and publish the candidate
+      - name: Record the candidate
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ## Signed candidate $DESKTOP_VERSION
+          ## Signed candidate $DESKTOP_VERSION (build $DESKTOP_BUILD)
 
-          Download the artifact from this run and try its DMG on an Apple Silicon Mac.
-          To try it as an in-place update, run this workflow again from main with
-          **prerelease**, version $DESKTOP_VERSION and candidate run ID $GITHUB_RUN_ID.
-          Installs with Include Pre-release Updates turned on are then offered it.
-          To release it to everyone, do the same with **promote**; its commit must be on main.
-          Approving the release environment is the sign-off for either.
+          This build is going to the pre-release channel: Macs with Include Pre-release Updates
+          turned on are offered it by Check for Updates. The next job says whether it was published.
+          Download the artifact from this run to try its DMG on an Apple Silicon Mac.
+          If it is wrong, build another candidate at the same version; its higher build is offered.
+          To release it to everyone, run this workflow from main with **promote** and
+          candidate run ID $GITHUB_RUN_ID; its commit must be on main and the release needs approval.
           EOF
 
   review-candidate:
-    if: inputs.operation != 'candidate'
+    if: inputs.operation == 'promote'
     runs-on: ubuntu-latest
     outputs:
+      version: ${{ steps.artifact.outputs.version }}
+      build: ${{ steps.artifact.outputs.build }}
       artifact-id: ${{ steps.artifact.outputs.id }}
       digest: ${{ steps.artifact.outputs.digest }}
       revision: ${{ steps.candidate.outputs.revision }}
@@ -122,21 +135,15 @@ jobs:
       actions: read
       contents: read
     env:
-      DESKTOP_VERSION: ${{ inputs.version }}
       CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
-      OPERATION: ${{ inputs.operation }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Require a successful candidate, built from main when promoting
+      - name: Require a successful candidate whose commit is on main
         id: candidate
         run: |
           set -euo pipefail
           fail() { echo "$1" >&2; exit 1; }
-          number='(0|[1-9][0-9]{0,7})'
-          version="$number\.$number\.$number"
-          [[ "$OPERATION" != promote || "$GITHUB_REF" == refs/heads/main ]] ||
-            fail "Run promote from main, not $GITHUB_REF."
-          [[ "$DESKTOP_VERSION" =~ ^$version$ ]] || fail "Provide a desktop version such as 0.9.1."
+          [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Run promote from main, not $GITHUB_REF."
           [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || fail "Provide the numeric candidate run ID."
 
           workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-desktop.yml" --jq '.id')
@@ -146,32 +153,33 @@ jobs:
           ' <<< "$run" >/dev/null || fail "Run $CANDIDATE_RUN_ID is not a successful candidate run."
 
           revision=$(jq -r '.head_sha' <<< "$run")
-          if [[ "$OPERATION" == promote ]]; then
-            position=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq '.status')
-            [[ "$position" == ahead || "$position" == identical ]] ||
-              fail "Candidate commit $revision is not on main (comparison: $position)."
-          fi
+          position=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq '.status')
+          [[ "$position" == ahead || "$position" == identical ]] ||
+            fail "Candidate commit $revision is not on main (comparison: $position)."
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - name: Identify the candidate artifact
+      - name: Identify the candidate artifact, its version and its build
         id: artifact
         run: |
           set -euo pipefail
-          name="heyhey-desktop-candidate-$DESKTOP_VERSION-arm64"
-          artifact=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID/artifacts" -f name="$name" |
-            jq -ec --arg run "$CANDIDATE_RUN_ID" --arg name "$name" '
-              [.artifacts[] | select(.expired == false)]
+          artifact=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID/artifacts" |
+            jq -ec --arg run "$CANDIDATE_RUN_ID" '
+              [.artifacts[]
+               | select(.expired == false and (.name | test("^heyhey-desktop-candidate-[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+-arm64$")))]
               | if length == 1 then .[0]
-                else error("Run \($run) has no unexpired artifact named \($name)") end
+                else error("Run \($run) must have exactly one unexpired candidate artifact named heyhey-desktop-candidate-<version>-<build>-arm64; a candidate built before builds existed must be built again") end
             ')
+          parts=$(jq -r '.name | capture("^heyhey-desktop-candidate-(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)-(?<b>[0-9]+)-arm64$") | "\(.v) \(.b)"' <<< "$artifact")
+          echo "version=${parts% *}" >> "$GITHUB_OUTPUT"
+          echo "build=${parts#* }" >> "$GITHUB_OUTPUT"
           echo "id=$(jq -r '.id' <<< "$artifact")" >> "$GITHUB_OUTPUT"
           echo "digest=$(jq -r '.digest | ltrimstr("sha256:")' <<< "$artifact")" >> "$GITHUB_OUTPUT"
 
-  prerelease:
-    if: inputs.operation == 'prerelease'
-    needs: review-candidate
+  # Writes only the mac-prerelease release: no version tag, website download or public feed. It holds
+  # the only write token on this path, and the signing secrets stay in the candidate job.
+  publish-prerelease:
+    if: inputs.operation == 'candidate'
+    needs: candidate
     runs-on: ubuntu-latest
-    # The release environment is shared with the CLI and product releases.
-    environment: release
     concurrency:
       group: mac-release
       cancel-in-progress: false
@@ -180,17 +188,15 @@ jobs:
       contents: write
     env:
       DESKTOP_VERSION: ${{ inputs.version }}
-      REVISION: ${{ needs.review-candidate.outputs.revision }}
+      DESKTOP_BUILD: ${{ github.run_number }}
+      REVISION: ${{ github.sha }}
+      ARTIFACT_ID: ${{ needs.candidate.outputs.artifact-id }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Verify and extract the candidate
-        env:
-          ARTIFACT_ID: ${{ needs.review-candidate.outputs.artifact-id }}
-          EXPECTED_SHA256: ${{ needs.review-candidate.outputs.digest }}
+      - name: Download this run's candidate
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/candidate.zip"
-          echo "$EXPECTED_SHA256  $RUNNER_TEMP/candidate.zip" | sha256sum --check --strict
           unzip -q "$RUNNER_TEMP/candidate.zip" -d "$RUNNER_TEMP/desktop-release"
       - name: Require pre-release files for the same archive
         run: |
@@ -198,50 +204,56 @@ jobs:
           files="$RUNNER_TEMP/desktop-release"
           feed="$files/prerelease/releases.json"
           if [[ ! -f "$feed" ]]; then
-            echo "The candidate has no pre-release update files. Build a new candidate." >&2
+            echo "The candidate has no pre-release update files." >&2
             exit 1
           fi
-          expected="https://github.com/$GITHUB_REPOSITORY/releases/download/mac-prerelease/Hey-Hey-$DESKTOP_VERSION-arm64.zip"
+          expected="https://github.com/$GITHUB_REPOSITORY/releases/download/mac-prerelease/Hey-Hey-$DESKTOP_VERSION-$DESKTOP_BUILD-arm64.zip"
           actual=$(jq -r '.releases[0].updateTo.url' "$feed")
           if [[ "$actual" != "$expected" ]]; then
-            echo "The candidate was built for $actual, not $expected. Build a new candidate." >&2
+            echo "The candidate was built for $actual, not $expected." >&2
             exit 1
           fi
-          archive='.releases[0].updateTo | "\(.sha256) \(.size)"'
+          archive='.releases[0].updateTo | "\(.sha256) \(.size) \(.build)"'
           if [[ "$(jq -r "$archive" "$feed")" != "$(jq -r "$archive" "$files/releases.json")" ]]; then
             echo "The pre-release and public update files describe different archives." >&2
             exit 1
           fi
-      # Writes only the mac-prerelease release: no version tag, website download or public feed.
       - name: Publish to the pre-release channel
         run: |
           set -euo pipefail
           files="$RUNNER_TEMP/desktop-release"
           pinned="releases-$DESKTOP_VERSION.json"
+          label="$DESKTOP_VERSION (build $DESKTOP_BUILD)"
+          skip() {
+            echo "Not published to the pre-release channel: $1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
           releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
 
           if grep -qx mac-prerelease <<< "$releases"; then
             assets=$(gh release view mac-prerelease --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
 
-            # Never move opted-in apps' feed back to an older version.
+            # Never move opted-in apps' feed back to an older version or an older build of it.
             if grep -qx releases.json <<< "$assets"; then
               gh release download mac-prerelease --repo "$GITHUB_REPOSITORY" --pattern releases.json \
                 --output "$RUNNER_TEMP/channel.json"
               current=$(jq -r '.currentRelease' "$RUNNER_TEMP/channel.json")
+              current_build=$(jq -r '.releases[0].updateTo.build // 0' "$RUNNER_TEMP/channel.json")
               newest=$(printf '%s\n' "$current" "$DESKTOP_VERSION" | sort -V | tail -n 1)
-              if [[ "$newest" != "$DESKTOP_VERSION" ]]; then
-                echo "mac-prerelease already serves $current, which is newer than $DESKTOP_VERSION." >&2
-                exit 1
+              ahead=false
+              if [[ "$current" != "$DESKTOP_VERSION" && "$newest" == "$current" ]]; then
+                ahead=true
+              elif [[ "$current" == "$DESKTOP_VERSION" ]] && (( current_build > DESKTOP_BUILD )); then
+                ahead=true
               fi
-            fi
+              if [[ "$ahead" == true ]]; then
+                skip "it already serves $current (build $current_build), which is ahead of $label."
+              fi
 
-            # A rerun may finish the channel, but only with the bytes already published.
-            if grep -qxF "$pinned" <<< "$assets"; then
-              gh release download mac-prerelease --repo "$GITHUB_REPOSITORY" --pattern "$pinned" \
-                --output "$RUNNER_TEMP/published.json"
-              if ! cmp -s "$RUNNER_TEMP/published.json" "$files/prerelease/$pinned"; then
-                echo "$DESKTOP_VERSION is already a pre-release from a different candidate. Use a higher version." >&2
-                exit 1
+              # A rerun of the whole workflow keeps its build number but rebuilds different bytes.
+              if [[ "$current" == "$DESKTOP_VERSION" ]] && (( current_build == DESKTOP_BUILD )) &&
+                ! cmp -s "$RUNNER_TEMP/channel.json" "$files/prerelease/releases.json"; then
+                skip "it already has $label from an earlier attempt with different files. Build a new candidate."
               fi
             fi
           else
@@ -251,15 +263,20 @@ jobs:
               --notes "Update files for installs that include pre-release updates."
           fi
 
+          # Build-named files never change under a name a Mac may have cached.
+          cp "$files/Hey-Hey-$DESKTOP_VERSION-arm64.zip" "$files/prerelease/Hey-Hey-$DESKTOP_VERSION-$DESKTOP_BUILD-arm64.zip"
+          cp "$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg" "$files/prerelease/Hey-Hey-$DESKTOP_VERSION-$DESKTOP_BUILD-arm64.dmg"
           # One at a time, with releases.json last, so the feed never names a missing file.
-          for file in "$files/Hey-Hey-$DESKTOP_VERSION-arm64.zip" "$files/Hey-Hey-$DESKTOP_VERSION-arm64.dmg" \
+          for file in "$files/prerelease/Hey-Hey-$DESKTOP_VERSION-$DESKTOP_BUILD-arm64.zip" \
+            "$files/prerelease/Hey-Hey-$DESKTOP_VERSION-$DESKTOP_BUILD-arm64.dmg" \
             "$files/prerelease/$pinned" "$files/prerelease/releases.json"; do
-            gh release upload mac-prerelease "$file" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload mac-prerelease --repo "$GITHUB_REPOSITORY" --clobber "$file"
           done
-          echo "Published $DESKTOP_VERSION (commit $REVISION) to mac-prerelease." >> "$GITHUB_STEP_SUMMARY"
+          gh release edit mac-prerelease --repo "$GITHUB_REPOSITORY" \
+            --notes "Update files for installs that include pre-release updates. Current: $label of commit $REVISION."
+          echo "Published $label (commit $REVISION) to mac-prerelease." >> "$GITHUB_STEP_SUMMARY"
 
   promote:
-    if: inputs.operation == 'promote'
     needs: review-candidate
     runs-on: ubuntu-latest
     # The release environment is shared with the CLI and product releases.
@@ -271,7 +288,8 @@ jobs:
       actions: read
       contents: write
     env:
-      DESKTOP_VERSION: ${{ inputs.version }}
+      DESKTOP_VERSION: ${{ needs.review-candidate.outputs.version }}
+      DESKTOP_BUILD: ${{ needs.review-candidate.outputs.build }}
       REVISION: ${{ needs.review-candidate.outputs.revision }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -321,21 +339,6 @@ jobs:
             fi
           fi
 
-          # What was tried as a pre-release is what gets released.
-          if grep -qx mac-prerelease <<< "$releases"; then
-            pinned="releases-$DESKTOP_VERSION.json"
-            assets=$(gh release view mac-prerelease --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-            if grep -qxF "$pinned" <<< "$assets"; then
-              gh release download mac-prerelease --repo "$GITHUB_REPOSITORY" --pattern "$pinned" \
-                --output "$RUNNER_TEMP/tried.json"
-              tried=$(jq -r '.releases[0].updateTo.sha256' "$RUNNER_TEMP/tried.json")
-              if [[ "$tried" != "$(jq -r '.releases[0].updateTo.sha256' "$files/releases.json")" ]]; then
-                echo "The $DESKTOP_VERSION pre-release has a different archive. Promote that candidate instead." >&2
-                exit 1
-              fi
-            fi
-          fi
-
           if grep -qx "$tag" <<< "$releases"; then
             # A rerun may finish the channel, but only with the bytes already published.
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern releases.json \
@@ -346,7 +349,7 @@ jobs:
             fi
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$REVISION" --latest=false \
-              --title "Hey Hey for Mac $DESKTOP_VERSION" --notes "Apple Silicon build of commit $REVISION." \
+              --title "Hey Hey for Mac $DESKTOP_VERSION" --notes "Apple Silicon build $DESKTOP_BUILD of commit $REVISION." \
               "$disk" "$archive" "$files/releases-$DESKTOP_VERSION.json" "$files/releases.json"
           fi
 
@@ -358,3 +361,6 @@ jobs:
           for file in "$archive" "$files/Hey-Hey-arm64.dmg" "$files/releases-$DESKTOP_VERSION.json" "$files/releases.json"; do
             gh release upload mac-latest "$file" --repo "$GITHUB_REPOSITORY" --clobber
           done
+          gh release edit mac-latest --repo "$GITHUB_REPOSITORY" \
+            --notes "Download and update files for the current Mac app. Current: $DESKTOP_VERSION (build $DESKTOP_BUILD) of commit $REVISION."
+          echo "Published $DESKTOP_VERSION (build $DESKTOP_BUILD, commit $REVISION) to $tag and mac-latest." >> "$GITHUB_STEP_SUMMARY"

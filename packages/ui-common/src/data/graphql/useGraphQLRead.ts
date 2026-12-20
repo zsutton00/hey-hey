@@ -12,7 +12,7 @@ export interface GraphQLReadSpec<
   TData,
 > {
   document: TypedDocumentNode<TQuery, TVariables>;
-  fetchPolicy?: "network-only";
+  fetchPolicy?: "network-only" | "cache-and-network";
   variables: TVariables;
   scope: GraphQLProjectScope;
   /** `null` is a valid answer: the read succeeded and found nothing. */

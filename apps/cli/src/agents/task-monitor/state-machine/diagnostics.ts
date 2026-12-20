@@ -3,7 +3,7 @@ import type { TaskMonitorMachineContext } from './context';
 import type { TaskMonitorMachineState, TaskMonitorStateStore } from './machine';
 
 export interface TaskMonitorDiagnosticState {
-  readonly lifecycleState: 'ABSENT' | 'RUNNING' | 'HALTED' | 'COMPLETED';
+  readonly lifecycleState: 'ABSENT' | 'RUNNING' | 'HALTED' | 'COMPLETED' | 'DONE_WITH_FAILURES';
   readonly controlState: string;
   readonly executionState: string;
   readonly interventionState: string | null;

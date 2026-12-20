@@ -27,7 +27,9 @@ export async function triageReopenRequest(
   const presentation = await (async (): Promise<OpenItemPresentation> => {
     switch (item.entityType) {
       case EntityType.Task: {
-        const task = await fetchWorkItem(graphqlClient, scope, item.entityId);
+        const task = await fetchWorkItem(graphqlClient, scope, item.entityId, {
+          includeTrackedEntities: true,
+        });
         if (task.status === "ARCHIVED")
           throw new Error("This work item is no longer available.");
         const context = (

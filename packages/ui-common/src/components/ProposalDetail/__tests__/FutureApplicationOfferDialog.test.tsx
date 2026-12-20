@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,24 +8,42 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useContext, type ReactNode } from "react";
+import { useProposalFutureApplicability } from "../../../data/hooks/useProposalFutureApplicability";
+import { FutureApplicationStatusContext } from "../FutureApplication";
+import { getApplicationStatus } from "../FutureRevisionRowStatus";
 import userEvent from "@testing-library/user-event";
 import type { FutureApplicationOffer, ProposalResponseDto } from "../../../api";
 import { FutureApplicationOfferDialog } from "../FutureApplicationOfferDialog";
+import "../../../i18n";
 
 const api = vi.hoisted(() => ({
   offers: vi.fn(),
   future: vi.fn(),
   apply: vi.fn(),
+  readiness: vi.fn(),
 }));
 vi.mock("../../../clients/serviceClients", () => ({
   proposalsClient: {
     listProposalFutureOffers: api.offers,
     getProposalFuture: api.future,
+    getProposalFutureApplicability: api.readiness,
   },
 }));
 vi.mock("../../../data/hooks/useProposal", () => ({
   useProposal: (_org: string, _project: string, proposalId: string) => ({
-    proposal: { id: proposalId, title: proposalId },
+    proposal: {
+      id: proposalId,
+      title: proposalId,
+      reviewedFuture: {
+        organizationId: "org",
+        projectId: "project",
+        id: proposalId,
+        revision: 1,
+        outcome: "STAGED",
+        completionEligibility: { eligible: true, blockers: [] },
+      },
+    },
     isLoading: false,
     error: null,
   }),
@@ -38,23 +57,45 @@ vi.mock("../../ProposalDispatchers/UpdateProposal", () => ({
     proposals: ProposalResponseDto[];
     onApplied: () => Promise<void>;
     renderFutureFooter: (content: React.ReactNode) => React.ReactNode;
-  }) => (
-    <>
-      <p>Complete changes for {proposals[0].id}</p>
-      {renderFutureFooter(
-        <button
-          data-testid="future-apply"
-          onClick={async () => {
-            api.apply(proposals[0].id);
-            await onApplied();
-          }}
-        >
-          Apply
-        </button>,
-      )}
-    </>
-  ),
+  }) => {
+    const future = proposals[0].reviewedFuture ?? undefined;
+    const applicability = useProposalFutureApplicability(future);
+    return (
+      <>
+        <p>Complete changes for {proposals[0].id}</p>
+        {renderFutureFooter(
+          <MockApplyStatus status={getApplicationStatus(future, applicability)}>
+            <button
+              data-testid="future-apply"
+              onClick={async () => {
+                api.apply(proposals[0].id);
+                await onApplied();
+              }}
+            >
+              Apply
+            </button>
+          </MockApplyStatus>,
+        )}
+      </>
+    );
+  },
 }));
+
+function MockApplyStatus({
+  status,
+  children,
+}: {
+  status: ReturnType<typeof getApplicationStatus>;
+  children: ReactNode;
+}) {
+  const renderStatus = useContext(FutureApplicationStatusContext);
+  return (
+    <>
+      {renderStatus?.(status) ?? null}
+      {children}
+    </>
+  );
+}
 
 const offer: FutureApplicationOffer = {
   futureId: "future",
@@ -70,13 +111,56 @@ const offer: FutureApplicationOffer = {
   },
 };
 
+/** Live readiness: the listed proposals still wait on linked work. */
+function waitingOn(...proposalIds: string[]) {
+  api.readiness.mockImplementation(
+    async ({ futureId }: { futureId: string }) => ({
+      data: {
+        data: {
+          revision: 1,
+          canApply: !proposalIds.includes(futureId),
+          blockers: proposalIds.includes(futureId)
+            ? ["COMPLETION_INCOMPLETE"]
+            : [],
+        },
+      },
+    }),
+  );
+}
+
+const revision = (key: string, title: string): FutureApplicationOffer => ({
+  ...offer,
+  futureId: key,
+  proposalId: `${key}-proposal`,
+  proposalTitle: title,
+});
+
+/** Offers three revisions; each Apply drops that one from the server's list. */
+function offerThree() {
+  let remaining = [
+    revision("a", "First"),
+    revision("b", "Second"),
+    revision("c", "Third"),
+  ];
+  api.offers.mockImplementation(async () => ({ data: { data: remaining } }));
+  api.apply.mockImplementation((proposalId: string) => {
+    remaining = remaining.filter((item) => item.proposalId !== proposalId);
+  });
+}
+
+const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+const selectedTab = () => screen.getByRole("tab", { selected: true });
+const applyShown = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(within(screen.getByRole("tabpanel")).getByTestId("future-apply"));
+const pastPause = () =>
+  act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+
 function mount(open = true, onClose = vi.fn()) {
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
       <FutureApplicationOfferDialog
         organizationId="org"
         projectId="project"
@@ -86,6 +170,7 @@ function mount(open = true, onClose = vi.fn()) {
       />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 describe("FutureApplicationOfferDialog", () => {
@@ -93,6 +178,8 @@ describe("FutureApplicationOfferDialog", () => {
     vi.clearAllMocks();
     api.offers.mockResolvedValue({ data: { data: [offer] } });
     api.future.mockResolvedValue({ data: { data: { id: "future" } } });
+    api.apply.mockReset();
+    waitingOn();
   });
 
   it("offers linked futures without applying until the user chooses Apply", async () => {
@@ -133,12 +220,13 @@ describe("FutureApplicationOfferDialog", () => {
         ],
       },
     });
+    waitingOn("second-proposal");
     mount();
     const first = await screen.findByRole("tab", {
       name: "Reviewed knowledge Ready to apply",
     });
-    const second = screen.getByRole("tab", {
-      name: "Activity diagram Not ready to apply",
+    const second = await screen.findByRole("tab", {
+      name: "Activity diagram Waiting for linked work",
     });
     await user.click(first);
     await user.keyboard("{ArrowRight}");
@@ -147,6 +235,7 @@ describe("FutureApplicationOfferDialog", () => {
       screen.getByText("Complete changes for second-proposal"),
     ).toBeVisible();
     await user.keyboard("{ArrowLeft}");
+    waitingOn();
     api.offers.mockResolvedValue({
       data: {
         data: [
@@ -168,7 +257,9 @@ describe("FutureApplicationOfferDialog", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Complete changes for proposal")).toBeVisible();
     await user.click(
-      screen.getByRole("tab", { name: "Activity diagram Ready to apply" }),
+      await screen.findByRole("tab", {
+        name: "Activity diagram Ready to apply",
+      }),
     );
     expect(
       screen.getByText("Complete changes for second-proposal"),
@@ -209,7 +300,9 @@ describe("FutureApplicationOfferDialog", () => {
       }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("tab", { name: "Second revision Ready to apply" }),
+      await screen.findByRole("tab", {
+        name: "Second revision Ready to apply",
+      }),
     );
     api.offers.mockResolvedValue({ data: { data: [] } });
     await user.click(
@@ -226,6 +319,65 @@ describe("FutureApplicationOfferDialog", () => {
     await user.click(close);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(api.apply.mock.calls).toEqual([["proposal"], ["second-proposal"]]);
+  });
+
+  it("keeps tab order and moves on, even to a blocked revision, then wraps back", async () => {
+    const user = userEvent.setup();
+    offerThree();
+    waitingOn("c-proposal");
+    mount();
+    await user.click(await screen.findByRole("tab", { name: /Second/ }));
+    await applyShown(user);
+    await waitFor(() => expect(selectedTab()).toHaveTextContent("Third"));
+    expect(selectedTab()).toHaveTextContent("Waiting for linked work");
+    expect(selectedTab()).toHaveFocus();
+    expect(tabNames()).toEqual([
+      "FirstReady to apply",
+      "SecondApplied",
+      "ThirdWaiting for linked work",
+    ]);
+    expect(
+      screen.getByRole("tab", { name: /Second/ }).querySelector("svg"),
+    ).not.toBeNull();
+
+    await applyShown(user);
+    await waitFor(() => expect(selectedTab()).toHaveTextContent("First"));
+    expect(api.apply.mock.calls).toEqual([["b-proposal"], ["c-proposal"]]);
+
+    // The last one stays put and offers Close.
+    await applyShown(user);
+    await screen.findByRole("button", { name: "Close", exact: true });
+    await pastPause();
+    expect(selectedTab()).toHaveTextContent("First");
+    expect(api.apply).toHaveBeenCalledTimes(3);
+  });
+
+  it("stays on the tab the reviewer picks during the pause", async () => {
+    const user = userEvent.setup();
+    offerThree();
+    mount();
+    await screen.findByRole("tab", { name: "First Ready to apply" });
+    await applyShown(user);
+    await screen.findByRole("tab", { name: "First Applied" });
+    await user.click(screen.getByRole("tab", { name: /Third/ }));
+    await pastPause();
+    expect(selectedTab()).toHaveTextContent("Third");
+  });
+
+  it("updates a tab label when Refresh finds that Apply is now available", async () => {
+    offerThree();
+    waitingOn("a-proposal");
+    const client = mount();
+    await screen.findByRole("tab", {
+      name: "First Waiting for linked work",
+    });
+    waitingOn();
+    await act(() =>
+      client.refetchQueries({ queryKey: ["proposal-future-applicability"] }),
+    );
+    expect(
+      await screen.findByRole("tab", { name: "First Ready to apply" }),
+    ).toBeVisible();
   });
 
   it("shows nothing when closed or when no unapplied futures remain", async () => {

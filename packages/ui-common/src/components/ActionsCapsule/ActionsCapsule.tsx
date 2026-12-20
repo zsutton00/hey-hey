@@ -18,7 +18,7 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import React, {
   useCallback,
   useEffect,
@@ -26,7 +26,10 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { capsuleExpandVariants } from "../../animations/variants";
+import {
+  capsuleExpandVariants,
+  capsulePanelVariants,
+} from "../../animations/variants";
 import { useActionsCapsule } from "./ActionsCapsuleContext";
 import { CapsuleActionButton } from "./CapsuleActionButton";
 import { CapsuleMenuItemsList } from "./CapsuleMenuItemsList";
@@ -39,6 +42,8 @@ import type { CapsuleActionRegistration } from "./types";
 
 type CapsuleAnchor = "bottom-right" | "bottom-left";
 
+const TOOLBAR_HEIGHT = 82;
+
 const getCapsuleSx = (
   isExpanded: boolean,
   isFullSize: boolean,
@@ -49,13 +54,6 @@ const getCapsuleSx = (
   bottom: 32,
   ...(anchor === "bottom-right" ? { right: 32 } : { left: 32 }),
   width: isFullSize ? "calc(100vw - 300px)" : isExpanded ? 800 : "auto",
-  maxHeight: isFullSize
-    ? "calc(100vh - 150px)"
-    : isExpanded
-      ? 620
-      : hasTopContent
-        ? 200
-        : 82,
   bgcolor: "background.paper",
   border: 1,
   borderColor: (theme) =>
@@ -316,10 +314,11 @@ export const ActionsCapsule: React.FC = () => {
                 p: 1.5,
               }}
             >
-              {screenButtons.map((button) => (
+              {screenButtons.map((button, buttonIndex) => (
                 <CapsuleScreenButtonControl
                   key={button.key}
                   button={button}
+                  colorIndex={buttonIndex}
                   gridCell
                   onClick={() => {
                     if (!button.keepMenuOpen) {
@@ -464,50 +463,72 @@ export const ActionsCapsule: React.FC = () => {
       sx={getCapsuleSx(isExpanded, isFullSize, anchor, hasTopContent)}
       data-testid="actions-capsule"
     >
-      {isExpanded && activeExpandableAction?.title && (
-        <Box
-          sx={{
-            bgcolor: "rgb(66, 66, 66)",
-            color: "white",
-            px: 3,
-            py: 1.5,
-            flexShrink: 0,
-          }}
-          data-testid="capsule-title-bar"
-        >
-          <Typography variant="h6" fontWeight={600}>
-            {activeExpandableAction.title}
-          </Typography>
-        </Box>
-      )}
+      <AnimatePresence initial={false}>
+        {activeExpandableAction && (
+          <Box
+            key="capsule-panel"
+            component={motion.div}
+            variants={capsulePanelVariants}
+            initial="closed"
+            animate="open"
+            exit="closed"
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              flexShrink: 0,
+              overflow: "hidden",
+              maxHeight: isFullSize
+                ? `calc(100vh - 150px - ${TOOLBAR_HEIGHT}px)`
+                : undefined,
+            }}
+            data-testid="capsule-panel"
+          >
+            {activeExpandableAction.title && (
+              <Box
+                sx={{
+                  bgcolor: "rgb(66, 66, 66)",
+                  color: "white",
+                  px: 3,
+                  py: 1.5,
+                  flexShrink: 0,
+                }}
+                data-testid="capsule-title-bar"
+              >
+                <Typography variant="h6" fontWeight={600}>
+                  {activeExpandableAction.title}
+                </Typography>
+              </Box>
+            )}
 
-      {isExpanded && activeExpandableAction && (
-        <Box
-          sx={{
-            flex: 1,
-            overflowX: "hidden",
-            overflowY: "auto",
-            p: 3,
-            maxHeight: isFullSize ? "none" : 400,
-          }}
-          data-testid="capsule-expanded-content"
-        >
-          {activeExpandableAction.menuItems &&
-          activeExpandableAction.menuItems.length > 0 &&
-          !activeMenuItemId ? (
-            <CapsuleMenuItemsList
-              menuItems={activeExpandableAction.menuItems}
-              onItemClick={(itemId) => setActiveMenuItem(itemId)}
-              colorIndex={sortedActions.findIndex(
-                (a) => a.id === activeActionId,
+            <Box
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                overflowX: "hidden",
+                overflowY: "auto",
+                p: 3,
+                maxHeight: isFullSize ? "none" : 400,
+              }}
+              data-testid="capsule-expanded-content"
+            >
+              {activeExpandableAction.menuItems &&
+              activeExpandableAction.menuItems.length > 0 &&
+              !activeMenuItemId ? (
+                <CapsuleMenuItemsList
+                  menuItems={activeExpandableAction.menuItems}
+                  onItemClick={(itemId) => setActiveMenuItem(itemId)}
+                  colorIndex={sortedActions.findIndex(
+                    (a) => a.id === activeActionId,
+                  )}
+                  inactiveWidth={inactiveWidth}
+                />
+              ) : (
+                activeExpandableAction.renderContent()
               )}
-              inactiveWidth={inactiveWidth}
-            />
-          ) : (
-            activeExpandableAction.renderContent()
-          )}
-        </Box>
-      )}
+            </Box>
+          </Box>
+        )}
+      </AnimatePresence>
 
       <ScratchpadDropTarget isExpanded={isExpanded} />
 
@@ -517,7 +538,7 @@ export const ActionsCapsule: React.FC = () => {
           alignItems: "center",
           gap: 1.5,
           px: 3,
-          height: 82,
+          height: TOOLBAR_HEIGHT,
           flexShrink: 0,
           borderTop: isExpanded ? 1 : 0,
           borderColor: "divider",
@@ -535,10 +556,11 @@ export const ActionsCapsule: React.FC = () => {
             position: "relative",
           }}
         >
-          {screenButtons.map((button) => (
+          {screenButtons.map((button, buttonIndex) => (
             <CapsuleScreenButtonControl
               key={button.key}
               button={button}
+              colorIndex={buttonIndex}
               onClick={button.onClick}
             />
           ))}

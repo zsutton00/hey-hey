@@ -18,9 +18,11 @@ import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type
 import { WORK_ITEM_TYPE_KEYS } from '../../services/tasks/work-item-type-keys';
 import { validateWorkItemGraphLayoutContent } from '../../services/tasks/work-item-graph-layout.validator';
 import {
+  DIAGRAM_KIND_DISPLAY_NAMES,
   diagramElementMetadataSchema,
   diagramMetadataSchema,
   parseDiagramJson,
+  userFlowStepKind,
 } from '../../services/tasks/diagram-metadata';
 import type { OrganizationId, ProjectId, TaskId } from '../../types';
 import {
@@ -163,6 +165,7 @@ export class GetDiagramToolsProvider {
     description:
       'Read one Diagram as compact text: its description, kind and level, every ' +
       'element with its id, role, name, canonical reference, group and description, ' +
+      'and in a User flow (kind UX_FLOW) whether each step is a screen, a described step or a decision, ' +
       'and every link with its ' +
       'id and endpoints, grouped as flow, fulfillment, Contract participation, or ' +
       'informational. A Sequence Diagram also lists its messages in order, each with ' +
@@ -232,6 +235,7 @@ export class GetDiagramToolsProvider {
         'Diagram metadata',
       );
       const isSequence = diagramMetadata?.kind === DiagramKind.Sequence;
+      const isUserFlow = diagramMetadata?.kind === DiagramKind.UxFlow;
 
       const steps = await this.taskService.findAll(
         auth.organizationId as OrganizationId,
@@ -341,6 +345,9 @@ export class GetDiagramToolsProvider {
           canonicalReference: metadata?.canonicalReference ?? null,
           description: descriptionText(step.sections),
           groupIds: groupIdsByElement.get(step.id) ?? [],
+          ...(isUserFlow
+            ? { stepKind: userFlowStepKind(metadata ?? { role: 'GENERIC' }) }
+            : {}),
         };
       });
 
@@ -362,6 +369,9 @@ export class GetDiagramToolsProvider {
         name: diagram.name,
         description: descriptionText(diagram.sections),
         kind: diagramMetadata?.kind ?? null,
+        kindDisplayName: diagramMetadata
+          ? (DIAGRAM_KIND_DISPLAY_NAMES[diagramMetadata.kind] ?? null)
+          : null,
         level: diagramMetadata?.level ?? null,
         elements,
         elementsTruncated: steps.length >= ELEMENT_READ_LIMIT,

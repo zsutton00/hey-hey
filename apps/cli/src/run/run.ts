@@ -3,8 +3,7 @@ import {
   declaresInlineResultAllowance,
   raisesCodexToolOutputLimit,
 } from '../agents/inline-result-allowance';
-import { CommitScopeChangedError, NothingToCommitError } from '../agents/commit/commit-git-error';
-import { readCommitScope } from '../agents/commit/commit-scope';
+import { readChangesCommitRequest } from '../agents/changes-commit/changes-commit-request';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
@@ -126,8 +125,14 @@ import {
 } from '../conversation-workflow/turn-boundary';
 import { CreateReportTool } from '../agents/submission-tools/create-report-tool';
 import { ActivePlatformToolCatalog } from '../agents/platform-mcp-proxy/catalog';
+import {
+  RequirementTestSetup,
+  type RequirementTestSetupDependencies,
+} from '../agents/test-setup/test-setup';
+import { ToolQuestion } from './tool-question';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
 import type { McpSessionContext } from '../agents/mcp-server-config';
+import { pendingQuestions, type QuestionAnswerInput } from './pending-question-store';
 import type { RepoMappingStore } from '../repo/index';
 import { KeyPairStore } from '../credentials/keypair';
 import type { RunStore } from '../run-store/run-store';
@@ -146,7 +151,10 @@ import type {
   CommitOutcomeMarker,
   ImplementationReadinessDisposition,
 } from '@hey-hey/contracts/api/models';
-import { CommitOutcomeMarkerStatusEnum } from '@hey-hey/contracts/api/models';
+import {
+  CommitOutcomeMarkerStatusEnum,
+  type RequirementTestSetupService,
+} from '@hey-hey/contracts/api/models';
 import {
   MessageType,
   MessageStatus,
@@ -212,6 +220,7 @@ import {
   parseImplementationReadinessDisposition,
 } from '../agents/implementation-readiness/readiness-disposition';
 import { createReadinessSourceSnapshotFromStartupInput } from '../agents/implementation-readiness/source-snapshot';
+import { buildImplementationReadinessReviewMessage } from '../agents/response-dispatch';
 import { Turn, type Runner } from '../turn/turn';
 import { resolveTurnEffective } from '../turn/turn-effective';
 import { AgentSessionCurrentStateOwner } from './agent-session-current-state';
@@ -402,6 +411,7 @@ export interface RunCollaborators {
   runStore: RunStore;
   repoStore: RepoMappingStore;
   poster: MessagePoster;
+  requirementTestSetup?: RequirementTestSetupDependencies;
   broadcaster: RunEventPublisher;
   /** Persisted machine identity used by controller-authorized Agent Session mutations. */
   keyPairStore?: KeyPairStore;
@@ -628,7 +638,9 @@ const readCodexCommandLifecycle = (
   };
 };
 
-type EventProducer = { kind: 'run-provider-session' } | { kind: 'active-turn'; turnId: string };
+type EventProducer =
+  | { kind: 'run-provider-session' }
+  | { kind: 'active-turn'; turnId: string; provider: string };
 
 interface ResolvedEventProducer {
   accepted: boolean;
@@ -941,10 +953,16 @@ export class Run {
   private readonly implementationReadinessOwner: ImplementationReadinessOwner;
   private readonly repoStore: RepoMappingStore;
   private readonly poster: MessagePoster;
+  readonly requirementTestSetup: RequirementTestSetup | undefined;
+  readonly toolQuestion: ToolQuestion;
   private readonly submissionActionPoster: SubmissionActionPoster;
   private readonly broadcaster: RunEventPublisher;
   readonly sessionRoleGuidance: SessionRoleGuidance;
   private readonly handlerDeps: PromptTypeHandlerDeps;
+
+  public get childAgentLauncher() {
+    return this.handlerDeps.childAgentLauncher;
+  }
   /** Latest authoritative entity startup projection for the current Turn. */
   private startupPromptInputResult: AgentStartupPromptInputResult | null = null;
   /** Effective template configuration reused while entity Context is refreshed. */
@@ -1008,6 +1026,14 @@ export class Run {
     );
     this.repoStore = collaborators.repoStore;
     this.poster = args.session.inert ? collaborators.poster.inertSibling() : collaborators.poster;
+    const testSetup = collaborators.requirementTestSetup;
+    this.requirementTestSetup = testSetup
+      ? new RequirementTestSetup(testSetup, this.poster, collaborators.logger, this.runId)
+      : undefined;
+    this.toolQuestion = new ToolQuestion(
+      { poster: this.poster, logger: collaborators.logger },
+      testSetup?.questions ?? pendingQuestions,
+    );
     this.submissionActionPoster = new SubmissionActionPoster(this.poster);
     this.broadcaster = collaborators.broadcaster;
     const sessionReviewReportReader = collaborators.handlerDeps.sessionReviewReportReader;
@@ -1883,6 +1909,52 @@ export class Run {
   /** Tells the person, in the conversation, why a CLI workflow could not continue. */
   async postWorkflowNotice(text: string): Promise<void> {
     await this.postAgentSystemMessage(text, this.session, 'warning');
+  }
+
+  /** The readiness disposition this Run currently records, if any. */
+  readImplementationReadiness(): ImplementationReadinessDisposition | null {
+    return this.implementationReadinessOwner.read(this.session);
+  }
+
+  /**
+   * Shows a CLI workflow's readiness finding as the open review card, answered at
+   * `step`. It is posted on its own, never as a Turn's completed response.
+   */
+  async postImplementationReadinessReview(
+    disposition: ImplementationReadinessDisposition,
+    step: string,
+  ): Promise<void> {
+    // The Run is the finding's record; the waiting workflow keeps only which card is open.
+    await this.implementationReadinessOwner.persist(this.runId, disposition);
+    const sessionContext = {
+      ...(this.session.sessionContext ?? {}),
+      ...this.implementationReadinessOwner.toSessionContext(disposition),
+    };
+    this.refreshSessionFields({ sessionContext });
+    const session = this.session;
+    const card = buildImplementationReadinessReviewMessage(disposition, '', step);
+    if (!card.data) {
+      throw new Error('The readiness review card has no content.');
+    }
+    const messageId = await this.poster.createOutOfBand({
+      organizationId: session.contextMetadata.organizationId,
+      projectId: session.contextMetadata.projectId,
+      conversationId: session.conversationId,
+      dto: {
+        type: MessageType.System,
+        status: MessageStatus.Open,
+        projectId: toOpenApiProjectId(session.contextMetadata.projectId),
+        data: card.data,
+        createdAt: new Date().toISOString(),
+      },
+      stamp: null,
+    });
+    this.logger.info('local.run.implementation_readiness.review_posted', {
+      runId: this.runId,
+      messageId,
+      step,
+      sourceRevision: disposition.sourceSnapshot.sourceRevision,
+    });
   }
 
   async notePermissionDecisionRefused(requestId: string, reason: string): Promise<void> {
@@ -2769,6 +2841,124 @@ export class Run {
     this.permissionRequestMessages.set(requestId, entry);
   }
 
+  async offerRequirementTestSetup(
+    serviceId: string,
+    targetId: string,
+    lead: (testedServiceName: string) => string,
+  ) {
+    if (!this.requirementTestSetup) {
+      throw new Error('Test setup is unavailable in this Run.');
+    }
+    const offered = await this.requirementTestSetup.offer(this, serviceId, targetId, lead);
+    if (this.activeTurn) {
+      this.activeTurn.repliesWithCard = true;
+    }
+    return offered;
+  }
+
+  /** Posts an unanswered setup card again at the bottom, as the whole reply for this turn. */
+  async showRequirementTestSetupAgain(requestId: string) {
+    if (!this.requirementTestSetup) {
+      throw new Error('Test setup is unavailable in this Run.');
+    }
+    await this.requirementTestSetup.showAgain(this, requestId);
+    if (this.activeTurn) {
+      this.activeTurn.repliesWithCard = true;
+    }
+  }
+
+  /** Accepts a person's answer to a test setup card this Run showed. */
+  answerRequirementTestSetup(input: QuestionAnswerInput) {
+    if (!this.requirementTestSetup) {
+      return Promise.resolve({ outcome: 'dropped', reason: 'test_setup_unavailable' } as const);
+    }
+    return this.requirementTestSetup.accept(this, input);
+  }
+
+  /** The platform tools context for work done on this Run's behalf outside a Turn. */
+  mcpSessionContext(): McpSessionContext {
+    return buildRunMcpSessionContext(this.session);
+  }
+
+  /** Records a proposal created for this Run outside a Turn, such as from a question's answer. */
+  recordProposal(proposalId: string): void {
+    this.proposalTracker.record(proposalId);
+  }
+
+  /**
+   * Starts the agent's next turn with a person's answer to a question a Hey Hey tool showed. The
+   * answer arrives as an ordinary reply to the agent that owns the session. The question's ID is
+   * the admission key, so repeated deliveries and restarts start at most one turn.
+   */
+  async admitQuestionAnswer(input: {
+    requestId: string;
+    userId: string;
+    userMessage: string;
+    /** Set when the same question was asked again, so its new answer starts a new turn. */
+    round?: string;
+  }): Promise<void> {
+    const { replayed } = await this.runFollowUpAdmission.admit({
+      stableKey: `question-answer:${[input.requestId, input.round].filter(Boolean).join(':')}`,
+      agentSessionId: this.agentSessionId,
+      runId: this.runId,
+      organizationId: this.organizationId,
+      projectId: this.projectId,
+      userId: input.userId,
+      payload: {
+        kind: 'run_follow_up',
+        origin: 'question_answer',
+        requestId: input.requestId,
+        agentInput: {
+          promptType: LocalPromptType.CodingFreeform,
+          userMessage: input.userMessage,
+        },
+      },
+    });
+    this.logger.info('local.run.question_answer.turn_admitted', {
+      runId: this.runId,
+      requestId: input.requestId,
+      replayed,
+    });
+  }
+
+  /** Starts the next turn as the general Test runner, to prove a setup chosen while authoring. */
+  async admitTestSetupRun(input: {
+    requestId: string;
+    userId: string;
+    testId: string;
+    guidance: string;
+    /** The card answer being proven. A corrected answer runs the same Test again. */
+    round: string;
+  }): Promise<void> {
+    const { replayed } = await this.runFollowUpAdmission.admit({
+      stableKey: `test-setup-run:${input.requestId}:${input.round}:${input.testId}`,
+      agentSessionId: this.agentSessionId,
+      runId: this.runId,
+      organizationId: this.organizationId,
+      projectId: this.projectId,
+      userId: input.userId,
+      payload: {
+        kind: 'run_follow_up',
+        origin: 'question_answer',
+        requestId: input.requestId,
+        agentInput: {
+          promptType: LocalPromptType.TestRunner,
+          testRun: {
+            targetItemId: input.testId,
+            guidance: input.guidance,
+            setupRequestId: input.requestId,
+          },
+        },
+      },
+    });
+    this.logger.info('local.run.test_setup_run.turn_admitted', {
+      runId: this.runId,
+      requestId: input.requestId,
+      testId: input.testId,
+      replayed,
+    });
+  }
+
   recordQuestionMessage(requestId: string, messageId: string, data: SystemMessageData): void {
     this.questionMessages.set(requestId, { messageId, data });
   }
@@ -3450,8 +3640,12 @@ export class Run {
   };
 
   /** Accept output only from the active subagent Turn that owns the callback. */
-  readonly onActiveTurnAgentOutput = (turnId: string, message: AgentOutputMessage): void => {
-    this.handleAgentOutput(message, { kind: 'active-turn', turnId });
+  readonly onActiveTurnAgentOutput = (
+    turnId: string,
+    message: AgentOutputMessage,
+    provider: string = this.provider,
+  ): void => {
+    this.handleAgentOutput(message, { kind: 'active-turn', turnId, provider });
   };
 
   private resolveEventProducer(
@@ -3647,6 +3841,7 @@ export class Run {
       const persistence = (
         providerSessionAgentId
           ? this.runStore.appendRunProviderSessionHistory(this.session.agentic_session_id, {
+              provider: this.provider,
               providerSessionId: incomingSessionId,
               providerConversationId,
               providerSessionAgentId,
@@ -3686,8 +3881,13 @@ export class Run {
     // A subagent session joins the history under its own handler so it can be
     // opened and costed, but never becomes the Run's resumable session or its
     // announced provider identity.
-    if (resolvedProducer.observedSubagentAgentId && incomingSessionId) {
+    if (
+      producer.kind === 'active-turn' &&
+      resolvedProducer.observedSubagentAgentId &&
+      incomingSessionId
+    ) {
       this.appendSubagentProviderSessionHistory({
+        provider: producer.provider,
         providerSessionId: incomingSessionId,
         providerConversationId: readProviderConversationId(event),
         providerSessionAgentId: resolvedProducer.observedSubagentAgentId,
@@ -5151,26 +5351,25 @@ export class Run {
   private readonly terminalAuthoredFailures = new Map<string, AuthoredTurnFailure>();
 
   /**
-   * A scoped commit Turn that did not commit says so in a structured outcome on
-   * its notice, stamped with the request and Service it answers.
+   * A Changes page commit request that failed says so in a structured outcome
+   * on its notice, stamped with the request and Service it answers.
    */
   private commitOutcomeFor(
     promptType: LocalPromptType,
     payload: unknown,
-    error: unknown,
+    _error: unknown,
   ): CommitOutcomeMarker | undefined {
-    const scope = promptType === LocalPromptType.Commit ? readCommitScope(payload) : undefined;
-    if (!scope) {
+    const request =
+      promptType === LocalPromptType.ChangesCommit ? readChangesCommitRequest(payload) : undefined;
+    if (!request) {
       return undefined;
     }
 
-    const status =
-      error instanceof NothingToCommitError
-        ? CommitOutcomeMarkerStatusEnum.Skipped
-        : error instanceof CommitScopeChangedError
-          ? CommitOutcomeMarkerStatusEnum.Changed
-          : CommitOutcomeMarkerStatusEnum.Failed;
-    return { status, requestId: scope.requestId, serviceId: scope.serviceId };
+    return {
+      status: CommitOutcomeMarkerStatusEnum.Failed,
+      requestId: request.requestId,
+      serviceId: request.serviceId,
+    };
   }
 
   private readonly terminalFailureReasons = new Map<string, FailureReason>();
@@ -5349,14 +5548,16 @@ export class Run {
         reports: finalizedReports.map(({ reportId }) => reportId),
         settledAt: new Date().toISOString(),
       };
-      if (turn.terminalOutcome !== 'COMPLETED') {
-        const reason =
-          turn.terminalOutcome === 'ABORTED'
+      const failureReason =
+        turn.terminalOutcome === 'COMPLETED'
+          ? undefined
+          : turn.terminalOutcome === 'ABORTED'
             ? 'STOPPED'
             : (this.terminalFailureReasons.get(turn.turnId) ?? 'EXECUTION_FAILED');
+      if (failureReason && turn.terminalOutcome !== 'COMPLETED') {
         const authoredFailure = this.terminalAuthoredFailures.get(turn.turnId);
         await this.postFailureMessage(
-          reason,
+          failureReason,
           authoredFailure,
           turn.terminalOutcome === 'ABORTED'
             ? undefined
@@ -5422,7 +5623,7 @@ export class Run {
           completedAssistantMessageId: turn.completedAssistantMessageId,
           reports: finalizedReports.map(({ reportId, reportType }) => ({ reportId, reportType })),
           settledAt: new Date().toISOString(),
-          failureReason: turn.failureReason,
+          failureReason: turn.failureReason ?? failureReason ?? null,
         });
       }
       if (this.activeTurnInput)
@@ -6233,14 +6434,15 @@ export class Run {
       input,
       payload: preparedPayload ?? input.payload,
     });
-    const browserMcpMount = session.inert
-      ? undefined
-      : await this.browserMcpAccess?.mount(
-          this.runId,
-          this.projectId,
-          turnId,
-          inlineResultAllowance,
-        );
+    const browserMcpMount =
+      session.inert || handler.leanRuntimeProfile
+        ? undefined
+        : await this.browserMcpAccess?.mount(
+            this.runId,
+            this.projectId,
+            turnId,
+            inlineResultAllowance,
+          );
     const platformMcpAdditionalAllowedTools = Array.from(
       new Set([
         ...(handler.additionalAllowedTools ?? []),
@@ -6944,7 +7146,10 @@ export class Run {
       ? ownHandlerTools.filter(isPassThroughTool)
       : ownHandlerTools;
     const baseTools = this.baseSubmissionTools.filter(
-      (tool) => !handler.excludedBaseSubmissionTools?.includes(tool.name),
+      (tool) =>
+        (!handler.leanRuntimeProfile ||
+          handler.leanRuntimeProfile.baseSubmissionTools.includes(tool.name)) &&
+        !handler.excludedBaseSubmissionTools?.includes(tool.name),
     );
     const tools = [...baseTools, ...filteredHandlerTools].filter(
       (tool) => !session.inert || isInertSubmissionToolAllowed(tool.name),

@@ -83,7 +83,7 @@ describe.each(["help", "daily"] as const)(
     const mount = () =>
       render(
         <MemoryRouter initialEntries={["/projects/project?tab=help"]}>
-          <NuqsTestingAdapter searchParams="?helpSubTab=welcome">
+          <NuqsTestingAdapter searchParams="?helpSubTab=getting-started">
             {host === "help" ? (
               <ProjectHelpPage organizationId="org" projectId="project" />
             ) : (
@@ -238,7 +238,7 @@ describe.each(["help", "daily"] as const)(
               screen.getByRole("link", { name: "Open guide →" }),
             ).toHaveAttribute(
               "href",
-              "/projects/project?tab=help&helpSubTab=first-project",
+              "/projects/project?tab=help&helpSubTab=getting-started#getting-started-guide",
             );
             expect(
               screen.queryByRole("button", { name: "Show me how" }),

@@ -1,8 +1,13 @@
 import { createTestProjectApprovalPolicyService } from 'src/utils/testUtils';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import type { OrganizationId, ProjectId } from 'src/types';
 import { ProposalApprovalService } from '../proposal-approval.service';
 import { ProposalService } from '../proposal.service';
+import { QueryProposalsDto } from '../proposal.dto';
 import {
   createDefaultProjectApprovalPolicy,
   ProjectApprovalPolicyService,
@@ -346,5 +351,31 @@ describe('ProposalService.findMany occurrence window', () => {
     expect(countQuery.where).not.toHaveProperty('createdAt');
     expect(result).not.toHaveProperty('windowStart');
     expect(result).not.toHaveProperty('windowEnd');
+  });
+});
+
+describe('ProposalService.findMany conversation filter', () => {
+  const conversationId = '30000000-0000-4000-8000-000000000004';
+
+  it('reads only the named conversations, scoped to the project and without BUILDING groups', async () => {
+    const { service, db } = createService();
+    // A single repeated parameter arrives as a string.
+    const query = await new ValidationPipe({ transform: true }).transform(
+      { conversationIds: conversationId },
+      { type: 'query', metatype: QueryProposalsDto },
+    );
+
+    await service.findMany(ORGANIZATION_ID, PROJECT_ID, query);
+
+    expect(db.proposal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          organizationId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
+          conversationId: { in: [conversationId] },
+          NOT: expect.any(Object),
+        }),
+      }),
+    );
   });
 });

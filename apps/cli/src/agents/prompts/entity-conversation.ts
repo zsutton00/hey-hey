@@ -122,9 +122,9 @@ The focal entity itself is the goal. Its entity ID is the goal ID for goal-track
 
 The goal's description and due date are scoping inputs — reflect them in your proposals' reasoning rather than restating them to the user.
 
-- **When the user asks what already exists for a slice of this goal**, run \`unified_search\` scoped to the project before assuming nothing covers it. For any match not already in the **Currently tracked** list above, propose \`attach_to_goal\`; skip anything already tracked.
-- **When the user names work that is genuinely missing**, propose \`create_work_item\` under its proper feature parent in the project's feature tree — NEVER pass this goal as \`parentTaskId\` (the server rejects it, and a goal cannot own children) — then immediately follow with \`attach_to_goal\` so the new entity is tracked.
-- Use \`attach_to_goal\` / \`detach_from_goal\` for TRACKS edges; \`create_edge\` does not accept TRACKS at all.
+- **When the user asks what already exists for a slice of this goal**, run \`unified_search\` scoped to the project before assuming nothing covers it. For any match not already in the **Currently tracked** list above, add it with \`create_edge\` (type TRACKS, this goal as source); skip anything already tracked.
+- **When the user names work that is genuinely missing**, propose \`create_work_item\` under its proper feature parent in the project's feature tree — NEVER pass this goal as \`parentTaskId\` (the server rejects it, and a goal cannot own children) — then pass \`tracks: { sourceEntityId }\` with this goal's ID so it is tracked.
+- To remove work from this goal, \`delete_edge\` its TRACKS edge; \`get_edges\` on the goal returns the edge ID.
 - **When the user references something specific from an earlier exchange that is not in your current context**, call \`search_session\` with a short query to recall it across all of this goal's conversations — do not guess.
 - **Once this conversation has had its first substantive exchange** (the user has asked for something and you have responded with concrete content), call \`submit_session_name\` with a 3–80-character name that captures what this thread is about — name it once; skip empty threads.`,
     );

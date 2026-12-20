@@ -76,7 +76,9 @@ import { CreateDocumentModal } from "../DesignDoc/CreateDocumentModal";
 import { SaveReasonModal } from "../ProposalDispatchers/SaveReasonModal";
 import { ThinkingIndicator } from "../ThinkingIndicator";
 import { MOCKUP_TYPE_KEY } from "../shared/visualArtifacts";
+import type { EditorTemplate } from "../../types/editorTemplate";
 import { createProgressiveTemplate } from "./progressiveTemplate";
+import { isBuiltInTestType, testOffersSection } from "../../utils/testItem";
 import { UnifiedWorkItemEditor } from "./UnifiedWorkItemEditor";
 import { WorkItemRefinementActions } from "./WorkItemRefinementActions";
 import { useRegisterWorkItemUnsavedChanges } from "./WorkItemUnsavedChangesBridge";
@@ -140,6 +142,21 @@ export interface WorkItemEditorProps {
   onDone?: (workItemId: string) => void;
 }
 
+/** A suite does not offer the leaf-only fields, and a leaf not the suite-only ones. */
+const withTestSectionsForShape = (
+  template: EditorTemplate,
+  isBuiltInTest: boolean,
+  isTestSuite: boolean | undefined,
+): EditorTemplate =>
+  isBuiltInTest
+    ? {
+        ...template,
+        sections: template.sections.filter((section) =>
+          testOffersSection(section.id, isTestSuite),
+        ),
+      }
+    : template;
+
 export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
   entityType,
   workItemId,
@@ -199,12 +216,15 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
   const fileReferenceConfig = fileReferenceScope
     ? { organizationId, projectId, scope: fileReferenceScope }
     : undefined;
-  const { workItemTypeDefinition, isFetched: isWorkItemTypeFetched } =
-    useWorkItemTypeByKey(
-      organizationId,
-      projectId,
-      entityType === "task" ? taskType : undefined,
-    );
+  const {
+    workItemTypeDefinition,
+    workItemTypeSummary,
+    isFetched: isWorkItemTypeFetched,
+  } = useWorkItemTypeByKey(
+    organizationId,
+    projectId,
+    entityType === "task" ? taskType : undefined,
+  );
   const taskSectionSelection = useMemo(
     () =>
       selectWorkItemSections({
@@ -1013,20 +1033,29 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
                     showSaveButtons={false}
                     onSaveWithoutFeedback={handleSaveContent}
                     isSaving={isSavingContent}
-                    template={createProgressiveTemplate({
-                      entityType,
-                      definition: workItemTypeDefinition,
-                      content: multiLevelContent,
-                      workItemStatus,
-                      materializedProposalIds: new Map(
-                        workItemData?.sections?.map((section) => [
-                          section.key,
-                          "materializedProposalId" in section
-                            ? String(section.materializedProposalId)
-                            : "",
-                        ]) ?? [],
+                    template={withTestSectionsForShape(
+                      createProgressiveTemplate({
+                        entityType,
+                        definition: workItemTypeDefinition,
+                        content: multiLevelContent,
+                        workItemStatus,
+                        materializedProposalIds: new Map(
+                          workItemData?.sections?.map((section) => [
+                            section.key,
+                            "materializedProposalId" in section
+                              ? String(section.materializedProposalId)
+                              : "",
+                          ]) ?? [],
+                        ),
+                      }),
+                      isBuiltInTestType(
+                        workItemTypeSummary?.definition.key,
+                        workItemTypeSummary?.effectiveSource,
                       ),
-                    })}
+                      workItemData && "isTestSuite" in workItemData
+                        ? workItemData.isTestSuite
+                        : undefined,
+                    )}
                     workItemStatus={workItemStatus}
                     mentionConfig={{
                       organizationId,

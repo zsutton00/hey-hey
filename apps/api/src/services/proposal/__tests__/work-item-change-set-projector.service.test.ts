@@ -219,6 +219,11 @@ async function createProjector(
                       notation: 'box' as const,
                     },
                     {
+                      key: 'DECISION' as const,
+                      label: 'Decision',
+                      notation: 'diamond' as const,
+                    },
+                    {
                       key: 'END' as const,
                       label: 'End',
                       notation: 'box' as const,
@@ -3510,19 +3515,99 @@ describe('UX flow constraints', () => {
       expect(valid.issues).toEqual([]);
       expect(valid.valid).toBe(true);
 
-      const invalid = await projectFlow(
+      // Dropping the Mockup turns the screen into a described step.
+      const described = await projectFlow(
         'mockup',
         'tap Continue',
         undefined,
         true,
         { keepReference: false, approval },
       );
-      expect(invalid.valid).toBe(false);
-      expect(invalid.issues.map((issue) => issue.code)).toContain(
-        'missing_ux_flow_mockup_reference',
-      );
+      expect(described.issues).toEqual([]);
+      expect(described.valid).toBe(true);
     },
   );
+
+  it('accepts a user flow mixing a screen, a described start step and a decision', async () => {
+    const { projector, prisma } = await createProjector(
+      undefined,
+      undefined,
+      true,
+    );
+    const rows = [persistedTask(MOCKUP, 'Checkout', 'mockup')];
+    (prisma.db.task.findMany as jest.Mock).mockImplementation(
+      async ({ where }) =>
+        rows.filter(
+          (row) => where.id?.in?.includes(row.id) || where.id === row.id,
+        ),
+    );
+    const temporary = (tempId: string) =>
+      ({ refType: 'temporary', tempId }) as const;
+    const element = (tempId: string, name: string, metadata: object) => [
+      {
+        op: 'workItem.create' as const,
+        ref: temporary(tempId),
+        name,
+        type: 'DIAGRAM_ELEMENT',
+        parent: temporary('flow'),
+      },
+      {
+        op: 'section.replace' as const,
+        ref: temporary(tempId),
+        key: 'diagramElementMetadata',
+        content: metadata,
+      },
+    ];
+    const transition = (
+      tempId: string,
+      source: string,
+      target: string,
+      actionLabel: string,
+    ) => ({
+      op: 'relationship.create' as const,
+      ref: temporary(tempId),
+      source: temporary(source),
+      target: temporary(target),
+      edgeType: 'STANDARD' as const,
+      category: 'flow' as const,
+      actionLabel,
+      transitionRole: 'PRIMARY_PROGRESSION' as const,
+    });
+
+    const projected = await projector.project({
+      organizationId,
+      projectId,
+      request: {
+        root: temporary('flow'),
+        operations: [
+          {
+            op: 'workItem.create',
+            ref: temporary('flow'),
+            name: 'Order journey',
+            type: 'DIAGRAM',
+          },
+          {
+            op: 'section.replace',
+            ref: temporary('flow'),
+            key: 'diagramMetadata',
+            content: { kind: 'UX_FLOW', level: 'OVERVIEW' },
+          },
+          ...element('email', 'Receives receipt email', { role: 'START' }),
+          ...element('checkout', 'Checkout', {
+            role: 'GENERIC',
+            canonicalReference: { entityType: 'TASK', entityId: MOCKUP },
+          }),
+          ...element('keep', 'Keep the order?', { role: 'DECISION' }),
+          transition('t1', 'email', 'checkout', 'Opens the link'),
+          transition('t2', 'checkout', 'keep', 'Places the order'),
+          transition('t3', 'keep', 'checkout', 'Change something'),
+        ],
+      },
+    });
+
+    expect(projected.issues).toEqual([]);
+    expect(projected.valid).toBe(true);
+  });
 
   it('keeps Mockup screens and action-labeled transitions in the projected read', async () => {
     const projected = await projectFlow('mockup', 'tap Continue');
@@ -3549,7 +3634,7 @@ describe('UX flow constraints', () => {
     );
   });
 
-  it('rejects a UX flow screen without a canonical Mockup reference', async () => {
+  it('accepts user flow steps without a canonical Mockup reference as described steps', async () => {
     const projected = await projectFlow(
       'mockup',
       'tap Continue',
@@ -3557,9 +3642,8 @@ describe('UX flow constraints', () => {
       false,
     );
 
-    expect(projected.issues.map((issue) => issue.code)).toContain(
-      'missing_ux_flow_mockup_reference',
-    );
+    expect(projected.issues).toEqual([]);
+    expect(projected.valid).toBe(true);
   });
 
   it('rejects a UX flow transition with no triggering action', async () => {

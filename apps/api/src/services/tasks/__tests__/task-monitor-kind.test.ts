@@ -1,6 +1,7 @@
 import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { Logger } from '@nestjs/common';
 import type {
   TaskMonitorExecutionDefinition,
   WorkItemTypeMonitorKind,
@@ -8,6 +9,7 @@ import type {
 import {
   shippedTaskMonitorKind,
   shippedTaskMonitorKinds,
+  shippedTestMonitorKind,
 } from '../../../../test/setup/shipped-task-monitor-kind';
 import { workItemTypeCapabilitiesSchema } from '../work-item-type-capabilities.schema';
 import { assertTaskMonitorMatchesKind } from '../task-monitor-kind';
@@ -46,6 +48,7 @@ const TASK_KIND = shippedCanonicalKind();
 /** A test-only direct-acceptance kind declared beside `task` on the same type. */
 const DIRECT_KIND: WorkItemTypeMonitorKind = {
   ...TASK_KIND,
+  setupSettings: [{ setting: 'guidance', required: false }],
   key: 'requirement-check',
   acceptance: { type: 'NO_STATUS_CHANGE' },
   allowedNodeTypes: ['BUG'],
@@ -193,13 +196,114 @@ describe('task monitor kind', () => {
     },
   );
 
-  it('accepts a type declaring the Task kind beside a complete non-Task kind', () => {
+  it('accepts the shipped Task kind without Setup needed and the shipped Test kind with it', () => {
+    const parsed = workItemTypeCapabilitiesSchema.parse({
+      monitorKinds: shippedTaskMonitorKinds(),
+    });
+    const verdictsOf = (key: string) =>
+      parsed.monitorKinds
+        ?.find((kind) => kind.key === key)
+        ?.display?.verdicts.map(({ verdict }) => verdict);
+
+    expect(verdictsOf('task')).toEqual(['ACCEPTED', 'FAILED', 'BLOCKED']);
+    expect(verdictsOf('test')).toEqual([
+      'ACCEPTED',
+      'FAILED',
+      'BLOCKED',
+      'SETUP_NEEDED',
+    ]);
+  });
+
+  it('rejects a kind declaring a verdict twice', () => {
+    const test = shippedTestMonitorKind() as {
+      display: { verdicts: Array<Record<string, unknown>> };
+    };
     const parsed = workItemTypeCapabilitiesSchema.safeParse({
+      monitorKinds: [
+        shippedTaskMonitorKind(),
+        {
+          ...test,
+          display: {
+            ...test.display,
+            verdicts: test.display.verdicts.map((declared) =>
+              declared.verdict === 'SETUP_NEEDED'
+                ? { ...declared, verdict: 'FAILED', reportOutcome: 'ERROR' }
+                : declared,
+            ),
+          },
+        },
+      ],
+    });
+
+    expect(parsed.error?.issues[0]?.message).toMatch(
+      /must not declare any verdict twice/,
+    );
+  });
+
+  it('accepts a type declaring the Task kind beside a complete non-Task kind', () => {
+    const parsed = workItemTypeCapabilitiesSchema.parse({
       monitorKinds: [shippedTaskMonitorKind(), DIRECT_KIND],
     });
 
-    expect(parsed.success).toBe(true);
+    expect(parsed.monitorKinds).toEqual([TASK_KIND, DIRECT_KIND]);
   });
+
+  it.each([
+    ['review', [{ setting: 'review', required: true }], /direct acceptance/],
+    [
+      'reviewerModel',
+      [{ setting: 'reviewerModel', required: false }],
+      /direct acceptance/,
+    ],
+    [
+      'customMarkup',
+      [{ setting: 'customMarkup', required: false }],
+      /unknown catalog/,
+    ],
+    [
+      'guidance',
+      [
+        { setting: 'guidance', required: false },
+        { setting: 'guidance', required: true },
+      ],
+      /more than once/,
+    ],
+    [
+      'nodeModel',
+      [
+        {
+          setting: 'nodeModel',
+          required: true,
+          default: 'other',
+          allowedValues: ['configured'],
+        },
+      ],
+      /default is outside/,
+    ],
+  ] as const)(
+    'rejects and logs an invalid %s declaration when validating a type',
+    (setting, setupSettings, reason) => {
+      const warning = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      try {
+        const parsed = workItemTypeCapabilitiesSchema.safeParse({
+          monitorKinds: [
+            shippedTaskMonitorKind(),
+            { ...DIRECT_KIND, setupSettings },
+          ],
+        });
+        const message = parsed.error?.issues[0]?.message;
+        expect(message).toContain(
+          `"requirement-check" setup setting "${setting}"`,
+        );
+        expect(message).toMatch(reason);
+        expect(warning).toHaveBeenCalledWith(message);
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
 
   it('rejects a type declaring the same kind key twice, naming the key', () => {
     const parsed = workItemTypeCapabilitiesSchema.safeParse({
@@ -352,6 +456,36 @@ describe('task monitor kind', () => {
     );
   });
 
+  it('accepts a custom work-item-role type and rejects a project-info item, naming node, type and role', async () => {
+    // The kind as the registry completes it for a project with a custom executable type.
+    const kinds = [
+      { ...TASK_KIND, allowedNodeTypes: ['BUG', 'CHANGE_REQUEST', 'STANDARD'] },
+    ];
+    const roleByTypeKey = new Map([
+      ['STANDARD', 'work-item'],
+      ['CHANGE_REQUEST', 'work-item'],
+      ['CONTRACT', 'project-info'],
+    ]);
+    const run = (typeOf: (id: string) => string) =>
+      assertTaskMonitorMatchesKind({
+        db: dbWithNodeTypes(typeOf),
+        organizationId: 'org',
+        projectId: 'project',
+        kinds,
+        roleByTypeKey,
+        executionDefinitionContent: JSON.stringify(populatedMonitor),
+      });
+
+    await expect(run(() => 'CHANGE_REQUEST')).resolves.toBeUndefined();
+    await expect(
+      run((id) => (id === secondNode.taskId ? 'CONTRACT' : 'STANDARD')),
+    ).rejects.toThrow(
+      new RegExp(
+        `${secondNode.taskId}.*"CONTRACT" \\(role project-info\\).*"task" monitor kind does not allow`,
+      ),
+    );
+  });
+
   it('rejects a node that is not a work item in the project', async () => {
     await expect(
       check(populatedMonitor, (id) =>
@@ -390,6 +524,46 @@ describe('task monitor kind', () => {
     await expect(rejection).rejects.toThrow(/runtime provider "claude"/);
     await expect(rejection).rejects.toThrow(/reasoning effort "high"/);
   });
+
+  it.each([
+    ['empty', 'BACKLOG', false, [], true],
+    ['seeded', 'BACKLOG', false, [firstNode], true],
+    ['running Task', 'ACTIVE', false, [firstNode], false],
+    ['running opted-in kind', 'ACTIVE', true, [firstNode], true],
+  ] as const)(
+    'enforces append policy for a %s monitor',
+    async (_name, status, allowAddingAfterStart, seed, accepted) => {
+      const stored = {
+        ...populatedMonitor,
+        executionPlan: seed.map((node) => ({
+          ...node,
+          agentSessionId:
+            status === 'ACTIVE' ? '55555555-5555-4555-8555-555555555555' : null,
+        })),
+      };
+      const appended = {
+        ...(seed.length ? secondNode : firstNode),
+        agentSessionId: null,
+      };
+      const write = assertTaskMonitorMatchesKind({
+        db: dbWithNodeTypes(() => 'STANDARD'),
+        organizationId: 'org',
+        projectId: 'project',
+        kinds: [{ ...TASK_KIND, allowAddingAfterStart }],
+        storedStatus: status,
+        storedExecutionDefinitionContent: stored,
+        executionDefinitionContent: {
+          ...stored,
+          executionPlan: [...stored.executionPlan, appended],
+        },
+      });
+      if (accepted) {
+        await expect(write).resolves.toBeUndefined();
+      } else {
+        await expect(write).rejects.toThrow('Items cannot be added');
+      }
+    },
+  );
 
   describe('editing a monitor that is already running', () => {
     function edit(

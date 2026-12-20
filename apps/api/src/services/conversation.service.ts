@@ -32,6 +32,9 @@ import { ArtifactService } from './artifacts/artifact.service';
 import { MessageService } from './message.service';
 import { TIMELINE_MESSAGE_WHERE } from 'src/utils/message-timeline.util';
 import { ProjectService } from './project.service';
+import { conversationTranscriptSharingFamily } from './personal-settings/personal-settings.families';
+import { PersonalSettingsService } from './personal-settings/personal-settings.service';
+import { ServerStateException } from '../common/exceptions/server-state.exceptions';
 import { WorkflowTypeRegistryService } from './workflows/workflow-type-registry.service';
 
 import { EntityType, Prisma, SuggestionDecision } from '@prisma/client';
@@ -62,6 +65,7 @@ import {
   ConversationUpdatedEventPayload,
   CreateConversationDto,
   CreateDecisionRefinementConversationDto,
+  ConversationTranscriptSharingSettingsValueV1,
   UpdateConversationDto as GeneratedUpdateConversationDto,
   InitiationType,
   UpdateConversationDto,
@@ -144,6 +148,7 @@ export class ConversationService {
     private projectService: ProjectService,
     private artifactService: ArtifactService,
     private workflowTypeRegistryService: WorkflowTypeRegistryService,
+    private personalSettingsService: PersonalSettingsService,
   ) {}
 
   private async mapToDto(
@@ -227,10 +232,11 @@ export class ConversationService {
   private buildConversationCreateData(
     createConversationDto: CreateConversationDto,
     organizationId: OrganizationId,
+    restricted: boolean,
     createdBy?: UserId,
   ): Prisma.ConversationUncheckedCreateInput {
     return {
-      restricted: true,
+      restricted,
       projectId: createConversationDto.projectId,
       organizationId,
       createdBy,
@@ -252,6 +258,47 @@ export class ConversationService {
     };
   }
 
+  /**
+   * Decided once, from the creator's saved choice for this project, and stored
+   * on the conversation. Later changes to the choice never revisit it.
+   */
+  private async resolveInitialRestriction(
+    tx: AnyTransactionClient,
+    projectId: ProjectId,
+    createdBy?: UserId,
+  ): Promise<boolean> {
+    if (!createdBy) {
+      return true;
+    }
+
+    const family = conversationTranscriptSharingFamily.key;
+    try {
+      const setting = await this.personalSettingsService.get(
+        createdBy,
+        { type: 'project', projectId },
+        family,
+        tx,
+      );
+      // The settings service validated this against the family's schema.
+      const value =
+        setting.value as ConversationTranscriptSharingSettingsValueV1;
+
+      return !value.shareNewTranscripts;
+    } catch (error) {
+      const isUnreadable =
+        error instanceof ServerStateException &&
+        error.errorCode === 'PERSONAL_SETTINGS_STATE_INCONSISTENT';
+      if (!isUnreadable) {
+        throw error;
+      }
+
+      this.logger.error(
+        `Creating a private conversation: saved setting is unreadable (code=${error.errorCode} family=${family} projectId=${projectId}): ${error.message}`,
+      );
+      return true;
+    }
+  }
+
   async createConversationInTransaction(
     tx: AnyTransactionClient,
     createConversationDto: CreateConversationDto,
@@ -259,9 +306,15 @@ export class ConversationService {
     explicitConversationId?: ConversationId,
     createdBy?: UserId,
   ): Promise<ConversationWithRelations> {
+    const restricted = await this.resolveInitialRestriction(
+      tx,
+      createConversationDto.projectId as ProjectId,
+      createdBy,
+    );
     const conversationData = this.buildConversationCreateData(
       createConversationDto,
       organizationId,
+      restricted,
       createdBy,
     );
 

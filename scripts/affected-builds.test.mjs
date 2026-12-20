@@ -12,7 +12,16 @@ const script = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "affected-builds.mjs",
 );
-const ALL = ["ui-common", "ui", "api", "cli", "graph-search", "openapi"];
+const ALL = [
+  "ui-common",
+  "help-site",
+  "blog",
+  "ui",
+  "api",
+  "cli",
+  "graph-search",
+  "openapi",
+];
 
 const select = (...files) => selectAffected(files);
 
@@ -27,6 +36,24 @@ test("an API-only change selects the API checks and API image", () => {
   const result = select("apps/api/db/flyway/V1__init.sql");
   assert.deepEqual(result.targets, ["api"]);
   assert.deepEqual(result.images, ["api"]);
+});
+
+test("a Help article change rebuilds the API and the UI image that serves public Help", () => {
+  const result = select(
+    "apps/api/content/help/01-install-agent-bridge-11-protected-credential-store-failures.md",
+  );
+  assert.deepEqual(result.targets, ["help-site", "ui", "api"]);
+  assert.deepEqual(result.images, ["ui", "api"]);
+});
+
+test("a blog post change runs the blog checks and rebuilds the UI image that serves it", () => {
+  const result = select("apps/blog/src/content/posts/a-new-post.md");
+  assert.deepEqual(result.targets, ["blog", "ui"]);
+  assert.deepEqual(result.images, ["ui"]);
+});
+
+test("other API changes leave the UI image alone", () => {
+  assert.deepEqual(select("apps/api/src/app.module.ts").images, ["api"]);
 });
 
 test("a UI Common change reaches every package that depends on it", () => {
@@ -84,6 +111,8 @@ test("dependents include workspace packages and declared source consumers", () =
       dependencies: { "@hey-hey/ui-common": "workspace:*" },
     });
     write("apps/api", { name: "hey-hey-api" });
+    write("apps/help-site", { name: "@hey-hey/help-site" });
+    write("apps/blog", { name: "@hey-hey/blog" });
     // Source consumers remain selected without an npm workspace dependency.
     write("apps/cli", { name: "@hey-hey/cli" });
     write("apps/graph-search", { name: "@hey-hey/graph-search" });

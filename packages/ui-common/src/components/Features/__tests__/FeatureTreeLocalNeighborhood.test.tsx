@@ -4,7 +4,7 @@ import { workItemHandlersFromClient } from "../../../test/workItemGraphQLHandler
 import React from "react";
 import { referencesResponse } from "./featureTreeReferences";
 import { DndContext } from "@dnd-kit/core";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,21 +191,16 @@ describe("FeatureTreeVisualization local neighborhood source", () => {
     expect(screen.queryByText("Unrelated Feature")).not.toBeInTheDocument();
     expect(screen.queryByText("Grandparent Feature")).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(mockedApi.getTasks).toHaveBeenCalled();
-    });
-    const featureRequest = mockedApi.getTasks.mock.calls[0][0] as {
-      taskIds?: string[];
-      type?: string;
-      limit?: number;
-      includeSectionKeys?: string[];
-    };
-    expect(featureRequest).toMatchObject({
-      taskIds: ["feature-parent", FOCUSED_FEATURE_ID, "feature-child"].sort(),
-      type: "FEATURE",
-      limit: 500,
-    });
-    expect(featureRequest.includeSectionKeys).toBeUndefined();
+    // Counts only: the cards come from the skeleton, with no Feature read.
+    expect(mockedApi.getTasks.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({
+        taskIds: ["feature-parent", FOCUSED_FEATURE_ID, "feature-child"].sort(),
+      }),
+    ]);
+    expect(mockedApi.getTasks.mock.calls[0][0]).not.toHaveProperty(
+      "type",
+      "FEATURE",
+    );
   });
 });
 

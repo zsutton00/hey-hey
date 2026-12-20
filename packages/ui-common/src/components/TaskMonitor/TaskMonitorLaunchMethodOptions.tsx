@@ -15,9 +15,12 @@ export const LAUNCH_METHOD_LABELS: Record<TaskMonitorLaunchMethod, string> = {
  */
 export const taskMonitorLaunchMethodOptions = (
   allowed: readonly TaskMonitorLaunchMethod[],
-  current: TaskMonitorLaunchMethod,
+  current: TaskMonitorLaunchMethod | undefined,
 ) => {
-  const methods = allowed.includes(current) ? allowed : [...allowed, current];
+  const methods =
+    current === undefined || allowed.includes(current)
+      ? allowed
+      : [...allowed, current];
 
   return methods.map((method) => (
     <MenuItem key={method} value={method}>

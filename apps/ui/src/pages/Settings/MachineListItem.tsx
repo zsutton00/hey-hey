@@ -78,6 +78,7 @@ export const MachineListItem: React.FC<MachineListItemProps> = ({
   onRevoke,
 }) => {
   const readiness = AGENT_BRIDGE_READINESS[machine.executionReadiness];
+  const statusId = `agent-bridge-${machine.machineId}`;
   const handleRevoke = (): void => {
     onRevoke(machine);
   };
@@ -98,9 +99,19 @@ export const MachineListItem: React.FC<MachineListItemProps> = ({
           justifyContent="space-between"
           spacing={2}
         >
-          <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Typography variant="overline" color="text.secondary">
-              Agent Bridge
+          <Box
+            role="group"
+            aria-labelledby={`${statusId}-heading`}
+            data-testid="settings-agent-bridge-status-group"
+            sx={{ minWidth: 0, flex: 1 }}
+          >
+            <Typography
+              id={`${statusId}-heading`}
+              variant="label"
+              display="block"
+              color="text.secondary"
+            >
+              Status
             </Typography>
             <Typography
               variant="h6"
@@ -157,7 +168,30 @@ export const MachineListItem: React.FC<MachineListItemProps> = ({
             Remove Agent Bridge
           </Button>
         </Stack>
-        <Box sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: "divider" }}>
+        <Box
+          role="group"
+          aria-labelledby={`${statusId}-settings`}
+          data-testid="settings-agent-bridge-computer-settings"
+          sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: "divider" }}
+        >
+          <Typography
+            id={`${statusId}-settings`}
+            variant="subtitle1"
+            component="h4"
+            sx={{ fontWeight: 600 }}
+          >
+            Settings for this computer
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            No settings for this computer yet.
+          </Typography>
+        </Box>
+        <Box
+          role="group"
+          aria-label="Passkeys"
+          data-testid="settings-agent-bridge-passkeys-group"
+          sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: "divider" }}
+        >
           <ControllerInventory machine={machine} />
         </Box>
       </CardContent>

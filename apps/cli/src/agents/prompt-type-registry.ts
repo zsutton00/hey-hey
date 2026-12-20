@@ -1,11 +1,14 @@
 import { repositoryOutlineRefinementHandler } from './repository-outline-refinement.handler';
 import type { ExternalRecordAgentHandler } from './external-record-agent/external-record-agent.handler';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
+import { testRunnerHandler } from './test-runner/test-runner.handler';
+import { TestAuthoringHandler, runnerSetupHandler } from './test-authoring/test-authoring.handler';
 import { localOnboardingHandler } from './local-onboarding/local-onboarding.handler';
 import { agentSearchHandler } from './agent-search/agent-search.handler';
 import { childTaskUpdatesHandler } from './child-task-updates/child-task-updates.handler';
 import { codingFreeformHandler, freeFormHandler } from './coding-conversation';
 import { codingPlanHandler } from './coding-plan/coding-plan.handler';
+import { ChangesCommitHandler } from './changes-commit/changes-commit.handler';
 import { CommitHandler } from './commit/commit.handler';
 import { dailySessionCoachHandler } from './daily-session/daily-session-coach.handler';
 import { debugHandler } from './debug';
@@ -45,6 +48,7 @@ import { projectReportSectionHandler } from './project-report/project-report-sec
 import { projectModeHandler } from './project-mode';
 import { declaresSessionRole, type PromptTypeHandler } from './prompt-type-handler';
 import { proposalRefinerHandler } from './proposal-refiner/proposal-refiner.handler';
+import { proposalItemMergeHandler } from './proposal-item-merge/proposal-item-merge.handler';
 import { reportUpdateHandler } from './report-update/report-update.handler';
 import { researchHandler } from './research';
 import { sessionMessageHandler } from './session-message/session-message.handler';
@@ -119,6 +123,8 @@ const createHandlerBuilders = (
     build: () => externalRecordAgentHandler,
   },
   staticHandler(LocalPromptType.LocalOnboarding, localOnboardingHandler),
+  staticHandler(LocalPromptType.TestRunner, testRunnerHandler),
+  staticHandler(LocalPromptType.TestAuthoring, new TestAuthoringHandler()),
   staticHandler(LocalPromptType.StartupSession, codingPlanHandler),
   staticHandler(LocalPromptType.PlanExecution, planExecutionHandler),
   staticHandler(LocalPromptType.FinalAssessment, finalAssessmentHandler),
@@ -150,9 +156,14 @@ const createHandlerBuilders = (
   staticHandler(LocalPromptType.FeatureRefiner, featureRefinerHandler),
   staticHandler(LocalPromptType.DesignDocRefiner, designDocRefinerHandler),
   staticHandler(LocalPromptType.ProposalRefiner, proposalRefinerHandler),
+  staticHandler(LocalPromptType.ProposalItemMerge, proposalItemMergeHandler),
   {
     promptType: LocalPromptType.Commit,
     build: () => new CommitHandler(createReportProxy),
+  },
+  {
+    promptType: LocalPromptType.ChangesCommit,
+    build: () => new ChangesCommitHandler(createReportProxy),
   },
   staticHandler(LocalPromptType.AgentSearch, agentSearchHandler),
   staticHandler(LocalPromptType.ReportUpdate, reportUpdateHandler),
@@ -228,6 +239,7 @@ const createHandlerBuilders = (
  */
 const CHILD_ONLY_HANDLERS: readonly PromptTypeHandler<unknown>[] = [
   projectReportSectionHandler,
+  runnerSetupHandler,
   evalJudgeHandler,
 ];
 

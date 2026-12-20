@@ -6,9 +6,15 @@ import { ProjectAccessGuard } from '../../auth/guards/project-access.guard';
 import {
   BadRequestException,
   ConflictException,
+  ExecutionContext,
   ParseBoolPipe,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import * as request from 'supertest';
+import { App } from 'supertest/types';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { ControllerBindingOriginGuard } from '../../common/guards/controller-binding-origin.guard';
+import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { AgentSessionController } from '../agent-session.controller';
 import { AgentSessionService } from '../../services/agent-session.service';
 import { TriggerEmitter } from '../../core/websockets/trigger-emitter.service';
@@ -53,6 +59,7 @@ const includeUserQueryMetadata = {
 
 describe('AgentSessionController', () => {
   let controller: AgentSessionController;
+  let module: TestingModule;
   const prisma = TestUtils.createMockPrismaService();
   const mockService = {
     create: jest.fn(),
@@ -91,7 +98,7 @@ describe('AgentSessionController', () => {
     getBindings: jest.fn(),
   };
   beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       controllers: [AgentSessionController],
       providers: [
         MessageService,
@@ -123,6 +130,15 @@ describe('AgentSessionController', () => {
       ],
     })
       .useMocker(() => ({}))
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (context: ExecutionContext) => {
+          context.switchToHttp().getRequest().user = { userId: 'user-1' };
+          return true;
+        },
+      })
+      .overrideGuard(ControllerBindingOriginGuard)
+      .useValue({ canActivate: () => true })
       .overrideGuard(OrganizationGuard)
       .useValue({ canActivate: () => true })
       .overrideGuard(ProjectAccessGuard)
@@ -1177,6 +1193,62 @@ describe('AgentSessionController', () => {
       idempotencyToken: 'idem-q1',
       authorization: grantAuthorization,
     } as any;
+
+    it('rejects answers it cannot emit and accepts a retry when delivery succeeds', async () => {
+      const session = {
+        id: agentSessionId,
+        userId: 'user-1',
+        conversationId: 'conv-1',
+        projectId,
+        machineId: '77777777-7777-4777-8777-777777777777',
+      };
+      mockService.findOne.mockResolvedValue(session);
+      mockTriggerEmitter.emitQuestionAnswerControl
+        .mockResolvedValueOnce({
+          emitted: false,
+          reason: 'authorization_required',
+        })
+        .mockResolvedValueOnce({ emitted: false, reason: 'no_recipient' })
+        .mockResolvedValueOnce({ emitted: true })
+        .mockResolvedValueOnce({ emitted: false, reason: 'owner_mismatch' })
+        .mockResolvedValueOnce({ emitted: false });
+      const app = module.createNestApplication();
+      app.useGlobalFilters(new HttpExceptionFilter());
+
+      try {
+        await app.init();
+        const postAnswer = () =>
+          request(app.getHttpServer() as App)
+            .post(
+              `/api/v1/organizations/${sessionId1}/projects/${projectId}/agent-sessions/${agentSessionId}/question-answer`,
+            )
+            .send(answerDto);
+
+        const refused = await postAnswer().expect(403);
+        expect(refused.body).toMatchObject({ code: 'AUTHORIZATION_REQUIRED' });
+        const unavailable = await postAnswer().expect(503);
+        expect(unavailable.body).toMatchObject({ code: 'NO_RECIPIENT' });
+        await postAnswer().expect(204);
+        const forbidden = await postAnswer().expect(403);
+        expect(forbidden.body).toMatchObject({ code: 'OWNER_MISMATCH' });
+        const failed = await postAnswer().expect(500);
+        expect(failed.body).toMatchObject({ code: 'ANSWER_NOT_EMITTED' });
+        mockTriggerEmitter.emitQuestionAnswerControl.mockClear();
+        mockService.findOne.mockResolvedValueOnce({
+          ...session,
+          conversationId: null,
+        });
+        const missingConversation = await postAnswer().expect(404);
+        expect(missingConversation.body).toMatchObject({
+          code: 'SESSION_CONVERSATION_NOT_FOUND',
+        });
+        expect(
+          mockTriggerEmitter.emitQuestionAnswerControl,
+        ).not.toHaveBeenCalled();
+      } finally {
+        await app.close();
+      }
+    });
 
     it('emits a question-answer control envelope on the happy path', async () => {
       mockService.findOne.mockResolvedValue({

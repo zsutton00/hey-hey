@@ -55,6 +55,7 @@ import type { WorkItemTypeCascadeImpactConflictDto } from '@hey-hey/contracts/ap
 import type { WorkItemTypeArchiveRequestDto } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeEditRequestDto } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeSummaryDto } from '@hey-hey/contracts/api/models';
+import type { WorkItemTypeListingDto } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeCanonicalComparisonDto } from '@hey-hey/contracts/api/models';
 import { OrganizationId, ProjectId } from 'src/types';
 import {
@@ -806,5 +807,48 @@ export class WorkItemTypeController {
       );
     }
     return row;
+  }
+}
+
+/** Picks only the fields the listing contract names. */
+function toWorkItemTypeListing({
+  definition,
+  ...type
+}: WorkItemTypeSummaryDto): WorkItemTypeListingDto {
+  return {
+    ...type,
+    definition: {
+      key: definition.key,
+      name: definition.name,
+      role: definition.role,
+      iconKey: definition.iconKey,
+      colorKey: definition.colorKey,
+      description: definition.description,
+      statuses: definition.statuses,
+      allowedParentTypes: definition.allowedParentTypes,
+      allowedParentEntityTypes: definition.allowedParentEntityTypes,
+      tracking: definition.tracking,
+      capabilities: definition.capabilities,
+    },
+  };
+}
+
+/** The lightweight type listing the Web UI loads on every page. */
+@ApiTags('Work Item Types')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@Controller(
+  'api/v1/organizations/:organizationId/projects/:projectId/work-item-type-summaries',
+)
+export class WorkItemTypeListingController {
+  private readonly logger = new Logger(WorkItemTypeListingController.name);
+
+  constructor(private readonly registry: WorkItemTypeRegistryService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List work-item types without full definitions' })
+  findMany(@Param('projectId') projectId: ProjectId): WorkItemTypeListingDto[] {
+    this.logger.debug(`Listing work-item type summaries for ${projectId}`);
+    return this.registry.getDefinitions(projectId).map(toWorkItemTypeListing);
   }
 }

@@ -59,6 +59,7 @@ describe('ServicePlacesReader', () => {
     const wtTwo = path.join(root, 'wt-two');
     git(repo, 'worktree', 'add', '-q', wtOne, '-b', 'feature/one');
     git(repo, 'worktree', 'add', '-q', '--detach', wtTwo);
+    await writeFile(path.join(wtOne, 'manual.txt'), 'unrecorded change');
     await store.setBinding(serviceIdFor(1) as never, repo);
 
     const [entry] = await reader.read({ serviceIds: [serviceIdFor(1)], branchQuery: 'FEATURE' });
@@ -80,6 +81,7 @@ describe('ServicePlacesReader', () => {
       ]),
     );
     expect([...entry.branchMatches].sort()).toEqual(['feature/login', 'feature/one']);
+    expect(git(wtOne, 'status', '--porcelain')).toContain('?? manual.txt');
     expect(git(repo, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
     expect(git(repo, 'status', '--porcelain')).toBe('');
   });

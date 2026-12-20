@@ -165,7 +165,7 @@ export function useOpenItemsTriageRuntime(
       attachments: RunAttachmentReference[] = [],
     ): Promise<{ messageId: string } | null> => {
       if (sending.current)
-        throw new Error("A triage request is already pending.");
+        throw new Error("A cleanup request is already pending.");
       if (kind === "followUp" && !text.trim()) return null;
       sending.current = true;
       setPending(true);
@@ -174,7 +174,7 @@ export function useOpenItemsTriageRuntime(
       try {
         if (!ready) {
           throw new Error(
-            "The machine chosen for this review is not ready to run triage.",
+            "The machine chosen for this review is not ready to run cleanup.",
           );
         }
         if (session.machineId !== machineId) {
@@ -197,7 +197,7 @@ export function useOpenItemsTriageRuntime(
         setError(
           cause instanceof Error
             ? cause.message
-            : "Unable to send triage request.",
+            : "Unable to send cleanup request.",
         );
         throw cause;
       } finally {

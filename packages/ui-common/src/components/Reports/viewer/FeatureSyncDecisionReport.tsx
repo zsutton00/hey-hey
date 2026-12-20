@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import React from "react";
 import type {
+  DecisionReportAnswer,
   FeatureSyncDecisionChoice,
   FeatureSyncDecisionGroup,
   FeatureSyncDecisionReportPayloadV1,
@@ -35,17 +36,27 @@ import {
 
 export interface FeatureSyncDecisionReportInteractionContext {
   conversationId: string;
-  parentMessageId: string;
   disabled: boolean;
-  submit: (response: string, parentMessageId: string) => void;
+  /**
+   * True where answering "no change" everywhere finishes the review, so notes
+   * typed with it are kept but not acted on.
+   */
+  allNoChangeFinishesReview: boolean;
+  submit: (answer: DecisionReportAnswer) => void;
 }
+
+/** What the user already sent for this report, if anything. */
+export type FeatureSyncDecisionRecordedAnswer =
+  | { kind: "answer"; answer: DecisionReportAnswer }
+  /** A plain-text reply saved before report answers were recorded as given. */
+  | { kind: "legacy-reply"; response: string };
 
 type FeatureSyncDecisionReportV1Props = {
   report: ReportDtoFeatureSyncDecisionV1;
   payload: FeatureSyncDecisionReportPayloadV1;
   reportTestId: string;
   interaction?: FeatureSyncDecisionReportInteractionContext;
-  recordedResponse?: string;
+  recorded?: FeatureSyncDecisionRecordedAnswer;
 };
 
 type FeatureSyncDecisionReportV2Props = {
@@ -53,8 +64,8 @@ type FeatureSyncDecisionReportV2Props = {
   payload: FeatureSyncDecisionReportPayloadV2;
   reportTestId: string;
   interaction?: FeatureSyncDecisionReportInteractionContext;
-  /** The user's persisted reply, used to restore the chosen options. */
-  recordedResponse?: string;
+  /** Restores the picks the user sent. */
+  recorded?: FeatureSyncDecisionRecordedAnswer;
 };
 
 export type FeatureSyncDecisionReportProps =
@@ -67,42 +78,72 @@ type FeatureSyncDecisionReportV1RenderProps = {
 };
 
 type FeatureSyncDecisionReportV2RenderProps = {
+  reportId: string;
   usage: ReportDtoFeatureSyncDecisionV2["usage"];
   payload: FeatureSyncDecisionReportPayloadV2;
   reportTestId: string;
   interaction?: FeatureSyncDecisionReportInteractionContext;
-  recordedResponse?: string;
+  recorded?: FeatureSyncDecisionRecordedAnswer;
 };
 
 export type FeatureSyncDecisionSelectionMap = Readonly<Record<string, string>>;
 
-export const serializeFeatureSyncDecisionResponse = (
+/**
+ * The answer as the user gave it: one pick per question in report order, each
+ * copied from the report, plus the notes. Null until every question has a pick.
+ */
+export const buildDecisionReportAnswer = (
+  reportId: string,
   groups: readonly FeatureSyncDecisionGroup[],
   selections: FeatureSyncDecisionSelectionMap,
-  notes = "",
-): string | null => {
+  notes: string,
+): DecisionReportAnswer | null => {
   if (groups.length === 0) return null;
 
-  const selectedChoices: Array<{
-    choice: FeatureSyncDecisionChoice;
-    group: FeatureSyncDecisionGroup;
-  }> = [];
-
+  const picks: DecisionReportAnswer["selections"] = [];
   for (const group of groups) {
-    const choiceId = selections[group.id];
-    const choice = group.choices.find((candidate) => candidate.id === choiceId);
+    const choice = group.choices.find(
+      (candidate) => candidate.id === selections[group.id],
+    );
     if (!choice) return null;
-    selectedChoices.push({ choice, group });
+
+    picks.push({
+      groupId: group.id,
+      groupTitle: group.title,
+      choiceId: choice.id,
+      choiceLabel: choice.label,
+      ...(choice.description ? { choiceDescription: choice.description } : {}),
+      isNoChange: choice.isNoChange,
+    });
   }
 
-  const response = selectedChoices
-    .map((selection) => `${selection.group.title}: ${selection.choice.label}`)
-    .join("\n");
-  const trimmedNotes = notes.trim();
+  return { reportId, selections: picks, notes };
+};
 
-  return trimmedNotes
-    ? `${response}\n\nGeneral notes:\n${trimmedNotes}`
-    : response;
+/** The picks a saved answer made, for the questions this report still has. */
+const selectionsFromAnswer = (
+  groups: readonly FeatureSyncDecisionGroup[],
+  answer: DecisionReportAnswer,
+): FeatureSyncDecisionSelectionMap => {
+  const selections: Record<string, string> = {};
+  for (const pick of answer.selections) {
+    const group = groups.find((candidate) => candidate.id === pick.groupId);
+    if (group?.choices.some((choice) => choice.id === pick.choiceId)) {
+      selections[group.id] = pick.choiceId;
+    }
+  }
+  return selections;
+};
+
+const restoreSelections = (
+  groups: readonly FeatureSyncDecisionGroup[],
+  recorded: FeatureSyncDecisionRecordedAnswer | undefined,
+): FeatureSyncDecisionSelectionMap => {
+  if (!recorded) return {};
+  if (recorded.kind === "answer") {
+    return selectionsFromAnswer(groups, recorded.answer);
+  }
+  return parseFeatureSyncDecisionResponse(groups, recorded.response);
 };
 
 /**
@@ -145,10 +186,11 @@ export const FeatureSyncDecisionReport: React.FC<
   if ("decisionGroups" in props.payload) {
     return (
       <FeatureSyncDecisionReportV2
+        reportId={props.report.id}
         usage={props.report.usage}
         interaction={props.interaction}
         payload={props.payload}
-        recordedResponse={props.recordedResponse}
+        recorded={props.recorded}
         reportTestId={props.reportTestId}
       />
     );
@@ -400,33 +442,30 @@ const ReconciliationOptionsList: React.FC<ReconciliationOptionsListProps> = ({
 
 const FeatureSyncDecisionReportV2: React.FC<
   FeatureSyncDecisionReportV2RenderProps
-> = ({ usage, payload, reportTestId, interaction, recordedResponse }) => {
+> = ({ reportId, usage, payload, reportTestId, interaction, recorded }) => {
   const [selections, setSelections] =
     React.useState<FeatureSyncDecisionSelectionMap>(() =>
-      parseFeatureSyncDecisionResponse(
-        payload.decisionGroups,
-        recordedResponse,
-      ),
+      restoreSelections(payload.decisionGroups, recorded),
     );
   const [notes, setNotes] = React.useState("");
   const testIdPrefix = `${reportTestId}-feature-sync-decision`;
+  const answer = buildDecisionReportAnswer(
+    reportId,
+    payload.decisionGroups,
+    selections,
+    notes,
+  );
   const canSubmit =
-    interaction !== undefined &&
-    !interaction.disabled &&
-    serializeFeatureSyncDecisionResponse(payload.decisionGroups, selections) !==
-      null;
+    interaction !== undefined && !interaction.disabled && answer !== null;
+  const showAllNoChangeNotice =
+    interaction?.allNoChangeFinishesReview === true &&
+    answer !== null &&
+    answer.selections.every((pick) => pick.isNoChange);
 
   const handleSubmit = () => {
-    if (!interaction || interaction.disabled) return;
+    if (!interaction || interaction.disabled || !answer) return;
 
-    const response = serializeFeatureSyncDecisionResponse(
-      payload.decisionGroups,
-      selections,
-      notes,
-    );
-    if (!response) return;
-
-    interaction.submit(response, interaction.parentMessageId);
+    interaction.submit(answer);
   };
 
   const groupCount = payload.decisionGroups.length;
@@ -516,14 +555,26 @@ const FeatureSyncDecisionReportV2: React.FC<
                 value={notes}
               />
             </Stack>
-            <Typography
-              color="text.secondary"
-              data-testid={`${testIdPrefix}-free-form-guidance`}
-              variant="caption"
-            >
-              You can also reply with free-form guidance instead of selecting
-              every decision.
-            </Typography>
+            {showAllNoChangeNotice ? (
+              <Typography
+                color="text.secondary"
+                data-testid={`${testIdPrefix}-all-no-change-notice`}
+                variant="caption"
+              >
+                Every answer is “no change”, so submitting finishes the review
+                and your notes won’t be acted on. To ask for changes, use
+                Revise.
+              </Typography>
+            ) : (
+              <Typography
+                color="text.secondary"
+                data-testid={`${testIdPrefix}-free-form-guidance`}
+                variant="caption"
+              >
+                You can also reply with free-form guidance instead of selecting
+                every decision.
+              </Typography>
+            )}
           </>
         ) : null}
         <ReportUsageBar usage={usage ?? null} />

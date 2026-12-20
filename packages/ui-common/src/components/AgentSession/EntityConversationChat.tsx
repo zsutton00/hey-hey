@@ -147,6 +147,8 @@ export interface EntityConversationChatProps {
   machineId?: string;
   /** An embedding surface's explicitly owned scrollport. Takes precedence over scrollable. */
   scrollPolicy?: ConversationScrollPolicy;
+  /** How many of the newest messages show on open. Unset shows everything. */
+  maxVisibleMessages?: number;
   /**
    * When set, this message is posted as the second row immediately after the
    * greeting is seeded — greeting → initial message → agent reply. Intended for
@@ -188,6 +190,7 @@ interface EntityConversationActiveProps {
   entityType: string;
   scrollable: boolean;
   scrollPolicy?: ConversationScrollPolicy;
+  maxVisibleMessages?: number;
   entityName?: string;
   entitySummary?: string;
   goalSnapshot?: GoalSnapshot;
@@ -220,6 +223,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
   entityType,
   scrollable,
   scrollPolicy,
+  maxVisibleMessages,
   entityName,
   entitySummary,
   goalSnapshot,
@@ -299,6 +303,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
     refetch: refetchWorkItem,
   } = useWorkItem(organizationId, "task", entityId, {
     projectId,
+    includeTrackedEntities: true,
     enabled: isGenericTaskEntity && entityId.trim().length > 0,
   });
   const fileReferenceWorkItemType = isGenericTaskEntity
@@ -834,6 +839,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
         stoppingRun={lifecycle.stoppingRun}
         scrollable={scrollable}
         scrollPolicy={scrollPolicy}
+        maxVisibleMessages={maxVisibleMessages}
         agentSessionMetadata={agentSessionMetadata}
         newConversationModelSelector={newConversationModelSelector}
         actionsSlot={actionsSlot}
@@ -854,6 +860,7 @@ export const EntityConversationChat: React.FC<EntityConversationChatProps> = ({
   entityType,
   scrollable = false,
   scrollPolicy,
+  maxVisibleMessages,
   entityName,
   entitySummary,
   goalSnapshot,
@@ -922,6 +929,7 @@ export const EntityConversationChat: React.FC<EntityConversationChatProps> = ({
         entityType={entityType}
         scrollable={scrollable}
         scrollPolicy={scrollPolicy}
+        maxVisibleMessages={maxVisibleMessages}
         entityName={entityName}
         entitySummary={entitySummary}
         goalSnapshot={goalSnapshot}

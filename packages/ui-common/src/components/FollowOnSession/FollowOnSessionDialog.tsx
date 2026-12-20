@@ -55,6 +55,8 @@ export interface FollowOnSessionDialogProps {
   place: FollowOnPlaceState;
   /** The opening message for the person's notes. */
   buildPrompt: (notes: string) => string;
+  /** Called with the session once it has started; a failed start never calls it. */
+  onStarted: (agentSessionId: string) => void;
   onClose: () => void;
 }
 
@@ -77,6 +79,7 @@ export const FollowOnSessionDialog: React.FC<FollowOnSessionDialogProps> = ({
   preview,
   place: placeState,
   buildPrompt,
+  onStarted,
   onClose,
 }) => {
   const { t } = useTranslation();
@@ -88,7 +91,10 @@ export const FollowOnSessionDialog: React.FC<FollowOnSessionDialogProps> = ({
     copy,
     logEvent,
     logContext,
-    onStarted: onClose,
+    onStarted: (agentSessionId) => {
+      onStarted(agentSessionId);
+      onClose();
+    },
   });
 
   const place = placeState.status === "ready" ? placeState.place : null;

@@ -29,6 +29,11 @@ import { EVENT_TYPES } from '../../core/events/types/event.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrganizationId, ProjectId, ServiceId } from '../../types';
 import { ensureStringDate } from '../../utils/date.util';
+import {
+  readServiceConfig,
+  stampTestingChoice,
+  withTestingEntry,
+} from './service-config';
 
 type PrismaTransaction = Prisma.TransactionClient;
 
@@ -63,6 +68,7 @@ type ServiceRecordWithCounts = {
   language: string | null;
   framework: string | null;
   tags: string[];
+  config?: unknown;
   status: string;
   createdAt: Date;
   updatedAt: Date;
@@ -304,6 +310,7 @@ export class ServiceService {
     id: string,
     updateServiceDto: UpdateServiceDto,
     organizationId: OrganizationId,
+    recordedBy?: string,
   ): Promise<ServiceDto> {
     this.logger.log('Updating service', {
       id,
@@ -361,6 +368,11 @@ export class ServiceService {
                 : existing.framework,
             tags: updateServiceDto.tags ?? existing.tags,
             status: updateServiceDto.status ?? existing.status,
+            ...this.testingConfigData(
+              existing.config,
+              updateServiceDto.testing,
+              recordedBy,
+            ),
           },
           include: {
             _count: {
@@ -385,6 +397,80 @@ export class ServiceService {
     );
 
     return updatedService;
+  }
+
+  /**
+   * Sets, replaces or clears a Service's testing choice from a change a person
+   * approved (or made). Date and person are stamped here, never taken from the
+   * request. Publishes the same SERVICE.UPDATED event as any other update.
+   */
+  async setTestingChoice(
+    id: string,
+    organizationId: OrganizationId,
+    testing: UpdateServiceDto['testing'],
+    recordedBy: string,
+    tx?: PrismaTransaction,
+  ): Promise<ServiceDto> {
+    const run = async (client: PrismaTransaction) => {
+      const existing = await client.service.findFirst({
+        where: { id, organizationId, archivedAt: null },
+      });
+      if (!existing) {
+        throw new NotFoundException(
+          `Service ${id} not found in organization ${organizationId}`,
+        );
+      }
+
+      const updated = await client.service.update({
+        where: { id },
+        data: this.testingConfigData(existing.config, testing, recordedBy),
+        include: { _count: { select: this.countSelection } },
+      });
+
+      await this.eventPublisher.publishInTransaction(client, {
+        type: EVENT_TYPES.SERVICE.UPDATED,
+        aggregateId: updated.id as ServiceId,
+        payload: {
+          payloadType: EVENT_TYPES.SERVICE.UPDATED,
+          service: this.mapToResponse(updated),
+          organizationId: updated.organizationId as OrganizationId,
+          projectId: updated.projectId as ProjectId | null,
+        },
+      } as never);
+
+      return this.mapToResponse(updated);
+    };
+
+    return tx ? run(tx) : this.prisma.$transaction(run);
+  }
+
+  private testingConfigData(
+    storedConfig: unknown,
+    testing: UpdateServiceDto['testing'],
+    recordedBy: string | undefined,
+  ): { config?: Prisma.InputJsonValue | typeof Prisma.DbNull } {
+    if (testing === undefined) {
+      return {};
+    }
+
+    if (testing === null) {
+      return { config: this.toJson(withTestingEntry(storedConfig, null)) };
+    }
+
+    if (!recordedBy) {
+      throw new BadRequestException(
+        'A testing choice needs the person recording it',
+      );
+    }
+
+    const entry = stampTestingChoice(testing, recordedBy);
+    return { config: this.toJson(withTestingEntry(storedConfig, entry)) };
+  }
+
+  private toJson(
+    value: Record<string, unknown> | null,
+  ): Prisma.InputJsonValue | typeof Prisma.DbNull {
+    return value === null ? Prisma.DbNull : (value as Prisma.InputJsonValue);
   }
 
   /**
@@ -703,6 +789,8 @@ export class ServiceService {
       implementationHints: prismaService._count?.implementationHints ?? 0,
     };
 
+    const read = readServiceConfig(prismaService.id, prismaService.config);
+
     return {
       id: prismaService.id,
       name: prismaService.name,
@@ -732,6 +820,10 @@ export class ServiceService {
       tags: prismaService.tags,
       status: prismaService.status as 'ACTIVE' | 'ARCHIVED' | 'DEPRECATED',
       childCounts: counts,
+      ...(read.config ? { config: read.config } : {}),
+      ...(read.unreadableEntries.length > 0
+        ? { unreadableConfigEntries: read.unreadableEntries }
+        : {}),
       createdAt: ensureStringDate(prismaService.createdAt),
       updatedAt: ensureStringDate(prismaService.updatedAt),
       archivedAt: prismaService.archivedAt

@@ -309,7 +309,7 @@ describe("ActionsCapsule", () => {
     );
   });
 
-  it("toggles the expandable action closed when its button is clicked while active", () => {
+  it("toggles the expandable action closed when its button is clicked while active", async () => {
     setViewport(false);
     renderCapsule();
 
@@ -319,9 +319,14 @@ describe("ActionsCapsule", () => {
     fireEvent.click(button);
     expect(screen.getByTestId("expandable-content")).toBeInTheDocument();
 
-    // Second click on the same active button collapses it
+    // Second click on the same active button collapses it once the panel's
+    // closing animation finishes
     fireEvent.click(button);
-    expect(screen.queryByTestId("expandable-content")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("expandable-content"),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("shows only the corner button on mobile until it is opened", () => {

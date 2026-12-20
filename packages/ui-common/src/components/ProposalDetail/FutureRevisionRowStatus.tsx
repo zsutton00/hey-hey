@@ -6,7 +6,8 @@ import { KEYS } from "../../i18n/keys";
 
 const labels = KEYS.futureRevisionRow;
 
-function getApplicationStatus(
+/** Label for a future from its recorded outcome and the live readiness read. */
+export function getApplicationStatus(
   future: FutureRevisionResponse | undefined,
   applicability: ReturnType<typeof useProposalFutureApplicability>,
 ) {
@@ -21,10 +22,6 @@ function getApplicationStatus(
   if (future.outcome === "CANCELLED") {
     return labels.cancelled;
   }
-  if (!future.completionEligibility.eligible) {
-    return labels.waiting;
-  }
-
   const { readiness, blockers } = applicability;
   if (readiness === "checking") {
     return labels.checking;
@@ -58,9 +55,14 @@ export function FutureRevisionRowStatus({
       : undefined,
   );
 
+  const waiting =
+    future?.outcome === "STAGED" && !future.completionEligibility.eligible;
+
   return (
     <Typography variant="body2" color="text.secondary">
-      {t(getApplicationStatus(future, applicability))}
+      {t(
+        waiting ? labels.waiting : getApplicationStatus(future, applicability),
+      )}
     </Typography>
   );
 }

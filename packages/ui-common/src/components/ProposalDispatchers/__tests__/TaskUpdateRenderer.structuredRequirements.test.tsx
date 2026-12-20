@@ -120,14 +120,21 @@ vi.mock("../../../data/hooks/useInvalidateProposalReview", () => ({
 vi.mock("../../../data/hooks/useMentionEntitySearch", () => ({
   useMentionEntitySearch: () => ({ searchEntities: vi.fn() }),
 }));
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
-  useWorkItemTypes: () => ({
-    workItemTypes: [{ definition }],
-    isLoading: false,
-    error: null,
-  }),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeByKey: () => ({ workItemTypeSummary: undefined }),
+    useWorkItemTypes: () => ({
+      workItemTypes: [{ definition }],
+      isLoading: false,
+      error: null,
+    }),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 const id = (last: string): string =>
   `00000000-0000-4000-8000-00000000000${last}`;

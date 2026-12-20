@@ -25,6 +25,11 @@ export class FakeWorkItemServer {
   onlyProject: string | null = null;
   /** Operations the server refuses with a 403. */
   readonly refused = new Set<string>();
+  /** Answers for operations outside the work item graph, by operation name. */
+  readonly answers = new Map<
+    string,
+    (variables: Record<string, unknown>) => Record<string, unknown>
+  >();
   readonly graphql: WebUiGraphQLClient;
   readonly queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -80,6 +85,7 @@ export class FakeWorkItemServer {
       operationName === "GetWorkItem" &&
       this.onlyProject !== null &&
       projectId !== this.onlyProject;
+    const answer = this.answers.get(operationName);
     const { status, body } = heldElsewhere
       ? answerWorkItemOperation([], operationName, variables)
       : this.refused.has(operationName)
@@ -87,7 +93,9 @@ export class FakeWorkItemServer {
             status: 403,
             body: { errors: [{ message: "Forbidden" }] },
           }
-        : answerWorkItemOperation(this.items, operationName, variables);
+        : answer
+          ? { status: 200, body: { data: answer(variables) } }
+          : answerWorkItemOperation(this.items, operationName, variables);
     const response = {
       data: JSON.stringify(body),
       status,

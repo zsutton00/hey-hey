@@ -31,11 +31,16 @@ body {
   padding: 72px 0 96px;
   min-height: 82vh;
 }
-.landing-source-link {
+.landing-top-links {
   position: absolute;
   top: 16px;
   right: 16px;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.landing-top-link {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -46,10 +51,10 @@ body {
   line-height: 20px;
   text-decoration: none;
 }
-.landing-source-link:hover {
+.landing-top-link:hover {
   text-decoration: underline;
 }
-.landing-source-link svg {
+.landing-top-link svg {
   width: 20px;
   height: 20px;
   fill: currentColor;
@@ -288,7 +293,7 @@ body {
   .landing-container {
     padding: 0 16px;
   }
-  .landing-source-link {
+  .landing-top-links {
     top: 4px;
     right: 4px;
   }

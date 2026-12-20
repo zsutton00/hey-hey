@@ -12,6 +12,7 @@ import { useMarkWorkItemTypeDataStale } from "../../hooks/useWorkItemTypeLifecyc
 import {
   useMentionWorkItemTypeKey,
   useWorkItemTypeByKey,
+  useWorkItemTypeDefinitions,
   useWorkItemTypeRelationshipIndex,
   useWorkItemTypes,
 } from "../../hooks/useWorkItemTypes";
@@ -72,6 +73,7 @@ function createHarness() {
 }
 
 const catalogKey = workItemTypeKeys.catalog("org-1", "project-1");
+const listingKey = workItemTypeKeys.listing("org-1", "project-1");
 const byKeyKey = (typeKey: string) =>
   workItemTypeKeys.byKey("org-1", "project-1", typeKey);
 
@@ -151,9 +153,9 @@ describe("one shared catalog read", () => {
       expect(result.current.every((query) => query.isReady)).toBe(true),
     );
     expect(catalogRead.mock.calls.map(([request]) => request.url)).toEqual([
-      "/organizations/org-1/projects/project-1/work-item-types",
-      "/organizations/org-1/projects/project-2/work-item-types",
-      "/organizations/org-2/projects/project-1/work-item-types",
+      "/organizations/org-1/projects/project-1/work-item-type-summaries",
+      "/organizations/org-1/projects/project-2/work-item-type-summaries",
+      "/organizations/org-2/projects/project-1/work-item-type-summaries",
     ]);
   });
 });
@@ -162,7 +164,7 @@ describe("by-key reuse of the catalog", () => {
   it("seeds a by-key read from the catalog without extending its freshness", async () => {
     const { queryClient, wrapper } = createHarness();
     const catalog = renderHook(
-      () => useWorkItemTypes("org-1", { projectId: "project-1" }),
+      () => useWorkItemTypeDefinitions("org-1", { projectId: "project-1" }),
       { wrapper },
     );
     await waitFor(() => expect(catalog.result.current.isReady).toBe(true));
@@ -259,7 +261,7 @@ describe("invalidation", () => {
 
     await waitFor(() => expect(byKeyRead).toHaveBeenCalledTimes(1));
     await waitFor(() =>
-      expect(queryClient.isFetching({ queryKey: catalogKey })).toBe(0),
+      expect(queryClient.isFetching({ queryKey: listingKey })).toBe(0),
     );
     expect(catalogRead).toHaveBeenCalledTimes(1);
   });

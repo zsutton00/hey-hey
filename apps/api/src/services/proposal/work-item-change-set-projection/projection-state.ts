@@ -16,6 +16,7 @@ export type ProjectedEdge = ProjectedWorkItemRelationship;
 
 export type ProjectionState = {
   nodes: Map<string, ProjectedNode>;
+  relationshipServices?: Set<string>;
   designDocs?: Map<string, ProjectedDesignDoc>;
   relationships: Map<string, ProjectedEdge>;
   identityLabels: Record<string, string>;

@@ -51,7 +51,9 @@ function open(initialScreenId: string, onFollowScreenLink = vi.fn()) {
         savedPositions={new Map()}
         initialScreenId={initialScreenId}
         renderScreen={(id) => <div>{`screen:${id}`}</div>}
+        stepDetails={() => ({ kind: "screen", description: null })}
         screenHref={(id) => `/mockups/${id}`}
+        linkedItems={() => []}
         onFollowScreenLink={onFollowScreenLink}
       />
     </MemoryRouter>,
@@ -123,7 +125,7 @@ describe("UxFlowScreenWalkthrough", () => {
     const title = screen.getByTestId("ux-flow-screen-title-link");
     expect(title).toHaveTextContent("Payment");
     expect(title).toHaveAttribute("href", "/mockups/pay");
-    expect(screen.getByText("Screen 2 of 4")).toBeInTheDocument();
+    expect(screen.getByText("Step 2 of 4")).toBeInTheDocument();
     expect(screen.queryByTestId("ux-flow-open-full")).toBeNull();
 
     fireEvent.click(title);

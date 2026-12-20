@@ -121,7 +121,10 @@ import { EntityStarController } from './controllers/entity-star.controller';
 import { ProposalController } from './controllers/proposal.controller';
 import { ProposalGroupController } from './controllers/proposal-group.controller';
 import { ProposalGroupAuthoringController } from './controllers/proposal-group-authoring.controller';
-import { WorkItemTypeController } from './controllers/work-item-type.controller';
+import {
+  WorkItemTypeController,
+  WorkItemTypeListingController,
+} from './controllers/work-item-type.controller';
 import {
   EntityContextController,
   FeatureSyncContextController,
@@ -183,6 +186,10 @@ import { ReportBugController } from './controllers/report-bug.controller';
 import { ReportBugService } from './services/report-bug.service';
 import { UserSettingsController } from './controllers/user-settings.controller';
 import { UserSettingsService } from './services/user-settings.service';
+import {
+  AccountSettingsController,
+  ProjectPersonalSettingsController,
+} from './controllers/personal-settings.controller';
 import { EntityPromptTemplateController } from './controllers/entity-prompt-template.controller';
 import { EntityPromptTemplateService } from './services/entity-prompt-template.service';
 import { PrivateBetaAccessController } from './controllers/private-beta-access.controller';
@@ -355,6 +362,7 @@ import { isLocalApplication } from './deployment-environment';
     ProposalGroupController,
     ProposalGroupAuthoringController,
     WorkItemTypeController,
+    WorkItemTypeListingController,
     EntityContextController,
     FeatureSyncContextController,
     ProjectFeaturesController,
@@ -363,6 +371,8 @@ import { isLocalApplication } from './deployment-environment';
     TaskMonitorCommandController,
     ReportBugController,
     UserSettingsController,
+    AccountSettingsController,
+    ProjectPersonalSettingsController,
     EntityPromptTemplateController,
     PrivateBetaAccessController,
     PrivateBetaAccessReviewController,

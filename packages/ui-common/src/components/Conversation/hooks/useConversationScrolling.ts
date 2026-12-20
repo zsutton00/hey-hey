@@ -18,7 +18,12 @@ import type { ConversationMessage } from "../../../types/conversation";
 import { useSubmittedConversationScroll } from "./useSubmittedConversationScroll";
 
 export type ConversationScrollPolicy =
-  | { mode: "owned"; ownerRef: RefObject<HTMLElement | null> }
+  | {
+      mode: "owned";
+      ownerRef: RefObject<HTMLElement | null>;
+      /** False leaves the reader's position alone when a conversation opens. */
+      revealLatestOnOpen?: boolean;
+    }
   | { mode: "disabled" };
 
 export const ConversationScrollPolicyContext =
@@ -44,17 +49,17 @@ interface UseConversationScrollingReturn {
 const INITIAL_REVEAL_FALLBACK_MS = 2200;
 const findOwnedMessage = (
   owner: HTMLElement,
-  messageId: string
+  messageId: string,
 ): HTMLElement | null =>
   Array.from(owner.querySelectorAll<HTMLElement>("[data-message-id]")).find(
-    (element) => element.dataset.messageId === messageId
+    (element) => element.dataset.messageId === messageId,
   ) ?? null;
 const findOwnedStep = (
   owner: HTMLElement,
-  stepIndex: number
+  stepIndex: number,
 ): HTMLElement | null =>
   Array.from(owner.querySelectorAll<HTMLElement>("[data-step-index]")).find(
-    (element) => element.dataset.stepIndex === String(stepIndex)
+    (element) => element.dataset.stepIndex === String(stepIndex),
   ) ?? null;
 
 /** Native anchoring owns layout changes; this hook performs explicit moves only. */
@@ -67,12 +72,16 @@ export const useConversationScrolling = ({
   const [revealedConversation, setRevealedConversation] = useState<
     string | null
   >(null);
+  const revealRef =
+    scrollPolicy.mode === "owned" && scrollPolicy.revealLatestOnOpen !== false
+      ? scrollPolicy.ownerRef
+      : null;
   const latestMessageId = conversationTimeline.at(-1)?.message.id;
   const latestMessageIdRef = useRef(latestMessageId);
   latestMessageIdRef.current = latestMessageId;
   const ready =
     !conversationId ||
-    !ownerRef ||
+    !revealRef ||
     !latestMessageId ||
     revealedConversation === conversationId;
   useDataStateLoading(!ready);
@@ -81,7 +90,7 @@ export const useConversationScrolling = ({
   useLayoutEffect(() => {
     if (
       !conversationId ||
-      !ownerRef ||
+      !revealRef ||
       !latestMessageId ||
       revealedConversation === conversationId
     )
@@ -89,7 +98,7 @@ export const useConversationScrolling = ({
     let stopWaiting: (() => void) | undefined;
     let frame = 0;
     const waitForOwner = () => {
-      const owner = ownerRef.current;
+      const owner = revealRef.current;
       if (!owner) {
         frame = requestAnimationFrame(waitForOwner);
         return;
@@ -103,7 +112,7 @@ export const useConversationScrolling = ({
         () => {
           revealLatestConversationContent(owner);
           setRevealedConversation(conversationId);
-        }
+        },
       );
     };
     frame = requestAnimationFrame(waitForOwner);
@@ -117,11 +126,11 @@ export const useConversationScrolling = ({
       clearTimeout(fallback);
       stopWaiting?.();
     };
-  }, [ownerRef, latestMessageId, revealedConversation, conversationId]);
+  }, [revealRef, latestMessageId, revealedConversation, conversationId]);
 
   const loadOlderMessages = useCallback(
     (loadOlder: () => Promise<void>) => loadOlder(),
-    []
+    [],
   );
   const handleStepClick = useCallback(
     (stepIndex: number, message: MessageResponseDto) => {
@@ -131,7 +140,7 @@ export const useConversationScrolling = ({
         findOwnedMessage(owner, message.id) ?? findOwnedStep(owner, stepIndex);
       if (target) navigateToConversationTarget(owner, target);
     },
-    [ownerRef]
+    [ownerRef],
   );
   return { handleStepClick, loadOlderMessages, initialScrollReady: ready };
 };

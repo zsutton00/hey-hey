@@ -132,7 +132,7 @@ describe('featureTreeConversationHandler.prepare', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ content: edges, page: { totalPages: 1 } }),
+        json: async () => ({ data: { content: edges, page: { totalPages: 1 } } }),
       });
 
     const payload: LocalFeatureTreeConversationPromptPayload = { projectId: PROJECT_ID };

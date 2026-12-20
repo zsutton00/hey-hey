@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createTestRunEventPublisher,
@@ -20,6 +23,8 @@ import type {
 } from '../agents/providers/session-runner';
 import type { RunEventPublisher } from '../server/run-event-publisher';
 import { RunLifecycleEvents } from '../server/run-lifecycle-events';
+import { askTestRunnerQuestionTool } from '../agents/test-runner/ask-test-runner-question-tool';
+import { makeTestTurn } from './handlers/__test-utils';
 
 const makeSession = (): AgenticSession =>
   ({
@@ -110,6 +115,7 @@ const answerInput = {
   requestId: 'claude_question_1',
   idempotencyToken: 'token-1',
   answers: { 'Which colour?': 'Teal' },
+  userId: 'user-1',
 };
 
 const bindRunner = (
@@ -154,9 +160,9 @@ describe('RunRegistry.submitQuestionAnswer', () => {
     const submit = bindRunner(run, { delivered: true, answeredAt: '2026-07-01T00:01:00.000Z' });
     vi.mocked(broadcaster.emitAgentSessionCurrentStateObservation).mockClear();
 
-    await expect(
-      Promise.resolve(registry.submitQuestionAnswer('run-1', answerInput)),
-    ).resolves.toEqual({ outcome: 'delivered' });
+    expect(await registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
+      outcome: 'delivered',
+    });
 
     expect(submit).toHaveBeenCalledWith(answerInput);
     // No provider event arrived after delivery: the resumed phase is published explicitly.
@@ -219,31 +225,33 @@ describe('RunRegistry.submitQuestionAnswer', () => {
     vi.mocked(broadcaster.emitAgentSessionCurrentStateObservation).mockClear();
 
     bindRunner(run, { delivered: false, outcome: 'duplicate' });
-    expect(registry.submitQuestionAnswer('run-1', answerInput)).toEqual({ outcome: 'duplicate' });
+    expect(await registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
+      outcome: 'duplicate',
+    });
 
     bindRunner(run, { delivered: false, outcome: 'stale', reason: 'request_not_found' });
-    expect(registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
+    expect(await registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
       outcome: 'stale',
       reason: 'request_not_found',
     });
     expect(broadcaster.emitAgentSessionCurrentStateObservation).not.toHaveBeenCalled();
   });
 
-  it('drops answers for an unknown Run or a runner without question support', () => {
+  it('drops answers for an unknown Run or a runner without question support', async () => {
     const registry = makeRegistry(makeCollaborators(createTestRunEventPublisher()));
-    expect(registry.submitQuestionAnswer('missing', answerInput)).toEqual({
+    expect(await registry.submitQuestionAnswer('missing', answerInput)).toEqual({
       outcome: 'dropped',
       reason: 'no_run_registered',
     });
     const run = registry.create(makeRunArgs());
     run.setRunner({ run: async () => {} } as unknown as AgentSessionRunner);
-    expect(registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
+    expect(await registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
       outcome: 'dropped',
       reason: 'no_question_capable_runner_bound',
     });
   });
 
-  it('reports a runner failure instead of throwing', () => {
+  it('reports a runner failure instead of throwing', async () => {
     const registry = makeRegistry(makeCollaborators(createTestRunEventPublisher()));
     const run = registry.create(makeRunArgs());
     run.setRunner({
@@ -252,7 +260,7 @@ describe('RunRegistry.submitQuestionAnswer', () => {
         throw new Error('boom');
       },
     } as unknown as AgentSessionRunner);
-    expect(registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
+    expect(await registry.submitQuestionAnswer('run-1', answerInput)).toEqual({
       outcome: 'failed',
       reason: 'boom',
     });
@@ -274,5 +282,61 @@ describe('RunRegistry.submitQuestionAnswer', () => {
       .mock.calls.map((call) => call[0].currentState);
     expect(states.at(-1)).not.toBe('AWAITING_APPROVAL');
     expect(run.getQuestionMessage('claude_question_1')).toBeUndefined();
+  });
+
+  it('asks a test runner question without waiting, and starts the next turn with the answer', async () => {
+    vi.stubEnv('HEYHEY_SESSION_DIR', mkdtempSync(join(tmpdir(), 'tool-question-')));
+    const collaborators = makeCollaborators(createTestRunEventPublisher());
+    const completeConfirmed = vi
+      .spyOn(collaborators.poster, 'completeConfirmed')
+      .mockResolvedValue(undefined);
+    const registry = makeRegistry(collaborators);
+    const args = makeRunArgs();
+    const run = registry.create({
+      ...args,
+      provider: 'codex',
+      session: { ...args.session, provider: 'codex' },
+    });
+    run.setActiveTurn(makeTestTurn());
+
+    await askTestRunnerQuestionTool.execute({
+      run,
+      args: {
+        question: 'Which tests should run this?',
+        header: 'Tests',
+        options: [
+          { label: 'Web e2e', description: 'Playwright' },
+          { label: 'API', description: 'Vitest' },
+        ],
+      },
+    } as never);
+    const posted = vi.mocked(collaborators.poster.createOutOfBand).mock.calls[0]![0];
+    const { payload } = posted.dto.data!.uiElements![0]! as {
+      payload: { requestId: string; idempotencyToken: string };
+    };
+    const answer = {
+      requestId: payload.requestId,
+      idempotencyToken: payload.idempotencyToken,
+      answers: { 'Which tests should run this?': 'API' },
+      userId: 'user-1',
+    };
+
+    expect(await registry.submitQuestionAnswer('run-1', answer)).toEqual({ outcome: 'delivered' });
+    expect(await registry.submitQuestionAnswer('run-1', answer)).toEqual({ outcome: 'duplicate' });
+    const admit = vi.mocked(collaborators.runFollowUpAdmission.admit);
+    await vi.waitFor(() => expect(admit).toHaveBeenCalled());
+
+    expect(completeConfirmed).toHaveBeenCalledOnce();
+    expect(completeConfirmed.mock.calls[0]![3]).toMatchObject({
+      status: 'completed',
+      data: { uiElements: [{ payload: { answers: answer.answers } }] },
+    });
+    const turns = admit.mock.calls.map(([call]) => call);
+    expect(new Set(turns.map(({ stableKey }) => stableKey)).size).toBe(1);
+    expect(turns[0]).toMatchObject({
+      userId: 'user-1',
+      payload: { agentInput: { userMessage: expect.stringContaining('API') } },
+    });
+    vi.unstubAllEnvs();
   });
 });

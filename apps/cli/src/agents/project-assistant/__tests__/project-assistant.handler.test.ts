@@ -364,7 +364,7 @@ describe('projectAssistantHandler — recent report startup context', () => {
         return jsonResponse({ data: { createdAt: '2026-06-01T00:00:00.000Z', proposals: [] } });
       }
       if (url.pathname.endsWith('/agent-edges')) {
-        return jsonResponse({ content: [] });
+        return jsonResponse({ data: { content: [] } });
       }
       return jsonResponse({}, 404);
     }) as typeof fetch;

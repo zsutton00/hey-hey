@@ -13,38 +13,37 @@ import {
 const ROOT_ID = '11111111-1111-4111-8111-111111111111';
 const CHILD_ID = '22222222-2222-4222-8222-222222222222';
 const DEMO_ID = '33333333-3333-4333-8333-333333333333';
-const MY_FIRST_PROJECT_ID = 'e39a7dfd-9a36-466e-848a-23d9082404ea';
+const GETTING_STARTED_ID = 'e39a7dfd-9a36-466e-848a-23d9082404ea';
 
 describe('Help content source', () => {
   it('loads the source-controlled Help catalog as an acyclic ordered tree', async () => {
     const nodes = await loadHelpContentSource();
-    expect(nodes).toHaveLength(27);
+    expect(nodes).toHaveLength(35);
     expect(
       nodes
         .filter((node) => node.parentId === null)
         .sort((a, b) => a.ordering - b.ordering)
         .map((node) => node.slug),
     ).toEqual([
-      'install-agent-bridge',
-      'features-ready',
-      'create-a-service',
-      'create-a-task',
-      'first-agent-session',
-      'my-first-project',
+      'getting-started',
+      'features-and-the-feature-tree',
+      'work-items',
+      'agent-sessions',
+      'proposals-and-review',
+      'shaping-how-agents-work',
+      'machines-and-agent-bridge',
+      'fix-a-problem',
     ]);
     expect(
       nodes
-        .filter((node) => node.parentId === MY_FIRST_PROJECT_ID)
+        .filter((node) => node.parentId === GETTING_STARTED_ID)
         .sort((a, b) => a.ordering - b.ordering)
         .map((node) => node.slug),
     ).toEqual([
-      'living-project',
-      'shape-feature-tree',
+      'features-ready',
       'turn-question-into-work',
-      'plan-larger-outcome',
-      'choose-coding-session',
-      'grow-shared-understanding',
-      'ask-effectively',
+      'create-a-task',
+      'first-agent-session',
     ]);
     expect(nodes.flatMap((node) => node.demos)).toHaveLength(4);
   });

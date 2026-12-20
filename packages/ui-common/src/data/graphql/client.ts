@@ -66,6 +66,8 @@ const typePolicies: TypePolicies = {
       trackedWorkSummary: { merge: true },
       childCounts: { merge: true },
       graph: replacedByRead,
+      children: replacedByRead,
+      linkedItems: replacedByRead,
     },
   },
   Conversation: {
@@ -192,20 +194,26 @@ const keepStableErrorCode = new ErrorLink(({ error }) => {
 });
 
 // The workItems filter accepts at most 200 IDs per request. Activity can link
-// more items, so split the network reads while retaining one watched result.
-const ACTIVITY_WORK_ITEM_BATCH_SIZE = 200;
+// more items and a Feature can have more children, so split those network reads
+// while retaining one watched result.
+const WORK_ITEM_ID_BATCH_SIZE = 200;
+const ID_BATCHED_READS: ReadonlySet<string | undefined> = new Set([
+  "GetActivityWorkItems",
+  "GetFeatureChildCounts",
+  "GetRelatedWorkItems",
+]);
 
-const batchActivityWorkItemReads = new ApolloLink((operation, forward) => {
+const batchWorkItemIdReads = new ApolloLink((operation, forward) => {
   const { ids } = operation.variables;
   if (
-    operation.operationName !== "GetActivityWorkItems" ||
+    !ID_BATCHED_READS.has(operation.operationName) ||
     !Array.isArray(ids) ||
-    ids.length <= ACTIVITY_WORK_ITEM_BATCH_SIZE
+    ids.length <= WORK_ITEM_ID_BATCH_SIZE
   ) {
     return forward(operation);
   }
 
-  const reads = chunk(ids, ACTIVITY_WORK_ITEM_BATCH_SIZE).map((batch) =>
+  const reads = chunk(ids, WORK_ITEM_ID_BATCH_SIZE).map((batch) =>
     forward({
       ...operation,
       variables: { ids: batch },
@@ -387,7 +395,7 @@ export class WebUiGraphQLClient {
       link: ApolloLink.from([
         transcriptAccessLink(cache),
         keepStableErrorCode,
-        batchActivityWorkItemReads,
+        batchWorkItemIdReads,
         new HttpLink({
           uri: projectGraphQLPath,
           fetch: createAxiosFetch(this.getAxios),

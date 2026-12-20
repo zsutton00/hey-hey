@@ -22,12 +22,20 @@ export const CHANNEL_POINTER = 'releases.json';
 
 export interface ReleaseTarget {
   version: string;
+  /** Distinguishes rebuilds of one version; only increases. Absent means build 0. */
+  build?: number;
   name: string;
   pub_date: string;
   url: string;
   size: number;
   sha256: string;
   platform?: ReleasePlatform;
+}
+
+/** A version and the build of it. A missing build is build 0. */
+export interface ReleaseIdentity {
+  version: string;
+  build?: number;
 }
 
 export interface ReleaseFeed {
@@ -70,6 +78,11 @@ export function compareReleaseVersions(a: string, b: string): number {
   const right = b.split('.').map(Number);
   const difference = left.findIndex((part, i) => part !== right[i]);
   return difference === -1 ? 0 : left[difference]! - right[difference]!;
+}
+
+/** Negative when `a` is older than `b`: by version first, then by build. */
+export function compareReleases(a: ReleaseIdentity, b: ReleaseIdentity): number {
+  return compareReleaseVersions(a.version, b.version) || (a.build ?? 0) - (b.build ?? 0);
 }
 
 /** A public HTTPS URL with nothing that could carry credentials or vary the resource. */
@@ -120,6 +133,25 @@ export function pointerVersion(document: unknown): string {
   return document['currentRelease'];
 }
 
+/** The build a channel pointer names; 0 when its feed predates builds. */
+export function pointerBuild(document: unknown): number {
+  const releases = isRecord(document) ? document['releases'] : undefined;
+  const release = Array.isArray(releases) && isRecord(releases[0]) ? releases[0] : undefined;
+  const updateTo = release?.['updateTo'];
+  const build = isRecord(updateTo) ? updateTo['build'] : undefined;
+  if (build === undefined) {
+    return 0;
+  }
+  if (!isBuild(build)) {
+    throw invalid('has an invalid build number');
+  }
+  return build;
+}
+
+function isBuild(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 /**
  * Reads a feed document and its single release. A Mac feed without a platform is a Mac release;
  * any other platform must be stated. The release's file must be HTTPS in the same directory as the
@@ -137,7 +169,7 @@ export function parseReleaseFeed(document: unknown, channel: URL): ReleaseFeed {
     throw invalid('lists a different release than it names');
   }
 
-  const { version, name, pub_date, url, size, sha256, platform } = updateTo;
+  const { version, build, name, pub_date, url, size, sha256, platform } = updateTo;
   if (version !== currentRelease || typeof name !== 'string' || typeof pub_date !== 'string') {
     throw invalid('lists a different release than it names');
   }
@@ -146,6 +178,9 @@ export function parseReleaseFeed(document: unknown, channel: URL): ReleaseFeed {
   }
   if (typeof sha256 !== 'string' || !SHA256.test(sha256)) {
     throw invalid('has no valid SHA-256');
+  }
+  if (build !== undefined && !isBuild(build)) {
+    throw invalid('has an invalid build number');
   }
   if (platform !== undefined && platform !== 'darwin-arm64' && platform !== 'win32-x64') {
     throw invalid('names an unknown platform');
@@ -162,6 +197,9 @@ export function parseReleaseFeed(document: unknown, channel: URL): ReleaseFeed {
   }
 
   const target: ReleaseTarget = { version, name, pub_date, url: location.href, size, sha256 };
+  if (build !== undefined) {
+    target.build = build;
+  }
   if (platform !== undefined) {
     target.platform = platform;
   }

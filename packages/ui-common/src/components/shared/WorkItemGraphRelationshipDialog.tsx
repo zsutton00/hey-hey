@@ -11,7 +11,7 @@ import {
 } from "@mui/material";
 import {
   AgentEdgeDirection,
-  AgentEdgeType,
+  AuthorableAgentEdgeType,
   type AgentEdgeCategory,
   type ProjectedWorkItemRelationship,
   type WorkflowTransitionRole,
@@ -19,7 +19,7 @@ import {
 } from "../../api";
 
 export interface WorkItemGraphRelationshipDialogValue {
-  edgeType: AgentEdgeType;
+  edgeType: AuthorableAgentEdgeType;
   category: AgentEdgeCategory;
   direction?: AgentEdgeDirection;
   predicate?: string | null;
@@ -79,7 +79,7 @@ export const WorkItemGraphRelationshipDialog: FC<
   onCancel,
   onCommit,
 }) => {
-  const [edgeType, setEdgeType] = useState<AgentEdgeType | "">("");
+  const [edgeType, setEdgeType] = useState<AuthorableAgentEdgeType | "">("");
   const [direction, setDirection] = useState<AgentEdgeDirection | "">("");
   const [predicate, setPredicate] = useState("");
   const [actionLabel, setActionLabel] = useState("");
@@ -97,9 +97,12 @@ export const WorkItemGraphRelationshipDialog: FC<
 
   useEffect(() => {
     if (!open) return;
-    const initialEdgeType =
-      relationship?.edgeType ?? declarations[0]?.edgeType ?? "";
-    const initialDeclaration = declarationFor(declarations, initialEdgeType);
+    // Seed from the declaration the relationship matches, so only a type the
+    // editor may author can be selected.
+    const initialDeclaration = relationship
+      ? declarationFor(declarations, relationship.edgeType)
+      : declarations[0];
+    const initialEdgeType = initialDeclaration?.edgeType ?? "";
     setEdgeType(initialEdgeType);
     setDirection(initialDirection(initialDeclaration, relationship));
     setPredicate(relationship?.predicate ?? "");
@@ -215,7 +218,8 @@ export const WorkItemGraphRelationshipDialog: FC<
             label="Relationship"
             value={edgeType}
             onChange={(event) => {
-              const nextEdgeType = event.target.value as AgentEdgeType;
+              const nextEdgeType = event.target
+                .value as AuthorableAgentEdgeType;
               const nextDeclaration = declarationFor(
                 declarations,
                 nextEdgeType,

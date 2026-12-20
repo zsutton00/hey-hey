@@ -46,7 +46,10 @@ import type {
   RepositoryPlacementRetryableFailure,
   RepositoryPlacementTerminalFailure,
   PlanShapingFeatureSyncItemDecision,
+  DecisionReportSelection,
 } from '@hey-hey/contracts/api/models';
+import { DecisionReportAnswerAcceptance } from '@hey-hey/contracts/api/models';
+import type { DecisionReportAnswer } from '@hey-hey/contracts/api/models';
 import type {
   InitiativeSummary,
   PlanGapCategory as ApiPlanGapCategory,
@@ -875,9 +878,9 @@ export interface INode<TContext extends FlowContext = FlowContext> {
  * - Have a fixed nextNode (no transitions)
  * - Execute immediately when flow starts
  */
-export abstract class OpenerNodeBase<
-  TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+export abstract class OpenerNodeBase<TContext extends FlowContext = FlowContext>
+  implements INode<TContext>
+{
   abstract readonly id: string;
   abstract readonly title: string;
 
@@ -926,6 +929,55 @@ export abstract class OpenerNodeBase<
   ): Promise<NodeResult>;
 }
 
+/** The step's own answer, produced from a decision report answer. */
+export interface TranslatedDecisionAnswer {
+  action: string;
+  payload: Record<string, unknown>;
+}
+
+/**
+ * How a waiting step takes a decision report answer. Every step that waits
+ * for the user declares one beside its accepted actions, so a report shown
+ * while it waits either reaches it in a form it accepts or offers no Submit.
+ *
+ * - `notAnswerable`: the step takes no report answer.
+ * - `translate`: turns the answer, as the user gave it, into one of the
+ *   step's own actions. The result is checked like any other answer.
+ */
+export type DecisionAnswerConnector =
+  | { readonly kind: 'notAnswerable' }
+  | {
+      readonly kind: 'translate';
+      readonly translate: (
+        answer: DecisionReportAnswer,
+      ) => TranslatedDecisionAnswer;
+    };
+
+export const notAnswerable: DecisionAnswerConnector = {
+  kind: 'notAnswerable',
+};
+
+export const translateDecisionAnswer = (
+  translate: (answer: DecisionReportAnswer) => TranslatedDecisionAnswer,
+): DecisionAnswerConnector => ({ kind: 'translate', translate });
+
+/** The message stamp telling the report whether the waiting step takes an answer. */
+export const decisionAnswerAcceptance = (
+  connector: DecisionAnswerConnector,
+): DecisionReportAnswerAcceptance =>
+  connector.kind === 'notAnswerable'
+    ? DecisionReportAnswerAcceptance.NotAccepted
+    : DecisionReportAnswerAcceptance.Accepted;
+
+/** A step that parks the workflow on the user, and so declares a report connector. */
+export function isWaitingNode<TContext extends FlowContext>(
+  node: INode<TContext>,
+): node is QuestionsNodeBase<TContext> | ExternalAgentNodeBase<TContext> {
+  return (
+    node instanceof QuestionsNodeBase || node instanceof ExternalAgentNodeBase
+  );
+}
+
 /**
  * Abstract base class for QUESTIONS nodes
  *
@@ -937,12 +989,19 @@ export abstract class OpenerNodeBase<
  */
 export abstract class QuestionsNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.QUESTIONS;
 
   twoPhase = true;
+
+  /** How this step takes a decision report answer; see `DecisionAnswerConnector`. */
+  abstract readonly decisionAnswer: DecisionAnswerConnector;
+
+  /** The actions this step's own controls submit, when it validates them. */
+  readonly actions?: QuestionsActionSchemas;
 
   /**
    * Execute the questions node logic
@@ -1090,7 +1149,8 @@ export interface ExternalAgentTriggerMessage {
 
 export abstract class ExternalAgentNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.EXTERNAL_AGENT;
@@ -1122,6 +1182,9 @@ export abstract class ExternalAgentNodeBase<
    * messages. Subclasses MUST declare one entry per accepted action.
    */
   abstract readonly actions: ExternalAgentActionSchemas;
+
+  /** How this step takes a decision report answer; see `DecisionAnswerConnector`. */
+  abstract readonly decisionAnswer: DecisionAnswerConnector;
 
   /**
    * Build the trigger envelope and surrounding message data for this node.
@@ -1386,9 +1449,9 @@ export function validateQuestionsAction<
  * - Can return routing decisions along with UI response
  * - Flexible return type: NodeResult or ActionNodeResult
  */
-export abstract class ActionNodeBase<
-  TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+export abstract class ActionNodeBase<TContext extends FlowContext = FlowContext>
+  implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.ACTION;
@@ -1415,7 +1478,8 @@ export abstract class ActionNodeBase<
  */
 export abstract class FinalizeNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
   abstract readonly title: string;
 
@@ -1482,7 +1546,8 @@ export type PromptConfig<TContext extends FlowContext = FlowContext> = {
  */
 export abstract class ClassificationNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.CLASSIFICATION;
@@ -1541,7 +1606,8 @@ export abstract class ClassificationNodeBase<
  */
 export abstract class LlmQuestionsNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.LLM_QUESTIONS;
@@ -1575,7 +1641,8 @@ export abstract class LlmQuestionsNodeBase<
  */
 export abstract class NonInteractiveNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.NON_INTERACTIVE;
@@ -1611,7 +1678,8 @@ export abstract class NonInteractiveNodeBase<
  */
 export abstract class AnalyzeNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.ANALYZE;
@@ -1647,7 +1715,8 @@ export abstract class AnalyzeNodeBase<
  */
 export abstract class GenerateNodeBase<
   TContext extends FlowContext = FlowContext,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
 
   readonly type = NodeType.GENERATE;
@@ -1684,7 +1753,8 @@ export abstract class GenerateNodeBase<
 export abstract class AgentNodeBase<
   TContext extends FlowContext = FlowContext,
   TAgentInput extends object | undefined = undefined,
-> implements INode<TContext> {
+> implements INode<TContext>
+{
   abstract readonly id: string;
   abstract readonly title?:
     | string
@@ -2842,6 +2912,12 @@ export type PlanFromDesignDocFlowContext = Omit<FlowContext, 'metadata'> &
      * guide the agent only and never approve proposals.
      */
     featureSyncPendingDecisions?: PlanShapingFeatureSyncItemDecision[];
+    /**
+     * The user's picks on the Feature Sync decision report from the latest
+     * revision request. Consumed and cleared by the next iterate trigger; they
+     * guide the agent only and never approve proposals.
+     */
+    featureSyncPendingReportSelections?: DecisionReportSelection[];
   };
 
 export type TaskPrioritizationFlowContext = FlowContext & {

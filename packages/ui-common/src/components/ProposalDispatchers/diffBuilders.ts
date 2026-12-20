@@ -1,3 +1,7 @@
+import {
+  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+  checkedItemsForReview,
+} from "../../utils/testItem";
 import type {
   UpdateTaskDto,
   UpdateDesignDocDto,
@@ -93,12 +97,25 @@ export function buildTaskDiff(
     for (const section of sections) {
       if (resolved.excludedSectionKeys?.includes(section.key)) continue;
       if (section.kind === "html/css") continue;
-      lines.old.push(
-        `\n### ${section.label}\n${section.existingContent || "(empty)"}`,
-      );
-      lines.new.push(
-        `\n### ${section.label}\n${section.proposedContent || "(empty)"}`,
-      );
+      const forReview =
+        section.definition.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF
+          ? checkedItemsForReview
+          : (content: string) => content;
+      const existingContent = section.existingContent
+        ? forReview(section.existingContent)
+        : "";
+      const proposedContent = section.proposedContent
+        ? forReview(section.proposedContent)
+        : "";
+      if (
+        section.definition.schemaRef ===
+          TEST_REQUIREMENT_CITATIONS_SCHEMA_REF &&
+        existingContent === proposedContent
+      ) {
+        continue;
+      }
+      lines.old.push(`\n### ${section.label}\n${existingContent || "(empty)"}`);
+      lines.new.push(`\n### ${section.label}\n${proposedContent || "(empty)"}`);
     }
   } else if (updates.sections?.length) {
     throw new Error(

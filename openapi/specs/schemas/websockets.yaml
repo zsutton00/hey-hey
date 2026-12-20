@@ -674,6 +674,56 @@ WebSocketProposalGroupLifecycleEvent:
             format: uuid
       description: Compact project-scoped invalidation signal for refetching the canonical group
 
+WebSocketEdgeEndpoint:
+  type: object
+  required:
+    - entityId
+  properties:
+    entityId:
+      type: string
+      format: uuid
+    entityType:
+      $ref: "./agent-edges.yaml#/AgentEdgeEndpointEntityType"
+      description: Absent only for a legacy link stored without its endpoint type
+
+WebSocketEdgeChangedEvent:
+  allOf:
+    - $ref: "#/WebSocketEvent"
+    - type: object
+      required:
+        - type
+        - projectId
+        - edgeId
+        - edgeType
+        - source
+        - target
+      properties:
+        type:
+          type: string
+          enum: ["edge.created", "edge.updated", "edge.deleted"]
+        projectId:
+          type: string
+          description: Project whose room receives the event
+        edgeId:
+          type: string
+          format: uuid
+        edgeType:
+          $ref: "./agent-edges.yaml#/AgentEdgeType"
+        source:
+          $ref: "#/WebSocketEdgeEndpoint"
+        target:
+          $ref: "#/WebSocketEdgeEndpoint"
+        previousSource:
+          $ref: "#/WebSocketEdgeEndpoint"
+          description: On edge.updated, the source before a reconnect
+        previousTarget:
+          $ref: "#/WebSocketEdgeEndpoint"
+          description: On edge.updated, the target before a reconnect
+      description: >
+        Project-scoped signal that an authored link was created, changed or
+        removed. Carries no endpoint records; clients refetch reads that show
+        the endpoints' links.
+
 # =============================================
 # Work Item Execution State Events
 # =============================================
@@ -3172,6 +3222,9 @@ WebSocketSubscriptionRequest:
           - "daily_session.updated"
           - "proposal.approved"
           - "proposal_group.lifecycle"
+          - "edge.created"
+          - "edge.updated"
+          - "edge.deleted"
           - "eval_run.updated"
           - "eval_attempt.updated"
           - "system.notification"

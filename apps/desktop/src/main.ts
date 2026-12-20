@@ -1,5 +1,5 @@
 import { readFile, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   app,
@@ -23,8 +23,11 @@ import {
   DesktopUpdate,
   desktopUpdateUrl,
   downloadDesktopUpdate,
+  macUpdateWriteAccessProbe,
+  nativeUpdaterFailure,
   newestDesktopUpdate,
   stageWindowsInstaller,
+  updateFailureDetail,
   windowsPublisherCheck,
   type OfferedUpdate,
   type PrereleaseRead,
@@ -61,19 +64,6 @@ const platform = desktopPlatform();
 const profileDirectory =
   process.env['HEYHEY_DESKTOP_PROFILE'] || platform.defaultProfileDirectory();
 const initialWindowSize = { width: 1280, height: 860 };
-/** What an update failure means for the person; the specific cause code is logged. */
-const UPDATE_FAILURE_DETAIL: Record<string, string> = {
-  ETIMEDOUT: 'The update download timed out.',
-  RELEASE_MISMATCH: 'The offered update is no longer available.',
-  UPDATE_METADATA_INVALID: 'The update channel published incomplete release details.',
-  UPDATE_PLATFORM_MISMATCH: 'The available update is for a different computer.',
-  UPDATE_LOCATION_UNTRUSTED: "The update is not served from Hey Hey's update channel.",
-  UPDATE_SIZE_MISMATCH: 'The downloaded update was incomplete or changed.',
-  UPDATE_DIGEST_MISMATCH: 'The downloaded update was incomplete or changed.',
-  UPDATE_PUBLISHER_UNTRUSTED: "The update is not signed by Hey Hey's publisher.",
-  UPDATE_PUBLISHER_UNVERIFIED: 'Windows did not confirm who signed the update.',
-  UPDATE_INSTALLER_NOT_STARTED: 'Windows could not start the update installer.',
-};
 /** Holds a verified Windows update installer until it runs; cleared on the next launch. */
 const WINDOWS_UPDATE_DIRECTORY = join(profileDirectory, 'updates');
 
@@ -411,7 +401,7 @@ class DesktopShell {
   private createUpdater(): Pick<DesktopUpdate, 'inProgress' | 'run'> {
     const shared = {
       check: () => this.checkForUpdate(),
-      offer: (version: string) => this.offerUpdate(version),
+      offer: (label: string) => this.offerUpdate(label),
       checkpoint: () => this.quitCheckpoint('update'),
       failed: (error: unknown, workspaceStopped: boolean) =>
         this.updateFailed(error, workspaceStopped),
@@ -429,7 +419,13 @@ class DesktopShell {
     }
     return new DesktopUpdate({
       ...shared,
-      download: (update) => downloadDesktopUpdate(autoUpdater, update.feed),
+      download: async (update) => {
+        // <bundle>.app/Contents/MacOS/<executable>
+        const bundle = dirname(dirname(dirname(process.execPath)));
+        return downloadDesktopUpdate(autoUpdater, update, {
+          writeAccessProbe: await macUpdateWriteAccessProbe(bundle),
+        });
+      },
       install: () => {
         this.quitComplete = true;
         this.installRequested = true;
@@ -453,11 +449,27 @@ class DesktopShell {
       (error) => {
         logger.warn('local.native.prerelease_feed_unavailable', { cause: safeStartupCause(error) });
       },
+      await this.installedBuild(),
     );
     if (!update) {
       await dialog.showMessageBox({ message: 'Hey Hey is up to date.' });
     }
     return update;
+  }
+
+  /** The build packaged with this app; 0 for installs and platforms that have none. */
+  private async installedBuild(): Promise<number> {
+    try {
+      const build = Number(
+        (await readFile(join(process.resourcesPath, 'desktop-build'), 'utf8')).trim(),
+      );
+      return Number.isSafeInteger(build) && build > 0 ? build : 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logger.warn('local.native.build_read_failed', { cause: safeStartupCause(error) });
+      }
+      return 0;
+    }
   }
 
   /** Undefined unless this install opted in and its build has a pre-release channel. */
@@ -518,10 +530,10 @@ class DesktopShell {
     ];
   }
 
-  private async offerUpdate(version: string): Promise<boolean> {
+  private async offerUpdate(label: string): Promise<boolean> {
     const { response } = await dialog.showMessageBox({
       type: 'info',
-      message: `Install Hey Hey ${version}?`,
+      message: `Install Hey Hey ${label}?`,
       detail:
         'Hey Hey will close the workspace before downloading the update and reopen it after installation.',
       buttons: ['Keep Working', 'Install and Restart'],
@@ -572,18 +584,27 @@ class DesktopShell {
     });
   }
 
-  private updateFailed(error: unknown, workspaceStopped: boolean): void {
+  private async updateFailed(error: unknown, workspaceStopped: boolean): Promise<void> {
     this.installRequested = false;
     const cause = safeStartupCause(error);
     logger.error('local.native.update_failed', { cause, workspaceStopped });
-    let detail = UPDATE_FAILURE_DETAIL[cause.code] ?? `The update failed (${cause.code}).`;
-    if (cause.status) {
-      detail = `The update server returned HTTP ${cause.status}.`;
-    }
-    if (workspaceStopped) {
-      detail += ' Nothing was installed. Hey Hey will reopen your workspace.';
-    }
-    dialog.showErrorBox('Hey Hey could not install the update', detail);
+    // Saved before the dialog, which blocks until it is dismissed, and before the app exits.
+    await this.profile
+      .recordUpdateFailure({
+        timestamp: new Date().toISOString(),
+        release: app.getVersion(),
+        workspaceStopped,
+        cause,
+      })
+      .catch((saveError: unknown) => {
+        logger.warn('local.native.update_failure_save_failed', {
+          cause: safeStartupCause(saveError),
+        });
+      });
+    dialog.showErrorBox(
+      'Hey Hey could not install the update',
+      updateFailureDetail(cause, workspaceStopped),
+    );
     if (workspaceStopped) {
       this.quitComplete = true;
       app.relaunch();
@@ -614,11 +635,12 @@ class DesktopShell {
       return;
     }
     autoUpdater.on('error', (error) => {
+      const failure = nativeUpdaterFailure(error);
       if (this.installRequested) {
-        this.updateFailed(error, true);
+        void this.updateFailed(failure, true);
         return;
       }
-      logger.warn('local.native.updater_error', { cause: safeStartupCause(error) });
+      logger.warn('local.native.updater_error', { cause: safeStartupCause(failure) });
     });
     const prereleaseItems = await this.prereleaseMenuItems();
     Menu.setApplicationMenu(

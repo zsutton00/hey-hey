@@ -1,0 +1,24 @@
+---
+import BlogLayout from "../layouts/BlogLayout.astro";
+import { formatDate, getPublishedPosts, postPath } from "../posts";
+
+const posts = await getPublishedPosts();
+---
+
+<BlogLayout title="Blog" description="Engineering notes from the Hey Hey team.">
+  <h1>Blog</h1>
+  {posts.length === 0 && <p>No posts yet.</p>}
+  <ul class="blog-post-list">
+    {
+      posts.map((post) => (
+        <li>
+          <h2><a href={postPath(post)}>{post.data.title}</a></h2>
+          <p class="blog-meta">
+            <time datetime={post.data.date.toISOString()}>{formatDate(post.data.date)}</time>
+          </p>
+          <p>{post.data.summary}</p>
+        </li>
+      ))
+    }
+  </ul>
+</BlogLayout>

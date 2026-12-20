@@ -1,5 +1,6 @@
 import { WorkItemChangeSetCheckpointStatus } from '@prisma/client';
 import { requirementCitationEdgeId } from '../../tasks/feature-requirement-citation-edges';
+import { testChecksEdgeId } from '../../tasks/test-checked-items';
 import { WorkItemChangeSetMaterializerService } from '../work-item-change-set-materializer.service';
 
 const FEATURE_ID = '00000000-0000-4000-8000-000000000001';
@@ -43,6 +44,7 @@ function requirements(
 function createService() {
   const workItemChangeSetMaterialization = {
     findFirst: jest.fn().mockResolvedValue({ id: 'materialization-1' }),
+    findUnique: jest.fn(),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
   const workItemChangeSetMaterializationCheckpoint = {
@@ -93,7 +95,12 @@ function createService() {
     {} as any,
     { extractAndValidate: async () => [] } as any,
   );
-  return { service, agentEdgeClient, checkpoints: tx };
+  return {
+    service,
+    agentEdgeClient,
+    checkpoints: tx,
+    materializations: workItemChangeSetMaterialization,
+  };
 }
 
 function featureSnapshot(content: string | null) {
@@ -420,5 +427,109 @@ describe('WorkItemChangeSetMaterializerService requirement citation edges', () =
         'before all checkpoints complete',
       );
     });
+  });
+});
+
+describe('Test CHECKS links at approval', () => {
+  const TEST_ID = '77777777-7777-4777-8777-777777777777';
+  const MOCKUP_ID = '88888888-8888-4888-8888-888888888888';
+  const stamped = JSON.stringify({
+    citations: [
+      {
+        itemId: MOCKUP_ID,
+        part: 'CONTENT',
+        snapshot: {
+          fingerprint: `sha256:${'d'.repeat(64)}`,
+          takenAt: '2026-11-30T09:00:00.000Z',
+        },
+      },
+    ],
+  });
+  const prepared = {
+    id: 'materialization-1',
+    priorProjection: {
+      schemaVersion: 'work-item-change-set-projection.v1',
+      testCheckedItems: {
+        sections: { [TEST_ID]: stamped },
+        edges: {
+          creates: [
+            {
+              id: testChecksEdgeId(TEST_ID, MOCKUP_ID),
+              testId: TEST_ID,
+              targetId: MOCKUP_ID,
+            },
+          ],
+          deletes: [
+            {
+              id: testChecksEdgeId(TEST_ID, FEATURE_ID),
+              testId: TEST_ID,
+              targetId: FEATURE_ID,
+            },
+          ],
+        },
+      },
+    },
+    checkpoints: [
+      {
+        id: 'checks-checkpoint',
+        operationIndex: -4,
+        operationKind: 'testChecksEdges.sync',
+        validationRevision: 'revision-1',
+        status: WorkItemChangeSetCheckpointStatus.PENDING,
+      },
+    ],
+  };
+
+  it('adds the CHECKS link for an added item and removes only the planned one', async () => {
+    const { service, agentEdgeClient } = createService();
+
+    await (service as any).applyTestChecksEdges(
+      params,
+      prepared,
+      'revision-1',
+      'claim-1',
+    );
+
+    expect(agentEdgeClient.createBatch).toHaveBeenCalledWith(
+      params.organizationId,
+      params.projectId,
+      [
+        expect.objectContaining({
+          id: testChecksEdgeId(TEST_ID, MOCKUP_ID),
+          sourceNodeId: TEST_ID,
+          targetNodeId: MOCKUP_ID,
+          type: 'CHECKS',
+        }),
+      ],
+      'token',
+      'materialization-1',
+    );
+    // Deletion is by the derived id only, so a hand-made link between the
+    // same Test and Feature, which has its own id, is never touched.
+    expect(agentEdgeClient.delete.mock.calls.map((call) => call[2])).toEqual([
+      testChecksEdgeId(TEST_ID, FEATURE_ID),
+    ]);
+  });
+
+  it("writes the Test's list with the server's snapshots, not as proposed", async () => {
+    const { service, materializations } = createService();
+    materializations.findUnique.mockResolvedValue({
+      priorProjection: prepared.priorProjection,
+    });
+
+    const written = await (service as any).materializedSectionContent(
+      params,
+      {
+        op: 'section.replace',
+        ref: { refType: 'existing', id: TEST_ID },
+        key: 'requirements',
+        content: JSON.stringify({
+          citations: [{ itemId: MOCKUP_ID, part: 'CONTENT' }],
+        }),
+      },
+      { workItems: {}, relationships: {} },
+    );
+
+    expect(written).toBe(stamped);
   });
 });

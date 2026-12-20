@@ -6,7 +6,7 @@ import {
 } from "../../api";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useWorkItems } from "../../data/hooks/useWorkItems";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { validateCanonicalPlanRegistry } from "../../data/plans/canonicalPlan";
 import type { MachineDto } from "../../api";
 import { supportsFastMode } from "../AgentSession/capabilityCatalog";
@@ -25,11 +25,17 @@ import {
 import {
   buildDefaultSurfaceSelection,
   readSurfaceSelection,
+  reconcileSurfaceSelection,
   TASK_MONITOR_SETUP_SURFACE_ID,
 } from "../AgentSession/surfaceSelectionMemory";
 import {
+  monitorKindByKey,
+  TASK_MONITOR_TYPE_KEY,
+} from "../TaskMonitor/useMonitorKind";
+import {
   composePlanStageTaskMonitorSetup,
   parseCanonicalPlanStageSource,
+  PLAN_STAGE_TASK_MONITOR_KIND_KEY,
   type PlanStageTaskMonitorSetupDraft,
   type PlanStageWorkItem,
   type PlanWorkItem,
@@ -115,7 +121,7 @@ export const usePlanStageTaskMonitorSetup = ({
     }),
     [machineId, machineResolution],
   );
-  const registryQuery = useWorkItemTypes(organizationId, {
+  const registryQuery = useWorkItemTypeDefinitions(organizationId, {
     projectId,
     enabled: hasRequiredContext,
   });
@@ -231,14 +237,30 @@ export const usePlanStageTaskMonitorSetup = ({
         messages: sourceResult.error.messages,
       };
     }
+    const monitorType = registryQuery.workItemTypes.find(
+      ({ definition }) => definition.key === TASK_MONITOR_TYPE_KEY,
+    );
+    const taskKind = monitorKindByKey(
+      monitorType?.definition.capabilities?.monitorKinds,
+      PLAN_STAGE_TASK_MONITOR_KIND_KEY,
+    );
+    if (!taskKind) {
+      return {
+        status: "invalid-source",
+        messages: [
+          "The effective TASK_MONITOR type does not declare the Task kind.",
+        ],
+      };
+    }
+    const remembered = readSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID);
     const selection =
-      readSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID) ??
-      buildDefaultSurfaceSelection();
+      (remembered && reconcileSurfaceSelection(remembered, taskKind)) ??
+      buildDefaultSurfaceSelection(undefined, taskKind);
     if (!selection) {
       return {
         status: "read-error",
         message:
-          "The CLI on the selected machine reported no model it can launch.",
+          "The selected machine has no runtime that the Task monitor kind allows.",
       };
     }
     if (!selection.reasoningEffort) {
@@ -252,6 +274,11 @@ export const usePlanStageTaskMonitorSetup = ({
       organizationId,
       projectId,
       ...sourceResult.source,
+      // Only items whose project-effective type the Task kind allows (the
+      // work-item role) are offered; a Plan-stage child retyped away is not.
+      tasks: sourceResult.source.tasks.filter((task) =>
+        taskKind.allowedNodeTypes.includes(task.type),
+      ),
       preparedAt,
       launchConfiguration: {
         method: TaskMonitorLaunchMethod.Quick,

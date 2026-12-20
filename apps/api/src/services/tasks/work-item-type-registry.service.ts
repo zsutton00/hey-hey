@@ -625,12 +625,6 @@ export class WorkItemTypeRegistryService
     const nextProjectSummaries = new Map<string, WorkItemTypeSummaryDto[]>();
 
     const canonicalKeys = new Set(templates.map((row) => row.typeKey));
-    const nextCanonicalDefinitions = new Map<string, WorkItemTypeDefinitionDto>(
-      templates.map((template) => [
-        template.typeKey,
-        this.materializeTemplateDefinition(template),
-      ]),
-    );
     const rowsByProject = new Map<string, WorkItemType[]>();
     for (const row of rows) {
       const projectRows = rowsByProject.get(row.projectId) ?? [];
@@ -639,10 +633,16 @@ export class WorkItemTypeRegistryService
     }
     const templateDefinitions = templates.flatMap((template) => {
       try {
+        const stored = this.materializeTemplateDefinition(template);
+        const definition = this.withMonitorKindCompatibility(
+          stored,
+          stored,
+          'canonical',
+        );
         return [
           {
             template,
-            definition: this.materializeTemplateDefinition(template),
+            definition,
           },
         ];
       } catch (error) {
@@ -653,6 +653,12 @@ export class WorkItemTypeRegistryService
         return [];
       }
     });
+    const nextCanonicalDefinitions = new Map(
+      templateDefinitions.map(({ template, definition }) => [
+        template.typeKey,
+        definition,
+      ]),
+    );
     for (const project of projects) {
       for (const { template, definition } of templateDefinitions) {
         const rules = nextProjectRules.get(project.id) ?? new Map();
@@ -711,6 +717,8 @@ export class WorkItemTypeRegistryService
         nextProjectSummaries.set(row.projectId, summaries);
       }
     }
+
+    this.resolveRoleDeclaredNodeTypes(nextProjectSummaries);
 
     this.validateGraphReadExpansionSnapshots(
       nextProjectRules,
@@ -1455,7 +1463,7 @@ export class WorkItemTypeRegistryService
   /**
    * The effective TASK_MONITOR definition of a project override: kinds the
    * override omits come from the canonical TASK_MONITOR definition, and any
-   * policy a declared kind omits comes from the canonical `task` kind. This
+   * policy or setup settings a declared kind omits come from canonical Task. This
    * interprets omissions once, centrally, for every declared kind, so consumers
    * receive complete kinds and never merge definitions locally. Explicit
    * declarations are kept, and a kind that cannot run is logged here and
@@ -1495,6 +1503,67 @@ export class WorkItemTypeRegistryService
       ...definition,
       capabilities: { ...definition.capabilities, monitorKinds },
     };
+  }
+
+  /**
+   * A monitor kind that declares `allowedNodeRoles` allows every active
+   * project-effective type with one of those roles. The keys replace
+   * `allowedNodeTypes` and the role field is dropped, so every reader (API,
+   * CLI, web app, and CLIs that predate roles) sees the plain key list.
+   */
+  private resolveRoleDeclaredNodeTypes(
+    summariesByProject: Map<string, WorkItemTypeSummaryDto[]>,
+  ): void {
+    for (const [projectId, summaries] of summariesByProject) {
+      const monitorIndex = summaries.findIndex(
+        (summary) => summary.definition.key === WORK_ITEM_TYPE_KEYS.TaskMonitor,
+      );
+      const monitor = summaries[monitorIndex];
+      const kinds = monitor?.definition.capabilities?.monitorKinds;
+      if (
+        monitor === undefined ||
+        kinds === undefined ||
+        !kinds.some((kind) => kind.allowedNodeRoles !== undefined)
+      ) {
+        continue;
+      }
+
+      const resolved = kinds.map((kind) => {
+        const { allowedNodeRoles, ...rest } = kind;
+        if (allowedNodeRoles === undefined) {
+          return kind;
+        }
+        const keys = summaries
+          .filter(
+            (summary) =>
+              summary.status === WorkItemTypeLifecycleStatus.Active &&
+              allowedNodeRoles.includes(summary.definition.role),
+          )
+          .map((summary) => summary.definition.key)
+          .sort((a, b) => a.localeCompare(b));
+        if (keys.length === 0) {
+          this.logger.error(
+            `Project ${projectId} has no active work-item type with role ${allowedNodeRoles.join(', ')}; monitor kind "${kind.key}" keeps its declared allowedNodeTypes`,
+            { projectId, kind: kind.key },
+          );
+          return rest;
+        }
+        this.logger.debug(
+          `Project ${projectId} monitor kind "${kind.key}" allows node types ${keys.join(', ')} by role ${allowedNodeRoles.join(', ')}`,
+        );
+        return { ...rest, allowedNodeTypes: keys };
+      });
+      summaries[monitorIndex] = {
+        ...monitor,
+        definition: {
+          ...monitor.definition,
+          capabilities: {
+            ...monitor.definition.capabilities,
+            monitorKinds: resolved,
+          },
+        },
+      };
+    }
   }
 
   /** Wrap a reconstructed definition with the registry metadata the form reads. */
@@ -1681,7 +1750,12 @@ export class WorkItemTypeRegistryService
     const declarations =
       this.getGraphCapability(graphRootType, projectId)
         ?.readableRelationships ?? [];
-    const categoryByEdgeType = new Map(
+    // Keyed by any stored edge type: a relationship read from Graph may carry
+    // a type, such as CHECKS, that no declaration names.
+    const categoryByEdgeType = new Map<
+      string,
+      (typeof declarations)[number]['category']
+    >(
       declarations.map((declaration) => [
         declaration.edgeType,
         declaration.category,

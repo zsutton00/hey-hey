@@ -1,7 +1,77 @@
-import { Box, Button, Portal, Tooltip } from "@mui/material";
-import OpenInFullIcon from "@mui/icons-material/OpenInFull";
+import { Box, Button, Portal, SvgIcon } from "@mui/material";
+import { useState } from "react";
 import { useOptionalActionsCapsule } from "../ActionsCapsule/ActionsCapsuleContext";
 import { useModal } from "../../contexts/ModalContext";
+import { MinimizedModalPreview } from "./MinimizedModalPreview";
+
+function RestoreButton({
+  instanceId,
+  label,
+  alignEnd,
+  onRestore,
+}: {
+  instanceId: string;
+  label: string;
+  alignEnd: boolean;
+  onRestore: () => void;
+}) {
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+
+  return (
+    <>
+      <Button
+        ref={setButton}
+        data-testid="modal-restore"
+        aria-label={`Restore ${label}`}
+        onClick={onRestore}
+        onMouseEnter={() => setPreviewing(true)}
+        onMouseLeave={() => setPreviewing(false)}
+        onFocus={() => setPreviewing(true)}
+        onBlur={() => setPreviewing(false)}
+        variant="outlined"
+        color="inherit"
+        sx={{
+          minHeight: 44,
+          minWidth: 44,
+          whiteSpace: "nowrap",
+          flexShrink: 0,
+          bgcolor: "background.paper",
+          color: "text.primary",
+          borderColor: "divider",
+          "&:hover": {
+            bgcolor: "background.paper",
+            borderColor: "text.secondary",
+          },
+        }}
+      >
+        <Box
+          component="span"
+          sx={{ display: { xs: "none", sm: "inline" }, mr: 1 }}
+        >
+          {label}
+        </Box>
+        <SvgIcon sx={{ fontSize: 18, color: "primary.main" }}>
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="1.5"
+            d="M15.55 2.73h1.8c1.9 0 2.84 0 3.42.58c.59.59.59 1.53.59 3.42v1.8M8.97 21.28H6.73c-1.9 0-2.84 0-3.42-.58c-.59-.59-.59-1.53-.59-3.42v-2.25m11.7-5.36l5.94-5.94M9.7 14.3l-5.98 5.97"
+          />
+        </SvgIcon>
+      </Button>
+      {previewing && button && (
+        <MinimizedModalPreview
+          instanceId={instanceId}
+          anchorEl={button}
+          alignEnd={alignEnd}
+        />
+      )}
+    </>
+  );
+}
 
 export function ModalRestoreControls() {
   const modal = useModal();
@@ -39,31 +109,13 @@ export function ModalRestoreControls() {
               ? `${item.title} (${index + 1})`
               : item.title;
           return (
-            <Tooltip key={item.id} title={`Restore ${label}`}>
-              <Button
-                data-testid="modal-restore"
-                aria-label={`Restore ${label}`}
-                onClick={() => modal?.openModal(item.config)}
-                variant="contained"
-                sx={{
-                  minHeight: 44,
-                  minWidth: 44,
-                  whiteSpace: "nowrap",
-                  flexShrink: 0,
-                }}
-              >
-                <OpenInFullIcon />
-                <Box
-                  component="span"
-                  sx={{
-                    display: { xs: "none", sm: "inline" },
-                    ml: { xs: 0, sm: 1 },
-                  }}
-                >
-                  {label}
-                </Box>
-              </Button>
-            </Tooltip>
+            <RestoreButton
+              key={item.id}
+              instanceId={item.id}
+              label={label}
+              alignEnd={!left}
+              onRestore={() => modal?.openModal(item.config)}
+            />
           );
         })}
       </Box>

@@ -6,6 +6,7 @@ import {
   DesignDocCreatedEvent,
   DesignDocStatusChangedEvent,
   DesignDocUpdatedEvent,
+  EdgeEvents,
   EvalAttemptUpdatedEvent,
   EvalRunUpdatedEvent,
   InitiativeStatusChangedEvent,
@@ -29,6 +30,7 @@ import {
   WebSocketDesignDocCreatedEvent,
   WebSocketDesignDocStatusChangedEvent,
   WebSocketDesignDocUpdatedEvent,
+  WebSocketEdgeChangedEvent,
   WebSocketInitiativeCreatedEvent,
   WebSocketInitiativeStatusChangedEvent,
   WebSocketInitiativeUpdatedEvent,
@@ -633,6 +635,20 @@ export class RealtimeBridge implements OnModuleInit {
     };
   }
 
+  /**
+   * A link event names the link and its endpoints only; clients refetch the
+   * reads that show those endpoints' links.
+   */
+  private createEdgeChangedEvent(
+    serviceEvent: ServiceEvent,
+  ): WebSocketEdgeChangedEvent {
+    const { type, payload } = serviceEvent as EdgeEvents;
+    // Everything but the payload discriminator: link id, type, endpoints and,
+    // on a reconnect, the previous endpoints.
+    const { payloadType: _payloadType, ...link } = payload;
+    return { ...link, type, timestamp: new Date().toISOString() };
+  }
+
   async onModuleInit() {
     this.logger.log('RealtimeBridge initialized – registering handlers');
     const handlers: Partial<
@@ -840,6 +856,15 @@ export class RealtimeBridge implements OnModuleInit {
         this.gateway.emitProposalGroupLifecycle(
           this.createProposalGroupLifecycleEvent(event),
         );
+      },
+      [EVENT_TYPES.EDGE.CREATED]: (event) => {
+        this.gateway.emitEdgeChanged(this.createEdgeChangedEvent(event));
+      },
+      [EVENT_TYPES.EDGE.UPDATED]: (event) => {
+        this.gateway.emitEdgeChanged(this.createEdgeChangedEvent(event));
+      },
+      [EVENT_TYPES.EDGE.DELETED]: (event) => {
+        this.gateway.emitEdgeChanged(this.createEdgeChangedEvent(event));
       },
       // TODO: Add WebSocket events for these when needed
       // [EVENT_TYPES.INITIATIVE.ARCHIVED]: (event) => {

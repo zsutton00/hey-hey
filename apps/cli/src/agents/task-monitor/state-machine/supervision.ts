@@ -7,6 +7,7 @@ import {
   deliverTaskMonitorReviewEffect,
   evaluateTaskMonitorResolvedJudgmentEffect,
   evaluateTaskMonitorSettledRunEffect,
+  markSelectedNodeFailedEffect,
   projectTaskMonitorLaunchRecoveryEffect,
   projectTaskMonitorOutcomeJudgmentEffect,
 } from './effects';
@@ -128,6 +129,30 @@ export const acceptsAgentSettledRunDecision = (arguments_: SupervisionArguments)
   arguments_.event.type === 'AGENT_SUPERVISION_DECISION' &&
   acceptsAgentSupervisionDecision(arguments_) &&
   settledRunAdmits(arguments_.context, arguments_.event.decision.action);
+
+/**
+ * The monitor agent's mark-as-failed takes the same path as a person's: the selected node is
+ * recorded as failed with the agent's reason and the monitor coordinates the next node whose
+ * dependencies are done. It needs the awaited evaluation, so the turn's end is recognised as
+ * already decided, and no request may be pending on the selected Run.
+ */
+export const agentMarksSelectedNodeFailed = ({ context, event }: SupervisionArguments): boolean =>
+  event.type === 'AGENT_SUPERVISION_DECISION' &&
+  event.decision.action === 'MARK_NODE_FAILED' &&
+  context.selectedTaskId !== null &&
+  context.pendingIntervention === null &&
+  !!context.coordinatorDecision?.evaluation;
+
+/** Every agent decision except mark-as-failed is applied by the supervision effect waiting for it. */
+export const isAgentDecisionForSupervisionEffect = ({ event }: SupervisionArguments): boolean =>
+  event.type === 'AGENT_SUPERVISION_DECISION' && event.decision.action !== 'MARK_NODE_FAILED';
+
+export const agentMarkNodeFailedParameters = ({ context, event }: SupervisionArguments) => {
+  if (event.type !== 'AGENT_SUPERVISION_DECISION' || event.decision.action !== 'MARK_NODE_FAILED') {
+    throw new Error('Expected the monitor agent to mark a node failed.');
+  }
+  return markSelectedNodeFailedEffect(context, event.decision.reason);
+};
 
 export const applySupervisionDecisionParameters = ({ context, event }: SupervisionArguments) => {
   if (event.type !== 'AGENT_SUPERVISION_DECISION') {
@@ -335,13 +360,31 @@ export const taskMonitorSupervisionStates = {
       guard: and(['canDeliverSettledCorrection', stateIn({ RUNNING: { control: 'ACTIVE' } })]),
     },
     on: {
-      AGENT_SUPERVISION_DECISION: {
-        guard: and(['acceptsAgentSettledRunDecision', agentMayAct]),
-        actions: [
-          'storeCoordinatorDecision',
-          { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
-        ],
-      },
+      AGENT_SUPERVISION_DECISION: [
+        {
+          guard: and([
+            'acceptsAgentSettledRunDecision',
+            agentMayAct,
+            'agentMarksSelectedNodeFailed',
+          ]),
+          target: 'COORDINATING',
+          actions: [
+            'storeAgentNodeFailure',
+            { type: 'coordinateTaskMonitorWork', params: agentMarkNodeFailedParameters },
+          ],
+        },
+        {
+          guard: and([
+            'acceptsAgentSettledRunDecision',
+            agentMayAct,
+            'isAgentDecisionForSupervisionEffect',
+          ]),
+          actions: [
+            'storeCoordinatorDecision',
+            { type: 'applySupervisionDecision', params: applySupervisionDecisionParameters },
+          ],
+        },
+      ],
       COORDINATOR_DECISION_INVALID: coordinatorInvalidTransitions,
       COORDINATOR_CORRECTION_DEFERRED: {
         guard: 'matchesTaskMonitor',

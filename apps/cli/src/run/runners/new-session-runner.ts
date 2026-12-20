@@ -167,7 +167,9 @@ export class NewSessionRunner implements Runner {
       attachments: input.attachments ?? [],
       prompt,
       promptDeclarations: sessionPromptDeclarationsOf(handler),
-      ...(handler.replaceProviderSystemPrompt ? { replaceProviderSystemPrompt: true } : {}),
+      ...(handler.leanRuntimeProfile || handler.replaceProviderSystemPrompt
+        ? { replaceProviderSystemPrompt: true }
+        : {}),
       ...(startupSegments ? { startupSegments } : {}),
       ...(input.references ? { references: input.references } : {}),
       ...(input.skillSelection ? { skillSelection: input.skillSelection } : {}),

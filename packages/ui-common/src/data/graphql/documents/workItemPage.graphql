@@ -1,0 +1,100 @@
+# The one read of a work-item page's item, shared by the router and the page.
+# A narrower read of the same item is answered from it as long as it asks the
+# same fields with the same arguments, so `sections` keeps the arguments the
+# single-item read uses.
+query GetWorkItemPage(
+  $id: ID!
+  $sectionKeys: [String!]
+  $visualTypes: [String!]!
+) {
+  workItem(id: $id) {
+    ...WorkItemFields
+    sections(keys: $sectionKeys) {
+      ...WorkItemSectionFields
+    }
+    serviceRelations {
+      ...WorkItemServiceRelationFields
+    }
+    designDocCount
+    codingSessionCount
+    agentSessionCount
+    parent {
+      id
+      name
+      type
+      projectId
+      parentTaskId
+    }
+    children(types: $visualTypes) {
+      id
+      type
+      name
+    }
+  }
+}
+
+# Answered from GetWorkItemPage when the item's page has already read it.
+query GetVisualChildren($id: ID!, $visualTypes: [String!]!) {
+  workItem(id: $id) {
+    id
+    children(types: $visualTypes) {
+      id
+      type
+      name
+    }
+  }
+}
+
+# The one Feature Tree fact the skeleton cannot give: how many work items of
+# any type sit under each Feature.
+query GetFeatureChildCounts($ids: [ID!]!) {
+  workItems(ids: $ids, limit: 500) {
+    id
+    childCounts {
+      total
+    }
+  }
+}
+
+# Current records for work items another read has already named as related.
+query GetRelatedWorkItems($ids: [ID!]!) {
+  workItems(ids: $ids, limit: 500) {
+    id
+    name
+    type
+    status
+  }
+}
+
+# The Features joined to a Feature by an authored link: `edges` carries each
+# link's type, direction and reasoning, `linkedItems` the Features themselves,
+# taken from the Feature's top-ranked neighbors of any type.
+query GetRelatedFeatures($id: ID!, $linkTypes: [EdgeType!]!) {
+  workItem(id: $id) {
+    id
+    edges(types: $linkTypes) {
+      id
+      type
+      reasoning
+      source {
+        entityId
+      }
+      target {
+        entityId
+      }
+    }
+    linkedItems(
+      linkTypes: $linkTypes
+      types: ["FEATURE"]
+      rankedNeighbors: true
+    ) {
+      items {
+        id
+        name
+        type
+        tag
+        parentTaskId
+      }
+    }
+  }
+}

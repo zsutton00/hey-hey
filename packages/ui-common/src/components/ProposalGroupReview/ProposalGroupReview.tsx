@@ -33,7 +33,7 @@ import {
   ProposalFailureDiagnostic,
 } from "../ProposalDispatchers/ProposalFailureDiagnostic";
 import { formatProposalGroupLifecycle } from "./proposalGroupStatusText";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import {
   getDiagramElementMetadata,
   getDiagramMetadata,
@@ -141,7 +141,7 @@ export const ProposalGroupReviewView: React.FC<
   decisionProposals,
   decisionError,
 }) => {
-  const registry = useWorkItemTypes(organizationId, { projectId });
+  const registry = useWorkItemTypeDefinitions(organizationId, { projectId });
   const structuralGraphShape = useMemo(
     () =>
       resolveCanonicalProposalGroupRootDefinition(proposalGroup, []).kind ===

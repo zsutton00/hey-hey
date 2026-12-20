@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Logger,
   Param,
@@ -37,6 +38,11 @@ import type {
 } from '../generated/graphs';
 import type { RelationshipType } from '../generated/graphs/model/relationshipType';
 import { AgentEdgeClientService } from '../services/agent-edge-client.service';
+import {
+  assertEdgeNotPlatformManaged,
+  isPlatformManagedEdgeType,
+  platformManagedEdgeMessage,
+} from '../services/graphs/platform-managed-edges';
 
 @ApiTags('AgentEdges')
 @ApiBearerAuth()
@@ -66,6 +72,10 @@ export class AgentEdgeController {
   @ApiParam({ name: 'projectId', description: 'Project ID' })
   @ApiResponse({ status: 201, description: 'Agent edge created' })
   @ApiResponse({ status: 400, description: 'Invalid request' })
+  @ApiResponse({
+    status: 403,
+    description: 'The edge type is platform-managed (CHECKS)',
+  })
   async create(
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId', ParseUUIDPipe) projectId: string,
@@ -78,6 +88,16 @@ export class AgentEdgeController {
       sourceNodeId: body.sourceNodeId,
       targetNodeId: body.targetNodeId,
     });
+
+    if (isPlatformManagedEdgeType(body.type)) {
+      this.logger.warn('Refused creating a platform-managed edge', {
+        organizationId,
+        projectId,
+        type: body.type,
+        code: 'PLATFORM_MANAGED_EDGE',
+      });
+      throw new ForbiddenException(platformManagedEdgeMessage(body.type));
+    }
 
     return this.agentEdgeClient.create(
       organizationId,
@@ -181,6 +201,10 @@ export class AgentEdgeController {
   @ApiParam({ name: 'projectId', description: 'Project ID' })
   @ApiParam({ name: 'agentEdgeId', description: 'Agent edge ID' })
   @ApiResponse({ status: 200, description: 'Agent edge updated' })
+  @ApiResponse({
+    status: 403,
+    description: 'The edge is platform-managed (CHECKS) and cannot be changed',
+  })
   @ApiResponse({ status: 404, description: 'Agent edge not found' })
   async update(
     @CurrentOrganization() organizationId: OrganizationId,
@@ -194,12 +218,35 @@ export class AgentEdgeController {
       type: body.type,
     });
 
+    const token = this.requireToken(userToken);
+    if (isPlatformManagedEdgeType(body.type)) {
+      this.logger.warn(
+        'Refused changing an edge into a platform-managed type',
+        {
+          organizationId,
+          projectId,
+          agentEdgeId,
+          type: body.type,
+          code: 'PLATFORM_MANAGED_EDGE',
+        },
+      );
+      throw new ForbiddenException(platformManagedEdgeMessage(body.type));
+    }
+    await assertEdgeNotPlatformManaged(
+      this.agentEdgeClient,
+      organizationId,
+      projectId as ProjectId,
+      agentEdgeId,
+      token,
+      this.logger,
+    );
+
     return this.agentEdgeClient.update(
       organizationId,
       projectId as ProjectId,
       agentEdgeId,
       body,
-      this.requireToken(userToken),
+      token,
     );
   }
 
@@ -220,6 +267,10 @@ export class AgentEdgeController {
     },
   })
   @ApiResponse({ status: 200, description: 'Agent edge deleted' })
+  @ApiResponse({
+    status: 403,
+    description: 'The edge is platform-managed (CHECKS) and cannot be deleted',
+  })
   @ApiResponse({ status: 404, description: 'Agent edge not found' })
   async delete(
     @CurrentOrganization() organizationId: OrganizationId,
@@ -233,11 +284,21 @@ export class AgentEdgeController {
       reason: body?.reason,
     });
 
+    const token = this.requireToken(userToken);
+    await assertEdgeNotPlatformManaged(
+      this.agentEdgeClient,
+      organizationId,
+      projectId as ProjectId,
+      agentEdgeId,
+      token,
+      this.logger,
+    );
+
     await this.agentEdgeClient.delete(
       organizationId,
       projectId as ProjectId,
       agentEdgeId,
-      this.requireToken(userToken),
+      token,
       body?.reason,
     );
 

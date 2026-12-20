@@ -3,249 +3,147 @@ import {
   Body,
   Controller,
   Headers,
+  HttpCode,
   HttpStatus,
+  InternalServerErrorException,
   Logger,
-  NotFoundException,
-  Param,
-  ParseUUIDPipe,
   Post,
   RawBodyRequest,
   Req,
 } from '@nestjs/common';
-import {
-  ApiHeader,
-  ApiOperation,
-  ApiParam,
-  ApiResponse,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { GitHubWebhookAcceptedResponseDto } from '@hey-hey/contracts/api/models';
 import { Public } from '../auth/decorators/public.decorator';
-import { IntegrationService } from '../services/integrations/integration.service';
-import { GitHubIntegrationHandler } from '../integration/handlers/github.integration.handler';
+import { describeSafeError } from '../common/errors/safe-error-cause';
+import { GitHubAppWebhookService } from '../services/integrations/github-app-webhook.service';
 import {
-  GitHubIntegrationConfig,
-  GitHubWebhookAcceptedResponseDto,
-} from '@hey-hey/contracts/api/models';
-import { IntegrationId } from '../types';
+  GitHubOAuthSettingMissingError,
+  requireGitHubSetting,
+} from '../services/integrations/github-oauth.service';
 import { GitHubWebhookPayload } from '../types/webhook.types';
+
+const SIGNATURE = /^sha256=[0-9a-fA-F]{64}$/;
+
+/** A request GitHub sent wrongly, or that someone other than GitHub sent. */
+class RejectedDelivery extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
 
 @ApiTags('webhooks')
 @Controller('webhooks')
 export class WebhookController {
   private readonly logger = new Logger(WebhookController.name);
-  private readonly rateLimitMap = new Map<
-    string,
-    { count: number; resetTime: number }
-  >();
-  private readonly RATE_LIMIT_WINDOW = 60 * 1000;
-  private readonly RATE_LIMIT_MAX_REQUESTS = 100;
 
-  constructor(
-    private readonly integrationService: IntegrationService,
-    private readonly githubHandler: GitHubIntegrationHandler,
-  ) {}
+  constructor(private readonly gitHubApp: GitHubAppWebhookService) {}
 
+  /** The one webhook endpoint of the environment's GitHub App. */
   @Public()
-  @Post('github/:integrationId')
+  @Post('github')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Accept a GitHub webhook delivery',
+    summary: 'Accept a GitHub App webhook delivery',
     description:
-      'Authenticates and durably accepts one integration-scoped GitHub delivery.',
+      'Verifies the delivery with the GitHub App webhook secret and hands it off to every project bound to its repository.',
   })
-  @ApiParam({ name: 'integrationId', format: 'uuid', required: true })
   @ApiHeader({ name: 'x-github-event', required: true })
   @ApiHeader({ name: 'x-github-delivery', required: true })
   @ApiHeader({ name: 'x-hub-signature-256', required: true })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'The delivery was durably accepted or already existed.',
-    type: Object,
-  })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'Invalid webhook authentication or payload.',
-  })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'Active GitHub integration not found.',
-  })
+  @ApiResponse({ status: HttpStatus.OK, type: Object })
+  @ApiResponse({ status: HttpStatus.BAD_REQUEST })
   async handleGitHubWebhook(
-    @Param('integrationId', new ParseUUIDPipe({ version: '4' }))
-    integrationId: IntegrationId,
     @Req() request: RawBodyRequest<Request>,
     @Body() payload: GitHubWebhookPayload,
-    @Headers('x-github-event') githubEvent?: string,
+    @Headers('x-github-event') eventName?: string,
     @Headers('x-hub-signature-256') signature?: string,
     @Headers('x-github-delivery') deliveryId?: string,
   ): Promise<GitHubWebhookAcceptedResponseDto> {
-    const clientIp =
-      request.ip || request.connection.remoteAddress || 'unknown';
-    if (!this.checkRateLimit(clientIp)) {
-      this.logger.debug('GitHub webhook request rejected', {
-        reason: 'rate_limit',
-        integrationId,
-      });
-      throw new BadRequestException('Invalid request');
-    }
-
     try {
-      const eventName = this.requireHeader(githubEvent, 'x-github-event');
-      const resolvedDeliveryId = this.requireHeader(
-        deliveryId,
-        'x-github-delivery',
-      );
-      const resolvedSignature = this.requireHeader(
-        signature,
-        'x-hub-signature-256',
-      );
-      if (!request.rawBody || request.rawBody.length === 0) {
-        throw new BadRequestException('Missing raw request body');
-      }
+      const rawBody = this.verifiedBody(request, signature);
+      const outcome = await this.gitHubApp.accept({
+        payload,
+        rawBody,
+        eventName: requireHeader(eventName, 'x-github-event'),
+        deliveryId: requireHeader(deliveryId, 'x-github-delivery'),
+      });
 
-      const integration =
-        await this.integrationService.findActiveGitHubIntegrationWithDecryptedConfig(
-          integrationId,
-        );
-      const config = integration.config as GitHubIntegrationConfig;
-      await this.verifyGitHubSignature(
-        request.rawBody,
-        resolvedSignature,
-        config.webhookSecret,
-      );
-      this.assertRepositoryMatchesIntegration(payload, config);
-
-      const result = await this.githubHandler.handleWebhook(
-        {
-          payload,
-          rawBody: request.rawBody,
-          eventName,
-          deliveryId: resolvedDeliveryId,
-        },
-        this.integrationService.dtoToIntegration(integration),
-      );
-
-      this.logger.debug('GitHub webhook request acknowledged', {
-        integrationId,
-        projectId: integration.projectId,
+      this.logger.debug('GitHub webhook delivery acknowledged', {
         eventName,
-        deliveryId: resolvedDeliveryId,
-        duplicate: result.duplicate,
-        inboxId: result.inboxId,
+        deliveryId,
+        ...outcome,
       });
       return { accepted: true } satisfies GitHubWebhookAcceptedResponseDto;
     } catch (error) {
-      this.logger.debug('GitHub webhook request rejected', {
-        integrationId,
-        reason:
-          error instanceof NotFoundException
-            ? 'integration_not_found'
-            : error instanceof BadRequestException
-              ? 'invalid_request'
-              : 'processing_failure',
-      });
-      if (error instanceof NotFoundException) {
-        throw new NotFoundException('Resource not found');
-      }
-      if (error instanceof BadRequestException) {
-        throw new BadRequestException('Invalid request');
-      }
-      throw new BadRequestException('Webhook processing failed');
+      throw this.failure(error, { eventName, deliveryId });
     }
   }
 
-  private requireHeader(value: string | undefined, name: string): string {
-    if (typeof value !== 'string' || value.trim().length === 0) {
-      throw new BadRequestException(`Missing ${name} header`);
+  /** Nothing in the body is trusted until the App secret verifies these exact bytes. */
+  private verifiedBody(
+    request: RawBodyRequest<Request>,
+    signature: string | undefined,
+  ): Buffer {
+    const provided = requireHeader(signature, 'x-hub-signature-256');
+    if (!SIGNATURE.test(provided)) {
+      throw new RejectedDelivery('invalid_signature_format');
     }
-    return value;
-  }
+    const rawBody = request.rawBody;
+    if (!rawBody || rawBody.length === 0) {
+      throw new RejectedDelivery('missing_raw_body');
+    }
 
-  private assertRepositoryMatchesIntegration(
-    payload: GitHubWebhookPayload,
-    config: GitHubIntegrationConfig,
-  ): void {
-    const repository = payload.repository;
+    const secret = requireGitHubSetting('GITHUB_APP_WEBHOOK_SECRET');
+    const expected = Buffer.from(
+      `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`,
+    );
+    const actual = Buffer.from(provided.toLowerCase());
     if (
-      !repository ||
-      typeof repository.full_name !== 'string' ||
-      typeof repository.html_url !== 'string'
+      expected.length !== actual.length ||
+      !timingSafeEqual(expected, actual)
     ) {
-      throw new BadRequestException('Missing GitHub repository payload');
+      throw new RejectedDelivery('signature_mismatch');
     }
 
-    const fullName = repository.full_name.toLowerCase();
-    const configuredRepository = config.repositoryUrl
-      ? this.repositoryFullName(config.repositoryUrl)
-      : config.primaryRepository?.fullName.toLowerCase();
-    const configuredOrganization = config.organization?.toLowerCase();
-    const repositoryOwner = fullName.split('/')[0];
-    const matches = configuredRepository
-      ? configuredRepository === fullName
-      : configuredOrganization === repositoryOwner;
-
-    if (!matches) {
-      throw new BadRequestException(
-        'GitHub repository does not belong to integration',
-      );
-    }
+    return rawBody;
   }
 
-  private repositoryFullName(repositoryUrl: string): string {
-    try {
-      const url = new URL(repositoryUrl);
-      if (url.hostname.toLowerCase() !== 'github.com') {
-        throw new Error('Unexpected host');
-      }
-      return url.pathname
-        .replace(/^\//, '')
-        .replace(/\.git$/, '')
-        .replace(/\/$/, '')
-        .toLowerCase();
-    } catch {
-      throw new BadRequestException('Invalid integration repository URL');
-    }
-  }
-
-  private async verifyGitHubSignature(
-    rawBody: Buffer,
-    signature: string,
-    secret?: string,
-  ): Promise<void> {
-    if (!secret) {
-      throw new BadRequestException('Webhook secret is not configured');
-    }
-    if (!/^sha256=[0-9a-fA-F]{64}$/.test(signature)) {
-      throw new BadRequestException('Invalid webhook signature format');
-    }
-    const expected = `sha256=${createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('hex')}`;
-    const expectedBytes = Buffer.from(expected);
-    const actualBytes = Buffer.from(signature);
-    if (
-      expectedBytes.length !== actualBytes.length ||
-      !timingSafeEqual(expectedBytes, actualBytes)
-    ) {
-      throw new BadRequestException('Invalid webhook signature');
-    }
-  }
-
-  private checkRateLimit(ip: string): boolean {
-    const now = Date.now();
-    const entry = this.rateLimitMap.get(ip);
-    if (!entry || now > entry.resetTime) {
-      this.rateLimitMap.set(ip, {
-        count: 1,
-        resetTime: now + this.RATE_LIMIT_WINDOW,
+  private failure(
+    error: unknown,
+    context: { eventName?: string; deliveryId?: string },
+  ): Error {
+    if (error instanceof RejectedDelivery) {
+      this.logger.warn('GitHub webhook delivery rejected', {
+        ...context,
+        reason: error.reason,
       });
-      return true;
+      return new BadRequestException('Invalid request');
     }
-    if (entry.count >= this.RATE_LIMIT_MAX_REQUESTS) {
-      return false;
+    if (error instanceof BadRequestException) {
+      this.logger.warn('GitHub webhook delivery rejected', {
+        ...context,
+        reason: 'invalid_payload',
+        ...describeSafeError(error),
+      });
+      return new BadRequestException('Invalid request');
     }
-    entry.count += 1;
-    return true;
+
+    this.logger.error('GitHub webhook delivery could not be handed off', {
+      ...context,
+      ...describeSafeError(error),
+      ...(error instanceof GitHubOAuthSettingMissingError
+        ? { missingSetting: error.setting }
+        : {}),
+    });
+    return new InternalServerErrorException('Webhook processing failed');
   }
+}
+
+function requireHeader(value: string | undefined, name: string): string {
+  if (value === undefined || value.trim().length === 0) {
+    throw new RejectedDelivery(`missing_${name}`);
+  }
+  return value;
 }

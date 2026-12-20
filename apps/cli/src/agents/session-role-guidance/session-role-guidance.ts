@@ -193,7 +193,8 @@ export class SessionRoleGuidance {
       const types = new WorkItemTypesApi(config);
       const tasks = new TasksApi(config);
       const definitions =
-        input.definitions ?? (await readActiveWorkItemTypeDefinitions(token, projectId));
+        input.definitions ??
+        (await readActiveWorkItemTypeDefinitions(token, projectId, this.deps.logger));
       const knownKeys = new Set(definitions.map((definition) => definition.key));
       // Fixed entity kinds keep their boundary; all work-item aliases resolve
       // through TASK context and use its authoritative effective key.

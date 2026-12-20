@@ -4,12 +4,15 @@ import {
   NodeResult,
   NodeType,
   QuestionsNodeBase,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { DAILY_SESSION_NODES } from '../../constants';
 
 @Injectable()
 export class DailySessionRecoveryNode extends QuestionsNodeBase<DailySessionFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = DAILY_SESSION_NODES.RECOVERY;
   readonly title = 'Daily Session Recovery';
 

@@ -15,10 +15,17 @@ vi.mock("../../../data/hooks/useWorkItem", () => ({
   useWorkItem: (...args: unknown[]) => mockUseWorkItem(...args),
 }));
 
-vi.mock("../../../data/hooks/useWorkItemTypes", () => ({
-  useWorkItemTypeByKey: (...args: unknown[]) =>
-    mockUseWorkItemTypeByKey(...args),
-}));
+vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => {
+  const { withTypeReadMocks } = await import("../../../test/typeReadMocks");
+  const factory: (original: typeof importOriginal) => unknown = () => ({
+    useWorkItemTypeByKey: (...args: unknown[]) =>
+      mockUseWorkItemTypeByKey(...args),
+  });
+  return withTypeReadMocks(
+    (await factory(importOriginal)) as Record<string, unknown>,
+    await vi.importActual("../../../data/hooks/useWorkItemTypes"),
+  );
+});
 
 vi.mock("../../Card", () => ({
   Card: ({

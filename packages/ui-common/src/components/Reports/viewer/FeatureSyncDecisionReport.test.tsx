@@ -7,6 +7,7 @@ import {
   FeatureSyncReportSourceType,
   ReportAudience,
   ReportType,
+  type DecisionReportAnswer,
   type FeatureSyncDecisionReportPayloadV1,
   type FeatureSyncDecisionReportPayloadV2,
   type ReportDtoFeatureSyncDecisionV1,
@@ -16,7 +17,6 @@ import { createHeyTheme } from "../../../contexts/ThemeContext";
 import {
   FeatureSyncDecisionReport,
   parseFeatureSyncDecisionResponse,
-  serializeFeatureSyncDecisionResponse,
 } from "./FeatureSyncDecisionReport";
 
 vi.mock("../../SmarterTextAreaCard", () => ({
@@ -313,7 +313,7 @@ describe("FeatureSyncDecisionReport", () => {
     renderReport({
       conversationId: "feature-sync-conversation",
       disabled: false,
-      parentMessageId: "feature-sync-message",
+      allNoChangeFinishesReview: false,
       submit: vi.fn(),
     });
 
@@ -344,7 +344,7 @@ describe("FeatureSyncDecisionReport", () => {
     renderReport({
       conversationId: "feature-sync-conversation",
       disabled: false,
-      parentMessageId: "feature-sync-message",
+      allNoChangeFinishesReview: false,
       submit,
     });
 
@@ -378,56 +378,27 @@ describe("FeatureSyncDecisionReport", () => {
     fireEvent.click(submitButton);
 
     expect(submit).toHaveBeenCalledOnce();
-    expect(submit).toHaveBeenCalledWith(
-      "Reports presentation: Update the presentation\nReports interaction: No change",
-      "feature-sync-message",
-    );
-  });
-
-  it("serializes only complete, valid selections without changing producer order", () => {
-    expect(
-      serializeFeatureSyncDecisionResponse(payload.decisionGroups, {
-        "group-one": "group-one-no-change",
-      }),
-    ).toBeNull();
-    expect(
-      serializeFeatureSyncDecisionResponse(payload.decisionGroups, {
-        "group-one": "unknown-choice",
-        "group-two": "group-two-no-change",
-      }),
-    ).toBeNull();
-    expect(
-      serializeFeatureSyncDecisionResponse(payload.decisionGroups, {
-        "group-one": "group-one-no-change",
-        "group-two": "group-two-conversation",
-      }),
-    ).toBe(
-      "Reports presentation: Leave unchanged\nReports interaction: Continue in conversation",
-    );
-    expect(
-      serializeFeatureSyncDecisionResponse(
-        payload.decisionGroups,
+    expect(submit).toHaveBeenCalledWith({
+      reportId: "feature-sync-decision-v2",
+      notes: "",
+      selections: [
         {
-          "group-one": "group-one-no-change",
-          "group-two": "group-two-conversation",
+          groupId: "group-one",
+          groupTitle: "Reports presentation",
+          choiceId: "group-one-update",
+          choiceLabel: "Update the presentation",
+          choiceDescription: payload.decisionGroups[0].choices[0].description,
+          isNoChange: false,
         },
-        "  Keep the existing response wording.  ",
-      ),
-    ).toBe(
-      "Reports presentation: Leave unchanged\nReports interaction: Continue in conversation\n\nGeneral notes:\nKeep the existing response wording.",
-    );
-    expect(
-      serializeFeatureSyncDecisionResponse(
-        payload.decisionGroups,
         {
-          "group-one": "group-one-no-change",
-          "group-two": "group-two-conversation",
+          groupId: "group-two",
+          groupTitle: "Reports interaction",
+          choiceId: "group-two-no-change",
+          choiceLabel: "No change",
+          isNoChange: true,
         },
-        "   ",
-      ),
-    ).toBe(
-      "Reports presentation: Leave unchanged\nReports interaction: Continue in conversation",
-    );
+      ],
+    });
   });
 
   it("keeps notes optional, uses the conversation editor context, and submits notes with the selections", () => {
@@ -435,7 +406,7 @@ describe("FeatureSyncDecisionReport", () => {
     renderReport({
       conversationId: "feature-sync-conversation",
       disabled: false,
-      parentMessageId: "feature-sync-message-with-notes",
+      allNoChangeFinishesReview: false,
       submit,
     });
 
@@ -482,9 +453,9 @@ describe("FeatureSyncDecisionReport", () => {
     });
     fireEvent.click(submitButton);
 
+    // Notes are sent exactly as typed.
     expect(submit).toHaveBeenCalledWith(
-      "Reports presentation: Update the presentation\nReports interaction: No change\n\nGeneral notes:\nKeep this conversational.",
-      "feature-sync-message-with-notes",
+      expect.objectContaining({ notes: "  Keep this conversational.  " }),
     );
   });
 
@@ -493,7 +464,7 @@ describe("FeatureSyncDecisionReport", () => {
     renderReport({
       conversationId: "feature-sync-conversation",
       disabled: true,
-      parentMessageId: "disabled-feature-sync-message",
+      allNoChangeFinishesReview: false,
       submit,
     });
 
@@ -517,7 +488,7 @@ describe("FeatureSyncDecisionReport", () => {
             interaction={{
               conversationId: "first-conversation",
               disabled: false,
-              parentMessageId: "first-message",
+              allNoChangeFinishesReview: false,
               submit: vi.fn(),
             }}
             payload={payload}
@@ -528,7 +499,7 @@ describe("FeatureSyncDecisionReport", () => {
             interaction={{
               conversationId: "second-conversation",
               disabled: false,
-              parentMessageId: "second-message",
+              allNoChangeFinishesReview: false,
               submit: vi.fn(),
             }}
             payload={payload}
@@ -647,7 +618,7 @@ describe("FeatureSyncDecisionReport", () => {
         {
           conversationId: "feature-sync-conversation",
           disabled: false,
-          parentMessageId: "feature-sync-message",
+          allNoChangeFinishesReview: false,
           submit,
         },
         reportPayload,
@@ -661,15 +632,15 @@ describe("FeatureSyncDecisionReport", () => {
         ),
       );
       unmount();
-      return submit.mock.calls[0][0] as string;
+      return submit.mock.calls[0][0] as DecisionReportAnswer;
     };
 
     const withoutReasons = submitWith(payload);
     const withReasons = submitWith(payloadWithReasons);
 
-    expect(withReasons).toBe(withoutReasons);
-    expect(withReasons).not.toContain(REASON_SHARED);
-    expect(withReasons).not.toContain(REASON_REPORTS);
+    expect(withReasons).toEqual(withoutReasons);
+    expect(JSON.stringify(withReasons)).not.toContain(REASON_SHARED);
+    expect(JSON.stringify(withReasons)).not.toContain(REASON_REPORTS);
   });
 
   it("labels the single green action for one decision and keeps read-only cards footer-free", () => {
@@ -678,7 +649,7 @@ describe("FeatureSyncDecisionReport", () => {
       {
         conversationId: "feature-sync-conversation",
         disabled: false,
-        parentMessageId: "feature-sync-message",
+        allNoChangeFinishesReview: false,
         submit: vi.fn(),
       },
       { ...payload, decisionGroups: [firstGroup] },
@@ -706,7 +677,7 @@ describe("FeatureSyncDecisionReport", () => {
       const interaction = {
         conversationId: "feature-sync-conversation",
         disabled: false,
-        parentMessageId: "feature-sync-message",
+        allNoChangeFinishesReview: false,
         submit,
       };
       const first = renderReport(interaction);
@@ -718,7 +689,7 @@ describe("FeatureSyncDecisionReport", () => {
           "feature-sync-decision-test-feature-sync-decision-submit-button",
         ),
       );
-      const recorded = submit.mock.calls[0][0] as string;
+      const recorded = submit.mock.calls[0][0] as DecisionReportAnswer;
       first.unmount();
 
       // Reload: the conversation is answered, so controls are disabled and the
@@ -727,7 +698,7 @@ describe("FeatureSyncDecisionReport", () => {
         <FeatureSyncDecisionReport
           interaction={{ ...interaction, disabled: true }}
           payload={payload}
-          recordedResponse={recorded}
+          recorded={{ kind: "answer", answer: recorded }}
           report={report}
           reportTestId="feature-sync-decision-test"
         />,
@@ -743,11 +714,11 @@ describe("FeatureSyncDecisionReport", () => {
       ).toBe(true);
     });
 
-    it("marks the chosen option on a read-only card", () => {
+    it("marks the chosen option on a read-only card answered before answers were saved as given", () => {
       render(
         <FeatureSyncDecisionReport
           payload={payload}
-          recordedResponse={answer}
+          recorded={{ kind: "legacy-reply", response: answer }}
           report={report}
           reportTestId="feature-sync-decision-test"
         />,
@@ -768,15 +739,14 @@ describe("FeatureSyncDecisionReport", () => {
     });
 
     it("restores nothing from a free-form reply or an unanswered report", () => {
-      for (const recordedResponse of [
-        undefined,
+      for (const response of [
         "Let's keep everything as it is for now.",
         "Reports presentation: A label nobody offered",
       ]) {
         const { unmount } = render(
           <FeatureSyncDecisionReport
             payload={payload}
-            recordedResponse={recordedResponse}
+            recorded={{ kind: "legacy-reply", response }}
             report={report}
             reportTestId="feature-sync-decision-test"
           />,
@@ -810,6 +780,48 @@ describe("FeatureSyncDecisionReport", () => {
           "Same title: Option B\nSame title: Option A\n\nGeneral notes:\nSame title: Option A",
         ),
       ).toEqual({ "group-one": "group-one-keep", "group-two": "group-two-a" });
+    });
+  });
+
+  describe("answering no change everywhere", () => {
+    const pickNoChangeEverywhere = () => {
+      const radios = screen.getAllByRole("radio");
+      fireEvent.click(radios[1]);
+      fireEvent.click(radios[3]);
+    };
+    const prefix = "feature-sync-decision-test-feature-sync-decision";
+
+    it("says notes won't be acted on and points to Revise where that finishes the review", () => {
+      renderReport({
+        conversationId: "plan-generation-conversation",
+        disabled: false,
+        allNoChangeFinishesReview: true,
+        submit: vi.fn(),
+      });
+      expect(
+        screen.queryByTestId(`${prefix}-all-no-change-notice`),
+      ).not.toBeInTheDocument();
+
+      pickNoChangeEverywhere();
+
+      expect(
+        screen.getByTestId(`${prefix}-all-no-change-notice`),
+      ).toHaveTextContent("Revise");
+    });
+
+    it("shows no such notice where a no-change answer is an ordinary reply", () => {
+      renderReport({
+        conversationId: "plan-mode-conversation",
+        disabled: false,
+        allNoChangeFinishesReview: false,
+        submit: vi.fn(),
+      });
+
+      pickNoChangeEverywhere();
+
+      expect(
+        screen.queryByTestId(`${prefix}-all-no-change-notice`),
+      ).not.toBeInTheDocument();
     });
   });
 

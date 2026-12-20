@@ -260,9 +260,20 @@ describe('Task Monitor follow-ups with PostgreSQL', () => {
     ],
     [
       'TASK_MONITOR_FOLLOW_UP_CHANGED',
+      // Updating one the user resolved.
+      (saved: TaskMonitorFollowUp[]) => [
+        { ...saved[0]!, summary: 'Something else' },
+        saved[1]!,
+        saved[2]!,
+      ],
+    ],
+    [
+      'TASK_MONITOR_FOLLOW_UP_CHANGED',
+      // Changing what first showed an open one.
       (saved: TaskMonitorFollowUp[]) => [
         saved[0]!,
-        { ...saved[1]!, summary: 'Something else' },
+        { ...saved[1]!, evidence: { summary: 'Something else' } },
+        saved[2]!,
       ],
     ],
     [
@@ -364,6 +375,95 @@ describe('Task Monitor follow-ups with PostgreSQL', () => {
     expect(after.definition.followUps?.[0]).toEqual(a);
     expect(after.definition.cursor).toBe(before.definition.cursor);
     expect(after.status).toBe(before.status);
+  });
+
+  it('lets the monitor update an open follow-up from another Task, keeping its identity and earlier evidence', async () => {
+    const monitorId = await createMonitor();
+    const original = followUp('a');
+    await save(monitorId, original);
+    const laterTaskId = randomUUID();
+    const updated: TaskMonitorFollowUp = {
+      ...original,
+      summary: 'Run the full check outside the sandbox',
+      settledBy: 'One pnpm check in the shared worktree',
+      addedEvidence: [
+        {
+          sourceTaskId: laterTaskId,
+          summary: 'The sandbox blocked the install again',
+          agentSessionId: randomUUID(),
+        },
+      ],
+      updateIds: ['update-a'],
+      updatedAt: '2026-12-04T13:00:00.000Z',
+    };
+
+    await save(monitorId, updated);
+
+    expect((await read(monitorId)).definition.followUps).toEqual([updated]);
+  });
+
+  it('refuses an update that drops an applied update identity, so a replay cannot reapply it', async () => {
+    const monitorId = await createMonitor();
+    const original = followUp('a');
+    const applied: TaskMonitorFollowUp = {
+      ...original,
+      settledBy: 'Wording from update B',
+      updateIds: ['update-a', 'update-b'],
+      updatedAt: '2026-12-04T13:00:00.000Z',
+    };
+    await save(monitorId, original);
+    await save(monitorId, applied);
+    const { definition } = await read(monitorId);
+
+    await expect(
+      write(monitorId, {
+        ...definition,
+        followUps: [
+          {
+            ...applied,
+            settledBy: 'Wording from update A',
+            updateIds: ['update-b'],
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'TASK_MONITOR_FOLLOW_UP_CHANGED' },
+    });
+    expect((await read(monitorId)).definition).toEqual(definition);
+  });
+
+  it.each([
+    ['DISMISSED', (saved: TaskMonitorFollowUp) => resolved(saved, 'DISMISSED')],
+    [
+      'pointing at a pending proposal',
+      (saved: TaskMonitorFollowUp) => ({ ...saved, proposalId: randomUUID() }),
+    ],
+  ])('refuses to update a follow-up that is %s', async (_case, settle) => {
+    const monitorId = await createMonitor();
+    const original = followUp('a');
+    const settled = settle(original);
+    await save(monitorId, original);
+    await save(monitorId, settled);
+    const { definition } = await read(monitorId);
+
+    await expect(
+      write(monitorId, {
+        ...definition,
+        followUps: [
+          {
+            ...settled,
+            addedEvidence: [
+              { sourceTaskId: randomUUID(), summary: 'Seen again' },
+            ],
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'TASK_MONITOR_FOLLOW_UP_CHANGED' },
+    });
+    expect((await read(monitorId)).definition).toEqual(definition);
   });
 
   it('refuses a save from an old copy so neither change is lost on retry', async () => {

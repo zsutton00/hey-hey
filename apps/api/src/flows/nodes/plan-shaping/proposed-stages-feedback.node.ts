@@ -16,6 +16,7 @@ import {
   QuestionsActionValidationError,
   QuestionsNodeBase,
   validateQuestionsAction,
+  notAnswerable,
 } from 'src/types/flow-internal.types';
 import { MutableContextHandle } from 'src/utils/mutable-context';
 import { PLAN_SHAPING_NODES } from '../../constants/node-ids';
@@ -58,6 +59,8 @@ import {
  */
 @Injectable()
 export class PlanShapingProposedStagesFeedbackNode extends QuestionsNodeBase<PlanFromDesignDocFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = PLAN_SHAPING_NODES.PROPOSED_STAGES_FEEDBACK;
   readonly title = 'Plan Shaping — Proposed Stages Feedback';
 

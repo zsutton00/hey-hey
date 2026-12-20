@@ -9,9 +9,13 @@ import {
 import {
   AgentEdgeEndpointEntityType,
   AgentEdgeType,
+  WorkItemStatusMeaningKind,
 } from '@hey-hey/contracts/api/models';
 import { JSONScalar } from '../conversations/conversation.types';
 
+registerEnumType(WorkItemStatusMeaningKind, {
+  name: 'WorkItemStatusMeaningKind',
+});
 registerEnumType(AgentEdgeType, { name: 'EdgeType' });
 registerEnumType(AgentEdgeEndpointEntityType, { name: 'EntityType' });
 
@@ -19,6 +23,7 @@ registerEnumType(AgentEdgeEndpointEntityType, { name: 'EntityType' });
 export const WorkItemSortField = {
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
+  completedAt: 'completedAt',
   title: 'title',
   status: 'status',
   priority: 'priority',
@@ -51,6 +56,9 @@ export class RelatedEntityFilterInput {
 
   @Field(() => [AgentEdgeType])
   edgeTypes!: AgentEdgeType[];
+
+  @Field({ nullable: true })
+  includeSamePart?: boolean;
 }
 
 /** One section of a work item, keyed by the section key its type declares. */
@@ -272,10 +280,17 @@ export class WorkItemNode {
   updatedAt?: string;
 
   @Field(() => String, { nullable: true })
+  completedAt?: string | null;
+
+  @Field(() => String, { nullable: true })
   archivedAt?: string | null;
 
-  @Field(() => WorkItemChildCountsNode, { nullable: true })
-  childCounts?: WorkItemChildCountsNode;
+  /** TEST items only: has direct child Tests. Absent means unknown. */
+  @Field({ nullable: true })
+  isTestSuite?: boolean;
+
+  @Field(() => Int, { nullable: true })
+  directTestCount?: number;
 
   @Field({ nullable: true })
   hasProposalSupport?: boolean;
@@ -283,6 +298,17 @@ export class WorkItemNode {
   /** Launch configuration; its shape is owned by the REST contract. */
   @Field(() => JSONScalar, { nullable: true })
   config?: unknown;
+}
+
+/** Work items linked to one item. */
+@ObjectType('LinkedWorkItems')
+export class LinkedWorkItemsNode {
+  @Field(() => [WorkItemNode])
+  items!: WorkItemNode[];
+
+  /** True when the graph capped this item's links, so matches may be missing. */
+  @Field()
+  truncated!: boolean;
 }
 
 /** A work item reached by a graph read expansion (REST WorkItemGraphDerivedReference). */
@@ -352,6 +378,23 @@ export class WorkItemReferenceNode {
 
   @Field(() => String, { nullable: true })
   parentTaskId!: string | null;
+
+  // Resolved only when selected, by WorkItemReferenceResolver; null only for
+  // an item removed while the query ran.
+  @Field(() => String, { nullable: true })
+  status?: string;
+
+  @Field(() => String, { nullable: true })
+  priority?: string | null;
+
+  @Field(() => String, { nullable: true })
+  tag?: string | null;
+
+  @Field(() => String, { nullable: true })
+  createdAt?: string;
+
+  @Field(() => String, { nullable: true })
+  updatedAt?: string;
 }
 
 @ObjectType('WorkItemReferencePagination')

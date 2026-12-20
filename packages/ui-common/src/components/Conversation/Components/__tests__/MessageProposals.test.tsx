@@ -21,7 +21,18 @@ import { __resetForTests as resetProposalCache } from "../../../ProposalDispatch
 
 const mockInvalidateConversation = vi.fn();
 const mockPatch = vi.fn();
-const mockReject = vi.fn();
+const mockReject = vi.fn(async ({ proposalId }: { proposalId: string }) => ({
+  data: {
+    data: {
+      proposal: buildProposal(
+        proposalId,
+        ProposalAction.Create,
+        ProposalStatus.Rejected,
+      ),
+    },
+  },
+}));
+const mockGetProposal = vi.fn();
 let mockOnProposalsAccepted: ProposalsAcceptedHandler | undefined;
 const capturedGroupIds: string[] = [];
 
@@ -32,7 +43,9 @@ vi.mock("../../../../data/hooks/useInvalidateConversation", () => ({
 vi.mock("../../../../clients/serviceClients", () => ({
   proposalsClient: {
     updateProposal: (...args: unknown[]) => mockPatch(...args),
-    rejectProposal: (...args: unknown[]) => mockReject(...args),
+    rejectProposal: (...args: Parameters<typeof mockReject>) =>
+      mockReject(...args),
+    getProposal: (...args: unknown[]) => mockGetProposal(...args),
   },
 }));
 
@@ -214,7 +227,6 @@ describe("MessageProposals accept/reject cache invalidation", () => {
         },
       }),
     );
-    mockReject.mockResolvedValue({});
     mockOnProposalsAccepted = undefined;
   });
 
@@ -290,6 +302,8 @@ describe("MessageProposals accept/reject cache invalidation", () => {
     expect(mockInvalidateConversation).toHaveBeenCalledWith(CONVERSATION_ID);
     expect(mockPatch).not.toHaveBeenCalled();
 
+    // Applying refreshes the proposal record; a newer copy on the message
+    // makes the card re-read it.
     const appliedProposal: ProposalResponseDto = {
       ...proposal,
       reviewedFuture: {
@@ -297,18 +311,22 @@ describe("MessageProposals accept/reject cache invalidation", () => {
         outcome: "APPLIED",
         appliedRevision: 3,
       },
+      updatedAt: "2026-04-17T00:00:00Z",
     };
+    mockGetProposal.mockResolvedValue({ data: { data: appliedProposal } });
     view.rerender(
       <MessageProposals
         conversationMessage={buildConversationMessage([appliedProposal])}
       />,
     );
 
-    expect(captured.update?.proposals[0]?.reviewedFuture).toMatchObject({
-      id: reviewedFuture.id,
-      outcome: "APPLIED",
-      appliedRevision: 3,
-    });
+    await vi.waitFor(() =>
+      expect(captured.update?.proposals[0]?.reviewedFuture).toMatchObject({
+        id: reviewedFuture.id,
+        outcome: "APPLIED",
+        appliedRevision: 3,
+      }),
+    );
   });
 
   it("passes a mixed workflow graph update intact to inline review", () => {
@@ -401,7 +419,6 @@ describe("MessageProposals ungrouped compatibility", () => {
         },
       }),
     );
-    mockReject.mockResolvedValue({});
     mockOnProposalsAccepted = undefined;
   });
 
@@ -510,7 +527,6 @@ describe("MessageProposals push-from-source onProposalsAccepted", () => {
         },
       }),
     );
-    mockReject.mockResolvedValue({});
     mockOnProposalsAccepted = vi.fn();
   });
 

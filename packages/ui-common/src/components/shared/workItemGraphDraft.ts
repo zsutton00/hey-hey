@@ -776,6 +776,9 @@ function applyOperation(
       clearSection(layoutRoot, operation.sectionKey);
       break;
     }
+    case "service.testing.update":
+      // A Service setting, not part of the work-item graph draft.
+      break;
   }
 }
 
@@ -1395,6 +1398,11 @@ const buildRelationshipCreateOperation = (
           : {}),
         ...(fields.messageOrder ? { messageOrder: fields.messageOrder } : {}),
       };
+    case "TESTED_BY":
+      throw new WorkItemGraphDraftError(
+        "invalid_action",
+        "Testing relationships require Service endpoints.",
+      );
     case "RELATED_TO":
       return {
         ...common,

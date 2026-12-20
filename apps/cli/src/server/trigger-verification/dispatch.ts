@@ -447,9 +447,6 @@ export const toRunPromptRequest = (event: ConversationPromptEvent): LocalRunProm
         : {
             promptType: handlerPromptType,
             userMessage: message.userMessage,
-            ...(handlerPromptType === LocalPromptType.Commit && message.commitScope
-              ? { commitScope: message.commitScope }
-              : {}),
           }) as LocalAnyPromptPayload,
       attachments: message.attachments,
       references: { resolved: [], unresolved: [] },
@@ -1478,14 +1475,24 @@ export class TriggerFrameRouter {
           operationId: body.operationId,
           operationFingerprint: body.operationFingerprint,
         },
-        event: {
-          type: 'review_answer',
-          messageId: body.sourceUserMessageId,
-          step: input.nodeId,
-          action: input.action,
-          ...(input.payload !== undefined ? { payload: input.payload } : {}),
-          ...(input.reviewedCodingPlan ? { reviewedCodingPlan: input.reviewedCodingPlan } : {}),
-        },
+        event:
+          input.kind === 'decision_report_answer'
+            ? {
+                type: 'decision_report_answer',
+                messageId: body.sourceUserMessageId,
+                ...(input.nodeId ? { step: input.nodeId } : {}),
+                answer: input.answer,
+              }
+            : {
+                type: 'review_answer',
+                messageId: body.sourceUserMessageId,
+                step: input.nodeId,
+                action: input.action,
+                ...(input.payload !== undefined ? { payload: input.payload } : {}),
+                ...(input.reviewedCodingPlan
+                  ? { reviewedCodingPlan: input.reviewedCodingPlan }
+                  : {}),
+              },
       },
     );
 

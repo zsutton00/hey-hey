@@ -8,12 +8,7 @@ import { NOOP_LOGGER } from '../server/logger';
 import { LocalAgentEndpoint } from '../server/local-base-url';
 import { ChildAgentLauncher } from './child-agent-launcher';
 import { SubagentRunner } from './runners/subagent-runner';
-import {
-  CommitGitError,
-  CommitScopeChangedError,
-  CommitValidationError,
-  NothingToCommitError,
-} from '../agents/commit/commit-git-error';
+import { CommitGitError, CommitValidationError } from '../agents/commit/commit-git-error';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionRole } from '@hey-hey/contracts/agent-bridge';
 import {
@@ -915,46 +910,44 @@ describe('Run terminal output attention', () => {
     );
   });
 
-  it.each([
-    ['skipped', new NothingToCommitError()],
-    ['changed', new CommitScopeChangedError()],
-    ['failed', new CommitValidationError('The Service now works in another place.')],
-  ] as const)(
-    'marks a scoped commit notice %s for its request so the Changes page can show the outcome',
-    async (status, error) => {
-      const commitScope = {
-        requestId: '0b9c6a52-4a8e-4c43-9a3e-6f1d2c7b8e90',
-        serviceId: '55555555-5555-4555-8555-555555555555',
-        implementReportIds: ['6b2e1d4f-3c5e-4f70-9bac-1d2e3f4a5b6c'],
-        place: { kind: 'MAIN_FOLDER', branch: 'dev' },
-      };
-      const input = makeInput();
-      const poster = makePoster();
-      const run = new Run(
-        makeRunArgs(),
-        makeCollaborators(poster, () => ({
+  it('marks a failed Changes page commit request so the Changes page shows it as failed', async () => {
+    const request = {
+      requestId: '0b9c6a52-4a8e-4c43-9a3e-6f1d2c7b8e90',
+      serviceId: '55555555-5555-4555-8555-555555555555',
+      place: { kind: 'MAIN_FOLDER', branch: 'dev' },
+    };
+    const poster = makePoster();
+    const run = new Run(
+      makeRunArgs(),
+      makeCollaborators(
+        poster,
+        () => ({
           run: async () => {
-            throw error;
-          },
-        })),
-      );
-      await run.handleMessage({
-        ...input,
-        payload: { ...(input.payload as object), commitScope },
-      } as InternalRunPromptRequest);
-      await run.awaitIdle();
-      expect(poster.postFailureMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          cause: error.message,
-          commitOutcome: {
-            status,
-            requestId: commitScope.requestId,
-            serviceId: commitScope.serviceId,
+            throw new CommitValidationError(
+              'The commit agent stopped without finishing the request.',
+            );
           },
         }),
-      );
-    },
-  );
+        undefined,
+        { ...handlerStub, id: 'changes_commit', promptType: 'changes_commit' },
+      ),
+    );
+    await run.handleMessage({
+      ...makeInput(),
+      promptType: 'changes_commit',
+      payload: { promptType: 'changes_commit', request },
+    } as unknown as InternalRunPromptRequest);
+    await run.awaitIdle();
+    expect(poster.postFailureMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        commitOutcome: {
+          status: 'failed',
+          requestId: request.requestId,
+          serviceId: request.serviceId,
+        },
+      }),
+    );
+  });
 
   it('does not set MESSAGE_READY when terminal assistant persistence fails', async () => {
     const poster = makePoster();

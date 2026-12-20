@@ -114,6 +114,9 @@ const WorkStatusEnum = z.enum([
   'VERIFYING',
 ]);
 
+// Each work-item type names its own statuses, so any non-empty name is valid.
+const WorkItemStatusSchema = z.string().min(1);
+
 const TaskPriorityEnum = z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
 const TaskTypeSchema = z.string() satisfies z.ZodType<
   TaskEventTaskSnapshot['type']
@@ -1029,7 +1032,7 @@ const TaskEventTaskSnapshotSchema = z
       )
       .optional(),
     initiativeId: z.string().optional(),
-    status: WorkStatusEnum.optional(),
+    status: WorkItemStatusSchema.optional(),
     priority: TaskPriorityEnum.optional(),
     dueDate: z.string().optional(),
     assigneeId: z.string().optional(),
@@ -1050,7 +1053,7 @@ const TaskEventUpdateSnapshotSchema = z
     details: z.string().optional(),
     acceptanceCriteria: z.string().optional(),
     requirements: z.string().optional(),
-    status: WorkStatusEnum.optional(),
+    status: WorkItemStatusSchema.optional(),
     priority: TaskPriorityEnum.optional(),
     dueDate: z.string().optional(),
     assigneeId: z.string().optional(),
@@ -1604,8 +1607,8 @@ const TaskAssignedSchema = ExecutionContext.extend({
 
 const TaskStatusChangedSchema = ExecutionContext.extend({
   payloadType: z.literal('task.status_changed'),
-  previousStatus: WorkStatusEnum,
-  newStatus: WorkStatusEnum,
+  previousStatus: WorkItemStatusSchema,
+  newStatus: WorkItemStatusSchema,
   initiativeId: z.string().optional(),
   originatingProjectId: z.string().optional(),
 }).strict();

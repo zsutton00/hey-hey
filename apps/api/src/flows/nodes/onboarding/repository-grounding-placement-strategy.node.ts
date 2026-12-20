@@ -12,6 +12,7 @@ import {
   NodeType,
   RepositoryImportFlowContext,
   QuestionsNodeBase,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { REPOSITORY_IMPORT_NODES } from '../../constants/node-ids';
 import {
@@ -22,6 +23,8 @@ import {
 
 @Injectable()
 export class RepositoryGroundingPlacementStrategyNode extends QuestionsNodeBase<RepositoryImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = REPOSITORY_IMPORT_NODES.PLACEMENT_STRATEGY;
   readonly title = 'Choose imported Feature placement';
 

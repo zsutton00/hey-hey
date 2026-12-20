@@ -9,7 +9,6 @@ import {
   type TaskMonitorExecutionDefinition,
   type TaskMonitorLaunchConfig,
   type TaskMonitorTerminalSupervisionPolicy,
-  type TaskMonitorFollowUp,
 } from '@hey-hey/contracts/api/models';
 import {
   LocalPromptType,
@@ -27,7 +26,11 @@ import {
   toTaskMonitorSupervisionMessage,
   type TaskMonitorReviewLifecycle,
 } from '../task-monitor-decision-message';
-import { unsavedFollowUpRefusal } from '../task-monitor-follow-up';
+import {
+  followUpCoverage,
+  unsavedFollowUpRefusal,
+  type TaskMonitorFollowUpCoverage,
+} from '../task-monitor-follow-up';
 import { MachineEffectProofSigner } from '../../../auth/machine-effect-proof';
 import type { RunStore } from '../../../run-store';
 import type { MessagePoster } from '../../../run/message-poster';
@@ -37,7 +40,10 @@ import type { ServerLogger } from '../../../server/logger';
 import type { AgentSessionReader } from '../../../server/monitors/agent-session-reader';
 import { TaskMonitorCoordinatorRunner } from '../../../server/monitors/runner';
 import type { PlatformAuth, PlatformAuthContext } from '../../../server/platform-auth-context';
-import { TaskMonitorStartRuntime } from '../../../server/task-monitor-start';
+import {
+  TaskMonitorStartRuntime,
+  type TaskMonitorStartMonitor,
+} from '../../../server/task-monitor-start';
 import type {
   EffectExecutionIdentity,
   EffectHandler,
@@ -49,6 +55,7 @@ import type {
   ApplyTaskMonitorSupervisionDecisionEffect,
 } from './effects';
 import type { TaskMonitorMachineEffectOutcome } from './events';
+import { toExecutionPlan } from './monitor-effect-handlers';
 import type { TaskMonitorKind } from '../kinds/task-monitor-kind';
 
 const guidanceEffectResponseSchema = z
@@ -493,7 +500,9 @@ const launchConfigFor = (
   worktree: TaskMonitorLaunchConfig['worktree'],
 ): TaskMonitorLaunchConfig => ({
   taskId: entry.taskId,
-  method: entry.launchConfiguration.method,
+  ...(entry.launchConfiguration.method === undefined
+    ? {}
+    : { method: entry.launchConfiguration.method }),
   provider: entry.launchConfiguration.provider,
   model: entry.launchConfiguration.model,
   reasoningEffort: entry.launchConfiguration.reasoningEffort,
@@ -520,7 +529,7 @@ export const supervisionPolicyRefusal = (
   mode: TaskMonitorReviewMode,
   effect: Pick<TaskMonitorSupervisionEffect, 'promptType' | 'terminalOutcome' | 'reviewRequestId'>,
   decision: LocalTaskMonitorCoordinatorDecision,
-  savedFollowUps: ReadonlyArray<Pick<TaskMonitorFollowUp, 'id'>>,
+  savedFollowUps: readonly TaskMonitorFollowUpCoverage[],
 ): string | null => {
   if (
     decision.action === 'REQUEST_REVIEW' &&
@@ -532,7 +541,7 @@ export const supervisionPolicyRefusal = (
     return 'Task acceptance requires a successful Review bound to the current selected work.';
   }
 
-  return unsavedFollowUpRefusal(decision, new Set(savedFollowUps.map(({ id }) => id)), null);
+  return unsavedFollowUpRefusal(decision, savedFollowUps, null);
 };
 
 /** The correction the agent receives when canonical evidence refuses its admitted decision. */
@@ -555,6 +564,26 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       effect: EvaluateTaskMonitorSettledRunEffect,
       execution: EffectExecutionIdentity,
     ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> => {
+      try {
+        const monitor = await this.dependencies.taskMonitorStartRuntime.readMonitor({
+          monitorId: effect.taskMonitorId,
+          projectId: effect.projectId,
+          organizationId: effect.organizationId,
+        });
+        const node = monitor.definition.executionPlan[monitor.definition.cursor];
+        const recorded = node?.outcome?.status;
+        if (
+          node?.agentSessionId === effect.agentSessionId &&
+          (recorded === 'FAILED' || recorded === 'SETUP_NEEDED')
+        ) {
+          return this.continueAfterNodeFailure(effect, monitor);
+        }
+      } catch (error) {
+        this.dependencies.logger.warn('task_monitor.node.failure_recovery_read_failed', {
+          monitorId: effect.taskMonitorId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
       const prior = await this.coordinator.reconcileRejectedAttempt(
         effect.taskMonitorId,
         effect.projectId,
@@ -643,6 +672,13 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       const kind = await this.owners.kindFor(effect);
       if (kind.supervision === 'DIRECT_ACCEPTANCE') {
         return await this.superviseDirectly(effect, auth, entry.taskId, kind);
+      }
+
+      if (effect.terminalOutcome === 'FAILED' && effect.promptType === 'implementation') {
+        const reason = effect.failureReason
+          ? `The selected execution Turn failed (${effect.failureReason}).`
+          : 'The selected execution Turn failed.';
+        return await this.recordFailedNode(effect, entry.taskId, reason);
       }
 
       await kind.retainOperationResult(
@@ -767,7 +803,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       policy.mode,
       effect,
       decision,
-      current.definition.followUps ?? [],
+      (current.definition.followUps ?? []).map(followUpCoverage),
     );
     if (refusal) {
       this.dependencies.logger.warn('task_monitor.supervision.decision_refused', {
@@ -858,6 +894,10 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       case 'DENY_PERMISSION':
       case 'ESCALATE_PERMISSION':
         throw new Error(`${decision.action} decides a permission request, not a settled Run.`);
+      case 'MARK_NODE_FAILED':
+        throw new Error(
+          'Mark-as-failed is applied by the monitor machine, not a supervision effect.',
+        );
       case 'REQUEST_REVIEW':
         if (
           effect.terminalOutcome === 'COMPLETED' &&
@@ -946,7 +986,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
 
   /**
    * Direct acceptance: the node's durable normalized result settles it and no coordinator run
-   * starts. A failed or unavailable result halts the monitor with its reason.
+   * starts. A failed or unavailable result is retained on the selected node.
    */
   private async superviseDirectly(
     effect: EvaluateTaskMonitorSettledRunEffect,
@@ -969,19 +1009,10 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
         turnId: effect.turnId,
         kind: kind.key,
         nodeId,
+        outcome: verdict.outcome,
         reason: verdict.reason,
       });
-      await this.owners.halt(effect, auth, verdict.reason);
-      return {
-        status: 'succeeded',
-        outcome: {
-          type: 'SUPERVISION_HALTED',
-          taskMonitorId: effect.taskMonitorId,
-          runId: effect.runId,
-          agentSessionId: effect.agentSessionId,
-          reason: verdict.reason,
-        },
-      };
+      return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome);
     }
 
     this.dependencies.logger.info('task_monitor.supervision.direct.accepted', {
@@ -992,6 +1023,42 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       nodeId,
     });
     return this.settleAcceptedNode(effect, auth, kind, nodeId, true, null);
+  }
+
+  private async recordFailedNode(
+    effect: EvaluateTaskMonitorSettledRunEffect,
+    taskId: string,
+    reason: string,
+    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+  ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
+    const runtime = this.dependencies.taskMonitorStartRuntime;
+    const monitor = await runtime.readMonitor({ ...effect, monitorId: effect.taskMonitorId });
+    const updated = await runtime.persistNodeFailure(monitor, taskId, reason, status);
+    this.dependencies.logger.warn('task_monitor.node.failed', {
+      monitorId: effect.taskMonitorId,
+      taskId,
+      agentSessionId: effect.agentSessionId,
+      turnId: effect.turnId,
+      status,
+      reason,
+    });
+    return this.continueAfterNodeFailure(effect, updated);
+  }
+
+  private continueAfterNodeFailure(
+    effect: EvaluateTaskMonitorSettledRunEffect,
+    monitor: TaskMonitorStartMonitor,
+  ): EffectSettlement<TaskMonitorMachineEffectOutcome> {
+    return {
+      status: 'succeeded',
+      outcome: {
+        type: 'COORDINATION_CONTINUES',
+        taskMonitorId: effect.taskMonitorId,
+        runId: effect.runId,
+        agentSessionId: effect.agentSessionId,
+        executionPlan: toExecutionPlan(monitor),
+      },
+    };
   }
 
   /** Accepts the node through its kind, then completes the monitor or continues to the next node. */
@@ -1013,36 +1080,52 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     if (!acceptance.accepted) {
       return this.failed(effect, acceptance.reason);
     }
-    const latestMonitor = await this.dependencies.taskMonitorStartRuntime.readMonitor({
+    let latestMonitor = await this.dependencies.taskMonitorStartRuntime.readMonitor({
       monitorId: effect.taskMonitorId,
       organizationId: effect.organizationId,
       projectId: effect.projectId,
     });
-    const remaining = latestMonitor.definition.executionPlan.slice(
-      latestMonitor.definition.cursor + 1,
-    );
-    const remainingDone = await Promise.all(
-      remaining.map((entry) =>
-        kind.readDone(auth, { nodeId: entry.taskId, agentSessionId: entry.agentSessionId ?? null }),
-      ),
-    );
-    const allDone = remainingDone.every(Boolean);
-    if (allDone) {
-      await this.dependencies.taskMonitorStartRuntime.completeMonitor({
-        monitorId: effect.taskMonitorId,
-        organizationId: effect.organizationId,
-        projectId: effect.projectId,
-      });
+    let completed = false;
+    while (!latestMonitor.definition.executionPlan.some((node) => node.outcome)) {
+      const remaining = latestMonitor.definition.executionPlan.slice(
+        latestMonitor.definition.cursor + 1,
+      );
+      const remainingDone = await Promise.all(
+        remaining.map((entry) =>
+          kind.readDone(auth, {
+            nodeId: entry.taskId,
+            agentSessionId: entry.agentSessionId ?? null,
+          }),
+        ),
+      );
+      if (!remainingDone.every(Boolean)) {
+        break;
+      }
+      const completion =
+        await this.dependencies.taskMonitorStartRuntime.completeMonitor(latestMonitor);
+      if (completion.status === 'completed') {
+        completed = true;
+        break;
+      }
+      latestMonitor = completion.monitor;
     }
     await publishDecision?.();
     return {
       status: 'succeeded',
-      outcome: {
-        type: allDone ? 'SUPERVISION_COMPLETED' : 'COORDINATION_CONTINUES',
-        taskMonitorId: effect.taskMonitorId,
-        runId: effect.runId,
-        agentSessionId: effect.agentSessionId,
-      },
+      outcome: completed
+        ? {
+            type: 'SUPERVISION_COMPLETED',
+            taskMonitorId: effect.taskMonitorId,
+            runId: effect.runId,
+            agentSessionId: effect.agentSessionId,
+          }
+        : {
+            type: 'COORDINATION_CONTINUES',
+            taskMonitorId: effect.taskMonitorId,
+            runId: effect.runId,
+            agentSessionId: effect.agentSessionId,
+            executionPlan: toExecutionPlan(latestMonitor),
+          },
     };
   }
 

@@ -73,7 +73,10 @@ import type { OAuthClient } from '../../../auth/index';
 import type { LocalContextData } from '../../../shared/agent-bridge-contract/contract';
 import type { ProviderPhase } from '../../../run/types';
 import type { SubmissionToolRegistry } from '../../submission-tools/registry';
-import { buildSubmissionToolsMcpConfig } from '../../submission-tools/mcp-config';
+import {
+  buildSubmissionToolsMcpConfig,
+  longestSubmissionToolDurationMs,
+} from '../../submission-tools/mcp-config';
 import type { LocalAgentEndpoint } from '../../../server/local-base-url';
 import { buildMcpServerConfig, resolveHintPromptAccess } from '../../mcp-server-config';
 import { buildPlatformMcpProxyMcpConfig } from '../../platform-mcp-proxy/mcp-config';
@@ -144,12 +147,14 @@ const toCodexLargeResultToolsConfig = (toolNames: readonly string[]): CodexConfi
 const toCodexPlatformMcpConfig = (
   entry: PlatformMcpServerEntry,
   toolSettings: CodexConfigOverrides,
+  enabledTools?: string[],
 ): CodexConfigOverrides | null => {
   if (!entry.url) return null;
   return {
     mcp_servers: {
       'heyhey-platform': {
         url: entry.url,
+        ...(enabledTools ? { enabled_tools: enabledTools } : {}),
         ...(entry.headers ? { http_headers: entry.headers } : {}),
         ...toolSettings,
       },
@@ -1713,9 +1718,10 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
       // propagates to the run's catch) rather than opening on a stale or empty
       // ontology. Resume turns inherit Codex's initial prompt and do not
       // re-compose or re-send this context.
-      let platformSystemPrompt: string | null = null;
+      let platformSystemPrompt = promptDeclarations?.leanRuntimeProfile?.systemInstructions ?? null;
       if (
         mode === 'prompt' &&
+        !promptDeclarations?.leanRuntimeProfile &&
         this.oauthClient &&
         mcpToolUseCase !== 'project_report' &&
         mcpToolUseCase !== 'release_notes'
@@ -1791,6 +1797,9 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
                 largeToolResults
                   ? toCodexLargeResultToolsConfig(toCodexToolNames(mcpConfig.allowedTools))
                   : {},
+                mcpToolUseCase === 'test_runner'
+                  ? toCodexToolNames(mcpConfig.allowedTools)
+                  : undefined,
               )
             : null;
           platformAllowedTools = mcpConfig.allowedTools;
@@ -1852,15 +1861,12 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
         });
         // Codex applies one tool timeout per MCP server (60s by default), so a
         // long-running submission tool raises it for the whole server.
-        const longestToolDurationMs = Math.max(
-          0,
-          ...runRegistration.tools.map((tool) => tool.maxDurationMs ?? 0),
-        );
+        const longestToolDurationMs = longestSubmissionToolDurationMs(runRegistration.tools);
         submissionToolsConfig = {
           mcp_servers: {
             [submissionConfig.serverName]: {
               url: submissionConfig.serverEntry.url,
-              ...(longestToolDurationMs > 0
+              ...(longestToolDurationMs !== null
                 ? { tool_timeout_sec: Math.ceil(longestToolDurationMs / 1000) }
                 : {}),
               ...(largeToolResults ? toCodexLargeResultToolsConfig(activeSubmissionToolNames) : {}),
@@ -1942,13 +1948,14 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
         sandboxMode,
       );
       const config =
-        session.inert || mcpToolUseCase === 'project_report'
+        session.inert || mcpToolUseCase === 'project_report' || mcpToolUseCase === 'test_runner'
           ? {
               ...(baseConfig ?? {}),
-              features:
-                session.inert && session.workspaceBound === true
-                  ? CODEX_WORKSPACE_SHELL_FEATURE_OVERRIDES
-                  : CODEX_MCP_ONLY_FEATURE_OVERRIDES,
+              features: (
+                session.inert ? session.workspaceBound === true : mcpToolUseCase === 'test_runner'
+              )
+                ? CODEX_WORKSPACE_SHELL_FEATURE_OVERRIDES
+                : CODEX_MCP_ONLY_FEATURE_OVERRIDES,
             }
           : baseConfig;
       requestContext.log(this.logger, 'debug', 'local.runner.codex.session_policy.resolved', {
@@ -2041,6 +2048,9 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
           'codex',
         );
         const startSessionConfig: CodexSdkSessionConfigWithServiceTier = {
+          ...(mcpToolUseCase === 'test_runner' || promptDeclarations?.leanRuntimeProfile
+            ? { disableMcpServers: true }
+            : {}),
           ...(toolExecutionHooks ? { toolExecutionHooks } : {}),
           ...(session.workspaceBound === true ? { withoutGitCredentials: true } : {}),
           prompt: providerPrompt,
@@ -2095,6 +2105,9 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
           'codex',
         );
         const resumeSessionConfig: CodexSdkSessionConfigWithServiceTier = {
+          ...(mcpToolUseCase === 'test_runner' || promptDeclarations?.leanRuntimeProfile
+            ? { disableMcpServers: true }
+            : {}),
           ...(toolExecutionHooks ? { toolExecutionHooks } : {}),
           ...(session.workspaceBound === true ? { withoutGitCredentials: true } : {}),
           prompt: providerPrompt,

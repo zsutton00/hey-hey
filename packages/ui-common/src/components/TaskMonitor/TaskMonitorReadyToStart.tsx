@@ -2,11 +2,12 @@ import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import { alpha, Box, Button, Stack, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 import { screenButtonColors } from "../ActionsCapsule/capsuleActionButtonColors";
+import type { MonitorWords } from "./monitorKindDisplay";
 import type { TaskMonitorStartReadiness } from "./taskMonitorStartReadiness";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 
-const tasksLabel = (count: number): string =>
-  count === 1 ? "1 task" : `${count} tasks`;
+const countLabel = (count: number, words: MonitorWords): string =>
+  count === 1 ? `1 ${words.item}` : `${count} ${words.items}`;
 
 const stepLabel = (node: TaskMonitorProjectedNode): string =>
   node.task.kind === "loaded"
@@ -21,6 +22,13 @@ const joinedSteps = (nodes: readonly TaskMonitorProjectedNode[]): ReactNode =>
     </span>
   ));
 
+/** What "How it works" needs to describe a run with no supervising agent. */
+export interface DirectRunExplanation {
+  modeLabel: string;
+  failureLabel: string;
+  leavesStatus: boolean;
+}
+
 interface BlockedReason {
   key: string;
   text: ReactNode;
@@ -30,10 +38,12 @@ const blockedReasons = ({
   readiness,
   machineSelected,
   hasTasks,
+  words,
 }: {
   readiness: TaskMonitorStartReadiness;
   machineSelected: boolean;
   hasTasks: boolean;
+  words: MonitorWords;
 }): BlockedReason[] => {
   const reasons: BlockedReason[] = [];
   const needingService = readiness.tasksNeedingService;
@@ -57,8 +67,9 @@ const blockedReasons = ({
       key: "unloaded",
       text: (
         <>
-          {tasksLabel(readiness.unloadedTasks.length)} could not be loaded:{" "}
-          {joinedSteps(readiness.unloadedTasks)}. Reload the page to try again.
+          {countLabel(readiness.unloadedTasks.length, words)} could not be
+          loaded: {joinedSteps(readiness.unloadedTasks)}. Reload the page to try
+          again.
         </>
       ),
     });
@@ -85,7 +96,10 @@ const blockedReasons = ({
     });
   }
   if (!hasTasks) {
-    reasons.push({ key: "tasks", text: "Add tasks to this Task Monitor." });
+    reasons.push({
+      key: "tasks",
+      text: `Add ${words.items} to this ${words.monitor}.`,
+    });
   }
 
   return reasons;
@@ -100,6 +114,8 @@ export function TaskMonitorReadyToStart({
   machineSelected,
   hasTasks,
   startDisabled,
+  words,
+  directRun,
   onStart,
 }: {
   readiness: TaskMonitorStartReadiness;
@@ -107,9 +123,17 @@ export function TaskMonitorReadyToStart({
   hasTasks: boolean;
   /** The Action Capsule Start button's own disabled state. */
   startDisabled: boolean;
+  words: MonitorWords;
+  /** Set for a kind accepted from recorded results; null when supervised. */
+  directRun: DirectRunExplanation | null;
   onStart: () => void;
 }) {
-  const reasons = blockedReasons({ readiness, machineSelected, hasTasks });
+  const reasons = blockedReasons({
+    readiness,
+    machineSelected,
+    hasTasks,
+    words,
+  });
   const blocked = reasons.length > 0;
 
   return (
@@ -153,22 +177,47 @@ export function TaskMonitorReadyToStart({
           "& li + li": { mt: 0.5 },
         }}
       >
-        <li>
-          The monitor works through the selected tasks in order, starting a
-          session for each.
-        </li>
-        <li>Follow its live updates and reply to guide it when needed.</li>
-        <li>Active Session shows the session for the current task.</li>
-        <li data-testid="task-monitor-automation-note">
-          Sessions use the coding provider&apos;s auto mode when available.
-        </li>
+        {directRun ? (
+          <>
+            <li>
+              Each {words.item} runs in the {directRun.modeLabel} mode, one at a
+              time, in the order shown.
+            </li>
+            <li>
+              Each {words.item} is accepted from its recorded result, with no
+              supervising agent.
+            </li>
+            <li>
+              A {directRun.failureLabel} {words.item} is recorded with its
+              reason, and the run carries on with the next {words.item}.
+            </li>
+            {directRun.leavesStatus ? (
+              <li>
+                Running a {words.item} never changes the {words.item}&apos;s own
+                status.
+              </li>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <li>
+              The monitor works through the selected {words.items} in order,
+              starting a session for each.
+            </li>
+            <li>Follow its live updates and reply to guide it when needed.</li>
+            <li>Active Session shows the session for the current task.</li>
+            <li data-testid="task-monitor-automation-note">
+              Sessions use the coding provider&apos;s auto mode when available.
+            </li>
+          </>
+        )}
       </Box>
       <Box>
         <Button
           variant="contained"
           disableElevation
           startIcon={<PlayArrowIcon />}
-          aria-label="Start the Task Monitor"
+          aria-label={`Start the ${words.monitor}`}
           data-testid="task-monitor-ready-start"
           disabled={startDisabled}
           onClick={onStart}

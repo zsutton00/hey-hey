@@ -41,8 +41,15 @@ import {
   resolveDailySessionSettings,
 } from './daily-session-settings';
 import { MonitorRunner, TaskMonitorCoordinatorRunner } from './runner';
+import {
+  fetchServingMonitorKinds,
+  shippedTaskMonitorKind,
+} from '../../agents/task-monitor/kinds/task-monitor-kind.test-support';
 import { TaskMonitorStartRuntime } from '../task-monitor-start';
-import type { TaskMonitorRuntimeSelection } from '@hey-hey/contracts/api/models';
+import type {
+  TaskMonitorRuntimeSelection,
+  WorkItemTypeMonitorKind,
+} from '@hey-hey/contracts/api/models';
 import type { TaskMonitorCoordinationLocalState } from '../../agents/task-monitor/task-monitor-coordination';
 import { PlatformAuthContext, type PlatformAuth } from '../platform-auth-context';
 import { createTestOAuthClient } from '../__tests__/helpers/test-oauth-client';
@@ -122,10 +129,13 @@ interface HarnessOverrides {
 }
 
 /** A real start runtime whose monitor read reports the given saved coordinator runtime. */
-const monitorRuntimeWith = (coordinatorRuntime?: TaskMonitorRuntimeSelection) => {
+const monitorRuntimeWith = (
+  coordinatorRuntime?: TaskMonitorRuntimeSelection,
+  kind?: WorkItemTypeMonitorKind,
+) => {
   const runtime = new TaskMonitorStartRuntime({
     apiBaseUrl: 'http://localhost',
-    fetchImpl: fetch,
+    fetchImpl: fetchServingMonitorKinds(kind ? { [AUTH.projectId]: [kind] } : {}),
     authContext: createTestPlatformAuthContext(AUTH),
     logger: NOOP_LOGGER,
   });
@@ -136,7 +146,7 @@ const monitorRuntimeWith = (coordinatorRuntime?: TaskMonitorRuntimeSelection) =>
     projectId: AUTH.projectId,
     status: 'ACTIVE',
     definition: {
-      kind: 'task',
+      kind: kind?.key ?? 'task',
       executionPlan: [],
       launchPolicy: { terminalSupervision: { mode: 'AGENT_DECIDES' } },
       ...(coordinatorRuntime ? { coordinatorRuntime } : {}),
@@ -867,7 +877,10 @@ it('reconstructs a rejected attempt from the durable coordinator lifecycle, incl
 });
 
 describe('TaskMonitorCoordinatorRunner saved runtime on resume', () => {
-  const ensureWith = async (runtime: TaskMonitorRuntimeSelection) => {
+  const ensureWith = async (
+    runtime: TaskMonitorRuntimeSelection,
+    kind?: WorkItemTypeMonitorKind,
+  ) => {
     const runStore = new RunStore();
     const agentService = createTestLocalAgentService({ runStore });
     const ensure = vi
@@ -880,7 +893,7 @@ describe('TaskMonitorCoordinatorRunner saved runtime on resume', () => {
       agentService,
       runStore,
       decisionStore: createDecisionStore(),
-      monitorRuntime: monitorRuntimeWith(runtime),
+      monitorRuntime: monitorRuntimeWith(runtime, kind),
       logger: NOOP_LOGGER,
     });
     const result = runner.ensureTaskMonitorRun({ monitorId: 'monitor-1' }, AUTH);
@@ -896,6 +909,21 @@ describe('TaskMonitorCoordinatorRunner saved runtime on resume', () => {
 
     await expect(result).rejects.toThrow(/Monitor runs on/);
     expect(ensure).not.toHaveBeenCalled();
+  });
+
+  it('uses the default coordinator runtime when the kind hides its controls', async () => {
+    const { ensure, result } = await ensureWith(
+      { provider: 'claude', model: 'claude-removed-model', reasoningEffort: 'medium' },
+      {
+        ...shippedTaskMonitorKind(),
+        key: 'managed-supervision',
+        setupSettings: [{ setting: 'machine', required: true }],
+      },
+    );
+
+    await expect(result).resolves.toMatchObject({ runId: 'task-monitor-run' });
+    expect(ensure).toHaveBeenCalledOnce();
+    expect(ensure.mock.calls[0]?.[0]).not.toHaveProperty('runConfig');
   });
 
   it('launches an effortless catalog model without forwarding an effort', async () => {

@@ -7,7 +7,7 @@
  * to answer.
  */
 
-import { ExtendedUIFieldType } from '@hey-hey/contracts/api/models';
+import { ExtendedUIFieldType, type AgentQuestionPayload } from '@hey-hey/contracts/api/models';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
 import { MessageType, MessageStatus, SystemMessageDataTypeEnum } from '../../shared/api/index';
 import type { SystemMessageData } from '../../shared/api/index';
@@ -16,29 +16,34 @@ import type { Run } from '../run';
 
 export const AGENT_QUESTION_UI_ELEMENT_PREFIX = 'agent-question:';
 
+/** The question card's message data, shared by provider and Hey Hey tool questions. */
+export const buildAgentQuestionData = (
+  requestId: string,
+  question: AgentQuestionPayload,
+): SystemMessageData => ({
+  type: SystemMessageDataTypeEnum.Questions,
+  title: 'Question',
+  response: question.questions.map((entry) => entry.question).join('\n\n'),
+  detectedIntent: 'agent_question',
+  intentConfidence: 1,
+  ragEnabled: false,
+  uiElements: [
+    {
+      id: `${AGENT_QUESTION_UI_ELEMENT_PREFIX}${requestId}`,
+      type: ExtendedUIFieldType.AgentQuestion,
+      label: 'Question',
+      payload: question,
+    },
+  ],
+  triggerNotification: true,
+});
+
 export const handleAgentQuestion = async (
-  event: AgentQuestionEvent,
+  event: Pick<AgentQuestionEvent, 'requestId' | 'question'>,
   ctx: Run,
-  deps: HandlerDeps,
+  deps: Pick<HandlerDeps, 'poster' | 'logger'>,
 ): Promise<void> => {
-  const { question } = event;
-  const data: SystemMessageData = {
-    type: SystemMessageDataTypeEnum.Questions,
-    title: 'Question',
-    response: question.questions.map((entry) => entry.question).join('\n\n'),
-    detectedIntent: 'agent_question',
-    intentConfidence: 1,
-    ragEnabled: false,
-    uiElements: [
-      {
-        id: `${AGENT_QUESTION_UI_ELEMENT_PREFIX}${event.requestId}`,
-        type: ExtendedUIFieldType.AgentQuestion,
-        label: 'Question',
-        payload: question,
-      },
-    ],
-    triggerNotification: true,
-  };
+  const data = buildAgentQuestionData(event.requestId, event.question);
 
   try {
     const messageId = await deps.poster.createOutOfBand({

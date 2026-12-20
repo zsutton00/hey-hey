@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { ProposalApprovalFailureDiagnostic } from '@hey-hey/contracts/api/models';
 import { ProjectedWorkItemChangeSetIssue } from '@hey-hey/contracts/api/models';
+import { TestSuiteFullException } from '../tasks/test-suite';
 
 const MAX_DIAGNOSTIC_ISSUES = 32;
 const MAX_DIAGNOSTIC_TEXT_LENGTH = 512;
@@ -87,6 +88,9 @@ function findDiagnosticRecord(error: unknown): UnknownRecord | undefined {
 }
 
 function findIssueValues(error: unknown): unknown[] {
+  if (error instanceof TestSuiteFullException) {
+    return [...error.issues];
+  }
   const values: unknown[] = [];
   const seen = new Set<unknown>();
   const addValues = (candidates: unknown[]) => {

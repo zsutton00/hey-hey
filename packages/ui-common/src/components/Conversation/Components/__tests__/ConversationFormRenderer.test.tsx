@@ -59,6 +59,7 @@ const ConversationFormRenderer = (props: {
   );
 };
 import {
+  DecisionReportAnswerAcceptance,
   MessageType,
   ProposalStatus,
   type MessageResponseDto,
@@ -99,11 +100,23 @@ vi.mock("../../../Reports/ReportViewer", () => ({
   ReportViewer: ({
     report,
     featureSyncDecisionInteraction,
-    featureSyncDecisionRecordedResponse,
+    featureSyncDecisionRecorded,
     planInteraction,
   }) => (
     <button
-      data-recorded-response={featureSyncDecisionRecordedResponse}
+      data-recorded-kind={featureSyncDecisionRecorded?.kind}
+      data-recorded-response={
+        featureSyncDecisionRecorded?.kind === "legacy-reply"
+          ? featureSyncDecisionRecorded.response
+          : undefined
+      }
+      data-recorded-choices={
+        featureSyncDecisionRecorded?.kind === "answer"
+          ? featureSyncDecisionRecorded.answer.selections
+              .map((pick) => pick.choiceId)
+              .join(",")
+          : undefined
+      }
       data-testid={`report-viewer-${report.id}`}
       data-interactive={
         planInteraction || featureSyncDecisionInteraction ? "true" : "false"
@@ -125,16 +138,27 @@ vi.mock("../../../Reports/ReportViewer", () => ({
             )
           : featureSyncDecisionInteraction &&
               !featureSyncDecisionInteraction.disabled
-            ? featureSyncDecisionInteraction.submit(
-                "Reports: Keep the current presentation",
-                featureSyncDecisionInteraction.parentMessageId,
-              )
+            ? featureSyncDecisionInteraction.submit(decisionAnswer)
             : undefined
       }
     >
       report viewer
     </button>
   ),
+}));
+
+const decisionAnswer = vi.hoisted(() => ({
+  reportId: "feature-sync-decision-report",
+  notes: "",
+  selections: [
+    {
+      groupId: "reports",
+      groupTitle: "Reports",
+      choiceId: "keep",
+      choiceLabel: "Keep the current presentation",
+      isNoChange: true,
+    },
+  ],
 }));
 
 const submissionMocks = vi.hoisted(() => ({
@@ -851,10 +875,50 @@ describe("ConversationFormRenderer", () => {
     );
 
     reportViewer.click();
-    expect(onNext).toHaveBeenCalledWith(
-      { response: "Reports: Keep the current presentation" },
-      "feature-sync-decision-message",
+    // The report sends only what the user decided; the waiting step translates it.
+    expect(onNext).toHaveBeenCalledWith({}, "feature-sync-decision-message", {
+      decisionReportAnswer: decisionAnswer,
+    });
+  });
+
+  it("offers no Submit when the waiting step does not take a report answer", async () => {
+    const responseUiElement = {
+      id: "feature-sync-decision-response",
+      type: "agent-reply-textarea",
+      label: "Feature Sync decision response",
+    };
+    const message = createMockConversationMessage({
+      message: createMockMessage({ id: "decision-before-other-step" }),
+    });
+    const waitingStep = createMockConversationMessage({
+      message: createMockMessage({
+        id: "other-step-message",
+        data: {
+          type: "QUESTIONS",
+          nodeId: "proposed-stages-feedback",
+          decisionReportAnswer: DecisionReportAnswerAcceptance.NotAccepted,
+          uiElements: [],
+        } as QuestionsSystemMessageData,
+      } as Partial<MessageResponseDto>),
+    });
+    const report = {
+      id: "unanswerable-decision-report",
+      reportType: ReportType.FeatureSyncDecision,
+    } as ReportDto;
+
+    await renderWithConversationProvider(
+      <ConversationFormRenderer
+        conversationMessage={message}
+        interactiveReportAttachments={[{ report, responseUiElement }]}
+        messageIndex={0}
+        totalMessages={2}
+      />,
+      { timeline: [message, waitingStep] },
     );
+
+    expect(
+      screen.getByTestId("report-viewer-unanswerable-decision-report"),
+    ).toHaveAttribute("data-interactive", "false");
   });
 
   it("does not pass a Feature Sync response context to read-only viewers", async () => {
@@ -1029,52 +1093,74 @@ describe("ConversationFormRenderer", () => {
     expect(onNext).not.toHaveBeenCalled();
   });
 
-  it("hands a Feature Sync decision the reply the user already recorded", async () => {
+  describe("restoring what the user sent for a Feature Sync decision", () => {
     const sourceUiElement = {
       id: "feature-sync-decision-field",
       type: "feature_sync_decision",
       label: "Feature Sync decision",
     };
-    const message = createMockConversationMessage({
-      message: createMockMessage({
-        id: "answered-decision-message",
-        data: {
-          type: "QUESTIONS",
-          uiElements: [sourceUiElement],
-        } as QuestionsSystemMessageData,
-        responses: [
-          {
-            id: "answered-decision-reply",
-            type: MessageType.User,
-            createdAt: "2023-01-01T00:01:00Z",
-            data: { response: "Reports: Keep the current presentation" },
-          },
-        ],
-      } as Partial<MessageResponseDto>),
+    const renderAnswered = async (replyData: Record<string, unknown>) => {
+      const message = createMockConversationMessage({
+        message: createMockMessage({
+          id: "answered-decision-message",
+          data: {
+            type: "QUESTIONS",
+            uiElements: [sourceUiElement],
+          } as QuestionsSystemMessageData,
+          responses: [
+            {
+              id: "answered-decision-reply",
+              type: MessageType.User,
+              createdAt: "2023-01-01T00:01:00Z",
+              data: replyData,
+            },
+          ],
+        } as Partial<MessageResponseDto>),
+      });
+      const report = {
+        id: "answered-decision-report",
+        reportType: ReportType.FeatureSyncDecision,
+      } as ReportDto;
+
+      await renderWithConversationProvider(
+        <ConversationFormRenderer
+          conversationMessage={message}
+          interactiveReportAttachments={[
+            { report, responseUiElement: sourceUiElement },
+          ]}
+          messageIndex={0}
+          totalMessages={1}
+        />,
+        { timeline: [message], readOnly: true },
+      );
+      return screen.getByTestId("report-viewer-answered-decision-report");
+    };
+
+    it("restores exactly the picks saved with the answer", async () => {
+      const viewer = await renderAnswered({
+        action: "DISMISSED",
+        payload: {},
+        decisionReportAnswer: decisionAnswer,
+      });
+      expect(viewer).toHaveAttribute("data-recorded-kind", "answer");
+      expect(viewer).toHaveAttribute("data-recorded-choices", "keep");
     });
-    const report = {
-      id: "answered-decision-report",
-      reportType: ReportType.FeatureSyncDecision,
-    } as ReportDto;
 
-    await renderWithConversationProvider(
-      <ConversationFormRenderer
-        conversationMessage={message}
-        interactiveReportAttachments={[
-          { report, responseUiElement: sourceUiElement },
-        ]}
-        messageIndex={0}
-        totalMessages={1}
-      />,
-      { timeline: [message], readOnly: true },
-    );
+    it("reads a plain reply saved before answers were saved as given", async () => {
+      const viewer = await renderAnswered({
+        response: "Reports: Keep the current presentation",
+      });
+      expect(viewer).toHaveAttribute("data-recorded-kind", "legacy-reply");
+      expect(viewer).toHaveAttribute(
+        "data-recorded-response",
+        "Reports: Keep the current presentation",
+      );
+    });
 
-    expect(
-      screen.getByTestId("report-viewer-answered-decision-report"),
-    ).toHaveAttribute(
-      "data-recorded-response",
-      "Reports: Keep the current presentation",
-    );
+    it("invents no picks from a review finished with Done", async () => {
+      const viewer = await renderAnswered({ action: "DISMISSED", payload: {} });
+      expect(viewer).not.toHaveAttribute("data-recorded-kind");
+    });
   });
 
   it("falls back to a read-only PLAN report when the conversation cannot respond", async () => {

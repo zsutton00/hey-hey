@@ -1,4 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
+import {
+  isPlatformManagedEdgeType,
+  platformManagedEdgeMessage,
+} from '../graphs/platform-managed-edges';
 import { isEqual } from 'lodash';
 import type {
   FutureRevisionContent,
@@ -297,6 +301,10 @@ export function graphChangeSet(
             direction: edge.direction,
           });
         }
+      } else if (isPlatformManagedEdgeType(edge.edgeType)) {
+        throw new BadRequestException(
+          platformManagedEdgeMessage(edge.edgeType),
+        );
       } else
         operations.push({
           ...base,
@@ -370,6 +378,7 @@ export function assertFutureGraphBoundary(
     }
   }
   for (const op of request.operations) {
+    if (op.op === 'service.testing.update') continue;
     const ref = 'ref' in op ? op.ref : op.root;
     const key = graphIdentityKey(ref);
     if (!(op.op.startsWith('relationship.') ? edges : nodes).has(key))

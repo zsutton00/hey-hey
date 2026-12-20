@@ -1,7 +1,7 @@
 import { Box, Tooltip } from "@mui/material";
 import React from "react";
 import type {
-  WorkItemTypeDefinitionDto,
+  WorkItemTypeListingDefinitionDto,
   WorkItemTypeEffectiveSource,
 } from "../../api";
 import type {
@@ -16,7 +16,7 @@ import { EntityIcon } from "./EntityIcon";
 
 /** The project's work-item type registry, as Open Items icons read it. */
 export interface WorkItemIconRegistry {
-  definitions: ReadonlyMap<string, WorkItemTypeDefinitionDto>;
+  definitions: ReadonlyMap<string, WorkItemTypeListingDefinitionDto>;
   sources: ReadonlyMap<string, WorkItemTypeEffectiveSource>;
 }
 

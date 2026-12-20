@@ -72,6 +72,14 @@ describe("standalone landing", () => {
     expect(
       page.getByRole("heading", { name: "A living workspace" }),
     ).toBeInTheDocument();
+    expect(page.getByRole("link", { name: "Help" })).toHaveAttribute(
+      "href",
+      "/help/",
+    );
+    expect(page.getByRole("link", { name: "Blog" })).toHaveAttribute(
+      "href",
+      "/blog/",
+    );
     expect(page.getByRole("link", { name: "GitHub" })).toHaveAttribute(
       "href",
       "https://github.com/zsutton00/hey-hey",

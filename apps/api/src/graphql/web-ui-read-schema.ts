@@ -7,7 +7,10 @@ import { lexicographicSortSchema, printSchema } from 'graphql';
 import { ConversationResolver } from './conversations/conversation.resolver';
 import { ProjectScopeResolver } from './project-scope.resolver';
 import { EntityRefResolver } from './work-items/entity-ref.resolver';
-import { WorkItemResolver } from './work-items/work-item.resolver';
+import {
+  WorkItemReferenceResolver,
+  WorkItemResolver,
+} from './work-items/work-item.resolver';
 
 /**
  * Every resolver the Web UI read endpoint serves. Adding a resolver to the
@@ -17,6 +20,7 @@ const WEB_UI_READ_RESOLVERS = [
   ProjectScopeResolver,
   ConversationResolver,
   WorkItemResolver,
+  WorkItemReferenceResolver,
   EntityRefResolver,
 ];
 

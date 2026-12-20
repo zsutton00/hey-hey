@@ -18,6 +18,21 @@ const queuedInputsRead = vi.hoisted(() =>
   ),
 );
 const approveProposal = vi.hoisted(() => vi.fn());
+/** Proposal records the proposal endpoint serves, by ID. */
+const servedProposals = vi.hoisted(
+  () => new Map<string, import("../../../api").ProposalResponseDto>(),
+);
+const readProposal = vi.hoisted(() =>
+  vi.fn(async ({ proposalId }: { proposalId: string }) => {
+    const proposal = servedProposals.get(proposalId);
+    if (!proposal) {
+      throw Object.assign(new Error(`Proposal ${proposalId} not served`), {
+        status: 404,
+      });
+    }
+    return { data: { data: proposal } };
+  }),
+);
 const liveToolCalls = vi.hoisted(() => ({
   current: {
     status: "idle",
@@ -67,6 +82,7 @@ vi.mock("../../../clients/serviceClients", async (importOriginal) => {
     proposalsClient: {
       ...original.proposalsClient,
       updateProposal: approveProposal,
+      getProposal: readProposal,
       getProposalReconciliation: vi.fn(async () => ({
         data: {
           data: {
@@ -101,7 +117,11 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { ThemeProvider } from "@mui/material/styles";
 import { createHeyTheme } from "../../../contexts/ThemeContext";
 import { I18nextProvider } from "react-i18next";
@@ -148,6 +168,8 @@ import {
   type LexicalEditor,
 } from "lexical";
 import { __resetForTests as resetProposalCache } from "../../ProposalDispatchers/proposalSelectedStateCache";
+import { proposalKeys } from "../../../data/collections/proposals";
+import type { ProposalApprovalExplanation } from "../../../api";
 // Mock the API client
 const mockPostMessage = vi.hoisted(() => vi.fn());
 vi.mock("../../../clients", () => ({
@@ -209,10 +231,11 @@ const serveThread = (messages: MessageResponseDto[]) => {
 /** What the viewer does when the tab becomes visible again. */
 const refreshThread = () =>
   act(async () => {
-    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
   });
 beforeEach(() => {
   servedThread = [];
+  servedProposals.clear();
   messageReads = [];
   globalThis.mswServer.use(
     http.post("*/graphql", async ({ request }) => {
@@ -822,6 +845,39 @@ describe("ConversationViewer agent session current state", () => {
       expect(screen.getByTestId("latest-turn-tool-calls")).toHaveTextContent(
         "src/early.ts",
       );
+    });
+
+    it("keeps queued messages below the agent's activity", async () => {
+      liveToolCalls.current = availableCalls;
+      queuedInputsRead.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              id: "queued-follow-up",
+              type: "USER",
+              conversationId: conversation.id,
+              projectId: project.id,
+              createdAt: null,
+              status: MessageStatus.Open,
+              executionStatus: "queued",
+              executionOperationId: "queued-follow-up-operation",
+              executionQueueConfirmed: true,
+              data: { comment: "Queued follow-up" },
+            },
+          ],
+        },
+      });
+      renderState(AgentSessionCurrentState.Writing);
+
+      const queued = await screen.findByTestId("queued-previews");
+      for (const testId of [
+        "latest-turn-tool-calls",
+        "agent-session-current-state-indicator",
+      ]) {
+        expect(screen.getByTestId(testId).compareDocumentPosition(queued)).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }
     });
 
     it("shows nothing once the Turn is no longer active", () => {
@@ -1996,6 +2052,71 @@ describe("canonical Message lifecycle", () => {
     expect(ids).toHaveLength(9);
   });
 
+  it("opens on the newest messages without moving, then reveals loaded and older ones", async () => {
+    const conversation = { ...metadata, id: "limited-message-read" };
+    servedThread = pagedThread(conversation.id, "limit-older", "limit-recent");
+    const ownerRef: { current: HTMLElement | null } = { current: null };
+    const ownerScrollTo = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <div
+        ref={(owner) => {
+          ownerRef.current = owner;
+          if (owner) {
+            Object.defineProperty(owner, "scrollTo", {
+              configurable: true,
+              value: ownerScrollTo,
+            });
+          }
+        }}
+      >
+        <ConversationViewer
+          conversation={conversation}
+          project={project}
+          readOnly
+          animationType="minimal"
+          timelineAnimationMode="none"
+          maxVisibleMessages={2}
+          scrollPolicy={{
+            mode: "owned",
+            ownerRef,
+            revealLatestOnOpen: false,
+          }}
+        />
+      </div>,
+      { wrapper: createTestWrapper() },
+    );
+
+    await screen.findByTestId("limit-recent");
+    expect(timelineIds()).toEqual(["limit-recent-filler-6", "limit-recent"]);
+
+    // A later message is added below; nothing on screen is pushed out.
+    servedThread = [
+      ...servedThread,
+      agentMessage("limit-newest", conversation.id, "2026-09-03T00:00:00Z", {
+        response: "Newest response",
+      }),
+    ];
+    await refreshThread();
+    await screen.findByTestId("limit-newest");
+    expect(timelineIds()).toEqual([
+      "limit-recent-filler-6",
+      "limit-recent",
+      "limit-newest",
+    ]);
+
+    // Messages already loaded come back before an older page is read.
+    await user.click(screen.getByTestId("show-older-messages-button"));
+    expect(timelineIds()).not.toContain("limit-older");
+    expect(timelineIds()).toContain("limit-recent-filler-0");
+
+    await user.click(screen.getByTestId("show-older-messages-button"));
+    await screen.findByTestId("limit-older");
+    expect(timelineIds()).toHaveLength(10);
+    expect(ownerScrollTo).not.toHaveBeenCalled();
+  });
+
   it("prepends history without repeating reveal or overriding native anchoring", async () => {
     const conversation = { ...metadata, id: "anchored-paged-message-read" };
     servedThread = pagedThread(
@@ -2478,4 +2599,355 @@ describe("Repository Import enrichment reply through production viewer wiring", 
       expect(input).toHaveAttribute("contenteditable", "true"),
     );
   });
+});
+
+describe("proposal cards on cached older messages", () => {
+  const project = {
+    id: "live-project",
+    organizationId: "live-org",
+    name: "Live proposals",
+    createdAt: "2026-09-01T00:00:00Z",
+    updatedAt: "2026-09-01T00:00:00Z",
+  } as ProjectResponseDto;
+  const metadata = (id: string): ConversationResponseDto => ({
+    id,
+    organizationId: project.organizationId,
+    projectId: project.id,
+    initiatedBy: "USER",
+    status: "IN_PROGRESS",
+    workflowName: "review",
+    version: 1,
+    createdAt: "2026-09-01T00:00:00Z",
+    updatedAt: "2026-09-01T00:00:00Z",
+  });
+  const liveExplanation = (
+    requiredApprovals: number,
+  ): ProposalApprovalExplanation => ({
+    evidence: "LIVE",
+    source: "PROJECT",
+    conditions: { author: "AGENT", action: "UPDATE", change: "CONTENT_CHANGE" },
+    requirement: { category: "PROJECT_REQUIRED", requiredApprovals },
+    changedFields: ["content"],
+    changedFieldClassification: {
+      statusOnlyChange: false,
+      contentChange: true,
+      featureContentChange: false,
+    },
+    creditedProposerApprovals: 0,
+    viewerEligibility: { eligibleToApprove: true },
+  });
+  const pendingProposal = (id: string): ProposalResponseDto => ({
+    id,
+    organizationId: project.organizationId,
+    projectId: project.id,
+    type: "SINGLE",
+    action: "UPDATE",
+    status: "DRAFT",
+    targetEntityId: "live-doc",
+    targetEntityType: "DESIGN_DOC",
+    title: "Update review document",
+    updates: { content: "Applied content" },
+    requestorId: "agent",
+    requiredApprovals: 1,
+    approvalExplanation: liveExplanation(1),
+    approvals: [],
+    influences: [],
+    createdAt: "2026-09-01T00:00:00Z",
+    updatedAt: "2026-09-01T00:00:00Z",
+  });
+  const agentMessage = (
+    conversationId: string,
+    id: string,
+    createdAt: string,
+    proposals: ProposalResponseDto[] = [],
+  ): FakeMessage => ({
+    id,
+    conversationId,
+    projectId: project.id,
+    type: "SYSTEM",
+    status: "completed",
+    createdAt,
+    awaitingResponse: false,
+    data: { type: "AGENT", response: `Response ${id}` },
+    proposals,
+  });
+  const approvalDetails = (messageId: string) =>
+    within(screen.getByTestId(messageId)).getAllByTestId(
+      "proposal-approval-details",
+    )[0];
+  /** What a rule save, a proposal.approved event or reconnect does to proposals. */
+  const refreshProjectProposals = () =>
+    act(async () => {
+      await testQueryClient.invalidateQueries({
+        queryKey: proposalKeys.project(project.organizationId, project.id),
+      });
+    });
+
+  beforeEach(() => {
+    readDesignDoc.mockResolvedValue({
+      data: {
+        data: {
+          id: "live-doc",
+          name: "Review document",
+          content: "Original content",
+          projectId: project.id,
+          organizationId: project.organizationId,
+        },
+      },
+    });
+  });
+
+  const renderViewer = (conversationId: string, accepted = vi.fn()) =>
+    render(
+      <MemoryRouter>
+        <ConversationViewer
+          conversation={metadata(conversationId)}
+          project={project}
+          timelineAnimationMode="none"
+          animationType="minimal"
+          scrollPolicy={{ mode: "disabled" }}
+          onProposalsAccepted={accepted}
+        />
+      </MemoryRouter>,
+      { wrapper: createTestWrapper() },
+    );
+
+  it("shows a rule change and another viewer's approval on a message the delta read skips", async () => {
+    const conversationId = "live-older-conversation";
+    const proposal = pendingProposal("live-older-proposal");
+    servedProposals.set(proposal.id, proposal);
+    servedThread = [
+      agentMessage(conversationId, "live-older", "2026-09-01T00:00:00Z", [
+        proposal,
+      ]),
+      agentMessage(conversationId, "live-recent", "2026-09-01T00:01:00Z"),
+    ];
+    const accepted = vi.fn();
+    renderViewer(conversationId, accepted);
+    await screen.findByTestId("live-older");
+    await waitFor(() =>
+      expect(approvalDetails("live-older")).toHaveTextContent(
+        "0 of 1 user approvals",
+      ),
+    );
+
+    // A newer message arrives; the incremental read fetches only after the cursor.
+    servedThread = [
+      ...servedThread,
+      agentMessage(conversationId, "live-newer", "2026-09-01T00:02:00Z"),
+    ];
+    await refreshThread();
+    await screen.findByTestId("live-newer");
+    expect(messageReads.at(-1)?.variables.after).toBe("live-recent");
+
+    // The project's approval rules change; the API now requires two approvals.
+    servedProposals.set(proposal.id, {
+      ...proposal,
+      requiredApprovals: 2,
+      approvalExplanation: liveExplanation(2),
+      updatedAt: "2026-09-01T00:03:00Z",
+    });
+    await refreshProjectProposals();
+    await waitFor(() =>
+      expect(approvalDetails("live-older")).toHaveTextContent(
+        "0 of 2 user approvals",
+      ),
+    );
+
+    // Another viewer approves it.
+    servedProposals.set(proposal.id, {
+      ...proposal,
+      status: "APPROVED",
+      approvals: [
+        {
+          userId: "other-user",
+          type: "APPROVAL",
+          reason: null,
+          createdAt: "2026-09-01T00:04:00Z",
+        },
+      ],
+      updatedAt: "2026-09-01T00:04:00Z",
+    });
+    await refreshProjectProposals();
+    expect(
+      await within(screen.getByTestId("live-older")).findByText("Updated"),
+    ).toBeVisible();
+    // A decision made elsewhere counts, but only a decision in this tab posts.
+    expect(accepted).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a just-read proposal when the tab returns or reconnects", async () => {
+    const conversationId = "live-return-conversation";
+    const first = pendingProposal("live-return-rejected");
+    const second = pendingProposal("live-reconnect-rejected");
+    servedProposals.set(first.id, first);
+    servedProposals.set(second.id, second);
+    servedThread = [
+      agentMessage(conversationId, "returned", "2026-09-01T00:00:00Z", [first]),
+      agentMessage(conversationId, "reconnected", "2026-09-01T00:01:00Z", [
+        second,
+      ]),
+    ];
+    renderViewer(conversationId);
+    await screen.findByTestId("reconnected");
+    await waitFor(() => {
+      expect(approvalDetails("returned")).toHaveTextContent(
+        "0 of 1 user approvals",
+      );
+      expect(approvalDetails("reconnected")).toHaveTextContent(
+        "0 of 1 user approvals",
+      );
+    });
+
+    // Another reviewer rejects, which pushes no event to this tab.
+    const reject = (proposal: ProposalResponseDto) =>
+      servedProposals.set(proposal.id, {
+        ...proposal,
+        status: "REJECTED",
+        updatedAt: "2026-09-01T00:02:00Z",
+      });
+    reject(first);
+    await refreshThread();
+    expect(
+      await within(screen.getByTestId("returned")).findByText("Rejected"),
+    ).toBeVisible();
+
+    reject(second);
+    try {
+      act(() => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      expect(
+        await within(screen.getByTestId("reconnected")).findByText("Rejected"),
+      ).toBeVisible();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("shows an agent's update on both messages that show the proposal", async () => {
+    const conversationId = "live-reshown-conversation";
+    const original = pendingProposal("live-reshown-proposal");
+    servedProposals.set(original.id, original);
+    servedThread = [
+      agentMessage(conversationId, "reshown-original", "2026-09-01T00:00:00Z", [
+        original,
+      ]),
+      agentMessage(conversationId, "reshown-reply", "2026-09-01T00:01:00Z"),
+    ];
+    renderViewer(conversationId);
+    await screen.findByTestId("reshown-original");
+    await waitFor(() =>
+      expect(approvalDetails("reshown-original")).toHaveTextContent(
+        "0 of 1 user approvals",
+      ),
+    );
+
+    const updated = {
+      ...original,
+      requiredApprovals: 2,
+      approvalExplanation: liveExplanation(2),
+      updatedAt: "2026-09-01T00:02:00Z",
+    };
+    servedProposals.set(updated.id, updated);
+    servedThread = [
+      ...servedThread,
+      agentMessage(conversationId, "reshown-final", "2026-09-01T00:02:00Z", [
+        updated,
+      ]),
+    ];
+    await refreshThread();
+    await screen.findByTestId("reshown-final");
+
+    await waitFor(() => {
+      expect(approvalDetails("reshown-final")).toHaveTextContent(
+        "0 of 2 user approvals",
+      );
+      expect(approvalDetails("reshown-original")).toHaveTextContent(
+        "0 of 2 user approvals",
+      );
+    });
+  });
+
+  it.each(["before", "after"] as const)(
+    "posts only when this viewer's vote completes the approvals, voting %s the other reviewer",
+    async (order) => {
+      resetProposalCache();
+      const conversationId = `live-vote-${order}-conversation`;
+      const proposal: ProposalResponseDto = {
+        ...pendingProposal(`live-vote-${order}`),
+        requiredApprovals: 2,
+        approvalExplanation: liveExplanation(2),
+      };
+      const vote = (userId: string) => ({
+        userId,
+        type: "APPROVAL" as const,
+        reason: null,
+        createdAt: "2026-09-01T00:01:00Z",
+      });
+      const serve = (
+        status: ProposalResponseDto["status"],
+        userIds: string[],
+        updatedAt: string,
+      ) => {
+        const served = {
+          ...proposal,
+          status,
+          approvals: userIds.map(vote),
+          updatedAt,
+        };
+        servedProposals.set(proposal.id, served);
+        return served;
+      };
+      servedProposals.set(proposal.id, proposal);
+      servedThread = [
+        agentMessage(conversationId, "voted", "2026-09-01T00:00:00Z", [
+          proposal,
+        ]),
+      ];
+      if (order === "after") {
+        serve("DRAFT", ["other-user"], "2026-09-01T00:01:00Z");
+      }
+      approveProposal.mockImplementationOnce(async () => ({
+        data: {
+          data:
+            order === "before"
+              ? serve("DRAFT", ["this-user"], "2026-09-01T00:02:00Z")
+              : serve(
+                  "APPROVED",
+                  ["other-user", "this-user"],
+                  "2026-09-01T00:02:00Z",
+                ),
+        },
+      }));
+      const accepted = vi.fn();
+      renderViewer(conversationId, accepted);
+      await screen.findByTestId("voted");
+      await waitFor(() =>
+        expect(approvalDetails("voted")).toHaveTextContent(
+          `${order === "before" ? 0 : 1} of 2 user approvals`,
+        ),
+      );
+
+      fireEvent.click(await screen.findByTestId("proposal-approve"));
+
+      if (order === "before") {
+        await waitFor(() =>
+          expect(approvalDetails("voted")).toHaveTextContent(
+            "1 of 2 user approvals",
+          ),
+        );
+        expect(screen.getByTestId("proposal-approve")).toBeInTheDocument();
+        expect(accepted).not.toHaveBeenCalled();
+        serve("APPROVED", ["this-user", "other-user"], "2026-09-01T00:03:00Z");
+        await refreshProjectProposals();
+      }
+
+      expect(
+        await within(screen.getByTestId("voted")).findByText("Updated"),
+      ).toBeVisible();
+      expect(accepted).toHaveBeenCalledTimes(order === "before" ? 0 : 1);
+    },
+  );
 });

@@ -7,13 +7,8 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import {
-  TargetEntityType,
-  TaskSource,
-  WorkStatus,
-  type FeatureHierarchyEntryDto,
-} from "../../api";
-import type { WorkItemResponseDto } from "../../data/collections/workItems";
+import { TargetEntityType, type FeatureHierarchyEntryDto } from "../../api";
+import type { FeatureTreeFeature } from "../../data/hooks/useFeatureTree";
 import {
   FeatureHierarchyEntryDtoDirectionEnum,
   FeatureHierarchyEntryDtoRelationshipTypeEnum,
@@ -33,15 +28,11 @@ const RELATIONSHIP_LABELS: Record<string, string> = {
   [FeatureHierarchyEntryDtoRelationshipTypeEnum.Evolves]: "Evolves",
 };
 
-function entryToFeature(entry: FeatureHierarchyEntryDto): WorkItemResponseDto {
+function entryToFeature(entry: FeatureHierarchyEntryDto): FeatureTreeFeature {
   return {
     id: entry.id,
     name: entry.name,
     type: "FEATURE",
-    organizationId: "",
-    projectId: "",
-    status: WorkStatus.Backlog,
-    source: TaskSource.User,
     parentTaskId: entry.parentTaskId ?? undefined,
     tag: entry.tag,
   };
@@ -49,7 +40,7 @@ function entryToFeature(entry: FeatureHierarchyEntryDto): WorkItemResponseDto {
 
 interface RelatedFeatureNodeProps {
   entry: FeatureHierarchyEntryDto;
-  feature: WorkItemResponseDto;
+  feature: FeatureTreeFeature;
   organizationId: string;
   projectId: string;
   onNodeClick: (featureId: string, event: React.MouseEvent) => void;
@@ -214,7 +205,7 @@ const RelatedFeatureNode: React.FC<RelatedFeatureNodeProps> = ({
 
 export interface RelatedFeatureAttachmentProps {
   entries: FeatureHierarchyEntryDto[];
-  allFeatures: WorkItemResponseDto[];
+  allFeatures: FeatureTreeFeature[];
   organizationId: string;
   projectId: string;
   onNodeClick: (featureId: string, event: React.MouseEvent) => void;
@@ -245,7 +236,7 @@ export const RelatedFeatureAttachment: React.FC<
 }) => {
   const anchorRef = React.useRef<HTMLButtonElement | null>(null);
   const featureLookup = useMemo(() => {
-    const map = new Map<string, WorkItemResponseDto>();
+    const map = new Map<string, FeatureTreeFeature>();
     for (const f of allFeatures) {
       map.set(f.id, f);
     }

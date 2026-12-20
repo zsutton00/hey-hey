@@ -5,10 +5,12 @@ import {
   type AgentEdgeType,
   type TaskHierarchyResponseDto,
   type TaskSortBy,
+  type WorkItemStatusMeaningKind,
   type TaskSortDir,
   type TaskResponseDto,
 } from "../../api";
 import {
+  GetGoalTrackedEntitiesDocument,
   GetWorkItemDocument,
   GetWorkItemHierarchyDocument,
   GetWorkItemsDocument,
@@ -26,7 +28,9 @@ import {
 import {
   edgeTypeName,
   endpointEntityTypeName,
+  statusMeaningName,
   toHierarchyResponse,
+  toTrackedEntityResponse,
   toWorkItemResponse,
 } from "../graphql/records";
 import type { GraphQLReadSpec } from "../graphql/useGraphQLRead";
@@ -52,6 +56,8 @@ export interface WorkItemListParams {
   /** Request the compact GOAL tracked-work aggregate; independent of snapshots. */
   includeTrackedWorkSummary?: boolean;
   relatedEntityId?: string;
+  includeSamePart?: boolean;
+  statusMeaning?: WorkItemStatusMeaningKind;
   relatedEntityType?: AgentEdgeEndpointEntityType;
   page?: number;
   limit?: number;
@@ -64,7 +70,7 @@ export interface WorkItemDetailVariant {
   includeServiceRelations?: boolean;
   includeEdges?: boolean;
   edgeTypes?: AgentEdgeType[];
-  /** Defaults to true, as the list read does; a goal's tracked work needs it. */
+  /** A Goal's tracked work; only Goal views ask. */
   includeTrackedEntities?: boolean;
 }
 
@@ -112,6 +118,7 @@ function listVariables(params: WorkItemListParams): GetWorkItemsQueryVariables {
           entityId: params.relatedEntityId,
           entityType: endpointEntityTypeName(params.relatedEntityType),
           edgeTypes: edgeTypes ?? [],
+          includeSamePart: params.includeSamePart,
         }
       : undefined;
 
@@ -131,6 +138,9 @@ function listVariables(params: WorkItemListParams): GetWorkItemsQueryVariables {
     ids: sortedUnique(params.taskIds),
     type: params.taskType,
     statuses: sortedUnique(params.status),
+    statusMeaning: params.statusMeaning
+      ? statusMeaningName(params.statusMeaning)
+      : undefined,
     includeDescendants: params.includeDescendants || undefined,
     relatedTo: related,
     sort: params.sortBy
@@ -152,7 +162,11 @@ export const workItemListRead = (
   document: GetWorkItemsDocument,
   variables: listVariables(params),
   scope,
-  select: (data) => data.workItems.map(toWorkItemResponse),
+  select: (data) =>
+    data.workItems.map((item) => ({
+      ...toWorkItemResponse(item),
+      completedAt: item.completedAt,
+    })),
 });
 
 function detailVariables(
@@ -167,7 +181,7 @@ function detailVariables(
     withEdges: variant.includeEdges === true,
     edgeTypes: edgeTypeNames(variant.edgeTypes),
     withServiceRelations: variant.includeServiceRelations === true,
-    withTrackedEntities: variant.includeTrackedEntities ?? true,
+    withTrackedEntities: variant.includeTrackedEntities === true,
   };
 }
 
@@ -238,6 +252,27 @@ export async function fetchWorkItemHierarchy(
   }
 
   return toHierarchyResponse(data.workItemHierarchy);
+}
+
+/** Reads a Goal's tracked work from the server, outside a mounted view. */
+export async function fetchGoalTrackedEntities(
+  client: ApolloClient,
+  scope: GraphQLProjectScope,
+  goalId: string,
+): Promise<NonNullable<WorkItemResponseDto["trackedEntities"]>> {
+  const { data } = await getProjectGraphQLClient(client, scope).query({
+    query: GetGoalTrackedEntitiesDocument,
+    variables: { id: goalId },
+    context: scope,
+    fetchPolicy: "network-only",
+  });
+  if (!data) {
+    throw new Error("Failed to fetch the Goal's tracked work");
+  }
+
+  return (data.workItem.trackedEntities ?? []).map(
+    toTrackedEntityResponse,
+  ) as NonNullable<WorkItemResponseDto["trackedEntities"]>;
 }
 
 /** Reads one list once, outside a mounted view. */

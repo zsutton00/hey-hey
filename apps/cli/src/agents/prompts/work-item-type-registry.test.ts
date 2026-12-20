@@ -4,6 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OAuthClient } from '../../auth/index';
+import {
+  shippedTaskMonitorKind,
+  shippedTestMonitorKind,
+  taskMonitorTypeBody,
+} from '../task-monitor/kinds/task-monitor-kind.test-support';
 
 const { listMock, projectMock, hintsEnabledMock } = vi.hoisted(() => ({
   listMock: vi.fn(),
@@ -527,6 +532,35 @@ describe('readActiveWorkItemTypeDefinitions', () => {
     });
 
     await expect(readActiveWorkItemTypeDefinitions(TOKEN, PROJECT_ID)).rejects.toThrow();
+  });
+
+  it('reads the shipped monitor kinds and skips, with a warning, a verdict this CLI does not know', async () => {
+    const test = shippedTestMonitorKind();
+    const fromNewerPlatform = {
+      ...test,
+      display: {
+        ...test.display!,
+        verdicts: [
+          ...test.display!.verdicts,
+          { verdict: 'TIMED_OUT', label: 'timed out', meaning: 'FAILURE' },
+        ],
+      },
+    };
+    const monitorType = taskMonitorTypeBody(PROJECT_ID, [
+      shippedTaskMonitorKind(),
+      fromNewerPlatform,
+    ]).data;
+    listMock.mockResolvedValue({ data: { data: [summary(monitorType.definition)] } });
+    const logger = { warn: vi.fn() };
+
+    const [definition] = await readActiveWorkItemTypeDefinitions(TOKEN, PROJECT_ID, logger);
+
+    expect(definition?.capabilities?.monitorKinds).toEqual([shippedTaskMonitorKind(), test]);
+    expect(logger.warn).toHaveBeenCalledWith('work_item_types.monitor_verdict.unknown_skipped', {
+      typeKey: 'TASK_MONITOR',
+      kindKey: 'test',
+      verdict: 'TIMED_OUT',
+    });
   });
 });
 

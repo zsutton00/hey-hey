@@ -114,6 +114,7 @@ export class GoalTracksService {
     dto: AttachToGoalDto,
     createdBySessionId: AgentSessionId | null,
     userToken: string | null,
+    reasoning = 'Goal tracks this entity',
   ): Promise<AttachToGoalResponseDto> {
     this.logger.log('attachToGoal called', {
       organizationId,
@@ -173,7 +174,7 @@ export class GoalTracksService {
       targetNodeId: dto.targetEntityId,
       targetEntityType: this.toGraphEndpointEntityType(dto.targetEntityType),
       type: 'TRACKS',
-      reasoning: 'Goal tracks this entity',
+      reasoning,
       createdBySessionId,
     } satisfies CreateAgentEdgeDto;
 
@@ -374,7 +375,7 @@ export class GoalTracksService {
     ) {
       throw new BadRequestException(
         `Task type ${sourceType} is not an eligible tracking source. ` +
-          'attach_to_goal/detach_from_goal require a source task whose type ' +
+          'Tracking links require a source task whose type ' +
           `may own tracking links. Eligible source types: ${this.workItemTypeRegistry
             .getTrackingSourceTypes(source.projectId)
             .join(' / ')}.`,

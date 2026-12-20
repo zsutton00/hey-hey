@@ -1,0 +1,182 @@
+import { randomUUID } from 'node:crypto';
+import { InitiationType } from '@prisma/client';
+import type { DomainEventPublisher } from '../core/events/domain-event-publisher';
+import { PrismaService } from '../prisma/prisma.service';
+import { ConversationService } from '../services/conversation.service';
+import { SuggestionDecisionService } from '../services/suggestion-decision.service';
+import type {
+  ConversationId,
+  MessageId,
+  OrganizationId,
+  UserId,
+} from '../types';
+import { ConversationValidation } from '../validation/conversation.validation';
+import {
+  InMemoryPostgres,
+  startInMemoryPostgres,
+} from './helpers/in-memory-postgres';
+
+// Decisions about a subject that is not a message (a Task Monitor follow-up),
+// recorded and loaded back through the real conversation read against
+// migrated PostgreSQL, alongside an existing message-keyed decision.
+jest.setTimeout(180_000);
+
+describe('Conversation decisions about a subject', () => {
+  const previousDatabase = process.env.PROJECT_DATABASE_URL;
+  let database: InMemoryPostgres;
+  let prisma: PrismaService;
+  let decisions: SuggestionDecisionService;
+  let conversations: ConversationService;
+
+  let organizationId: OrganizationId;
+  let userId: UserId;
+  let conversationId: ConversationId;
+
+  beforeAll(async () => {
+    database = await startInMemoryPostgres();
+    process.env.PROJECT_DATABASE_URL = database.url;
+    prisma = new PrismaService();
+    await prisma.$connect();
+    decisions = new SuggestionDecisionService(prisma);
+    conversations = new ConversationService(
+      prisma,
+      new ConversationValidation(),
+      {
+        publishInTransaction: jest.fn(),
+      } as unknown as DomainEventPublisher,
+      undefined!,
+      undefined!,
+      undefined!,
+      undefined!,
+      undefined!,
+      undefined!,
+    );
+  });
+
+  afterAll(async () => {
+    await prisma?.$disconnect();
+    await database?.close();
+    process.env.PROJECT_DATABASE_URL = previousDatabase;
+  });
+
+  beforeEach(async () => {
+    organizationId = randomUUID() as OrganizationId;
+    userId = randomUUID() as UserId;
+    await prisma.db.organization.create({
+      data: { id: organizationId, name: 'Org', slug: `s-${organizationId}` },
+    });
+    await prisma.db.user.create({
+      data: {
+        id: userId,
+        email: `${userId}@example.test`,
+        name: 'Person',
+        passwordHash: 'unused',
+        memberships: { create: { organizationId, role: 'MEMBER' } },
+      },
+    });
+    conversationId = await createConversation();
+  });
+
+  async function createConversation(): Promise<ConversationId> {
+    const projectId = randomUUID();
+    await prisma.db.project.create({
+      data: { id: projectId, organizationId, name: 'Project' },
+    });
+    const conversation = await prisma.db.conversation.create({
+      data: {
+        organizationId,
+        projectId,
+        initiatedBy: InitiationType.USER,
+        workflowName: 'agent-session',
+      },
+    });
+    return conversation.id as ConversationId;
+  }
+
+  const discuss = (agentSessionId: string, followUpIds: string[]) =>
+    decisions.recordDecision({
+      organizationId,
+      type: 'follow_up_discussion',
+      suggestionId: `follow-up-discussion:${agentSessionId}`,
+      accepted: true,
+      decidedBy: userId,
+      sourceConversationId: conversationId,
+      metadata: {
+        kind: 'FOLLOW_UP_DISCUSSION',
+        agentSessionId,
+        subjects: followUpIds.map((id) => ({
+          kind: 'task_monitor_follow_up',
+          id,
+        })),
+      },
+    });
+
+  const load = () =>
+    conversations.getConversation(conversationId, organizationId, {
+      includeSuggestionDecisions: true,
+    });
+
+  it('keeps every discussion about a follow-up and loads them with the conversation, next to message decisions', async () => {
+    const verifySession = randomUUID();
+    const messageId = randomUUID() as MessageId;
+    await decisions.recordDecision({
+      organizationId,
+      type: 'verify_feature',
+      suggestionId: `${messageId}:verify`,
+      accepted: true,
+      decidedBy: userId,
+      sourceConversationId: conversationId,
+      sourceMessageId: messageId,
+      metadata: { kind: 'VERIFY_FEATURE', agentSessionId: verifySession },
+    });
+
+    const first = randomUUID();
+    const second = randomUUID();
+    await discuss(first, ['follow-up-a', 'follow-up-b']);
+    await discuss(second, ['follow-up-a']);
+    // Recording the same discussion again returns the same row.
+    const repeated = await discuss(second, ['follow-up-a']);
+    expect(repeated.id).toBe(`follow-up-discussion:${second}`);
+
+    const loaded = await load();
+    const stored = loaded?.suggestionDecisions ?? [];
+
+    expect(stored).toHaveLength(3);
+    const discussions = stored.filter(
+      ({ type }) => type === 'follow_up_discussion',
+    );
+    expect(
+      discussions.map(({ metadata }) =>
+        metadata?.kind === 'FOLLOW_UP_DISCUSSION'
+          ? metadata.agentSessionId
+          : null,
+      ),
+    ).toEqual(expect.arrayContaining([first, second]));
+    expect(discussions.every(({ sourceMessageId }) => !sourceMessageId)).toBe(
+      true,
+    );
+    expect(
+      discussions.find(({ id }) => id === `follow-up-discussion:${first}`)
+        ?.metadata,
+    ).toEqual({
+      kind: 'FOLLOW_UP_DISCUSSION',
+      agentSessionId: first,
+      subjects: [
+        { kind: 'task_monitor_follow_up', id: 'follow-up-a' },
+        { kind: 'task_monitor_follow_up', id: 'follow-up-b' },
+      ],
+    });
+
+    const verify = stored.find(({ type }) => type === 'verify_feature');
+    expect(verify).toMatchObject({
+      sourceMessageId: messageId,
+      metadata: { kind: 'VERIFY_FEATURE', agentSessionId: verifySession },
+    });
+  });
+
+  it('loads a conversation with no decisions as an empty list', async () => {
+    const loaded = await load();
+
+    expect(loaded?.suggestionDecisions).toEqual([]);
+  });
+});

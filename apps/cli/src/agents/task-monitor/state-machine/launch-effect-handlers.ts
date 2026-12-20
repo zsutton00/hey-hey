@@ -79,10 +79,12 @@ export const taskMonitorLaunchInputFromDeclaration = (
     acceptanceCriteria: launch.taskAcceptanceCriteria,
     serviceIds: launch.serviceIds,
   },
+  regenerateTest: launch.testFreshnessAction === 'REGENERATE',
+  acceptedFreshnessRevision: launch.acceptedFreshnessRevision,
   planGuidance: toPlanGuidance(launch.planGuidance),
   launchConfig: {
     taskId: launch.taskId,
-    method: launch.method,
+    ...(launch.method === undefined ? {} : { method: launch.method }),
     provider: launch.provider,
     model: launch.model,
     reasoningEffort: launch.reasoningEffort,
@@ -96,6 +98,7 @@ export const taskMonitorLaunchInputFromDeclaration = (
         }
       : {}),
   },
+  ...(launch.fixedAgentMode === undefined ? {} : { fixedAgentMode: launch.fixedAgentMode }),
   method: launch.method,
   userMessage: launch.userGuidance ?? '',
 });
@@ -159,7 +162,7 @@ export class TaskMonitorAgentSessionEffectHandler implements EffectHandler<
     const operationId = execution.effectId;
     try {
       const launchServiceId = input.task.serviceIds[0];
-      if (!launchServiceId) {
+      if (!launchServiceId && input.fixedAgentMode === undefined) {
         throw new SessionValidationError('Task Monitor task is missing its launch service.');
       }
       this.logger.debug('task_monitor.machine.agent_session.create.started', {
@@ -176,8 +179,7 @@ export class TaskMonitorAgentSessionEffectHandler implements EffectHandler<
           title: input.task.name,
           entityType: EntityType.Task,
           entityId: input.task.id,
-          serviceIds: [...input.task.serviceIds],
-          launchServiceId,
+          ...(launchServiceId ? { serviceIds: [...input.task.serviceIds], launchServiceId } : {}),
           provider: toCreateProvider(input.launchConfig.provider),
           type: AgentSessionType.Coding,
           autoDecide: true,

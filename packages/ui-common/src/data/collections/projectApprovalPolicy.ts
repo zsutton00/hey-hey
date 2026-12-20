@@ -9,7 +9,6 @@ import { captureRequestOptions } from "../core/requestInitiator";
 import { dataLayerQueryPolicy } from "../query/queryPolicy";
 import { invalidateWithFollowUpRead } from "../query/invalidateWithFollowUpRead";
 import { entityContextKeys } from "./entityContext";
-import { messageKeys } from "./messages";
 import { proposalKeys } from "./proposals";
 
 export const projectApprovalPolicyRoot = () =>
@@ -65,10 +64,10 @@ export async function changeProjectApprovalPolicy(
   client.setQueryData(key, response.data.data);
   void invalidateWithFollowUpRead(client, { queryKey: key, exact: true });
   // Review projections carry API-resolved approval state; re-read them so
-  // pending reviews show the rule the server now enforces.
+  // pending reviews show the rule the server now enforces. Proposal cards on
+  // conversation messages read the proposal records, so this reaches them too.
   for (const queryKey of [
     proposalKeys.project(organizationId, projectId),
-    messageKeys.project(organizationId, projectId),
     entityContextKeys.all(organizationId, projectId),
   ]) {
     void invalidateWithFollowUpRead(client, { queryKey });

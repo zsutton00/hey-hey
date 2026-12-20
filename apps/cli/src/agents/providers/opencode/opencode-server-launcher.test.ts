@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -5,8 +8,58 @@ import path from 'node:path';
 import {
   buildOpenCodeSpawnCommand,
   describeOpenCodeCredentialSources,
+  OpenCodeServerProcess,
   pollHealth,
 } from './opencode-server-launcher';
+
+vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
+
+describe('OpenCode server launch', () => {
+  it.each([false, true])(
+    'selects a replacement agent only for lean launches (%s)',
+    async (leanAgent) => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+        signalCode: null,
+        kill: () => child.emit('exit', 0),
+      });
+      vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>);
+      const previousFetch = global.fetch;
+      global.fetch = vi.fn(async () => Response.json({ healthy: true }));
+      try {
+        const launched = OpenCodeServerProcess.launch({
+          directory: os.tmpdir(),
+          leanAgent,
+          containment: {
+            command: process.execPath,
+            argsPrefix: [],
+            env: { OPENCODE_CONFIG_CONTENT: '{}' },
+          },
+        });
+        child.stdout.write('listening on http://127.0.0.1:7777');
+        const server = await launched;
+        try {
+          const options = vi.mocked(spawn).mock.lastCall?.[2];
+          const config = JSON.parse(options?.env?.['OPENCODE_CONFIG_CONTENT'] ?? '{}');
+          if (leanAgent) {
+            expect(config).toMatchObject({
+              default_agent: 'heyhey-mode',
+              agent: { 'heyhey-mode': { mode: 'primary', prompt: expect.any(String) } },
+            });
+          } else {
+            expect(config).toEqual({});
+          }
+        } finally {
+          await server.stop();
+        }
+      } finally {
+        global.fetch = previousFetch;
+      }
+    },
+  );
+});
 
 describe('pollHealth', () => {
   it('resolves immediately when /health returns 200 OK with text/html', async () => {

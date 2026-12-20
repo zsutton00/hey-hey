@@ -10,13 +10,19 @@ import {
   QuestionsApprovedPayloadSchema,
   QuestionsFeedbackPayloadSchema,
 } from 'src/generated/workflow-review.schemas';
-import { ExternalAgentActionSchemas } from 'src/types/flow-internal.types';
+import {
+  ExternalAgentActionSchemas,
+  translateDecisionAnswer,
+} from 'src/types/flow-internal.types';
 import {
   discrepancyListPayloadSchema,
   featureSyncDiscrepancySchema,
 } from '../shared/feature-sync-discrepancy';
 import { PhaseBreakdownStepType } from '@hey-hey/contracts/agent-bridge/models';
-import type { PlanSubmissionAdmissionRequest } from '@hey-hey/contracts/api/models';
+import type {
+  PlanShapingFeatureSyncReviewRefineAnswerPayload,
+  PlanSubmissionAdmissionRequest,
+} from '@hey-hey/contracts/api/models';
 
 /**
  * Completion-message actions emitted by the CLI for the plan-shaping
@@ -642,3 +648,24 @@ export const planShapingFeatureSyncReviewActions = {
     schema: PlanShapingFeatureSyncReviewRefineAnswerPayloadSchema,
   },
 } as const;
+
+/**
+ * How plan generation's Feature Sync review and revision steps take a
+ * decision report answer. When every pick is "no change", the review is
+ * finished (`DISMISSED`) whatever the notes say: nothing is revised and
+ * nothing is approved. Otherwise the picks and notes become one revision
+ * request (`REFINE`).
+ */
+export const planShapingFeatureSyncDecisionAnswer = translateDecisionAnswer(
+  (answer) => {
+    if (answer.selections.every((selection) => selection.isNoChange)) {
+      return { action: WorkflowReviewAction.Dismissed, payload: {} };
+    }
+
+    const payload = {
+      feedback: answer.notes,
+      reportSelections: answer.selections,
+    } satisfies PlanShapingFeatureSyncReviewRefineAnswerPayload;
+    return { action: WorkflowReviewAction.Refine, payload };
+  },
+);

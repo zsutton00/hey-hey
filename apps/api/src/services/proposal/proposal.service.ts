@@ -139,7 +139,10 @@ import {
 import { WorkItemTypeRegistryService } from '../tasks/work-item-type-registry.service';
 import { WORK_ITEM_TYPE_KEYS } from '../tasks/work-item-type-keys';
 import { assertNoRawTracksDeclaration } from './proposal-tracking-attachment';
-import { ORDINARY_PROPOSAL_VISIBILITY_WHERE } from './proposal-visibility';
+import {
+  futureRevisionFilter,
+  ORDINARY_PROPOSAL_VISIBILITY_WHERE,
+} from './proposal-visibility';
 
 type ApplyOnCreatePreparation = {
   prepared: PreparedChangeSetProjection | null;
@@ -1558,7 +1561,9 @@ export class ProposalService {
         targetEntityType: query.targetEntityType,
         targetEntityId: query.targetEntityId,
         validationSessionId: query.validationSessionId,
+        conversationIds: query.conversationIds,
         workItemRole: query.workItemRole,
+        futureRevision: query.futureRevision,
         windowStart: window?.windowStart.toISOString(),
         windowEnd: window?.windowEnd.toISOString(),
       },
@@ -1584,7 +1589,9 @@ export class ProposalService {
             select: { latestProposalId: true },
           })
         : undefined;
+    const futureRevisionWhere = futureRevisionFilter(query.futureRevision);
     const where: Prisma.ProposalWhereInput = {
+      ...(futureRevisionWhere ? { AND: [futureRevisionWhere] } : {}),
       ...(matchingFutures
         ? {
             id: {
@@ -1607,6 +1614,9 @@ export class ProposalService {
       ...(query.targetEntityId ? { targetEntityId: query.targetEntityId } : {}),
       ...(query.validationSessionId
         ? { validationSessionId: query.validationSessionId }
+        : {}),
+      ...(query.conversationIds
+        ? { conversationId: { in: query.conversationIds } }
         : {}),
       ...(window
         ? { createdAt: { gte: window.windowStart, lt: window.windowEnd } }

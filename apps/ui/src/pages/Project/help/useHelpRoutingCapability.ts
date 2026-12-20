@@ -3,6 +3,9 @@ import { useMemo } from "react";
 import type { HelpRoutingCapability } from "@hey-hey/ui-common/components";
 import { WebPathService } from "@hey-hey/ui-common/services";
 
+/** Element id of the guide region inside the Getting started Help subtab. */
+export const GETTING_STARTED_GUIDE_ELEMENT_ID = "getting-started-guide";
+
 /**
  * Web-platform implementation of the help routing capability.
  *
@@ -33,7 +36,7 @@ export function useHelpRoutingCapability(
           case "open-tasks":
             return `${projectRoot}?tab=tasks`;
           case "read-first-project":
-            return `${projectRoot}?tab=help&helpSubTab=first-project`;
+            return `${projectRoot}?tab=help&helpSubTab=getting-started#${GETTING_STARTED_GUIDE_ELEMENT_ID}`;
           case "project-root":
             return projectRoot;
           default:

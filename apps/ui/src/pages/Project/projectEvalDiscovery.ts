@@ -1,15 +1,15 @@
 import {
   WorkItemTypeLifecycleStatus,
   WorkItemTypeRole,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDto,
 } from "@hey-hey/contracts/api";
 import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
 
 export function selectProjectEvalType(
-  summaries: readonly WorkItemTypeSummaryDto[],
+  summaries: readonly WorkItemTypeListingDto[],
   projectId: string,
   isReady: boolean,
-): WorkItemTypeSummaryDto | undefined {
+): WorkItemTypeListingDto | undefined {
   if (!isReady) return undefined;
   return summaries.find(
     (summary) =>

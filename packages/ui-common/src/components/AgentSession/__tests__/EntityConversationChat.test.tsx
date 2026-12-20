@@ -501,6 +501,7 @@ describe("EntityConversationChat new-conversation opt-in", () => {
 
     expect(useWorkItemMock).toHaveBeenCalledWith("org-1", "task", "task-1", {
       projectId: "proj-1",
+      includeTrackedEntities: true,
       enabled: true,
     });
     expect(wired.fileReferenceScope).toEqual({

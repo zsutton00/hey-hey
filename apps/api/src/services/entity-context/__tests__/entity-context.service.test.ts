@@ -1212,6 +1212,80 @@ describe('EntityContextService', () => {
       expect(explicitlyIncludedResult.featureHierarchy).toBeUndefined();
     });
 
+    it('places a subtask of a stage task in that Plan stage', async () => {
+      const planId = '123e4567-e89b-42d3-a456-426614174800';
+      const stageId = '123e4567-e89b-42d3-a456-426614174801';
+      const stageTaskId = '123e4567-e89b-42d3-a456-426614174806';
+      const subtaskId = '123e4567-e89b-42d3-a456-426614174807';
+      const stage = {
+        id: stageId,
+        name: 'Discovery',
+        status: 'REFINING',
+        type: 'PLAN_STAGE',
+        parentTaskId: planId,
+      };
+      const plan = {
+        id: planId,
+        name: 'Pricing Revamp',
+        status: 'ACTIVE',
+        type: 'PLAN',
+        parentTaskId: null,
+      };
+      const stageTask = {
+        id: stageTaskId,
+        name: 'Update checkout',
+        status: 'ACTIVE',
+        type: WORK_ITEM_TYPE_KEYS.Standard,
+        parentTaskId: stageId,
+      };
+      const rows: Record<string, unknown> = {
+        [subtaskId]: {
+          id: subtaskId,
+          name: 'Fix rounding in checkout',
+          createdAt: entityCreatedAt,
+          status: 'BACKLOG',
+          priority: 'MEDIUM',
+          assigneeId: null,
+          dueDate: null,
+          type: WORK_ITEM_TYPE_KEYS.Bug,
+          parentTaskId: stageTaskId,
+          sections: [],
+          subTasks: [],
+          parentTask: { ...stageTask, parentTask: stage },
+        },
+        [stageTaskId]: {
+          ...stageTask,
+          parentTask: { ...stage, parentTask: plan },
+        },
+      };
+      mockTaskService.findPersistedByOrganization.mockResolvedValueOnce(
+        makeSeedRow({ id: subtaskId, name: 'Fix rounding in checkout' }),
+      );
+      (mockPrisma.db.task.findUnique as jest.Mock).mockImplementation(
+        ({ where }: { where: { id: string } }) =>
+          Promise.resolve(rows[where.id] ?? null),
+      );
+      (mockPrisma.db.task.findMany as jest.Mock).mockResolvedValue([
+        { ...stage, createdAt: new Date('2026-01-01T00:00:00Z') },
+      ]);
+
+      const result = await service.getFullEntityContext(
+        testIds.organization,
+        testIds.project,
+        'TASK' as EntityType,
+        subtaskId,
+        'test-token',
+        testIds.user,
+        { includeRelatedEntities: false, includeFeatureHierarchy: false },
+      );
+
+      expect(result.planContext?.parentPlan).toMatchObject({ id: planId });
+      expect(result.planContext?.parentStage).toMatchObject({ id: stageId });
+      expect(result.planContext?.siblingStages).toEqual([
+        expect.objectContaining({ id: stageId }),
+      ]);
+    });
+
     it('omits Plan placement but keeps lightweight Plan pivots for other projections', async () => {
       const planId = '123e4567-e89b-42d3-a456-426614174800';
       const stageId = '123e4567-e89b-42d3-a456-426614174801';
@@ -4765,6 +4839,37 @@ describe('EntityContextService', () => {
       expect(mockGraphsClient.searchGraph).not.toHaveBeenCalled();
     });
 
+    it('returns tracking links with the edge ID needed to delete them', async () => {
+      const response = projection();
+      response.groups[0]!.relationships = [
+        {
+          id: 'graph-tracks',
+          type: 'TRACKS',
+          sourceNodeId: entityId,
+          targetNodeId: secondId,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          properties: { id: 'tracks-edge', reasoning: 'Goal tracks this' },
+        },
+      ] as never;
+      mockGraphsClient.readIncidentEdges.mockResolvedValue(response);
+
+      const result = await service.getEdges(
+        testIds.organization,
+        testIds.project,
+        [{ entityId, entityType: 'TASK' }],
+        'token',
+      );
+
+      expect(result[entityId]).toEqual([
+        expect.objectContaining({ edgeType: 'TRACKS', edgeId: 'tracks-edge' }),
+      ]);
+      expect(mockGraphsClient.readIncidentEdges.mock.calls[0]![2]).toEqual(
+        expect.objectContaining({
+          relationshipTypes: expect.arrayContaining(['TRACKS']),
+        }),
+      );
+    });
+
     it('warns only for overflowing seeds using their own totals', async () => {
       mockGraphsClient.readIncidentEdges.mockResolvedValue(projection(101));
       const warn = jest.spyOn((service as any).logger, 'warn');
@@ -6525,6 +6630,56 @@ describe('EntityContextService', () => {
         .calls[0][0];
       expect(JSON.stringify(callArgs.where)).not.toContain(callerUserId);
       expect(result.userId).toBe(callerUserId);
+    });
+  });
+  describe('getServiceTesting', () => {
+    it('reads only Services of the caller organization and project', async () => {
+      const ownId = 'own-service';
+      const foreignId = 'foreign-service';
+      const config = {
+        testing: {
+          kind: 'testing',
+          version: 1,
+          choice: 'not_wanted',
+          reason: 'private wording',
+          recordedAt: '2026-12-01T00:00:00.000Z',
+          recordedBy: 'someone',
+        },
+      };
+      const rows = [
+        {
+          id: ownId,
+          organizationId: testIds.organization,
+          projectId: testIds.project,
+          config,
+        },
+        {
+          id: foreignId,
+          organizationId: 'other-org',
+          projectId: 'other-project',
+          config,
+        },
+      ];
+      (mockPrisma.db as any).service = {
+        findMany: jest.fn(({ where }: any) =>
+          Promise.resolve(
+            rows.filter(
+              (row) =>
+                where.id.in.includes(row.id) &&
+                row.organizationId === where.organizationId &&
+                row.projectId === where.projectId,
+            ),
+          ),
+        ),
+      };
+
+      const result = await service.getServiceTesting(
+        testIds.organization,
+        testIds.project,
+        [ownId, foreignId],
+      );
+
+      expect(Object.keys(result)).toEqual([ownId]);
     });
   });
 });

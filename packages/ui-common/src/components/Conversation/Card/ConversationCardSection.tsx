@@ -13,9 +13,13 @@ export const ConversationCardSection: React.FC<
   <Box data-testid="conversation-card-section">
     <Typography
       component="div"
+      // Report frames resize body and caption text, overriding sx font sizes.
+      variant="overline"
       data-testid="conversation-card-section-label"
       sx={{
-        fontSize: 11,
+        display: "block",
+        fontSize: "0.7rem",
+        lineHeight: 1.5,
         textTransform: "uppercase",
         letterSpacing: "0.08em",
         color: "text.secondary",

@@ -302,8 +302,8 @@
     }
   },
   "triage": {
-    "open": "Organizar elementos abiertos",
-    "title": "Organizar elementos abiertos",
+    "open": "Limpieza de elementos abiertos",
+    "title": "Limpieza de elementos abiertos",
     "runAgain": "Ejecutar de nuevo",
     "apply": "Aplicar",
     "applyAll": "Aplicar seleccionados",
@@ -313,8 +313,8 @@
     "sessionError": "No se puede abrir la sesión.",
     "conversationError": "La conversación no está disponible.",
     "sessionCouldNotOpen": "No se pudo abrir la sesión",
-    "opening": "Abriendo la organización…",
-    "close": "Cerrar organización",
+    "opening": "Abriendo la limpieza…",
+    "close": "Cerrar limpieza",
     "applyWithConfirmation": "Aplicar…",
     "applyNote": "Cada sugerencia se aplica de forma independiente. La conversión te pide confirmar su nombre y una fecha opcional.",
     "kind": {
@@ -349,18 +349,27 @@
       "tracks": "Sigue el trabajo en curso en un objetivo"
     },
     "run": "Ejecutar",
-    "discard": {
-      "message": "Cerrar la organización descartará estos resultados. No podrás volver a ellos. Los cambios que ya aplicaste se mantendrán.",
-      "keep": "Seguir revisando",
-      "confirm": "Descartar y cerrar"
-    },
     "cancel": {
-      "message": "La organización sigue en curso. Cerrar cancelará esta ejecución y no podrás volver a ella. Los cambios que ya aplicaste se mantendrán.",
-      "keep": "Seguir ejecutando",
-      "confirm": "Cancelar y cerrar",
       "stopping": "Cancelando la ejecución…",
       "failed": "No se pudo cancelar la ejecución",
       "retry": "Reintentar"
+    },
+    "closeWarning": {
+      "message": "Esta sesión se cerrará y no se podrá recuperar. Puedes iniciar una sesión nueva en cualquier momento",
+      "cancel": "Cancelar",
+      "confirm": "Cerrar"
     }
+  },
+  "transcriptSharing": {
+    "menuGroup": "Proyecto",
+    "menuItem": "Conversaciones",
+    "description": "Las transcripciones de tus conversaciones son privadas a menos que las compartas.",
+    "label": "Hacer visibles las transcripciones de mis nuevas conversaciones para los miembros del proyecto",
+    "note": "Se aplica solo a este proyecto. Las conversaciones que ya has iniciado no cambian.",
+    "loading": "Cargando tu ajuste",
+    "loadError": "No se pudo cargar tu ajuste.",
+    "retry": "Reintentar",
+    "saveError": "Tu cambio no se guardó. Inténtalo de nuevo.",
+    "conflict": "Tu cambio no se guardó porque este ajuste se modificó en otro lugar. Revísalo e inténtalo de nuevo."
   }
 }

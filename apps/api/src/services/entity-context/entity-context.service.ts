@@ -30,6 +30,7 @@ import {
   readCanonicalFeatureRequirementsContent,
   readFeatureRequirementsSection,
 } from '../tasks/feature-requirements-reader';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { withApiSpan } from '../../telemetry/api-tracing';
 import type { OrganizationId, ProjectId, TaskId } from 'src/types';
@@ -46,10 +47,7 @@ import {
   type ConversationSeedKind,
 } from './conversation-seed-context';
 import type { ProposalWithApprovals } from 'src/services/proposal/proposal.types';
-import {
-  GOAL_TRACKS_TOOL_NAMES,
-  PROPOSAL_TOOL_NAMES,
-} from 'src/mcp/tools/proposal-tool-names';
+import { PROPOSAL_TOOL_NAMES } from 'src/mcp/tools/proposal-tool-names';
 import { EntityType as EntityTypeEnum } from '@hey-hey/contracts/api/models';
 import { GraphsClientService } from 'src/services/graphs-client.service';
 import {
@@ -65,6 +63,7 @@ import {
   groupFeatureHierarchy,
   groupRelatedEntities,
 } from './related-entity-grouping';
+import { isPlatformManagedEdgeType } from '../graphs/platform-managed-edges';
 import {
   AGENT_EDGE_LABELS,
   graphRelationshipToAgentEdge,
@@ -80,6 +79,8 @@ import type { EntityContextDto } from '@hey-hey/contracts/api/models';
 import type { FullEntityContextDto } from '@hey-hey/contracts/api/models';
 import type { EntityContentDto } from '@hey-hey/contracts/api/models';
 import type { ContextRelatedEntityDto } from '@hey-hey/contracts/api/models';
+import type { ServiceTestingRead } from '@hey-hey/contracts/api/models';
+import { readServiceConfig, toTestingRead } from '../service/service-config';
 import type { RelatedEntityViaDto } from '@hey-hey/contracts/api/models';
 import type { PlanContextDto } from '@hey-hey/contracts/api/models';
 import type { PlanContextEntryDto } from '@hey-hey/contracts/api/models';
@@ -212,6 +213,9 @@ const GET_EDGES_EDGE_TYPES = [
   'LOOP',
   'INFLUENCES',
   'PROPOSED_TOGETHER',
+  'CHECKS',
+  'TESTED_BY',
+  'TRACKS',
 ] as const;
 
 export type GetEdgesEdgeType = (typeof GET_EDGES_EDGE_TYPES)[number];
@@ -246,6 +250,8 @@ export interface EntityEdgeDto {
   otherEndpoint: EdgeEndpointDto;
   createdAt: string;
   reasonType?: string;
+  edgeId?: string;
+  reasoning?: string;
 }
 
 const TASK = EntityTypeEnum.Task;
@@ -296,6 +302,40 @@ interface BuildPlanPivotsResult {
   planPivotEntityIds: Set<string>;
   planResidentFeatureSeedId: string | null;
 }
+
+const PLAN_ANCESTRY_ROW_SELECT = {
+  id: true,
+  name: true,
+  status: true,
+  type: true,
+  parentTaskId: true,
+} as const;
+
+/** A Task with its parent and grandparent: enough to see a stage and its Plan. */
+const PLAN_ANCESTRY_SELECT = {
+  ...PLAN_ANCESTRY_ROW_SELECT,
+  parentTask: {
+    select: {
+      ...PLAN_ANCESTRY_ROW_SELECT,
+      parentTask: { select: PLAN_ANCESTRY_ROW_SELECT },
+    },
+  },
+} as const;
+
+type PlanAncestryNode = Prisma.TaskGetPayload<{
+  select: typeof PLAN_ANCESTRY_SELECT;
+}>;
+type PlanAncestryRow = Prisma.TaskGetPayload<{
+  select: typeof PLAN_ANCESTRY_ROW_SELECT;
+}>;
+
+interface PlanStageAncestry {
+  stage: PlanAncestryRow;
+  plan: PlanAncestryRow;
+}
+
+/** Bounds the subtask walk against cyclic or pathologically deep parent chains. */
+const MAX_PLAN_WORK_NESTING = 50;
 
 /**
  * The TASK row already authorized for this request (org-scoped, unarchived,
@@ -424,7 +464,8 @@ const MCP_TOOLS_BY_ENTITY_TYPE: Partial<
 > = {
   TASK: [
     {
-      toolName: GOAL_TRACKS_TOOL_NAMES.ATTACH_TO_GOAL,
+      // The app's menu action name; no MCP tool has it.
+      toolName: 'attach_to_goal',
       targetEntityType: TASK,
       label: 'Add to Goal...',
       description: 'Attach this task to a goal',
@@ -1278,6 +1319,7 @@ export class EntityContextService {
     projectId: ProjectId,
     seeds: GetEdgesSeed[],
     userToken: string | null,
+    filterByEdgeType?: typeof RelationshipType.TestedBy,
   ): Promise<Record<string, EntityEdgeDto[]>> {
     this.logger.log('getEdges called', {
       organizationId,
@@ -1306,12 +1348,16 @@ export class EntityContextService {
     const pageSize = 100;
     const request: IncidentEdgesRequest = {
       seedEntityIds: seeds.map((s) => s.entityId),
-      relationshipTypes: [
-        ...AGENT_EDGE_LABELS,
-        'AGENT_LINKED',
-        'INFLUENCES',
-        'PROPOSED_TOGETHER',
-      ],
+      relationshipTypes: filterByEdgeType
+        ? [filterByEdgeType]
+        : [
+            ...AGENT_EDGE_LABELS,
+            'AGENT_LINKED',
+            'INFLUENCES',
+            'PROPOSED_TOGETHER',
+            RelationshipType.Checks,
+            RelationshipType.Tracks,
+          ],
     };
 
     let response: Awaited<ReturnType<GraphsClientService['readIncidentEdges']>>;
@@ -1327,11 +1373,14 @@ export class EntityContextService {
         seedCount: seeds.length,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (filterByEdgeType) {
+        throw error;
+      }
       return Object.fromEntries(buckets);
     }
 
     for (const group of response.groups) {
-      if (group.neighborTotal > pageSize) {
+      if (!filterByEdgeType && group.neighborTotal > pageSize) {
         this.logger.warn('getEdges: edges may be truncated', {
           seedEntityId: group.seedEntityId,
           neighborTotal: group.neighborTotal,
@@ -1371,6 +1420,9 @@ export class EntityContextService {
         let edgeType: GetEdgesEdgeType;
         let createdAt: string;
         let reasonType: string | undefined;
+        let linkDetails:
+          | Pick<EntityEdgeDto, 'edgeId' | 'reasoning'>
+          | undefined;
 
         if (relationship.type === RelationshipType.Influences) {
           // INFLUENCES is typed at the relationship level and carries a
@@ -1398,6 +1450,11 @@ export class EntityContextService {
           if (!isGetEdgesEdgeType(edge.type)) continue;
           edgeType = edge.type;
           createdAt = edge.createdAt;
+          if (edge.type === 'TESTED_BY') {
+            linkDetails = { edgeId: edge.id, reasoning: edge.reasoning };
+          } else if (edge.type === 'TRACKS') {
+            linkDetails = { edgeId: edge.id };
+          }
         }
 
         const info = nodeInfoById.get(otherEntityId);
@@ -1416,6 +1473,7 @@ export class EntityContextService {
             ...(info.taskType !== undefined ? { taskType: info.taskType } : {}),
           },
           createdAt,
+          ...linkDetails,
           ...(reasonType !== undefined ? { reasonType } : {}),
         });
       }
@@ -2548,21 +2606,7 @@ export class EntityContextService {
 
     const task = await this.prisma.db.task.findUnique({
       where: { id: entityId },
-      select: {
-        id: true,
-        type: true,
-        parentTaskId: true,
-        parentTask: {
-          select: {
-            id: true,
-            type: true,
-            parentTaskId: true,
-            parentTask: {
-              select: { id: true, type: true, parentTaskId: true },
-            },
-          },
-        },
-      },
+      select: PLAN_ANCESTRY_SELECT,
     });
     if (!task) return empty;
 
@@ -2606,14 +2650,9 @@ export class EntityContextService {
       };
     }
 
-    if (
-      isPlanStageWorkType(task.type) &&
-      task.parentTask?.type === 'PLAN_STAGE' &&
-      task.parentTask.parentTask?.type === 'PLAN'
-    ) {
-      const stage = task.parentTask;
-      const plan = stage.parentTask;
-      if (!plan || plan.type !== 'PLAN') return empty;
+    const ancestry = await this.findPlanStageAncestry(task);
+    if (ancestry) {
+      const { stage, plan } = ancestry;
       const planPivotEntityIds = includeNeighborhoodPivots
         ? await loadStageIds(plan.id)
         : new Set<string>();
@@ -2774,13 +2813,9 @@ export class EntityContextService {
         };
       }
 
-      if (
-        task?.type != null &&
-        isPlanStageWorkType(task.type) &&
-        task.parentTask?.type === 'PLAN_STAGE' &&
-        task.parentTask.parentTask?.type === 'PLAN'
-      ) {
-        const plan = task.parentTask.parentTask;
+      const ancestry = await this.findPlanStageAncestry(task);
+      if (task && ancestry) {
+        const { stage, plan } = ancestry;
         const siblingRows = await this.prisma.db.task.findMany({
           where: {
             parentTaskId: plan.id,
@@ -2799,23 +2834,49 @@ export class EntityContextService {
           this.planDependencies,
           task.organizationId,
           task.projectId,
-          siblingRows.filter((stage) => stage.type === 'PLAN_STAGE'),
+          siblingRows.filter((row) => row.type === 'PLAN_STAGE'),
         );
         return {
           planContext: {
             parentPlan: canonicalTaskEntry({ ...plan, type: 'PLAN' }),
-            parentStage: canonicalTaskEntry({
-              ...task.parentTask,
-              type: 'PLAN_STAGE',
-            }),
-            siblingStages: stages.map((stage) =>
-              canonicalTaskEntry({ ...stage, type: 'PLAN_STAGE' }),
+            parentStage: canonicalTaskEntry({ ...stage, type: 'PLAN_STAGE' }),
+            siblingStages: stages.map((sibling) =>
+              canonicalTaskEntry({ ...sibling, type: 'PLAN_STAGE' }),
             ),
           },
           planResidentFeatureSeedId: plan.parentTaskId,
         };
       }
     }
+    return null;
+  }
+
+  /**
+   * The Plan stage a Standard Task or Bug belongs to, directly or through
+   * parent Tasks and Bugs (a subtask of a stage's task). Null when the walk
+   * reaches anything other than a stage under a Plan.
+   */
+  private async findPlanStageAncestry(
+    task: PlanAncestryNode | null,
+  ): Promise<PlanStageAncestry | null> {
+    let node = task;
+    for (let depth = 0; node && depth < MAX_PLAN_WORK_NESTING; depth += 1) {
+      const parent = node.parentTask;
+      if (!isPlanStageWorkType(node.type) || !parent) {
+        return null;
+      }
+
+      if (parent.type === 'PLAN_STAGE') {
+        const plan = parent.parentTask;
+        return plan?.type === 'PLAN' ? { stage: parent, plan } : null;
+      }
+
+      node = await this.prisma.db.task.findUnique({
+        where: { id: parent.id },
+        select: PLAN_ANCESTRY_SELECT,
+      });
+    }
+
     return null;
   }
 
@@ -2839,7 +2900,11 @@ export class EntityContextService {
     const pageSize = 100;
     const request: IncidentEdgesRequest = {
       seedEntityIds: [seedEntityId],
-      relationshipTypes: [...AGENT_EDGE_LABELS, 'AGENT_LINKED'],
+      relationshipTypes: [
+        ...AGENT_EDGE_LABELS,
+        'AGENT_LINKED',
+        RelationshipType.Checks,
+      ],
     };
 
     try {
@@ -3074,7 +3139,69 @@ export class EntityContextService {
       relatedEntries.push(entry);
     }
 
+    await this.attachServiceTesting(organizationId, projectId, relatedEntries);
+
     return { relatedEntities: relatedEntries, agentSessions };
+  }
+
+  /**
+   * Reads the testing choice (with its date) for the given Services of one
+   * organization and project, in one query. Services outside that scope are
+   * ignored. A Service with no choice is absent from the result; one whose
+   * stored choice cannot be read maps to `{ unreadable: true }`. Never throws
+   * for bad stored data, so it cannot break the read it rides on.
+   */
+  async getServiceTesting(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    serviceIds: readonly string[],
+  ): Promise<Record<string, ServiceTestingRead>> {
+    const ids = [...new Set(serviceIds)];
+    if (ids.length === 0) {
+      return {};
+    }
+
+    const rows = await this.prisma.db.service.findMany({
+      where: { id: { in: ids }, organizationId, projectId },
+      select: { id: true, config: true },
+    });
+
+    const result: Record<string, ServiceTestingRead> = {};
+    for (const row of rows) {
+      const testing = toTestingRead(readServiceConfig(row.id, row.config));
+      if (testing) {
+        result[row.id] = testing;
+      }
+    }
+    return result;
+  }
+
+  private async attachServiceTesting(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    entries: ContextRelatedEntityDto[],
+  ): Promise<void> {
+    const services = entries.filter((entry) => entry.entityType === 'SERVICE');
+    if (services.length === 0) {
+      return;
+    }
+
+    try {
+      const testing = await this.getServiceTesting(
+        organizationId,
+        projectId,
+        services.map((entry) => entry.entityId),
+      );
+      for (const entry of services) {
+        if (testing[entry.entityId]) {
+          entry.testing = testing[entry.entityId];
+        }
+      }
+    } catch (error) {
+      this.logger.warn('Failed to read Service testing choices', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private async orderAttachedAgentSessions(
@@ -3145,7 +3272,7 @@ export class EntityContextService {
         continue;
       }
 
-      if (otherEntityId === seedEntityId) continue;
+      if (otherEntityId === seedEntityId && edge.type !== 'TESTED_BY') continue;
       if (featureIds.has(otherEntityId)) continue;
       if (planPivotEntityIds.has(otherEntityId)) continue;
 
@@ -3163,7 +3290,7 @@ export class EntityContextService {
         entityType: info.entityType,
         displayName: info.displayName,
         relationship,
-        source: 'agent',
+        source: isPlatformManagedEdgeType(edge.type) ? 'system' : 'agent',
         reasoning: edge.reasoning,
       };
       if (info.status !== undefined) entry.status = info.status;

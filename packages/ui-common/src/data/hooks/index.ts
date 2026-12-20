@@ -334,6 +334,7 @@ export {
 } from "./useProjectReportRequestStatus";
 export { useReport } from "./useReport";
 export { useReports } from "./useReports";
+export { useReportHistory } from "./useReportHistory";
 export {
   useEvalAttemptOutput,
   useEvalHumanReviews,
@@ -412,6 +413,8 @@ export {
   useTrackingTargetWorkItemTypes,
   useWorkItemStatusVocabularies,
   useWorkItemTypeByKey,
+  useWorkItemTypeDefinitions,
+  useWorkItemTypeListing,
   useWorkItemTypeRelationshipIndex,
   useWorkItemTypes,
   useWorkItemTypeTrackingEligibility,
@@ -819,6 +822,9 @@ export type {
   UseWorkItemTypesOptions,
   UseWorkItemTypesReturn,
   UseWorkItemTypeByKeyReturn,
+  UseWorkItemTypeDefinitionsOptions,
+  UseWorkItemTypeDefinitionsReturn,
+  UseWorkItemTypeListingReturn,
 } from "./useWorkItemTypes";
 export type {
   CreateWorkItemTypeVariables,
@@ -927,9 +933,11 @@ export {
 export { useCancelProposalFuture } from "./useCancelProposalFuture";
 
 export { useProjectApprovalPolicy } from "./useProjectApprovalPolicy";
+export { usePersonalProjectSetting } from "./usePersonalProjectSetting";
 
 export { useEvalSessionStatuses } from "./useEvalSessionStatuses";
 
 export { useOpenItemSessionRename } from "./useOpenItemSessionRename";
 
 export { useDiagramElementReferences } from "./useDiagramElementReferences";
+export * from "./useTestRunFreshness";

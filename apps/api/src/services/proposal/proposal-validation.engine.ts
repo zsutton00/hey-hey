@@ -53,6 +53,7 @@ import type {
 } from '@hey-hey/contracts/api/models';
 import type { OrganizationId, ProjectId, TaskId } from 'src/types';
 import { featureTagSchema } from 'src/types/feature-tag.types';
+import { isTaskMonitorExecutionPlan } from '../tasks/task-monitor-execution-definition.validator';
 import type {
   ProposalValidationIssue,
   ProposalValidationResult,
@@ -85,6 +86,12 @@ import {
   formatWorkItemStatusNotAllowedMessage,
   isOrdinaryStatusAssignmentAllowed,
 } from '../tasks/work-item-status-policy';
+import {
+  proposedTestSuiteCapacityIssue,
+  testSuiteCapacityIssue,
+  TEST_SUITE_FULL,
+  TestSuiteFullException,
+} from '../tasks/test-suite';
 import { WorkItemParentageValidator } from '../tasks/work-item-parentage-validator.service';
 import {
   validateWorkItemConfigForType,
@@ -211,7 +218,11 @@ const proposalEdgeDeclarationSchema: z.ZodType<ProposalEdgeDeclaration> = z
   });
 
 type TaskParentageCheckIssue = {
-  code: 'entity_not_found' | 'invalid_placement' | 'unrecognized_type';
+  code:
+    | 'entity_not_found'
+    | 'invalid_placement'
+    | 'unrecognized_type'
+    | typeof TEST_SUITE_FULL;
   reason: string;
   suggestion?: string;
 };
@@ -337,6 +348,11 @@ const updateTaskUpdatesSchema = z
     type: workItemTypeFieldSchema.optional(),
     tag: featureTagSchema.optional(),
     requirementOps: z.array(featureRequirementOperationSchema).optional(),
+    expectedMonitorExecutionPlan: z
+      .custom<
+        NonNullable<UpdateTaskDto['expectedMonitorExecutionPlan']>
+      >(isTaskMonitorExecutionPlan)
+      .optional(),
     sectionUpdateSource: z.enum(['USER', 'AGENT_SUGGESTED']).optional(),
     serviceIds: z.array(z.string().uuid()).optional(),
   })
@@ -1371,6 +1387,10 @@ export class ProposalValidationEngine {
     }
 
     const errors = results.flatMap((result) => result.errors);
+    const capacityIssue = errors.find(({ code }) => code === TEST_SUITE_FULL);
+    if (capacityIssue) {
+      throw new TestSuiteFullException(capacityIssue, errors);
+    }
     if (errors.length > 0) {
       throw new BadRequestException({
         message: 'Proposal authoring validation failed',
@@ -1819,6 +1839,14 @@ export class ProposalValidationEngine {
           ),
         });
       }
+      const capacityIssue = await proposedTestSuiteCapacityIssue(
+        { db, registry: this.workItemTypeRegistry, organizationId, projectId },
+        parsed.data.operations,
+      );
+      if (capacityIssue) {
+        throw new TestSuiteFullException(capacityIssue);
+      }
+
       const projection = await this.workItemChangeSetProjector.project({
         organizationId,
         projectId,
@@ -1855,6 +1883,10 @@ export class ProposalValidationEngine {
           )
         : [];
     const errors = [...structuralIssues, ...referentialIssues];
+    const capacityIssue = errors.find(({ code }) => code === TEST_SUITE_FULL);
+    if (capacityIssue) {
+      throw new TestSuiteFullException(capacityIssue, errors);
+    }
     if (errors.length > 0) {
       throw new BadRequestException({
         message:
@@ -1967,7 +1999,9 @@ export class ProposalValidationEngine {
     }
 
     let childType: string;
-    let currentTask: { type: string; parentTaskId: string | null } | undefined;
+    let currentTask:
+      | { type: string; parentTaskId: string | null; status: string }
+      | undefined;
     if (dto.action === 'CREATE') {
       if (typeof updates.type !== 'string') {
         throw new Error(
@@ -1983,7 +2017,7 @@ export class ProposalValidationEngine {
           projectId,
           archivedAt: null,
         },
-        select: { type: true, parentTaskId: true },
+        select: { type: true, parentTaskId: true, status: true },
       });
       if (!currentTask) {
         return { issue: null };
@@ -1999,17 +2033,43 @@ export class ProposalValidationEngine {
         parentType,
         projectId,
       });
+      const capacityIssue =
+        !violation &&
+        parentType === WORK_ITEM_TYPE_KEYS.Test &&
+        typeof parentTaskId === 'string'
+          ? await testSuiteCapacityIssue(
+              {
+                db,
+                registry: this.workItemTypeRegistry,
+                organizationId,
+                projectId,
+              },
+              {
+                childType,
+                childStatus:
+                  updates.status === WorkStatus.Archived
+                    ? WorkStatus.Archived
+                    : currentTask?.status,
+                parentId: parentTaskId,
+                previousParentId: currentTask?.parentTaskId,
+                field: 'updates.parentTaskId',
+                operation: dto.action,
+              },
+            )
+          : undefined;
       return {
-        issue: violation
-          ? {
-              code: 'invalid_placement',
-              reason: violation.reason,
-              suggestion:
-                violation.code === 'parent_required'
-                  ? `Provide a structural parent permitted for ${childType} by the configured work-item type definitions.`
-                  : 'Choose a structural placement permitted by the configured work-item type definitions.',
-            }
-          : null,
+        issue: capacityIssue
+          ? { code: TEST_SUITE_FULL, reason: capacityIssue.reason }
+          : violation
+            ? {
+                code: 'invalid_placement',
+                reason: violation.reason,
+                suggestion:
+                  violation.code === 'parent_required'
+                    ? `Provide a structural parent permitted for ${childType} by the configured work-item type definitions.`
+                    : 'Choose a structural placement permitted by the configured work-item type definitions.',
+              }
+            : null,
         childType,
         currentParentTaskId: currentTask?.parentTaskId ?? null,
       };

@@ -154,6 +154,7 @@ export function buildTaskPageFixture(
   const taskId = task.id;
 
   const base: TaskPageViewProps = {
+    newChildSectionSelection: { status: "unavailable", reason: "missing-type" },
     organizationId,
     projectId,
     initiativeId: DEMO_INITIATIVE_ID,
@@ -163,9 +164,9 @@ export function buildTaskPageFixture(
     parent: null,
     children: [],
     project: syntheticProject(organizationId, projectId),
-    taskWithServiceRelations: null,
     taskServiceIds: [],
     workItemTypeDefinition: taskTypeDefinition,
+    isBuiltInTest: false,
     workItemSectionSelection: {
       status: "resolved",
       typeKey: taskTypeDefinition.key,

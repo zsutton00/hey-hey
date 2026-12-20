@@ -1,11 +1,14 @@
 import type {
   TaskResponseDto,
-  WorkItemTypeDefinitionDto,
+  WorkItemTypeListingDefinitionDto,
+  WorkItemTypeListingDto,
 } from "@hey-hey/contracts/api";
 import { WorkStatus } from "@hey-hey/contracts/api";
 import { useWorkItems } from "@hey-hey/ui-common/data";
+import { isBuiltInTestType } from "@hey-hey/ui-common/utils";
 import React, { useEffect } from "react";
 import { ExplorerFeatureQuery } from "./ExplorerFeatureQuery";
+import { ExplorerTestQuery } from "./ExplorerTestQuery";
 import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
 
 export type ExplorerWorkItemQueryState = {
@@ -18,6 +21,7 @@ export type ExplorerWorkItemQueryState = {
       | "status"
       | "priority"
       | "childCounts"
+      | "isTestSuite"
       | "parentTaskId"
       | "updatedAt"
       | "createdAt"
@@ -30,7 +34,8 @@ export type ExplorerWorkItemQueryState = {
 export interface ExplorerWorkItemQueryProps {
   organizationId: string;
   projectId: string;
-  definition: WorkItemTypeDefinitionDto;
+  definition: WorkItemTypeListingDefinitionDto;
+  effectiveSource: WorkItemTypeListingDto["effectiveSource"];
   enabled: boolean;
   onStateChange: (typeKey: string, state: ExplorerWorkItemQueryState) => void;
 }
@@ -67,6 +72,7 @@ const OtherWorkItemQuery: React.FC<ExplorerWorkItemQueryProps> = ({
       ...getTypeSpecificFilters(definition.key),
       enabled,
       taskType: definition.key,
+      includeTrackedEntities: false,
       websocketsEnabled: false,
     },
   );
@@ -84,9 +90,14 @@ const OtherWorkItemQuery: React.FC<ExplorerWorkItemQueryProps> = ({
 
 export const ExplorerWorkItemQuery: React.FC<ExplorerWorkItemQueryProps> = (
   props,
-) =>
-  props.definition.key === WORK_ITEM_TYPE_KEYS.Feature ? (
-    <ExplorerFeatureQuery {...props} />
-  ) : (
-    <OtherWorkItemQuery {...props} />
-  );
+) => {
+  if (props.definition.key === WORK_ITEM_TYPE_KEYS.Feature) {
+    return <ExplorerFeatureQuery {...props} />;
+  }
+
+  if (isBuiltInTestType(props.definition.key, props.effectiveSource)) {
+    return <ExplorerTestQuery {...props} />;
+  }
+
+  return <OtherWorkItemQuery {...props} />;
+};

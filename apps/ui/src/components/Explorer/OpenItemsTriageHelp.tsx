@@ -92,7 +92,7 @@ export function OpenItemsTriageHelp({
             {t("triage.help.machinesUnavailable", {
               cause: machinesError.message,
               defaultValue:
-                "Your machines could not be loaded, so triage cannot start. {{cause}}",
+                "Your machines could not be loaded, so cleanup cannot start. {{cause}}",
             })}
           </Alert>
         ) : (

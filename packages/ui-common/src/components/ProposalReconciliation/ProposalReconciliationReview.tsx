@@ -41,7 +41,7 @@ import { useInvalidateProposalReview } from "../../data/hooks/useInvalidatePropo
 import { isFutureProposal } from "../ProposalDispatchers/futureAsUpdate";
 import { ManualReconciliationEditor } from "./ManualReconciliationEditor";
 import { AgentFixConfirmDialog } from "./AgentFixConfirmDialog";
-import { useWorkItemTypes } from "../../data/hooks/useWorkItemTypes";
+import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { ReconciliationFieldComparison } from "./ReconciliationFieldComparison";
 import {
   reconciliationFieldLabel,
@@ -72,7 +72,7 @@ function CleanMergeNotice({
   state: ProposalReconciliationState;
 }) {
   const paths = usePathService();
-  const registry = useWorkItemTypes(proposal.organizationId, {
+  const registry = useWorkItemTypeDefinitions(proposal.organizationId, {
     projectId: proposal.projectId,
   });
   const type = state.currentBases.find(
@@ -167,9 +167,19 @@ export const ProposalReconciliationContext = createContext<{
   submit: () => void;
 } | null>(null);
 
+const hasNothingToReconcile = (proposal: ProposalResponseDto): boolean =>
+  (isFutureProposal(proposal) && proposal.updates.operation === "CANCEL") ||
+  (proposal.status === ProposalStatus.Approved &&
+    (proposal.action !== "VERSIONED_UPDATE" ||
+      proposal.reviewedFuture?.outcome !== "STAGED")) ||
+  proposal.status === ProposalStatus.Rejected;
+
 /**
  * Out-of-date review shared by standalone, grouped and future proposal surfaces.
  * Decided proposals have nothing to reconcile and render their children alone.
+ * The choice is made once per mount: a proposal decided while shown keeps its
+ * wrapper, so the card (and the action area the reader clicked) is not
+ * remounted when the live proposal record turns approved or rejected.
  */
 export function ProposalReconciliationReview(props: {
   proposal: ProposalResponseDto;
@@ -178,15 +188,13 @@ export function ProposalReconciliationReview(props: {
   onApply: (request: ProposalApprovalRequest) => void;
   children: React.ReactNode;
 }) {
-  if (
-    (isFutureProposal(props.proposal) &&
-      props.proposal.updates.operation === "CANCEL") ||
-    (props.proposal.status === ProposalStatus.Approved &&
-      (props.proposal.action !== "VERSIONED_UPDATE" ||
-        props.proposal.reviewedFuture?.outcome !== "STAGED")) ||
-    props.proposal.status === ProposalStatus.Rejected
-  )
+  const [decidedWhenShown] = useState(() =>
+    hasNothingToReconcile(props.proposal),
+  );
+  if (decidedWhenShown) {
     return <>{props.children}</>;
+  }
+
   return <PendingProposalReconciliationReview {...props} />;
 }
 
@@ -261,7 +269,12 @@ function PendingProposalReconciliationReview({
     proposal.projectId,
     proposal.action,
   ]);
+  const decided = hasNothingToReconcile(proposal);
   useEffect(() => {
+    if (decided) {
+      return;
+    }
+
     void refresh();
     const unsubscribe = subscribeProposalReconciliation(
       proposal.id,
@@ -271,7 +284,7 @@ function PendingProposalReconciliationReview({
       ++requestSequence.current;
       unsubscribe();
     };
-  }, [refresh, proposal.id, proposal.updatedAt]);
+  }, [decided, refresh, proposal.id, proposal.updatedAt]);
   const requiresReconciliation =
     state?.status === "RECONCILIATION_REQUIRED" ||
     state?.status === "AGENT_FIX_REQUIRED";
@@ -328,6 +341,15 @@ function PendingProposalReconciliationReview({
     }
   };
   const threeWay = !!state && requiresReconciliation;
+  const itemMergePanel =
+    agentRequest?.payload.promptType === "proposal_item_merge";
+  // Leaving the editor drops its Ask agent requests, so their conversation closes with it.
+  const closeManualEditor = () => {
+    setManualState(null);
+    if (itemMergePanel) {
+      setAgentRequest(null);
+    }
+  };
   const resolve = {
     onEdit: () => setManualState(state),
     onAgentFix: () => setAgentFixOpen(true),
@@ -352,9 +374,14 @@ function PendingProposalReconciliationReview({
         <Stepper
           activeStep={approvalDisabled ? 0 : 1}
           data-testid="proposal-reconciliation-stages"
+          sx={{
+            "& .MuiStepIcon-root.Mui-completed": { color: "success.main" },
+          }}
         >
           <Step>
-            <StepLabel>Resolve conflict</StepLabel>
+            <StepLabel>
+              {approvalDisabled ? "Resolve conflict" : "Conflict resolved"}
+            </StepLabel>
           </Step>
           <Step>
             <StepLabel>Apply</StepLabel>
@@ -376,7 +403,8 @@ function PendingProposalReconciliationReview({
               state={manualState}
               busy={busy}
               error={error}
-              onClose={() => setManualState(null)}
+              onClose={closeManualEditor}
+              onShowConversation={setAgentRequest}
               onSave={(result) => {
                 setBusy(true);
                 setError(null);
@@ -395,7 +423,7 @@ function PendingProposalReconciliationReview({
                   .then(async (response) => {
                     setState(response.data.data);
                     setSaved(true);
-                    setManualState(null);
+                    closeManualEditor();
                     void invalidateReview(
                       proposal.organizationId,
                       proposal.projectId,
@@ -497,8 +525,9 @@ function PendingProposalReconciliationReview({
                   ) : null}
                   <Stack spacing={1}>
                     <Typography variant="body2">
-                      <strong>Choose sections:</strong> Pick the live content or
-                      the proposal for each item, and edit any item yourself.
+                      <strong>Choose sections:</strong> Compare the current
+                      version and the proposal for each item and pick one, or
+                      merge them yourself or with an agent.
                     </Typography>
                     <Typography variant="body2">
                       <strong>Work with agent:</strong> Opens an agent
@@ -582,7 +611,9 @@ function PendingProposalReconciliationReview({
               justifyContent="space-between"
               alignItems="center"
             >
-              <Typography variant="subtitle2">Work with agent</Typography>
+              <Typography variant="subtitle2">
+                {itemMergePanel ? "Ask agent" : "Work with agent"}
+              </Typography>
               <Button onClick={() => setAgentRequest(null)}>
                 Close conversation
               </Button>

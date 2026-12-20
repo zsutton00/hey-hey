@@ -271,7 +271,7 @@ const mixedReasonsPayload: FeatureSyncDecisionReportPayloadV2 = {
 const storyInteraction = {
   conversationId: "story-conversation",
   disabled: false,
-  parentMessageId: "story-message",
+  allNoChangeFinishesReview: false,
   submit: () => undefined,
 };
 

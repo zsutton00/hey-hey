@@ -1,0 +1,871 @@
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TestRunProgressStore, type FinishedTestRun } from './test-run-progress';
+import { buildPlatformSystemPrompt } from '../prompts/common';
+import { sessionPromptDeclarationsOf } from '../prompts/platform-prompt-context';
+import { resolveMcpToolNames } from '../mcp-server-config';
+import { readPreparedTest, testRunnerHandler } from './test-runner.handler';
+import { CreateReportTool } from '../submission-tools/create-report-tool';
+import { makeCreateReportProxy } from '../submission-tools/create-report-proxy.test-support';
+import { AxiosHeaders } from 'axios';
+import { createTestOAuthClient } from '../../auth/oauth-client.test-support';
+import { MessagePoster } from '../../run/message-poster';
+import type { MessagePosterApiClient } from '../../run/types';
+import { createTestRun, createTestSession } from '../../run/run.test-support';
+import { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
+import { PendingQuestionStore } from '../../run/pending-question-store';
+import { Turn } from '../../turn/turn';
+import { NOOP_LOGGER } from '../../server/logger';
+import type { RunCreatePayloadTestRunner } from '@hey-hey/contracts/agent-bridge';
+import type { RequirementTestSetupPayload } from '@hey-hey/contracts/api/models';
+import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
+
+import { buildTestRunReports } from './test-runner-result';
+
+const test = {
+  testId: 'baa5a4ad-2782-4a1c-b789-353d8de84f71',
+  testVersion: '2026-11-24T20:00:00.000Z',
+  requirements: [
+    {
+      featureId: '2e9a947d-5265-4600-ab2c-32f62477da14',
+      requirementId: '457282c2-a227-4d40-a6ab-8cbe0bc239ec',
+    },
+  ],
+  guidance: 'Use the seeded test account.',
+  name: 'Checkout',
+  steps: 'Open the cart. Place the order.',
+  expectedOutcome: 'The confirmation shows an order number.',
+};
+
+const actionTexts = ['Open the cart.', 'Place the order.'] as const;
+const checklist = [
+  { id: 'step-1', text: actionTexts[0] },
+  { id: 'step-2', text: actionTexts[1] },
+  { id: 'expected-outcome', text: test.expectedOutcome },
+];
+const results: FinishedTestRun['results'] = [
+  { checkId: 'step-1', outcome: 'PASSED', detail: 'The cart shows one item.' },
+  { checkId: 'step-2', outcome: 'PASSED', detail: 'The order request completed.' },
+  { checkId: 'expected-outcome', outcome: 'PASSED', detail: 'Order number 123 appeared.' },
+];
+const checkoutRun = {
+  target: 'http://localhost:3000 with Chromium',
+  failureReason: null,
+  evidence: [{ label: 'Checkout trace', url: 'https://example.test/results/checkout.zip' }],
+};
+const finished: FinishedTestRun = { version: 1, test, checklist, results, conclusion: checkoutRun };
+
+describe('Test runner reporting', () => {
+  it('accepts the node only after all checks and the expected outcome pass', () => {
+    const { report, verdict } = buildTestRunReports(finished);
+    expect(report).toMatchObject({
+      testId: test.testId,
+      testVersion: test.testVersion,
+      requirements: test.requirements,
+      guidance: test.guidance,
+      ...checkoutRun,
+      reportType: 'TEST_REPORT',
+      outcome: 'PASSED',
+    });
+    expect(report.steps).toHaveLength(3);
+    expect(verdict).toMatchObject({ nodeId: test.testId, outcome: 'ACCEPTED' });
+  });
+
+  it('keeps the original script revision in the report when reused by a later Test version', () => {
+    const script = {
+      path: 'tests/checkout.spec.ts',
+      commit: 'a'.repeat(40),
+      testVersion: '2026-11-23T12:00:00.000Z',
+    };
+    const { report } = buildTestRunReports({
+      ...finished,
+      conclusion: { ...checkoutRun, script },
+    });
+    expect(report.testVersion).toBe(test.testVersion);
+    for (const value of Object.values(script)) {
+      expect(report.summary).toContain(value);
+    }
+  });
+
+  it('records regeneration and the outstanding review when both the script and checked content changed', () => {
+    const wordingFingerprint =
+      'sha256:' +
+      createHash('sha256')
+        .update(JSON.stringify([test.steps, test.expectedOutcome]))
+        .digest('hex');
+    const run = {
+      ...finished,
+      test: {
+        ...test,
+        regenerate: true,
+        ranAnyway: false,
+        freshness: {
+          wordingFingerprint,
+          revision: 'accepted',
+          changedItems: [{ item: test.requirements[0]!, label: 'Receipt requirement' }],
+          scriptState: 'OLDER' as const,
+          scriptVersion: '2026-11-21T00:00:00.000Z',
+        },
+      },
+      conclusion: {
+        ...checkoutRun,
+        script: {
+          path: 'tests/checkout.spec.ts',
+          commit: 'd'.repeat(40),
+          testVersion: test.testVersion,
+          wordingFingerprint,
+        },
+      },
+    };
+    const { report } = buildTestRunReports(run);
+    expect(report).toMatchObject({
+      outcome: 'PASSED',
+      ranAnyway: false,
+      script: run.conclusion.script,
+    });
+    expect(report.summary).toMatch(/Regenerated.*Receipt requirement/);
+    const mismatched = buildTestRunReports({
+      ...run,
+      conclusion: {
+        ...run.conclusion,
+        script: { ...run.conclusion.script, wordingFingerprint: 'sha256:' + '0'.repeat(64) },
+      },
+    });
+    expect(mismatched.report.outcome).toBe('FAILED');
+    expect(mismatched.report).not.toHaveProperty('script');
+    const wrongVersion = buildTestRunReports({
+      ...run,
+      conclusion: {
+        ...run.conclusion,
+        script: { ...run.conclusion.script, testVersion: '2026-11-20T00:00:00.000Z' },
+      },
+    });
+    expect(wrongVersion.report.outcome).toBe('FAILED');
+    expect(wrongVersion.report).not.toHaveProperty('script');
+    expect(wrongVersion.report.summary).toContain(run.conclusion.script.commit);
+  });
+
+  it('fails a run that passes every action but omits the final assertion', () => {
+    const { report, verdict } = buildTestRunReports({
+      ...finished,
+      results: results.filter(({ checkId }) => checkId !== 'expected-outcome'),
+    });
+    expect(verdict.outcome).toBe('FAILED');
+    expect(verdict.reason).toContain(test.expectedOutcome);
+    expect(report.steps.at(-1)).toMatchObject({ name: test.expectedOutcome, outcome: 'NOT_RUN' });
+  });
+
+  it('names the failed check and cause in both records', () => {
+    const { report, verdict } = buildTestRunReports({
+      ...finished,
+      results: [
+        { checkId: 'step-1', outcome: 'PASSED', detail: 'The cart shows one item.' },
+        { checkId: 'step-2', outcome: 'FAILED', detail: 'The order request timed out.' },
+      ],
+    });
+    expect(report.outcome).toBe('FAILED');
+    expect(verdict).toMatchObject({
+      outcome: 'FAILED',
+      reason: 'Place the order.: The order request timed out.',
+    });
+    expect(report.failureReason).toBe(verdict.reason);
+  });
+});
+
+let storage: string | undefined;
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  if (storage) {
+    await rm(storage, { recursive: true, force: true });
+    storage = undefined;
+  }
+});
+
+it.each([
+  { runResult: 'ACCEPTED', reportOutcome: 'PASSED', observations: results },
+  { runResult: 'FAILED', reportOutcome: 'FAILED', observations: results.slice(0, 2) },
+])(
+  'persists the captured Test and a $runResult verdict through the report tool',
+  async ({ runResult, reportOutcome, observations }) => {
+    storage = await mkdtemp(join(tmpdir(), 'heyhey-test-result-'));
+    vi.stubEnv('HEYHEY_SESSION_DIR', storage);
+    const run = createTestRun({ projectId: 'project', conversationId: 'conversation' });
+    run.session.promptType = 'test_runner';
+    const taskResponse = Response.json({
+      data: {
+        id: test.testId,
+        name: 'Checkout',
+        projectId: run.session.contextMetadata.projectId,
+        updatedAt: test.testVersion,
+        isTestSuite: false,
+        sections: [
+          { key: 'steps', materializedMarkdown: 'Open the cart. Place the order.' },
+          {
+            key: 'expectedOutcome',
+            materializedMarkdown: 'The confirmation shows an order number.',
+          },
+          {
+            key: 'requirements',
+            materializedMarkdown: JSON.stringify({
+              citations: [
+                {
+                  ...test.requirements[0],
+                  snapshot: {
+                    fingerprint: `sha256:${'a'.repeat(64)}`,
+                    takenAt: test.testVersion,
+                  },
+                },
+                {
+                  itemId: '81737435-577b-47c4-ad63-60ad6cae9e2c',
+                  part: 'CONTENT',
+                  snapshot: {
+                    fingerprint: `sha256:${'b'.repeat(64)}`,
+                    takenAt: test.testVersion,
+                  },
+                },
+              ],
+            }),
+          },
+        ],
+      },
+    });
+    const readTest = vi.fn<typeof fetch>().mockResolvedValueOnce(taskResponse.clone());
+    const wordingFingerprint =
+      'sha256:' +
+      createHash('sha256')
+        .update(JSON.stringify([test.steps, test.expectedOutcome]))
+        .digest('hex');
+    readTest.mockResolvedValueOnce(
+      Response.json({
+        data: {
+          revision: 'behind',
+          wordingFingerprint,
+          changedItems: [{ item: test.requirements[0], label: 'Receipt requirement' }],
+          scriptState: 'OLDER',
+          scriptVersion: '2026-11-22T00:00:00.000Z',
+          scriptPath: 'specs/checkout.spec.ts',
+          scriptCommit: 'd'.repeat(40),
+        },
+      }),
+    );
+    const config = {
+      apiBaseUrl: 'https://platform.example.test',
+      fetchImpl: readTest,
+      auth: { getAccessToken: async () => 'token' },
+      logger: NOOP_LOGGER,
+    } as unknown as PromptTypeHandlerDeps;
+    const payload = {
+      promptType: 'test_runner',
+      testRun: { targetItemId: test.testId, guidance: test.guidance },
+    } satisfies RunCreatePayloadTestRunner;
+    await expect(testRunnerHandler.prepare(run.session, payload, config)).rejects.toThrow(
+      'Run anyway',
+    );
+    readTest.mockResolvedValueOnce(taskResponse.clone());
+    readTest.mockResolvedValue(
+      Response.json({
+        data: {
+          revision: 'behind',
+          wordingFingerprint,
+          changedItems: [{ item: test.requirements[0], label: 'Receipt requirement' }],
+          scriptState: 'OLDER',
+          scriptVersion: '2026-11-22T00:00:00.000Z',
+          scriptPath: 'specs/checkout.spec.ts',
+          scriptCommit: 'd'.repeat(40),
+        },
+      }),
+    );
+    const prepared = await testRunnerHandler.prepare(
+      run.session,
+      { ...payload, testRun: { ...payload.testRun, acceptedFreshnessRevision: 'behind' } },
+      config,
+    );
+    const prompt = testRunnerHandler.buildPrompt(prepared.payload);
+    expect(prompt).toContain('Open the cart. Place the order.');
+    expect(prompt).toContain('The confirmation shows an order number.');
+    expect(prompt).toContain(test.guidance);
+    const context = { provider: 'claude' as const, model: null };
+    const systemPrompt = buildPlatformSystemPrompt([], {
+      ...context,
+      ...sessionPromptDeclarationsOf(testRunnerHandler),
+    });
+    expect(systemPrompt).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
+    expect(buildPlatformSystemPrompt([], context)).toContain('## Platform Primer');
+    expect(resolveMcpToolNames({ useCase: testRunnerHandler.mcpToolUseCase }).sort()).toEqual([
+      'get_context',
+      'get_edges',
+      'get_entity_identities',
+      'get_full_entity',
+      'get_report_schema',
+      'unified_search',
+    ]);
+    expect(readTest).toHaveBeenCalled();
+
+    run.setActiveTurn(
+      new Turn({
+        turnId: 'test-turn',
+        runId: run.runId,
+        handler: testRunnerHandler,
+        payload: prepared.payload,
+        resolvedPrompt: prompt,
+        externalAgentNodeId: null,
+        triggerMessageId: null,
+        runner: { run: async () => {} },
+        platformMcpProxy: null,
+        abortController: new AbortController(),
+        logger: NOOP_LOGGER,
+        owner: run,
+        effectiveRole: 'implementation',
+        effectiveModel: null,
+        effectiveReasoningEffort: null,
+      }),
+    );
+    const toolNamed = (name: string) =>
+      testRunnerHandler.submissionTools.find((tool) => tool.name === name);
+    const register = toolNamed('register_test_checklist');
+    const record = toolNamed('record_test_check');
+    const toolContext = { run, runId: run.runId };
+    await expect(
+      register!.execute({ ...toolContext, args: { steps: [actionTexts[0]] } }),
+    ).rejects.toThrow('complete written steps');
+    await register!.execute({ ...toolContext, args: { steps: actionTexts } });
+    await Promise.all(
+      observations.map((result) => record!.execute({ ...toolContext, args: result })),
+    );
+    const restored = await new TestRunProgressStore(() => storage!).read(
+      run.session.agentic_session_id,
+    );
+    expect(restored?.checklist).toEqual(checklist);
+    expect(restored?.results).toEqual(observations);
+    const resumed = await testRunnerHandler.prepare(
+      run.session,
+      { ...payload, testRun: { ...payload.testRun, acceptedFreshnessRevision: 'behind' } },
+      config,
+    );
+    expect(testRunnerHandler.buildPrompt(resumed.payload)).toContain(
+      'The order request completed.',
+    );
+    expect(readTest).toHaveBeenCalled();
+
+    const proxy = makeCreateReportProxy();
+    vi.mocked(proxy.create)
+      .mockResolvedValueOnce({ content: [], reportId: 'test-report' })
+      .mockRejectedValueOnce(new Error('Verdict storage unavailable'))
+      .mockResolvedValueOnce({ content: [], reportId: 'verdict' });
+    const tool = new CreateReportTool(proxy);
+    const submission = {
+      run,
+      runId: run.runId,
+      args: {
+        reportType: 'TEST_REPORT',
+        audience: 'PROJECT_VISIBLE',
+        payload: {
+          ...checkoutRun,
+          script: {
+            path: 'specs/checkout.spec.ts',
+            commit: 'd'.repeat(40),
+            testVersion: '2026-11-22T00:00:00.000Z',
+            wordingFingerprint: 'sha256:' + 'c'.repeat(64),
+          },
+        },
+      },
+    };
+    await Promise.all([
+      expect(tool.execute(submission)).rejects.toThrow('Verdict storage unavailable'),
+      expect(
+        tool.execute({
+          ...submission,
+          args: { reportType: 'MONITOR_NODE_RESULT' },
+        }),
+      ).rejects.toThrow('A Test runner submits TEST_REPORT'),
+    ]);
+    await tool.execute(submission);
+    await tool.execute(submission);
+
+    const writes = vi.mocked(proxy.create).mock.calls.map(([input]) => input.args);
+    expect(writes.map((input) => input['reportType'])).toEqual([
+      'TEST_REPORT',
+      'MONITOR_NODE_RESULT',
+      'MONITOR_NODE_RESULT',
+    ]);
+    const entities = [
+      { entityType: 'TASK', entityId: test.testId, relation: 'PRIMARY' },
+      {
+        entityType: 'AGENT_SESSION',
+        entityId: run.session.agentic_session_id,
+        relation: 'CONTEXT',
+      },
+    ];
+    expect(writes[0]).toMatchObject({
+      entities,
+      neverExpires: true,
+      payload: {
+        testId: test.testId,
+        testVersion: test.testVersion,
+        requirements: test.requirements,
+        ...checkoutRun,
+        ranAnyway: true,
+        freshness: {
+          revision: 'behind',
+          changedItems: [{ item: test.requirements[0], label: 'Receipt requirement' }],
+          scriptState: 'OLDER',
+        },
+        outcome: reportOutcome,
+        failureReason:
+          runResult === 'FAILED' ? expect.stringContaining(test.expectedOutcome) : null,
+        steps: checklist.map(({ id, text }) => {
+          const observation = observations.find(({ checkId }) => checkId === id);
+          return {
+            name: text,
+            detail: observation?.detail ?? 'No outcome was recorded.',
+            outcome: observation?.outcome ?? 'NOT_RUN',
+          };
+        }),
+      },
+    });
+    expect(writes[2]).toMatchObject({
+      entities,
+      payload: { nodeId: test.testId, outcome: runResult },
+    });
+  },
+);
+
+const billingId = '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1';
+
+/** A prepared Test run whose agent has just shown the setup card for Billing API. */
+async function showSetupCardInTestRun({ monitored = false } = {}) {
+  const platformCalls: { name: string; arguments: Record<string, unknown> }[] = [];
+  const refusals: string[] = [];
+  storage = await mkdtemp(join(tmpdir(), 'heyhey-test-setup-needed-'));
+  vi.stubEnv('HEYHEY_SESSION_DIR', storage);
+  const updateMessage = vi
+    .fn<MessagePosterApiClient['updateMessage']>()
+    .mockResolvedValue(undefined);
+  const poster = new MessagePoster({
+    apiClient: {
+      postMessage: async () => ({ data: { data: { id: 'setup-message' } } }),
+      updateMessage,
+    },
+    logger: NOOP_LOGGER,
+    dataDir: storage,
+  });
+  const posted = vi.spyOn(poster, 'createOutOfBand');
+  const session = createTestSession();
+  if (monitored) {
+    session.contextMetadata = { ...session.contextMetadata, taskMonitorId: 'monitor-1' };
+  }
+  const run = createTestRun(
+    {
+      projectId: 'project',
+      conversationId: 'conversation',
+      session: { ...session, provider_session_id: 'provider-session' },
+    },
+    {
+      poster,
+      requirementTestSetup: {
+        questions: new PendingQuestionStore(() => storage!),
+        platform: new PlatformMcpForwarder({
+          oauthClient: createTestOAuthClient(),
+          endpointUrl: 'https://platform.example/mcp',
+          logger: NOOP_LOGGER,
+          fetchImpl: async (_url, init) => {
+            const request = JSON.parse(String(init?.body));
+            platformCalls.push(request.params);
+            if (request.params.name === 'create_edge' && refusals.length > 0) {
+              return Response.json({
+                id: request.id,
+                jsonrpc: '2.0',
+                result: { isError: true, content: [{ type: 'text', text: refusals.shift() }] },
+              });
+            }
+            const contents: Record<string, unknown> = {
+              get_authoring_guidance: { authoringRootProof: 'proof' },
+              get_edges: { edgesByEntity: { [billingId]: [] }, omittedEntities: [] },
+              create_edge: { id: '8d9cd25f-b667-4ca9-996d-83b611133822', type: 'TESTED_BY' },
+            };
+            const content = contents[request.params.name] ?? {};
+            return Response.json({
+              id: request.id,
+              jsonrpc: '2.0',
+              result: { structuredContent: content },
+            });
+          },
+        }),
+        services: {
+          listServices: async () => ({
+            data: {
+              success: true,
+              message: 'Services listed.',
+              statusCode: 200,
+              timestamp: '2025-04-01T00:00:00.000Z',
+              data: [
+                {
+                  id: billingId,
+                  name: 'Billing API',
+                  organizationId: run.organizationId,
+                  projectId: run.projectId,
+                  status: 'ACTIVE' as const,
+                  createdAt: '2025-04-01T00:00:00.000Z',
+                  updatedAt: '2025-04-01T00:00:00.000Z',
+                },
+              ],
+            },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config: { headers: new AxiosHeaders() },
+          }),
+        },
+      },
+    },
+  );
+  run.session.promptType = 'test_runner';
+
+  const wordingFingerprint =
+    'sha256:' +
+    createHash('sha256')
+      .update(JSON.stringify([test.steps, test.expectedOutcome]))
+      .digest('hex');
+  const platformApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: {
+          id: test.testId,
+          name: test.name,
+          projectId: run.session.contextMetadata.projectId,
+          updatedAt: test.testVersion,
+          isTestSuite: false,
+          sections: [
+            { key: 'steps', materializedMarkdown: test.steps },
+            { key: 'expectedOutcome', materializedMarkdown: test.expectedOutcome },
+          ],
+        },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        data: { revision: 'current', wordingFingerprint, changedItems: [], scriptState: 'NONE' },
+      }),
+    );
+  const config = {
+    apiBaseUrl: 'https://platform.example.test',
+    fetchImpl: platformApi,
+    auth: { getAccessToken: async () => 'token' },
+    logger: NOOP_LOGGER,
+  } as unknown as PromptTypeHandlerDeps;
+  const prepared = await testRunnerHandler.prepare(
+    run.session,
+    { promptType: 'test_runner', testRun: { targetItemId: test.testId } },
+    config,
+  );
+  const startTurn = (turnId: string, payload: object, resolvedPrompt: string) =>
+    run.setActiveTurn(
+      new Turn({
+        turnId,
+        runId: run.runId,
+        handler: testRunnerHandler,
+        payload,
+        resolvedPrompt,
+        externalAgentNodeId: null,
+        triggerMessageId: null,
+        runner: { run: async () => {} },
+        platformMcpProxy: null,
+        abortController: new AbortController(),
+        logger: NOOP_LOGGER,
+        owner: run,
+        effectiveRole: 'implementation',
+        effectiveModel: null,
+        effectiveReasoningEffort: null,
+      }),
+    );
+  startTurn('setup-turn', prepared.payload, testRunnerHandler.buildPrompt(prepared.payload));
+
+  const offer = testRunnerHandler.submissionTools.find(
+    (tool) => tool.name === 'offer_requirement_test_setup',
+  );
+  await offer!.execute({ run, runId: run.runId, args: { serviceId: billingId } });
+  const [post] = posted.mock.calls[0]!;
+  const card = post.dto.data?.uiElements?.[0]?.payload as RequirementTestSetupPayload;
+  const cardNow = () => {
+    const data = posted.mock.calls.at(-1)![0].dto.data as {
+      uiElements: { payload: RequirementTestSetupPayload }[];
+    };
+    return data.uiElements[0]!.payload;
+  };
+  const proxy = makeCreateReportProxy();
+  vi.mocked(proxy.create).mockImplementation(async () => ({ content: [], reportId: 'report' }));
+  const reportTool = new CreateReportTool(proxy);
+  let turns = 0;
+  const nextTurn = () => startTurn(`turn-${++turns}`, prepared.payload, '');
+  const submit = (payload: Record<string, unknown>) =>
+    reportTool.execute({
+      run,
+      runId: run.runId,
+      args: { reportType: 'TEST_REPORT', audience: 'PROJECT_VISIBLE', payload },
+    });
+  const answer = async (answers: Record<string, string>) => {
+    const current = cardNow();
+    await run.answerRequirementTestSetup({
+      requestId: current.requestId,
+      idempotencyToken: current.idempotencyToken,
+      answers,
+      userId: 'user-1',
+    });
+    await vi.waitFor(() => expect(cardNow().answer).toBeDefined());
+    nextTurn();
+  };
+  const tool = (name: string) =>
+    testRunnerHandler.submissionTools.find((candidate) => candidate.name === name)!;
+  const runChecks = async (lastOutcome: 'PASSED' | 'FAILED') => {
+    await tool('register_test_checklist').execute({
+      run,
+      runId: run.runId,
+      args: { steps: [...actionTexts] },
+    });
+    for (const [checkId, outcome] of [
+      ['step-1', 'PASSED'],
+      ['step-2', lastOutcome],
+    ]) {
+      await tool('record_test_check').execute({
+        run,
+        runId: run.runId,
+        args: { checkId, outcome, detail: `Observed ${checkId}.` },
+      });
+    }
+  };
+  const registerChecklist = () =>
+    tool('register_test_checklist').execute({
+      run,
+      runId: run.runId,
+      args: { steps: [...actionTexts] },
+    });
+  const reports = () => vi.mocked(proxy.create).mock.calls.map(([input]) => input.args);
+
+  return {
+    run,
+    card,
+    cardNow,
+    posted,
+    updateMessage,
+    platformCalls,
+    prompt: testRunnerHandler.buildPrompt(prepared.payload),
+    refusals,
+    submit,
+    answer,
+    runChecks,
+    registerChecklist,
+    nextTurn,
+    reports,
+    config,
+  };
+}
+
+const noRun = { target: null, failureReason: null, evidence: [] };
+
+it('lets the agent record what tests a Service only after a Test has passed or failed with that setup', async () => {
+  const cli = await showSetupCardInTestRun();
+
+  // The closing instruction names one last action per outcome, not two.
+  const closing = cli.prompt;
+  expect(closing).not.toContain('Finish with create_report');
+
+  // An unanswered card records nothing.
+  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
+  expect(cli.reports()).toEqual([]);
+
+  // The blocked report puts the card back at the bottom instead of leaving it where it was.
+  expect(cli.posted).toHaveBeenCalledTimes(2);
+  expect(cli.cardNow()).toMatchObject({
+    requestId: cli.card.requestId,
+    idempotencyToken: cli.card.idempotencyToken,
+    lead: expect.stringContaining('Still waiting'),
+  });
+  expect(cli.cardNow()).not.toHaveProperty('answer');
+  expect(cli.run.activeTurn?.repliesWithCard).toBe(true);
+  expect(cli.updateMessage).not.toHaveBeenCalled();
+
+  await cli.answer({
+    choice: 'existing',
+    testingServiceId: billingId,
+    description: 'Run pnpm test.',
+  });
+  expect(cli.platformCalls).toEqual([]);
+
+  // A run that cannot start and names no blocker saves nothing until it does.
+  await expect(cli.submit({ ...noRun, setup: { command: 'pnpm test' } })).rejects.toThrow(
+    'setupNeeded',
+  );
+  expect(cli.reports()).toEqual([]);
+  expect(cli.cardNow()).not.toHaveProperty('run');
+
+  // A run that cannot start proves nothing and asks whether to keep fixing it.
+  const reason = 'Automatic sign-in failed.';
+  await cli.submit({ ...noRun, failureReason: reason, setup: { command: 'pnpm test' } });
+  expect(cli.platformCalls).toEqual([]);
+  expect(cli.cardNow()).toMatchObject({ run: { outcome: 'SETUP_NEEDED', detail: reason } });
+  expect(cli.cardNow()).not.toHaveProperty('answer');
+  expect(cli.reports()).toMatchObject([
+    { payload: { outcome: 'SETUP_NEEDED', failureReason: reason } },
+    { reportType: 'MONITOR_NODE_RESULT', payload: { outcome: 'SETUP_NEEDED', reason } },
+  ]);
+
+  // Restarting the checklist and reporting again before answering shows the card again,
+  // still carrying the original blocker so the person can keep fixing or stop.
+  cli.nextTurn();
+  await cli.registerChecklist();
+  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
+  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
+  expect(cli.cardNow()).toMatchObject({
+    lead: expect.stringContaining('Still waiting'),
+    run: { outcome: 'SETUP_NEEDED', detail: reason },
+  });
+  expect(cli.cardNow()).not.toHaveProperty('answer');
+
+  // Once it runs, a failed check is still proof.
+  await cli.answer({ choice: 'needs_setup' });
+  await cli.runChecks('FAILED');
+  const ran = { target: 'local', failureReason: null, evidence: [] };
+  await expect(cli.submit(ran)).rejects.toThrow('setup');
+  await cli.submit({
+    ...ran,
+    setup: { command: 'pnpm test', testingServiceId: billingId, description: 'Run pnpm test.' },
+  });
+
+  // Saving the report records nothing; the agent records the setup as its own last step.
+  expect(cli.platformCalls).toEqual([]);
+  expect(cli.reports().at(-2)).toMatchObject({ payload: { outcome: 'FAILED' } });
+  const reportsBeforeRecording = cli.reports().length;
+  const record = () =>
+    testRunnerHandler.submissionTools
+      .find((candidate) => candidate.name === 'record_test_setup')!
+      .execute({ run: cli.run, runId: cli.run.runId, args: { requestId: cli.card.requestId } });
+
+  // A refusal leaves the card answerable; recording again reuses the saved run.
+  cli.refusals.push('Tested-by links need a description.');
+  await record();
+  expect(cli.cardNow()).toMatchObject({ recording: { state: 'FAILED' } });
+  expect(cli.platformCalls.filter(({ name }) => name === 'create_edge')).toHaveLength(1);
+  await record();
+  expect(cli.reports()).toHaveLength(reportsBeforeRecording);
+
+  const links = cli.platformCalls.filter(({ name }) => name === 'create_edge');
+  expect(links).toHaveLength(2);
+  expect(links[1]!.arguments).toMatchObject({ type: 'TESTED_BY', sourceNodeId: billingId });
+  expect(links[1]!.arguments['reasoning']).toMatch(/“Checkout” with `pnpm test`: it failed/);
+  expect(cli.platformCalls.some(({ name }) => name === 'edit_work_item')).toBe(false);
+  expect(cli.cardNow()).toMatchObject({
+    run: { outcome: 'FAILED', command: 'pnpm test', testingServiceId: billingId },
+    recording: { state: 'RECORDED' },
+  });
+  // Every change arrived as a new message; none was edited in place.
+  expect(cli.updateMessage).not.toHaveBeenCalled();
+  cli.run.activeTurn?.abort();
+});
+
+it('records Setup needed at once in a Test monitor, which cannot wait for an answer', async () => {
+  const cli = await showSetupCardInTestRun({ monitored: true });
+
+  await cli.submit(noRun);
+
+  const reason = expect.stringContaining('Billing API');
+  expect(cli.reports()).toMatchObject([
+    { payload: { outcome: 'SETUP_NEEDED', failureReason: reason } },
+    { reportType: 'MONITOR_NODE_RESULT', payload: { outcome: 'SETUP_NEEDED', reason } },
+  ]);
+
+  const userMessage = 'Set up Playwright in the billing repository.';
+  const resumed = await testRunnerHandler.prepare(cli.run.session, { userMessage }, cli.config);
+  const prompt = testRunnerHandler.buildPrompt(resumed.payload);
+  expect(prompt).toContain(userMessage);
+  expect(prompt).toContain(test.testId);
+  expect(readPreparedTest(resumed.payload).progress.setupRequestId).toBe(cli.card.requestId);
+  cli.run.activeTurn?.abort();
+});
+
+it('runs a blocked Test again with the corrected setup', async () => {
+  const cli = await showSetupCardInTestRun();
+  const proofRun = (guidance: string) =>
+    testRunnerHandler.prepare(
+      cli.run.session,
+      {
+        promptType: 'test_runner',
+        testRun: { targetItemId: test.testId, setupRequestId: cli.card.requestId, guidance },
+      },
+      cli.config,
+    );
+  await cli.answer({ choice: 'needs_setup' });
+  await cli.submit({ ...noRun, setupNeeded: 'Automatic sign-in failed.' });
+
+  const corrected = await proofRun('Sign in with the project setup.');
+
+  expect(readPreparedTest(corrected.payload).progress).toMatchObject({
+    conclusion: null,
+    test: { guidance: 'Sign in with the project setup.' },
+  });
+  cli.run.activeTurn?.abort();
+});
+
+describe('a recorded test setup that cannot be used', () => {
+  const missing =
+    'e2e (Playwright end-to-end tests) cannot run: Playwright is not installed in that repository.';
+
+  const started = async (results: FinishedTestRun['results']) => {
+    storage = await mkdtemp(join(tmpdir(), 'heyhey-test-setup-unusable-'));
+    const store = new TestRunProgressStore(() => storage!);
+    await store.capture('run', test);
+    await store.register('run', [...actionTexts]);
+    for (const result of results) {
+      await store.record('run', result);
+    }
+    return store;
+  };
+
+  it('records Setup needed naming what is missing when nothing ran', async () => {
+    const store = await started([]);
+    const finishedRun = await store.finish('run', {
+      target: null,
+      failureReason: null,
+      evidence: [],
+      setupNeeded: missing,
+    });
+
+    const { report, verdict } = buildTestRunReports(finishedRun);
+    expect(report).toMatchObject({ outcome: 'SETUP_NEEDED', failureReason: missing });
+    expect(verdict).toMatchObject({ outcome: 'SETUP_NEEDED', reason: missing });
+  });
+
+  it('refuses Setup needed once a check has run, so the run stays a real pass or fail', async () => {
+    const store = await started([results[0]!]);
+    await expect(
+      store.finish('run', {
+        target: null,
+        failureReason: null,
+        evidence: [],
+        setupNeeded: missing,
+      }),
+    ).rejects.toThrow('Submit failureReason instead');
+
+    const failedRun = await store.finish('run', {
+      target: 'http://localhost:3000',
+      failureReason: 'The browser closed before the order was placed.',
+      evidence: [],
+    });
+    expect(buildTestRunReports(failedRun).verdict.outcome).toBe('FAILED');
+  });
+
+  it('refuses a submission naming both a failure and Setup needed', async () => {
+    const store = await started([]);
+    await expect(
+      store.finish('run', {
+        target: null,
+        failureReason: 'Playwright crashed.',
+        evidence: [],
+        setupNeeded: missing,
+      }),
+    ).rejects.toThrow('not both');
+  });
+});

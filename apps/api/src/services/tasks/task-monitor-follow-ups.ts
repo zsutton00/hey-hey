@@ -8,18 +8,72 @@ import {
 
 const logger = new Logger('TaskMonitorFollowUps');
 
-/** Everything about a follow-up that is fixed once it has been saved. */
-function savedContent(followUp: TaskMonitorFollowUp) {
-  const {
-    state,
-    resolvedAt,
-    resolvedBy,
-    proposalId,
-    convertedItemId,
-    resolutionNote,
-    ...content
-  } = followUp;
-  return content;
+/** What never changes once a follow-up is saved. */
+function fixedContent({
+  id,
+  kind,
+  sourceTaskId,
+  evidence,
+  recordedAt,
+}: TaskMonitorFollowUp) {
+  return { id, kind, sourceTaskId, evidence, recordedAt };
+}
+
+/** What the monitor may update while the follow-up is OPEN with no pending proposal. */
+function updatableContent({
+  summary,
+  whyNotBlocking,
+  settledBy,
+  addedEvidence,
+  updateIds,
+  updatedAt,
+}: TaskMonitorFollowUp) {
+  return {
+    summary,
+    whyNotBlocking,
+    settledBy,
+    addedEvidence,
+    updateIds,
+    updatedAt,
+  };
+}
+
+/** Whether `after` keeps every entry of `before`, in order, and only adds more. */
+function onlyAppended<T>(before: readonly T[], after: readonly T[]): boolean {
+  return (
+    after.length >= before.length &&
+    isDeepStrictEqual(before, after.slice(0, before.length))
+  );
+}
+
+/**
+ * Why `next` is not an allowed update of `saved`, or null when it is: only
+ * an OPEN follow-up that points at no pending proposal, before and after,
+ * may be updated, and its added evidence is only appended to.
+ */
+function refusedUpdate(
+  saved: TaskMonitorFollowUp,
+  next: TaskMonitorFollowUp,
+): string | null {
+  if (saved.state !== TaskMonitorFollowUpState.Open) {
+    return `is ${saved.state} and cannot be updated`;
+  }
+  if (saved.proposalId !== undefined) {
+    return `points at pending proposal ${saved.proposalId} and cannot be updated`;
+  }
+  if (
+    next.state !== TaskMonitorFollowUpState.Open ||
+    next.proposalId !== undefined
+  ) {
+    return 'cannot be updated in the same save that resolves or proposes it';
+  }
+
+  const appended =
+    onlyAppended(saved.addedEvidence ?? [], next.addedEvidence ?? []) &&
+    onlyAppended(saved.updateIds ?? [], next.updateIds ?? []);
+  return appended
+    ? null
+    : 'can only have evidence and update identities appended, not removed or changed';
 }
 
 /**
@@ -60,8 +114,9 @@ function inconsistentOutcome(followUp: TaskMonitorFollowUp): string | null {
 /**
  * Rejects a write that would duplicate, remove, edit or reopen a follow-up,
  * change a resolved one, or give one outcome fields its state does not allow.
- * An OPEN follow-up may only gain or lose its pending proposal, or be
- * resolved. Every writer of a monitor passes through here. Errors and logs
+ * An OPEN follow-up may gain or lose its pending proposal, be resolved, or,
+ * while it points at no pending proposal, be updated by the monitor. Every
+ * writer of a monitor passes through here. Errors and logs
  * name the monitor and follow-up, never the follow-up's content.
  */
 export function assertTaskMonitorFollowUpsPreserved(params: {
@@ -109,13 +164,25 @@ export function assertTaskMonitorFollowUpsPreserved(params: {
         saved.id,
         'is saved and cannot be removed',
       );
-    } else if (!isDeepStrictEqual(savedContent(saved), savedContent(next))) {
+    } else if (!isDeepStrictEqual(fixedContent(saved), fixedContent(next))) {
       reject(
         TaskMonitorFollowUpRejectionCode.TaskMonitorFollowUpChanged,
         saved.id,
-        'is saved and its content cannot change',
+        'is saved and its identity, kind, first source and first evidence cannot change',
       );
-    } else if (saved.state !== TaskMonitorFollowUpState.Open) {
+    } else if (
+      !isDeepStrictEqual(updatableContent(saved), updatableContent(next))
+    ) {
+      const problem = refusedUpdate(saved, next);
+      if (problem !== null) {
+        reject(
+          TaskMonitorFollowUpRejectionCode.TaskMonitorFollowUpChanged,
+          saved.id,
+          problem,
+        );
+      }
+    }
+    if (next !== undefined && saved.state !== TaskMonitorFollowUpState.Open) {
       if (next.state === TaskMonitorFollowUpState.Open) {
         reject(
           TaskMonitorFollowUpRejectionCode.TaskMonitorFollowUpReopened,

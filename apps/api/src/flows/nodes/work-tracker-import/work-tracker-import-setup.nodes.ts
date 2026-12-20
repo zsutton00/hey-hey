@@ -12,6 +12,7 @@ import {
   NodeType,
   QuestionsNodeBase,
   WorkTrackerImportFlowContext,
+  notAnswerable,
 } from '../../../types/flow-internal.types';
 import { WORK_TRACKER_IMPORT_NODES } from '../../constants/node-ids';
 import {
@@ -50,6 +51,8 @@ function actionField(
 
 @Injectable()
 export class WorkTrackerImportConfigurationNode extends QuestionsNodeBase<WorkTrackerImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = WORK_TRACKER_IMPORT_NODES.CONFIGURATION;
   readonly title = 'Choose a work tracker and runtime';
 
@@ -228,6 +231,8 @@ export class WorkTrackerImportConfigurationNode extends QuestionsNodeBase<WorkTr
 
 @Injectable()
 export class WorkTrackerImportConnectConfirmNode extends QuestionsNodeBase<WorkTrackerImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = WORK_TRACKER_IMPORT_NODES.CONNECT_CONFIRM;
   readonly title = 'Connect your work tracker';
 
@@ -303,6 +308,8 @@ export class WorkTrackerImportConnectConfirmNode extends QuestionsNodeBase<WorkT
 
 @Injectable()
 export class WorkTrackerImportStartNode extends QuestionsNodeBase<WorkTrackerImportFlowContext> {
+  readonly decisionAnswer = notAnswerable;
+
   readonly id = WORK_TRACKER_IMPORT_NODES.START;
   readonly title = 'Start work-tracker import';
 

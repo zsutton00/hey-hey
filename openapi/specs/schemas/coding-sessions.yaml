@@ -27,6 +27,7 @@ SessionMethod:
     - debug
     - split_by_service
     - split_by_function
+    - author_tests
   description: |
     Launch method selected by the user in the new-session wizard. Plan is workflow-bound
     (dispatched through the `workflowName` arm of `/start-run`); the other arms go through
@@ -458,6 +459,31 @@ AgentSessionConfigExternalRecordAgentV1:
       minimum: 1
   description: Launch-time External Record context for the ENTITY_CONVERSATION runtime.
 
+AgentSessionConfigChangesCommitV1:
+  type: object
+  additionalProperties: false
+  required: [type, version, model, request]
+  description: >-
+    Launch configuration of one Changes page commit request. The request is how the platform lists requests and
+    how Retry repeats one.
+  properties:
+    type:
+      type: string
+      enum: [CHANGES_COMMIT]
+    version:
+      type: string
+      enum: [v1]
+    model:
+      type: string
+      minLength: 1
+    effort:
+      type: string
+      minLength: 1
+    fastMode:
+      type: boolean
+    request:
+      $ref: "./reports.yaml#/ChangesCommitRequest"
+
 AgentSessionConfig:
   oneOf:
     - $ref: "#/AgentSessionConfigV1"
@@ -465,6 +491,7 @@ AgentSessionConfig:
     - $ref: "#/AgentSessionConfigEntityConversationV1"
     - $ref: "#/AgentSessionConfigExternalRecordAgentV1"
     - $ref: "./project-reports.yaml#/AgentSessionConfigProjectReportV1"
+    - $ref: "#/AgentSessionConfigChangesCommitV1"
   discriminator:
     propertyName: type
     mapping:
@@ -473,6 +500,7 @@ AgentSessionConfig:
       ENTITY_CONVERSATION: "#/AgentSessionConfigEntityConversationV1"
       EXTERNAL_RECORD_AGENT: "#/AgentSessionConfigExternalRecordAgentV1"
       PROJECT_REPORT: "./project-reports.yaml#/AgentSessionConfigProjectReportV1"
+      CHANGES_COMMIT: "#/AgentSessionConfigChangesCommitV1"
   description: |
     Discriminated union of all `AgentSessionConfig` variants. The server selects the
     agent-specific config model via the required `type` discriminator and uses `version`

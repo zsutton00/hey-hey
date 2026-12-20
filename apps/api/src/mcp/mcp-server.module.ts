@@ -28,7 +28,6 @@ import { GetContextToolsProvider } from './tools/get-context-tools.provider';
 import { GetFeatureSyncContextToolsProvider } from './tools/get-feature-sync-context-tools.provider';
 import { ListFeaturesToolsProvider } from './tools/list-features-tools.provider';
 import { ListGoalsToolsProvider } from './tools/list-goals-tools.provider';
-import { GoalTracksToolsProvider } from './tools/goal-tracks-tools.provider';
 import { EdgeToolsProvider } from './tools/edge-tools.provider';
 import { GetFullEntityToolsProvider } from './tools/get-full-entity-tools.provider';
 import { ExternalRecordsApiModule } from '../modules/external-records/external-records-api.module';
@@ -38,9 +37,11 @@ import { GetReportSchemaToolsProvider } from './tools/get-report-schema-tools.pr
 import { GetToolGuidanceToolsProvider } from './tools/get-tool-guidance-tools.provider';
 import { GetReportBodyToolsProvider } from './tools/get-report-body-tools.provider';
 import { ListReportsByEntityToolsProvider } from './tools/list-reports-by-entity-tools.provider';
+import { GetChangesToolsProvider } from './tools/get-changes-tools.provider';
 import { RecentlyViewedToolsProvider } from './tools/recently-viewed-tools.provider';
 import { PlanToolsProvider } from './tools/plan-tools.provider';
 import { GetDiagramToolsProvider } from './tools/get-diagram-tools.provider';
+import { ListLinkedWorkItemsToolsProvider } from './tools/list-linked-work-items-tools.provider';
 import { FindDiagramElementsToolsProvider } from './tools/find-diagram-elements-tools.provider';
 import { HelpService } from '../services/help.service';
 import {
@@ -79,7 +80,6 @@ import {
     GetFeatureSyncContextToolsProvider,
     ListFeaturesToolsProvider,
     ListGoalsToolsProvider,
-    GoalTracksToolsProvider,
     EdgeToolsProvider,
     GetFullEntityToolsProvider,
     GetEntityIdentitiesToolsProvider,
@@ -88,10 +88,12 @@ import {
     GetToolGuidanceToolsProvider,
     GetReportBodyToolsProvider,
     ListReportsByEntityToolsProvider,
+    GetChangesToolsProvider,
     RecentlyViewedToolsProvider,
     PlanToolsProvider,
     GetDiagramToolsProvider,
     FindDiagramElementsToolsProvider,
+    ListLinkedWorkItemsToolsProvider,
     ...HINT_WRITE_TOOL_PROVIDERS,
     ...HINT_READ_TOOL_PROVIDERS,
   ],

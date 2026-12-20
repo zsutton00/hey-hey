@@ -1,7 +1,7 @@
 import {
   TargetEntityType,
   type ProposalResponseDto,
-  type WorkItemTypeSummaryDto,
+  type WorkItemTypeListingDto,
 } from "../../api";
 import type { WorkItemIconIdentity } from "../../utils/entityIcons";
 import { useLayoutEffect, useRef } from "react";
@@ -65,7 +65,7 @@ const getProposalTypeKey = (
 
 export const getProjectInfoProposalIconType = (
   proposal: ProposalResponseDto,
-  registryByKey: ReadonlyMap<string, WorkItemTypeSummaryDto>,
+  registryByKey: ReadonlyMap<string, WorkItemTypeListingDto>,
   targetTypes: ReadonlyMap<string, string>,
 ): { iconType: string; workItemIcon?: WorkItemIconIdentity } => {
   if (proposal.targetEntityType === TargetEntityType.DesignDoc) {

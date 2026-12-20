@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import type { ServerLogger } from '../../server/logger';
 
 import { extractOrganizationIdFromToken } from '../../auth/index';
 import {
   AgentEdgeCategory,
   AgentEdgeDirection,
   AgentEdgeEndpointEntityType,
-  AgentEdgeType,
+  AuthorableAgentEdgeType,
   DiagramElementRoleDefinitionNotationEnum,
   DiagramReferenceTargetRuleEntityTypeEnum,
   EntityType,
@@ -29,6 +30,12 @@ import {
   TaskMonitorLaunchMethod,
   TaskMonitorLaunchProvider,
   TaskMonitorReasoningEffort,
+  WorkItemTypeMonitorFixedAgentMode,
+  WorkItemTypeMonitorSetupSettingKey,
+  WorkItemTypeMonitorItemSourceExpansionEnum,
+  WorkItemTypeMonitorKindDisplayNodeContentEnum,
+  WorkItemTypeMonitorNodeVerdict,
+  WorkItemTypeMonitorVerdictMeaning,
 } from '../../shared/api/index';
 import { Configuration, WorkItemTypesApi } from '../../shared/api/index';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
@@ -58,6 +65,11 @@ import type {
   WorkItemTypeMonitorKindDonePolicy,
   WorkItemTypeMonitorKindStartPolicy,
   WorkItemTypeMonitorKindSupervisionPolicy,
+  WorkItemTypeMonitorSetupSetting,
+  WorkItemTypeMonitorItemSource,
+  WorkItemTypeMonitorKindDisplay,
+  WorkItemTypeMonitorResultReport,
+  WorkItemTypeMonitorVerdict,
 } from '../../shared/api/index';
 
 type ContractValue<T extends object, K extends keyof T> =
@@ -163,7 +175,7 @@ const sectionSchema = z
 
 /** A typed edge an item of this type may originate, and the type keys it may target. */
 const edgeTargetShape = {
-  edgeType: z.nativeEnum(AgentEdgeType),
+  edgeType: z.nativeEnum(AuthorableAgentEdgeType),
   targetTypeKeys: z.array(z.string()),
 } satisfies ZodShapeFor<WorkItemTypeEdgeTarget>;
 const edgeTargetSchema = z.object(edgeTargetShape).strict();
@@ -231,7 +243,7 @@ const graphDirectionSchema = z
   );
 
 const graphRelationshipShape = {
-  edgeType: z.nativeEnum(AgentEdgeType),
+  edgeType: z.nativeEnum(AuthorableAgentEdgeType),
   category: z.nativeEnum(AgentEdgeCategory),
   sourceEndpoint: graphEndpointSchema,
   targetEndpoint: graphEndpointSchema,
@@ -309,7 +321,7 @@ const graphReadExpansionSchema = z
   );
 
 const graphSearchableMetaLinkTargetShape = {
-  edgeType: z.nativeEnum(AgentEdgeType),
+  edgeType: z.nativeEnum(AuthorableAgentEdgeType),
   targetEntityTypes: z.array(z.nativeEnum(AgentEdgeEndpointEntityType)),
   targetWorkItemTypeKeys: z.array(z.string()).optional(),
 } satisfies ZodShapeFor<WorkItemTypeGraphSearchableMetaLinkTarget>;
@@ -374,15 +386,152 @@ const monitorKindSupervisionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('DIRECT_ACCEPTANCE') }).strict(),
 ]) satisfies z.ZodType<WorkItemTypeMonitorKindSupervisionPolicy>;
 
+const monitorSetupSettingShape = {
+  setting: z.nativeEnum(WorkItemTypeMonitorSetupSettingKey),
+  required: z.boolean(),
+  default: z.string().min(1).optional(),
+  allowedValues: z.array(z.string().min(1)).min(1).optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorSetupSetting>;
+const monitorSetupSettingSchema = z
+  .object(monitorSetupSettingShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorSetupSetting => ({
+      setting: value.setting,
+      required: value.required,
+      ...(value.default !== undefined ? { default: value.default } : {}),
+      ...(value.allowedValues !== undefined ? { allowedValues: value.allowedValues } : {}),
+    }),
+  );
+
+const monitorItemSourceShape = {
+  expansion: z.nativeEnum(WorkItemTypeMonitorItemSourceExpansionEnum),
+} satisfies ZodShapeFor<WorkItemTypeMonitorItemSource>;
+const monitorItemSourceSchema = z.object(monitorItemSourceShape).strict();
+
+const monitorVerdictShape = {
+  verdict: z.nativeEnum(WorkItemTypeMonitorNodeVerdict),
+  label: z.string().min(1),
+  meaning: z.nativeEnum(WorkItemTypeMonitorVerdictMeaning),
+  reportOutcome: z.string().min(1).optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorVerdict>;
+const knownMonitorVerdicts: ReadonlySet<unknown> = new Set(
+  Object.values(WorkItemTypeMonitorNodeVerdict),
+);
+
+/**
+ * Drops monitor verdicts this CLI does not know, so a verdict a newer platform adds never makes
+ * the whole type list unreadable. Each dropped entry is logged with its type, kind and value.
+ */
+function dropUnknownMonitorVerdicts(definition: unknown, logger?: Pick<ServerLogger, 'warn'>) {
+  const parsed = unknownVerdictCarrier.safeParse(definition);
+  const capabilities = parsed.success ? parsed.data.capabilities : undefined;
+  if (!parsed.success || !capabilities?.monitorKinds) {
+    return definition;
+  }
+
+  const typeKey = parsed.data.key;
+  const monitorKinds = capabilities.monitorKinds.map((kind) => {
+    if (!kind.display) {
+      return kind;
+    }
+    const verdicts = kind.display.verdicts.filter((entry) => {
+      const declared = z.object({ verdict: z.unknown() }).safeParse(entry);
+      const verdict = declared.success ? declared.data.verdict : undefined;
+      // An entry with no readable verdict is left for the strict parse to reject.
+      if (!declared.success || knownMonitorVerdicts.has(verdict)) {
+        return true;
+      }
+      logger?.warn('work_item_types.monitor_verdict.unknown_skipped', {
+        typeKey,
+        kindKey: kind.key,
+        verdict: String(verdict),
+      });
+      return false;
+    });
+    return { ...kind, display: { ...kind.display, verdicts } };
+  });
+  return { ...parsed.data, capabilities: { ...capabilities, monitorKinds } };
+}
+
+/** Just enough shape to reach declared verdicts; everything else passes through unchanged. */
+const unknownVerdictCarrier = z
+  .object({
+    key: z.unknown(),
+    capabilities: z
+      .object({
+        monitorKinds: z
+          .array(
+            z
+              .object({
+                key: z.unknown(),
+                display: z
+                  .object({ verdicts: z.array(z.unknown()) })
+                  .passthrough()
+                  .optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+const monitorVerdictSchema = z
+  .object(monitorVerdictShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorVerdict => ({
+      verdict: value.verdict,
+      label: value.label,
+      meaning: value.meaning,
+      ...(value.reportOutcome !== undefined ? { reportOutcome: value.reportOutcome } : {}),
+    }),
+  );
+
+const monitorResultReportShape = {
+  reportType: z.nativeEnum(ReportType),
+  label: z.string().min(1),
+} satisfies ZodShapeFor<WorkItemTypeMonitorResultReport>;
+const monitorResultReportSchema = z.object(monitorResultReportShape).strict();
+
+const monitorKindDisplayShape = {
+  itemName: z.string().min(1),
+  itemPluralName: z.string().min(1),
+  nodeContent: z.nativeEnum(WorkItemTypeMonitorKindDisplayNodeContentEnum),
+  verdicts: z.array(monitorVerdictSchema),
+  resultReport: monitorResultReportSchema.optional(),
+} satisfies ZodShapeFor<WorkItemTypeMonitorKindDisplay>;
+const monitorKindDisplaySchema = z
+  .object(monitorKindDisplayShape)
+  .strict()
+  .transform(
+    (value): WorkItemTypeMonitorKindDisplay => ({
+      itemName: value.itemName,
+      itemPluralName: value.itemPluralName,
+      nodeContent: value.nodeContent,
+      verdicts: value.verdicts,
+      ...(value.resultReport !== undefined ? { resultReport: value.resultReport } : {}),
+    }),
+  );
+
 const monitorKindShape = {
   key: z.string().min(1),
   allowedNodeTypes: z.array(z.string()).min(1),
-  allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)).min(1),
+  allowedNodeRoles: z.array(z.nativeEnum(WorkItemTypeRole)).min(1).optional(),
+  allowedLaunchMethods: z.array(z.nativeEnum(TaskMonitorLaunchMethod)),
+  fixedAgentMode: z.nativeEnum(WorkItemTypeMonitorFixedAgentMode).optional(),
   allowedRuntimeProviders: z.array(z.nativeEnum(TaskMonitorLaunchProvider)).min(1),
   allowedReasoningEfforts: z.array(z.nativeEnum(TaskMonitorReasoningEffort)).min(1),
   start: monitorKindStartSchema.optional(),
   done: monitorKindDoneSchema.optional(),
   supervision: monitorKindSupervisionSchema.optional(),
+  allowAddingAfterStart: z.boolean().optional(),
+  setupSettings: z.array(monitorSetupSettingSchema).optional(),
+  itemSource: monitorItemSourceSchema.optional(),
+  display: monitorKindDisplaySchema.optional(),
   acceptance: z
     .object({ type: z.enum(['COMPLETE_ITEM', 'NO_STATUS_CHANGE']) })
     .strict()
@@ -395,13 +544,21 @@ const monitorKindSchema = z
     (value): WorkItemTypeMonitorKind => ({
       key: value.key,
       allowedNodeTypes: value.allowedNodeTypes,
+      ...(value.allowedNodeRoles !== undefined ? { allowedNodeRoles: value.allowedNodeRoles } : {}),
       allowedLaunchMethods: value.allowedLaunchMethods,
+      ...(value.fixedAgentMode === undefined ? {} : { fixedAgentMode: value.fixedAgentMode }),
       allowedRuntimeProviders: value.allowedRuntimeProviders,
       allowedReasoningEfforts: value.allowedReasoningEfforts,
       ...(value.acceptance !== undefined ? { acceptance: value.acceptance } : {}),
       ...(value.start !== undefined ? { start: value.start } : {}),
       ...(value.done !== undefined ? { done: value.done } : {}),
       ...(value.supervision !== undefined ? { supervision: value.supervision } : {}),
+      ...(value.allowAddingAfterStart !== undefined
+        ? { allowAddingAfterStart: value.allowAddingAfterStart }
+        : {}),
+      ...(value.setupSettings !== undefined ? { setupSettings: value.setupSettings } : {}),
+      ...(value.itemSource !== undefined ? { itemSource: value.itemSource } : {}),
+      ...(value.display !== undefined ? { display: value.display } : {}),
     }),
   );
 
@@ -572,6 +729,7 @@ const summariesSchema = z.array(summarySchema);
 export const readActiveWorkItemTypeDefinitions = async (
   accessToken: string,
   projectId: string,
+  logger?: Pick<ServerLogger, 'warn'>,
 ): Promise<WorkItemTypeDefinitionDto[]> => {
   const organizationId = extractOrganizationIdFromToken(accessToken);
   if (!organizationId) {
@@ -591,7 +749,10 @@ export const readActiveWorkItemTypeDefinitions = async (
     status: WorkItemTypeLifecycleStatus.Active,
   });
 
-  const summaries = summariesSchema.parse(response.data.data);
+  const entries = Array.isArray(response.data.data)
+    ? response.data.data.map((summary: unknown) => withKnownVerdicts(summary, logger))
+    : response.data.data;
+  const summaries = summariesSchema.parse(entries);
 
   return summaries.map((summary) => summary.definition);
 };
@@ -604,5 +765,22 @@ const summaryEnvelopeSchema = z.object({ data: summarySchema }).passthrough();
  * resolved canonical inheritance, any complete project override and legacy
  * omissions, so callers use the result as-is and never merge it locally.
  */
-export const parseEffectiveWorkItemTypeDefinition = (payload: unknown): WorkItemTypeDefinitionDto =>
-  summaryEnvelopeSchema.parse(payload).data.definition;
+export const parseEffectiveWorkItemTypeDefinition = (
+  payload: unknown,
+  logger?: Pick<ServerLogger, 'warn'>,
+): WorkItemTypeDefinitionDto => {
+  const envelope = z.object({ data: z.unknown() }).passthrough().safeParse(payload);
+  const tolerant = envelope.success
+    ? { ...envelope.data, data: withKnownVerdicts(envelope.data.data, logger) }
+    : payload;
+  return summaryEnvelopeSchema.parse(tolerant).data.definition;
+};
+
+/** Applies {@link dropUnknownMonitorVerdicts} to one type summary's definition. */
+function withKnownVerdicts(summary: unknown, logger?: Pick<ServerLogger, 'warn'>): unknown {
+  const parsed = z.object({ definition: z.unknown() }).passthrough().safeParse(summary);
+  if (!parsed.success) {
+    return summary;
+  }
+  return { ...parsed.data, definition: dropUnknownMonitorVerdicts(parsed.data.definition, logger) };
+}
