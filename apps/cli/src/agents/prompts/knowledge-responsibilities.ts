@@ -10,6 +10,11 @@ export const planningResponsibility = `## Planning against governing sources
 
 Research tells you which work items and design docs govern this work; read their current content before planning against them. Turn each constraint into the step that satisfies it and cite its source in that step's \`references\`. This includes components the plan reuses unchanged. A constraint no step satisfies is a discrepancy. If you have not read a source's content, you have not planned against it.`;
 
+/** Placed once in every coding mode's prompt; the tool's own result says what to do next. */
+export const requirementTestsResponsibility = `Once the code is done, and not before, call \`draft_requirement_tests\`, even if no file changed or no Feature requirement names this task. It proposes the Tests people review and run in Hey Hey, which are separate from the tests in the code, and says whether to offer test setup. When a person sends back a Test that failed, fix the product, not the Test. If you believe the Test itself is wrong, say why and propose an edit to it for the person to review; never change a Test to make a failure pass.`;
+
+export const expectedTestsUpFront = 'You may say before coding which Tests you expect.';
+
 export const implementationResponsibility = `## Honoring governing sources
 
 The approved plan, when present, and the latest applicable user request define scope and approach. Read the governing work items and design docs, including governing Feature requirements and Contracts. Use their promised outcomes to choose tests, rather than deriving expected behavior from the implementation you just wrote.
@@ -18,7 +23,9 @@ Test at the scope needed to prove each affected promise. Exercise the relevant p
 
 Before finishing, compare the whole delivered result against the governing sources, including behavior supplied by components you reused unchanged. Report what the tests demonstrate, what you established by inspection, and what remains unverified. If the result and a governing source disagree, raise a \`DECISION_NEEDED\` report instead of silently choosing one.
 
-A task that touches Feature requirements must have tests that validate those requirements are upheld. Existing tests satisfy this obligation when they still exercise the affected behavior and demonstrate that the requirements hold. Add or change tests only where that evidence is missing or no longer valid; wording-only changes do not by themselves require new tests.`;
+A task that touches Feature requirements must have tests that validate those requirements are upheld. Existing tests satisfy this obligation when they still exercise the affected behavior and demonstrate that the requirements hold. Add or change tests only where that evidence is missing or no longer valid; wording-only changes do not by themselves require new tests.
+
+${requirementTestsResponsibility}`;
 
 export const buildActivityResponsibilities = (): string =>
   [

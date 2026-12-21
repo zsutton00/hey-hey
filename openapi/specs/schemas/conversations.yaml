@@ -6972,6 +6972,32 @@ TestsCardPayload:
       items:
         type: string
         format: uuid
+    failuresSentBack:
+      type: array
+      description: >
+        Failed Test results the person sent back to this session to be fixed.
+        Ready to check again is a prompt to the person, not a result: the Test
+        keeps its Failed result until it is checked again.
+      items:
+        $ref: "#/TestsCardFailureSentBack"
+
+TestsCardFailureSentBack:
+  type: object
+  required: [testId, testReportId, state]
+  properties:
+    testId:
+      type: string
+      format: uuid
+    testReportId:
+      type: string
+      format: uuid
+      description: The failed TEST_REPORT result that was sent back.
+    state:
+      type: string
+      enum: [BEING_FIXED, READY_TO_CHECK_AGAIN]
+      description: >
+        READY_TO_CHECK_AGAIN once a turn of this session finished work on the
+        failure.
 
 RequirementTestSetupPayload:
   type: object

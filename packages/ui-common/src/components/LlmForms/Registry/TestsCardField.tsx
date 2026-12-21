@@ -11,6 +11,7 @@ import {
   UpdateTaskResultStatus,
   ValidationLaunchContextScopeEnum,
   type ProposalResponseDto,
+  type ReportDto,
   type TestsCardPayload,
 } from "../../../api";
 import {
@@ -43,6 +44,12 @@ import {
   type MarkdownRendererMentionConfig,
 } from "../../shared/MarkdownRenderer";
 import { TestRequirementCitationsSection } from "../../shared/TestRequirementCitationsSection";
+import {
+  FailedResultDetails,
+  LogBugDialog,
+  type RequirementReader,
+  type TestFailure,
+} from "./TestFailure";
 import {
   liveTestIdOf,
   requirementKeysOf,
@@ -204,6 +211,9 @@ function TestsCard({
     );
   });
 
+  const latestReportOf = (testId: string): ReportDto | undefined =>
+    resultReads[liveIds.indexOf(testId)]?.data?.[0];
+
   const resultOf = (testId: string): ResultRead => {
     const read = resultReads[liveIds.indexOf(testId)];
     if (!read || read.isPending) {
@@ -222,14 +232,28 @@ function TestsCard({
   };
 
   // Gaps: requirements with no Test, unless a person since said Tests aren't wanted.
+  const inDoubtFeatureIds = liveIds
+    .flatMap((testId) => {
+      const latest = latestReportOf(testId);
+      const report = latest ? readTestReport(latest) : null;
+      return (report?.requirementsInDoubt ?? []).map(
+        ({ featureId }) => featureId,
+      );
+    })
+    .join("|");
   const featureIds = useMemo(
     () => [
       ...new Set([
         ...payload.requirementsWithoutTests.map(({ featureId }) => featureId),
         ...payload.unreadableFeatureIds,
+        ...inDoubtFeatureIds.split("|").filter(Boolean),
       ]),
     ],
-    [payload.requirementsWithoutTests, payload.unreadableFeatureIds],
+    [
+      payload.requirementsWithoutTests,
+      payload.unreadableFeatureIds,
+      inDoubtFeatureIds,
+    ],
   );
   const { entries: features, retry: rereadFeature } = useFeatureDocumentContent(
     organizationId,
@@ -247,6 +271,10 @@ function TestsCard({
         ? read.records.find(({ id }) => id === requirementId)
         : undefined;
     return { entry, record };
+  };
+  const readRequirement: RequirementReader = (featureId, requirementId) => {
+    const { entry, record } = requirementOf(featureId, requirementId);
+    return { featureName: entry?.data?.name, statement: record?.statement };
   };
   const gaps = payload.requirementsWithoutTests.filter(
     ({ featureId, requirementId }) =>
@@ -268,6 +296,35 @@ function TestsCard({
   const passed = results.filter((result) => result === "PASSED").length;
   const failed = results.filter((result) => result === "FAILED").length;
   const waiting = readyViews.filter(({ decision }) => decision === "waiting");
+
+  // Approved Tests whose latest result is a failure. Being fixed or ready to check
+  // again holds only for the result that was sent back; a newer check replaces it.
+  const failures = readyViews.flatMap((view): TestFailure[] => {
+    if (view.decision !== "approved" || !view.testId) {
+      return [];
+    }
+    const latest = latestReportOf(view.testId);
+    const result = latest ? readTestReport(latest) : null;
+    if (!latest || result?.outcome !== "FAILED") {
+      return [];
+    }
+    const sentBack = (payload.failuresSentBack ?? []).find(
+      ({ testReportId }) => testReportId === latest.id,
+    );
+    return [
+      {
+        testId: view.testId,
+        testName: view.name,
+        reportId: latest.id,
+        result,
+        fallbackFeatureId:
+          requirementKeysOf(view.checkedItems)[0]?.split(":")[0] ?? null,
+        sentBack: sentBack?.state ?? null,
+      },
+    ];
+  });
+  const failureOf = (testId: string | null) =>
+    failures.find((failure) => failure.testId === testId);
   const runnable = readyViews.filter(({ decision }) => decision !== "rejected");
 
   const [deciding, setDeciding] = useState<string>();
@@ -328,6 +385,69 @@ function TestsCard({
       await invalidateReview(organizationId, projectId).catch(() => null);
     }
   }
+
+  const { submit } = useSubmitControllerAuthorizedQuestionAnswer(
+    organizationId,
+    projectId,
+    context.agentSessionId,
+  );
+  // Results asked to be fixed, kept until the session posts a copy of the card with
+  // changed failures. In the shared cache so a remount, such as returning from the
+  // walkthrough, keeps them.
+  const sendingKey = [
+    "tests-card",
+    payload.requestId,
+    "sending",
+    JSON.stringify(payload.failuresSentBack ?? []),
+  ] as const;
+  const { data: sending = [] } = useQuery({
+    queryKey: sendingKey,
+    queryFn: () => [] as string[],
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const [sendError, setSendError] = useState<string>();
+  const unsent = failures.filter(
+    ({ sentBack, reportId }) =>
+      sentBack === null && !sending.includes(reportId),
+  );
+
+  /** Hands the failures to the session that did the work, in one new turn. */
+  async function sendBack(toSend: readonly TestFailure[]) {
+    const ids = toSend.map(({ reportId }) => reportId);
+    setSendError(undefined);
+    queryClient.setQueryData<string[]>(sendingKey, (current = []) => [
+      ...current,
+      ...ids,
+    ]);
+    try {
+      await submit({
+        requestId: payload.requestId,
+        sessionId: payload.sessionId,
+        agentType: payload.agentType,
+        // The session sends each result back once, whatever the click.
+        idempotencyToken: crypto.randomUUID(),
+        answers: { action: "send_back", testReportIds: ids.join(",") },
+      });
+      log.info("conversation_viewer", "Test failures sent back", {
+        requestId: payload.requestId,
+        testReportIds: ids,
+      });
+    } catch (cause) {
+      const message = getErrorMessage(cause, "The failure was not sent.");
+      log.error("conversation_viewer", "Sending Test failures back failed", {
+        code: "TESTS_CARD_SEND_BACK_FAILED",
+        requestId: payload.requestId,
+        testReportIds: ids,
+        error: message,
+      });
+      queryClient.setQueryData<string[]>(sendingKey, (current = []) =>
+        current.filter((id) => !ids.includes(id)),
+      );
+      setSendError(message);
+    }
+  }
+  const [loggingBug, setLoggingBug] = useState<TestFailure>();
 
   const launcher = useValidationLauncher({ organizationId, projectId });
   const [runningAll, setRunningAll] = useState(false);
@@ -459,7 +579,27 @@ function TestsCard({
                     <Typography variant="caption" color="text.secondary">
                       Opens the walkthrough: {plural(runnable.length, "Test")}
                     </Typography>
+                    {unsent.length > 1 ? (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        data-testid="tests-card-send-all-back"
+                        onClick={() => void sendBack(unsent)}
+                        sx={{
+                          borderColor: "var(--card-main)",
+                          color: "var(--card-main)",
+                        }}
+                      >
+                        Send {unsent.length} failures back to be fixed
+                      </Button>
+                    ) : null}
                   </Stack>
+                  {sendError ? (
+                    <Alert severity="error" data-testid="tests-card-send-error">
+                      The coding session could not be reached, so nothing was
+                      sent: {sendError}
+                    </Alert>
+                  ) : null}
                   {runAllFailures.length > 0 ? (
                     <Alert
                       severity="warning"
@@ -507,6 +647,11 @@ function TestsCard({
           onDecide={(proposal, approve) => void decide(proposal, approve)}
           running={runningAll || launcher.isPending}
           onRun={(testId) => void openWalkthrough(testId)}
+          failure={failureOf(view.state === "ready" ? view.testId : null)}
+          sending={(failure) => sending.includes(failure.reportId)}
+          readRequirement={readRequirement}
+          onSendBack={(failure) => void sendBack([failure])}
+          onLogBug={setLoggingBug}
         />
       ))}
 
@@ -534,6 +679,16 @@ function TestsCard({
         </ConversationCardSection>
       ) : null}
 
+      {loggingBug ? (
+        <LogBugDialog
+          organizationId={organizationId}
+          projectId={projectId}
+          failure={loggingBug}
+          readRequirement={readRequirement}
+          onClose={() => setLoggingBug(undefined)}
+        />
+      ) : null}
+
       {payload.unreadableFeatureIds.length > 0 ? (
         <Alert severity="warning" data-testid="tests-card-unreadable-features">
           The requirements of{" "}
@@ -557,6 +712,11 @@ function TestSection({
   onDecide,
   running,
   onRun,
+  failure,
+  sending,
+  readRequirement,
+  onSendBack,
+  onLogBug,
 }: {
   view: TestsCardView;
   mentionConfig: MarkdownRendererMentionConfig;
@@ -568,6 +728,12 @@ function TestSection({
   running: boolean;
   /** Opens the walkthrough at this approved Test. */
   onRun: (testId: string) => void;
+  /** The Test's latest result, when it is a failure. */
+  failure: TestFailure | undefined;
+  sending: (failure: TestFailure) => boolean;
+  readRequirement: RequirementReader;
+  onSendBack: (failure: TestFailure) => void;
+  onLogBug: (failure: TestFailure) => void;
 }) {
   const kindLabel = view.entry.kind === "new" ? "New" : "Updated";
 
@@ -662,7 +828,9 @@ function TestSection({
               color: "var(--card-main)",
             }}
           >
-            Run test
+            {failure?.sentBack === "READY_TO_CHECK_AGAIN"
+              ? "Check again"
+              : "Run test"}
           </Button>
         ) : null}
         {typeof result === "string" && result !== "loading" ? (
@@ -678,6 +846,21 @@ function TestSection({
         <Alert severity="error" data-testid="tests-card-decision-error">
           {error}
         </Alert>
+      ) : null}
+      {failure ? (
+        <>
+          <FailedResultDetails
+            result={failure.result}
+            readRequirement={readRequirement}
+            mentionConfig={mentionConfig}
+          />
+          <FailureNextStep
+            failure={failure}
+            sending={sending(failure)}
+            onSendBack={onSendBack}
+            onLogBug={onLogBug}
+          />
+        </>
       ) : null}
       {view.goal ? (
         <LabeledText
@@ -702,6 +885,79 @@ function TestSection({
         />
       </ConversationCardSection>
     </Box>
+  );
+}
+
+/** What the person can do about a failure, or where its fix stands. */
+function FailureNextStep({
+  failure,
+  sending,
+  onSendBack,
+  onLogBug,
+}: {
+  failure: TestFailure;
+  sending: boolean;
+  onSendBack: (failure: TestFailure) => void;
+  onLogBug: (failure: TestFailure) => void;
+}) {
+  if (failure.sentBack === "READY_TO_CHECK_AGAIN") {
+    return (
+      <Typography
+        variant="body2"
+        data-testid="tests-card-ready-to-check"
+        sx={{ fontWeight: 600 }}
+      >
+        A fix is ready. Check this Test again to see if it passes.
+      </Typography>
+    );
+  }
+  if (failure.sentBack === "BEING_FIXED" || sending) {
+    return (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        data-testid="tests-card-being-fixed"
+      >
+        Sent back to be fixed.
+      </Typography>
+    );
+  }
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      alignItems="center"
+      useFlexGap
+      sx={{ flexWrap: "wrap" }}
+    >
+      <Button
+        size="small"
+        variant="contained"
+        disableElevation
+        data-testid="tests-card-send-back"
+        onClick={() => onSendBack(failure)}
+        sx={{
+          backgroundColor: "var(--card-main)",
+          color: "var(--card-contrast)",
+          "&:hover": {
+            backgroundColor: "var(--card-main)",
+            filter: "brightness(0.92)",
+          },
+        }}
+      >
+        Send back to be fixed
+      </Button>
+      <Button
+        size="small"
+        variant="text"
+        data-testid="tests-card-log-bug"
+        onClick={() => onLogBug(failure)}
+        sx={{ color: "text.secondary" }}
+      >
+        Log a bug
+      </Button>
+    </Stack>
   );
 }
 

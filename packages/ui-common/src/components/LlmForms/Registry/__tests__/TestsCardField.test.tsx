@@ -9,7 +9,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initializeBrowserApiRuntime } from "../../../../clients/client";
 import { createHeyTheme } from "../../../../contexts/ThemeContext";
 import type {
@@ -214,6 +214,8 @@ const requests = {
   sessions: [] as unknown[],
 };
 const failingApprovals = new Set<string>();
+/** Latest result per Test, newest first; a Test not named here has none. */
+let latestResults: Map<string, object>;
 const failingReports = new Set<string>();
 
 function Location() {
@@ -229,7 +231,7 @@ function Location() {
   );
 }
 
-function renderCard() {
+function renderCard(cardPayload: TestsCardPayload = payload) {
   const Field = FIELD_REGISTRY[getRegistryType("tests_card")].Component;
   render(
     <ThemeProvider theme={createHeyTheme("light")}>
@@ -243,7 +245,7 @@ function renderCard() {
                   field: "tests",
                   type: "tests_card",
                   description: "Tests",
-                  payload,
+                  payload: cardPayload,
                 }}
                 context={{
                   organizationId: "org",
@@ -275,6 +277,16 @@ beforeEach(() => {
   hooks.newerCopy = false;
   failingApprovals.clear();
   failingReports.clear();
+  latestResults = new Map([
+    [
+      ids.approvedTest,
+      {
+        id: "report-1",
+        createdAt: "2026-12-20T12:00:00.000Z",
+        payload: { reportType: "TEST_REPORT", outcome: "PASSED" },
+      },
+    ],
+  ]);
   Object.values(requests).forEach((list) => list.splice(0));
   proposals = new Map([
     [
@@ -403,18 +415,8 @@ beforeEach(() => {
           { status: 503 },
         );
       }
-      return HttpResponse.json({
-        data:
-          entityId === ids.approvedTest
-            ? [
-                {
-                  id: "report-1",
-                  createdAt: "2026-12-20T12:00:00.000Z",
-                  payload: { reportType: "TEST_REPORT", outcome: "PASSED" },
-                },
-              ]
-            : [],
-      });
+      const latest = entityId ? latestResults.get(entityId) : undefined;
+      return HttpResponse.json({ data: latest ? [latest] : [] });
     }),
     http.patch(
       "*/organizations/org/projects/project/work-items/:taskId",
@@ -696,4 +698,206 @@ it("shows an older copy as a pointer to the newest card", () => {
 
   expect(screen.getByTestId("tests-card-superseded")).toBeInTheDocument();
   expect(screen.queryByTestId("tests-card-approve-and-run-all")).toBeNull();
+});
+
+describe("a Test that failed when a person checked it", () => {
+  const failedReport = (id: string, note: string) => ({
+    id,
+    createdAt: "2026-12-20T13:00:00.000Z",
+    payload: {
+      reportType: "TEST_REPORT",
+      outcome: "FAILED",
+      testId: ids.approvedTest,
+      steps: [
+        { name: "Wait 15 minutes.", outcome: "PASSED", detail: "Waited." },
+        { name: "Sign in again.", outcome: "FAILED", detail: note },
+      ],
+      checkedBy: { kind: "PERSON", userId: "user-1" },
+      failedStep: { index: 1, note },
+      requirementsInDoubt: [
+        { featureId: ids.feature, requirementId: ids.unlocks },
+      ],
+    },
+  });
+  const unlockFailure = failedReport(
+    "0b6f0c55-1111-4111-8111-000000000040",
+    "Still locked after the wait.",
+  );
+  const messageFailure = {
+    ...failedReport(
+      "0b6f0c55-1111-4111-8111-000000000041",
+      "No message shown.",
+    ),
+  };
+
+  beforeEach(() => {
+    latestResults.set(ids.approvedTest, unlockFailure);
+  });
+
+  it("shows the step that went wrong, the note and the requirements in doubt, and sends it back", async () => {
+    const user = renderCard();
+    const failed = await testNamed("Unlock after the wait");
+
+    expect(
+      await within(failed).findByTestId("tests-card-failed-step"),
+    ).toHaveTextContent("Went wrong at step 2: Sign in again.");
+    expect(
+      within(failed).getByTestId("tests-card-failure-note"),
+    ).toHaveTextContent("Still locked after the wait.");
+    expect(within(failed).getByTestId("tests-card-in-doubt")).toHaveTextContent(
+      "A locked account unlocks after 15 minutes.",
+    );
+    expect(within(failed).getByTestId("tests-card-result")).toHaveTextContent(
+      "Failed",
+    );
+
+    await user.click(within(failed).getByTestId("tests-card-send-back"));
+
+    expect(
+      await within(failed).findByTestId("tests-card-being-fixed"),
+    ).toBeInTheDocument();
+    expect(requests.answers).toEqual([
+      expect.objectContaining({
+        requestId: "tests-card:run",
+        answers: { action: "send_back", testReportIds: unlockFailure.id },
+      }),
+    ]);
+    expect(within(failed).queryByTestId("tests-card-send-back")).toBeNull();
+  });
+
+  it("sends several failures back in one go", async () => {
+    proposals.set(ids.updatedProposal, {
+      ...proposals.get(ids.updatedProposal)!,
+      status: "APPROVED",
+    });
+    latestResults.set(ids.updatedTest, {
+      ...messageFailure,
+      payload: { ...messageFailure.payload, testId: ids.updatedTest },
+    });
+    const user = renderCard();
+
+    await user.click(await screen.findByTestId("tests-card-send-all-back"));
+
+    await waitFor(() =>
+      expect(requests.answers).toEqual([
+        expect.objectContaining({
+          answers: {
+            action: "send_back",
+            testReportIds: `${unlockFailure.id},${messageFailure.id}`,
+          },
+        }),
+      ]),
+    );
+    expect(await screen.findAllByTestId("tests-card-being-fixed")).toHaveLength(
+      2,
+    );
+  });
+
+  it("proposes a bug naming the Test, the step, the note and the requirements in doubt", async () => {
+    const created: unknown[] = [];
+    globalThis.mswServer.use(
+      http.post(
+        "*/organizations/org/projects/project/proposals",
+        async ({ request }) => {
+          created.push(await request.json());
+          return HttpResponse.json({ data: { id: "bug-proposal" } });
+        },
+      ),
+    );
+    const user = renderCard();
+    const failed = await testNamed("Unlock after the wait");
+
+    await user.click(await within(failed).findByTestId("tests-card-log-bug"));
+    await user.click(await screen.findByTestId("tests-card-bug-propose"));
+
+    expect(
+      await screen.findByTestId("tests-card-bug-proposed"),
+    ).toBeInTheDocument();
+    expect(created).toEqual([
+      expect.objectContaining({
+        action: "CREATE",
+        updates: expect.objectContaining({
+          type: "BUG",
+          parentTaskId: ids.feature,
+          sections: [
+            {
+              key: "description",
+              content: expect.stringMatching(
+                new RegExp(
+                  [
+                    `@\\[task:${ids.approvedTest}\\|Unlock after the wait\\]`,
+                    "step 2: Sign in again\\.",
+                    "Still locked after the wait\\.",
+                    "A locked account unlocks after 15 minutes\\.",
+                  ].join("[\\s\\S]*"),
+                ),
+              ),
+            },
+          ],
+        }),
+        edges: [
+          expect.objectContaining({
+            targetEntityId: ids.approvedTest,
+            edgeType: "RELATED_TO",
+          }),
+        ],
+      }),
+    ]);
+  });
+
+  it("offers to check it again once the fix is ready, still showing Failed", async () => {
+    const user = renderCard({
+      ...payload,
+      failuresSentBack: [
+        {
+          testId: ids.approvedTest,
+          testReportId: unlockFailure.id,
+          state: "READY_TO_CHECK_AGAIN",
+        },
+      ],
+    });
+    const failed = await testNamed("Unlock after the wait");
+
+    expect(
+      await within(failed).findByTestId("tests-card-ready-to-check"),
+    ).toBeInTheDocument();
+    expect(within(failed).getByTestId("tests-card-result")).toHaveTextContent(
+      "Failed",
+    );
+    const checkAgain = within(failed).getByTestId("tests-card-run-test");
+    expect(checkAgain).toHaveTextContent("Check again");
+
+    await user.click(checkAgain);
+
+    expect(await screen.findByTestId("location-search")).toHaveTextContent(
+      `?check=${ids.approvedTest}`,
+    );
+  });
+
+  it("drops the ready prompt once a newer check is the latest result", async () => {
+    latestResults.set(ids.approvedTest, {
+      id: "report-2",
+      createdAt: "2026-12-20T14:00:00.000Z",
+      payload: { reportType: "TEST_REPORT", outcome: "PASSED" },
+    });
+    renderCard({
+      ...payload,
+      failuresSentBack: [
+        {
+          testId: ids.approvedTest,
+          testReportId: unlockFailure.id,
+          state: "READY_TO_CHECK_AGAIN",
+        },
+      ],
+    });
+    const passed = await testNamed("Unlock after the wait");
+
+    expect(
+      await within(passed).findByTestId("tests-card-result"),
+    ).toHaveTextContent("Passed");
+    expect(
+      within(passed).queryByTestId("tests-card-ready-to-check"),
+    ).toBeNull();
+    expect(within(passed).queryByTestId("tests-card-failure")).toBeNull();
+  });
 });
