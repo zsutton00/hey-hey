@@ -32,8 +32,16 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "Hey Hey Help",
-      logo: { src: "./src/assets/heyhey-logo.svg", alt: "Hey Hey" },
       favicon: "/heyhey-favicon.svg",
+      head: [
+        {
+          tag: "link",
+          attrs: {
+            rel: "stylesheet",
+            href: "https://fonts.googleapis.com/css2?family=Monoton:wght@400&display=swap",
+          },
+        },
+      ],
       customCss: ["./src/styles/heyhey.css"],
       components: { SiteTitle: "./src/components/SiteTitle.astro" },
       sidebar: corpus.roots.map(sidebarItem),
