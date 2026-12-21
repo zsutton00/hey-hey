@@ -4,6 +4,7 @@ import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   DialogContent,
   Link,
   Stack,
@@ -12,6 +13,7 @@ import {
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   IMAGE_SECTION_ACCEPT,
+  describeImageShrink,
   encodeImageFile,
   imageSectionDataUrl,
   readImageSection,
@@ -112,24 +114,33 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
     value.status === "valid" ? imageSectionDataUrl(value.image) : undefined;
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string>();
+  const [shrinkNotice, setShrinkNotice] = useState<string>();
+  const [encoding, setEncoding] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const acceptFile = useCallback(
     async (file: File | undefined) => {
       if (!file || !onChange) return;
-      const encoded = await encodeImageFile(file);
+      setShrinkNotice(undefined);
+      setEncoding(true);
+      const encoded = await encodeImageFile(file).finally(() =>
+        setEncoding(false),
+      );
       if (encoded.status === "error") {
         // Keep the existing draft content untouched on an invalid selection.
         setError(encoded.message);
         return;
       }
       setError(undefined);
+      setShrinkNotice(
+        encoded.shrunk ? describeImageShrink(encoded.shrunk) : undefined,
+      );
       onChange(serializeImageSection(encoded.image));
     },
     [onChange],
   );
 
-  const editable = Boolean(onChange) && !disabled;
+  const editable = Boolean(onChange) && !disabled && !encoding;
 
   const preview =
     value.status === "invalid" ? (
@@ -191,7 +202,8 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
         >
           <Stack spacing={1} alignItems="center">
             <Typography variant="body2" color="text.secondary">
-              Drag a PNG, JPEG, or WebP image here (up to 1 MB)
+              Drag a PNG, JPEG, or WebP image here. Images over 1 MB are shrunk
+              to fit.
             </Typography>
             <Button
               variant="outlined"
@@ -222,6 +234,7 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
               disabled={!editable}
               onClick={() => {
                 setError(undefined);
+                setShrinkNotice(undefined);
                 onChange("");
               }}
             >
@@ -229,6 +242,24 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
             </Button>
           </Stack>
         </>
+      )}
+      {encoding && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          data-testid="image-section-encoding"
+        >
+          <CircularProgress size={16} />
+          <Typography variant="body2" color="text.secondary">
+            Preparing image…
+          </Typography>
+        </Stack>
+      )}
+      {shrinkNotice && (
+        <Alert severity="info" data-testid="image-section-shrunk">
+          {shrinkNotice}
+        </Alert>
       )}
       {error && (
         <Alert severity="error" data-testid="image-section-error">

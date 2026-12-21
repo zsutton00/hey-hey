@@ -139,7 +139,6 @@ describe('agent work-item type edits keep every setting', () => {
     };
     const tools = new WorkItemTypeProposalToolsProvider(
       proposals as never,
-      { isPlatformAdmin: () => true } as never,
       registry,
     );
 

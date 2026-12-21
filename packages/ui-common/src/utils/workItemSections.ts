@@ -991,6 +991,12 @@ export const taskContentToSectionInputs = (
   options: {
     includeEmpty?: boolean;
     selection: WorkItemSectionSelection;
+    /**
+     * Last-saved content of an existing item. A non-markdown section that had
+     * content there and is now empty is sent as `content: null`, the clear
+     * form, so removing (for example) an image actually empties the section.
+     */
+    previousContent?: Readonly<Record<string, string>>;
   },
 ): TaskSectionInput[] => {
   const includeEmpty = options.includeEmpty ?? true;
@@ -1003,6 +1009,15 @@ export const taskContentToSectionInputs = (
   options.selection.sections.forEach((section, index) => {
     const value = content[section.key] ?? "";
     if (!includeEmpty && !value.trim()) {
+      return;
+    }
+
+    const isMarkdown =
+      section.kind === undefined ||
+      section.kind === WorkItemTypeSectionDefinitionKindEnum.Markdown;
+    const wasPresent = Boolean(options.previousContent?.[section.key]?.trim());
+    if (!isMarkdown && wasPresent && !value.trim()) {
+      inputs.push({ key: section.key, content: null, order: index });
       return;
     }
 

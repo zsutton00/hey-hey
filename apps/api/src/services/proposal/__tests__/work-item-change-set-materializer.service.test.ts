@@ -1305,6 +1305,34 @@ describe('WorkItemChangeSetMaterializerService', () => {
       ],
     });
 
+    // Removing an image (or other schema-backed content) sends `content: null`,
+    // which must clear that section only rather than replace it with null.
+    const removal = service.taskProposalChangeSet({
+      id: '123e4567-e89b-42d3-a456-426614174205',
+      action: 'UPDATE',
+      targetEntityType: 'TASK',
+      targetEntityId: targetId,
+      updates: {
+        sections: [
+          { key: 'screenshot', content: null, order: 1 },
+          { key: 'description', content: 'Kept', order: 0 },
+        ],
+      },
+    } as any);
+    expect(removal!.operations).toEqual([
+      {
+        op: 'section.clear',
+        ref: { refType: 'existing', id: targetId },
+        key: 'screenshot',
+      },
+      {
+        op: 'section.replace',
+        ref: { refType: 'existing', id: targetId },
+        key: 'description',
+        content: 'Kept',
+      },
+    ]);
+
     const deletion = service.taskProposalChangeSet({
       id: '123e4567-e89b-42d3-a456-426614174205',
       action: 'DELETE',

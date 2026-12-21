@@ -2434,6 +2434,79 @@ describe("WorkItemTypeFormPage", () => {
     ).toBe(false);
   });
 
+  it("lets a section be Text or Image and keeps other kinds unchanged", () => {
+    mockTypeKey = "CUSTOM";
+    const imageSection = {
+      key: "screenshot",
+      label: "Screenshot",
+      kind: "json" as const,
+      schemaRef: "#/components/schemas/ImageSectionContent",
+    };
+    const previewSection = {
+      key: "preview",
+      label: "Preview",
+      kind: "html/css" as const,
+    };
+    const summary = activeCustomSummary({
+      key: "CUSTOM",
+      name: "Custom work",
+      role: "work-item",
+      description: "A custom type.",
+      sections: [imageSection, previewSection],
+      statuses: legacyStatuses([]),
+    });
+    mockUseWorkItemTypeByKey.mockReturnValue({
+      workItemTypeSummary: summary,
+      isLoading: false,
+      error: null,
+    });
+    mockUseWorkItemTypes.mockReturnValue({
+      workItemTypes: [summary],
+      isLoading: false,
+    });
+
+    renderForm();
+    selectTab("Content");
+
+    const contentType = (index: number) =>
+      within(screen.getByTestId(`wit-form-section-${index}`)).getByRole(
+        "combobox",
+        { name: "Content type" },
+      );
+    expect(contentType(0)).toHaveTextContent("Image");
+    expect(contentType(1)).toHaveTextContent("HTML/CSS");
+    expect(contentType(1)).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByTestId("wit-form-section-content-type-help-1"),
+    ).toHaveTextContent("Can't be changed here.");
+
+    fireEvent.click(screen.getByTestId("wit-form-add-section"));
+    const added = screen.getByTestId("wit-form-section-2");
+    fireEvent.change(within(added).getByLabelText("Section key"), {
+      target: { value: "diagram" },
+    });
+    fireEvent.change(within(added).getByLabelText("Section heading"), {
+      target: { value: "Diagram" },
+    });
+    expect(contentType(2)).toHaveTextContent("Text");
+    fireEvent.mouseDown(contentType(2));
+    fireEvent.click(screen.getByRole("option", { name: "Image" }));
+
+    fireEvent.click(screen.getByTestId("wit-form-submit"));
+
+    expect(mockEditMutate.mock.calls[0][0].definition.sections).toEqual([
+      imageSection,
+      previewSection,
+      {
+        key: "diagram",
+        label: "Diagram",
+        writingStandard: null,
+        kind: "json",
+        schemaRef: "#/components/schemas/ImageSectionContent",
+      },
+    ]);
+  });
+
   it("submits authorable edits without impact confirmation", () => {
     mockTypeKey = "CUSTOM";
     const summary = activeCustomSummary({

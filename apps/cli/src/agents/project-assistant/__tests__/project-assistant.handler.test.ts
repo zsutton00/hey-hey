@@ -1,9 +1,9 @@
 import os from 'node:os';
 import path from 'node:path';
 import { AxiosError } from 'axios';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TasksApi } from '@hey-hey/contracts/api';
+import { TasksApi, WorkItemTypesApi } from '@hey-hey/contracts/api';
 import { ProjectAssistantPreparationError } from '../nearest-parent-feature';
 import {
   ProjectAssistantHandler,
@@ -20,6 +20,19 @@ import {
 import { makeCreateReportProxy } from '../../submission-tools/create-report-proxy.test-support';
 import type { JevInput, JevResult } from '../../../jev/client';
 import { createTestSessionRunnerFacade } from '../../../run/run.test-support';
+
+/** The parent's type definition, read at the network boundary to find image sections. */
+const stubTypeDefinitionRead = (sections: unknown[] = []) =>
+  vi
+    .spyOn(
+      WorkItemTypesApi.prototype,
+      'organizationsOrganizationIdProjectsProjectIdWorkItemTypesTypeKeyGet',
+    )
+    .mockResolvedValue({ data: { data: { definition: { sections } } } } as never);
+
+beforeEach(() => {
+  stubTypeDefinitionRead();
+});
 
 const handler = new ProjectAssistantHandler(makeCreateReportProxy());
 

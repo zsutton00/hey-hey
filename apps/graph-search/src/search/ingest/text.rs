@@ -225,6 +225,19 @@ mod tests {
     }
 
     #[test]
+    fn image_section_data_is_never_searchable() {
+        let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        let image = json!({ "mimeType": "image/png", "data": data }).to_string();
+        let sections = [
+            section("description", 1, Some("Checkout screen")),
+            section("screenshot", 2, Some(&image)),
+        ];
+        let composed = compose(&sections);
+        assert_eq!(composed, ["description:\nCheckout screen"]);
+        assert!(!searchable_text(&composed).contains(data));
+    }
+
+    #[test]
     fn markdown_that_opens_with_a_bracket_is_text() {
         let sections = [section(
             "details",

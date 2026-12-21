@@ -1,11 +1,24 @@
 import { AxiosError } from 'axios';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TasksApi } from '@hey-hey/contracts/api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TasksApi, WorkItemTypesApi } from '@hey-hey/contracts/api';
 import { type TaskResponseDto } from '@hey-hey/contracts/api/models';
 import type { AgenticSession } from '../../../session/types';
 import type { LocalRollupProposalPromptPayload } from '../../../shared/agent-bridge-contract/runtime-types';
 import type { PromptTypeHandlerDeps } from '../../prompt-type-handler';
 import { rollupProposalHandler } from '../rollup-proposal.handler';
+
+/** The parent's type definition, read at the network boundary to find image sections. */
+const stubTypeDefinitionRead = (sections: unknown[] = []) =>
+  vi
+    .spyOn(
+      WorkItemTypesApi.prototype,
+      'organizationsOrganizationIdProjectsProjectIdWorkItemTypesTypeKeyGet',
+    )
+    .mockResolvedValue({ data: { data: { definition: { sections } } } } as never);
+
+beforeEach(() => {
+  stubTypeDefinitionRead();
+});
 
 type TaskGetResult = Awaited<
   ReturnType<TasksApi['organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet']>

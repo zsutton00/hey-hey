@@ -1,7 +1,8 @@
 import type { ReadRestriction } from '@hey-hey/contracts/api/models';
 import { restrictedConfiguration } from '../../shared/api/read-restriction';
 import { isAxiosError } from 'axios';
-import { TasksApi } from '@hey-hey/contracts/api';
+import { TasksApi, WorkItemTypesApi } from '@hey-hey/contracts/api';
+import { withAgentSectionText } from '../entity-context/agent-section-text';
 import {
   type FullEntityContextDto,
   type MaterializedWorkItemSection,
@@ -57,16 +58,32 @@ const readParentTask = async (
   deps: Pick<PromptTypeHandlerDeps, 'auth' | 'apiBaseUrl' | 'logger' | 'readRestriction'>,
 ): Promise<TaskResponseDto | undefined> => {
   const accessToken = await deps.auth.getAccessToken();
-  const client = new TasksApi(
-    restrictedConfiguration({ accessToken, basePath: deps.apiBaseUrl }, deps.readRestriction),
+  const configuration = restrictedConfiguration(
+    { accessToken, basePath: deps.apiBaseUrl },
+    deps.readRestriction,
   );
+  const client = new TasksApi(configuration);
   try {
     const response = await client.organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet({
       organizationId: request.organizationId,
       projectId: request.projectId,
       taskId,
     });
-    return response.data.data;
+    const task = response.data.data;
+    if (!task?.sections) return task;
+
+    // Agents read the parent's sections in full; image bytes become a note.
+    const typeResponse = await new WorkItemTypesApi(
+      configuration,
+    ).organizationsOrganizationIdProjectsProjectIdWorkItemTypesTypeKeyGet({
+      organizationId: request.organizationId,
+      projectId: request.projectId,
+      typeKey: task.type,
+    });
+    return {
+      ...task,
+      sections: withAgentSectionText(task.sections, typeResponse.data.data?.definition),
+    };
   } catch (error) {
     if (!isAxiosError(error)) throw error;
     const status = error.response?.status ?? null;

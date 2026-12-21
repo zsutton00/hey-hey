@@ -3,6 +3,10 @@ import type { TaskResponseDto } from "@hey-hey/contracts/api";
 import { useModalState } from "@hey-hey/ui-common/components/Modals";
 import { FunctionalDialog as Dialog } from "@hey-hey/ui-common/components/Modals";
 import {
+  IMAGE_SECTION_SCHEMA_REF,
+  isImageSectionDefinition,
+} from "@hey-hey/ui-common/components/shared/imageSection";
+import {
   extractProposalApprovalFailureDiagnostic,
   ProposalFailureDiagnostic,
 } from "@hey-hey/ui-common/components/ProposalDispatchers/ProposalFailureDiagnostic";
@@ -156,13 +160,57 @@ const STATUS_MEANING_NOTE_KEYS: Partial<
   IN_PROGRESS: "workItemType.status.noteInProgress",
 };
 
+/**
+ * What a section holds, chosen per row. `fixed` covers kinds this form cannot
+ * author (HTML/CSS, structured mockups, other schema-backed JSON); those rows
+ * pass their definition through untouched.
+ */
+type SectionContentType = "text" | "image" | "fixed";
+
 interface SectionRow {
   key: string;
   label: string;
   writingStandard: string;
   sourceDefinition: WorkItemTypeSectionDefinition | null;
   writingStandardEdited: boolean;
+  contentType: SectionContentType;
 }
+
+const isTextSectionDefinition = (
+  definition: WorkItemTypeSectionDefinition,
+): boolean =>
+  (definition.kind === undefined || definition.kind === "markdown") &&
+  !definition.schemaRef;
+
+/** Chosen from the resolved section definition, never the type key. */
+const sectionContentType = (
+  definition: WorkItemTypeSectionDefinition,
+): SectionContentType => {
+  if (isImageSectionDefinition(definition)) {
+    return "image";
+  }
+  return isTextSectionDefinition(definition) ? "text" : "fixed";
+};
+
+/**
+ * Applies the row's Text/Image choice. An unchanged choice keeps the source
+ * definition exactly as it was.
+ */
+const sectionDefinitionForContentType = (
+  source: WorkItemTypeSectionDefinition | null,
+  contentType: SectionContentType,
+): Partial<WorkItemTypeSectionDefinition> => {
+  if (contentType === "fixed") {
+    return { ...source };
+  }
+  if (source && sectionContentType(source) === contentType) {
+    return { ...source };
+  }
+  const { kind: _kind, schemaRef: _schemaRef, ...rest } = source ?? {};
+  return contentType === "image"
+    ? { ...rest, kind: "json", schemaRef: IMAGE_SECTION_SCHEMA_REF }
+    : rest;
+};
 
 /**
  * Per-field membership over the closed scalar set: an item of this type must
@@ -334,6 +382,7 @@ function emptySection(): SectionRow {
     writingStandard: "",
     sourceDefinition: null,
     writingStandardEdited: false,
+    contentType: "text",
   };
 }
 
@@ -521,6 +570,7 @@ export const WorkItemTypeFormPage: React.FC = () => {
         writingStandard: section.writingStandard ?? "",
         sourceDefinition: section,
         writingStandardEdited: false,
+        contentType: sectionContentType(section),
       })),
     );
     setScalarMembership(() => {
@@ -779,7 +829,7 @@ export const WorkItemTypeFormPage: React.FC = () => {
             : {};
 
         return {
-          ...s.sourceDefinition,
+          ...sectionDefinitionForContentType(s.sourceDefinition, s.contentType),
           key:
             s.sourceDefinition && s.key === s.sourceDefinition.key
               ? s.sourceDefinition.key
@@ -2107,6 +2157,54 @@ export const WorkItemTypeFormPage: React.FC = () => {
                             .help
                         }
                       />
+                      <FormControl size="small" sx={{ minWidth: 150 }}>
+                        <InputLabel
+                          id={`wit-form-section-content-type-label-${i}`}
+                        >
+                          {
+                            WORK_ITEM_TYPE_FIELD_PRESENTATION[
+                              "sections.contentType"
+                            ].label
+                          }
+                        </InputLabel>
+                        <Select
+                          labelId={`wit-form-section-content-type-label-${i}`}
+                          label={
+                            WORK_ITEM_TYPE_FIELD_PRESENTATION[
+                              "sections.contentType"
+                            ].label
+                          }
+                          value={section.contentType}
+                          disabled={section.contentType === "fixed"}
+                          data-testid={`wit-form-section-content-type-${i}`}
+                          onChange={(e) =>
+                            setSections((p) =>
+                              p.map((s, j) =>
+                                j === i
+                                  ? {
+                                      ...s,
+                                      contentType: e.target
+                                        .value as SectionContentType,
+                                    }
+                                  : s,
+                              ),
+                            )
+                          }
+                        >
+                          <MenuItem value="text">Text</MenuItem>
+                          <MenuItem value="image">Image</MenuItem>
+                          {section.contentType === "fixed" ? (
+                            <MenuItem value="fixed">
+                              {section.sourceDefinition?.kind === "html/css"
+                                ? "HTML/CSS"
+                                : section.sourceDefinition?.kind ===
+                                    "structured-mockup"
+                                  ? "Structured mockup"
+                                  : "Structured data"}
+                            </MenuItem>
+                          ) : null}
+                        </Select>
+                      </FormControl>
                       <IconButton
                         aria-label="Remove section"
                         onClick={() =>
@@ -2117,6 +2215,19 @@ export const WorkItemTypeFormPage: React.FC = () => {
                         <DeleteIcon fontSize="small" />
                       </IconButton>
                     </Stack>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      component="p"
+                      sx={{ mb: 1 }}
+                      data-testid={`wit-form-section-content-type-help-${i}`}
+                    >
+                      {section.contentType === "fixed"
+                        ? "Can't be changed here."
+                        : WORK_ITEM_TYPE_FIELD_PRESENTATION[
+                            "sections.contentType"
+                          ].help}
+                    </Typography>
                     <TextField
                       label={
                         WORK_ITEM_TYPE_FIELD_PRESENTATION[

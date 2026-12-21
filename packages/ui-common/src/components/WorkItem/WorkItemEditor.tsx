@@ -543,6 +543,7 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
           {
             sections: taskContentToSectionInputs(multiLevelContent, {
               selection: sectionSelection,
+              previousContent: contentSyncState.base,
             }),
             reason,
           },
@@ -575,6 +576,7 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
     },
     [
       commitDraftAsBase,
+      contentSyncState.base,
       entityType,
       isSavingContent,
       multiLevelContent,

@@ -1,13 +1,26 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TasksApi } from '@hey-hey/contracts/api';
+import { TasksApi, WorkItemTypesApi } from '@hey-hey/contracts/api';
 import type { JevAnswer, JevResult } from '../../jev/client';
 import type { LoadedEntityPromptContext } from '../entity-context/types';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { loadNearestParentFeatureSection } from './nearest-parent-feature';
+
+/** The parent's type definition, read at the network boundary to find image sections. */
+const stubTypeDefinitionRead = (sections: unknown[] = []) =>
+  vi
+    .spyOn(
+      WorkItemTypesApi.prototype,
+      'organizationsOrganizationIdProjectsProjectIdWorkItemTypesTypeKeyGet',
+    )
+    .mockResolvedValue({ data: { data: { definition: { sections } } } } as never);
+
+beforeEach(() => {
+  stubTypeDefinitionRead();
+});
 
 const FOCAL_ID = 'task-1';
 const LOG_DIR = mkdtempSync(path.join(os.tmpdir(), 'attempt-log-'));
@@ -163,6 +176,53 @@ describe('loadNearestParentFeatureSection', () => {
   it('loads the parent unchanged without a filter', async () => {
     mockParentRead();
     expect(await loadNearestParentFeatureSection(request, makeDeps())).toBe(FULL);
+  });
+
+  it("shows a parent's image section as a short note, never its data", async () => {
+    const imageData = Buffer.alloc(840_000, 1).toString('base64');
+    vi.spyOn(
+      TasksApi.prototype,
+      'organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet',
+    ).mockResolvedValue({
+      data: {
+        data: {
+          id: 'feature-1',
+          name: 'Parent',
+          type: 'FEATURE',
+          sections: [
+            {
+              id: 's1',
+              key: 'description',
+              order: 0,
+              materializedMarkdown: 'Parent description.',
+              materializedProposalId: 'p',
+            },
+            {
+              id: 's3',
+              key: 'screenshot',
+              order: 2,
+              materializedMarkdown: JSON.stringify({ mimeType: 'image/png', data: imageData }),
+              materializedProposalId: 'p',
+            },
+          ],
+        },
+      },
+    } as never);
+    stubTypeDefinitionRead([
+      { key: 'description', label: 'Description' },
+      {
+        key: 'screenshot',
+        label: 'Screenshot',
+        kind: 'json',
+        schemaRef: '#/components/schemas/ImageSectionContent',
+      },
+    ]);
+
+    const section = await loadNearestParentFeatureSection(request, makeDeps());
+
+    expect(section).toContain('[Image: PNG, 840 KB]');
+    expect(section).not.toContain(imageData.slice(0, 64));
+    expect(section).toContain('Parent description.');
   });
 
   it('with a filter keeps the description and loads only judged-relevant requirements in full', async () => {

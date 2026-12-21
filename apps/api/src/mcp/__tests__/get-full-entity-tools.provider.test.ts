@@ -879,6 +879,50 @@ describe('GetFullEntityToolsProvider', () => {
       expect(keys).toEqual(['first', 'second', 'third']);
     });
 
+    it('shows an image section as a short note instead of its data', async () => {
+      // A real 840 KB PNG payload: signature plus filler bytes.
+      const png = Buffer.alloc(840_000, 1);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+      const data = png.toString('base64');
+      mockRegistry.getRulesForProject.mockReturnValue({
+        sectionDefinitions: [
+          { key: 'description', label: 'Description' },
+          {
+            key: 'screenshot',
+            label: 'Screenshot',
+            kind: 'json',
+            schemaRef: '#/components/schemas/ImageSectionContent',
+          },
+        ],
+      });
+      mockTaskService.findOneByOrganization.mockResolvedValue({
+        id: ENTITY_ID,
+        projectId: PROJECT_ID,
+        type: 'custom_review',
+        sections: [
+          makeSection('description', 0, 'Body'),
+          makeSection(
+            'screenshot',
+            1,
+            JSON.stringify({ mimeType: 'image/png', data }),
+          ),
+        ],
+      });
+
+      const result = await provider.getFullEntity(
+        { entities: [{ entityType: 'TASK', entityId: ENTITY_ID }] },
+        {} as any,
+        makeRequest(),
+      );
+
+      const text = (result as any).content[0].text as string;
+      expect(text).not.toContain(data.slice(0, 64));
+      expect(JSON.parse(text)[ENTITY_ID].sections).toEqual({
+        description: 'Body',
+        screenshot: '[Image: PNG, 840 KB]',
+      });
+    });
+
     it('handles null materializedMarkdown as empty string', async () => {
       mockTaskService.findOneByOrganization.mockResolvedValue({
         id: ENTITY_ID,
