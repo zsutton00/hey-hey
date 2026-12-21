@@ -44,6 +44,7 @@ import type { TaskMonitorExecutionDefinition } from '@hey-hey/contracts/api/mode
 import { TaskMonitorReviewMode } from '@hey-hey/contracts/api/models';
 import { AgentEdgeCategory } from '../../../generated/graphs/model/agentEdgeCategory';
 import { AgentEdgeDirection } from '../../../generated/graphs/model/agentEdgeDirection';
+import { WorkflowTransitionRole } from '../../../generated/graphs/model/workflowTransitionRole';
 import { AgentEdgeEndpointEntityType } from '../../../generated/graphs/model/agentEdgeEndpointEntityType';
 import { RelationshipType } from '../../../generated/graphs/model/relationshipType';
 import { SearchResponse } from '../../../generated/graphs/model/searchResponse';
@@ -769,6 +770,9 @@ describe('TaskService', () => {
         type: RelationshipType.Standard,
         category: AgentEdgeCategory.Flow,
         direction: AgentEdgeDirection.Forward,
+        actionLabel: 'Report state',
+        transitionRole: WorkflowTransitionRole.Return,
+        messageOrder: 2,
         createdAt: root.updatedAt.toISOString(),
         updatedAt: root.updatedAt.toISOString(),
       };
@@ -840,7 +844,12 @@ describe('TaskService', () => {
         ]),
       );
       expect(result.relationships).toEqual([
-        expect.objectContaining({ id: edge.id }),
+        expect.objectContaining({
+          id: edge.id,
+          actionLabel: edge.actionLabel,
+          transitionRole: edge.transitionRole,
+          messageOrder: edge.messageOrder,
+        }),
       ]);
       expect(result.participation).toBe(participation);
       expect(mockParticipationComposer.compose).toHaveBeenCalledWith(

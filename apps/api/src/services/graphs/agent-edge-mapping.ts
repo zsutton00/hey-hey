@@ -2,6 +2,7 @@ import type { AgentEdge, GraphRelationship } from 'src/generated/graphs';
 import { AgentEdgeCategory } from 'src/generated/graphs/model/agentEdgeCategory';
 import { AgentEdgeDirection } from 'src/generated/graphs/model/agentEdgeDirection';
 import { RelationshipType } from 'src/generated/graphs/model/relationshipType';
+import { WorkflowTransitionRole } from 'src/generated/graphs/model/workflowTransitionRole';
 
 /**
  * The per-type Neo4j labels the Graph service emits for agent-authored edges.
@@ -114,6 +115,15 @@ export function graphRelationshipToAgentEdge(
   const predicate =
     relationship.predicate ??
     (typeof props.predicate === 'string' ? props.predicate : undefined);
+  const actionLabel =
+    typeof props.actionLabel === 'string' ? props.actionLabel : undefined;
+  const transitionRole = readNullableEnumProp(
+    props,
+    'transitionRole',
+    Object.values(WorkflowTransitionRole),
+  );
+  const messageOrder =
+    typeof props.messageOrder === 'number' ? props.messageOrder : undefined;
 
   return {
     id,
@@ -123,6 +133,9 @@ export function graphRelationshipToAgentEdge(
     ...(category !== undefined ? { category } : {}),
     ...(direction !== undefined ? { direction } : {}),
     ...(predicate !== undefined ? { predicate } : {}),
+    ...(actionLabel !== undefined ? { actionLabel } : {}),
+    ...(transitionRole !== undefined ? { transitionRole } : {}),
+    ...(messageOrder !== undefined ? { messageOrder } : {}),
     reasoning,
     createdBySessionId,
     lastModifiedBySessionId,
