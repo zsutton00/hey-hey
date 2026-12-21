@@ -163,6 +163,8 @@ ReportType:
     - EVAL_ATTEMPT
     - EVAL_HUMAN_REVIEW
     - INLINE_VISUAL
+    - REQUIREMENT_TESTS
+    - VALIDATION_PROGRESS
 
 ReportAudience:
   type: string
@@ -1791,17 +1793,19 @@ ReviewReportRequirementCheck:
         - $ref: "#/ReviewReportCriterionResult"
       description: >
         MET when evidence shows this task delivers its part, NOT_MET when
-        evidence establishes its part is missing or wrong, NO_EVIDENCE when it
-        could not be verified. Parts other work supplies do not count against
-        this task.
+        evidence establishes its part is missing or wrong, or when no
+        Requirement Test checks the requirement and nobody chose to go without
+        one, NO_EVIDENCE when it could not be verified. Parts other work
+        supplies do not count against this task.
     evidence:
       type: string
       minLength: 1
       pattern: '\S'
       description: >
         What this task contributes and what shows the result, naming any part
-        other work supplies. For NO_EVIDENCE, what was inspected and what is
-        missing.
+        other work supplies. When a Requirement Test is missing, says so and
+        whether the behavior itself is delivered. For NO_EVIDENCE, what was
+        inspected and what is missing.
 
 ReviewReportRequirementAssessment:
   type: object
@@ -2604,8 +2608,42 @@ MonitorNodeResultReportPayload:
             Why the node was accepted, failed or needs setup. A failure's or
             setup-needed reason is shown on the node's row.
 
+TestReportCheckedBy:
+  type: object
+  additionalProperties: false
+  description: >
+    Who checked the Test. A person gives their verdict in the validation
+    walkthrough; the server records which signed-in person it was. A report
+    without `checkedBy` was an agent run.
+  required: [kind, userId]
+  properties:
+    kind:
+      type: string
+      enum: [PERSON]
+    userId:
+      type: string
+      format: uuid
+      description: The signed-in person, set by the server from the request.
+
+TestReportFailedStep:
+  type: object
+  additionalProperties: false
+  description: The step a person said went wrong, and what they saw.
+  required: [index]
+  properties:
+    index:
+      type: integer
+      minimum: 0
+      description: Zero-based position of the step in `steps`.
+    note:
+      type: string
+      minLength: 1
+      description: What the person saw, in their words.
+
 TestReportPayload:
-  description: The observed result of one run of one version of a requirement Test.
+  description: >
+    The observed result of one run of one version of a requirement Test, by an
+    agent or, when `checkedBy` says so, by a person.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -2689,6 +2727,18 @@ TestReportPayload:
           description: >
             Why the run failed, or for SETUP_NEEDED what setup is missing.
             Null only when the run passed.
+        checkedBy:
+          $ref: "#/TestReportCheckedBy"
+        failedStep:
+          $ref: "#/TestReportFailedStep"
+        requirementsInDoubt:
+          type: array
+          description: >
+            Requirements the person who checked thinks this failure puts in
+            doubt, chosen from the Test's checked requirements. Present only on
+            a FAILED result a person gave.
+          items:
+            $ref: "./test-items.yaml#/TestRequirementCitation"
         evidence:
           type: array
           items:
@@ -2774,6 +2824,113 @@ ValidationStep:
       type: array
       items:
         $ref: "#/ValidationAction"
+    appUrl:
+      type: string
+      format: uri
+      description: Page of the running app where the person carries out this check, when known.
+    hasInterface:
+      type: boolean
+      description: >
+        Whether the person carries out this check in the app's interface, even
+        when no page is known. False means the check is a request or command,
+        named in `actions`. Older walkthroughs omit it; readers then treat a
+        step with an `appUrl` or no actions as an interface check.
+
+ValidationWalkthroughTest:
+  type: object
+  additionalProperties: false
+  required: [testId]
+  properties:
+    testId:
+      type: string
+      format: uuid
+    appUrl:
+      type: string
+      format: uri
+      description: Page of the running app where the Test starts, when known.
+    hasInterface:
+      type: boolean
+      description: >
+        Whether the person checks this Test in the app's interface, even when
+        no page is known. False means the Test is checked with a request or
+        command, named in `actions`. Omitted means the interface.
+    actions:
+      type: array
+      description: The request or command to run for a Test with no interface.
+      items:
+        $ref: "#/ValidationAction"
+
+ValidationCheckVerdict:
+  type: object
+  additionalProperties: false
+  description: >
+    The person's verdict on one check in a walkthrough. A Test's verdict points
+    at the Test report it saved; a skipped Test saves none. A one-off check's
+    verdict lives only here.
+  required: [check, verdict, decidedAt]
+  properties:
+    check:
+      $ref: "#/ValidationCheckRef"
+    verdict:
+      type: string
+      enum: [PASSED, FAILED, SKIPPED]
+    decidedAt:
+      type: string
+      format: date-time
+    testReportId:
+      type: string
+      format: uuid
+      description: The Test report saved for this verdict. Absent for one-off checks and skips.
+    note:
+      type: string
+      minLength: 1
+      description: What the person saw when a one-off check went wrong. A Test's note is on its Test report.
+
+ValidationCheckRef:
+  type: object
+  additionalProperties: false
+  description: One check in a walkthrough, either a Test or a one-off step by its position.
+  required: [kind]
+  properties:
+    kind:
+      type: string
+      enum: [TEST, ONE_OFF]
+    testId:
+      type: string
+      format: uuid
+      description: Required when `kind` is TEST.
+    stepIndex:
+      type: integer
+      minimum: 0
+      description: Zero-based position in the walkthrough's `validationSteps`. Required when `kind` is ONE_OFF.
+
+ValidationProgressReportPayload:
+  description: >
+    Payload for VALIDATION_PROGRESS reports: the verdicts a person has given so
+    far in one validation walkthrough. It is a child of the agent's
+    VALIDATION_WALKTHROUGH report, written only from a signed-in person's
+    session and kept apart from the agent's report so the agent's report never
+    changes. Each check appears at most once, with its latest verdict.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      additionalProperties: false
+      required:
+        - reportType
+        - walkthroughReportId
+        - verdicts
+      properties:
+        reportType:
+          type: string
+          enum:
+            - VALIDATION_PROGRESS
+        walkthroughReportId:
+          type: string
+          format: uuid
+        verdicts:
+          type: array
+          items:
+            $ref: "#/ValidationCheckVerdict"
 
 ValidationWalkthroughReportPayload:
   description: >
@@ -2795,6 +2952,20 @@ ValidationWalkthroughReportPayload:
           type: array
           items:
             $ref: "#/ValidationStep"
+        tests:
+          type: array
+          description: >
+            Approved Tests for the work, in the order the person should check
+            them. They come before the one-off `validationSteps`. Only the
+            identity is kept; readers show the Test as it is now.
+          items:
+            $ref: "#/ValidationWalkthroughTest"
+        appBaseUrl:
+          type: string
+          format: uri
+          description: >
+            Base address of the person's running app. Open app goes here when a
+            check's own page (`appUrl`) is not known.
 
 FeatureSyncHandoffReportPayload:
   description: >
@@ -3004,6 +3175,116 @@ InlineVisualReportPayload:
       type: string
       description: Styles for the markup. May be empty.
 
+RequirementTestsOutcome:
+  type: string
+  description: >
+    `DRAFTED` when the drafting step finished. `FAILED` when it did not, or when
+    the requirements it needed could not be read; proposals it made before
+    failing are still listed.
+  enum:
+    - DRAFTED
+    - FAILED
+
+RequirementTestsAddedTest:
+  type: object
+  additionalProperties: false
+  description: >
+    A Test the session proposed. It has no work-item ID until its proposal is
+    approved; the approved proposal's target is the Test.
+  required:
+    - proposalId
+  properties:
+    proposalId:
+      type: string
+      format: uuid
+
+RequirementTestsUpdatedTest:
+  type: object
+  additionalProperties: false
+  description: An existing Test the session proposed a change to.
+  required:
+    - testId
+    - proposalId
+  properties:
+    testId:
+      type: string
+      format: uuid
+    proposalId:
+      type: string
+      format: uuid
+      description: The newest of the session's proposals that change this Test.
+
+RequirementTestsUncoveredRequirement:
+  type: object
+  additionalProperties: false
+  required:
+    - featureId
+    - requirementId
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    requirementId:
+      type: string
+      format: uuid
+    reason:
+      type: string
+      minLength: 1
+      description: Why no Test was drafted, when the drafting step said.
+
+RequirementTestsReportPayload:
+  description: >
+    Payload for REQUIREMENT_TESTS reports: the Tests a coding session added and
+    updated for the requirements its task fulfils, and the requirements that
+    still have none. Saved whether or not the session changed files. Each report
+    covers the whole session so far, so readers use the newest one. It refers to
+    Tests and requirements by ID only; readers look up the wording.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required:
+        - reportType
+        - outcome
+        - testsAdded
+        - testsUpdated
+        - requirementsWithoutTests
+        - unreadableFeatureIds
+      properties:
+        reportType:
+          type: string
+          enum:
+            - REQUIREMENT_TESTS
+        outcome:
+          $ref: "#/RequirementTestsOutcome"
+        failureReason:
+          type: string
+          minLength: 1
+          description: Why drafting failed. Present only when `outcome` is `FAILED`.
+        testsAdded:
+          type: array
+          items:
+            $ref: "#/RequirementTestsAddedTest"
+        testsUpdated:
+          type: array
+          items:
+            $ref: "#/RequirementTestsUpdatedTest"
+        requirementsWithoutTests:
+          type: array
+          description: >
+            Fulfilled requirements that no live or proposed Test checks. Leaves
+            out requirements a person marked as not wanting Tests, directly or
+            through a Service.
+          items:
+            $ref: "#/RequirementTestsUncoveredRequirement"
+        unreadableFeatureIds:
+          type: array
+          description: >
+            Features that mention the task but whose requirements could not be
+            read, so requirements may be missing from this list.
+          items:
+            type: string
+            format: uuid
+
 ReportPayload:
   oneOf:
     - $ref: "#/EvidencePipelineReportPayload"
@@ -3035,6 +3316,8 @@ ReportPayload:
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
     - $ref: "#/InlineVisualReportPayload"
+    - $ref: "#/RequirementTestsReportPayload"
+    - $ref: "#/ValidationProgressReportPayload"
   discriminator:
     propertyName: reportType
     mapping:
@@ -3067,6 +3350,8 @@ ReportPayload:
       EVAL_ATTEMPT: "./eval-runs.yaml#/EvalAttemptReportPayload"
       EVAL_HUMAN_REVIEW: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
       INLINE_VISUAL: "#/InlineVisualReportPayload"
+      REQUIREMENT_TESTS: "#/RequirementTestsReportPayload"
+      VALIDATION_PROGRESS: "#/ValidationProgressReportPayload"
 
 OtherReportPayload:
   oneOf:
@@ -3098,6 +3383,8 @@ OtherReportPayload:
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
     - $ref: "#/InlineVisualReportPayload"
+    - $ref: "#/RequirementTestsReportPayload"
+    - $ref: "#/ValidationProgressReportPayload"
 
 CreateReportEntityDto:
   type: object
@@ -3267,6 +3554,8 @@ CreateReportDtoOther:
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
               INLINE_VISUAL,
+              REQUIREMENT_TESTS,
+              VALIDATION_PROGRESS,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -3630,6 +3919,8 @@ ReportDtoOther:
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
               INLINE_VISUAL,
+              REQUIREMENT_TESTS,
+              VALIDATION_PROGRESS,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -4376,7 +4667,8 @@ ChangesCommitRequest:
 ProjectChangeCommitPlace:
   type: object
   additionalProperties: false
-  required: [serviceId, serviceName, place, uncommittedRecordCount, sessionCount]
+  required:
+    [serviceId, serviceName, place, uncommittedRecordCount, sessionCount]
   description: One checkout a Changes page commit can run in, with the uncommitted change records recorded there.
   properties:
     serviceId:
@@ -4422,7 +4714,8 @@ ProjectChangeCommitEntityRef:
 ProjectChangeCommitRequestCommit:
   type: object
   additionalProperties: false
-  required: [reportId, hash, branch, origin, implementReportIds, tasks, agentSessions]
+  required:
+    [reportId, hash, branch, origin, implementReportIds, tasks, agentSessions]
   properties:
     reportId:
       type: string

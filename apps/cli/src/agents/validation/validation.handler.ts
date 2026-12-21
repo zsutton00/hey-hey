@@ -20,6 +20,7 @@ import {
 } from '@hey-hey/contracts/agent-bridge';
 import { ReportAudience, ReportType } from '../../shared/api/index';
 import type { PromptTypeHandler } from '../prompt-type-handler';
+import { turnCheckIntoTestTool } from '../requirement-tests/coding-session-tools';
 import { buildValidationWalkthroughPrompt } from './prompts';
 
 export const validationWalkthroughHandler: PromptTypeHandler<LocalValidationWalkthroughPromptPayload> =
@@ -44,10 +45,13 @@ export const validationWalkthroughHandler: PromptTypeHandler<LocalValidationWalk
         required: true,
       },
     ],
+    // Only when the person asks to turn a one-off check into a Test.
+    submissionTools: [turnCheckIntoTestTool],
     additionalAllowedTools: [
       'list_reports_by_entity',
       'get_report_body',
       'get_report_schema',
+      'get_proposal',
       'get_context',
       'get_full_entity',
     ],

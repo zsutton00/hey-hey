@@ -13,6 +13,8 @@ export interface TestHistoryEntry {
   outcome: TestReportPayload["outcome"];
   /** The run used a version of the Test older than the current one. */
   isOlderVersion: boolean;
+  /** The person who gave this verdict, or null when an agent ran the Test. */
+  checkedByUserId: string | null;
 }
 
 export const readTestReport = (report: ReportDto): TestReportPayload | null =>
@@ -21,8 +23,9 @@ export const readTestReport = (report: ReportDto): TestReportPayload | null =>
 const millis = (value: string | Date): number => new Date(value).getTime();
 
 /**
- * A Test's past runs, newest first, from every Test report recorded for it,
- * whether by a single-Test run or a Test monitor. `currentVersion` is the
+ * A Test's past results, newest first, from every Test report recorded for it,
+ * whether a person gave the verdict or an agent ran it alone or in a Test
+ * monitor. `currentVersion` is the
  * Test's last-updated time, the same value a run records as its Test version.
  */
 export const buildTestHistory = (
@@ -47,6 +50,7 @@ export const buildTestHistory = (
         outcome: payload.outcome,
         isOlderVersion:
           current !== undefined && millis(payload.testVersion) < current,
+        checkedByUserId: payload.checkedBy?.userId ?? null,
       },
     ];
   });

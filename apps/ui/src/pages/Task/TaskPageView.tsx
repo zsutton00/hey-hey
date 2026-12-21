@@ -965,6 +965,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                 >
                   {isLeafTest ? (
                     <LeafTestRunsTab
+                      organizationId={organizationId}
                       projectId={projectId}
                       currentVersion={task.updatedAt}
                     />

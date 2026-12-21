@@ -18,7 +18,10 @@ import {
  * Discuss control. Agent messages are plain text on the page.
  */
 export type ConversationCardRole =
-  "projectSync" | "needsAnswer" | "yourMessage" | "informational";
+  "projectSync" | "needsAnswer" | "yourMessage" | "informational" | "tests";
+
+/** Magenta marks Tests everywhere; green and red stay reserved for their results. */
+const TEST_MAIN = "#B83280";
 
 /** Red is deliberately absent: it is reserved for error alerts. */
 export type ConversationCardSeverity = "high" | "medium" | "low";
@@ -154,6 +157,7 @@ declare module "@mui/material/styles" {
     service: Palette["primary"];
     plan: Palette["primary"];
     eval: Palette["primary"];
+    test: Palette["primary"];
     message: Palette["primary"];
     report: Palette["primary"];
     ready: Palette["primary"];
@@ -181,6 +185,7 @@ declare module "@mui/material/styles" {
     service?: PaletteOptions["primary"];
     plan?: PaletteOptions["primary"];
     eval?: PaletteOptions["primary"];
+    test?: PaletteOptions["primary"];
     message?: PaletteOptions["primary"];
     report?: PaletteOptions["primary"];
     ready?: PaletteOptions["primary"];
@@ -231,6 +236,7 @@ declare module "@mui/material/Button" {
     service: true;
     plan: true;
     message: true;
+    test: true;
   }
 }
 
@@ -297,6 +303,7 @@ const buildConversationPalette = (isDark: boolean) => {
       needsAnswer: tone("#8e6fd8", "#1a1a1a"),
       yourMessage: tone("rgb(60, 114, 160)", "#ffffff"),
       informational: tone(neutralMain, isDark ? "#ffffff" : "#1a1a1a"),
+      tests: tone(TEST_MAIN, "#ffffff"),
     },
     severities: {
       high: tone("#e07a2e", "#1a1a1a"),
@@ -437,6 +444,13 @@ export const createHeyTheme = (mode: ThemeMode) => {
         main: "#E64A19",
         light: "#FF7043",
         dark: "#BF360C",
+        contrastText: "#ffffff",
+      },
+      // Tests only. Green and red stay reserved for their results.
+      test: {
+        main: TEST_MAIN,
+        light: "#D053A0",
+        dark: "#97266D",
         contrastText: "#ffffff",
       },
       message: {

@@ -1,6 +1,8 @@
 import { Alert, Link, List, ListItem, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
-import type { TestReportPayload } from "../../../api";
+import type { ReportDto, TestReportPayload } from "../../../api";
+import { TestRequirementCitationsSection } from "../../shared/TestRequirementCitationsSection";
+import { CheckedByPerson } from "../../TestResults/CheckedByPerson";
 import { ReportLabeledText } from "./reportPrimitives";
 
 const stepLabels = {
@@ -15,8 +17,15 @@ const outcomeLabels = {
   SETUP_NEEDED: "testRun.outcomeSetupNeeded",
 } as const;
 
-export function TestRunReport({ payload }: { payload: TestReportPayload }) {
+export function TestRunReport({
+  report,
+  payload,
+}: {
+  report: ReportDto;
+  payload: TestReportPayload;
+}) {
   const { t } = useTranslation();
+  const { failedStep, requirementsInDoubt } = payload;
   return (
     <Stack spacing={1.5} data-testid="test-run-report">
       {payload.freshness &&
@@ -49,6 +58,38 @@ export function TestRunReport({ payload }: { payload: TestReportPayload }) {
       <Typography fontWeight={600}>
         {t(outcomeLabels[payload.outcome])}
       </Typography>
+      <Typography variant="body2" data-testid="test-run-report-checked-by">
+        {payload.checkedBy ? (
+          <CheckedByPerson
+            organizationId={report.organizationId}
+            userId={payload.checkedBy.userId}
+            at={report.createdAt}
+          />
+        ) : (
+          t("testRun.checkedByAgent")
+        )}
+      </Typography>
+      {failedStep && (
+        <ReportLabeledText
+          label={t("testRun.failedStep")}
+          value={`${String(failedStep.index + 1)}. ${payload.steps[failedStep.index]?.name ?? ""}${failedStep.note ? ` — ${failedStep.note}` : ""}`}
+          testId="test-run-report-failed-step"
+        />
+      )}
+      {requirementsInDoubt &&
+        requirementsInDoubt.length > 0 &&
+        report.projectId && (
+          <Stack data-testid="test-run-report-in-doubt">
+            <Typography fontWeight={600}>
+              {t("testRun.requirementsInDoubt")}
+            </Typography>
+            <TestRequirementCitationsSection
+              content={{ citations: requirementsInDoubt }}
+              organizationId={report.organizationId}
+              projectId={report.projectId}
+            />
+          </Stack>
+        )}
       <ReportLabeledText
         label={t("testRun.version")}
         value={payload.testVersion}

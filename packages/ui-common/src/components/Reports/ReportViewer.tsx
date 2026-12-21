@@ -17,6 +17,7 @@ import {
   type ImplementReportPayload,
   type InlineVisualReportPayload,
   type PhaseGroundingReportPayload,
+  type RequirementTestsReportPayload,
   type PlanReportPayload,
   type ReportDto,
   type ReviewReportPayload,
@@ -52,6 +53,7 @@ import {
   InlineVisualReport,
   InteractivePlanReport,
   PhaseGroundingReport,
+  RequirementTestsReport,
   PlanReport,
   ProjectReport,
   ReviewReport,
@@ -328,6 +330,14 @@ const renderReportBody = (
           reportTestId={reportTestId}
         />
       );
+    case ReportType.RequirementTests:
+      return (
+        <RequirementTestsReport
+          payload={payload as RequirementTestsReportPayload}
+          report={report}
+          reportTestId={reportTestId}
+        />
+      );
     case ReportType.PhaseGrounding:
       return (
         <PhaseGroundingReport
@@ -452,7 +462,7 @@ const renderReportBody = (
       );
     case ReportType.TestReport:
       if (payload.reportType === ReportType.TestReport) {
-        return <TestRunReport payload={payload} />;
+        return <TestRunReport report={report} payload={payload} />;
       }
       return (
         <StandardReportContent report={report} reportTestId={reportTestId} />

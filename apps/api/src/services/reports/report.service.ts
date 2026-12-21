@@ -29,6 +29,7 @@ import {
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Inject,
   forwardRef,
@@ -101,7 +102,9 @@ import {
   ReportType,
   SessionMonitorReportGuidance,
   TaskReportChainEntryDto,
+  type TestReportCheckedBy,
   UpdateReportDto,
+  type ValidationProgressReportPayload,
 } from '@hey-hey/contracts/api/models';
 import { AnyTransactionClient, PrismaService } from 'src/prisma/prisma.service';
 import { EntityRegistryService } from 'src/services/entity-registry/entity-registry.service';
@@ -267,6 +270,8 @@ export class ReportService {
     EVAL_ATTEMPT: 'Eval Attempt',
     EVAL_HUMAN_REVIEW: 'Eval Human Review',
     INLINE_VISUAL: 'Visual',
+    REQUIREMENT_TESTS: 'Requirement Tests',
+    VALIDATION_PROGRESS: 'Validation Progress',
   } as const satisfies Record<ReportType, string>;
   private readonly allowedReportTypes = new Set<string>(
     Object.values(ReportType),
@@ -438,15 +443,19 @@ export class ReportService {
     this.validateReportAudience(audience);
     await this.validatePlanRequiredServiceIds(organizationId, dto);
     await this.validateGoalAnchor(organizationId, dto);
-    const expiresAt = this.resolveCreateExpiresAt(dto);
+    const payload = this.creditCheckerToCaller(dto.payload, callerUserId);
     const callerEntityCreates = (dto.entities ?? []).map((entity) =>
       this.toReportEntityCreateInput(entity),
     );
 
     const parentReportId = dto.parentReportId ?? null;
-    if (parentReportId) {
-      await this.validateParentReportExists(organizationId, parentReportId);
-    }
+    const parent = parentReportId
+      ? await this.validateParentReportExists(organizationId, parentReportId)
+      : null;
+    const expiresAt =
+      payload.reportType === ReportType.ValidationProgress
+        ? this.walkthroughProgressExpiresAt(dto, payload, parent)
+        : this.resolveCreateExpiresAt(dto);
 
     this.logger.log('Creating report', {
       organizationId,
@@ -515,7 +524,7 @@ export class ReportService {
             ),
             reportType: dto.reportType as PrismaReportType,
             audience: audience as PrismaReportAudience,
-            payload: this.toPersistedReportPayload(dto.payload, dto.agent),
+            payload: this.toPersistedReportPayload(payload, dto.agent),
             usage:
               dto.usage == null
                 ? Prisma.DbNull
@@ -2252,6 +2261,12 @@ export class ReportService {
         schemaVersion: schemaVersion ?? existing.schemaVersion,
       });
     }
+    // Metadata-only updates arrive without a payload, though the generated
+    // type marks it required; those leave the stored payload untouched.
+    const payload =
+      dto.payload === undefined
+        ? dto.payload
+        : this.keepOriginalChecker(reportId, dto.payload, existing.payload);
     const requestedAudience =
       dto.audience === undefined
         ? undefined
@@ -2295,7 +2310,7 @@ export class ReportService {
         },
         data: {
           payload: this.toPersistedReportPayload(
-            dto.payload,
+            payload,
             dto.agent,
             existing.payload,
           ),
@@ -3959,10 +3974,10 @@ export class ReportService {
   private async validateParentReportExists(
     organizationId: OrganizationId,
     parentReportId: string,
-  ): Promise<void> {
+  ): Promise<{ reportType: string; expiresAt: Date | null }> {
     const parent = await this.prisma.db.report.findFirst({
       where: { id: parentReportId, organizationId },
-      select: { id: true },
+      select: { reportType: true, expiresAt: true },
     });
 
     if (!parent) {
@@ -3972,5 +3987,130 @@ export class ReportService {
       });
       throw new NotFoundException(`Parent report ${parentReportId} not found`);
     }
+    return parent;
   }
+
+  /**
+   * A person's Test verdict is credited to the signed-in caller, whatever
+   * user the client named. Runs after schema validation, so a malformed or
+   * missing identity is still rejected rather than repaired.
+   */
+  private creditCheckerToCaller(
+    payload: ReportPayload,
+    callerUserId: UserId | undefined,
+  ): ReportPayload {
+    if (payload.reportType !== ReportType.TestReport || !payload.checkedBy) {
+      return payload;
+    }
+    if (!callerUserId) {
+      this.logger.warn('Rejected person verdict without a signed-in caller', {
+        errorCode: 'PERSON_VERDICT_REQUIRES_CALLER',
+        testId: payload.testId,
+      });
+      throw new ForbiddenException(
+        'A Test verdict can only be given by a signed-in person (PERSON_VERDICT_REQUIRES_CALLER)',
+      );
+    }
+
+    return {
+      ...payload,
+      checkedBy: { ...payload.checkedBy, userId: callerUserId },
+    };
+  }
+
+  /**
+   * Who checked a Test never changes after the result is saved: an update
+   * cannot credit an agent run to a person, or one person's verdict to
+   * another.
+   */
+  private keepOriginalChecker(
+    reportId: string,
+    payload: ReportPayload,
+    storedPayload: Prisma.JsonValue,
+  ): ReportPayload {
+    if (payload.reportType !== ReportType.TestReport) {
+      return payload;
+    }
+
+    const { checkedBy: requested, ...rest } = payload;
+    const original = readStoredCheckedBy(storedPayload);
+    if (
+      requested?.kind !== original?.kind ||
+      requested?.userId !== original?.userId
+    ) {
+      this.logger.warn('Kept the original checker on a Test report update', {
+        errorCode: 'TEST_REPORT_CHECKER_IMMUTABLE',
+        reportId,
+        originalKind: original?.kind ?? 'AGENT',
+        requestedKind: requested?.kind ?? 'AGENT',
+      });
+    }
+
+    return original ? { ...rest, checkedBy: original } : rest;
+  }
+
+  /**
+   * Walkthrough progress belongs to the agent's walkthrough: it must hang off
+   * that walkthrough and lives exactly as long as it does.
+   */
+  private walkthroughProgressExpiresAt(
+    dto: CreateReportDto,
+    payload: ValidationProgressReportPayload,
+    parent: { reportType: string; expiresAt: Date | null } | null,
+  ): Date | null {
+    if (
+      !parent ||
+      dto.parentReportId !== payload.walkthroughReportId ||
+      parent.reportType !== ReportType.ValidationWalkthrough
+    ) {
+      this.logger.warn(
+        'Rejected walkthrough progress with a mismatched parent',
+        {
+          errorCode: 'VALIDATION_PROGRESS_PARENT_MISMATCH',
+          parentReportId: dto.parentReportId ?? null,
+          parentReportType: parent?.reportType ?? null,
+          walkthroughReportId: payload.walkthroughReportId,
+        },
+      );
+      throw new BadRequestException(
+        'VALIDATION_PROGRESS parentReportId must be its VALIDATION_WALKTHROUGH walkthroughReportId',
+      );
+    }
+    if (dto.neverExpires || dto.expiresAt) {
+      this.logger.warn('Rejected walkthrough progress with its own retention', {
+        errorCode: 'VALIDATION_PROGRESS_RETENTION_INHERITED',
+        walkthroughReportId: payload.walkthroughReportId,
+      });
+      throw new BadRequestException(
+        'VALIDATION_PROGRESS keeps its walkthrough retention; omit neverExpires and expiresAt',
+      );
+    }
+
+    return parent.expiresAt;
+  }
+}
+
+/** The checker on a stored Test report; absent means an agent ran it. */
+function readStoredCheckedBy(
+  storedPayload: Prisma.JsonValue,
+): TestReportCheckedBy | undefined {
+  if (
+    typeof storedPayload !== 'object' ||
+    storedPayload === null ||
+    Array.isArray(storedPayload)
+  ) {
+    return undefined;
+  }
+  const checkedBy = storedPayload.checkedBy;
+  if (
+    typeof checkedBy !== 'object' ||
+    checkedBy === null ||
+    Array.isArray(checkedBy) ||
+    checkedBy.kind !== 'PERSON' ||
+    typeof checkedBy.userId !== 'string'
+  ) {
+    return undefined;
+  }
+
+  return { kind: 'PERSON', userId: checkedBy.userId };
 }

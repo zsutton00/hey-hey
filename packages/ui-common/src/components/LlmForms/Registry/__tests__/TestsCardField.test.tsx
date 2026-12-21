@@ -1,0 +1,699 @@
+import { ThemeProvider } from "@mui/material/styles";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import { initializeBrowserApiRuntime } from "../../../../clients/client";
+import { createHeyTheme } from "../../../../contexts/ThemeContext";
+import type {
+  QuestionAnswerRequestDto,
+  TestsCardPayload,
+} from "../../../../api";
+import type { ControllerAuthorizedActionVariables } from "../../../../data/hooks/useControllerAuthorizedAction";
+import { WebPathService } from "../../../../services/webPathService";
+import { FIELD_REGISTRY } from "../Registry";
+import { getRegistryType } from "../fieldResponseMetadata";
+
+const ids = {
+  task: "0b6f0c55-1111-4111-8111-000000000001",
+  feature: "0b6f0c55-1111-4111-8111-000000000002",
+  locks: "0b6f0c55-1111-4111-8111-000000000003",
+  unlocks: "0b6f0c55-1111-4111-8111-000000000004",
+  audit: "0b6f0c55-1111-4111-8111-000000000005",
+  waitingNew: "0b6f0c55-1111-4111-8111-000000000010",
+  approvedNew: "0b6f0c55-1111-4111-8111-000000000011",
+  rejectedNew: "0b6f0c55-1111-4111-8111-000000000012",
+  missing: "0b6f0c55-1111-4111-8111-000000000013",
+  updatedProposal: "0b6f0c55-1111-4111-8111-000000000014",
+  approvedTest: "0b6f0c55-1111-4111-8111-000000000020",
+  updatedTest: "0b6f0c55-1111-4111-8111-000000000021",
+  report: "0b6f0c55-1111-4111-8111-000000000030",
+};
+
+const citing = (...requirementIds: string[]) =>
+  JSON.stringify({
+    citations: requirementIds.map((requirementId) => ({
+      featureId: ids.feature,
+      requirementId,
+    })),
+  });
+
+const hooks = vi.hoisted(() => ({
+  notWanted: new Set<string>(),
+  liveTests: new Map<string, unknown>(),
+  newerCopy: false,
+}));
+
+vi.mock("../../../../data/hooks/useControllerAuthorizedAction", () => ({
+  useControllerAuthorizedAction: () => ({
+    mutate: async ({
+      submit,
+    }: ControllerAuthorizedActionVariables<unknown>) => ({
+      outcome: "ADMITTED",
+      data: await submit({
+        authorization: { kind: "bounded_grant", grantId: "grant-1" },
+      }),
+    }),
+  }),
+}));
+vi.mock("../../../../data/hooks/useAgentSession", () => ({
+  useAgentSession: () => ({ agentSession: { machineId: "machine-1" } }),
+}));
+vi.mock("../../../../data/hooks/useUserPairedMachines", () => ({
+  useUserPairedMachines: () => ({ machines: [{ machineId: "machine-1" }] }),
+}));
+// GraphQL-backed reads: the live Tests, the Feature's requirements and the thread.
+vi.mock("../../../../data/hooks/useProposalWorkItemTargets", () => ({
+  useProposalWorkItemTargets: (_scope: unknown, testIds: string[]) =>
+    Object.fromEntries(
+      testIds.map((id) => {
+        const item = hooks.liveTests.get(id);
+        return [
+          id,
+          item
+            ? { state: "ready", item }
+            : {
+                state: "unavailable",
+                failure: {
+                  notFound: true,
+                  message: "Not found",
+                  retry: vi.fn(),
+                },
+              },
+        ];
+      }),
+    ),
+}));
+vi.mock("../../../../data/hooks/useFeatureDocumentContent", () => ({
+  useFeatureDocumentContent: () => ({
+    entries: new Map([
+      [
+        ids.feature,
+        {
+          status: "ready",
+          data: {
+            id: ids.feature,
+            name: "Account Lockout",
+            sections: [
+              {
+                key: "requirements",
+                materializedMarkdown: JSON.stringify({
+                  records: [
+                    [ids.locks, "Five failed sign-ins lock the account."],
+                    [ids.unlocks, "A locked account unlocks after 15 minutes."],
+                    [ids.audit, "Every lockout is written to the audit log."],
+                  ].map(([id, statement]) => ({
+                    id,
+                    statement,
+                    designedBy: [],
+                    fulfilledBy: [],
+                    contracts: [],
+                    ...(hooks.notWanted.has(id!)
+                      ? { testsNotWanted: { recordedBy: "Ana" } }
+                      : {}),
+                  })),
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    ]),
+    retry: vi.fn(),
+  }),
+}));
+vi.mock("../../../../data/hooks/useConversationMessages", () => ({
+  useConversationMessages: () => ({
+    orderedData: hooks.newerCopy
+      ? [
+          {
+            id: "newer-message",
+            data: {
+              uiElements: [
+                {
+                  type: "tests_card",
+                  payload: { requestId: "tests-card:run" },
+                },
+              ],
+            },
+          },
+        ]
+      : [],
+  }),
+}));
+vi.mock("../../../shared/TestRequirementCitationsSection", () => ({
+  TestRequirementCitationsSection: ({ content }: { content: unknown }) => (
+    <div data-testid="proves">{String(content)}</div>
+  ),
+}));
+vi.mock("../../../shared/MarkdownRenderer", () => ({
+  MarkdownRenderer: ({ children }: { children: string }) => (
+    <span>{children}</span>
+  ),
+}));
+
+const proposal = (
+  id: string,
+  overrides: Record<string, unknown>,
+  sections: { key: string; content: string }[] = [],
+) => ({
+  id,
+  organizationId: "org",
+  projectId: "project",
+  type: "SINGLE",
+  action: "CREATE",
+  status: "DRAFT",
+  targetEntityId: "00000000-0000-0000-0000-000000000000",
+  targetEntityType: "TASK",
+  title: `Proposal ${id.slice(-2)}`,
+  updates: { type: "TEST", sections },
+  approvals: [],
+  requestorId: "agent",
+  requiredApprovals: 1,
+  reviewedFuture: null,
+  outOfDateStatus: "CURRENT",
+  createdAt: "2026-12-20T10:00:00.000Z",
+  updatedAt: "2026-12-20T10:00:00.000Z",
+  ...overrides,
+});
+
+const payload: TestsCardPayload = {
+  requestId: "tests-card:run",
+  sessionId: "provider-session",
+  agentType: "claude",
+  taskId: ids.task,
+  reportId: ids.report,
+  outcome: "DRAFTED",
+  testsAdded: [
+    { proposalId: ids.waitingNew },
+    { proposalId: ids.approvedNew },
+    { proposalId: ids.rejectedNew },
+    { proposalId: ids.missing },
+  ],
+  testsUpdated: [{ testId: ids.updatedTest, proposalId: ids.updatedProposal }],
+  requirementsWithoutTests: [
+    { featureId: ids.feature, requirementId: ids.unlocks },
+    { featureId: ids.feature, requirementId: ids.audit },
+  ],
+  unreadableFeatureIds: [],
+};
+
+let proposals: Map<string, ReturnType<typeof proposal>>;
+const requests = {
+  approvals: [] as string[],
+  rejections: [] as string[],
+  answers: [] as Omit<QuestionAnswerRequestDto, "authorization">[],
+  requirementUpdates: [] as unknown[],
+  sessions: [] as unknown[],
+};
+const failingApprovals = new Set<string>();
+const failingReports = new Set<string>();
+
+function Location() {
+  const navigate = useNavigate();
+  return (
+    <div>
+      <div data-testid="location">{useLocation().pathname}</div>
+      <div data-testid="location-search">{useLocation().search}</div>
+      <button data-testid="go-back" onClick={() => void navigate(-1)}>
+        Back
+      </button>
+    </div>
+  );
+}
+
+function renderCard() {
+  const Field = FIELD_REGISTRY[getRegistryType("tests_card")].Component;
+  render(
+    <ThemeProvider theme={createHeyTheme("light")}>
+      <MemoryRouter initialEntries={["/conversation"]}>
+        <Routes>
+          <Route
+            path="/conversation"
+            element={
+              <Field
+                config={{
+                  field: "tests",
+                  type: "tests_card",
+                  description: "Tests",
+                  payload,
+                }}
+                context={{
+                  organizationId: "org",
+                  projectId: "project",
+                  conversationId: "conversation",
+                  agentSessionId: "session",
+                  messageId: "card-message",
+                  interaction: {} as never,
+                }}
+                isSubmitted={false}
+              />
+            }
+          />
+          <Route path="*" element={<Location />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+  return userEvent.setup();
+}
+
+const testNamed = async (name: string) =>
+  (await screen.findByText(new RegExp(`\\|${name}\\]`))).closest(
+    "[data-testid='tests-card-test']",
+  ) as HTMLElement;
+
+beforeEach(() => {
+  hooks.notWanted.clear();
+  hooks.newerCopy = false;
+  failingApprovals.clear();
+  failingReports.clear();
+  Object.values(requests).forEach((list) => list.splice(0));
+  proposals = new Map([
+    [
+      ids.waitingNew,
+      proposal(ids.waitingNew, { title: "Lockout after five failures" }, [
+        {
+          key: "goal",
+          content: "Show that repeated failures lock the account.",
+        },
+        {
+          key: "assumptions",
+          content: "An account with a known password exists.",
+        },
+        { key: "requirements", content: citing(ids.locks) },
+      ]),
+    ],
+    [
+      ids.approvedNew,
+      proposal(ids.approvedNew, {
+        title: "Unlock after the wait",
+        status: "APPROVED",
+        targetEntityId: ids.approvedTest,
+      }),
+    ],
+    [
+      ids.rejectedNew,
+      proposal(ids.rejectedNew, { title: "Too narrow", status: "REJECTED" }),
+    ],
+    [
+      ids.updatedProposal,
+      proposal(
+        ids.updatedProposal,
+        {
+          title: "Locked message",
+          action: "UPDATE",
+          targetEntityId: ids.updatedTest,
+        },
+        [{ key: "goal", content: "The locked page explains the wait." }],
+      ),
+    ],
+  ]);
+  hooks.liveTests = new Map<string, unknown>([
+    [
+      ids.approvedTest,
+      {
+        id: ids.approvedTest,
+        name: "Unlock after the wait",
+        sections: [
+          { key: "goal", materializedMarkdown: "Show the account unlocks." },
+          { key: "requirements", materializedMarkdown: citing(ids.unlocks) },
+        ],
+      },
+    ],
+    [
+      ids.updatedTest,
+      {
+        id: ids.updatedTest,
+        name: "Locked message",
+        sections: [
+          { key: "goal", materializedMarkdown: "Old goal." },
+          { key: "assumptions", materializedMarkdown: "A locked account." },
+        ],
+      },
+    ],
+  ]);
+
+  initializeBrowserApiRuntime({ baseUrl: "http://localhost:3000/api/v1" });
+  globalThis.mswServer.use(
+    http.get(
+      "*/organizations/org/projects/project/proposals/:proposalId",
+      ({ params }) => {
+        const found = proposals.get(String(params.proposalId));
+        return found
+          ? HttpResponse.json({ data: found })
+          : HttpResponse.json({ message: "Not found" }, { status: 404 });
+      },
+    ),
+    http.patch(
+      "*/organizations/org/projects/project/proposals/:proposalId",
+      ({ params }) => {
+        const id = String(params.proposalId);
+        if (failingApprovals.has(id)) {
+          return HttpResponse.json({ message: "Out of date" }, { status: 409 });
+        }
+        requests.approvals.push(id);
+        const pending = proposals.get(id)!;
+        // Approving a new Test creates it; the proposal then targets it.
+        const testId =
+          pending.action === "CREATE"
+            ? `${id.slice(0, -2)}99`
+            : pending.targetEntityId;
+        if (pending.action === "CREATE") {
+          hooks.liveTests.set(testId, {
+            id: testId,
+            name: pending.title,
+            sections: pending.updates.sections.map(({ key, content }) => ({
+              key,
+              materializedMarkdown: content,
+            })),
+          });
+        }
+        const approved = {
+          ...pending,
+          status: "APPROVED",
+          targetEntityId: testId,
+        };
+        proposals.set(id, approved);
+        return HttpResponse.json({ data: approved });
+      },
+    ),
+    http.post(
+      "*/organizations/org/projects/project/proposals/:proposalId/reject",
+      ({ params }) => {
+        const id = String(params.proposalId);
+        requests.rejections.push(id);
+        const rejected = { ...proposals.get(id)!, status: "REJECTED" };
+        proposals.set(id, rejected);
+        return HttpResponse.json({ data: { proposal: rejected } });
+      },
+    ),
+    http.get("*/organizations/org/reports", ({ request }) => {
+      const entityId = new URL(request.url).searchParams.get("entityId");
+      if (entityId && failingReports.has(entityId)) {
+        return HttpResponse.json(
+          { message: "Reports are down" },
+          { status: 503 },
+        );
+      }
+      return HttpResponse.json({
+        data:
+          entityId === ids.approvedTest
+            ? [
+                {
+                  id: "report-1",
+                  createdAt: "2026-12-20T12:00:00.000Z",
+                  payload: { reportType: "TEST_REPORT", outcome: "PASSED" },
+                },
+              ]
+            : [],
+      });
+    }),
+    http.patch(
+      "*/organizations/org/projects/project/work-items/:taskId",
+      async ({ request }) => {
+        requests.requirementUpdates.push(await request.json());
+        return HttpResponse.json({
+          data: { status: "APPLIED", task: { id: ids.feature } },
+        });
+      },
+    ),
+    http.post(
+      "*/organizations/org/projects/project/agent-sessions/session/question-answer",
+      async ({ request }) => {
+        const { authorization: _grant, ...answer } =
+          (await request.json()) as QuestionAnswerRequestDto;
+        requests.answers.push(answer);
+        return new HttpResponse(null, { status: 204 });
+      },
+    ),
+    http.post(
+      "*/organizations/org/projects/project/agent-sessions",
+      async ({ request }) => {
+        requests.sessions.push(await request.json());
+        return HttpResponse.json({ data: { id: "walkthrough-session" } });
+      },
+    ),
+  );
+});
+
+it("shows each Test with what it proves, its decision and its latest result", async () => {
+  renderCard();
+
+  const waiting = await testNamed("Lockout after five failures");
+  expect(within(waiting).getByText("New")).toBeInTheDocument();
+  expect(
+    within(waiting).getByText("Show that repeated failures lock the account."),
+  ).toBeInTheDocument();
+  expect(
+    within(waiting).getByText("An account with a known password exists."),
+  ).toBeInTheDocument();
+  expect(within(waiting).getByTestId("proves")).toHaveTextContent(ids.locks);
+  expect(within(waiting).queryByTestId("tests-card-result")).toBeNull();
+
+  const approved = await testNamed("Unlock after the wait");
+  expect(within(approved).getByTestId("tests-card-decision")).toHaveTextContent(
+    "Approved",
+  );
+  await waitFor(() =>
+    expect(within(approved).getByTestId("tests-card-result")).toHaveTextContent(
+      "Passed",
+    ),
+  );
+
+  // An update shows what it proposes over the live Test it changes.
+  const updated = await testNamed("Locked message");
+  expect(within(updated).getByText("Updated")).toBeInTheDocument();
+  expect(
+    within(updated).getByText("The locked page explains the wait."),
+  ).toBeInTheDocument();
+  expect(within(updated).getByText("A locked account.")).toBeInTheDocument();
+
+  // A decision made elsewhere shows here, and one unreadable Test hides nothing else.
+  expect(
+    within(await testNamed("Too narrow")).getByTestId("tests-card-decision"),
+  ).toHaveTextContent("Rejected");
+  expect(
+    await screen.findByTestId("tests-card-test-unavailable"),
+  ).toBeInTheDocument();
+
+  const gaps = screen.getAllByTestId("tests-card-gap");
+  expect(gaps.map((gap) => gap.textContent)).toEqual([
+    expect.stringContaining("A locked account unlocks after 15 minutes."),
+    expect.stringContaining("Every lockout is written to the audit log."),
+  ]);
+  // The approved Test covers the first gap's requirement; the waiting one covers another.
+  expect(screen.getByTestId("tests-card-coverage")).toHaveTextContent(
+    "2 of 4 requirements covered",
+  );
+});
+
+it("shows an approved Test that has never run as Not run", async () => {
+  const neverRun = "0b6f0c55-1111-4111-8111-000000000022";
+  proposals.set(ids.approvedNew, {
+    ...proposals.get(ids.approvedNew)!,
+    targetEntityId: neverRun,
+  });
+  hooks.liveTests.set(neverRun, {
+    id: neverRun,
+    name: "Never run",
+    sections: [],
+  });
+  renderCard();
+
+  const approved = await testNamed("Never run");
+  await waitFor(() =>
+    expect(within(approved).getByTestId("tests-card-result")).toHaveTextContent(
+      "Not run",
+    ),
+  );
+});
+
+it("names a result that could not be loaded on its own row, without calling it Not run", async () => {
+  const neverRun = "0b6f0c55-1111-4111-8111-000000000022";
+  proposals.set(ids.waitingNew, {
+    ...proposals.get(ids.waitingNew)!,
+    title: "Never run",
+    status: "APPROVED",
+    targetEntityId: neverRun,
+  });
+  hooks.liveTests.set(neverRun, {
+    id: neverRun,
+    name: "Never run",
+    sections: [],
+  });
+  proposals.set(ids.updatedProposal, {
+    ...proposals.get(ids.updatedProposal)!,
+    status: "APPROVED",
+  });
+  failingReports.add(ids.updatedTest);
+  renderCard();
+
+  const unreadable = await testNamed("Locked message");
+  await waitFor(() =>
+    expect(
+      within(unreadable).getByTestId("tests-card-result-unavailable"),
+    ).toBeInTheDocument(),
+  );
+  expect(within(unreadable).queryByTestId("tests-card-result")).toBeNull();
+
+  // The other rows keep their own results: one passed, one that has never run.
+  const passed = await testNamed("Unlock after the wait");
+  await waitFor(() =>
+    expect(within(passed).getByTestId("tests-card-result")).toHaveTextContent(
+      "Passed",
+    ),
+  );
+  const neverRunRow = await testNamed("Never run");
+  await waitFor(() =>
+    expect(
+      within(neverRunRow).getByTestId("tests-card-result"),
+    ).toHaveTextContent("Not run"),
+  );
+});
+
+it("approves or rejects one Test through the proposal", async () => {
+  const user = renderCard();
+
+  const waiting = await testNamed("Lockout after five failures");
+  await user.click(within(waiting).getByTestId("tests-card-approve"));
+
+  await waitFor(() =>
+    expect(
+      within(waiting).getByTestId("tests-card-decision"),
+    ).toHaveTextContent("Approved"),
+  );
+  expect(requests.approvals).toEqual([ids.waitingNew]);
+
+  const updated = await testNamed("Locked message");
+  await user.click(within(updated).getByTestId("tests-card-reject"));
+  await waitFor(() =>
+    expect(requests.rejections).toEqual([ids.updatedProposal]),
+  );
+});
+
+it("approves every waiting Test, names one that fails, and opens the walkthrough", async () => {
+  failingApprovals.add(ids.updatedProposal);
+  const user = renderCard();
+  await testNamed("Lockout after five failures");
+
+  await user.click(screen.getByTestId("tests-card-approve-and-run-all"));
+
+  expect(await screen.findByTestId("location")).toHaveTextContent(
+    WebPathService.agentSession({
+      projectId: "project",
+      agentSessionId: "walkthrough-session",
+    }),
+  );
+  expect(requests.approvals).toEqual([ids.waitingNew]);
+  expect(requests.sessions).toEqual([
+    expect.objectContaining({
+      type: "VALIDATION",
+      validationLaunchContext: { scope: "task", entityId: ids.task },
+    }),
+  ]);
+});
+
+it("runs one approved Test by opening the walkthrough at that Test", async () => {
+  const user = renderCard();
+  const approved = await testNamed("Unlock after the wait");
+
+  await user.click(within(approved).getByTestId("tests-card-run-test"));
+
+  expect(await screen.findByTestId("location")).toHaveTextContent(
+    WebPathService.agentSession({
+      projectId: "project",
+      agentSessionId: "walkthrough-session",
+    }),
+  );
+  expect(screen.getByTestId("location-search")).toHaveTextContent(
+    `?check=${ids.approvedTest}`,
+  );
+  expect(requests.sessions).toEqual([
+    expect.objectContaining({
+      type: "VALIDATION",
+      validationLaunchContext: { scope: "task", entityId: ids.task },
+    }),
+  ]);
+});
+
+it("still names the Tests that failed to approve after the walkthrough opens and the person returns", async () => {
+  failingApprovals.add(ids.updatedProposal);
+  const user = renderCard();
+  await testNamed("Lockout after five failures");
+
+  await user.click(screen.getByTestId("tests-card-approve-and-run-all"));
+  await screen.findByTestId("location");
+  expect(screen.queryByTestId("tests-card-approve-and-run-all")).toBeNull();
+
+  await user.click(screen.getByTestId("go-back"));
+
+  expect(
+    await screen.findByTestId("tests-card-run-all-failures"),
+  ).toHaveTextContent("Locked message");
+});
+
+it("keeps the card when the walkthrough is not opened, naming the Test that failed to approve", async () => {
+  failingApprovals.add(ids.updatedProposal);
+  globalThis.mswServer.use(
+    http.post("*/organizations/org/projects/project/agent-sessions", () =>
+      HttpResponse.json({ message: "No machine" }, { status: 503 }),
+    ),
+  );
+  const user = renderCard();
+  await testNamed("Lockout after five failures");
+
+  await user.click(screen.getByTestId("tests-card-approve-and-run-all"));
+
+  expect(
+    await screen.findByTestId("tests-card-run-all-failures"),
+  ).toHaveTextContent("Locked message");
+  expect(requests.approvals).toEqual([ids.waitingNew]);
+});
+
+it("asks the session for a Test, or records Not wanted on the requirement", async () => {
+  const user = renderCard();
+  const [unlocks, audit] = await screen.findAllByTestId("tests-card-gap");
+
+  await user.click(within(unlocks!).getByTestId("tests-card-add-test"));
+  expect(
+    await within(unlocks!).findByTestId("tests-card-gap-asked"),
+  ).toBeInTheDocument();
+  expect(requests.answers).toEqual([
+    expect.objectContaining({
+      requestId: "tests-card:run",
+      answers: {
+        action: "add_test",
+        featureId: ids.feature,
+        requirementId: ids.unlocks,
+        statement: "A locked account unlocks after 15 minutes.",
+      },
+    }),
+  ]);
+
+  await user.click(within(audit!).getByTestId("tests-card-not-wanted"));
+  await waitFor(() =>
+    expect(requests.requirementUpdates).toEqual([
+      {
+        requirementOps: [
+          { op: "update", targetId: ids.audit, testsNotWanted: {} },
+        ],
+      },
+    ]),
+  );
+});
+
+it("shows an older copy as a pointer to the newest card", () => {
+  hooks.newerCopy = true;
+  renderCard();
+
+  expect(screen.getByTestId("tests-card-superseded")).toBeInTheDocument();
+  expect(screen.queryByTestId("tests-card-approve-and-run-all")).toBeNull();
+});

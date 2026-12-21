@@ -443,6 +443,7 @@ export const AgenticAgentSessionPage = ({
                     projectId={projectId}
                     agentSession={agentSession}
                     taskData={taskData}
+                    onFinish={() => navigate(-1)}
                   />
                 ) : null}
 

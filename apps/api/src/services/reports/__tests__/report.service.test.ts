@@ -3573,10 +3573,11 @@ describe('ReportService', () => {
         parentReportId: 'parent-1',
       });
 
-      expect(prisma.db.report.findFirst).toHaveBeenCalledWith({
-        where: { id: 'parent-1', organizationId: 'org-1' },
-        select: { id: true },
-      });
+      expect(prisma.db.report.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'parent-1', organizationId: 'org-1' },
+        }),
+      );
       expect(prisma.db.report.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({

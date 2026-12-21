@@ -1,3 +1,4 @@
+import PersonOutlineIcon from "@mui/icons-material/PersonOutline";
 import { Chip } from "@mui/material";
 import { ReportRelatedEntityType, ReportType } from "@hey-hey/ui-common/api";
 import { useReports } from "@hey-hey/ui-common/data";
@@ -74,8 +75,11 @@ export function LeafResultChip({
           addSuffix: true,
         }),
       })}
+      icon={payload.checkedBy ? <PersonOutlineIcon /> : undefined}
+      title={payload.checkedBy ? t("testRun.checkedByAPerson") : undefined}
       data-testid="test-row-result"
       data-outcome={payload.outcome}
+      data-checked-by={payload.checkedBy ? "PERSON" : "AGENT"}
     />
   );
 }

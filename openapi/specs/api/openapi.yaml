@@ -32598,6 +32598,10 @@ components:
       $ref: "../schemas/tasks.yaml#/FeatureRequirementStoredContractCitation"
     FeatureRequirementStoredFulfillmentCitation:
       $ref: "../schemas/tasks.yaml#/FeatureRequirementStoredFulfillmentCitation"
+    FeatureRequirementTestsNotWantedInput:
+      $ref: "../schemas/tasks.yaml#/FeatureRequirementTestsNotWantedInput"
+    FeatureRequirementTestsNotWanted:
+      $ref: "../schemas/tasks.yaml#/FeatureRequirementTestsNotWanted"
     FeatureRequirementRecord:
       $ref: "../schemas/tasks.yaml#/FeatureRequirementRecord"
     FeatureRequirementInput:
@@ -34683,6 +34687,28 @@ components:
       $ref: "../schemas/eval-runs.yaml#/EvalHumanReviewReportPayload"
     InlineVisualReportPayload:
       $ref: "../schemas/reports.yaml#/InlineVisualReportPayload"
+    RequirementTestsOutcome:
+      $ref: "../schemas/reports.yaml#/RequirementTestsOutcome"
+    RequirementTestsAddedTest:
+      $ref: "../schemas/reports.yaml#/RequirementTestsAddedTest"
+    RequirementTestsUpdatedTest:
+      $ref: "../schemas/reports.yaml#/RequirementTestsUpdatedTest"
+    RequirementTestsUncoveredRequirement:
+      $ref: "../schemas/reports.yaml#/RequirementTestsUncoveredRequirement"
+    RequirementTestsReportPayload:
+      $ref: "../schemas/reports.yaml#/RequirementTestsReportPayload"
+    TestReportCheckedBy:
+      $ref: "../schemas/reports.yaml#/TestReportCheckedBy"
+    TestReportFailedStep:
+      $ref: "../schemas/reports.yaml#/TestReportFailedStep"
+    ValidationWalkthroughTest:
+      $ref: "../schemas/reports.yaml#/ValidationWalkthroughTest"
+    ValidationCheckVerdict:
+      $ref: "../schemas/reports.yaml#/ValidationCheckVerdict"
+    ValidationCheckRef:
+      $ref: "../schemas/reports.yaml#/ValidationCheckRef"
+    ValidationProgressReportPayload:
+      $ref: "../schemas/reports.yaml#/ValidationProgressReportPayload"
 
     # =============================================
     # Domain Event Schemas (referenced from events.yaml)

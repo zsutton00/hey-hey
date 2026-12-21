@@ -4,13 +4,15 @@ import { useLeafTestRunContext } from "./LeafTestRunContext";
 import { TestResultHistory } from "./TestResultHistory";
 
 interface LeafTestRunsTabProps {
+  organizationId: string;
   projectId: string;
   /** The Test's last-updated time, which runs record as its version. */
   currentVersion: string | Date | undefined;
 }
 
-/** A leaf Test's past runs, single and monitor runs alike, newest first. */
+/** A leaf Test's past results, from people and agent runs alike, newest first. */
 export function LeafTestRunsTab({
+  organizationId,
   projectId,
   currentVersion,
 }: LeafTestRunsTabProps) {
@@ -41,6 +43,7 @@ export function LeafTestRunsTab({
       )}
       {history.isFetched && (!history.error || history.reports.length > 0) && (
         <TestResultHistory
+          organizationId={organizationId}
           projectId={projectId}
           reports={history.reports}
           currentVersion={currentVersion}

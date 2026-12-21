@@ -32,8 +32,10 @@ describe('validationWalkthroughHandler', () => {
     ]);
   });
 
-  it('declares no submission tools — the turn terminates after the run-scoped create_report wrapper fires', () => {
-    expect(validationWalkthroughHandler.submissionTools).toBeUndefined();
+  it('can propose a Test from a one-off check, and has no other submission tool', () => {
+    expect(validationWalkthroughHandler.submissionTools?.map(({ name }) => name)).toEqual([
+      'turn_check_into_test',
+    ]);
   });
 
   it('exposes the read-only platform MCP tools the prompt depends on, without the platform create_report', () => {
@@ -43,6 +45,7 @@ describe('validationWalkthroughHandler', () => {
         'list_reports_by_entity',
         'get_report_body',
         'get_report_schema',
+        'get_proposal',
         'get_context',
         'get_full_entity',
       ]),

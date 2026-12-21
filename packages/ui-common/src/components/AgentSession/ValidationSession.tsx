@@ -1,5 +1,5 @@
 import { Stack } from "@mui/material";
-import { useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { type AgentSessionDto } from "../../api";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { apiClient } from "../../clients/client.js";
@@ -13,6 +13,8 @@ import { useLaunchRunOrchestration } from "./useLaunchRunOrchestration";
 import { SessionErrorAlert } from "./SessionErrorAlert";
 import { useSurfaceCatalogNotice } from "./useSurfaceCatalogNotice";
 import { useSurfaceSelection } from "./useSurfaceSelection";
+import { useSearchParams } from "react-router-dom";
+import { VERIFY_CHECK_PARAM, VerifyWalkthrough } from "../VerifyWalkthrough";
 
 // Stable per-surface id for the provider/model/effort triple. No picker UI on
 // this surface, so the selection silently defaults from the catalog of the CLI on
@@ -24,6 +26,8 @@ export interface ValidationSessionProps {
   projectId: string;
   agentSession: AgentSessionDto;
   taskData: WorkItemResponseDto | null;
+  /** Leaves the walkthrough, back to where it was opened from. */
+  onFinish: () => void;
 }
 
 export const ValidationSession = ({
@@ -31,7 +35,11 @@ export const ValidationSession = ({
   projectId,
   agentSession,
   taskData,
+  onFinish,
 }: ValidationSessionProps) => {
+  // The Tests card links here with the Test the person chose to run.
+  const [searchParams] = useSearchParams();
+  const focusTestId = searchParams.get(VERIFY_CHECK_PARAM);
   const conversationId = agentSession.conversationId;
   const agentSessionId = agentSession.id;
 
@@ -135,6 +143,17 @@ export const ValidationSession = ({
     launch,
   });
 
+  const { sendUserMessage } = lifecycle;
+  const sendToAgent = useCallback(
+    async (text: string) => {
+      const result = await sendUserMessage(text);
+      if (!result.ok) {
+        throw new Error(result.error);
+      }
+    },
+    [sendUserMessage],
+  );
+
   if (!conversationId) {
     return <LoadingPanel label="Preparing validation session..." />;
   }
@@ -158,6 +177,17 @@ export const ValidationSession = ({
 
   return (
     <Stack spacing={2}>
+      <VerifyWalkthrough
+        organizationId={organizationId}
+        projectId={projectId}
+        agentSessionId={agentSessionId}
+        title={taskData?.name ?? agentSession.title}
+        runId={lifecycle.runId}
+        sessionMachineId={agentSession.machineId ?? null}
+        onSendMessage={sendToAgent}
+        onFinish={onFinish}
+        focusTestId={focusTestId}
+      />
       <AgentConversationView
         organizationId={organizationId}
         projectId={projectId}

@@ -4,11 +4,13 @@ import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
   Body,
+  ForbiddenException,
   Controller,
   Delete,
   Get,
   Headers,
   HttpCode,
+  Logger,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -72,6 +74,39 @@ function parseNonNegativeInteger(value: string, fieldName: string): number {
   return parsed;
 }
 
+const personVerdictLogger = new Logger('ReportController');
+
+/**
+ * Only a person signed in through the browser can give a verdict or record
+ * walkthrough progress. Agents use the CLI's credential, so they can never
+ * record a result as a person's. The service credits the verdict to the
+ * signed-in caller after validating the payload.
+ */
+function requirePersonCaller(
+  browserSessionId: string | undefined,
+  reportType: ReportType,
+): void {
+  if (!browserSessionId) {
+    personVerdictLogger.warn(
+      'Rejected person verdict from a non-browser credential',
+      {
+        errorCode: 'PERSON_VERDICT_REQUIRES_BROWSER_SESSION',
+        reportType,
+      },
+    );
+    throw new ForbiddenException(
+      `${reportType} verdicts can only be given by a signed-in person (PERSON_VERDICT_REQUIRES_BROWSER_SESSION)`,
+    );
+  }
+}
+
+function isPersonVerdict(payload: CreateReportDto['payload']): boolean {
+  return (
+    payload.reportType === ReportType.ValidationProgress ||
+    (payload.reportType === ReportType.TestReport && !!payload.checkedBy)
+  );
+}
+
 @ApiTags('Reports')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @Controller('api/v1/organizations/:organizationId/reports')
@@ -93,7 +128,11 @@ export class ReportController {
     @Headers('x-agent-session-id') agentSessionIdHeader?: string,
     @Headers('x-conversation-id') conversationIdHeader?: string,
     @Headers('x-message-id') messageIdHeader?: string,
+    @CurrentUser('browserSessionId') callerBrowserSessionId?: string,
   ): Promise<CreateReportResponseDto> {
+    if (isPersonVerdict(dto.payload)) {
+      requirePersonCaller(callerBrowserSessionId, dto.reportType);
+    }
     const runContext = this.parseRunContextHeaders({
       projectId: projectIdHeader,
       agentSessionId: agentSessionIdHeader,
@@ -256,7 +295,14 @@ export class ReportController {
     @Param('reportId') reportId: string,
     @Body() dto: UpdateReportDto,
     @CurrentOrganization() organizationId: OrganizationId,
+    @CurrentUser('browserSessionId') callerBrowserSessionId?: string,
   ): Promise<ReportDto> {
+    if (dto.payload?.reportType === ReportType.ValidationProgress) {
+      requirePersonCaller(
+        callerBrowserSessionId,
+        ReportType.ValidationProgress,
+      );
+    }
     return this.reportService.update(organizationId, reportId, dto);
   }
 
