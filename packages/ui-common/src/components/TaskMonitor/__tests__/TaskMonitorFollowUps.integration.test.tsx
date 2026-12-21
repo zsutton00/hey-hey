@@ -1442,17 +1442,15 @@ describe("Task Monitor Follow-ups pane", () => {
       // Discussed once: the session opens directly.
       const bell = cardFor(pane, "bell");
       const once = await within(bell).findByTestId(
-        "task-monitor-follow-up-discussed",
+        "task-monitor-follow-up-open-discussion",
       );
-      expect(once).toHaveTextContent("Discussed · Open discussion");
-      expect(
-        within(once).getByRole("link", { name: "Open discussion" }),
-      ).toHaveAttribute("href", sessionHref("session-latest"));
+      expect(once).toHaveTextContent("Open discussion");
+      expect(once).toHaveAttribute("href", sessionHref("session-latest"));
 
       // Discussed twice: the person chooses, newest first.
       const badge = cardFor(pane, "badge");
       await user.click(
-        within(badge).getByRole("button", { name: "Discussed 2 times" }),
+        within(badge).getByRole("button", { name: "Open discussion" }),
       );
       const menu = await screen.findByRole("menu", {
         name: "Discussions about this follow-up",
@@ -1482,16 +1480,23 @@ describe("Task Monitor Follow-ups pane", () => {
       // Never discussed: the card is as it was, and discussing removes no action.
       const quiet = cardFor(pane, "quiet");
       expect(
-        within(quiet).queryByTestId("task-monitor-follow-up-discussed"),
+        within(quiet).queryByTestId("task-monitor-follow-up-open-discussion"),
       ).not.toBeInTheDocument();
-      for (const card of [bell, badge, quiet]) {
-        expect(cardActions(card)).toEqual([
-          "Discuss",
-          "Create Bug",
-          "Create Task",
-          "Dismiss",
-          "Mark done",
-        ]);
+      // A discussed card's Discuss button became Open discussion.
+      expect(cardActions(quiet)).toEqual([
+        "Discuss",
+        "Create Bug",
+        "Create Task",
+        "Dismiss",
+        "Mark done",
+      ]);
+      for (const card of [bell, badge]) {
+        expect(
+          within(card).queryByTestId("task-monitor-follow-up-discuss"),
+        ).not.toBeInTheDocument();
+        expect(cardActions(card)).toEqual(
+          expect.arrayContaining(["Create Bug", "Create Task", "Dismiss"]),
+        );
       }
     });
 
@@ -1505,7 +1510,7 @@ describe("Task Monitor Follow-ups pane", () => {
       const { unmount } = renderMonitor();
       let pane = await showFollowUps(user);
       await within(cardFor(pane, "badge")).findByTestId(
-        "task-monitor-follow-up-discussed",
+        "task-monitor-follow-up-open-discussion",
       );
       for (const checkbox of within(pane).getAllByRole("checkbox", {
         name: /^Select (?!all$)/,
@@ -1542,9 +1547,9 @@ describe("Task Monitor Follow-ups pane", () => {
       await waitFor(() =>
         expect(
           within(cardFor(pane, "bell")).getByTestId(
-            "task-monitor-follow-up-discussed",
+            "task-monitor-follow-up-open-discussion",
           ),
-        ).toHaveTextContent("Discussed · Open discussion"),
+        ).toHaveAttribute("href", sessionHref("session-new")),
       );
       // No follow-up was saved: content and state are unchanged.
       expect(saves).toEqual([]);
@@ -1556,9 +1561,9 @@ describe("Task Monitor Follow-ups pane", () => {
       await waitFor(() =>
         expect(
           within(cardFor(pane, "badge")).getByTestId(
-            "task-monitor-follow-up-discussed",
+            "task-monitor-follow-up-open-discussion",
           ),
-        ).toHaveTextContent("Discussed 2 times"),
+        ).toHaveAttribute("data-count", "2"),
       );
       expect(
         within(cardFor(pane, "bell")).getByRole("link", {
@@ -1607,7 +1612,7 @@ describe("Task Monitor Follow-ups pane", () => {
       await user.click(await screen.findByTestId("started-session"));
 
       expect(
-        within(card).queryByTestId("task-monitor-follow-up-discussed"),
+        within(card).queryByTestId("task-monitor-follow-up-open-discussion"),
       ).not.toBeInTheDocument();
       expect(cardActions(card)).toEqual([
         "Discuss",
@@ -1661,14 +1666,12 @@ describe("Task Monitor Follow-ups pane", () => {
       const pane = await showFollowUps(user);
       for (const id of ["bell", "badge"]) {
         const discussed = await within(cardFor(pane, id)).findByTestId(
-          "task-monitor-follow-up-discussed",
+          "task-monitor-follow-up-open-discussion",
           {},
           { timeout: 3000 },
         );
-        expect(discussed).toHaveTextContent("Discussed · Open discussion");
-        expect(
-          within(discussed).getByRole("link", { name: "Open discussion" }),
-        ).toHaveAttribute("href", sessionHref("session-new"));
+        expect(discussed).toHaveTextContent("Open discussion");
+        expect(discussed).toHaveAttribute("href", sessionHref("session-new"));
       }
     };
 
@@ -1954,16 +1957,14 @@ describe("Task Monitor Follow-ups pane", () => {
       renderMonitor();
       const pane = await showFollowUps(user);
       const badge = await within(cardFor(pane, "badge")).findByTestId(
-        "task-monitor-follow-up-discussed",
+        "task-monitor-follow-up-open-discussion",
       );
-      expect(
-        within(badge).getByRole("link", { name: "Open discussion" }),
-      ).toHaveAttribute("href", sessionHref("session-new"));
+      expect(badge).toHaveAttribute("href", sessionHref("session-new"));
       expect(
         within(cardFor(pane, "bell")).getByTestId(
-          "task-monitor-follow-up-discussed",
+          "task-monitor-follow-up-open-discussion",
         ),
-      ).toHaveTextContent("Discussed 2 times");
+      ).toHaveAttribute("data-count", "2");
     }, 20000);
 
     it("recovers a valid stored discussion next to unreadable ones", async () => {
@@ -2013,9 +2014,9 @@ describe("Task Monitor Follow-ups pane", () => {
       );
       expect(
         await within(cardFor(pane, "bell")).findByTestId(
-          "task-monitor-follow-up-discussed",
+          "task-monitor-follow-up-open-discussion",
         ),
-      ).toHaveTextContent("Discussed · Open discussion");
+      ).toHaveAttribute("href", sessionHref("session-new"));
       for (const storageKey of [noFollowUps, notJson]) {
         expect(errors).toHaveBeenCalledWith(
           "ui",

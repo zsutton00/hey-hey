@@ -15,6 +15,8 @@ import {
   DialogTitle,
   Chip,
   Link,
+  Menu,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -43,10 +45,7 @@ import {
   isSelectableFollowUp,
   type TaskMonitorFollowUpResolutionRequest,
 } from "./resolveTaskMonitorFollowUp";
-import {
-  StartedSessions,
-  type StartedSessionsProps,
-} from "../FollowOnSession/StartedSessions";
+import { StartedSessionMenuItem } from "../FollowOnSession/StartedSessions";
 import type { FollowUpDiscussion } from "./useFollowUpDiscussions";
 import type { RunProposal, RunProposals } from "./useRunProposals";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
@@ -127,19 +126,141 @@ function ProposedFollowUp({
   );
 }
 
-const FOLLOW_UP_DISCUSSED_LABELS: StartedSessionsProps["labels"] = {
-  started: "Discussed",
-  open: "Open discussion",
-  startedTimes: (count) => `Discussed ${count} times`,
-  menu: "Discussions about this follow-up",
-};
+/**
+ * The card's one discussion control: Discuss until the follow-up has been
+ * discussed, then Open discussion. One discussion opens directly; several open
+ * a menu, newest first. While the follow-up is open, a Start new discussion
+ * choice stays available.
+ */
+function DiscussionButton({
+  organizationId,
+  projectId,
+  discussions,
+  onDiscuss,
+  disabled,
+  color,
+}: {
+  organizationId: string;
+  projectId: string;
+  discussions: readonly FollowUpDiscussion[];
+  onDiscuss?: () => void;
+  disabled: boolean;
+  color: "inherit" | "primary";
+}) {
+  const pathService = usePathService();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [only] = discussions;
+  const buttonSx = { minWidth: 0, px: 1 };
 
-const FOLLOW_UP_DISCUSSED_TEST_IDS: StartedSessionsProps["testIds"] = {
-  indicator: "task-monitor-follow-up-discussed",
-  open: "task-monitor-follow-up-open-discussion",
-  menu: "task-monitor-follow-up-discussions",
-  item: "task-monitor-follow-up-discussion",
-};
+  if (!only) {
+    return onDiscuss ? (
+      <Button
+        size="small"
+        color={color}
+        startIcon={<ChatBubbleOutlineIcon />}
+        disabled={disabled}
+        onClick={onDiscuss}
+        sx={buttonSx}
+        data-testid="task-monitor-follow-up-discuss"
+      >
+        Discuss
+      </Button>
+    ) : null;
+  }
+
+  const single = discussions.length === 1;
+  const menu = (
+    <Menu
+      anchorEl={anchor}
+      open={anchor !== null}
+      onClose={() => setAnchor(null)}
+      slotProps={{ list: { "aria-label": "Discussions about this follow-up" } }}
+      data-testid="task-monitor-follow-up-discussions"
+    >
+      {single
+        ? null
+        : discussions.map((discussion) => (
+            <StartedSessionMenuItem
+              key={discussion.agentSessionId}
+              organizationId={organizationId}
+              projectId={projectId}
+              session={discussion}
+              testId="task-monitor-follow-up-discussion"
+            />
+          ))}
+      {onDiscuss ? (
+        <MenuItem
+          disabled={disabled}
+          onClick={() => {
+            setAnchor(null);
+            onDiscuss();
+          }}
+          data-testid="task-monitor-follow-up-new-discussion"
+        >
+          Start new discussion
+        </MenuItem>
+      ) : null}
+    </Menu>
+  );
+
+  if (single) {
+    return (
+      <>
+        <Button
+          size="small"
+          color={color}
+          startIcon={<ChatBubbleOutlineIcon />}
+          component="a"
+          href={pathService.agentSession({
+            projectId,
+            agentSessionId: only.agentSessionId,
+          })}
+          sx={buttonSx}
+          data-testid="task-monitor-follow-up-open-discussion"
+          data-count={1}
+        >
+          Open discussion
+        </Button>
+        {onDiscuss ? (
+          <>
+            <Button
+              size="small"
+              color={color}
+              aria-label="More discussion options"
+              aria-haspopup="menu"
+              onClick={(event) => setAnchor(event.currentTarget)}
+              sx={{ minWidth: 0, px: 0.5 }}
+              data-testid="task-monitor-follow-up-discussion-options"
+            >
+              <ExpandMoreIcon fontSize="small" />
+            </Button>
+            {menu}
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Button
+        size="small"
+        color={color}
+        startIcon={<ChatBubbleOutlineIcon />}
+        endIcon={<ExpandMoreIcon />}
+        aria-haspopup="menu"
+        aria-expanded={anchor ? true : undefined}
+        onClick={(event) => setAnchor(event.currentTarget)}
+        sx={buttonSx}
+        data-testid="task-monitor-follow-up-open-discussion"
+        data-count={discussions.length}
+      >
+        Open discussion
+      </Button>
+      {menu}
+    </>
+  );
+}
 
 function ProposalCard({
   projectId,
@@ -403,14 +524,6 @@ function FollowUpCard({
           })}
         </dd>
       </Box>
-      <StartedSessions
-        organizationId={organizationId}
-        projectId={projectId}
-        sessions={discussions}
-        Icon={ChatBubbleOutlineIcon}
-        labels={FOLLOW_UP_DISCUSSED_LABELS}
-        testIds={FOLLOW_UP_DISCUSSED_TEST_IDS}
-      />
       {open && (
         <Stack
           direction="row"
@@ -421,19 +534,14 @@ function FollowUpCard({
           sx={{ mt: 1 }}
           data-testid="task-monitor-follow-up-actions"
         >
-          {onDiscuss ? (
-            <Button
-              size="small"
-              color={selected ? "inherit" : "primary"}
-              startIcon={<ChatBubbleOutlineIcon />}
-              disabled={disabled}
-              onClick={onDiscuss}
-              sx={{ minWidth: 0, px: 1 }}
-              data-testid="task-monitor-follow-up-discuss"
-            >
-              Discuss
-            </Button>
-          ) : null}
+          <DiscussionButton
+            organizationId={organizationId}
+            projectId={projectId}
+            discussions={discussions}
+            onDiscuss={onDiscuss}
+            disabled={disabled}
+            color={selected ? "inherit" : "primary"}
+          />
           {actions.map(({ label, onClick, startIcon }) => (
             <Button
               key={label}
@@ -458,6 +566,13 @@ function FollowUpCard({
       )}
       {!open && (
         <Stack alignItems="flex-start" spacing={0.5} sx={{ mt: 1 }}>
+          <DiscussionButton
+            organizationId={organizationId}
+            projectId={projectId}
+            discussions={discussions}
+            disabled={disabled}
+            color={selected ? "inherit" : "primary"}
+          />
           {followUp.convertedItemId && (
             <Link
               href={pathService.task({
