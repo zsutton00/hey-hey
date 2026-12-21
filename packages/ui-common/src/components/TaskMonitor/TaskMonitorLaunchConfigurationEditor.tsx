@@ -2,7 +2,7 @@ import { Alert, Stack, Typography } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 import type { TaskMonitorExecutionNodeLaunchConfiguration } from "../../api";
 import { PROVIDER_LABELS } from "../../utils/providerLabels";
-import { EFFORT_LABELS } from "../AgentSession/ModelSelector";
+import { reasoningEffortLabel } from "../AgentSession/reasoningEffort";
 import { LAUNCH_METHOD_LABELS } from "./TaskMonitorLaunchMethodOptions";
 import { TASK_MONITOR_SETUP_SURFACE_ID } from "../AgentSession/surfaceSelectionMemory";
 import { TaskMonitorLaunchConfigurationFields } from "./TaskMonitorLaunchConfigurationFields";
@@ -108,7 +108,7 @@ export function TaskMonitorLaunchConfigurationEditor({
             method && LAUNCH_METHOD_LABELS[method],
             PROVIDER_LABELS[provider],
             model,
-            EFFORT_LABELS[reasoningEffort],
+            reasoningEffortLabel(reasoningEffort),
             fastMode === undefined
               ? undefined
               : fastMode

@@ -3,7 +3,6 @@ import {
   LocalPromptType,
   type LocalRunEvalPromptPayload,
 } from '@hey-hey/contracts/agent-bridge';
-import { LocalReasoningEffort } from '../../shared/agent-bridge-contract/contract';
 import type { EvalModelSetting } from '@hey-hey/contracts/api/models';
 import type { RegisteredChildLaunchRequest } from '../../run/child-agent-launcher';
 import {
@@ -17,22 +16,15 @@ import { EvalReportRecorder } from './eval-report-recorder';
 import { runEvalAttempts, type EvalRunnerPorts, type EvalRunTally } from './eval-runner';
 const EVAL_WORK_ITEM_TYPE_KEY = 'EVAL' as const;
 
-const REASONING_EFFORTS: ReadonlySet<string> = new Set(Object.values(LocalReasoningEffort));
-
 /** The child launch settings a recorded model setting selects. */
 const toLaunchSettings = (
   setting: EvalModelSetting,
 ): Pick<RegisteredChildLaunchRequest, 'provider' | 'model' | 'reasoningEffort'> => {
   const { reasoningEffort } = setting;
-  if (reasoningEffort !== undefined && !REASONING_EFFORTS.has(reasoningEffort)) {
-    throw new Error(`Recorded reasoning effort "${reasoningEffort}" is not supported.`);
-  }
   return {
     provider: setting.provider,
     model: setting.model,
-    ...(reasoningEffort !== undefined
-      ? { reasoningEffort: reasoningEffort as LocalReasoningEffort }
-      : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
   };
 };
 

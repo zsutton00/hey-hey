@@ -1,4 +1,5 @@
 import { useModalState } from "../Modals/useModalState";
+import { isReasoningEffortId } from "./reasoningEffort";
 import { ModalWorkOwner } from "../Modals/ModalWorkOwner";
 import type { RunAttachmentReference } from "../../api";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
@@ -496,16 +497,7 @@ const CodingSessionActive = memo(
       codingSessionConfig?.version === "v2" ? codingSessionConfig : undefined;
     const effortFromConfig = ((): ReasoningEffort | undefined => {
       const e = codingSessionConfig?.effort;
-      if (
-        e === "low" ||
-        e === "medium" ||
-        e === "high" ||
-        e === "xhigh" ||
-        e === "max"
-      ) {
-        return e;
-      }
-      return undefined;
+      return isReasoningEffortId(e) ? e : undefined;
     })();
     const effectiveModel = codingSessionConfig?.model ?? localModel;
     const effectiveReasoningEffort = effortFromConfig ?? localReasoningEffort;

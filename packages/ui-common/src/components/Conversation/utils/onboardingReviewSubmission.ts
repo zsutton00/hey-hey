@@ -1,4 +1,5 @@
 import { projectFeatureListSubmission } from "../../LlmForms/Registry/featureListSubmission";
+import { isReasoningEffortId } from "../../AgentSession/reasoningEffort";
 import type {
   OnboardingFeatureListReviewUserSubmission,
   OnboardingPlanStageProposalReviewPayload,
@@ -47,14 +48,7 @@ const isPlanStageProposalDraft = (
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
 
-const isReasoningEffort = (
-  value: unknown,
-): value is RepositoryGroundingSubmission["reasoningEffort"] =>
-  value === "low" ||
-  value === "medium" ||
-  value === "high" ||
-  value === "xhigh" ||
-  value === "max";
+const isReasoningEffort = isReasoningEffortId;
 
 const REPOSITORY_GROUNDING_BOUND_MINIMUMS = {
   maxFiles: 1,

@@ -3,7 +3,6 @@ import { useApolloClient } from "@apollo/client/react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   AgentSessionType,
   EvalRunStatus,
   type EvalModelSetting,
@@ -31,18 +30,11 @@ const START_MESSAGE = "Run eval";
 const PROVIDERS: readonly string[] = Object.values(
   ConversationStartRunRequestDtoProviderEnum,
 );
-const EFFORTS: readonly string[] = Object.values(
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-);
 
 const isProvider = (
   value: string,
 ): value is ConversationStartRunRequestDtoProviderEnum =>
   PROVIDERS.includes(value);
-const isEffort = (
-  value: string,
-): value is ConversationStartRunRequestDtoReasoningEffortEnum =>
-  EFFORTS.includes(value);
 
 /**
  * The runner is procedural; the only model the run itself calls is the
@@ -58,7 +50,7 @@ const startModel = (judge: EvalModelSetting) => {
   return {
     provider: judge.provider,
     model: judge.model,
-    ...(effort && isEffort(effort) ? { reasoningEffort: effort } : {}),
+    ...(effort ? { reasoningEffort: effort } : {}),
   };
 };
 

@@ -5,7 +5,6 @@ import { currentJudgmentRequest } from './current-judgment-request';
 import {
   ReportType,
   TaskMonitorLaunchMethod,
-  TaskMonitorReasoningEffort,
   WorkItemTypeMonitorFixedAgentMode,
   WorkStatus,
 } from '@hey-hey/contracts/api/models';
@@ -169,7 +168,7 @@ type ExpandTypeUnion<Shape> = Shape extends { type: infer Type }
 type Expect<Value extends true> = Value;
 
 const providerSchema = z.enum(['claude', 'codex', 'opencode', 'antigravity']);
-const effortSchema = z.enum(TaskMonitorReasoningEffort);
+const effortSchema = z.string().min(1);
 const methodSchema = z.enum(TaskMonitorLaunchMethod);
 const worktreeSchema = z
   .object({ enabled: z.boolean(), branch: z.string().optional() })

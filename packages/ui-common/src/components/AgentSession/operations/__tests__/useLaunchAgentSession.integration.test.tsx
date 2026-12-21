@@ -9,7 +9,6 @@ import {
   AgentSessionConfigV2VersionEnum,
   AuthorizationProtocolVersion,
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   CurrentControllerMachineEligibilityState,
   MachineExecutionReadinessState,
   WorkflowName,
@@ -217,7 +216,7 @@ const baseBinding = {
   runtime: {
     provider: ConversationStartRunRequestDtoProviderEnum.Claude,
     model: "claude-opus-4-8",
-    reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum.High,
+    reasoningEffort: "high",
     fastMode: false,
     config,
   },

@@ -1,10 +1,5 @@
 import { z } from 'zod';
-import {
-  AgentSessionConfigEntityConversationV1EffortEnum,
-  Effort,
-  ExternalRecordType,
-  SessionMethod,
-} from '@hey-hey/contracts/agent-bridge/models';
+import { ExternalRecordType, SessionMethod } from '@hey-hey/contracts/agent-bridge/models';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -19,9 +14,8 @@ const isProjectAssistantConfig = (value: unknown): boolean =>
   isOptionalBoolean(value['notifyDiscrepancies']) &&
   isOptionalBoolean(value['allowUpdateProposals']);
 
-const entityConversationEfforts: ReadonlySet<string> = new Set(
-  Object.values(AgentSessionConfigEntityConversationV1EffortEnum),
-);
+const isEffortId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
 
 const sessionMethods: ReadonlySet<string> = new Set(Object.values(SessionMethod));
 
@@ -52,7 +46,7 @@ const externalRecordConfigSchema = z
     type: z.literal('EXTERNAL_RECORD_AGENT'),
     version: z.literal('v1'),
     model: z.string().min(1),
-    effort: z.nativeEnum(Effort).optional(),
+    effort: z.string().min(1).optional(),
     externalRecordId: z.string().uuid(),
     recordType: z.nativeEnum(ExternalRecordType),
     launchRevision: z.number().int().positive(),
@@ -97,8 +91,7 @@ export const isAgentSessionConfig = (value: unknown): boolean => {
       value['version'] === 'v1' &&
       typeof value['model'] === 'string' &&
       value['model'].trim().length > 0 &&
-      (value['effort'] === undefined ||
-        (typeof value['effort'] === 'string' && entityConversationEfforts.has(value['effort']))) &&
+      (value['effort'] === undefined || isEffortId(value['effort'])) &&
       (value['projectAssistant'] === undefined ||
         isProjectAssistantConfig(value['projectAssistant'])) &&
       isOptionalBoolean(value['disableCodexSystemPrompt']) &&
@@ -123,8 +116,7 @@ export const isAgentSessionConfig = (value: unknown): boolean => {
       isUuid(value['attemptId']) &&
       typeof value['model'] === 'string' &&
       value['model'].trim().length > 0 &&
-      (value['effort'] === undefined ||
-        (typeof value['effort'] === 'string' && entityConversationEfforts.has(value['effort']))) &&
+      (value['effort'] === undefined || isEffortId(value['effort'])) &&
       isOptionalBoolean(value['fastMode'])
     );
   }

@@ -26,7 +26,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   WorkStatus,
   type ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
   type EvalModelSetting,
 } from "@hey-hey/contracts/api";
 import {
@@ -79,7 +78,7 @@ interface SetupChoice {
 interface DraftSelection {
   provider: ConversationStartRunRequestDtoProviderEnum | null;
   model: string | null;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
 }
 
 const EMPTY_DRAFT: DraftSelection = {

@@ -16,7 +16,6 @@ import {
   MachineExecutionReadinessState,
   CurrentControllerMachineEligibilityState,
   type MachineDto,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
 } from "../../src/api";
 setCapabilityCatalogForTests(TEST_CAPABILITY_CATALOG);
 const machine: MachineDto = {
@@ -37,10 +36,7 @@ function Fixture() {
       ConversationStartRunRequestDtoProviderEnum.Claude,
     );
   const [model, setModel] = useState("claude-opus-5-5");
-  const [effort, setEffort] =
-    useState<ConversationStartRunRequestDtoReasoningEffortEnum | null>(
-      "medium",
-    );
+  const [effort, setEffort] = useState<string | null>("medium");
   const [fast, setFast] = useState(false);
   return (
     <ThemeProvider theme={createTheme()}>

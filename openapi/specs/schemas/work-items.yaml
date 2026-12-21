@@ -827,16 +827,7 @@ TaskMonitorLaunchMethod:
 
 TaskMonitorReasoningEffort:
   type: string
-  enum:
-    - none
-    - minimal
-    - low
-    - medium
-    - high
-    - xhigh
-    - max
-    - ultra
-    - default
+  minLength: 1
 
 TaskMonitorReviewMode:
   type: string

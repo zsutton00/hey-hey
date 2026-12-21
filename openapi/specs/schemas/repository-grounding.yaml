@@ -440,16 +440,7 @@ RepositoryGroundingAnalysisConfiguration:
         callers must not substitute an unqualified model alias.
     reasoningEffort:
       type: string
-      enum:
-        - none
-        - minimal
-        - low
-        - medium
-        - high
-        - xhigh
-        - max
-        - ultra
-        - default
+      minLength: 1
       description: >-
         Catalog-valid reasoning effort selected for this provider and model.
         It is required so saved analysis choices cannot represent a partial
@@ -524,16 +515,7 @@ RepositoryGroundingRequest:
       minLength: 1
     reasoningEffort:
       type: string
-      enum:
-        - none
-        - minimal
-        - low
-        - medium
-        - high
-        - xhigh
-        - max
-        - ultra
-        - default
+      minLength: 1
     fastMode:
       type: boolean
       description: >-
@@ -599,7 +581,7 @@ RepositoryPlacementRequest:
       minLength: 1
     reasoningEffort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
     candidates:
@@ -1061,7 +1043,7 @@ RepositoryFeatureEnrichmentRequest:
       minLength: 1
     reasoningEffort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
     analysis:
@@ -1308,7 +1290,7 @@ RepositoryFirstWorkRequest:
       minLength: 1
     reasoningEffort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
     analysis:
@@ -1374,7 +1356,7 @@ RepositoryOutlineRefinementRequest:
       minLength: 1
     reasoningEffort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
     prompt:

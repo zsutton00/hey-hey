@@ -4,14 +4,12 @@ import {
   AgentSessionConfigEntityConversationV1TypeEnum,
   AgentSessionConfigEntityConversationV1VersionEnum,
   AgentSessionType,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   EntityType,
   LocalPromptType,
   WorkflowName,
   type AgentSessionConfigEntityConversationV1,
   type AgentSkillSelection,
   type ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum as ReasoningEffort,
   type RunCreatePayloadHtmlCssMockupRevision,
 } from "../../api";
 import { useCreateAgentSession } from "../../data/hooks/useCreateAgentSession";
@@ -28,7 +26,7 @@ export interface HtmlCssMockupRevisionLaunchInput {
   payload: RunCreatePayloadHtmlCssMockupRevision;
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ReasoningEffort | null;
+  reasoningEffort: string | null;
   machineId: string;
   serviceId?: string;
   skillSelection?: AgentSkillSelection;
@@ -68,9 +66,7 @@ export const useHtmlCssMockupRevisionLauncher = ({
           setError(access.unavailable.message);
           return false;
         }
-        const reasoningEffort =
-          input.reasoningEffort ??
-          ConversationStartRunRequestDtoReasoningEffortEnum.Medium;
+        const reasoningEffort = input.reasoningEffort ?? "medium";
         const config = {
           type: AgentSessionConfigEntityConversationV1TypeEnum.EntityConversation,
           version: AgentSessionConfigEntityConversationV1VersionEnum.V1,

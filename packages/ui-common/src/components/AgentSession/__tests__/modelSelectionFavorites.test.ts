@@ -131,4 +131,16 @@ describe("modelSelectionFavorites", () => {
       serviceTier: "priority",
     });
   });
+
+  it.each(["persistent", "zzz-new", "xhigh"])(
+    "reloads a saved %s effort unchanged",
+    (reasoningEffort) => {
+      const saved = { ...selection, model: "gpt-6-astra", reasoningEffort };
+      saveModelSelectionFavorite("Astra", saved);
+
+      resetModelSelectionFavoritesForTests();
+
+      expect(getModelSelectionFavoritesSnapshot()[0]).toMatchObject(saved);
+    },
+  );
 });

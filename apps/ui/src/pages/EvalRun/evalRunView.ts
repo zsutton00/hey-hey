@@ -1,6 +1,5 @@
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   EvalAttemptStatus,
   EvalAttemptStopReason,
   EvalTargetHandlerKey,
@@ -18,7 +17,7 @@ import { automatedAssessment } from "./evalResultsView";
 export const DEFAULT_JUDGE_SETUP = {
   provider: ConversationStartRunRequestDtoProviderEnum.Claude,
   model: "claude-sonnet-5-5",
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum.Medium,
+  reasoningEffort: "medium",
 } satisfies EvalModelSetting;
 
 export const DEFAULT_CONCURRENCY = 3;

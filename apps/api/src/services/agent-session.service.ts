@@ -528,9 +528,7 @@ const externalRecordConfigSchema = z
     ),
     version: z.literal(AgentSessionConfigExternalRecordAgentV1.VersionEnum.V1),
     model: z.string().min(1),
-    effort: z
-      .nativeEnum(AgentSessionConfigExternalRecordAgentV1.EffortEnum)
-      .optional(),
+    effort: z.string().min(1).optional(),
     externalRecordId: z.string().uuid(),
     recordType: z.nativeEnum(
       AgentSessionConfigExternalRecordAgentV1.RecordTypeEnum,
@@ -547,9 +545,6 @@ const AGENT_SESSION_CONFIG_TYPES = new Set<string>([
   AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent,
   'CHANGES_COMMIT',
 ]);
-const ENTITY_CONVERSATION_EFFORT_VALUES = new Set<string>(
-  Object.values(AgentSessionConfigEntityConversationV1.EffortEnum),
-);
 const PROJECT_ASSISTANT_CONFIG_KEYS = new Set([
   'enabled',
   'allowEdgeUpdates',
@@ -4509,12 +4504,9 @@ export class AgentSessionService {
           'config.model is required and must be a non-empty string for ENTITY_CONVERSATION',
         );
       }
-      if (
-        config.effort !== undefined &&
-        !ENTITY_CONVERSATION_EFFORT_VALUES.has(config.effort)
-      ) {
+      if (config.effort !== undefined && config.effort.length === 0) {
         throw new BadRequestException(
-          'config.effort must be a supported Entity Conversation effort when present',
+          'config.effort must be a non-empty reasoning effort id when present',
         );
       }
       this.assertValidProjectAssistantConfig(config.projectAssistant);
@@ -4905,12 +4897,8 @@ export class AgentSessionService {
         version: AgentSessionConfigEntityConversationV1.VersionEnum.V1,
         model: modelRaw,
       };
-      if (
-        typeof record.effort === 'string' &&
-        ENTITY_CONVERSATION_EFFORT_VALUES.has(record.effort)
-      ) {
-        result.effort =
-          record.effort as AgentSessionConfigEntityConversationV1.EffortEnum;
+      if (typeof record.effort === 'string' && record.effort.length > 0) {
+        result.effort = record.effort;
       } else if (record.effort !== undefined) {
         this.logger.warn(
           'Entity Conversation config has invalid effort; dropping selection',

@@ -5,7 +5,6 @@ import {
   AgentSessionConfigEntityConversationV1VersionEnum,
   AgentSessionType,
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   EntityType,
   MessageType,
   WorkflowName,
@@ -41,8 +40,7 @@ import {
 
 // Defaults used when the caller omits model / reasoningEffort.
 const DEFAULT_MODEL = "claude-opus-4-7";
-const DEFAULT_REASONING_EFFORT =
-  ConversationStartRunRequestDtoReasoningEffortEnum.Medium;
+const DEFAULT_REASONING_EFFORT = "medium";
 
 export interface UseEntityConversationLauncherInput {
   organizationId: string;
@@ -299,8 +297,7 @@ export const useEntityConversationLauncher = ({
                       : agentSessionConfig,
                   }),
               reasoningEffort:
-                (reasoningEffort as ConversationStartRunRequestDtoReasoningEffortEnum | null) ??
-                DEFAULT_REASONING_EFFORT,
+                (reasoningEffort as string | null) ?? DEFAULT_REASONING_EFFORT,
               // TODO phase 4: thread provider into buildRunContext once non-Claude support lands
               provider: provider as ConversationStartRunRequestDtoProviderEnum,
               ...(skillSelection ? { skillSelection } : {}),

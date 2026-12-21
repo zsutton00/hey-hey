@@ -169,7 +169,7 @@ WorkTrackerImportReplyAnswers:
       minLength: 1
     work_tracker_reasoning_effort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     work_tracker_action:
       $ref: "./work-tracker-import.yaml#/WorkTrackerImportAction"
     feature-list:
@@ -4968,6 +4968,7 @@ UIElement:
       agent-request-review-file-scope: "#/AgentRequestReviewFileScopeElement"
       agent_question: "#/AgentQuestionElement"
       requirement_test_setup: "#/RequirementTestSetupElement"
+      tests_card: "#/TestsCardElement"
       adr_context_starter: "#/AdrContextStarterElement"
       coding_prompt: "#/CodingPromptElement"
       text: "#/TextElement"
@@ -5287,6 +5288,14 @@ RequirementTestSetupElement:
       properties:
         payload:
           $ref: "#/RequirementTestSetupPayload"
+
+TestsCardElement:
+  allOf:
+    - $ref: "#/UIElement"
+    - type: object
+      properties:
+        payload:
+          $ref: "#/TestsCardPayload"
 
 AdrContextStarterElement:
   allOf:
@@ -6904,6 +6913,66 @@ RequirementTestSetupService:
     name:
       type: string
 
+TestsCardPayload:
+  type: object
+  description: >
+    The Tests card a coding session shows when its work finishes, taken from the
+    newest REQUIREMENT_TESTS report the session saved. It carries identities
+    only: names, goals, approval state and results are read live, so the card
+    never shows a stale copy. A newer copy is posted when the list changes, and
+    readers show only the newest copy for a `requestId` in full.
+  required:
+    [
+      requestId,
+      sessionId,
+      agentType,
+      taskId,
+      reportId,
+      outcome,
+      testsAdded,
+      testsUpdated,
+      requirementsWithoutTests,
+      unreadableFeatureIds,
+    ]
+  properties:
+    requestId:
+      type: string
+      description: >
+        Stable for the session's card. Add a Test answers it through the
+        controller question answer path.
+    sessionId:
+      type: string
+    agentType:
+      type: string
+      enum: [claude, codex, opencode, antigravity]
+    taskId:
+      type: string
+      format: uuid
+      description: The task the session works on; the walkthrough checks it.
+    reportId:
+      type: string
+      format: uuid
+      description: The REQUIREMENT_TESTS report this copy shows.
+    outcome:
+      $ref: "./reports.yaml#/RequirementTestsOutcome"
+    testsAdded:
+      type: array
+      items:
+        $ref: "./reports.yaml#/RequirementTestsAddedTest"
+    testsUpdated:
+      type: array
+      items:
+        $ref: "./reports.yaml#/RequirementTestsUpdatedTest"
+    requirementsWithoutTests:
+      type: array
+      items:
+        $ref: "./reports.yaml#/RequirementTestsUncoveredRequirement"
+    unreadableFeatureIds:
+      type: array
+      items:
+        type: string
+        format: uuid
+
 RequirementTestSetupPayload:
   type: object
   required:
@@ -7893,16 +7962,7 @@ CodingPlanReviewAnswerPayload:
           description: Provider model selected for the implementation run.
         reasoningEffort:
           type: string
-          enum:
-            - none
-            - minimal
-            - low
-            - medium
-            - high
-            - xhigh
-            - max
-            - ultra
-            - default
+          minLength: 1
           description: Reasoning-effort level selected for the implementation run.
         fastMode:
           type: boolean

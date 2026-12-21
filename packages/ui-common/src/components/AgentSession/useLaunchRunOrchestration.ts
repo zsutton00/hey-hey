@@ -9,7 +9,6 @@ import {
 } from "../../api";
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   type ConversationStartRunRequestDtoAllOfInitialMessage,
   type AgentSkillSelection,
   type AgentSessionConfig,
@@ -306,9 +305,7 @@ export const useLaunchRunOrchestration = ({
         ...(input.reasoningEffort === null
           ? {}
           : {
-              reasoningEffort:
-                input.reasoningEffort ??
-                ConversationStartRunRequestDtoReasoningEffortEnum.Medium,
+              reasoningEffort: input.reasoningEffort ?? "medium",
             }),
         provider: input.provider as ConversationStartRunRequestDtoProviderEnum,
         ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),

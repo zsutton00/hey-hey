@@ -266,16 +266,7 @@ AgentSessionConfigEntityConversationV1:
         Model selected when the Entity Conversation session was launched.
     effort:
       type: string
-      enum:
-        - none
-        - minimal
-        - low
-        - medium
-        - high
-        - xhigh
-        - max
-        - ultra
-        - default
+      minLength: 1
       description: |
         Optional reasoning effort selected at launch. Omission preserves the
         handler-owned default rather than recording an inferred selection.

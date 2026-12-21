@@ -1631,11 +1631,8 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     // field; the catalog resolves the unified model id to that pair. A null
     // ref is only the Default row (or no selection): omit and let OpenCode pick
     // its own default. Reasoning effort maps onto OpenCode's per-model
-    // `variant` mechanism — the LocalReasoningEffort vocabulary
-    // (low/medium/high/xhigh/max) is a direct subset of the variant keys
-    // OpenCode's provider transform exposes for OpenAI- and Anthropic-shaped
-    // reasoning models, so a passthrough is correct for the models the
-    // catalog surfaces.
+    // `variant` mechanism: the effort is passed through exactly as the
+    // catalog reported it for the selected model.
     const selectedModel = model ?? session.model;
     const modelRef = resolveOpencodeModelRef(selectedModel);
     this.selectedModelRef = modelRef;

@@ -64,7 +64,15 @@ export const TEST_CAPABILITY_CATALOG: readonly CapabilityCatalogRow[] = [
       {
         id: "gpt-6-astra",
         label: "GPT 6 Astra",
-        efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+        efforts: [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra",
+          "persistent",
+        ],
         serviceTiers: ["priority"],
       },
       {

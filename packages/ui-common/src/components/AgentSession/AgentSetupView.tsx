@@ -31,10 +31,7 @@ import type { ProjectModeCatalogEntry } from "../../agents/coordination/projectM
 import type { SessionMethod } from "../../agents/coordination/types";
 import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import type { MachineDto } from "../../api";
-import {
-  ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
-} from "../../api";
+import { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import {
   SESSION_METHOD_GROUP_LISTINGS,
   SESSION_METHOD_REGISTRY,
@@ -662,15 +659,13 @@ export interface AgentSetupViewProps {
   /** Null until the picked machine's CLI catalog has loaded. */
   promptProvider: ConversationStartRunRequestDtoProviderEnum | null;
   promptModel: string | null;
-  promptReasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  promptReasoningEffort: string | null;
   promptFastMode: boolean;
   onPromptProviderChange: (
     provider: ConversationStartRunRequestDtoProviderEnum,
   ) => void;
   onPromptModelChange: (model: string | null) => void;
-  onPromptReasoningEffortChange: (
-    effort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
-  ) => void;
+  onPromptReasoningEffortChange: (effort: string | null) => void;
   onPromptFastModeChange: (fastMode: boolean) => void;
   taskData?: WorkItemResponseDto | null;
   /** Null while unknown, unreadable, or System Design is not offered. */

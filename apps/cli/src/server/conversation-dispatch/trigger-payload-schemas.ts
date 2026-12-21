@@ -45,14 +45,10 @@ import {
   LocalPromptType,
   PlanShapingFeatureSyncItemDecisionChoiceEnum,
   RepositoryGroundingRequestProviderEnum,
-  RepositoryGroundingRequestReasoningEffortEnum,
   RepositoryFirstWorkRequestProviderEnum,
   RepositoryOutlineRefinementRequestProviderEnum,
-  RepositoryOutlineRefinementRequestReasoningEffortEnum,
   type RepositoryOutlineRefinementRequest,
-  RepositoryFirstWorkRequestReasoningEffortEnum,
   RepositoryPlacementRequestProviderEnum,
-  RepositoryPlacementRequestReasoningEffortEnum,
   PlanShapingValidationMode,
   SessionMonitorCompletedAssistantMessage,
   SessionMonitorSettledTurnEvidence,
@@ -72,10 +68,7 @@ import {
   type PlanShapingFeatureSyncItemDecision,
   type PlanShapingFeatureSyncIteratePromptPayload,
 } from '@hey-hey/contracts/agent-bridge';
-import {
-  LocalReasoningEffort,
-  LocalRunProvider,
-} from '../../shared/agent-bridge-contract/contract';
+import { LocalRunProvider } from '../../shared/agent-bridge-contract/contract';
 import { runEntityReferenceSchema } from '../../run/run-entity';
 import type { LocalCreateRunPayload } from '../../shared/agent-bridge-contract/contract';
 import {
@@ -204,7 +197,7 @@ const runtimeSelectionSchema = z
   .object({
     provider: z.nativeEnum(LocalRunProvider),
     model: z.string().min(1),
-    reasoningEffort: z.nativeEnum(LocalReasoningEffort).optional(),
+    reasoningEffort: z.string().min(1).optional(),
     fastMode: z.boolean().optional(),
   })
   .strict();
@@ -251,7 +244,7 @@ const repositoryGroundingPayloadShape = {
   scope: repositoryGroundingScopeSchema,
   provider: z.nativeEnum(RepositoryGroundingRequestProviderEnum),
   resolvedFrontierModel: z.string().min(1),
-  reasoningEffort: z.nativeEnum(RepositoryGroundingRequestReasoningEffortEnum),
+  reasoningEffort: z.string().min(1),
   fastMode: z.boolean().optional(),
   bounds: repositoryGroundingBoundsSchema,
 } satisfies Record<keyof RepositoryGroundingRequest, z.ZodTypeAny>;
@@ -299,7 +292,7 @@ const repositoryOutlineRefinementPayloadSchema = z
     machineId: z.string().uuid(),
     provider: z.nativeEnum(RepositoryOutlineRefinementRequestProviderEnum),
     resolvedFrontierModel: z.string().min(1),
-    reasoningEffort: z.nativeEnum(RepositoryOutlineRefinementRequestReasoningEffortEnum),
+    reasoningEffort: z.string().min(1),
     fastMode: z.boolean().optional(),
     prompt: z.string().min(1),
   } satisfies Record<keyof RepositoryOutlineRefinementRequest, z.ZodTypeAny>)
@@ -315,7 +308,7 @@ const repositoryFirstWorkPayloadShape = {
   machineId: z.string().uuid(),
   provider: z.nativeEnum(RepositoryFirstWorkRequestProviderEnum),
   resolvedFrontierModel: z.string().min(1),
-  reasoningEffort: z.nativeEnum(RepositoryFirstWorkRequestReasoningEffortEnum),
+  reasoningEffort: z.string().min(1),
   fastMode: z.boolean().optional(),
   analysis: repositoryGroundingSuccessSchema,
   materializedFeatureIds: z.array(z.string().uuid()).min(1),
@@ -368,7 +361,7 @@ const repositoryPlacementPayloadShape = {
   machineId: z.string().uuid(),
   provider: z.nativeEnum(RepositoryPlacementRequestProviderEnum),
   resolvedFrontierModel: z.string().min(1),
-  reasoningEffort: z.nativeEnum(RepositoryPlacementRequestReasoningEffortEnum),
+  reasoningEffort: z.string().min(1),
   fastMode: z.boolean().optional(),
   candidates: z.array(repositoryPlacementCandidateRootSchema),
   instructions: z.array(
@@ -855,11 +848,8 @@ const startRunPayloadSchema = z
     model: z.string().min(1, { message: 'model must be a non-empty string' }),
     // Optional: providers like OpenCode do not support reasoning effort controls
     reasoningEffort: z
-      .nativeEnum(LocalReasoningEffort, {
-        errorMap: () => ({
-          message: 'reasoningEffort must be a known LocalReasoningEffort',
-        }),
-      })
+      .string()
+      .min(1, { message: 'reasoningEffort must be a non-empty string' })
       .optional(),
     config: z
       .custom<AgentSessionConfig | null>((val) => isAgentSessionConfig(val), {

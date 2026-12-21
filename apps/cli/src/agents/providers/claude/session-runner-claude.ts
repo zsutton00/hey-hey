@@ -2230,11 +2230,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
             ...(resolvedBuiltins === undefined ? {} : { builtinTools: resolvedBuiltins }),
             ...((model ?? session.model) ? { model: (model ?? session.model) as string } : {}),
             ...((reasoningEffort ?? session.reasoningEffort)
-              ? {
-                  reasoningEffort: (reasoningEffort ?? session.reasoningEffort) as NonNullable<
-                    typeof session.reasoningEffort
-                  >,
-                }
+              ? { reasoningEffort: reasoningEffort ?? session.reasoningEffort }
               : {}),
           };
 

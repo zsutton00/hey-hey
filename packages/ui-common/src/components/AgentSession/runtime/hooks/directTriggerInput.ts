@@ -4,7 +4,6 @@ import {
   type AgentSkillSelection,
   type RunAttachmentReference,
   type ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
   type CreateUserMessage,
   type ImplementRuntimeSelection,
   type SecondaryActionHandler,
@@ -23,7 +22,7 @@ import {
 export interface FollowupAgentOverride {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   fastMode?: boolean;
 }
 

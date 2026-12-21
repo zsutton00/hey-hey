@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   TaskMonitorLaunchMethod,
   TaskMonitorLaunchProvider,
-  TaskMonitorReasoningEffort,
   type StartRunWorktree,
   type TaskMonitorLaunchConfig,
 } from '@hey-hey/contracts/api/models';
@@ -36,7 +35,7 @@ export const taskMonitorLaunchConfigInputSchema = z
     method: z.nativeEnum(TaskMonitorLaunchMethod).optional(),
     provider: z.nativeEnum(TaskMonitorLaunchProvider),
     model: z.string().min(1),
-    reasoningEffort: z.nativeEnum(TaskMonitorReasoningEffort),
+    reasoningEffort: z.string().min(1),
     fastMode: z.boolean().optional(),
     worktree: worktreeInputSchema.strict().optional(),
   })

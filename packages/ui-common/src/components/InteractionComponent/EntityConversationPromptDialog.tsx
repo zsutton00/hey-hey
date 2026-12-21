@@ -14,7 +14,6 @@ import {
 import type { ReactNode } from "react";
 import type {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   MachineDto,
 } from "../../api";
 import { MachinePicker } from "../AgentSession/MachinePicker";
@@ -32,8 +31,7 @@ export interface EntityConversationPromptRuntimeSelection {
   /** Null until the picked machine's CLI has reported its catalog. */
   provider: ConversationStartRunRequestDtoProviderEnum | null;
   model: string | null;
-  reasoningEffort:
-    ConversationStartRunRequestDtoReasoningEffortEnum | ReasoningEffort | null;
+  reasoningEffort: string | ReasoningEffort | null;
   fastMode: boolean;
   onProviderChange: (
     provider: ConversationStartRunRequestDtoProviderEnum,

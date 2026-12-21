@@ -8,11 +8,7 @@ import type {
   RunCreatePayload,
   RunContextMetadata,
 } from "../../../api";
-import {
-  AgentSessionType,
-  MessageType,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
-} from "../../../api";
+import { AgentSessionType, MessageType } from "../../../api";
 import type {
   AgentOperationResult,
   AgentSessionInteractionAccess,
@@ -53,7 +49,7 @@ export interface AgentSessionLaunchBinding {
   runtime: {
     provider: ConversationStartRunRequestDtoProviderEnum;
     model: string;
-    reasoningEffort?: ConversationStartRunRequestDtoReasoningEffortEnum;
+    reasoningEffort?: string;
     fastMode?: boolean;
     /** Typed, versioned configuration persisted on the session and sent with the start. */
     config: AgentSessionConfig;

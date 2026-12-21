@@ -1,4 +1,5 @@
 import { useModalState } from "../Modals/useModalState";
+import { reasoningEffortLabel } from "./reasoningEffort";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import {
   Alert,
@@ -39,10 +40,7 @@ import {
   OpencodeIcon,
   type ProviderIconProps,
 } from "../Activity/providerIcons.js";
-import {
-  ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
-} from "../../api";
+import { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import {
   activateCapabilityCatalogMachine,
   listEfforts,
@@ -97,21 +95,6 @@ const PROVIDER_VISUALS: Record<
   },
 };
 
-export const EFFORT_LABELS: Record<
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-  string
-> = {
-  none: "None",
-  minimal: "Minimal",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-  ultra: "Ultra",
-  default: "Default",
-};
-
 const ProviderOptionContent = ({
   provider,
 }: {
@@ -137,14 +120,12 @@ export type RuntimeSettingField = "provider" | "model" | "effort" | "fastMode";
 interface ModelSelectorBaseProps {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   onProviderChange: (
     provider: ConversationStartRunRequestDtoProviderEnum,
   ) => void;
   onModelChange: (model: string) => void;
-  onReasoningEffortChange: (
-    effort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
-  ) => void;
+  onReasoningEffortChange: (effort: string | null) => void;
   runtimeAllowlist?: RuntimeAllowlist;
   visibleRuntimeFields?: ReadonlySet<RuntimeSettingField>;
   testIdPrefix?: string;
@@ -170,7 +151,7 @@ interface ModelSelectorBaseProps {
 
 export interface ProviderSwitchSelection {
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
 }
 
 export interface ModelSelectorMachineSelectionProps {
@@ -261,14 +242,12 @@ type CapabilityEffort = ReturnType<typeof listEfforts>[number];
 interface ModelSelectorControlsProps {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   onProviderChange: (
     event: SelectChangeEvent<ConversationStartRunRequestDtoProviderEnum>,
   ) => void;
   onModelChange: (model: string) => void;
-  onReasoningEffortChange: (
-    event: SelectChangeEvent<ConversationStartRunRequestDtoReasoningEffortEnum>,
-  ) => void;
+  onReasoningEffortChange: (event: SelectChangeEvent<string>) => void;
   runtimeAllowlist?: RuntimeAllowlist;
   visibleRuntimeFields?: ReadonlySet<RuntimeSettingField>;
   providers: readonly ConversationStartRunRequestDtoProviderEnum[];
@@ -460,7 +439,7 @@ const ModelSelectorControls = ({
           disabled={disabled}
         >
           <InputLabel id={effortLabelId}>Effort</InputLabel>
-          <Select<ConversationStartRunRequestDtoReasoningEffortEnum>
+          <Select<string>
             labelId={effortLabelId}
             value={reasoningEffort ?? ""}
             label="Effort"
@@ -478,7 +457,7 @@ const ModelSelectorControls = ({
                 }
                 data-testid={`${testIdPrefix}-effort-option-${option}`}
               >
-                {EFFORT_LABELS[option]}
+                {reasoningEffortLabel(option)}
               </MenuItem>
             ))}
           </Select>
@@ -799,7 +778,9 @@ export const ModelSelector = ({
     matchingFavorites[0];
   const selectedModel = models.find((option) => option.id === model);
   const displayModel = selectedModel?.label ?? "Model unavailable";
-  const displayEffort = reasoningEffort ? EFFORT_LABELS[reasoningEffort] : null;
+  const displayEffort = reasoningEffort
+    ? reasoningEffortLabel(reasoningEffort)
+    : null;
   const selectedMachine = machineSelection?.machines.find(
     (candidate) => candidate.machineId === machineSelection.selectedMachineId,
   );
@@ -944,13 +925,9 @@ export const ModelSelector = ({
     }
   };
 
-  const handleEffortChange = (
-    event: SelectChangeEvent<ConversationStartRunRequestDtoReasoningEffortEnum>,
-  ) => {
+  const handleEffortChange = (event: SelectChangeEvent<string>) => {
     activateOwnCatalog();
-    onReasoningEffortChange(
-      event.target.value as ConversationStartRunRequestDtoReasoningEffortEnum,
-    );
+    onReasoningEffortChange(event.target.value as string);
   };
 
   const handleFastModeChange = (nextFastMode: boolean) => {

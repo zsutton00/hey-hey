@@ -1,8 +1,9 @@
 import type {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   RepositoryGroundingDeterministicBounds,
 } from "../../../api";
+
+import { isReasoningEffortId } from "../../AgentSession/reasoningEffort";
 
 export const REPOSITORY_GROUNDING_FIELD_TYPE = "repository_grounding" as const;
 
@@ -47,7 +48,7 @@ export interface RepositoryGroundingValue {
   focus: string;
   provider: ConversationStartRunRequestDtoProviderEnum | null;
   model: string | null;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   fastMode: boolean | null;
   bounds: RepositoryGroundingDeterministicBounds | null;
   phase: RepositoryGroundingPhase;
@@ -70,7 +71,7 @@ export interface RepositoryGroundingSubmission {
   scope: RepositoryGroundingScope;
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum;
+  reasoningEffort: string;
   fastMode?: boolean;
   bounds: RepositoryGroundingDeterministicBounds;
   nextAction: RepositoryGroundingNextAction;
@@ -164,16 +165,8 @@ const readProvider = (
 ): ConversationStartRunRequestDtoProviderEnum | null =>
   isProvider(value) ? value : null;
 
-const readReasoningEffort = (
-  value: unknown,
-): ConversationStartRunRequestDtoReasoningEffortEnum | null =>
-  value === "low" ||
-  value === "medium" ||
-  value === "high" ||
-  value === "xhigh" ||
-  value === "max"
-    ? value
-    : null;
+const readReasoningEffort = (value: unknown): string | null =>
+  isReasoningEffortId(value) ? value : null;
 
 const readBoolean = (value: unknown): boolean | null =>
   typeof value === "boolean" ? value : null;
@@ -487,7 +480,7 @@ export const getRepositoryGroundingValidation = ({
   isRuntimeSelectionValid?: (selection: {
     provider: ConversationStartRunRequestDtoProviderEnum;
     model: string;
-    reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum;
+    reasoningEffort: string;
     fastMode: boolean | null;
   }) => boolean;
 }): RepositoryGroundingValidation => {

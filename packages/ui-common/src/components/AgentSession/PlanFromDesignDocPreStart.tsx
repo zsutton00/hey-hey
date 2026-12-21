@@ -16,10 +16,7 @@ import {
   PlanCombinationAggressiveness,
   type PlanCombinationAggressiveness as PlanCombinationAggressivenessValue,
 } from "../../api";
-import type {
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-  ConversationStartRunRequestDtoProviderEnum,
-} from "../../api";
+import type { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import { DesignDocReadView } from "../shared/DesignDocReadView";
 import { RuntimeModelSelector } from "./RuntimeModelSelector";
 import type { ModelSelectorMachineSelectionProps } from "./ModelSelector";
@@ -44,15 +41,13 @@ export interface PlanFromDesignDocPreStartProps {
   /** Null until the picked machine's CLI catalog has loaded. */
   provider: ConversationStartRunRequestDtoProviderEnum | null;
   model: string | null;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   fastMode: boolean;
   onProviderChange: (
     provider: ConversationStartRunRequestDtoProviderEnum,
   ) => void;
   onModelChange: (model: string) => void;
-  onReasoningEffortChange: (
-    effort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
-  ) => void;
+  onReasoningEffortChange: (effort: string | null) => void;
   onFastModeChange: (fastMode: boolean) => void;
   machineSelection: ModelSelectorMachineSelectionProps;
   worktreeEnabled: boolean;

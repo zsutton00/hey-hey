@@ -15,7 +15,6 @@ import { z } from 'zod';
 import {
   TaskMonitorLaunchMethod,
   TaskMonitorLaunchProvider,
-  TaskMonitorReasoningEffort,
   TaskMonitorGuidanceChangedCommandCauseEnum,
   TaskMonitorHumanDecisionCommandCauseEnum,
   TaskMonitorHumanDecisionCommandResolutionEnum,
@@ -33,7 +32,7 @@ import {
   type TaskMonitorResumeCommand,
   type TaskMonitorStopCommand,
 } from '@hey-hey/contracts/agent-bridge';
-import { UserSettingsProvider, UserSettingsReasoningEffort } from '@hey-hey/contracts/api/models';
+import { UserSettingsProvider } from '@hey-hey/contracts/api/models';
 
 const envelopeBindingFields = {
   machineId: z.string().min(1),
@@ -132,7 +131,7 @@ const taskMonitorLaunchConfigShape = {
   method: z.nativeEnum(TaskMonitorLaunchMethod).optional(),
   provider: z.nativeEnum(TaskMonitorLaunchProvider),
   model: z.string().min(1),
-  reasoningEffort: z.nativeEnum(TaskMonitorReasoningEffort),
+  reasoningEffort: z.string().min(1),
   fastMode: z.boolean().optional(),
   worktree: z.object(startRunWorktreeShape).strict().optional(),
 } satisfies Record<keyof TaskMonitorLaunchConfig, z.ZodTypeAny>;
@@ -327,7 +326,7 @@ const dailySessionSettingsValueSchema = z
     enabled: z.boolean(),
     provider: z.nativeEnum(UserSettingsProvider),
     model: z.string().min(1),
-    reasoningEffort: z.nativeEnum(UserSettingsReasoningEffort),
+    reasoningEffort: z.string().min(1),
     countThreshold: z.number().int().min(1),
     eventTypes: z.array(z.string().min(1)).min(1),
   })

@@ -1,6 +1,5 @@
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
   type WorkItemTypeMonitorKind,
 } from "../../api";
 import {
@@ -117,7 +116,7 @@ export const getGoalConversationSurfaceId = (goalId: string): string =>
 export interface SurfaceSelection {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   fastMode?: boolean;
 }
 
@@ -184,8 +183,8 @@ const isKnownProvider = (
   );
 
 const selectDefaultReasoningEffort = (
-  efforts: readonly ConversationStartRunRequestDtoReasoningEffortEnum[],
-): ConversationStartRunRequestDtoReasoningEffortEnum | null =>
+  efforts: readonly string[],
+): string | null =>
   efforts.includes("medium") ? "medium" : (efforts[0] ?? null);
 
 const buildProviderDefaultSurfaceSelection = (

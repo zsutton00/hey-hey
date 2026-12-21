@@ -839,8 +839,7 @@ describe('ConversationController', () => {
           },
         },
         model: 'gpt-5.6-luna',
-        reasoningEffort:
-          ConversationStartRunRequestDto.ReasoningEffortEnum.High,
+        reasoningEffort: 'high',
         provider: ConversationStartRunRequestDto.ProviderEnum.Codex,
         contextMetadata: {
           agentSessionId: 'agent-session-uuid',

@@ -9,10 +9,7 @@ import {
   FormControlLabel,
 } from "@mui/material";
 import { useCallback, useState } from "react";
-import type {
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-  ConversationStartRunRequestDtoProviderEnum,
-} from "../../api";
+import type { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import { SmarterTextAreaCard } from "../SmarterTextAreaCard";
 import { RuntimeModelSelector } from "./RuntimeModelSelector";
 import { supportsFastMode } from "./capabilityCatalog";
@@ -30,7 +27,7 @@ export interface FollowupActionSubmission {
   additionalInstructions: string | undefined;
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   fastMode?: boolean;
   /** Set only by Review. */
   includeWalkthrough?: boolean;
@@ -105,9 +102,7 @@ export const FollowupActionModal = ({
   );
 
   const handleReasoningEffortChange = useCallback(
-    (
-      reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
-    ) => {
+    (reasoningEffort: string | null) => {
       updateSelection((prev) => ({ ...prev, reasoningEffort }));
     },
     [updateSelection],

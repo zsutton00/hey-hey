@@ -1,7 +1,4 @@
-import {
-  ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-} from '@hey-hey/contracts/api/models';
+import { ConversationStartRunRequestDtoProviderEnum } from '@hey-hey/contracts/api/models';
 
 export interface OpencodeModelRef {
   providerID: string;
@@ -138,15 +135,6 @@ export const listCatalogNotices = (): readonly {
     row.notice ? [{ provider: row.provider, notice: row.notice }] : [],
   );
 
-const REASONING_EFFORT_IDS: readonly string[] = Object.values(
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-);
-
-const isLocalReasoningEffort = (
-  value: unknown,
-): value is ConversationStartRunRequestDtoReasoningEffortEnum =>
-  typeof value === 'string' && REASONING_EFFORT_IDS.includes(value);
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -173,11 +161,9 @@ const parseEfforts = (value: unknown): readonly string[] => {
   if (!Array.isArray(value)) {
     throw new Error('Catalog model efforts must be an array of strings.');
   }
-  const unknown = value.find((entry) => !isLocalReasoningEffort(entry));
-  if (unknown !== undefined) {
-    throw new Error(
-      `Catalog model effort ${JSON.stringify(unknown)} is not a launchable reasoning effort.`,
-    );
+  const invalid = value.find((entry) => typeof entry !== 'string' || entry.trim().length === 0);
+  if (invalid !== undefined) {
+    throw new Error('Catalog model efforts must be an array of non-empty strings.');
   }
   return value;
 };
@@ -290,13 +276,13 @@ export const listModels = (
 export const listEfforts = (
   provider: ConversationStartRunRequestDtoProviderEnum,
   model: string,
-): readonly ConversationStartRunRequestDtoReasoningEffortEnum[] => {
+): readonly string[] => {
   const row = getCatalog().find((entry) => entry.provider === provider);
   if (!row) {
     return [];
   }
   const entry = row.models.find((candidate) => candidate.id === model);
-  return entry ? entry.efforts.filter(isLocalReasoningEffort) : [];
+  return entry ? entry.efforts : [];
 };
 
 export const getOpencodeModelRef = (model: string): OpencodeModelRef | null => {

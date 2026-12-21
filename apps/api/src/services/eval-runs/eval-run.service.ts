@@ -636,9 +636,7 @@ export class EvalRunService {
     const entityConversation = interaction === 'entity_conversation';
     const entityType = focal?.focalItemType ?? 'PROJECT';
     const entityId = focal?.focalItemId ?? projectId;
-    const effort = Object.values(
-      AgentSessionConfigEntityConversationV1.EffortEnum,
-    ).find((value) => value === configuration?.target.reasoningEffort);
+    const effort = configuration?.target.reasoningEffort || undefined;
     const projectAssistant =
       configuration?.target.handlerConfig?.projectAssistant;
     const config =

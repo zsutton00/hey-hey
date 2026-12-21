@@ -4,7 +4,6 @@ import {
   AgentSessionConfigEntityConversationV1TypeEnum,
   AgentSessionConfigEntityConversationV1VersionEnum,
   AgentSessionType,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   EntityType,
   MessageType,
   WorkflowName,
@@ -30,8 +29,7 @@ export interface FeatureSyncLaunchInput extends GraphConversationLaunchInput {
 }
 
 const DEFAULT_MODEL = "claude-opus-4-7";
-const DEFAULT_REASONING_EFFORT =
-  ConversationStartRunRequestDtoReasoningEffortEnum.Medium;
+const DEFAULT_REASONING_EFFORT = "medium";
 
 const buildServiceScope = ({
   serviceId,

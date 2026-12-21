@@ -17,7 +17,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   MachineDto,
   RepositoryGroundingFieldPayload,
   ServiceDto,
@@ -518,7 +517,7 @@ const isCatalogProvider = (
 const getDefaultEffort = (
   provider: ConversationStartRunRequestDtoProviderEnum,
   model: string,
-): ConversationStartRunRequestDtoReasoningEffortEnum | null => {
+): string | null => {
   const efforts = listEfforts(provider, model);
   return efforts.includes("medium") ? "medium" : (efforts[0] ?? null);
 };
