@@ -59,7 +59,6 @@ describe('AgentSessionReader', () => {
       config: {
         type: 'CODING_SESSION',
         version: 'v2',
-        model: 'gpt-5.6',
         taskMonitorId: 'monitor-1',
       },
     });
@@ -100,10 +99,30 @@ describe('AgentSessionReader', () => {
       config: {
         type: 'ENTITY_CONVERSATION',
         version: 'v1',
-        model: 'claude-opus-4-1',
       },
     });
   });
+
+  it.each(['CHANGES_COMMIT', 'PROJECT_REPORT', 'EXTERNAL_RECORD_AGENT'])(
+    'reads %s sessions without failing',
+    async (type) => {
+      const reader = new AgentSessionReader({
+        apiBaseUrl: 'https://api.example.test',
+        authProvider,
+        logger: createLoggerFixture().logger,
+        fetchImpl: vi.fn(async () =>
+          Response.json({
+            data: { autoDecide: false, config: { type, version: 'v1', model: 'm' } },
+          }),
+        ),
+      });
+
+      await expect(reader.readAgentSession('session-1')).resolves.toEqual({
+        autoDecide: false,
+        config: { type, version: 'v1' },
+      });
+    },
+  );
 
   it('rejects malformed platform JSON at the boundary', async () => {
     const { logger, calls } = createLoggerFixture();
@@ -164,7 +183,7 @@ describe('AgentSessionReader', () => {
             config: {
               type: 'CODING_SESSION',
               version: 'v2',
-              model: 42,
+              taskMonitorId: 42,
             },
           },
         }),
@@ -182,7 +201,7 @@ describe('AgentSessionReader', () => {
         validationIssues: [
           {
             code: 'invalid_type',
-            path: ['data', 'config', 'model'],
+            path: ['data', 'config', 'taskMonitorId'],
           },
         ],
         responseShape: {
@@ -195,7 +214,7 @@ describe('AgentSessionReader', () => {
             nullable: false,
           },
           configFields: {
-            model: {
+            taskMonitorId: {
               typeof: 'number',
               nullable: false,
             },
