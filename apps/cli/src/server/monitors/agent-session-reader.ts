@@ -1,32 +1,18 @@
 import { z } from 'zod';
-import {
-  AgentSessionConfigEntityConversationV1TypeEnum,
-  AgentSessionConfigEntityConversationV1VersionEnum,
-  AgentSessionConfigV1TypeEnum,
-  AgentSessionConfigV1VersionEnum,
-  AgentSessionConfigV2TypeEnum,
-  AgentSessionConfigV2VersionEnum,
-} from '@hey-hey/contracts/api/models';
+import type { AgentSessionDto } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from '../logger';
 import type { PlatformAuthContext } from '../platform-auth-context';
 
-const agentSessionConfigSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal(AgentSessionConfigV1TypeEnum.CodingSessionV1),
-    version: z.literal(AgentSessionConfigV1VersionEnum.V1),
-  }),
-  z.object({
-    type: z.literal(AgentSessionConfigV2TypeEnum.CodingSession),
-    version: z.literal(AgentSessionConfigV2VersionEnum.V2),
-    model: z.string(),
-    taskMonitorId: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal(AgentSessionConfigEntityConversationV1TypeEnum.EntityConversation),
-    version: z.literal(AgentSessionConfigEntityConversationV1VersionEnum.V1),
-    model: z.string(),
-  }),
-]);
+/**
+ * The monitor reads only the config fields it acts on. `type` is any string so
+ * config variants the API adds (CHANGES_COMMIT, PROJECT_REPORT, ...) never fail
+ * the read; the monitor releases sessions it has nothing to do for.
+ */
+const agentSessionConfigSchema = z.object({
+  type: z.string(),
+  version: z.string().optional(),
+  taskMonitorId: z.string().optional(),
+});
 
 const agentSessionMonitorStateSchema = z.object({
   conversationId: z.string().min(1).nullable().optional(),
@@ -41,6 +27,16 @@ const agentSessionEnvelopeSchema = z
   .passthrough();
 
 export type AgentSessionMonitorState = z.infer<typeof agentSessionMonitorStateSchema>;
+
+/**
+ * Compile-time link to the API contract: every session the API can return,
+ * whatever its config variant, must fit the monitor's projection. Removing or
+ * retyping a field the monitor reads in the OpenAPI spec fails type-check here.
+ */
+type ContractSessionFitsProjection = AgentSessionDto extends AgentSessionMonitorState
+  ? true
+  : never;
+export const contractSessionFitsProjection: ContractSessionFitsProjection = true;
 
 /**
  * Live AgentSession monitor-state reader. Each call reaches the platform so
