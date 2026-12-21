@@ -43,6 +43,7 @@ import {
 import { createdProposalTargetType } from '../../services/proposal/proposal-validation.engine';
 import type { StampedCreateProposalDto } from '../../services/proposal/proposal.types';
 import { readFutureRevision } from '../../services/proposal/future-revision';
+import { withAgentFutureRevisionText } from '../../services/tasks/agent-section-text';
 import { parseFutureRevisionAuthoring } from '../../services/proposal/future-revision-materializer';
 import { TaskService } from '../../services/tasks/task.service';
 import { TestSuiteFullException } from '../../services/tasks/test-suite';
@@ -4539,13 +4540,26 @@ export class ProposalToolsProvider {
     }
 
     try {
-      const future = await readFutureRevision(
+      const storedFuture = await readFutureRevision(
         this.prisma.db,
         this.workItemTypeRegistry,
         params.futureId,
         auth.organizationId,
         projectId,
       );
+      // Agent text never carries image bytes; the REST future read stays raw.
+      const targetType =
+        storedFuture.targetEntityType === 'TASK' &&
+        'type' in storedFuture.result
+          ? storedFuture.result.type
+          : null;
+      const future = targetType
+        ? withAgentFutureRevisionText(
+            storedFuture,
+            this.workItemTypeRegistry.getRulesForProject(targetType, projectId)
+              ?.sectionDefinitions ?? [],
+          )
+        : storedFuture;
       this.logger.log(
         `get_future_revision succeeded: ${future.id} (revision ` +
           `${future.revision}, eligible ` +

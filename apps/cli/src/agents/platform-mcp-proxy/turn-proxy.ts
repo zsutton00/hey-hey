@@ -10,6 +10,7 @@ import {
   type JsonRpcRequest,
   type PlatformMcpProxyResult,
 } from './session';
+import type { SectionAssetStore } from './section-asset-store';
 import {
   readCreatedProposalGroupMembers,
   readCreatedProposalIds,
@@ -28,6 +29,7 @@ export interface TurnPlatformMcpProxyInput {
   graphResultNarrower?: DecisionModelResultNarrower;
   /** Declare Claude's inline result allowance on every listed tool. */
   inlineResultAllowance?: boolean;
+  sectionAssets?: SectionAssetStore;
 }
 
 export interface PlatformMcpProxyMount {
@@ -47,6 +49,7 @@ export class TurnPlatformMcpProxy {
   readonly logger: ServerLogger | undefined;
   readonly graphResultNarrower: DecisionModelResultNarrower | undefined;
   readonly inlineResultAllowance: boolean;
+  readonly sectionAssets: SectionAssetStore | undefined;
 
   private closed = false;
   private reportingRepair = false;
@@ -64,6 +67,7 @@ export class TurnPlatformMcpProxy {
     this.logger = input.logger;
     this.graphResultNarrower = input.graphResultNarrower;
     this.inlineResultAllowance = input.inlineResultAllowance === true;
+    this.sectionAssets = input.sectionAssets;
     this.token = randomUUID();
   }
 
@@ -132,6 +136,7 @@ export class TurnPlatformMcpProxy {
         inlineResultAllowance: this.inlineResultAllowance,
         ...(this.graphResultNarrower ? { graphResultNarrower: this.graphResultNarrower } : {}),
         ...(this.logger ? { logger: this.logger } : {}),
+        ...(this.sectionAssets ? { sectionAssets: this.sectionAssets } : {}),
       },
       forwarder,
     );

@@ -1,5 +1,7 @@
+import { requirementTestTools } from '../requirement-tests/coding-session-tools';
 import { CodingPlanVersionSchema } from '../../generated/coding-plan.schemas';
 import { reportChangedFilesTool } from '../submission-tools/report-changed-files-tool';
+import { SECTION_ASSET_TOOL } from '../platform-mcp-proxy/section-asset-store';
 import {
   completionResponseHooks,
   changedFileReportingDuty,
@@ -43,10 +45,13 @@ export const implementHandler: UserLaunchablePromptTypeHandler<LocalImplementPro
     { reportType: ReportType.Implement, audience: ReportAudience.ProjectVisible, required: true },
   ],
   mcpToolUseCase: 'coding',
+  // Only coding sessions can open a local image file, so only they get saved images.
+  additionalAllowedTools: [SECTION_ASSET_TOOL],
   submissionTools: [
     reportChangedFilesTool,
     requestAgentSessionServiceScopeTool,
     requestAgentSessionWorktreeAttachTool,
+    ...requirementTestTools,
   ],
 
   resolveRuntime(payload) {

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { COMMIT_SUBAGENT_MCP_ALLOWED_TOOLS } from './commit/commit.handler';
 import { codingPlanHandler } from './coding-plan/coding-plan.handler';
+import { implementHandler } from './implement/implement.handler';
 import { FINAL_ASSESSMENT_SUBAGENT_MCP_ALLOWED_TOOLS } from './final-assessment/final-assessment.handler';
 import {
   PROJECT_REPORT_SECTION_MCP_TOOLS,
@@ -13,6 +14,10 @@ import {
   type McpToolUseCase,
 } from './mcp-server-config';
 import { buildPlatformSystemPrompt } from './prompts/common';
+import { ActivePlatformToolCatalog } from './platform-mcp-proxy/catalog';
+import { SECTION_ASSET_TOOL } from './platform-mcp-proxy/section-asset-store';
+import { PromptTypeRegistry } from './prompt-type-registry';
+import { PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES } from './prompt-type-registry.test-support';
 import { projectReportHandler } from './project-report/project-report.handler';
 import { repositoryFeatureEnrichmentHandler } from './repository-feature-enrichment/repository-feature-enrichment.handler';
 import { repositoryFirstWorkHandler } from './repository-first-work/repository-first-work.handler';
@@ -158,4 +163,29 @@ describe('handler prompts and the tool surface', () => {
       expect(named.filter((tool) => !allowed.has(tool))).toEqual([]);
     },
   );
+});
+
+describe('saved image access', () => {
+  const registry = new PromptTypeRegistry(PROMPT_TYPE_REGISTRY_TEST_DEPENDENCIES);
+  // Planning and implementing are the coding sessions, and the only ones that can open a local image.
+  const CODING_SESSION_PROMPT_TYPES = new Set([
+    codingPlanHandler.promptType,
+    implementHandler.promptType,
+  ]);
+
+  it.each(registry.list().map((handler) => [handler.promptType, handler] as const))(
+    'admits get_section_asset to %s only if it is a coding session',
+    (promptType, handler) => {
+      const catalog = new ActivePlatformToolCatalog({
+        ...(handler.mcpToolUseCase ? { useCase: handler.mcpToolUseCase } : {}),
+        additionalTools: handler.additionalAllowedTools ?? [],
+      });
+
+      expect(catalog.has(SECTION_ASSET_TOOL)).toBe(CODING_SESSION_PROMPT_TYPES.has(promptType));
+    },
+  );
+
+  it.each(CHILD_SURFACES)('keeps get_section_asset off the $name child surface', ({ tools }) => {
+    expect(tools).not.toContain(SECTION_ASSET_TOOL);
+  });
 });

@@ -364,6 +364,81 @@ describe('get_future_revision', () => {
     });
   });
 
+  it('shows image sections as a note in the result, baseline and history', async () => {
+    const png = Buffer.alloc(840_000, 1);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+    const data = png.toString('base64');
+    const rules = registry.getRulesForProject('STANDARD', PROJECT_ID)!;
+    const rulesSpy = jest
+      .spyOn(registry, 'getRulesForProject')
+      .mockReturnValue({
+        ...rules,
+        sectionDefinitions: [
+          ...rules.sectionDefinitions,
+          {
+            key: 'concept_art',
+            label: 'Concept art',
+            kind: 'json',
+            schemaRef: '#/components/schemas/ImageSectionContent',
+          },
+        ],
+      });
+    const withImage = {
+      ...content,
+      sections: [
+        {
+          ...liveContent.sections[0],
+          key: 'concept_art',
+          materializedMarkdown: JSON.stringify({ mimeType: 'image/png', data }),
+        },
+      ],
+    };
+    const stored = {
+      ...storedMutation(),
+      baseline: { kind: 'LIVE', revision: 'live-1', content: withImage },
+      result: { ...withImage, name: 'Tomorrow' },
+    };
+    const { provider } = createReader({
+      id: FUTURE_ID,
+      targetEntityType: 'TASK',
+      targetEntityId: TARGET_ID,
+      revision: 1,
+      outcome: 'REVISE',
+      originatingProposalId: PROPOSAL_ID,
+      latestProposalId: PROPOSAL_ID,
+      baseline: stored.baseline,
+      result: stored.result,
+      dependencies: [],
+      history: [
+        {
+          revision: 1,
+          proposalId: PROPOSAL_ID,
+          reviewedAt: new Date('2026-10-01T00:00:00.000Z'),
+          mutation: stored,
+        },
+      ],
+      appliedAt: null,
+      appliedRevision: null,
+      cancelledAt: null,
+    });
+
+    try {
+      const result = await provider.getFutureRevision(
+        { futureId: FUTURE_ID },
+        {} as Context,
+        makeRequest(),
+      );
+
+      const text = JSON.stringify(result);
+      expect(text).not.toContain(data.slice(0, 64));
+      expect(
+        text.match(/\[Image section \\"concept_art\\": PNG, 840 KB\]/g),
+      ).toHaveLength(4);
+    } finally {
+      rulesSpy.mockRestore();
+    }
+  });
+
   it('returns an error for a future outside the project', async () => {
     const { provider } = createReader(null);
 

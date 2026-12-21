@@ -1,3 +1,4 @@
+import { RequirementTests } from '../agents/requirement-tests/requirement-tests';
 import type { AgentProviderId } from '../agents/providers/provider-config';
 import {
   declaresInlineResultAllowance,
@@ -22,6 +23,7 @@ import { resolveHandlerSessionRole } from '../agents/prompt-type-handler';
 import { RunAttachmentNotFoundError } from '../server/run-attachment-store';
 import { RunAttachmentContentReader } from '../agents/providers/run-attachment-content-reader';
 import type { BrowserMcpAccess } from '../agents/browser-tools/browser-mcp-access';
+import type { SectionAssetStore } from '../agents/platform-mcp-proxy/section-asset-store';
 import {
   formatBrowserAnnotations,
   type BrowserAnnotationDelivery,
@@ -402,6 +404,8 @@ export interface RunCollaborators {
   /** Reads the Task Monitor's Service scope admission, available once the monitor runtime is up. */
   taskMonitorServiceScopeAdmission?: () => TaskMonitorServiceScopeAdmission | null;
   browserMcpAccess?: BrowserMcpAccess;
+  /** Private files for images the agent opens with `get_section_asset`. */
+  sectionAssetStore?: SectionAssetStore;
   /** Pending page annotations the user made in this Run's shared-browser tabs. */
   browserAnnotations?: BrowserAnnotationDelivery;
   /** The pending notice of a tab the user opened for this Run from the session page. */
@@ -946,6 +950,7 @@ export class Run {
 
   // --- collaborators -------------------------------------------------------
   private readonly browserMcpAccess: BrowserMcpAccess | undefined;
+  private readonly sectionAssetStore: SectionAssetStore | undefined;
   private readonly browserAnnotations: BrowserAnnotationDelivery | undefined;
   private readonly browserTabNotices: BrowserTabNoticeDelivery | undefined;
   private readonly runStore: RunStore;
@@ -954,6 +959,8 @@ export class Run {
   private readonly repoStore: RepoMappingStore;
   private readonly poster: MessagePoster;
   readonly requirementTestSetup: RequirementTestSetup | undefined;
+  /** Proposes the Tests for the requirements this session delivers. */
+  readonly requirementTests: RequirementTests;
   readonly toolQuestion: ToolQuestion;
   private readonly submissionActionPoster: SubmissionActionPoster;
   private readonly broadcaster: RunEventPublisher;
@@ -1016,6 +1023,7 @@ export class Run {
     this._startedPromptTypes = new Set(args.startedPromptTypes ?? []);
 
     this.browserMcpAccess = collaborators.browserMcpAccess;
+    this.sectionAssetStore = collaborators.sectionAssetStore;
     this.browserAnnotations = collaborators.browserAnnotations;
     this.browserTabNotices = collaborators.browserTabNotices;
     this.runStore = collaborators.runStore;
@@ -1050,6 +1058,7 @@ export class Run {
           }
         : {}),
     };
+    this.requirementTests = new RequirementTests(this, this.handlerDeps, this.poster);
     this.sessionRoleGuidance = new SessionRoleGuidance(
       { ...this.handlerDeps, logger: collaborators.logger },
       this.runStore,
@@ -3557,10 +3566,7 @@ export class Run {
     const reportChainStartIndex = this._reportChainStartByTurn.get(turn.turnId);
     const reportsSinceTurnStart =
       reportChainStartIndex === undefined ? [] : this._reportChain.slice(reportChainStartIndex);
-    const createReportTool = this.baseSubmissionTools.find(
-      (tool): tool is PassThroughSubmissionToolDeclaration =>
-        tool.name === 'create_report' && isPassThroughTool(tool),
-    );
+    const createReportTool = this.createReportTool();
 
     try {
       await emitTurnImplementReports({
@@ -3570,7 +3576,7 @@ export class Run {
         facts: this._fileChangeFacts,
         capturedVersions: this.runner?.executionRecorder ?? null,
         reportsSinceTurnStart,
-        createReportTool: createReportTool instanceof CreateReportTool ? createReportTool : null,
+        createReportTool,
       });
     } catch (error) {
       this.logger.error('local.run.turn_implement_reports.emit.failed', {
@@ -3580,6 +3586,35 @@ export class Run {
         error,
       });
     }
+  }
+
+  private createReportTool(): CreateReportTool | null {
+    return (
+      this.baseSubmissionTools.find(
+        (tool): tool is CreateReportTool => tool instanceof CreateReportTool,
+      ) ?? null
+    );
+  }
+
+  /**
+   * Saves a report Hey Hey writes itself, on the same path as one the agent submits, and returns
+   * its ID.
+   */
+  async saveReport(args: Record<string, unknown>): Promise<string> {
+    const tool = this.createReportTool();
+    if (!tool) {
+      throw new Error('Reports cannot be saved in this Run.');
+    }
+    const chainLength = this._reportChain.length;
+    await tool.execute({ runId: this.runId, run: this, args });
+    const saved = this._reportChain
+      .slice(chainLength)
+      .filter(({ reportType }) => reportType === args['reportType'])
+      .at(-1);
+    if (!saved) {
+      throw new Error('The saved report was not recorded on this Run.');
+    }
+    return saved.reportId;
   }
 
   /**
@@ -5626,6 +5661,12 @@ export class Run {
           failureReason: turn.failureReason ?? failureReason ?? null,
         });
       }
+      // After the turn's own reply, so the card is the last thing the person sees.
+      await this.requirementTests.card.showAfterTurn({
+        promptType: turn.handler.promptType,
+        terminalOutcome: turn.terminalOutcome,
+        userMessage: this.activeTurnInput ? resolvePromptText(this.activeTurnInput) : null,
+      });
       if (this.activeTurnInput)
         readUserMessageBoundary(this.activeTurnInput)?.onTurnSettled?.({
           turnId: turn.turnId,
@@ -6475,6 +6516,7 @@ export class Run {
       logger: this.logger,
       inlineResultAllowance,
       ...(graphResultNarrower ? { graphResultNarrower } : {}),
+      ...(this.sectionAssetStore ? { sectionAssets: this.sectionAssetStore } : {}),
     });
     this.logger.debug('local.run.platform_mcp_proxy_registered', {
       turnId,

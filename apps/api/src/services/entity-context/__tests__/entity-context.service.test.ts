@@ -445,7 +445,7 @@ describe('EntityContextService', () => {
       expect(text).not.toContain(firstMarker);
       expect(text).not.toContain(replacementMarker);
       expect(text).not.toContain('iVBORw0KGgo');
-      expect(text).toContain('[Image: PNG');
+      expect(text).toContain('[Image section \\"screenshot\\": PNG');
       expect(text).toContain('Neighbouring text, first upload.');
       expect(text).toContain('Neighbouring text, replaced image.');
     });

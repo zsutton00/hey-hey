@@ -1,4 +1,8 @@
-import type { WorkItemTypeSectionDefinition } from '@hey-hey/contracts/api/models';
+import type {
+  FutureRevisionBaseline,
+  FutureRevisionResponse,
+  WorkItemTypeSectionDefinition,
+} from '@hey-hey/contracts/api/models';
 import {
   IMAGE_SECTION_CONTENT_SCHEMA_REF,
   validateImageSectionContent,
@@ -30,18 +34,21 @@ const formatBytes = (bytes: number): string =>
     ? `${(bytes / 1_000_000).toFixed(1)} MB`
     : `${Math.max(1, Math.round(bytes / 1_000))} KB`;
 
-/** A short note telling an agent an image exists, e.g. `[Image: PNG, 840 KB]`. */
-function describeImageForAgents(content: string): string {
+/**
+ * A short note telling an agent an image exists and which section holds it,
+ * e.g. `[Image section "concept_art": PNG, 840 KB]`.
+ */
+function describeImageForAgents(sectionKey: string, content: string): string {
   const validation = validateImageSectionContent(content);
   if (!validation.success) {
-    return '[Image]';
+    return `[Image section "${sectionKey}"]`;
   }
   const { mimeType, data } = JSON.parse(validation.canonicalContent) as {
     mimeType: string;
     data: string;
   };
   const bytes = Buffer.byteLength(data, 'base64');
-  return `[Image: ${IMAGE_FORMAT_NAMES[mimeType]}, ${formatBytes(bytes)}]`;
+  return `[Image section "${sectionKey}": ${IMAGE_FORMAT_NAMES[mimeType]}, ${formatBytes(bytes)}]`;
 }
 
 /**
@@ -65,6 +72,7 @@ export function withAgentSectionText<
       ? {
           ...section,
           materializedMarkdown: describeImageForAgents(
+            section.key,
             section.materializedMarkdown,
           ),
         }
@@ -100,8 +108,55 @@ export function withAgentUpdateSectionText<TUpdates>(
     imageKeys.has(String(section?.key)) &&
     typeof section.content === 'string' &&
     section.content.trim()
-      ? { ...section, content: describeImageForAgents(section.content) }
+      ? {
+          ...section,
+          content: describeImageForAgents(String(section.key), section.content),
+        }
       : section,
   );
   return { ...updates, sections: noted };
+}
+
+type FutureContent = FutureRevisionResponse['result'];
+
+/**
+ * A future revision carries complete item content in its result, baseline and
+ * every reviewed history entry. Swaps image sections in each for the agent
+ * note, so a future read never puts image bytes into agent text. Graph
+ * projections for other items are left as stored.
+ */
+export function withAgentFutureRevisionText(
+  future: FutureRevisionResponse,
+  definitions: readonly WorkItemTypeSectionDefinition[],
+): FutureRevisionResponse {
+  const noted = <TContent extends FutureContent>(
+    content: TContent,
+  ): TContent => ({
+    ...content,
+    sections: withAgentSectionText(content.sections ?? [], definitions),
+  });
+  const notedBaseline = (
+    baseline: FutureRevisionBaseline,
+  ): FutureRevisionBaseline => ({
+    ...baseline,
+    content: noted(baseline.content),
+  });
+
+  return {
+    ...future,
+    result: noted(future.result),
+    baseline: notedBaseline(future.baseline),
+    history: future.history.map((entry) =>
+      entry.mutation.operation === 'REVISE'
+        ? {
+            ...entry,
+            mutation: {
+              ...entry.mutation,
+              result: noted(entry.mutation.result),
+              baseline: notedBaseline(entry.mutation.baseline),
+            },
+          }
+        : entry,
+    ),
+  };
 }

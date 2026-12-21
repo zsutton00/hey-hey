@@ -919,7 +919,7 @@ describe('GetFullEntityToolsProvider', () => {
       expect(text).not.toContain(data.slice(0, 64));
       expect(JSON.parse(text)[ENTITY_ID].sections).toEqual({
         description: 'Body',
-        screenshot: '[Image: PNG, 840 KB]',
+        screenshot: '[Image section "screenshot": PNG, 840 KB]',
       });
     });
 

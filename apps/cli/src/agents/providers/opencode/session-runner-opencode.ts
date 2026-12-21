@@ -1,6 +1,7 @@
 import type { TokenUsage } from '../../../session/types';
 import type { RunAttachmentContent } from '../../../agent-runtime/index';
 import { RunAttachmentStore } from '../../../server/run-attachment-store';
+import { isRunSectionAssetPath } from '../../platform-mcp-proxy/section-asset-store';
 import { RunAttachmentContentReader } from '../run-attachment-content-reader';
 import { buildBrowserToolsMcpConfig, BROWSER_ALLOWED_TOOLS } from '../../browser-tools/mcp-config';
 import type { BrowserMcpMount } from '../../browser-tools/browser-mcp-access';
@@ -1004,6 +1005,18 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     }
   };
 
+  private isOwnSectionAssetAccess(props: Record<string, unknown>, runId: string): boolean {
+    const request = opencodeExternalDirectoryPermissionAskedProperties.safeParse(props);
+    if (!request.success) {
+      return false;
+    }
+    const baseDir = this.runStore.getDataDirectory();
+    return request.data.patterns.every((pattern) => {
+      const target = externalDirectoryPatternTarget(pattern);
+      return target !== null && isRunSectionAssetPath(baseDir, runId, target);
+    });
+  }
+
   private readonly subscribeToEvents = async (
     handle: OpenCodeServerProcess,
     sessionId: string,
@@ -1248,6 +1261,21 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
         const requestId = readTrimmed(props['id']);
         const permission = readTrimmed(props['permission']) ?? '';
         if (requestId) {
+          if (
+            permission === OPENCODE_EXTERNAL_DIRECTORY_PERMISSION &&
+            this.isOwnSectionAssetAccess(props, agenticSessionId)
+          ) {
+            // The image copies get_section_asset wrote for this Run, and nothing else.
+            requestContext.log(
+              this.logger,
+              'debug',
+              'local.runner.opencode.external_directory.section_assets_allowed',
+              { requestId },
+            );
+            void this.replyPermission(handle, requestId, 'once');
+            await this.persistPermissionDecision(agenticSessionId, requestId, 'allow');
+            return;
+          }
           if (
             permission === OPENCODE_EXTERNAL_DIRECTORY_PERMISSION &&
             this.workspaceWriteBoundary

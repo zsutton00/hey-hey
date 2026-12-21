@@ -220,7 +220,7 @@ describe('loadNearestParentFeatureSection', () => {
 
     const section = await loadNearestParentFeatureSection(request, makeDeps());
 
-    expect(section).toContain('[Image: PNG, 840 KB]');
+    expect(section).toContain('[Image section "screenshot": PNG, 840 KB]');
     expect(section).not.toContain(imageData.slice(0, 64));
     expect(section).toContain('Parent description.');
   });

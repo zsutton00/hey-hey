@@ -30,6 +30,7 @@ import { ListFeaturesToolsProvider } from './tools/list-features-tools.provider'
 import { ListGoalsToolsProvider } from './tools/list-goals-tools.provider';
 import { EdgeToolsProvider } from './tools/edge-tools.provider';
 import { GetFullEntityToolsProvider } from './tools/get-full-entity-tools.provider';
+import { SectionAssetToolsProvider } from './tools/section-asset-tools.provider';
 import { ExternalRecordsApiModule } from '../modules/external-records/external-records-api.module';
 import { ExternalRecordCurrentSourceToolsProvider } from './tools/external-record-current-source-tools.provider';
 import { GetEntityIdentitiesToolsProvider } from './tools/get-entity-identities-tools.provider';
@@ -82,6 +83,7 @@ import {
     ListGoalsToolsProvider,
     EdgeToolsProvider,
     GetFullEntityToolsProvider,
+    SectionAssetToolsProvider,
     GetEntityIdentitiesToolsProvider,
     ExternalRecordCurrentSourceToolsProvider,
     GetReportSchemaToolsProvider,

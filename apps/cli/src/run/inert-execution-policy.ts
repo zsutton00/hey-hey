@@ -3,6 +3,8 @@ const INERT_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'get_context',
   'get_edges',
   'get_full_entity',
+  // A read whose only side effect is a private local file removed with the Run.
+  'get_section_asset',
   'get_diagram',
   'get_proposal',
   'get_report_body',

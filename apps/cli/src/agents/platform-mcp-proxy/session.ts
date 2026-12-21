@@ -12,6 +12,7 @@ import {
   ProposalGroupFinalizationGuard,
   readMcpPayload,
 } from './proposal-group-finalization-guard';
+import { SECTION_ASSET_TOOL, type SectionAssetStore } from './section-asset-store';
 
 type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -53,6 +54,8 @@ export interface PlatformMcpProxyRuntime {
   inlineResultAllowance?: boolean;
   logger?: ServerLogger;
   graphResultNarrower?: DecisionModelResultNarrower;
+  /** Writes `get_section_asset` images to private files; absent where no Run owns the proxy. */
+  sectionAssets?: SectionAssetStore;
 }
 
 const INERT_PROPOSAL_TOOLS = new Set([
@@ -546,6 +549,28 @@ export class PlatformMcpProxySession {
           result: await this.runtime.graphResultNarrower.narrowEdgesResult(forwarded.result),
         };
       }
+    }
+    if (
+      normalizedName === SECTION_ASSET_TOOL &&
+      'result' in response &&
+      !(isJsonObject(response.result) && response.result['isError'] === true)
+    ) {
+      // The image never reaches the agent as text: it gets a private file's
+      // location instead. Without a store there is nowhere safe to write it.
+      const materialized = this.runtime.sectionAssets
+        ? await this.runtime.sectionAssets.materialize(
+            {
+              runId: this.runtime.runId,
+              turnId: this.runtime.turnId,
+              arguments: params['arguments'],
+            },
+            response.result,
+          )
+        : ({
+            isError: true,
+            content: [{ type: 'text', text: 'Images cannot be opened here.' }],
+          } satisfies JsonObject);
+      response = { ...response, result: materialized };
     }
     if (this.hiddenEntityIds && 'result' in response) {
       response = {

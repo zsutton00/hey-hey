@@ -30,20 +30,24 @@ const formatBytes = (bytes: number): string =>
     ? `${(bytes / 1_000_000).toFixed(1)} MB`
     : `${Math.max(1, Math.round(bytes / 1_000))} KB`;
 
-/** A short note telling an agent an image exists, e.g. `[Image: PNG, 840 KB]`. */
-const describeImageForAgents = (content: string): string => {
+/**
+ * A short note telling an agent an image exists and which section holds it,
+ * e.g. `[Image section "concept_art": PNG, 840 KB]`.
+ */
+const describeImageForAgents = (sectionKey: string, content: string): string => {
+  const unreadable = `[Image section "${sectionKey}"]`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch {
-    return '[Image]';
+    return unreadable;
   }
   const image = storedImageSchema.safeParse(parsed);
   if (!image.success) {
-    return '[Image]';
+    return unreadable;
   }
   const bytes = Buffer.byteLength(image.data.data, 'base64');
-  return `[Image: ${IMAGE_FORMAT_NAMES[image.data.mimeType]}, ${formatBytes(bytes)}]`;
+  return `[Image section "${sectionKey}": ${IMAGE_FORMAT_NAMES[image.data.mimeType]}, ${formatBytes(bytes)}]`;
 };
 
 /**
@@ -59,7 +63,10 @@ export const withAgentSectionText = (
   );
   return sections.map((section) =>
     imageKeys.has(section.key) && section.materializedMarkdown.trim()
-      ? { ...section, materializedMarkdown: describeImageForAgents(section.materializedMarkdown) }
+      ? {
+          ...section,
+          materializedMarkdown: describeImageForAgents(section.key, section.materializedMarkdown),
+        }
       : section,
   );
 };
