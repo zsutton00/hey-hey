@@ -24,14 +24,10 @@ describe("SubmitButton", () => {
 
     render(
       <form onSubmit={(event) => event.preventDefault()}>
-        <SubmitButton
-          type="submit"
-          onClick={onClick}
-          aria-label="Create"
-        >
+        <SubmitButton type="submit" onClick={onClick} aria-label="Create">
           Create
         </SubmitButton>
-      </form>
+      </form>,
     );
 
     const button = screen.getByTestId("run-stream-external-reply-submit");
@@ -65,5 +61,36 @@ describe("SubmitButton", () => {
       height: "40px",
       borderRadius: "50%",
     });
+  });
+
+  it("asks for attention only while it can be pressed", () => {
+    const { rerender } = render(
+      <SubmitButton attention data-testid="apply">
+        Apply
+      </SubmitButton>,
+    );
+
+    const button = screen.getByRole("button", { name: "Apply" });
+    expect(button).toHaveAttribute("data-attention", "true");
+
+    rerender(
+      <SubmitButton attention loading data-testid="apply">
+        Apply
+      </SubmitButton>,
+    );
+    expect(screen.getByTestId("apply")).toHaveAttribute(
+      "data-attention",
+      "false",
+    );
+
+    rerender(
+      <SubmitButton attention disabled data-testid="apply">
+        Apply
+      </SubmitButton>,
+    );
+    expect(screen.getByTestId("apply")).toHaveAttribute(
+      "data-attention",
+      "false",
+    );
   });
 });
