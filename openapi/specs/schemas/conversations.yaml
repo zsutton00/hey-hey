@@ -9273,6 +9273,24 @@ CommitOutcomeMarker:
       description: Present on `completed`. Change records and files the agent left uncommitted, each with a reason.
       items:
         $ref: "#/CommitLeftUncommittedItem"
+    refusedCommands:
+      type: array
+      description: >-
+        Commands the machine refused during the request, with its reason, in the order they were refused. Present on
+        `completed` and `failed` notices written after refusals were recorded; absent on older notices.
+      items:
+        $ref: "#/CommitRefusedCommand"
+
+CommitRefusedCommand:
+  type: object
+  additionalProperties: false
+  required: [command, reason]
+  description: One command the machine refused the commit agent, with the machine's reason.
+  properties:
+    command:
+      type: string
+    reason:
+      type: string
 
 CommitLeftUncommittedItem:
   type: object
@@ -9286,6 +9304,11 @@ CommitLeftUncommittedItem:
     implementReportId:
       type: string
       format: uuid
+    title:
+      type: string
+      description: >-
+        For a record, the title the Changes page shows for it. Set when the request is read; absent when the title
+        could not be read and on notices stored by the agent.
     path:
       type: string
       minLength: 1

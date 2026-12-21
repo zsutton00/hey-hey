@@ -4809,6 +4809,11 @@ ProjectChangeCommitRequest:
       type: array
       items:
         $ref: "./conversations.yaml#/CommitLeftUncommittedItem"
+    refusedCommands:
+      type: array
+      description: Commands the machine refused during the request. Absent on requests finished before refusals were recorded.
+      items:
+        $ref: "./conversations.yaml#/CommitRefusedCommand"
 
 ProjectChangeCommitRequests:
   type: object

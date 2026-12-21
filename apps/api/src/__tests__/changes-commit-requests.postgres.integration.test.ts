@@ -186,6 +186,7 @@ describe('Changes page commit requests', () => {
     commitRequests = new ChangeCommitRequestService(
       prisma,
       new AgentSessionCurrentStateReadService(prisma),
+      new EntityRegistryService(prisma),
     );
     getChanges = new GetChangesToolsProvider(reports);
 

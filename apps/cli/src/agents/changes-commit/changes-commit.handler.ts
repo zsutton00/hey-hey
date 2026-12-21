@@ -24,11 +24,13 @@ import {
 import type { AgenticSession } from '../../session/types';
 import { SessionPreparationError } from '../../run/preparation-failure';
 import { CommitValidationError } from '../commit/commit-git-error';
+import { ChangesCommitUnfinishedError } from './changes-commit-unfinished-error';
 import { SHARED_READ_MCP_TOOLS } from '../mcp-server-config';
 import type {
   OnCompleteContext,
   OnCompleteDeps,
   OnSubagentCompleteContext,
+  SubagentPermissionContext,
   PrepareResult,
   PromptTypeHandler,
   PromptTypeHandlerDeps,
@@ -51,6 +53,9 @@ export const CHANGES_COMMIT_MCP_ALLOWED_TOOLS: readonly string[] = [
   'get_report_body',
   'list_reports_by_entity',
 ];
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
 
 const PLATFORM_TOOLS: ReadonlySet<string> = new Set(CHANGES_COMMIT_MCP_ALLOWED_TOOLS);
 
@@ -143,7 +148,13 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
       mcpAllowedTools: CHANGES_COMMIT_MCP_ALLOWED_TOOLS,
       builtinAllowedTools: ['Read', 'Bash', 'ToolSearch'],
       adapterId: 'changes-commit-subagent',
-      decidePermission: (ctx) => decideChangesCommitPermission(ctx, PLATFORM_TOOLS),
+      decidePermission: async (ctx) => {
+        const decision = await decideChangesCommitPermission(ctx, PLATFORM_TOOLS);
+        if (decision.behavior === 'deny') {
+          this.recordRefusal(ctx, decision.message);
+        }
+        return decision;
+      },
     };
   }
 
@@ -224,6 +235,7 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
       allowedRecordIds,
       recordedHashes: new Set(),
       leftUncommitted: null,
+      refusedCommands: [],
       logger: deps.logger,
       completedNoticePosted: false,
     });
@@ -292,6 +304,7 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
             requestId: state.requestId,
             serviceId: state.serviceId,
             leftUncommitted: state.leftUncommitted,
+            ...(state.refusedCommands.length > 0 ? { refusedCommands: state.refusedCommands } : {}),
           },
         },
       },
@@ -300,6 +313,22 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
     deps.logger.info('local.changes_commit.completed_notice_posted', {
       runId: ctx.runId,
       requestId: state.requestId,
+    });
+  }
+
+  /** Keeps what the machine refused so the result can show it, even when the request still finishes. */
+  private recordRefusal(ctx: SubagentPermissionContext, reason: string): void {
+    const state = this.store.get(ctx.runId);
+    if (!state) {
+      return;
+    }
+    const command =
+      ctx.toolName === 'Bash' && isRecord(ctx.input) && typeof ctx.input['command'] === 'string'
+        ? ctx.input['command']
+        : ctx.toolName;
+    state.refusedCommands.push({
+      command,
+      reason,
     });
   }
 
@@ -325,8 +354,9 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
         requestId: state.requestId,
         recordedCommitCount: state.recordedHashes.size,
       });
-      throw new CommitValidationError(
+      throw new ChangesCommitUnfinishedError(
         'The commit agent stopped without finishing the request. Commits it already reported are kept.',
+        state.refusedCommands,
       );
     }
     // The completed notice is posted from onComplete, which may still be in flight; keep the

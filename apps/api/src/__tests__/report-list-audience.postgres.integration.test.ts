@@ -60,6 +60,7 @@ describe('User-facing session report audiences', () => {
       new ChangeCommitRequestService(
         prisma,
         new AgentSessionCurrentStateReadService(prisma),
+        new EntityRegistryService(prisma),
       ),
     );
 

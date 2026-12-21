@@ -1,4 +1,7 @@
-import type { CommitLeftUncommittedItem } from '@hey-hey/contracts/api/models';
+import type {
+  CommitLeftUncommittedItem,
+  CommitRefusedCommand,
+} from '@hey-hey/contracts/api/models';
 
 import type { CheckedOutPlace } from '../../git/worktree';
 import type { ServerLogger } from '../../server/logger';
@@ -19,6 +22,8 @@ export interface ChangesCommitRequestState {
   recordedHashes: Set<string>;
   /** Set by finish_commit_request. */
   leftUncommitted: CommitLeftUncommittedItem[] | null;
+  /** Commands the machine refused during the run, in order. */
+  refusedCommands: CommitRefusedCommand[];
   logger: ServerLogger;
   /** Whether the completed notice reached the conversation. */
   completedNoticePosted: boolean;

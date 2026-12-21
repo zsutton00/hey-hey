@@ -166,6 +166,37 @@ export function CommitRequestResults({
       )}
 
       <CommitLeftUncommittedList items={request.leftUncommitted} />
+
+      {request.refusedCommands && request.refusedCommands.length > 0 ? (
+        <Stack
+          spacing={0.75}
+          data-testid="commit-refused-commands"
+          sx={{ maxHeight: 240, overflowY: "auto" }}
+        >
+          <Typography variant="subtitle2">
+            {t("changes.commitAgent.refused.heading")}
+          </Typography>
+          {request.refusedCommands.map((refused, index) => (
+            <Stack
+              key={`${index}:${refused.command}`}
+              data-testid="commit-refused-command"
+            >
+              <Typography
+                component="code"
+                variant="body2"
+                sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
+              >
+                {refused.command}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {t("changes.commitAgent.refused.reason", {
+                  reason: refused.reason,
+                })}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      ) : null}
     </Stack>
   );
 }

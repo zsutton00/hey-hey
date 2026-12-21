@@ -5,6 +5,7 @@ import {
   raisesCodexToolOutputLimit,
 } from '../agents/inline-result-allowance';
 import { readChangesCommitRequest } from '../agents/changes-commit/changes-commit-request';
+import { ChangesCommitUnfinishedError } from '../agents/changes-commit/changes-commit-unfinished-error';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
@@ -643,8 +644,7 @@ const readCodexCommandLifecycle = (
 };
 
 type EventProducer =
-  | { kind: 'run-provider-session' }
-  | { kind: 'active-turn'; turnId: string; provider: string };
+  { kind: 'run-provider-session' } | { kind: 'active-turn'; turnId: string; provider: string };
 
 interface ResolvedEventProducer {
   accepted: boolean;
@@ -5392,7 +5392,7 @@ export class Run {
   private commitOutcomeFor(
     promptType: LocalPromptType,
     payload: unknown,
-    _error: unknown,
+    error: unknown,
   ): CommitOutcomeMarker | undefined {
     const request =
       promptType === LocalPromptType.ChangesCommit ? readChangesCommitRequest(payload) : undefined;
@@ -5404,6 +5404,9 @@ export class Run {
       status: CommitOutcomeMarkerStatusEnum.Failed,
       requestId: request.requestId,
       serviceId: request.serviceId,
+      ...(error instanceof ChangesCommitUnfinishedError && error.refusedCommands.length > 0
+        ? { refusedCommands: [...error.refusedCommands] }
+        : {}),
     };
   }
 

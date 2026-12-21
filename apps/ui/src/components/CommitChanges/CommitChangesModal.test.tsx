@@ -586,6 +586,23 @@ describe("Commit changes modal", () => {
         ],
         leftUncommitted: [
           { kind: "file", path: "apps/cli/.env.local", reason: "Credentials." },
+          {
+            kind: "record",
+            implementReportId: "11111111-1111-4111-8111-111111111111",
+            title: "Record session places at launch",
+            reason: "The hook rejected it.",
+          },
+          {
+            kind: "record",
+            implementReportId: "22222222-2222-4222-8222-222222222222",
+            reason: "No commit contains its edits.",
+          },
+        ],
+        refusedCommands: [
+          {
+            command: 'git commit --no-verify -m "x"',
+            reason: "git commit --no-verify is not allowed.",
+          },
         ],
       }),
     ];
@@ -606,6 +623,14 @@ describe("Commit changes modal", () => {
     expect(getComputedStyle(scroller).maxHeight).toBe("280px");
     const left = screen.getByTestId("commit-left-uncommitted");
     expect(within(left).getByText("apps/cli/.env.local")).toBeInTheDocument();
+    expect(
+      within(left).getByText("Record session places at launch"),
+    ).toBeInTheDocument();
+    // A record whose title is unreadable is still listed, and told apart by its id.
+    expect(within(left).getByText(/22222222/u)).toBeInTheDocument();
+    const refused = screen.getByTestId("commit-refused-commands");
+    expect(refused).toHaveTextContent("--no-verify");
+    expect(refused).toHaveTextContent("is not allowed");
     expect(scroller).not.toContainElement(left);
     expect(scroller).not.toContainElement(
       screen.getByTestId("commit-results-close"),

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import type { Run } from '../../run/run';
 import { NOOP_LOGGER } from '../../server/logger';
 import { CommitValidationError } from '../commit/commit-git-error';
+import { ChangesCommitUnfinishedError } from './changes-commit-unfinished-error';
 import type { SubagentPermissionContext } from '../prompt-type-handler';
 import type { CreateReportProxy } from '../submission-tools/create-report-proxy';
 import { makeCreateReportProxy } from '../submission-tools/create-report-proxy.test-support';
@@ -190,6 +191,7 @@ describe('Changes page commit reporting', () => {
       allowedRecordIds: new Set([RECORD_IN_CHECKOUT]),
       recordedHashes: new Set(),
       leftUncommitted: null,
+      refusedCommands: [],
       logger: NOOP_LOGGER,
       completedNoticePosted: false,
     };
@@ -292,5 +294,71 @@ describe('Changes page commit reporting', () => {
       { kind: 'file', path: '.env.local', reason: 'Looks like credentials' },
     ]);
     expect(() => call(finish, { leftUncommitted: [] })).toThrow(/already finished/u);
+  });
+
+  it('keeps each command the machine refused, with its reason, and carries them on a request that never finished', async () => {
+    const handler = new ChangesCommitHandler(makeCreateReportProxy());
+    (handler as unknown as { store: ChangesCommitStateStore }).store.set('run-1', { ...state });
+    const decide = handler.subagentConfig.decidePermission!;
+    const command = `git -C ${repo} commit --no-verify -m "feat: work"`;
+
+    const decision = await decide({
+      toolName: 'Bash',
+      input: { command },
+      touchedFiles: [],
+      touchedFilesSet: new Set(),
+      allowedRepoRoots: new Set([repo]),
+      logger: NOOP_LOGGER,
+      runId: 'run-1',
+    });
+    expect(decision.behavior).toBe('deny');
+
+    const error = await handler
+      .onSubagentComplete({
+        run,
+        payload: {},
+        touchedFiles: [],
+        result: { assistantCompleted: true },
+        logger: NOOP_LOGGER,
+        reportChainLengthBefore: 0,
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ChangesCommitUnfinishedError);
+    expect((error as ChangesCommitUnfinishedError).refusedCommands).toEqual([
+      { command, reason: expect.stringContaining('--no-verify') as string },
+    ]);
+  });
+
+  it('keeps every refusal and the full text of a long command', async () => {
+    const handler = new ChangesCommitHandler(makeCreateReportProxy());
+    (handler as unknown as { store: ChangesCommitStateStore }).store.set('run-1', { ...state });
+    const decide = handler.subagentConfig.decidePermission!;
+    const longCommand = `git -C ${repo} commit -m "${'x'.repeat(1500)}" --no-verify`;
+
+    for (let index = 0; index < 51; index += 1) {
+      await decide({
+        toolName: 'Bash',
+        input: { command: longCommand },
+        touchedFiles: [],
+        touchedFilesSet: new Set(),
+        allowedRepoRoots: new Set([repo]),
+        logger: NOOP_LOGGER,
+        runId: 'run-1',
+      });
+    }
+
+    const error = await handler
+      .onSubagentComplete({
+        run,
+        payload: {},
+        touchedFiles: [],
+        result: { assistantCompleted: true },
+        logger: NOOP_LOGGER,
+        reportChainLengthBefore: 0,
+      })
+      .catch((caught: unknown) => caught);
+    const refused = (error as ChangesCommitUnfinishedError).refusedCommands;
+    expect(refused).toHaveLength(51);
+    expect(refused[50]?.command).toBe(longCommand);
   });
 });

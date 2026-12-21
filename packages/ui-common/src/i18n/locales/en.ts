@@ -426,7 +426,10 @@ export const en = {
   "changes.commitAgent.leftHeading": "Left uncommitted",
   "changes.commitAgent.left.record": "Record",
   "changes.commitAgent.left.file": "File",
-  "changes.commitAgent.left.recordName": "Change record",
+  "changes.commitAgent.left.recordUntitled":
+    "Change record {{id}} (title unavailable)",
+  "changes.commitAgent.refused.heading": "Commands the machine refused",
+  "changes.commitAgent.refused.reason": "Refused: {{reason}}",
   "changes.commitAgent.closeHelp":
     "Closing or minimizing this does not stop the commit. Results stay available under Commit requests on the Changes page.",
   "changes.commitAgent.close": "Close",

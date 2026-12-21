@@ -41,3 +41,8 @@ export const leftUncommittedSchema = z.array(
     reason: z.string().min(1).max(500),
   }),
 );
+
+/** What the machine refused the commit agent, as stored on a result notice. */
+export const refusedCommandsSchema = z.array(
+  z.object({ command: z.string(), reason: z.string() }),
+);
