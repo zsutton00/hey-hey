@@ -25,6 +25,8 @@ export { ImplementReport } from "./ImplementReport";
 
 export { PhaseGroundingReport } from "./PhaseGroundingReport";
 
+export { RequirementTestsReport } from "./RequirementTestsReport";
+
 export { PlanReport } from "./PlanReport";
 
 export {

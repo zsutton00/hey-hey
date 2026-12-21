@@ -211,6 +211,7 @@ export class TaskMonitorMachineOwner {
       decisionStore: dependencies.decisionStore,
       taskMonitorStartRuntime: this.runtime,
       coordinatorRunner,
+      runRegistry: dependencies.runRegistry,
       logger: dependencies.logger.child({ component: 'task-monitor.machine.supervision' }),
     });
     const coordination = new TaskMonitorCoordinationEffectHandler(
@@ -239,6 +240,7 @@ export class TaskMonitorMachineOwner {
       decisionStore: dependencies.decisionStore,
       taskMonitorStartRuntime: this.runtime,
       coordinatorRunner,
+      runRegistry: dependencies.runRegistry,
       logger: dependencies.logger.child({ component: 'task-monitor.machine.review-delivery' }),
     });
 

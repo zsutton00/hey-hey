@@ -1,4 +1,4 @@
-import { buildActivityResponsibilities } from './knowledge-responsibilities';
+import { buildActivityResponsibilities, expectedTestsUpFront } from './knowledge-responsibilities';
 import {
   buildCompletionReconciliationPromptFor,
   type CompletionReconciliationInput,
@@ -262,7 +262,7 @@ export const buildCodingConversationPrompt = (
 
   sections.push(mode.kind === 'launch' ? LAUNCH_FRAMING : buildFollowUpFraming(payload));
   sections.push(CONVERSATION_GUIDELINES);
-  sections.push(buildActivityResponsibilities());
+  sections.push(buildActivityResponsibilities(), expectedTestsUpFront);
 
   const servicesBlock = buildServicesContextBlock({
     services: payload.services,

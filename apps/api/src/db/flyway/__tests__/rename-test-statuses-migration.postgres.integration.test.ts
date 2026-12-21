@@ -6,27 +6,15 @@ import {
   startInMemoryPostgres,
   type InMemoryPostgres,
 } from '../../../__tests__/helpers/in-memory-postgres';
-import { DomainEventPublisher } from '../../../core/events/domain-event-publisher';
+import { createProposalApprovalStack } from '../../../__tests__/helpers/proposal-approval-stack';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { AgentEdgeClientService } from '../../../services/agent-edge-client.service';
+import type { AgentEdgeClientService } from '../../../services/agent-edge-client.service';
 import { SCHEMAS } from '../../../services/events/event-replay-repair.registry';
-import { OutboxStore } from '../../../services/outbox-store.service';
-import { PendingEdgeService } from '../../../services/proposal/pending-edge.service';
-import { ProposalApprovalService } from '../../../services/proposal/proposal-approval.service';
-import { ProposalReconciliationAdapterService } from '../../../services/proposal/proposal-reconciliation-adapter.service';
-import { ProposalReconciliationGroupService } from '../../../services/proposal/proposal-reconciliation-group.service';
-import { ProposalReconciliationService } from '../../../services/proposal/proposal-reconciliation.service';
-import { ProposalValidationEngine } from '../../../services/proposal/proposal-validation.engine';
-import { ProposalService } from '../../../services/proposal/proposal.service';
+import type { ProposalApprovalService } from '../../../services/proposal/proposal-approval.service';
+import type { ProposalService } from '../../../services/proposal/proposal.service';
 import type { StampedCreateProposalDto } from '../../../services/proposal/proposal.types';
-import { WorkItemChangeSetMaterializerService } from '../../../services/proposal/work-item-change-set-materializer.service';
-import { WorkItemChangeSetProjectorService } from '../../../services/proposal/work-item-change-set-projector.service';
-import { TaskService } from '../../../services/tasks/task.service';
-import { WorkItemGraphParticipationComposer } from '../../../services/tasks/work-item-graph-participation';
-import { WorkItemParentageValidator } from '../../../services/tasks/work-item-parentage-validator.service';
-import { WorkItemTypeRegistryService } from '../../../services/tasks/work-item-type-registry.service';
+import type { TaskService } from '../../../services/tasks/task.service';
 import type { OrganizationId, ProjectId, TaskId, UserId } from '../../../types';
-import { createTestProjectApprovalPolicyService } from '../../../utils/testUtils';
 
 jest.setTimeout(180_000);
 
@@ -298,95 +286,13 @@ describe('built-in Test statuses', () => {
     beforeAll(async () => {
       await prisma.$executeRawUnsafe(migration);
 
-      // Graph and mention lookup are other services; everything else is real.
-      const graph = {
-        findIncident: async () => [],
-        createBatch: async () => [],
-      } as unknown as AgentEdgeClientService;
-      const mentions = {
-        extractAndValidate: async () => [],
-        extractMentionTokens: () => [],
-        validateMentions: async () => [],
-      } as never;
-      const modules = { get: () => tasks } as never;
-      const token = () => 'test-service-token';
-      const unused = {} as never;
-
-      const registry = new WorkItemTypeRegistryService(prisma, {
-        subscribe: async () => undefined,
-        publish: async () => undefined,
-      } as never);
-      await registry.refresh();
-      const parentage = new WorkItemParentageValidator(registry);
-      const events = new DomainEventPublisher(new OutboxStore(prisma));
-      tasks = new TaskService(
+      ({ tasks, proposals, approval } = await createProposalApprovalStack(
         prisma,
-        events,
-        unused,
-        { rollUp: async () => [] } as never,
-        unused,
-        graph,
-        registry,
-        parentage,
-        new WorkItemGraphParticipationComposer(prisma, graph),
-      );
-      const reconciliation = new ProposalReconciliationService(
-        new ProposalReconciliationAdapterService(registry, modules),
-        graph,
-        token,
-      );
-      const projector = new WorkItemChangeSetProjectorService(
-        prisma,
-        registry,
-        parentage,
-        graph,
-        token,
-      );
-      const pending = new PendingEdgeService(prisma, graph, tasks, token);
-      const materializer = new WorkItemChangeSetMaterializerService(
-        prisma,
-        projector,
-        tasks,
-        graph,
-        events,
-        token,
-        reconciliation,
-        registry,
-        pending,
-        mentions,
-      );
-      const policy = createTestProjectApprovalPolicyService();
-      const access = { assertProjectRole: async () => undefined } as never;
-      approval = new ProposalApprovalService(
-        prisma,
-        events,
-        tasks,
-        registry,
-        unused,
-        unused,
-        unused,
-        unused,
-        unused,
-        unused,
-        pending,
-        materializer,
-        mentions,
-        policy,
-        access,
-        reconciliation,
-      );
-      proposals = new ProposalService(
-        prisma,
-        new ProposalValidationEngine(prisma, registry, parentage, projector),
-        projector,
-        approval,
-        pending,
-        policy,
-        registry,
-        access,
-        reconciliation,
-        new ProposalReconciliationGroupService(prisma, modules),
-      );
+        {
+          findIncident: async () => [],
+          createBatch: async () => [],
+        } as unknown as AgentEdgeClientService,
+      ));
     });
 
     const createDirectly = () =>

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Logger } from '@nestjs/common';
-import type { TestCheckedItem } from '@hey-hey/contracts/api/models';
+import type {
+  FeatureRequirementTestsNotWanted,
+  TestCheckedItem,
+} from '@hey-hey/contracts/api/models';
 import {
   startInMemoryPostgres,
   type InMemoryPostgres,
@@ -87,7 +92,11 @@ class FakeGraph {
 }
 
 const requirementsSection = (
-  records: Array<{ id: string; statement: string }>,
+  records: Array<{
+    id: string;
+    statement: string;
+    testsNotWanted?: FeatureRequirementTestsNotWanted;
+  }>,
 ) =>
   JSON.stringify({
     records: records.map((record) => ({
@@ -219,6 +228,85 @@ describe('Test checked items on real stored data', () => {
     expect(section?.label).toBe('What this Test checks');
     expect(section?.writingStandard).toContain('"part":"CONTENT"');
     expect(section?.writingStandard).toContain('never write a `snapshot`');
+    expect(section?.writingStandard).toContain('a single Diagram Element');
+  });
+
+  it('adds optional goal and assumptions before the steps, keeping what a project customized', async () => {
+    const shipped = await prisma.workItemTypeTemplate.findUniqueOrThrow({
+      where: { typeKey: 'TEST' },
+    });
+    type Section = { key: string; label: string; required: boolean };
+    const shippedSections = shipped.sectionDefinitions as unknown as Section[];
+    expect(shippedSections.map(({ key }) => key)).toEqual([
+      'purpose',
+      'scope',
+      'goal',
+      'assumptions',
+      'steps',
+      'expectedOutcome',
+      'requirements',
+    ]);
+    expect(shippedSections.some(({ required }) => required)).toBe(false);
+
+    const customizedProjectId = randomUUID();
+    await prisma.project.create({
+      data: { id: customizedProjectId, organizationId, name: 'Own Test type' },
+    });
+    const ownGoal = { key: 'goal', kind: 'markdown', label: 'Our goal' };
+    const ownRequirements = {
+      key: 'requirements',
+      kind: 'json',
+      label: 'Ours',
+    };
+    const {
+      id: _id,
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
+      ...definition
+    } = shipped;
+    const customized = await prisma.workItemType.create({
+      data: {
+        ...(definition as object),
+        projectId: customizedProjectId,
+        sectionDefinitions: [
+          ...shippedSections.filter(({ key }) => key === 'steps'),
+          ownGoal,
+          ownRequirements,
+        ],
+      } as never,
+    });
+    const migration = readFileSync(
+      resolve(
+        process.cwd(),
+        'db/flyway/V2026.12.20.090046__add_test_goal_and_assumptions.sql',
+      ),
+      'utf8',
+    );
+    // The shipped run left its session-local function on this one connection.
+    await prisma.$executeRawUnsafe(
+      'DROP FUNCTION IF EXISTS pg_temp.add_test_goal_and_assumptions(jsonb)',
+    );
+    for (const statement of migration.split(/;\n\n/)) {
+      await prisma.$executeRawUnsafe(statement);
+    }
+
+    const migrated = await prisma.workItemType.findUniqueOrThrow({
+      where: { id: customized.id },
+    });
+    const sections = migrated.sectionDefinitions as unknown as Section[];
+    expect(sections.map(({ key }) => key)).toEqual([
+      'assumptions',
+      'steps',
+      'goal',
+      'requirements',
+    ]);
+    expect(sections[2]).toEqual(ownGoal);
+    expect(sections[3]).toEqual(ownRequirements);
+    expect(
+      await prisma.workItemTypeTemplate.findUniqueOrThrow({
+        where: { typeKey: 'TEST' },
+      }),
+    ).toEqual(shipped);
   });
 
   it('rechecks a leaf Test before launch, including changed and removed checked content', async () => {
@@ -296,6 +384,7 @@ describe('Test checked items on real stored data', () => {
             wordingFingerprint: testWordingFingerprint(
               'Place a taxable order.',
               'The order includes VAT.',
+              '',
             ),
           },
         },
@@ -352,6 +441,47 @@ describe('Test checked items on real stored data', () => {
       scriptVersion,
       scriptCommit: 'a'.repeat(40),
     });
+    // A goal changes nothing a script does; assumptions are set up by it.
+    await prisma.taskSection.create({
+      data: {
+        taskId: testId,
+        key: 'goal',
+        order: 3,
+        materializedMarkdown: 'Show that orders are taxed.',
+      },
+    });
+    await prisma.report.update({
+      where: { id: generated.id },
+      data: {
+        payload: {
+          script: {
+            path: 'tests/vat.spec.ts',
+            commit: 'a'.repeat(40),
+            testVersion: scriptVersion,
+            wordingFingerprint: first.wordingFingerprint,
+          },
+        },
+      },
+    });
+    expect((await check()).scriptState).toBe('CURRENT');
+    const assumptions = await prisma.taskSection.create({
+      data: {
+        taskId: testId,
+        key: 'assumptions',
+        order: 4,
+        materializedMarkdown: 'The shop charges VAT.',
+      },
+    });
+    expect((await check()).scriptState).toBe('OLDER');
+    await prisma.taskSection.delete({ where: { id: assumptions.id } });
+    await prisma.report.update({
+      where: { id: generated.id },
+      data: {
+        payload: {
+          summary: `All checks passed.\nScript: tests/vat.spec.ts at ${'a'.repeat(40)} (Test version ${scriptVersion}).`,
+        },
+      },
+    });
     await setSection(
       testId,
       'expectedOutcome',
@@ -374,6 +504,7 @@ describe('Test checked items on real stored data', () => {
             wordingFingerprint: testWordingFingerprint(
               'Place a taxable order.',
               'The order includes VAT.',
+              '',
             ),
           },
         },
@@ -446,7 +577,15 @@ describe('Test checked items on real stored data', () => {
       checkout.id,
       'requirements',
       requirementsSection([
-        { id: checkout.tax, statement: 'Totals include tax.' },
+        {
+          id: checkout.tax,
+          statement: 'Totals include tax.',
+          testsNotWanted: {
+            reason: 'Checked by the accountants',
+            recordedAt: '2026-12-01T09:00:00.000Z',
+            recordedBy: 'Dana',
+          },
+        },
         { id: checkout.currency, statement: 'Totals show the ISO currency.' },
       ]),
     );

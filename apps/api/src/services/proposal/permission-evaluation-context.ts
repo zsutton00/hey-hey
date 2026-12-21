@@ -8,6 +8,7 @@ import {
   resolveEntityContext,
 } from './entity-context-resolver';
 import type { EntityContext, ProposalContext } from './permission-evaluation';
+import { proposalChangesTestsNotWanted } from './proposal-tests-not-wanted';
 
 export type ProposalSourceContext = {
   source: 'user' | 'agent';
@@ -89,6 +90,9 @@ export async function resolvePermissionEvaluationContextWithEligibleMembers(
           : entityInput.action,
       eligibleProjectMemberIds,
       changedFields: await deriveChangedFields(tx, entityInput, context),
+      changesTestsNotWanted:
+        proposalInput.source === 'agent' &&
+        (await proposalChangesTestsNotWanted(tx, entityInput)),
     },
   };
 }

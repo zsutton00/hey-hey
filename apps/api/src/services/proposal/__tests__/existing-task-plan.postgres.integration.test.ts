@@ -105,6 +105,7 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
   let approval: ProposalApprovalService;
   let proposals: ProposalService;
   let registry: WorkItemTypeRegistryService;
+  let reconciliation: ProposalReconciliationService;
   const previousUrl = process.env.PROJECT_DATABASE_URL;
   const organizationId = randomUUID() as OrganizationId;
   const projectId = randomUUID() as ProjectId;
@@ -224,7 +225,7 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
         throw new Error('Unexpected optional service lookup');
       },
     };
-    const reconciliation = new ProposalReconciliationService(
+    reconciliation = new ProposalReconciliationService(
       new ProposalReconciliationAdapterService(registry, modules as never),
       graph,
       token,
@@ -663,6 +664,227 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
         where: { proposalId: proposal.id },
       });
     expect(intent.lastError).toContain('cannot be removed');
+  });
+
+  describe('a requirement that a person does not want Tests for', () => {
+    const marked = randomUUID();
+    const sibling = randomUUID();
+    type StoredRequirement = {
+      id: string;
+      statement: string;
+      group?: string;
+      testsNotWanted?: {
+        reason?: string;
+        recordedAt?: string;
+        recordedBy?: string;
+      };
+    };
+    const original: StoredRequirement[] = [
+      { id: marked, statement: 'The page feels calm.' },
+      { id: sibling, statement: 'Totals include tax.' },
+    ];
+    const content = (records: StoredRequirement[]) =>
+      JSON.stringify({
+        records: records.map((record) => ({
+          ...record,
+          designedBy: [],
+          fulfilledBy: [],
+          contracts: [],
+        })),
+      });
+
+    async function featureWithRequirements() {
+      const feature = await prisma.task.create({
+        data: {
+          name: 'Checkout',
+          type: 'FEATURE',
+          tag: 'product',
+          organizationId,
+          projectId,
+          sections: {
+            create: {
+              key: 'requirements',
+              order: 0,
+              materializedMarkdown: content(original),
+            },
+          },
+        },
+      });
+      return feature.id;
+    }
+
+    async function storedRequirements(id: string) {
+      const section = await prisma.taskSection.findUniqueOrThrow({
+        where: { taskId_key: { taskId: id, key: 'requirements' } },
+      });
+      return (
+        JSON.parse(section.materializedMarkdown!) as {
+          records: StoredRequirement[];
+        }
+      ).records;
+    }
+
+    const proposalFor = (
+      id: string,
+      source: 'user' | 'agent',
+      updates: object,
+    ) => ({
+      type: 'SINGLE' as const,
+      action: 'UPDATE' as const,
+      targetEntityId: id,
+      targetEntityType: 'TASK' as const,
+      title: 'Change the requirements',
+      eli5: 'Changes the requirements.',
+      updates,
+      influences: [],
+      requestorContext: {
+        userId: authorId,
+        organizationId,
+        toolName: 'edit_work_item',
+        timestamp: new Date().toISOString(),
+        source,
+      },
+    });
+
+    async function propose(
+      id: string,
+      records: StoredRequirement[],
+      source: 'user' | 'agent',
+    ) {
+      const root = { refType: 'existing', id } as const;
+      return proposals.create(
+        organizationId,
+        projectId,
+        authorId,
+        proposalFor(id, source, {
+          root,
+          operations: [
+            {
+              op: 'section.replace',
+              ref: root,
+              key: 'requirements',
+              content: content(records),
+            },
+          ],
+        }) as unknown as StampedCreateProposalDto,
+      );
+    }
+
+    /**
+     * A waiting section update. Stored directly: creating one reads outside its
+     * own transaction, which the single-connection test database cannot serve.
+     */
+    async function storeSectionsProposal(
+      id: string,
+      records: StoredRequirement[],
+    ) {
+      const proposal = await prisma.proposal.create({
+        data: {
+          ...proposalFor(id, 'agent', {
+            sections: [{ key: 'requirements', content: content(records) }],
+          }),
+          organizationId,
+          projectId,
+          requestorId: authorId,
+          status: 'DRAFT',
+        },
+      });
+      await prisma.$transaction((tx) =>
+        reconciliation.captureAuthoring(tx, proposal),
+      );
+      return proposal;
+    }
+
+    beforeAll(async () => {
+      await prisma.user.update({
+        where: { id: authorId },
+        data: { name: 'Author' },
+      });
+    });
+
+    it.each(['sections', 'changeSet'] as const)(
+      "has no effect as an agent's suggestion until a person approves it, and records that person (%s)",
+      async (shape) => {
+        const id = await featureWithRequirements();
+        const suggested = [
+          {
+            ...original[0]!,
+            testsNotWanted: {
+              reason: 'A matter of taste',
+              recordedAt: '2020-01-01T00:00:00.000Z',
+              recordedBy: 'Forged',
+            },
+          },
+          original[1]!,
+        ];
+        const proposal =
+          shape === 'sections'
+            ? await storeSectionsProposal(id, suggested)
+            : await propose(id, suggested, 'agent');
+        expect((await storedRequirements(id))[0]).not.toHaveProperty(
+          'testsNotWanted',
+        );
+
+        const startedAt = Date.now();
+        const result = await approval.approve(
+          proposal.id,
+          organizationId,
+          projectId,
+          reviewerId,
+        );
+
+        expect(result.enacted).toBe(true);
+        const [first, second] = await storedRequirements(id);
+        expect(first!.testsNotWanted).toEqual({
+          reason: 'A matter of taste',
+          recordedAt: expect.any(String),
+          recordedBy: 'Reviewer',
+        });
+        expect(
+          Date.parse(first!.testsNotWanted!.recordedAt!),
+        ).toBeGreaterThanOrEqual(startedAt);
+        expect(second).not.toHaveProperty('testsNotWanted');
+      },
+    );
+
+    it("records the author of a person's own change, keeps it through later edits, and lets them undo it", async () => {
+      const id = await featureWithRequirements();
+      const own = await propose(
+        id,
+        [{ ...original[0]!, testsNotWanted: {} }, original[1]!],
+        'user',
+      );
+      expect(own.status).toBe('APPROVED');
+      const recorded = (await storedRequirements(id))[0]!.testsNotWanted;
+      expect(recorded).toEqual({
+        recordedAt: expect.any(String),
+        recordedBy: 'Author',
+      });
+
+      await propose(
+        id,
+        [
+          {
+            id: marked,
+            statement: 'The page feels calm and clear.',
+            group: 'Look',
+            testsNotWanted: recorded,
+          },
+          original[1]!,
+        ],
+        'user',
+      );
+      expect((await storedRequirements(id))[0]).toMatchObject({
+        statement: 'The page feels calm and clear.',
+        group: 'Look',
+        testsNotWanted: recorded,
+      });
+
+      await propose(id, original, 'user');
+      expect((await storedRequirements(id))[0]).not.toHaveProperty(
+        'testsNotWanted',
+      );
+    });
   });
 
   describe('a Bug proposed from Task Monitor follow-ups', () => {

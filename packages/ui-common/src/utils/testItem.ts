@@ -22,7 +22,12 @@ export const TEST_REQUIREMENT_CITATIONS_SCHEMA_REF =
   "#/components/schemas/TestRequirementCitations" as const;
 
 /** Sections only a leaf Test (no child Tests) offers. */
-const LEAF_ONLY_SECTION_KEYS: readonly string[] = ["steps", "expectedOutcome"];
+const LEAF_ONLY_SECTION_KEYS: readonly string[] = [
+  "goal",
+  "assumptions",
+  "steps",
+  "expectedOutcome",
+];
 /** Sections only a suite (a Test with child Tests) offers. */
 const SUITE_ONLY_SECTION_KEYS: readonly string[] = ["purpose", "scope"];
 

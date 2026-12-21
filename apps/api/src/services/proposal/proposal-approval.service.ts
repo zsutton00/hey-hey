@@ -126,6 +126,10 @@ import {
   writtenAgentSettableStatuses,
 } from 'src/services/tasks/work-item-type-registry.service';
 import {
+  readTestsNotWantedPerson,
+  stampTestsNotWanted,
+} from 'src/services/tasks/requirement-tests-not-wanted';
+import {
   collectWorkItemMentionContent,
   type WorkItemMentionSectionRow,
 } from 'src/services/mentions/work-item-mention-content';
@@ -3232,6 +3236,13 @@ export class ProposalApprovalService {
       return [];
     }
     const nextContent = task.sections[0]?.materializedMarkdown ?? undefined;
+    await this.recordTestsNotWanted(
+      tx,
+      proposal,
+      resultingEntityId,
+      prior,
+      nextContent,
+    );
     let diff: RequirementCitationEdgeDiff;
     try {
       diff = diffRequirementCitationEdges(
@@ -3266,6 +3277,37 @@ export class ProposalApprovalService {
       deletes: diff.deletes.length,
     });
     return diff.deletes.map((edge) => edge.id);
+  }
+
+  /** Write who decided, and when, into the Feature's Tests-not-wanted choices. */
+  private async recordTestsNotWanted(
+    tx: AnyTransactionClient,
+    proposal: Proposal,
+    featureId: string,
+    prior: PriorRequirementCitations,
+    nextContent: string | undefined,
+  ): Promise<void> {
+    const stamped = await stampTestsNotWanted({
+      prior: prior.priorContent,
+      next: nextContent,
+      recordedAt: new Date(),
+      readPerson: () =>
+        readTestsNotWantedPerson(tx, {
+          id: proposal.id,
+          requestorId: proposal.requestorId,
+          source: deriveProposalSourceContext(proposal).source,
+        }),
+    });
+    if (stamped === undefined || stamped === nextContent) {
+      return;
+    }
+    await this.taskService.applySectionUpdatesInTransaction(
+      tx as Prisma.TransactionClient,
+      proposal.organizationId as OrganizationId,
+      featureId as TaskId,
+      [{ key: 'requirements', content: stamped }],
+      { changeReason: 'Recorded who decided that Tests are not wanted.' },
+    );
   }
 
   /**

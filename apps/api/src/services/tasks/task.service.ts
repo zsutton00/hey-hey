@@ -5056,6 +5056,7 @@ export class TaskService {
     const wordingFingerprint = testWordingFingerprint(
       section('steps'),
       section('expectedOutcome'),
+      section('assumptions'),
     );
     const previous = await this.prisma.db.report.findFirst({
       where: restrictReportWhere({
@@ -5095,7 +5096,7 @@ export class TaskService {
         await this.prisma.db.taskSection.findMany({
           where: {
             taskId: workItemId,
-            key: { in: ['steps', 'expectedOutcome'] },
+            key: { in: ['steps', 'expectedOutcome', 'assumptions'] },
           },
           select: { key: true, createdAt: true, updatedAt: true },
         }),

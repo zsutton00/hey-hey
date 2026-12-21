@@ -117,6 +117,9 @@ export class FeatureRequirementAuthoringService {
           id,
           statement: input.statement,
           ...(input.group !== undefined ? { group: input.group } : {}),
+          ...(input.testsNotWanted !== undefined
+            ? { testsNotWanted: input.testsNotWanted }
+            : {}),
           designedBy: [...(input.designedBy ?? [])],
           fulfilledBy: [...(input.fulfilledBy ?? [])],
           contracts: [...(input.contracts ?? [])],

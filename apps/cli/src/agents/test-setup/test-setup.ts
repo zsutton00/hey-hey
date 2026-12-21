@@ -26,6 +26,8 @@ import type { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
 import type { JsonObject, JsonValue } from '../platform-mcp-proxy/session';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 
+export const OFFER_TEST_SETUP_TOOL_NAME = 'offer_requirement_test_setup';
+export const PROVE_TEST_SETUP_TOOL_NAME = 'run_test_to_prove_setup';
 export const TEST_SETUP_REQUEST_PREFIX = 'requirement-test-setup:';
 
 const toolInput = z.object({ serviceId: z.uuid() });
@@ -128,6 +130,8 @@ export const offerTestSetupTool = (
   targetOf: (run: Run) => string | null | Promise<string | null>,
   options: {
     lead: (testedServiceName: string) => string;
+    /** Refuse a second card in the same session, whatever the first one's answer. */
+    oncePerSession?: boolean;
     /** Runs once the card is shown. Returns what the agent should do next. */
     onOffered?: (
       run: Run,
@@ -137,7 +141,7 @@ export const offerTestSetupTool = (
   },
 ): PassThroughSubmissionToolDeclaration => ({
   kind: 'pass_through',
-  name: 'offer_requirement_test_setup',
+  name: OFFER_TEST_SETUP_TOOL_NAME,
   description:
     'Ask where tests for a named project Service live when it has no recorded testing Service. Pass its Service ID. The card is your whole reply: write nothing before or after it. The person’s answer arrives as a later message.',
   inputSchema: z.toJSONSchema(toolInput),
@@ -149,6 +153,11 @@ export const offerTestSetupTool = (
     const targetId = await targetOf(run);
     if (!targetId) {
       throw new Error('Test setup requires a proposal target in this session.');
+    }
+    if (options.oncePerSession && (await run.requirementTestSetup?.wasOffered())) {
+      throw new Error(
+        'Test setup was already raised in this session. Do not raise it again; end your turn.',
+      );
     }
     const { testedService, requestId } = await run.offerRequirementTestSetup(
       serviceId,
@@ -184,6 +193,48 @@ export const recordTestSetupTool: PassThroughSubmissionToolDeclaration = {
       ? 'The card now shows the setup as recorded. Do not describe the card.'
       : 'Tell the person in one plain sentence that recording the setup failed and why, using the detail above. The card offers Try again, which records without running the Test again, so never ask them to run the Test again.';
     return { content: [{ type: 'text', text: JSON.stringify({ ...result, next }) }] };
+  },
+};
+
+const proveSetupInput = z.strictObject({
+  requestId: z.string().trim().min(1),
+  testId: z.uuid(),
+  testingServiceId: z.uuid().optional(),
+  description: z.string().trim().min(1).optional(),
+});
+
+/** Runs one approved Test with the setup chosen on a card, which is what proves that setup. */
+export const proveTestSetupTool: PassThroughSubmissionToolDeclaration = {
+  kind: 'pass_through',
+  name: PROVE_TEST_SETUP_TOOL_NAME,
+  description:
+    'After the person answers a test setup card, run one approved leaf Test with that setup using the general Test runner. Supply the card requestId and the Test. When they asked for help, also supply the testing Service and how its tests run. Finish your turn without writing anything about the run.',
+  inputSchema: z.toJSONSchema(proveSetupInput),
+  execute: async ({ run, args }) => {
+    if (!run?.requirementTestSetup) {
+      throw new Error('Running a Test requires an active authoring Run.');
+    }
+    const input = proveSetupInput.parse(args);
+    const selection = await run.requirementTestSetup.selection(input.requestId);
+    if (!selection?.userId) {
+      throw new Error('That card has no chosen setup to run.');
+    }
+    const { answer, services } = selection;
+    const setup = answer.choice === RequirementTestSetupChoice.Existing ? answer : input;
+    const testingService = services.find(({ id }) => id === setup.testingServiceId);
+    if (!testingService || !setup.description) {
+      throw new Error('Name the testing Service in this project and how its tests run.');
+    }
+    await run.admitTestSetupRun({
+      requestId: input.requestId,
+      userId: selection.userId,
+      round: selection.round,
+      testId: input.testId,
+      guidance: `Use the tests in Service "${testingService.name}" (${testingService.id}): ${setup.description}`,
+    });
+    return {
+      content: [{ type: 'text', text: 'The Test runs next. Finish your turn now.' }],
+    };
   },
 };
 
@@ -287,6 +338,15 @@ export class RequirementTestSetup {
       testedServiceId: testedService.id,
     });
     return { testedService, requestId };
+  }
+
+  /** Whether this session has already shown a setup card, including before a CLI restart. */
+  async wasOffered(): Promise<boolean> {
+    const { questions, unreadable } = await this.dependencies.questions.readForRun(this.runId);
+    for (const { file, reason } of unreadable) {
+      this.logger.warn('test_setup.saved_question_unreadable', { runId: this.runId, file, reason });
+    }
+    return questions.some(({ question }) => question.kind === 'test_setup');
   }
 
   /**

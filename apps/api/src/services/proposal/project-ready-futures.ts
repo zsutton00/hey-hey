@@ -11,6 +11,7 @@ import { futureCompletionEligibility } from './future-revision';
 import { evaluatePermissions } from './permission-evaluation';
 import type { ProjectApprovalPolicy } from './project-approval-policy.service';
 import { deriveProposalSourceContext } from './proposal-response-policy';
+import { proposalChangesTestsNotWanted } from './proposal-tests-not-wanted';
 
 const futureSelection = {
   id: true,
@@ -158,6 +159,10 @@ export async function readProjectReadyCandidates(
             ...deriveProposalSourceContext(proposal),
             action: 'UPDATE',
             eligibleProjectMemberIds: eligibleMemberIds,
+            changesTestsNotWanted: await proposalChangesTestsNotWanted(
+              db,
+              proposal,
+            ),
             changedFields: await deriveChangedFields(db, proposal, {
               ...scope,
               workItemTypeRegistry: registry,

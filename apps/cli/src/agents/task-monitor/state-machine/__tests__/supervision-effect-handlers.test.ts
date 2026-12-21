@@ -28,6 +28,7 @@ import { PlatformAuthContext } from '../../../../server/platform-auth-context';
 import { MonitorProjectContext } from '../../../../server/monitors/project-context';
 import { AgentSessionReader } from '../../../../server/monitors/agent-session-reader';
 import { RunStore } from '../../../../run-store/run-store';
+import { createTestRun } from '../../../../run/run.test-support';
 import { TaskMonitorManagedTurnRuntime } from '../../../../server/task-monitor-managed-turn-runtime';
 import {
   TaskMonitorStartRuntime,
@@ -100,6 +101,7 @@ const dependencies = (
   coordinatorRunner: Object.create(
     TaskMonitorCoordinatorRunner.prototype,
   ) as TaskMonitorCoordinatorRunner,
+  runRegistry: { list: () => [] } as never,
   logger: NOOP_LOGGER,
 });
 
@@ -164,7 +166,7 @@ describe('Task Monitor settled-Run evaluation', () => {
     overrides: Partial<
       Pick<
         TaskMonitorSettledRunEvaluationEffectHandlerDependencies,
-        'authContext' | 'agentSessionReader' | 'agentService'
+        'authContext' | 'agentSessionReader' | 'agentService' | 'runRegistry'
       >
     > & {
       kind?: WorkItemTypeMonitorKind;
@@ -488,6 +490,25 @@ describe('Task Monitor settled-Run evaluation', () => {
       status: WorkStatus.Completed,
       expectedMonitorExecutionPlan: monitor.definition.executionPlan,
     });
+  });
+
+  it("shows the selected session's Tests card when it accepts the work", async () => {
+    const codingRun = createTestRun();
+    codingRun.session.contextMetadata = {
+      ...codingRun.session.contextMetadata,
+      agentSessionId: effect.agentSessionId,
+    };
+    const showAtAcceptance = vi
+      .spyOn(codingRun.requirementTests.card, 'showAtAcceptance')
+      .mockResolvedValue(undefined);
+    const { apply } = await decisionHarness(
+      TaskMonitorReviewMode.AgentDecides,
+      { action: 'ACCEPT_TASK', rationale: 'The current Task is complete.' },
+      { runRegistry: { list: () => [createTestRun(), codingRun] } as never },
+    );
+
+    await expect(apply(effect, execution)).resolves.toMatchObject({ status: 'succeeded' });
+    expect(showAtAcceptance).toHaveBeenCalledTimes(1);
   });
 
   it('rejects required-Review acceptance before canonical owner mutations', async () => {

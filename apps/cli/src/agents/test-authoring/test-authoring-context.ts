@@ -6,7 +6,7 @@ import {
   TestCheckedItemPart,
   WorkStatus,
 } from '@hey-hey/contracts/api/models';
-import type { TaskResponseDto } from '@hey-hey/contracts/api/models';
+import type { ServiceDto, TaskResponseDto } from '@hey-hey/contracts/api/models';
 import { restrictedConfiguration } from '../../shared/api/read-restriction';
 import { parseRequirementRecords } from '../entity-context/feature-requirements';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
@@ -36,6 +36,43 @@ const checkedItemsSchema = z.object({
   ),
 });
 
+export type RequirementCitationsRead =
+  | { status: 'read'; citations: ExistingTest['citations'] }
+  | { status: 'unreadable'; reason: string };
+
+/** The requirements a Test cites, from its `requirements` section as stored or as proposed. */
+export const readRequirementCitations = (content: unknown): RequirementCitationsRead => {
+  if (typeof content === 'string' && !content.trim()) {
+    return { status: 'read', citations: [] };
+  }
+
+  let document = content;
+  if (typeof content === 'string') {
+    try {
+      document = JSON.parse(content);
+    } catch (error) {
+      return {
+        status: 'unreadable',
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  const parsed = checkedItemsSchema.safeParse(document);
+  if (!parsed.success) {
+    return {
+      status: 'unreadable',
+      reason: parsed.error.issues.map((issue) => issue.message).join('; '),
+    };
+  }
+  const citations = parsed.data.citations.flatMap((entry) =>
+    'requirementId' in entry
+      ? [{ featureId: entry.featureId, requirementId: entry.requirementId }]
+      : [],
+  );
+  return { status: 'read', citations };
+};
+
 export type TestAuthoringDeps = Pick<
   PromptTypeHandlerDeps,
   'auth' | 'apiBaseUrl' | 'fetchImpl' | 'readRestriction' | 'logger'
@@ -45,7 +82,6 @@ export interface TestAuthoringScope {
   runId: string;
   organizationId: string;
   projectId: string;
-  featureId: string;
 }
 
 export interface TestAuthoringContext {
@@ -65,7 +101,7 @@ export interface InvolvedService {
 const sectionText = (task: TaskResponseDto, key: string): string =>
   task.sections?.find((section) => section.key === key)?.materializedMarkdown ?? '';
 
-const isLive = (task: TaskResponseDto): boolean =>
+export const isLive = (task: TaskResponseDto): boolean =>
   task.status !== WorkStatus.Archived && !task.archivedAt;
 
 /**
@@ -94,16 +130,12 @@ export class TestAuthoringContextReader {
     this.services = new ServicesApi(configuration);
   }
 
-  async read(target?: TaskResponseDto): Promise<TestAuthoringContext> {
-    const [feature, tests] = await Promise.all([
-      this.readFeature(target),
-      this.readExistingTests(),
-    ]);
-    return { feature, ...tests };
+  async read(target: TaskResponseDto): Promise<TestAuthoringContext> {
+    return { feature: this.readFeature(target), ...(await this.readExistingTests()) };
   }
 
-  async readTarget() {
-    const { organizationId, projectId, featureId } = this.scope;
+  async readTarget(featureId: string) {
+    const { organizationId, projectId } = this.scope;
     const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet({
       organizationId,
       projectId,
@@ -117,8 +149,7 @@ export class TestAuthoringContextReader {
     return task;
   }
 
-  private async readFeature(target?: TaskResponseDto): Promise<AuthoringFeature> {
-    const task = target ?? (await this.readTarget());
+  private readFeature(task: TaskResponseDto): AuthoringFeature {
     const featureId = task.id;
     if (task.type !== 'FEATURE') {
       throw new Error('Test authoring requires a Feature or a leaf Test.');
@@ -132,13 +163,40 @@ export class TestAuthoringContextReader {
     return {
       id: task.id,
       name: task.name,
-      requirements: records.map(({ id, statement, group, fulfilledBy }) => ({
-        id,
-        statement,
-        group,
-        fulfilledBy,
-      })),
+      requirements: records.map(
+        ({ id, statement, group, designedBy, fulfilledBy, testsNotWanted }) => ({
+          id,
+          statement,
+          group,
+          designedBy,
+          fulfilledBy,
+          testsNotWanted,
+        }),
+      ),
     };
+  }
+
+  /** The type of each of these items that is live in the project. */
+  async readLiveItemTypes(ids: readonly string[]): Promise<Map<string, string>> {
+    const items = await this.readItems(ids);
+    return new Map(items.filter(isLive).map(({ id, type }) => [id, type]));
+  }
+
+  /** These items with the Services they name. An id that is not a work item is left out. */
+  async readItems(ids: readonly string[]): Promise<TaskResponseDto[]> {
+    const { organizationId, projectId } = this.scope;
+    const items: TaskResponseDto[] = [];
+    for (let start = 0; start < ids.length; start += TASK_IDS_LIMIT) {
+      const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksGet({
+        organizationId,
+        projectId,
+        taskIds: ids.slice(start, start + TASK_IDS_LIMIT),
+        includeServiceRelations: true,
+        limit: TASK_IDS_LIMIT,
+      });
+      items.push(...(response.data.data ?? []));
+    }
+    return items;
   }
 
   /**
@@ -150,7 +208,8 @@ export class TestAuthoringContextReader {
   async readInvolvedServices(feature: AuthoringFeature): Promise<InvolvedService[] | null> {
     try {
       const tasks = await this.readFeatureWork(feature);
-      const names = await this.readServiceNames();
+      const services = await this.readServices();
+      const names = new Map(services.map(({ id, name }) => [id, name]));
       const involved = new Map<string, InvolvedService>();
       for (const task of tasks) {
         for (const { serviceId } of task.serviceRelations ?? []) {
@@ -209,39 +268,29 @@ export class TestAuthoringContextReader {
         ),
       ),
     ].filter((id) => !work.has(id));
-    for (let start = 0; start < fulfilling.length; start += TASK_IDS_LIMIT) {
-      const response = await this.tasks.organizationsOrganizationIdProjectsProjectIdTasksGet({
-        organizationId,
-        projectId,
-        taskIds: fulfilling.slice(start, start + TASK_IDS_LIMIT),
-        includeServiceRelations: true,
-        limit: TASK_IDS_LIMIT,
-      });
-      keep(response.data.data ?? []);
-    }
+    keep(await this.readItems(fulfilling));
     return [...work.values()];
   }
 
-  private async readServiceNames(): Promise<Map<string, string>> {
+  /** Every Service in the project, with its recorded testing choice. */
+  async readServices(): Promise<ServiceDto[]> {
     const { organizationId, projectId } = this.scope;
-    const names = new Map<string, string>();
+    const services: ServiceDto[] = [];
     for (let page = 1; ; page += 1) {
       // The Service controller supports pagination through these query parameters.
       const response = await this.services.listServices(
         { organizationId, projectId },
         { params: { page, limit: SERVICE_PAGE_LIMIT } },
       );
-      const services = response.data.data ?? [];
-      for (const { id, name } of services) {
-        names.set(id, name);
-      }
-      if (services.length < SERVICE_PAGE_LIMIT) {
-        return names;
+      const entries = response.data.data ?? [];
+      services.push(...entries);
+      if (entries.length < SERVICE_PAGE_LIMIT) {
+        return services;
       }
     }
   }
 
-  private async readExistingTests(): Promise<Omit<TestAuthoringContext, 'feature'>> {
+  async readExistingTests(): Promise<Omit<TestAuthoringContext, 'feature'>> {
     const existingTests: ExistingTest[] = [];
     const unreadableTests: { id: string; name: string }[] = [];
 
@@ -275,35 +324,15 @@ export class TestAuthoringContextReader {
 
   /** One unreadable Test is reported, never allowed to block authoring. */
   private readCitations(task: TaskResponseDto): ExistingTest['citations'] | null {
-    const body = sectionText(task, 'requirements');
-    if (!body.trim()) {
-      return [];
-    }
-
-    let parsed: ReturnType<typeof checkedItemsSchema.safeParse>;
-    try {
-      parsed = checkedItemsSchema.safeParse(JSON.parse(body));
-    } catch (error) {
+    const read = readRequirementCitations(sectionText(task, 'requirements'));
+    if (read.status === 'unreadable') {
       this.deps.logger.warn('test_authoring.existing_test.unreadable', {
         runId: this.scope.runId,
         testId: task.id,
-        reason: error instanceof Error ? error.message : String(error),
+        reason: read.reason,
       });
       return null;
     }
-
-    if (!parsed.success) {
-      this.deps.logger.warn('test_authoring.existing_test.unreadable', {
-        runId: this.scope.runId,
-        testId: task.id,
-        reason: parsed.error.issues.map((issue) => issue.message).join('; '),
-      });
-      return null;
-    }
-    return parsed.data.citations.flatMap((entry) =>
-      'requirementId' in entry
-        ? [{ featureId: entry.featureId, requirementId: entry.requirementId }]
-        : [],
-    );
+    return read.citations;
   }
 }

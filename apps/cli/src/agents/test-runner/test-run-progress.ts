@@ -13,6 +13,9 @@ const testSnapshot = z.strictObject({
   name: z.string(),
   steps: z.string(),
   expectedOutcome: z.string(),
+  /** What the Test sets out to show and what must be true first. Absent when the Test has none. */
+  goal: z.string().optional(),
+  assumptions: z.string().optional(),
   guidance: z.string().nullable(),
   freshness: z
     .strictObject({

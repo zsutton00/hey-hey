@@ -2,8 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { buildImplementPrompt } from '../implement/prompts';
 import { buildCodingConversationPrompt } from './coding-conversation';
 import { buildProjectModePrompt } from '../project-mode/project-mode-prompt';
+import { buildCodingPlanPrompt } from './coding-plan';
+import { buildDebugPrompt } from './debug';
+import { quickHandler } from '../quick/quick.handler';
 import { buildPlatformSystemPrompt } from './common';
-import { implementationResponsibility } from './knowledge-responsibilities';
+import {
+  implementationResponsibility,
+  requirementTestsResponsibility,
+} from './knowledge-responsibilities';
 
 const prompts = [
   ['Implement', () => buildImplementPrompt()],
@@ -54,5 +60,23 @@ describe('requirement-based implementation evidence', () => {
     ).toHaveLength(2);
     expect(prompt).toContain('Passing checks alone do not establish fulfillment.');
     expect(prompt).not.toContain(implementationResponsibility);
+  });
+});
+
+describe('Tests for the requirements a session delivers', () => {
+  const everyCodingMode = [
+    ...prompts,
+    ['debug', () => buildDebugPrompt({ userMessage: '' })],
+    ['quick', () => quickHandler.buildPrompt({ userMessage: '' })],
+  ] as const;
+
+  it.each(everyCodingMode)('asks %s to draft them once, after the code is done', (_name, build) => {
+    expect(build().split(requirementTestsResponsibility)).toHaveLength(2);
+  });
+
+  it('has the coding plan name the Tests without drafting them', () => {
+    const prompt = buildCodingPlanPrompt({ userMessage: '' });
+    expect(prompt).toContain('name the Tests to create or update');
+    expect(prompt).not.toContain('draft_requirement_tests');
   });
 });

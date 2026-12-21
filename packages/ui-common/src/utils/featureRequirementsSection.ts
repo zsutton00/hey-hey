@@ -1,6 +1,7 @@
 import type {
   FeatureRequirementRecord,
   FeatureRequirementStoredCitation,
+  FeatureRequirementTestsNotWanted,
   FeatureRequirementsSection,
   MaterializedWorkItemSection,
   WorkItemTypeSectionDefinition,
@@ -69,6 +70,18 @@ const isCitation = (
   isUuid(value.entityId) &&
   typeof value.entityTitle === "string";
 
+const isOptionalString = (value: unknown): value is string | undefined =>
+  value === undefined || typeof value === "string";
+
+const isTestsNotWanted = (
+  value: unknown,
+): value is FeatureRequirementTestsNotWanted =>
+  isRecord(value) &&
+  hasOnlyKeys(value, ["reason", "recordedAt", "recordedBy"]) &&
+  isOptionalString(value.reason) &&
+  isOptionalString(value.recordedAt) &&
+  isOptionalString(value.recordedBy);
+
 const readCitationArray = (
   value: unknown,
   path: string,
@@ -104,6 +117,7 @@ const readRecord = (
       "id",
       "statement",
       "group",
+      "testsNotWanted",
       "designedBy",
       "fulfilledBy",
       "contracts",
@@ -119,6 +133,12 @@ const readRecord = (
   }
   if (value.group !== undefined && !isGroup(value.group)) {
     issues.push(`${path}.group must be a valid group label`);
+  }
+  if (
+    value.testsNotWanted !== undefined &&
+    !isTestsNotWanted(value.testsNotWanted)
+  ) {
+    issues.push(`${path}.testsNotWanted must be a recorded choice`);
   }
 
   const designedBy = readCitationArray(value.designedBy, `${path}.designedBy`);
@@ -155,7 +175,11 @@ const readRecord = (
     }
   });
 
-  if (issues.length > 0 || !isUuid(value.id) || typeof value.statement !== "string") {
+  if (
+    issues.length > 0 ||
+    !isUuid(value.id) ||
+    typeof value.statement !== "string"
+  ) {
     return { issues };
   }
 
@@ -164,10 +188,15 @@ const readRecord = (
       id: value.id,
       statement: value.statement,
       ...(typeof value.group === "string" ? { group: value.group } : {}),
-      designedBy: designedBy.value as FeatureRequirementRecordWithNames["designedBy"],
+      ...(isTestsNotWanted(value.testsNotWanted)
+        ? { testsNotWanted: value.testsNotWanted }
+        : {}),
+      designedBy:
+        designedBy.value as FeatureRequirementRecordWithNames["designedBy"],
       fulfilledBy:
         fulfilledBy.value as FeatureRequirementRecordWithNames["fulfilledBy"],
-      contracts: contracts.value as FeatureRequirementRecordWithNames["contracts"],
+      contracts:
+        contracts.value as FeatureRequirementRecordWithNames["contracts"],
     },
     issues: [],
   };
@@ -278,7 +307,8 @@ export const adaptFeatureRequirementsSection = (input: {
   ) {
     return {
       status: "invalid",
-      reason: "The effective work-item definition is not the canonical FEATURE requirements schema.",
+      reason:
+        "The effective work-item definition is not the canonical FEATURE requirements schema.",
       issues: [
         "The effective work-item definition is not the canonical FEATURE requirements schema.",
       ],
@@ -289,8 +319,8 @@ export const adaptFeatureRequirementsSection = (input: {
     input.value !== undefined
       ? input.value
       : input.section === undefined || input.section === null
-      ? undefined
-      : input.section.materializedMarkdown;
+        ? undefined
+        : input.section.materializedMarkdown;
   return readFeatureRequirementsSection(value);
 };
 

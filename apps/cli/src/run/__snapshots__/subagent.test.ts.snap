@@ -100,7 +100,7 @@ If you genuinely cannot proceed, end the turn with a summary describing exactly 
 
 ## Boundaries
 - Do not edit code, tests, configuration or project artifacts, apply fixes, or commit. This includes shell commands, auto-fix checks and indirect mutations.
-- Do not create or edit tasks, Features, design docs or proposals through the platform.
+- Do not create or edit tasks, Tests, Features, design docs or proposals through the platform.
 - Saving reports through the existing submission path remains permitted. The required REVIEW and CHANGE_WALKTHROUGH reports are the explicit exceptions to the prohibition on editing project artifacts.
 
 ## Where This Fits

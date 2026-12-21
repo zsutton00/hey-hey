@@ -580,6 +580,8 @@ describe("WorkItemEditor progressive sections", () => {
     const testSections = [
       { key: "purpose", label: "Purpose" },
       { key: "scope", label: "Scope" },
+      { key: "goal", label: "Goal" },
+      { key: "assumptions", label: "Assumptions" },
       { key: "steps", label: "Steps" },
       { key: "expectedOutcome", label: "Expected outcome" },
     ];
@@ -594,13 +596,13 @@ describe("WorkItemEditor progressive sections", () => {
     it.each([
       {
         isSuite: false,
-        shown: ["steps", "expectedOutcome"],
+        shown: ["goal", "assumptions", "steps", "expectedOutcome"],
         hidden: ["purpose", "scope"],
       },
       {
         isSuite: true,
         shown: ["purpose", "scope"],
-        hidden: ["steps", "expectedOutcome"],
+        hidden: ["goal", "assumptions", "steps", "expectedOutcome"],
       },
       {
         isSuite: undefined,

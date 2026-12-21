@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../requirement-tests/coding-session-tools';
 import { resolveHandlerSessionRole } from '../prompt-type-handler';
 import { SessionRole } from '@hey-hey/contracts/agent-bridge';
 import { PromptTypeRegistry } from '../prompt-type-registry';
@@ -218,6 +219,7 @@ describe('project-mode handler', () => {
       'report_changed_files',
       'request_agent_session_service_scope',
       'request_agent_session_worktree_attach',
+      ...requirementTestTools.map((tool) => tool.name),
     ]);
     expect(Object.isFrozen(projectModeHandler)).toBe(true);
   });

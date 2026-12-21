@@ -33,6 +33,7 @@ import {
 } from '../task-monitor-follow-up';
 import { MachineEffectProofSigner } from '../../../auth/machine-effect-proof';
 import type { RunStore } from '../../../run-store';
+import type { RunRegistry } from '../../../run/run-registry';
 import type { MessagePoster } from '../../../run/message-poster';
 import type { KeyPairStore } from '../../../credentials';
 import type { LocalAgentService } from '../../../server/local-agent-service';
@@ -75,6 +76,8 @@ export interface TaskMonitorSettledRunEvaluationEffectHandlerDependencies {
   readonly taskMonitorStartRuntime: TaskMonitorStartRuntime;
   readonly logger: ServerLogger;
   readonly coordinatorRunner: TaskMonitorCoordinatorRunner;
+  /** Finds the selected coding session's Run, to show its Tests card once the work is accepted. */
+  readonly runRegistry: RunRegistry;
 }
 
 interface TaskMonitorCoordinationDecisionEffect {
@@ -1080,6 +1083,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     if (!acceptance.accepted) {
       return this.failed(effect, acceptance.reason);
     }
+    await this.showTestsCard(effect);
     let latestMonitor = await this.dependencies.taskMonitorStartRuntime.readMonitor({
       monitorId: effect.taskMonitorId,
       organizationId: effect.organizationId,
@@ -1127,6 +1131,25 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
             executionPlan: toExecutionPlan(latestMonitor),
           },
     };
+  }
+
+  /**
+   * Accepted work shows the session's Tests card if no completed Review showed it already. A
+   * session whose Run is no longer in this process cannot show it, and that is logged.
+   */
+  private async showTestsCard(effect: TaskMonitorSupervisionEffect): Promise<void> {
+    const run = this.dependencies.runRegistry
+      .list()
+      .find((candidate) => candidate.agentSessionId === effect.agentSessionId);
+    if (!run) {
+      this.dependencies.logger.warn('task_monitor.supervision.tests_card.run_unavailable', {
+        taskMonitorId: effect.taskMonitorId,
+        runId: effect.runId,
+        agentSessionId: effect.agentSessionId,
+      });
+      return;
+    }
+    await run.requirementTests.card.showAtAcceptance();
   }
 
   private continues(

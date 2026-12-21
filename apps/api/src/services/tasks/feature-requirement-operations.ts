@@ -54,6 +54,9 @@ export function applyFeatureRequirementOperations(
         ...(operation.value.group !== undefined
           ? { group: operation.value.group }
           : {}),
+        ...(operation.value.testsNotWanted !== undefined
+          ? { testsNotWanted: operation.value.testsNotWanted }
+          : {}),
         designedBy: [...(operation.value.designedBy ?? [])],
         fulfilledBy: [...(operation.value.fulfilledBy ?? [])],
         contracts: [...(operation.value.contracts ?? [])],
@@ -87,10 +90,15 @@ export function applyFeatureRequirementOperations(
       operation.group === undefined
         ? existing.group
         : (operation.group ?? undefined);
+    const testsNotWanted =
+      operation.testsNotWanted === undefined
+        ? existing.testsNotWanted
+        : (operation.testsNotWanted ?? undefined);
     records[targetIndex] = {
       id: existing.id,
       statement: operation.statement ?? existing.statement,
       ...(group !== undefined ? { group } : {}),
+      ...(testsNotWanted !== undefined ? { testsNotWanted } : {}),
       designedBy: patchCitations(existing.designedBy, operation.designedBy),
       fulfilledBy: patchCitations(existing.fulfilledBy, operation.fulfilledBy),
       contracts: patchCitations(existing.contracts, operation.contracts),

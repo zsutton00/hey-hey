@@ -234,6 +234,8 @@ const signInSuite = {
       key: 'lock-message',
       name: 'Locked account sees the lockout message',
       requirementIds: [requirement.lockMessage],
+      goal: 'Show that a locked account is told why.',
+      assumptions: 'The account `ana@example.com` exists.',
       steps:
         '1. Lock the account `ana@example.com` by entering a wrong password five times on the sign-in page.\n2. Enter `ana@example.com` and the correct password, then select Sign in.',
       expectedOutcome:
@@ -243,6 +245,8 @@ const signInSuite = {
       key: 'unlock-after-wait',
       name: 'Locked account signs in after 15 minutes',
       requirementIds: [requirement.unlockAfterWait],
+      goal: 'Show that a lock ends after 15 minutes.',
+      assumptions: 'The account `ana@example.com` exists.',
       steps:
         '1. Lock the account `ana@example.com`.\n2. Wait 15 minutes.\n3. Sign in with `ana@example.com` and the correct password.',
       expectedOutcome: 'Sign-in succeeds and the home page opens.',
@@ -254,6 +258,8 @@ const resetExpiryLeaf = {
   key: 'reset-expiry',
   name: 'Reset link expires after 30 minutes',
   requirementIds: [requirement.resetExpiry],
+  goal: 'Show that a reset link stops working after 30 minutes.',
+  assumptions: 'The account `ana@example.com` exists and receives email.',
   steps:
     '1. Request a password reset for `ana@example.com`.\n2. Wait 31 minutes.\n3. Open the reset link from the email.',
   expectedOutcome: 'The reset page says the link has expired and offers to send a new one.',
@@ -383,6 +389,8 @@ describe('Test authoring', () => {
       },
     });
     expect(sectionsOf(tests[1])).toEqual({
+      goal: signInSuite.children[0]!.goal,
+      assumptions: signInSuite.children[0]!.assumptions,
       steps: signInSuite.children[0]!.steps,
       expectedOutcome: signInSuite.children[0]!.expectedOutcome,
       requirements: { citations: [{ featureId, requirementId: requirement.lockMessage }] },
@@ -396,6 +404,8 @@ describe('Test authoring', () => {
         name: resetExpiryLeaf.name,
         parent: { featureId },
         sections: [
+          { key: 'goal', content: resetExpiryLeaf.goal },
+          { key: 'assumptions', content: resetExpiryLeaf.assumptions },
           { key: 'steps', content: resetExpiryLeaf.steps },
           { key: 'expectedOutcome', content: resetExpiryLeaf.expectedOutcome },
           {
@@ -409,6 +419,107 @@ describe('Test authoring', () => {
       {
         requirementId: requirement.auditRetention,
         statement: 'Lockout events are retained for 90 days.',
+      },
+    ]);
+  });
+
+  it('proposes one Test for several requirements, the Diagram element and the Mockup it checks', async () => {
+    const element = {
+      ...testTask('d1e2f3a4-0001-4a00-8000-000000000001', 'Lockout store', []),
+      type: 'DIAGRAM_ELEMENT',
+      sections: [],
+    };
+    const removed = { ...element, id: 'd1e2f3a4-0002-4a00-8000-000000000002', status: 'ARCHIVED' };
+    const mockup = {
+      ...element,
+      id: 'd1e2f3a4-0003-4a00-8000-000000000003',
+      name: 'Locked sign-in page',
+      type: 'mockup',
+    };
+    const { check } = await startAuthoring(() => existingTests, featureTask, {
+      subtree: [],
+      fulfilling: [element, removed, mockup],
+      services: [],
+    });
+    const requirementIds = [
+      requirement.lockMessage,
+      requirement.unlockAfterWait,
+      requirement.resetExpiry,
+    ];
+    const draft = {
+      ...resetExpiryLeaf,
+      requirementIds,
+      diagramElementIds: [element.id],
+      mockupIds: [mockup.id],
+    };
+
+    const result = await check({ drafts: [draft] });
+
+    expect(result.problems).toEqual([]);
+    const [submission] = result.submissions;
+    const test = submission?.kind === 'standalone' ? submission.test : undefined;
+    expect(test?.sections.find(({ key }) => key === 'requirements')?.content).toEqual({
+      citations: [
+        ...requirementIds.map((requirementId) => ({ featureId, requirementId })),
+        { itemId: element.id, part: 'CONTENT' },
+        { itemId: mockup.id, part: 'CONTENT' },
+      ],
+    });
+
+    const refused = await check({ drafts: [{ ...draft, diagramElementIds: [removed.id] }] });
+    expect(refused.problems.map(({ code }) => code)).toEqual(['unknown_diagram_element']);
+
+    const notMockup = await check({ drafts: [{ ...draft, mockupIds: [element.id] }] });
+    expect(notMockup.problems.map(({ code }) => code)).toEqual(['unknown_mockup']);
+  });
+
+  it('refuses a leaf without a goal or assumptions', async () => {
+    const { check } = await startAuthoring();
+    const { goal: _goal, assumptions: _assumptions, ...draft } = resetExpiryLeaf;
+
+    const result = await check({ drafts: [draft] });
+
+    expect(result.problems.map(({ code }) => code)).toEqual([
+      'leaf_missing_goal',
+      'leaf_missing_assumptions',
+    ]);
+  });
+
+  it('skips a requirement marked as not wanting Tests and tells the agent who chose it, when and why', async () => {
+    const testsNotWanted = {
+      reason: 'Retention is checked by the yearly audit.',
+      recordedAt: '2026-12-19T09:30:00.000Z',
+      recordedBy: 'Ana',
+    };
+    const stored = JSON.parse(featureTask.sections[0]!.materializedMarkdown) as {
+      records: { id: string }[];
+    };
+    const records = stored.records.map((record) =>
+      record.id === requirement.auditRetention ? { ...record, testsNotWanted } : record,
+    );
+    const marked = {
+      ...featureTask,
+      sections: [{ key: 'requirements', materializedMarkdown: JSON.stringify({ records }) }],
+    };
+
+    const { check, prompt } = await startAuthoring(() => existingTests, marked);
+    const result = await check({ drafts: [resetExpiryLeaf] });
+
+    const lineFor = (id: string) => prompt.split('\n').find((line) => line.startsWith(`- ${id}`));
+    expect(lineFor(requirement.auditRetention)).toContain('2026-12-19');
+    expect(lineFor(requirement.auditRetention)).toContain(testsNotWanted.recordedBy);
+    expect(lineFor(requirement.auditRetention)).toContain(testsNotWanted.reason);
+    expect(lineFor(requirement.resetExpiry)).not.toContain(testsNotWanted.reason);
+
+    expect(result.uncoveredRequirements.map(({ requirementId }) => requirementId)).toEqual([
+      requirement.lockMessage,
+      requirement.unlockAfterWait,
+    ]);
+    expect(result.testsNotWantedRequirements).toEqual([
+      {
+        requirementId: requirement.auditRetention,
+        statement: 'Lockout events are retained for 90 days.',
+        testsNotWanted,
       },
     ]);
   });
@@ -427,6 +538,8 @@ describe('Test authoring', () => {
         {
           key: 'no-citation',
           name: 'Uncited',
+          goal: 'Show the page opens.',
+          assumptions: 'Nothing is needed.',
           steps: '1. Open the sign-in page.',
           expectedOutcome: 'It opens.',
         },
@@ -449,6 +562,8 @@ describe('Test authoring', () => {
       key: 'lock-again',
       name: 'Account locks after five failures from a new device',
       requirementIds: [requirement.lockAfterFailures],
+      goal: 'Show that a new device changes nothing.',
+      assumptions: 'The account `ana@example.com` exists.',
       steps:
         '1. On a new browser, enter `ana@example.com` with a wrong password five times on the sign-in page.',
       expectedOutcome:

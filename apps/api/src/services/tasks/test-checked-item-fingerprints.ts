@@ -32,10 +32,9 @@ type StoredItem = {
   id: string;
   type: string;
   name: string;
+  parentTaskId: string | null;
   sections: StoredSection[];
 };
-
-type StoredElement = StoredItem & { name: string; parentTaskId: string | null };
 
 /** Reads go through the caller's client so they join its transaction. */
 export type CheckedItemStore = Pick<Prisma.TransactionClient, 'task'>;
@@ -149,7 +148,13 @@ export function createCheckedItemFingerprinter(params: {
         projectId: params.projectId,
         archivedAt: null,
       }),
-      select: { id: true, name: true, type: true, sections: SECTION_SELECT },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        parentTaskId: true,
+        sections: SECTION_SELECT,
+      },
     });
     const itemsById = new Map(items.map((item) => [item.id, item]));
 
@@ -157,6 +162,9 @@ export function createCheckedItemFingerprinter(params: {
       .filter((item) => item.type === WORK_ITEM_TYPE_KEYS.Diagram)
       .map((item) => item.id);
     const diagramContent = await readDiagramContent(params, diagramIds);
+    const diagramNames = params.labels
+      ? await readElementDiagramNames(params, items)
+      : new Map<string, string>();
 
     const result = new Map<string, string>();
     for (const entry of entries) {
@@ -178,7 +186,9 @@ export function createCheckedItemFingerprinter(params: {
           requirement?.statement ??
             (item && isRequirementEntry(entry)
               ? `Removed requirement on ${item.name}`
-              : (item?.name ?? 'Removed checked item')),
+              : item
+                ? itemLabel(item, diagramNames)
+                : 'Removed checked item'),
         );
       }
       try {
@@ -206,6 +216,44 @@ export function createCheckedItemFingerprinter(params: {
   };
 }
 
+/** Names of the Diagrams that hold the listed Diagram Elements, by Diagram id. */
+async function readElementDiagramNames(
+  params: { db: CheckedItemStore; organizationId: string; projectId: string },
+  items: readonly StoredItem[],
+): Promise<Map<string, string>> {
+  const diagramIds = items.flatMap((item) =>
+    item.type === WORK_ITEM_TYPE_KEYS.DiagramElement && item.parentTaskId
+      ? [item.parentTaskId]
+      : [],
+  );
+  if (diagramIds.length === 0) {
+    return new Map();
+  }
+
+  const diagrams = await params.db.task.findMany({
+    where: restrictTaskWhere({
+      id: { in: diagramIds },
+      organizationId: params.organizationId,
+      projectId: params.projectId,
+    }),
+    select: { id: true, name: true },
+  });
+  return new Map(diagrams.map(({ id, name }) => [id, name]));
+}
+
+/** An element is named with its Diagram, since its own name may be generic. */
+function itemLabel(
+  item: StoredItem,
+  diagramNames: ReadonlyMap<string, string>,
+): string {
+  const diagramName = item.parentTaskId
+    ? diagramNames.get(item.parentTaskId)
+    : undefined;
+  return item.type === WORK_ITEM_TYPE_KEYS.DiagramElement && diagramName
+    ? `${item.name} in ${diagramName}`
+    : item.name;
+}
+
 async function readDiagramContent(
   params: {
     db: CheckedItemStore;
@@ -214,18 +262,16 @@ async function readDiagramContent(
     readDiagramConnections: DiagramConnectionReader;
   },
   diagramIds: readonly string[],
-): Promise<
-  Map<string, { elements: StoredElement[]; connections: AgentEdge[] }>
-> {
+): Promise<Map<string, { elements: StoredItem[]; connections: AgentEdge[] }>> {
   const result = new Map<
     string,
-    { elements: StoredElement[]; connections: AgentEdge[] }
+    { elements: StoredItem[]; connections: AgentEdge[] }
   >();
   if (diagramIds.length === 0) {
     return result;
   }
 
-  const elements: StoredElement[] = await params.db.task.findMany({
+  const elements: StoredItem[] = await params.db.task.findMany({
     where: {
       parentTaskId: { in: [...diagramIds] },
       organizationId: params.organizationId,
@@ -289,7 +335,7 @@ function canonicalCheckedContent(
   itemsById: ReadonlyMap<string, StoredItem>,
   diagramContent: ReadonlyMap<
     string,
-    { elements: StoredElement[]; connections: AgentEdge[] }
+    { elements: StoredItem[]; connections: AgentEdge[] }
   >,
 ): string {
   if (isRequirementEntry(entry)) {
@@ -354,5 +400,18 @@ function canonicalCheckedContent(
         .sort((a, b) => canonical(a).localeCompare(canonical(b))),
     ]);
   }
-  return wrongType(key, item, 'only a Mockup or a Diagram has checked content');
+  if (item.type === WORK_ITEM_TYPE_KEYS.DiagramElement) {
+    // The name is the label drawn on the Diagram, so it is content here as it
+    // is in the whole Diagram. Connections belong to the Diagram alone.
+    return canonical([
+      'diagram_element',
+      item.name,
+      sortedSections(item.sections),
+    ]);
+  }
+  return wrongType(
+    key,
+    item,
+    'only a Mockup, a Diagram or a Diagram Element has checked content',
+  );
 }

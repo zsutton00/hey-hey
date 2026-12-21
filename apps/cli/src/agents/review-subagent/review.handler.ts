@@ -29,6 +29,10 @@ import {
   resolveReviewDesignCandidates,
   type ReviewDesignCandidates,
 } from './review-design-candidates';
+import {
+  ReviewRequirementTestsResolver,
+  type ReviewRequirementTests,
+} from './review-requirement-tests';
 import { ReviewPlacementResolver, type ReviewPlacement } from './review-placement';
 import { ReviewReportMissingError } from './review-report-missing-error';
 
@@ -42,6 +46,7 @@ type EnrichedCodeReviewPromptPayload = LocalCodeReviewPromptPayload & {
   _integrationContext?: ReviewIntegrationContext;
   _designCandidates?: ReviewDesignCandidates;
   _fulfilledRequirements?: ReviewFulfilledRequirements;
+  _requirementTests?: ReviewRequirementTests;
   _placement?: ReviewPlacement;
   _sessionId?: string;
 };
@@ -58,6 +63,8 @@ export const REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS: readonly string[] = [
   'get_context',
   'get_edges',
   'get_full_entity',
+  // Tests still awaiting approval exist only as proposals.
+  'get_proposal',
   // Diagram Elements for the walkthrough's steps; both are reads.
   'get_diagram',
   'find_diagram_elements',
@@ -146,6 +153,10 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       logger: deps.logger,
       readRestriction: deps.readRestriction,
     }).resolve(run);
+    const requirementTests = await new ReviewRequirementTestsResolver(deps).resolve(
+      run,
+      fulfilledRequirements,
+    );
     const placement = await new ReviewPlacementResolver({
       auth: deps.auth,
       apiBaseUrl: deps.apiBaseUrl,
@@ -166,6 +177,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       ...(run.mainFolderBranches ? { _mainFolderBranches: run.mainFolderBranches } : {}),
       ...(integrationContext ? { _integrationContext: integrationContext } : {}),
       ...(fulfilledRequirements ? { _fulfilledRequirements: fulfilledRequirements } : {}),
+      ...(requirementTests ? { _requirementTests: requirementTests } : {}),
       ...(placement ? { _placement: placement } : {}),
     };
     deps.logger.debug('local.review.prepare.session_scoped', {
@@ -195,6 +207,7 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
       ...(enriched._fulfilledRequirements
         ? { fulfilledRequirements: enriched._fulfilledRequirements }
         : {}),
+      ...(enriched._requirementTests ? { requirementTests: enriched._requirementTests } : {}),
       ...(enriched._placement ? { placement: enriched._placement } : {}),
       ...(payload.userMessage !== undefined ? { userMessage: payload.userMessage } : {}),
       includeWalkthrough: includesWalkthrough(payload),

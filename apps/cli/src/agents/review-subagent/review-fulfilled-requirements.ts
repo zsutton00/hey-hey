@@ -28,6 +28,7 @@ interface ReviewFulfilledRequirementsResolverOptions {
   apiBaseUrl: string;
   logger: ServerLogger;
   readRestriction?: ReadRestriction | undefined;
+  fetchImpl?: typeof fetch | undefined;
   createClient?: (accessToken: string) => ReviewRequirementsClient;
 }
 
@@ -52,7 +53,13 @@ export class ReviewFulfilledRequirementsResolver {
       ((accessToken) =>
         new TasksApi(
           restrictedConfiguration(
-            { accessToken, basePath: options.apiBaseUrl },
+            {
+              accessToken,
+              basePath: options.apiBaseUrl,
+              ...(options.fetchImpl
+                ? { baseOptions: { adapter: 'fetch', env: { fetch: options.fetchImpl } } }
+                : {}),
+            },
             options.readRestriction,
           ),
         ));

@@ -415,6 +415,41 @@ FeatureRequirementStoredFulfillmentCitation:
       TASK: "#/FeatureRequirementStoredTaskCitation"
       PLAN: "#/FeatureRequirementStoredPlanCitation"
 
+FeatureRequirementTestsNotWantedInput:
+  type: object
+  description: >-
+    Marks a requirement as not wanting Tests. It takes effect only once a
+    person approves it. The server records that person and the time; neither
+    is accepted from the author.
+  additionalProperties: false
+  properties:
+    reason:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: Optional plain-text reason.
+
+FeatureRequirementTestsNotWanted:
+  type: object
+  description: >-
+    A person's choice that Tests are not wanted for this requirement.
+    recordedAt and recordedBy are written by the server when a person approves
+    the choice, and are absent only while it is still proposed.
+  additionalProperties: false
+  properties:
+    reason:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: Plain-text reason, when one was given.
+    recordedAt:
+      type: string
+      format: date-time
+      description: When the choice was recorded.
+    recordedBy:
+      type: string
+      description: Display name of the person who made the choice.
+
 FeatureRequirementRecord:
   type: object
   additionalProperties: false
@@ -436,6 +471,8 @@ FeatureRequirementRecord:
       type: string
       pattern: "^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$"
       description: Explicit feature-local grouping label using alphanumeric characters, spaces, and hyphens; omitted when absent.
+    testsNotWanted:
+      $ref: "#/FeatureRequirementTestsNotWanted"
     designedBy:
       type: array
       items:
@@ -466,6 +503,8 @@ FeatureRequirementInput:
       type: string
       pattern: "^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$"
       description: Explicit feature-local grouping label using alphanumeric characters, spaces, and hyphens; omit when absent.
+    testsNotWanted:
+      $ref: "#/FeatureRequirementTestsNotWantedInput"
     designedBy:
       type: array
       items:
@@ -521,6 +560,11 @@ FeatureRequirementUpdateOperation:
       pattern: "^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$"
       nullable: true
       description: Omit to preserve the group, provide an alphanumeric label using spaces or hyphens to set or rename it, or provide null to clear it.
+    testsNotWanted:
+      allOf:
+        - $ref: "#/FeatureRequirementTestsNotWantedInput"
+      nullable: true
+      description: Omit to keep the recorded choice, provide an object to mark this requirement as not wanting Tests, or provide null to remove the choice.
     designedBy:
       $ref: "#/FeatureRequirementDesignCitationPatch"
     fulfilledBy:

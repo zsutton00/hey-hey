@@ -6,7 +6,8 @@ TestCheckedItemSnapshot:
     itself. Authors never write it: Hey Hey computes it on the server when a
     change to the Test is approved, for entries that are new or changed, and
     keeps the stored snapshot of every entry that is unchanged. Title, status
-    and placement of the checked item never change it.
+    and placement of the checked item never change it, except that a Diagram
+    Element's name is part of its content.
   required: [fingerprint, takenAt]
   properties:
     fingerprint:
@@ -14,8 +15,8 @@ TestCheckedItemSnapshot:
       pattern: "^sha256:[0-9a-f]{64}$"
       description: >
         `sha256:` followed by the hex digest of the canonical stored content of
-        the checked part: a requirement's statement, a Mockup's or Diagram's
-        content, or a Feature's description.
+        the checked part: a requirement's statement, a Mockup's, Diagram's or
+        Diagram Element's content, or a Feature's description.
     takenAt:
       type: string
       format: date-time
@@ -45,23 +46,24 @@ TestCheckedItemPart:
   type: string
   enum: [CONTENT, DESCRIPTION]
   description: >
-    Which part of a whole item a Test checks. CONTENT is a Mockup's or a
-    Diagram's content: every content section, and for a Diagram also its
-    elements and the connections between them. DESCRIPTION is a Feature's
-    description.
+    Which part of an item a Test checks. CONTENT is the content of a Mockup, a
+    Diagram or a single Diagram Element: every content section. For a Diagram
+    it also covers its elements and the connections between them. For a Diagram
+    Element it also covers the element's name, and nothing else on the Diagram.
+    DESCRIPTION is a Feature's description.
 
 TestItemCitation:
   type: object
   additionalProperties: false
   description: >
-    A whole item a Test checks other than a single requirement: a Mockup's or
-    Diagram's content, or a Feature's description.
+    An item a Test checks other than a requirement: the content of a Mockup, a
+    Diagram or a single Diagram Element, or a Feature's description.
   required: [itemId, part]
   properties:
     itemId:
       type: string
       format: uuid
-      description: The Mockup, Diagram or Feature checked.
+      description: The Mockup, Diagram, Diagram Element or Feature checked.
     part:
       $ref: "#/TestCheckedItemPart"
     snapshot:
@@ -70,7 +72,7 @@ TestItemCitation:
 TestCheckedItem:
   description: >
     One entry in what a Test checks. A requirement entry carries `featureId`
-    and `requirementId`; a whole-item entry carries `itemId` and `part`.
+    and `requirementId`; any other entry carries `itemId` and `part`.
   oneOf:
     - $ref: "#/TestRequirementCitation"
     - $ref: "#/TestItemCitation"
@@ -80,8 +82,8 @@ TestRequirementCitations:
   additionalProperties: false
   description: >
     What a Test checks: the requirements it verifies, possibly across several
-    Features, and any whole items such as a Mockup, a Diagram or a Feature's
-    description. Where a Test sits only organizes it; this list says what it
+    Features, and any other items such as a Mockup, a Diagram, a single Diagram
+    Element or a Feature's description. Where a Test sits only organizes it; this list says what it
     checks. Hey Hey keeps one platform-managed CHECKS link from the Test to
     each checked item (the Feature, for a requirement) in step with this list.
   required: [citations]
@@ -104,7 +106,7 @@ TestRunFreshness:
       description: Identifies the exact comparison the person saw.
     wordingFingerprint:
       type: string
-      description: Fingerprint of the Test steps and expected outcome.
+      description: Fingerprint of the Test steps, expected outcome and, when it has any, assumptions.
     changedItems:
       type: array
       items:

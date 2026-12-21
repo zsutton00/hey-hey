@@ -7,6 +7,7 @@ import {
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
 import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
+import type { ReviewRequirementTests } from '../review-subagent/review-requirement-tests';
 import type { ReviewPlacement } from '../review-subagent/review-placement';
 
 export interface ReviewPromptInput extends ServicesContextInput {
@@ -19,6 +20,8 @@ export interface ReviewPromptInput extends ServicesContextInput {
   /** Absent when the session has no originating task. */
   designCandidates?: ReviewDesignCandidates;
   fulfilledRequirements?: ReviewFulfilledRequirements;
+  /** Absent when no listed requirement names the task. */
+  requirementTests?: ReviewRequirementTests;
   /** Absent when the session has no originating task. */
   placement?: ReviewPlacement;
   /** False when this run was asked to skip the change walkthrough. Absent means true. */
@@ -49,17 +52,56 @@ This context informs the assessment. It does not permit edits or expand approved
 
 /** How a cited requirement is judged. */
 const REQUIREMENT_ROW_RULES = [
-  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong in more than a minor way, No evidence when you could not verify it.",
+  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong in more than a minor way, No evidence when you could not verify it. A missing Requirement Test also makes the row Not met, as described below.",
   '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies; on a Not met row, put this after what is missing or wrong and its cause.',
   '- The citation says what to check. It is not evidence.',
   '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
 ].join('\n');
+
+/** How a missing, waiting or weak Requirement Test shows up in a requirement's row. */
+const REQUIREMENT_TEST_RULES = [
+  'A delivered requirement also needs a Requirement Test: a plain-language Test item in Hey Hey that a person or agent can run again. These are separate from the automated tests in the code, which you assess under Verification. Neither stands in for the other.',
+  '- No Test lists the requirement and no choice covers it: the row is Not met, even when the behavior is delivered. When the behavior is delivered, begin the evidence with the missing Test, then say the behavior itself is delivered and what shows it. When the behavior is missing or wrong, begin with that and add that no Test checks it either. When you could not verify the behavior, say that too.',
+  "- `testsNotWanted` is a person's choice to go without Tests: never report a Test as missing. `testsNotWantedForPart` covers only the part of the Service it names: it applies when this requirement's work falls wholly inside that part. When some of the work is outside or you cannot tell, a missing Test still counts.",
+  '- A Test with `awaitingApproval` counts as present. Say in the evidence that it is awaiting approval.',
+  "- Read each listed Test's steps and expected outcome: `get_full_entity` for a Test, `get_proposal` for one awaiting approval and for `pendingChanges`. When they would not show whether the requirement holds, name the Test in the evidence and say what it misses. That alone does not change the result.",
+  '- Only requirements need Tests. A Mockup, Diagram or Diagram Element that no Test checks never makes anything Not met.',
+  '- A missing or weak Test is not a finding or a question, and it changes only the row of its requirement, not the task outcome or an acceptance criterion that does not ask for it. Never create, edit or run a Requirement Test.',
+].join('\n');
+
+/** For requirements Review has to find itself, or when the Tests could not be read. */
+const FIND_REQUIREMENT_TESTS =
+  'Where `tests` is not listed for a requirement, look for its Tests with `unified_search` and `workItemTypes: ["TEST"]`, and read what each one checks. A Test\'s own list of checked items decides whether it checks the requirement. If you cannot establish whether a Test exists, say so in the evidence and judge the row on the behavior alone; do not report a Test as missing. If only a choice to go without Tests could not be read, a missing Test still counts, and the evidence says the choice could not be read.';
+
+const buildRequirementTestRules = (
+  requirementTests: ReviewRequirementTests | undefined,
+  hasUnlistedRequirements: boolean,
+): string => {
+  const { failures = [], unreadableTests = [] } = requirementTests ?? {};
+  const lines = ['### Requirement Tests', REQUIREMENT_TEST_RULES];
+
+  if (failures.length > 0) {
+    lines.push('', ...failures);
+  }
+  if (failures.length > 0 || hasUnlistedRequirements) {
+    lines.push('', FIND_REQUIREMENT_TESTS);
+  }
+  if (unreadableTests.length > 0) {
+    lines.push(
+      '',
+      `What these Tests check could not be read: ${unreadableTests.join(', ')}. Read them before reporting a Test as missing.`,
+    );
+  }
+
+  return lines.join('\n');
+};
 
 const NO_REQUIREMENT_ROWS = 'Save `assessment.featureRequirements` as an empty array.';
 
 /** The cited requirements to check one by one, or why none are listed. */
 const buildFulfilledRequirementsSection = (
   fulfilled: ReviewFulfilledRequirements | undefined,
+  requirementTests: ReviewRequirementTests | undefined,
 ): string => {
   const heading = '## Feature Requirements This Task Fulfills';
 
@@ -68,7 +110,7 @@ const buildFulfilledRequirementsSection = (
   }
 
   if (fulfilled.status === 'unavailable') {
-    return `${heading}\nThe platform could not list the requirements that name the originating task \`${fulfilled.taskId}\` in fulfilledBy (${fulfilled.cause}). Read the governing Features yourself and save one \`assessment.featureRequirements\` row for each requirement you find that names it there. Say in the reply that the list could not be loaded, so these rows may be incomplete.\n\n${REQUIREMENT_ROW_RULES}`;
+    return `${heading}\nThe platform could not list the requirements that name the originating task \`${fulfilled.taskId}\` in fulfilledBy (${fulfilled.cause}). Read the governing Features yourself and save one \`assessment.featureRequirements\` row for each requirement you find that names it there. Say in the reply that the list could not be loaded, so these rows may be incomplete.\n\n${REQUIREMENT_ROW_RULES}\n\n${buildRequirementTestRules(requirementTests, true)}`;
   }
 
   const sections = [heading];
@@ -84,6 +126,7 @@ const buildFulfilledRequirementsSection = (
       ),
       designedBy: requirement.designedBy,
       contracts: requirement.contracts,
+      ...requirementTests?.byRequirementId[requirement.id],
     }));
     sections.push(
       `These current requirements name the originating task \`${fulfilled.taskId}\` in fulfilledBy, including any on Features outside its parent chain. After the task outcome and acceptance criteria, check each one and save exactly one \`assessment.featureRequirements\` row for it, copying featureId, featureName, requirementId and requirement exactly.`,
@@ -109,6 +152,11 @@ const buildFulfilledRequirementsSection = (
           `- ${JSON.stringify(featureName)} (\`${featureId}\`): ${reason}`,
       ),
     );
+  }
+
+  const hasUnreadableFeatures = fulfilled.unreadableFeatures.length > 0;
+  if (fulfilled.requirements.length > 0 || hasUnreadableFeatures) {
+    sections.push('', buildRequirementTestRules(requirementTests, hasUnreadableFeatures));
   }
 
   return sections.join('\n');
@@ -297,7 +345,9 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     ].join('\n'),
   );
 
-  sections.push(`\n${buildFulfilledRequirementsSection(input.fulfilledRequirements)}`);
+  sections.push(
+    `\n${buildFulfilledRequirementsSection(input.fulfilledRequirements, input.requirementTests)}`,
+  );
 
   sections.push('\n## Findings and Questions');
   sections.push(
@@ -361,7 +411,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push(
     [
       '- Do not edit code, tests, configuration or project artifacts, apply fixes, or commit. This includes shell commands, auto-fix checks and indirect mutations.',
-      '- Do not create or edit tasks, Features, design docs or proposals through the platform.',
+      '- Do not create or edit tasks, Tests, Features, design docs or proposals through the platform.',
       ...(input.sessionId
         ? [
             '- Hints are the only exception: correct or delete them as described under Hint Review. They are agent-editable notes, not project artifacts.',

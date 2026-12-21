@@ -40,6 +40,12 @@ export interface ProposalContext {
    * treats the absence of content fields as "no content change".
    */
   changedFields: readonly string[];
+  /**
+   * The proposal sets, rewords or removes a requirement's Tests-not-wanted
+   * choice. That choice is a person's, so an agent's proposal always waits for
+   * one, whatever the project's rules say.
+   */
+  changesTestsNotWanted?: boolean;
 }
 
 export interface EntityMatch {
@@ -202,10 +208,10 @@ function resolveApprovalConfig(
   proposal: ProposalContext,
   projectPolicy: ProjectApprovalPolicy,
 ): ApprovalConfig {
-  const resolvedThreshold = resolveRuleThreshold(
-    config.threshold,
-    projectPolicy,
-  );
+  const ruleThreshold = resolveRuleThreshold(config.threshold, projectPolicy);
+  const resolvedThreshold = needsPersonsChoice(proposal)
+    ? Math.max(ruleThreshold, 1)
+    : ruleThreshold;
   return {
     ...config,
     threshold:
@@ -217,6 +223,10 @@ function resolveApprovalConfig(
       proposal.source === 'user' &&
       proposal.eligibleProjectMemberIds.includes(proposal.authorId),
   };
+}
+
+function needsPersonsChoice(proposal: ProposalContext): boolean {
+  return proposal.source === 'agent' && proposal.changesTestsNotWanted === true;
 }
 
 function resolveRuleThreshold(
@@ -308,7 +318,10 @@ function evaluationForRule(
       source: rule.source,
       conditions: ruleConditions(rule),
       requirement: {
-        category: rule.config.threshold.policy,
+        category:
+          rule.config.threshold.policy === 'IMMEDIATE' && config.threshold > 0
+            ? 'FIXED_REQUIRED'
+            : rule.config.threshold.policy,
         requiredApprovals: config.threshold,
       },
       changedFields: [...proposal.changedFields],

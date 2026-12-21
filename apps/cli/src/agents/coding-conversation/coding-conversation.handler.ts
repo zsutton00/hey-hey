@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../requirement-tests/coding-session-tools';
 import { reportChangedFilesTool } from '../submission-tools/report-changed-files-tool';
 import type { AgenticSession } from '../../session/types';
 import type { LocalFreeFormPromptPayload } from '../../shared/agent-bridge-contract/index';
@@ -233,6 +234,7 @@ export const freeFormHandler = createCodingConversationHandler<
     requestAgentSessionServiceScopeTool,
     requestAgentSessionWorktreeAttachTool,
     submitCodingConversationReadinessTool,
+    ...requirementTestTools,
   ],
   buildStartingMessage(payload, ctx) {
     if (payload.userMessage) {
@@ -260,5 +262,6 @@ export const codingFreeformHandler =
       reportChangedFilesTool,
       requestAgentSessionServiceScopeTool,
       requestAgentSessionWorktreeAttachTool,
+      ...requirementTestTools,
     ],
   });

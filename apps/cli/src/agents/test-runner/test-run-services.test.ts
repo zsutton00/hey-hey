@@ -38,6 +38,9 @@ interface ProjectOptions {
   testUnreadable?: boolean;
   /** `web` has a recorded testing choice. */
   webTesting?: boolean;
+  /** Goal and assumptions written on the Test. */
+  goal?: string;
+  assumptions?: string;
 }
 
 /**
@@ -53,7 +56,13 @@ const respond = (input: Parameters<typeof fetch>[0], options: ProjectOptions) =>
     const wordingFingerprint =
       'sha256:' +
       createHash('sha256')
-        .update(JSON.stringify([steps, expectedOutcome]))
+        .update(
+          JSON.stringify([
+            steps,
+            expectedOutcome,
+            ...(options.assumptions ? [options.assumptions] : []),
+          ]),
+        )
         .digest('hex');
     return Response.json({
       data: { revision: 'r1', wordingFingerprint, changedItems: [], scriptState: 'NONE' },
@@ -101,6 +110,8 @@ const respond = (input: Parameters<typeof fetch>[0], options: ProjectOptions) =>
         updatedAt: '2026-12-10T00:00:00.000Z',
         isTestSuite: false,
         sections: [
+          { key: 'goal', materializedMarkdown: options.goal ?? null },
+          { key: 'assumptions', materializedMarkdown: options.assumptions ?? null },
           { key: 'steps', materializedMarkdown: steps },
           { key: 'expectedOutcome', materializedMarkdown: expectedOutcome },
           {
@@ -302,4 +313,16 @@ it("gives the runner a listed Service's testing choice with its date, even when 
 
   expect(prompt).toContain('not_yet (Runner not set up');
   expect(prompt).toContain('recorded 2026-11-01T00:00:00.000Z by Zac');
+});
+
+it('gives the runner what the Test assumes, and runs a Test that assumes nothing', async () => {
+  const assumptions = 'You are signed in, and the cart has one item.';
+  const goal = 'Show that an order gets a number.';
+  const withBoth = await (await testRunner())({ goal, assumptions });
+  expect(withBoth).toContain(JSON.stringify(assumptions));
+  expect(withBoth).toContain(JSON.stringify(goal));
+
+  const withNeither = await (await testRunner())();
+  expect(withNeither).toContain(JSON.stringify(expectedOutcome));
+  expect(withNeither).not.toContain('"assumptions":');
 });

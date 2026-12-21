@@ -343,7 +343,12 @@ export const testRunnerHandler = {
       const freshness = comparison.data.data;
       const steps = getSection('steps');
       const expectedOutcome = getSection('expectedOutcome');
-      const wording = [steps, expectedOutcome];
+      const goal = getSection('goal');
+      const assumptions = getSection('assumptions');
+      // Must match the API's testWordingFingerprint: the goal is never part of it.
+      const wording = assumptions.trim()
+        ? [steps, expectedOutcome, assumptions]
+        : [steps, expectedOutcome];
       const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(wording)).digest('hex');
       if (!freshness || digest !== freshness.wordingFingerprint) {
         throw new Error(
@@ -371,6 +376,8 @@ export const testRunnerHandler = {
         name: task.name,
         steps,
         expectedOutcome,
+        ...(goal.trim() ? { goal } : {}),
+        ...(assumptions.trim() ? { assumptions } : {}),
         requirements,
         linkedServiceIds: (task.serviceRelations ?? []).map(({ serviceId }) => serviceId),
         guidance: payload.testRun.guidance ?? null,
@@ -423,7 +430,7 @@ ${codingWorktreeAttachGuidance}
 
 ${
   newScript
-    ? `Write a permanent test script in the testing Service's normal test location, following the runner's conventions and the existing tests there, from the captured steps and expected outcome. Execute it once and inspect the output. Commit only the script on the run branch, including when its assertion fails. Include these Git trailers:
+    ? `Write a permanent test script in the testing Service's normal test location, following the runner's conventions and the existing tests there, from the captured assumptions, steps and expected outcome. Execute it once and inspect the output. Commit only the script on the run branch, including when its assertion fails. Include these Git trailers:
 Hey-Hey-Test: ${progress.test.testId}
 Hey-Hey-Test-Version: ${progress.test.testVersion}
 Hey-Hey-Script: <repository-relative path>
@@ -435,6 +442,10 @@ Verify that the committed tree contains the script at that path. Include the pat
 Use the runner only to execute the selected script. If committing or verifying fails, record the cause in failureReason. Preserve the Test and application code.
 
 Apply the run guidance when supplied. With no guidance, use the testing Service's existing setup as it is. Keep credentials and sensitive URL parameters out of reports and evidence links.
+
+## Assumptions
+
+When the Test captured below has \`assumptions\`, make sure each one is true before the first step, using the project's own setup and fixtures. A new script sets them up itself. They are not steps: never add them to the checklist. When one cannot be made true before any check runs, the result is Setup needed, naming that assumption.
 
 ## Recording results
 

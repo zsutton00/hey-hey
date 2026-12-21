@@ -46,8 +46,11 @@ export function legacyScriptMatchesWording(
   sourceVersion: string,
 ): boolean {
   const captured = Date.parse(sourceVersion);
-  return ['steps', 'expectedOutcome'].every((key) => {
-    const section = sections.find((row) => row.key === key);
-    return section !== undefined && section.updatedAt.getTime() <= captured;
-  });
+  const hasSourceWording = ['steps', 'expectedOutcome'].every((key) =>
+    sections.some((section) => section.key === key),
+  );
+  return (
+    hasSourceWording &&
+    sections.every((section) => section.updatedAt.getTime() <= captured)
+  );
 }

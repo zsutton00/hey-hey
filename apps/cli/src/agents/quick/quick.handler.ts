@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../requirement-tests/coding-session-tools';
 import type { AgenticSession } from '../../session/types';
 import { SessionRole, LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import type { LocalQuickPromptPayload } from '../../shared/agent-bridge-contract/index';
@@ -13,6 +14,7 @@ import {
   type UserLaunchablePromptTypeHandler,
 } from '../prompt-type-handler';
 import { changedFileReportingDuty } from '../completion-reconciliation/message-mapper';
+import { requirementTestsResponsibility } from '../prompts/knowledge-responsibilities';
 import { changedFileReportingPrompt } from '../completion-reconciliation/prompts/common';
 import { reportChangedFilesTool } from '../submission-tools/report-changed-files-tool';
 import { buildServicesContextBlock, codingRepositoryAuthorityGuidance } from '../prompts/common';
@@ -39,7 +41,7 @@ export const quickHandler: UserLaunchablePromptTypeHandler<LocalQuickPromptPaylo
   providerSessionCountsForContext: true,
   reports: [],
   ...changedFileReportingDuty,
-  submissionTools: [reportChangedFilesTool],
+  submissionTools: [reportChangedFilesTool, ...requirementTestTools],
 
   async prepare(
     run: AgenticSession,
@@ -79,6 +81,8 @@ export const quickHandler: UserLaunchablePromptTypeHandler<LocalQuickPromptPaylo
       'The canonical focal entity projection is supplied at provider startup. Treat it as the authoritative task context for this quick pass.',
       '',
       changedFileReportingPrompt,
+      '',
+      requirementTestsResponsibility,
     );
     return lines.join('\n');
   },

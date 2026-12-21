@@ -141,6 +141,26 @@ describe('evaluatePermissions', () => {
     });
   });
 
+  it('waits for a person when an agent suggests that Tests are not wanted, whatever the rules say', () => {
+    const immediatePolicy = {
+      requiredApprovals: 1,
+      rules: [],
+      fallback: {
+        requiresProposal: true,
+        threshold: { policy: 'IMMEDIATE' },
+        allowsProposerApproval: true,
+      },
+    } as const;
+    const threshold = (proposal: ProposalContext) =>
+      evaluatePermissions(FEATURE_NON_TOP, proposal, immediatePolicy).threshold;
+
+    expect(threshold({ ...agentCtx(), changesTestsNotWanted: true })).toBe(1);
+    expect(threshold(agentCtx())).toBe(AUTO_APPROVED);
+    expect(threshold({ ...userCtx(), changesTestsNotWanted: true })).toBe(
+      AUTO_APPROVED,
+    );
+  });
+
   it('rejects a resolved rule without provenance instead of inferring it from its threshold', () => {
     const policy = createDefaultProjectApprovalPolicy();
     const rule = policy.rules[0]!;

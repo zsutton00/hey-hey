@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  fireEvent,
+  render as renderBare,
+  screen,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FeatureUnavailableError } from "../../../data/collections/featureDocumentContent";
 import { TestRequirementCitationsSection } from "../TestRequirementCitationsSection";
@@ -10,6 +16,13 @@ const REQUIREMENT_ID = "33333333-3333-4333-8333-333333333333";
 const hookMocks = vi.hoisted(() => ({
   useFeatureDocumentContent: vi.fn(),
   retry: vi.fn(),
+  fetchWorkItemList: vi.fn(
+    async (
+      _client: unknown,
+      _scope: unknown,
+      _params: { taskIds: string[] },
+    ): Promise<unknown[]> => [],
+  ),
   useEntityNames: vi.fn(() => ({
     names: new Map<string, string>(),
     isLoading: false,
@@ -19,6 +32,15 @@ const hookMocks = vi.hoisted(() => ({
 
 vi.mock("../../../data/hooks/useEntityNames", () => ({
   useEntityNames: hookMocks.useEntityNames,
+}));
+
+vi.mock("@apollo/client/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@apollo/client/react")>()),
+  useApolloClient: () => ({}),
+}));
+
+vi.mock("../../../data/collections/workItemLists", () => ({
+  fetchWorkItemList: hookMocks.fetchWorkItemList,
 }));
 
 vi.mock("../../../data/hooks/useFeatureDocumentContent", () => ({
@@ -44,6 +66,15 @@ vi.mock("../MarkdownRenderer", () => ({
     <span data-testid="feature-link">{children}</span>
   ),
 }));
+
+const render = (ui: React.ReactElement) =>
+  renderBare(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={new QueryClient()}>
+        {children}
+      </QueryClientProvider>
+    ),
+  });
 
 const savedCitation = JSON.stringify({
   citations: [{ featureId: FEATURE_ID, requirementId: REQUIREMENT_ID }],
@@ -336,6 +367,40 @@ describe("TestRequirementCitationsSection checked items and snapshots", () => {
     expect(item).toHaveAttribute("data-part", "CONTENT");
     expect(item).toHaveTextContent(`@[task:${MOCKUP_ID}|Checkout screen]`);
     expect(document.body.textContent).not.toContain("sha256:");
+  });
+
+  it("shows a checked Diagram element by its name with its Diagram", async () => {
+    const ELEMENT_ID = "66666666-6666-4666-8666-666666666666";
+    const DIAGRAM_ID = "77777777-7777-4777-8777-777777777777";
+    const items = [
+      {
+        id: ELEMENT_ID,
+        name: "Filter store",
+        type: "DIAGRAM_ELEMENT",
+        parentTaskId: DIAGRAM_ID,
+      },
+      { id: DIAGRAM_ID, name: "Saving a filter", type: "DIAGRAM" },
+    ];
+    hookMocks.fetchWorkItemList.mockImplementation(
+      async (_client, _scope, { taskIds }) =>
+        items.filter(({ id }) => taskIds.includes(id)),
+    );
+    hookMocks.useEntityNames.mockReturnValue({
+      names: new Map([[`TASK:${ELEMENT_ID}`, "Filter store"]]),
+      isLoading: false,
+      error: null,
+    });
+    showEntry(
+      { status: "loading" },
+      JSON.stringify({ citations: [{ itemId: ELEMENT_ID, part: "CONTENT" }] }),
+    );
+
+    expect(
+      await screen.findByTestId("test-checked-item-diagram"),
+    ).toHaveTextContent(`@[task:${DIAGRAM_ID}|Saving a filter]`);
+    expect(screen.getByTestId("test-checked-item")).toHaveTextContent(
+      `@[task:${ELEMENT_ID}|Filter store]`,
+    );
   });
 
   it("keeps every other entry and its snapshot when a requirement is removed", () => {

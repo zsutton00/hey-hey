@@ -20,17 +20,12 @@ import {
   type RequirementTestSetupPayload,
   type RequirementTestSetupRecording,
   type RequirementTestSetupRun,
-  type SystemMessageData,
 } from "../../../api";
-import { useConversationMessages } from "../../../data/hooks/useConversationMessages";
 import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
 import { getErrorMessage } from "../../../utils/errorUtils";
 import { ConversationCard } from "../../Conversation/Card/ConversationCard";
-import type {
-  FieldComponentContext,
-  FieldComponentProps,
-  FieldConfig,
-} from "./types";
+import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
+import type { FieldComponentProps, FieldConfig } from "./types";
 
 const choices = [
   {
@@ -50,37 +45,6 @@ interface RequirementTestSetupFieldProps extends Omit<
   "config"
 > {
   config: FieldConfig & { payload: RequirementTestSetupPayload };
-}
-
-/**
- * The CLI posts a new copy of the card whenever its state changes, so only the newest copy of a
- * request is the one to answer.
- */
-function useIsSupersededCopy(
-  {
-    organizationId,
-    projectId,
-    conversationId,
-    messageId,
-  }: FieldComponentContext,
-  requestId: string,
-) {
-  const { orderedData } = useConversationMessages(
-    organizationId,
-    projectId,
-    conversationId,
-  );
-  const newest = orderedData
-    .filter((message) =>
-      (message.data as SystemMessageData | undefined)?.uiElements?.some(
-        (element) =>
-          element.type === "requirement_test_setup" &&
-          (element.payload as RequirementTestSetupPayload).requestId ===
-            requestId,
-      ),
-    )
-    .at(-1);
-  return newest !== undefined && newest.id !== messageId;
 }
 
 /** A card asked again carries a new token, so it starts over with no pending answer. */
@@ -112,7 +76,12 @@ function TestSetupCard({
   const [awaitingChoice, setAwaitingChoice] = useState<string>();
   const [recordingAction, setRecordingAction] = useState<string>();
   const [error, setError] = useState<string>();
-  const superseded = useIsSupersededCopy(context, payload.requestId);
+  // The CLI posts a new copy of the card whenever its state changes.
+  const superseded = useIsSupersededCardCopy(
+    context,
+    "requirement_test_setup",
+    payload.requestId,
+  );
 
   const { answer, run, testedService, recording } = payload;
   const serviceName = testedService.name;

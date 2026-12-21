@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../../requirement-tests/coding-session-tools';
 import { describe, expect, it, vi } from 'vitest';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
 import type { AgenticSession } from '../../../session/types';
@@ -57,6 +58,7 @@ describe('implementHandler', () => {
       'report_changed_files',
       'request_agent_session_service_scope',
       'request_agent_session_worktree_attach',
+      ...requirementTestTools.map((tool) => tool.name),
     ]);
   });
 

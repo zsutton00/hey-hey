@@ -1,3 +1,4 @@
+import { TESTS_CARD_REQUEST_PREFIX } from '../agents/requirement-tests/tests-card';
 import { TEST_SETUP_REQUEST_PREFIX } from '../agents/test-setup/test-setup';
 import { TOOL_QUESTION_PREFIX } from './tool-question';
 import type { QuestionAcceptance, QuestionAnswerInput } from './pending-question-store';
@@ -395,6 +396,9 @@ export class RunRegistry {
     }
     if (input.requestId.startsWith(TOOL_QUESTION_PREFIX)) {
       return run.toolQuestion.accept(run, input);
+    }
+    if (input.requestId.startsWith(TESTS_CARD_REQUEST_PREFIX)) {
+      return run.requirementTests.card.accept(input);
     }
     const runner = run.runner;
     if (!runner?.submitQuestionAnswer) {

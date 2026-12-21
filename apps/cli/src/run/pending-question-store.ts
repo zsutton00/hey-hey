@@ -8,7 +8,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod/v4';
 import { writeJsonFileAtomic } from '../agent-runtime/credentials/storage/fileUtils';
@@ -126,9 +126,41 @@ export class PendingQuestionStore {
 
   constructor(private readonly dataDirectory: () => string = resolveBaseDir) {}
 
+  private directory(): string {
+    return join(this.dataDirectory(), 'pending-questions');
+  }
+
   private pathFor(requestId: string): string {
     const key = createHash('sha256').update(requestId).digest('hex');
-    return join(this.dataDirectory(), 'pending-questions', `${key}.json`);
+    return join(this.directory(), `${key}.json`);
+  }
+
+  /** Every question a Run has asked. A file that cannot be read is returned apart, with why. */
+  async readForRun(runId: string): Promise<{
+    questions: PendingQuestion[];
+    unreadable: { file: string; reason: string }[];
+  }> {
+    const files = await readdir(this.directory()).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    });
+
+    const questions: PendingQuestion[] = [];
+    const unreadable: { file: string; reason: string }[] = [];
+    for (const file of files.filter((name) => name.endsWith('.json'))) {
+      try {
+        const body = await readFile(join(this.directory(), file), 'utf8');
+        const question = pendingQuestion.parse(JSON.parse(body));
+        if (question.runId === runId) {
+          questions.push(question);
+        }
+      } catch (error) {
+        unreadable.push({ file, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { questions, unreadable };
   }
 
   async read(requestId: string): Promise<PendingQuestion | null> {

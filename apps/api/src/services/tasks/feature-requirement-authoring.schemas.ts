@@ -71,10 +71,17 @@ const featureRequirementContractCitationPatchSchema = citePatchSchema(
   featureRequirementContractCitationSchema,
 );
 
+const featureRequirementTestsNotWantedSchema = z
+  .object({ reason: z.string().trim().min(1).max(2000).optional() })
+  .strict();
+
 export const featureRequirementInputSchema = z
   .object({
     statement: z.string().describe('Requirement statement'),
     group: featureRequirementGroupSchema.optional(),
+    testsNotWanted: featureRequirementTestsNotWantedSchema
+      .optional()
+      .describe('Suggest that this requirement wants no Tests'),
     designedBy: z
       .array(featureRequirementDesignCitationSchema)
       .optional()
@@ -107,6 +114,10 @@ export const featureRequirementUpdateOperationSchema = z
       .nullable()
       .optional()
       .describe('Omit to keep; null clears'),
+    testsNotWanted: featureRequirementTestsNotWantedSchema
+      .nullable()
+      .optional()
+      .describe('Suggest no Tests. Omit to keep; null removes the choice'),
     designedBy: featureRequirementDesignCitationPatchSchema.optional(),
     fulfilledBy: featureRequirementFulfillmentCitationPatchSchema.optional(),
     contracts: featureRequirementContractCitationPatchSchema.optional(),
