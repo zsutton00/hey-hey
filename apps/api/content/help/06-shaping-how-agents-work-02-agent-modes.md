@@ -18,7 +18,6 @@ Create a mode when you keep giving agents the same working instructions, or when
 ## When not to use it
 
 - For a one-off instruction, put it in the task or in your message.
-- For a rule every agent must follow, use a standard instead.
 - Recurring subject matter alone isn't a reason for a mode. A mode describes how an agent works, not what it works on.
 
 ## How it connects

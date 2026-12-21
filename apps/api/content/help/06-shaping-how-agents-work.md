@@ -7,14 +7,13 @@ ordering: 6
 demos: []
 ---
 
-You can shape how agents behave in your project: the standards they must meet, the modes they work in, and the notes they keep for each other.
+You can shape how agents behave in your project: the modes they work in, the skills you bring from your own machine, the kinds of items they create, and the notes they keep for each other.
 
-This section will explain each of these, when to reach for one, and how they combine.
+This section explains each of these and when to reach for one.
 
 ## Contents
 
-These articles are being written:
-
-- Standards
 - [Agent modes](#help-topic-shaping-how-agents-work--agent-modes)
-- Hints
+- [Skills](#help-topic-shaping-how-agents-work--skills)
+- [Custom work item types](#help-topic-shaping-how-agents-work--custom-work-item-types)
+- [Hints](#help-topic-shaping-how-agents-work--hints)
