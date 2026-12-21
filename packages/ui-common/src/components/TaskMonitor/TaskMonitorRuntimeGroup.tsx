@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import type { TaskMonitorRuntimeSelection } from "../../api";
 import { RuntimeModelSelector } from "../AgentSession/RuntimeModelSelector";
 import type { RuntimeModelCatalogSource } from "../AgentSession/useRuntimeModelCatalog";
-import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
+import {
+  normalizeFastMode,
+  rememberTaskMonitorRuntime,
+} from "./taskMonitorRuntimeSelection";
 
 /** The provider a coordinator launches on when the monitor has no saved runtime. */
 const LAUNCH_DEFAULT_PROVIDER = "claude";
@@ -39,11 +42,14 @@ const describe = (value: TaskMonitorRuntimeSelection): string =>
 
 /**
  * A labelled provider/model/effort group for a monitor-level runtime. Reusable by any
- * monitor-owned runtime setting; it never writes browser selection memory.
+ * monitor-owned runtime setting. The monitor's saved value is always what it shows;
+ * a choice the user saves is also remembered under `memorySurfaceId` so the next
+ * new monitor can start from it.
  */
 export function TaskMonitorRuntimeGroup({
   label,
   testId,
+  memorySurfaceId,
   defaultLabel,
   onClear,
   value,
@@ -56,6 +62,8 @@ export function TaskMonitorRuntimeGroup({
 }: {
   label: string;
   testId: string;
+  /** Browser memory this picker owns; written only after a user's choice is saved. */
+  memorySurfaceId: string;
   /** What runs when nothing is saved, shown read-only. */
   defaultLabel: string;
   /** When given, an editable saved value can be cleared back to the default. */
@@ -127,6 +135,7 @@ export function TaskMonitorRuntimeGroup({
         const pending = pendingRef.current;
         pendingRef.current = null;
         await onSave(pending);
+        rememberTaskMonitorRuntime(memorySurfaceId, pending);
       }
     } catch (error) {
       pendingRef.current = null;

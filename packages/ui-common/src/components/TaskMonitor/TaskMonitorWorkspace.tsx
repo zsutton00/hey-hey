@@ -51,6 +51,11 @@ import type { WorkItemExecutionStateResult } from "../../data/hooks/useWorkItemE
 import { AgentConversationView } from "../AgentSession";
 import { MachinePicker } from "../AgentSession/MachinePicker";
 import {
+  TASK_MONITOR_COORDINATOR_SURFACE_ID,
+  TASK_MONITOR_REVIEW_SURFACE_ID,
+} from "../AgentSession/surfaceSelectionMemory";
+import { rememberedTaskMonitorRuntime } from "./taskMonitorRuntimeSelection";
+import {
   buildAgentInput,
   buildUserMessageData,
 } from "../AgentSession/runtime/hooks/directTriggerInput";
@@ -817,6 +822,7 @@ export const TaskMonitorWorkspace = ({
             <TaskMonitorRuntimeGroup
               label="Runs on"
               testId="task-monitor-coordinator-runtime"
+              memorySurfaceId={TASK_MONITOR_COORDINATOR_SURFACE_ID}
               visibleRuntimeFields={coordinatorFields}
               value={definition.coordinatorRuntime ?? null}
               catalogSource={catalogSource}
@@ -892,16 +898,28 @@ export const TaskMonitorWorkspace = ({
                 value={definition.launchPolicy.terminalSupervision.mode}
                 disabled={!editableSetup || isSavingLaunchConfiguration}
                 onChange={(mode) => {
-                  const { reviewRuntime, ...terminalSupervision } =
-                    definition.launchPolicy.terminalSupervision;
+                  const {
+                    reviewRuntime: savedReviewRuntime,
+                    ...terminalSupervision
+                  } = definition.launchPolicy.terminalSupervision;
+                  // A Review runtime applies only to required Review, so leaving it
+                  // drops the choice. Turning Review on with none saved starts from
+                  // the user's last Review choice.
+                  const reviewRuntime =
+                    mode === TaskMonitorReviewMode.RequireReview
+                      ? (savedReviewRuntime ??
+                        (showReviewerRuntime
+                          ? rememberedTaskMonitorRuntime(
+                              TASK_MONITOR_REVIEW_SURFACE_ID,
+                              selectedMachineId,
+                            )
+                          : null))
+                      : null;
                   saveLaunchPolicy({
                     ...definition.launchPolicy,
-                    // A Review runtime applies only to required Review, so leaving it drops the choice.
-                    terminalSupervision:
-                      mode === TaskMonitorReviewMode.RequireReview &&
-                      reviewRuntime
-                        ? { ...terminalSupervision, mode, reviewRuntime }
-                        : { ...terminalSupervision, mode },
+                    terminalSupervision: reviewRuntime
+                      ? { ...terminalSupervision, mode, reviewRuntime }
+                      : { ...terminalSupervision, mode },
                   });
                 }}
               />
@@ -913,6 +931,7 @@ export const TaskMonitorWorkspace = ({
                 <TaskMonitorRuntimeGroup
                   label="Reviewer runs on"
                   testId="task-monitor-review-runtime"
+                  memorySurfaceId={TASK_MONITOR_REVIEW_SURFACE_ID}
                   visibleRuntimeFields={reviewerFields}
                   value={
                     definition.launchPolicy.terminalSupervision.reviewRuntime ??

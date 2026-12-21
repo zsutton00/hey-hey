@@ -26,8 +26,11 @@ import {
   buildDefaultSurfaceSelection,
   readSurfaceSelection,
   reconcileSurfaceSelection,
+  TASK_MONITOR_COORDINATOR_SURFACE_ID,
   TASK_MONITOR_SETUP_SURFACE_ID,
 } from "../AgentSession/surfaceSelectionMemory";
+import { monitorHasCoordinatorRuntimeSettings } from "@hey-hey/contracts/monitor-kind-policy";
+import { rememberedTaskMonitorRuntime } from "../TaskMonitor/taskMonitorRuntimeSelection";
 import {
   monitorKindByKey,
   TASK_MONITOR_TYPE_KEY,
@@ -270,6 +273,14 @@ export const usePlanStageTaskMonitorSetup = ({
           "The runtime model catalog has no reasoning effort for the selected provider and model.",
       };
     }
+    // A new monitor starts on what the user last chose for the monitor itself,
+    // where this kind lets them choose it.
+    const coordinatorRuntime = monitorHasCoordinatorRuntimeSettings(taskKind)
+      ? rememberedTaskMonitorRuntime(
+          TASK_MONITOR_COORDINATOR_SURFACE_ID,
+          machineId,
+        )
+      : null;
     const result = composePlanStageTaskMonitorSetup({
       organizationId,
       projectId,
@@ -300,6 +311,7 @@ export const usePlanStageTaskMonitorSetup = ({
           : {}),
         terminalSupervision: { mode: TaskMonitorReviewMode.AgentDecides },
       },
+      coordinatorRuntime,
       preparedByAgentSessionId,
     });
     if (result.ok) return { status: "ready", draft: result.draft };
@@ -312,6 +324,7 @@ export const usePlanStageTaskMonitorSetup = ({
     catalogState,
     error,
     hasRequiredContext,
+    machineId,
     organizationId,
     preparedAt,
     preparedByAgentSessionId,

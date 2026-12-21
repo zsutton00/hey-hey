@@ -4,13 +4,12 @@ import type { TaskMonitorExecutionNodeLaunchConfiguration } from "../../api";
 import { PROVIDER_LABELS } from "../../utils/providerLabels";
 import { EFFORT_LABELS } from "../AgentSession/ModelSelector";
 import { LAUNCH_METHOD_LABELS } from "./TaskMonitorLaunchMethodOptions";
-import { supportsFastMode } from "../AgentSession/capabilityCatalog";
-import {
-  TASK_MONITOR_SETUP_SURFACE_ID,
-  writeSurfaceSelection,
-} from "../AgentSession/surfaceSelectionMemory";
+import { TASK_MONITOR_SETUP_SURFACE_ID } from "../AgentSession/surfaceSelectionMemory";
 import { TaskMonitorLaunchConfigurationFields } from "./TaskMonitorLaunchConfigurationFields";
-import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
+import {
+  normalizeFastMode,
+  rememberTaskMonitorRuntime,
+} from "./taskMonitorRuntimeSelection";
 import { useMonitorKind } from "./useMonitorKind";
 import { monitorRuntimeFields } from "./taskMonitorSetupFields";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
@@ -76,14 +75,7 @@ export function TaskMonitorLaunchConfigurationEditor({
       while (pendingLaunchConfigurationRef.current) {
         const pending = pendingLaunchConfigurationRef.current;
         pendingLaunchConfigurationRef.current = null;
-        writeSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID, {
-          provider: pending.provider,
-          model: pending.model,
-          reasoningEffort: pending.reasoningEffort,
-          ...(supportsFastMode(pending.provider, pending.model)
-            ? { fastMode: pending.fastMode ?? false }
-            : {}),
-        });
+        rememberTaskMonitorRuntime(TASK_MONITOR_SETUP_SURFACE_ID, pending);
         await onSaveLaunchConfiguration(node.taskId, pending);
       }
     } catch (error) {

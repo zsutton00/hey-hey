@@ -119,6 +119,7 @@ const compose = (
     launchPolicy: {
       terminalSupervision: { mode: "AGENT_DECIDES" },
     },
+    coordinatorRuntime: null,
     preparedAt: "2026-07-14T01:02:03.000Z",
     preparedByAgentSessionId: "session-1",
   });

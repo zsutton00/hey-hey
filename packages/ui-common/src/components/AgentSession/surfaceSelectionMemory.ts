@@ -54,6 +54,20 @@ export const CODING_SETUP_SURFACE_ID = "coding-setup";
 export const TASK_MONITOR_SETUP_SURFACE_ID = "task-monitor-setup";
 
 /**
+ * Stable memory id for what the Task Monitor itself runs on. Written when the
+ * user changes the monitor's "Runs on" picker; read only when a new monitor is
+ * first composed.
+ */
+export const TASK_MONITOR_COORDINATOR_SURFACE_ID = "task-monitor-coordinator";
+
+/**
+ * Stable memory id for what a Task Monitor's required Review runs on. Written
+ * when the user changes the "Reviewer runs on" picker; read only to fill a
+ * monitor's Review runtime that has never been saved.
+ */
+export const TASK_MONITOR_REVIEW_SURFACE_ID = "task-monitor-review";
+
+/**
  * Stable per-surface id for code-review followup actions. FollowupActionModal
  * writes the review sub-agent choice here so Review remembers its own triple.
  */

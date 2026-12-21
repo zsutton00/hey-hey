@@ -3,6 +3,7 @@ import {
   type TaskMonitorExecutionDefinition,
   type TaskMonitorExecutionNodeLaunchConfiguration,
   type TaskMonitorLaunchPolicy,
+  type TaskMonitorRuntimeSelection,
 } from "../../api";
 import type {
   CanonicalPlanStageSource,
@@ -26,6 +27,8 @@ export interface PlanStageTaskMonitorSetupInput extends CanonicalPlanStageSource
   preparedAt: string;
   launchConfiguration: TaskMonitorExecutionNodeLaunchConfiguration;
   launchPolicy: TaskMonitorLaunchPolicy;
+  /** What the monitor itself runs on; null leaves it on the launch default. */
+  coordinatorRuntime: TaskMonitorRuntimeSelection | null;
   preparedByAgentSessionId?: string;
 }
 
@@ -215,6 +218,9 @@ export const composePlanStageTaskMonitorSetup = (
           launchConfiguration: input.launchConfiguration,
         })),
         launchPolicy: input.launchPolicy,
+        ...(input.coordinatorRuntime
+          ? { coordinatorRuntime: input.coordinatorRuntime }
+          : {}),
         cursor: 0,
       },
     },

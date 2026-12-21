@@ -16,6 +16,7 @@ import {
   setCapabilityCatalogForTests,
 } from "../AgentSession/capabilityCatalog";
 import {
+  TASK_MONITOR_COORDINATOR_SURFACE_ID,
   TASK_MONITOR_SETUP_SURFACE_ID,
   writeSurfaceSelection,
 } from "../AgentSession/surfaceSelectionMemory";
@@ -290,6 +291,50 @@ describe("usePlanStageTaskMonitorSetup", () => {
       ).toBe(expectedFastMode);
     },
   );
+
+  it("starts a new monitor on the runtime last chosen for the monitor itself", () => {
+    writeSurfaceSelection(TASK_MONITOR_COORDINATOR_SURFACE_ID, {
+      provider: "codex",
+      model: "gpt-5.6-sol",
+      reasoningEffort: "high",
+      fastMode: true,
+    });
+
+    const { result } = renderHook(() =>
+      usePlanStageTaskMonitorSetup({
+        organizationId,
+        projectId,
+        planId,
+        stageId,
+      }),
+    );
+
+    expect(result.current.setup?.definition.coordinatorRuntime).toEqual({
+      provider: "codex",
+      model: "gpt-5.6-sol",
+      reasoningEffort: "high",
+      fastMode: true,
+    });
+    // The tasks keep their own remembered setup.
+    expect(
+      result.current.setup?.definition.executionPlan[0]?.launchConfiguration,
+    ).toMatchObject({ reasoningEffort: "medium", fastMode: false });
+  });
+
+  it("leaves the monitor on its launch default with no remembered monitor runtime", () => {
+    const { result } = renderHook(() =>
+      usePlanStageTaskMonitorSetup({
+        organizationId,
+        projectId,
+        planId,
+        stageId,
+      }),
+    );
+
+    expect(result.current.setup?.definition).not.toHaveProperty(
+      "coordinatorRuntime",
+    );
+  });
 
   it("omits stale Fast mode intent for an unsupported selection", () => {
     writeSurfaceSelection(TASK_MONITOR_SETUP_SURFACE_ID, {
