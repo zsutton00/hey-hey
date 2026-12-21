@@ -159,6 +159,7 @@ describe('ProposalApprovalService', () => {
     insertAcceptedDefinitionInTransaction: jest.Mock;
     getAcceptedCustomDefinitionInTransaction: jest.Mock;
     updateAcceptedDefinitionInTransaction: jest.Mock;
+    assertNotCanonicallyRetiredInTransaction: jest.Mock;
     archiveAcceptedDefinitionInTransaction: jest.Mock;
     materializeTemplateDefinition: jest.Mock;
     assertCustomDefinitionDeletableInTransaction: jest.Mock;
@@ -349,6 +350,7 @@ describe('ProposalApprovalService', () => {
       insertAcceptedDefinitionInTransaction: jest.fn(),
       getAcceptedCustomDefinitionInTransaction: jest.fn(),
       updateAcceptedDefinitionInTransaction: jest.fn(),
+      assertNotCanonicallyRetiredInTransaction: jest.fn(),
       archiveAcceptedDefinitionInTransaction: jest.fn(),
       materializeTemplateDefinition: jest.fn(),
       assertCustomDefinitionDeletableInTransaction: jest

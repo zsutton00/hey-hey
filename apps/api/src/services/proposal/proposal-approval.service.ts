@@ -3867,6 +3867,7 @@ export class ProposalApprovalService {
           projectId,
           proposal.targetEntityId,
           options.reservedTargetEntityId,
+          proposal.id,
         );
       default:
         // The CREATE-enactable target types above are now exhaustive, so this
@@ -4303,7 +4304,8 @@ export class ProposalApprovalService {
     organizationId: OrganizationId,
     projectId: ProjectId,
     targetEntityId: string,
-    reservedTargetEntityId?: string,
+    reservedTargetEntityId: string | undefined,
+    proposalId: string,
   ): Promise<EnactResult> {
     const isGroupedReservedCreate =
       reservedTargetEntityId !== undefined &&
@@ -4315,6 +4317,12 @@ export class ProposalApprovalService {
         projectId,
         organizationId,
       });
+      await this.workItemTypeRegistry.assertNotCanonicallyRetiredInTransaction(
+        tx as Prisma.TransactionClient,
+        targetEntityId,
+        projectId,
+        proposalId,
+      );
       const { runPostCommit } =
         await this.workItemTypeLifecycle.restoreInTransaction(
           tx as Prisma.TransactionClient,
@@ -4472,6 +4480,12 @@ export class ProposalApprovalService {
             ],
           };
         }
+        await this.workItemTypeRegistry.assertNotCanonicallyRetiredInTransaction(
+          tx as Prisma.TransactionClient,
+          targetEntityId,
+          projectId,
+          proposal.id,
+        );
         const lifecycleRow =
           await this.workItemTypeLifecycle.resolveInTransaction(
             tx as Prisma.TransactionClient,

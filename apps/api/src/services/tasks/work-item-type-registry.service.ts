@@ -625,6 +625,12 @@ export class WorkItemTypeRegistryService
     const nextProjectSummaries = new Map<string, WorkItemTypeSummaryDto[]>();
 
     const canonicalKeys = new Set(templates.map((row) => row.typeKey));
+    // Built-in types retired for every project: still readable, never active.
+    const retiredKeys = new Set(
+      templates
+        .filter((row) => row.lifecycleStatus === 'archived')
+        .map((row) => row.typeKey),
+    );
     const rowsByProject = new Map<string, WorkItemType[]>();
     for (const row of rows) {
       const projectRows = rowsByProject.get(row.projectId) ?? [];
@@ -666,13 +672,16 @@ export class WorkItemTypeRegistryService
         rules.set(template.typeKey, deriveRules(definition));
         nextProjectRules.set(project.id, rules);
         const activity = nextProjectActivity.get(project.id) ?? new Map();
-        activity.set(template.typeKey, 'active');
+        const retired = retiredKeys.has(template.typeKey);
+        activity.set(template.typeKey, retired ? 'archived' : 'active');
         nextProjectActivity.set(project.id, activity);
         const summaries = nextProjectSummaries.get(project.id) ?? [];
         summaries.push({
           id: template.id,
           definition,
-          status: WorkItemTypeLifecycleStatus.Active,
+          status: retired
+            ? WorkItemTypeLifecycleStatus.Archived
+            : WorkItemTypeLifecycleStatus.Active,
           projectId: project.id as ProjectId,
           effectiveSource: WorkItemTypeEffectiveSource.Canonical,
         });
@@ -693,7 +702,8 @@ export class WorkItemTypeRegistryService
         );
         const activity =
           nextProjectActivity.get(row.projectId) ?? new Map<string, string>();
-        activity.set(row.typeKey, row.lifecycleStatus);
+        const retired = retiredKeys.has(row.typeKey);
+        activity.set(row.typeKey, retired ? 'archived' : row.lifecycleStatus);
         nextProjectActivity.set(row.projectId, activity);
         const rulesMap =
           nextProjectRules.get(row.projectId) ??
@@ -711,6 +721,7 @@ export class WorkItemTypeRegistryService
           canonicalKeys.has(row.typeKey)
             ? WorkItemTypeEffectiveSource.CanonicalOverride
             : WorkItemTypeEffectiveSource.ProjectCustom,
+          retired,
         );
         if (prior >= 0) summaries[prior] = summary;
         else summaries.push(summary);
@@ -808,7 +819,8 @@ export class WorkItemTypeRegistryService
       const activity = projectActivity.get(projectId) ?? new Map();
       for (const [typeKey, rules] of rulesByType) {
         const graph = rules.graph;
-        if (!graph) continue;
+        // An archived owner's expansions are never used for new work.
+        if (!graph || activity.get(typeKey) !== 'active') continue;
 
         const keys = new Set<string>();
         for (const expansion of graph.readExpansions ?? []) {
@@ -1040,6 +1052,32 @@ export class WorkItemTypeRegistryService
         await this.publishConfigChanged(organizationId, typeKey, projectId);
       },
     };
+  }
+
+  /**
+   * Reject any change that would make a built-in type active again in a
+   * project after the catalog retired it for every project.
+   */
+  async assertNotCanonicallyRetiredInTransaction(
+    tx: Prisma.TransactionClient,
+    typeKey: string,
+    projectId: string,
+    proposalId: string,
+  ): Promise<void> {
+    const canonical = await tx.workItemTypeTemplate.findUnique({
+      where: { typeKey },
+      select: { lifecycleStatus: true },
+    });
+    if (canonical?.lifecycleStatus !== 'archived') {
+      return;
+    }
+    this.logger.warn(
+      `Rejected change to work-item type '${typeKey}': retired for all projects ` +
+        `(project ${projectId}, proposal ${proposalId}).`,
+    );
+    throw new BadRequestException(
+      `Work-item type '${typeKey}' is retired for all projects and cannot be customized or restored.`,
+    );
   }
 
   /** Archive an accepted custom type and invalidate registry snapshots post-commit. */
@@ -1571,12 +1609,13 @@ export class WorkItemTypeRegistryService
     row: WorkItemType,
     definition: WorkItemTypeDefinitionDto,
     effectiveSource: WorkItemTypeEffectiveSource,
+    retiredCanonically = false,
   ): WorkItemTypeSummaryDto {
     return {
       id: row.id,
       definition,
       status:
-        row.lifecycleStatus === 'active'
+        row.lifecycleStatus === 'active' && !retiredCanonically
           ? WorkItemTypeLifecycleStatus.Active
           : WorkItemTypeLifecycleStatus.Archived,
       projectId: row.projectId as ProjectId,

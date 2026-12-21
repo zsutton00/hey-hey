@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { WorkItemTypeDefinitionDto } from '@hey-hey/contracts/api/models';
+import {
+  WorkItemTypeLifecycleStatus,
+  type WorkItemTypeDefinitionDto,
+} from '@hey-hey/contracts/api/models';
 import type { CreateProposalRequestDto } from '@hey-hey/contracts/api/models';
 import {
   startInMemoryPostgres,
@@ -154,8 +157,9 @@ describe('agent work-item type edits keep every setting', () => {
   }
 
   it('proposes and applies a guidance-only change to every shipped type with all other settings intact', async () => {
+    // Types retired for every project (Workflow, Workflow Step) are not editable.
     const typeKeys = registry
-      .getDefinitions(projectId)
+      .getDefinitions(projectId, WorkItemTypeLifecycleStatus.Active)
       .map(({ definition }) => definition.key);
     const shipped = new Map<string, WorkItemTypeDefinitionDto>();
 
