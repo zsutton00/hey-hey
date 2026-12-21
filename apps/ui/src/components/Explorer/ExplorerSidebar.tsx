@@ -867,7 +867,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       {hasProjectContext ? (
         <Box
           sx={{
-            flexGrow: 1,
+            // Basis 0 so a long list yields its space to the account menu.
+            flex: "1 1 0",
+            minHeight: 0,
             overflow: "auto",
             px: 1,
             pt: 0.5,
@@ -925,7 +927,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           data-testid="organization-projects"
           sx={{
             visibility: isFullHeightMenu ? "hidden" : undefined,
-            flexGrow: 1,
+            // Basis 0 so a long list yields its space to the account menu.
+            flex: "1 1 0",
+            minHeight: 0,
             overflow: "auto",
             px: 1,
             pt: 0.5,
@@ -1145,16 +1149,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                   Account
                 </Typography>
-                <Button
+                <IconButton
                   aria-label="Close menu"
-                  variant="outlined"
-                  color="inherit"
                   size="small"
-                  startIcon={<CloseIcon />}
                   onClick={handleUserMenuDismiss}
                 >
-                  {t("common.close", "Close")}
-                </Button>
+                  <CloseIcon fontSize="small" />
+                </IconButton>
               </Box>
             )}
             <Collapse
