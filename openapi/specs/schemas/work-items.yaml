@@ -67,9 +67,10 @@ ImageSectionContent:
   additionalProperties: false
   description: >
     Inline image stored in a schema-backed JSON section. The server checks that
-    `data` is valid base64, that the decoded bytes match `mimeType`, and that
-    they are at most 1,000,000 bytes. Images are stored exactly as supplied;
-    they are not compressed or resized. An absent section means no image.
+    `data` is valid base64, that the decoded bytes match `mimeType`, and, on
+    hosted Hey Hey only, that they are at most 1,000,000 bytes (a local install
+    accepts up to 50,000,000). Images are stored exactly as supplied; the server
+    does not compress or resize them. An absent section means no image.
   required:
     - mimeType
     - data
@@ -84,8 +85,53 @@ ImageSectionContent:
       type: string
       format: byte
       minLength: 1
-      maxLength: 1333336
-      description: Standard padded base64 encoding of the image bytes (at most 1,000,000 decoded bytes).
+      description: Standard padded base64 encoding of the image bytes.
+    resizedFrom:
+      type: object
+      additionalProperties: false
+      description: >
+        The supplied file's type and size when it was shrunk to fit. Kept on a
+        proposal so review can say the image was resized; never stored on the item.
+      required:
+        - mimeType
+        - bytes
+      properties:
+        mimeType:
+          type: string
+          enum:
+            - image/png
+            - image/jpeg
+            - image/webp
+        bytes:
+          type: integer
+          minimum: 1
+
+ImageSectionFileReference:
+  type: object
+  additionalProperties: false
+  description: >
+    What an agent sends as image section content. The CLI reads the named image
+    and replaces this with ImageSectionContent before the proposal leaves the
+    machine; the API never receives it.
+  required:
+    - imageFile
+  properties:
+    imageFile:
+      $ref: "#/ImageFileSource"
+
+ImageFileSource:
+  type: object
+  additionalProperties: false
+  description: Exactly one of an absolute file path or a file attached to the current Run.
+  minProperties: 1
+  maxProperties: 1
+  properties:
+    path:
+      type: string
+      minLength: 1
+    attachmentId:
+      type: string
+      format: uuid
 
 ProjectModeFiles:
   type: object

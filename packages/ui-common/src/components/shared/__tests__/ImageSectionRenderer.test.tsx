@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ImageUploadPolicyContext } from "../../../contexts/ImageUploadPolicyContext";
 import { ImageSectionRenderer } from "../ImageSectionRenderer";
 import {
   IMAGE_SECTION_MAX_BYTES,
@@ -352,5 +354,66 @@ describe("ImageSectionRenderer", () => {
     );
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
     expect(screen.queryByText(PNG_BASE64)).toBeNull();
+  });
+});
+
+describe("an install that keeps images at full size", () => {
+  const onChange = vi.fn();
+
+  const Editor = () => {
+    const [content, setContent] = useState("");
+    return (
+      <ImageUploadPolicyContext.Provider
+        value={{
+          oversize: "reject",
+          maxBytes: 6_000_000,
+          hint: "Images are kept at full size.",
+        }}
+      >
+        <ImageSectionRenderer
+          content={content}
+          label="Screenshot"
+          onChange={(next) => {
+            onChange(next);
+            setContent(next);
+          }}
+        />
+      </ImageUploadPolicyContext.Provider>
+    );
+  };
+
+  const upload = (bytes: number) => {
+    const content = new Uint8Array(bytes).fill(1);
+    content.set(SIGNATURES["image/png"]);
+    fireEvent.change(screen.getByTestId("image-section-file-input"), {
+      target: { files: [file(content, "image/png")] },
+    });
+    return content;
+  };
+
+  afterEach(() => onChange.mockClear());
+
+  it("emits a large image byte for byte and says it is large", async () => {
+    render(<Editor />);
+
+    const bytes = upload(5_000_000);
+
+    expect(
+      await screen.findByTestId("image-section-large", {}, { timeout: 10_000 }),
+    ).toHaveTextContent("Large image (5.0 MB)");
+    const stored = JSON.parse(onChange.mock.calls[0][0]);
+    // Compared as a boolean so a failure never prints megabytes of base64.
+    expect(stored.data === Buffer.from(bytes).toString("base64")).toBe(true);
+  });
+
+  it("refuses an image over the ceiling", async () => {
+    render(<Editor />);
+
+    upload(6_100_000);
+
+    expect(
+      await screen.findByTestId("image-section-error", {}, { timeout: 10_000 }),
+    ).toHaveTextContent("This image is 6.1 MB. Choose one up to 6.0 MB.");
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

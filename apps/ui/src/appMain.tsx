@@ -7,6 +7,7 @@ import { I18nextProvider } from "react-i18next";
 
 import "./index.css";
 import App from "./App.tsx";
+import { DeploymentImageUploads } from "./localImageUploads";
 import { rememberSignIn } from "./pages/Landing/signInMemory";
 
 // Registered before the app renders, so the first session restore is seen.
@@ -21,7 +22,9 @@ async function bootstrap() {
     <StrictMode>
       <I18nextProvider i18n={i18n}>
         <ThemeProvider>
-          <App />
+          <DeploymentImageUploads>
+            <App />
+          </DeploymentImageUploads>
         </ThemeProvider>
       </I18nextProvider>
     </StrictMode>,

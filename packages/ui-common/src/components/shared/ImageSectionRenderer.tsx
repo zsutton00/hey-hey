@@ -10,10 +10,19 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ImageUploadPolicyContext } from "../../contexts/ImageUploadPolicyContext";
 import {
   IMAGE_SECTION_ACCEPT,
+  describeImageResize,
   describeImageShrink,
+  describeLargeImage,
   encodeImageFile,
   imageSectionDataUrl,
   readImageSection,
@@ -112,6 +121,11 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
   const value = useMemo(() => readImageSection(content), [content]);
   const src =
     value.status === "valid" ? imageSectionDataUrl(value.image) : undefined;
+  const resizeNotice =
+    value.status === "valid" ? describeImageResize(value.image) : undefined;
+  const largeNotice =
+    value.status === "valid" ? describeLargeImage(value.image) : undefined;
+  const uploadPolicy = useContext(ImageUploadPolicyContext);
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string>();
   const [shrinkNotice, setShrinkNotice] = useState<string>();
@@ -123,7 +137,7 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
       if (!file || !onChange) return;
       setShrinkNotice(undefined);
       setEncoding(true);
-      const encoded = await encodeImageFile(file).finally(() =>
+      const encoded = await encodeImageFile(file, uploadPolicy).finally(() =>
         setEncoding(false),
       );
       if (encoded.status === "error") {
@@ -137,7 +151,7 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
       );
       onChange(serializeImageSection(encoded.image));
     },
-    [onChange],
+    [onChange, uploadPolicy],
   );
 
   const editable = Boolean(onChange) && !disabled && !encoding;
@@ -149,7 +163,27 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
         image.
       </Alert>
     ) : src ? (
-      <ImagePreview src={src} label={label} />
+      <Stack spacing={0.5} alignItems="flex-start">
+        <ImagePreview src={src} label={label} />
+        {largeNotice && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="image-section-large"
+          >
+            {largeNotice}
+          </Typography>
+        )}
+        {resizeNotice && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="image-section-resized"
+          >
+            {resizeNotice}
+          </Typography>
+        )}
+      </Stack>
     ) : onChange ? null : (
       <Typography variant="body2" color="text.secondary">
         {emptyText}
@@ -202,8 +236,7 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
         >
           <Stack spacing={1} alignItems="center">
             <Typography variant="body2" color="text.secondary">
-              Drag a PNG, JPEG, or WebP image here. Images over 1 MB are shrunk
-              to fit.
+              Drag a PNG, JPEG, or WebP image here. {uploadPolicy.hint}
             </Typography>
             <Button
               variant="outlined"

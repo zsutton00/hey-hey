@@ -4,12 +4,16 @@ import {
   type ImageSectionContent,
   type WorkItemTypeSectionDefinition,
 } from "../../api";
+import {
+  HOSTED_IMAGE_UPLOAD_POLICY,
+  type ImageUploadPolicy,
+} from "../../contexts/ImageUploadPolicyContext";
 import { logger } from "../../utils/logger";
 
 export const IMAGE_SECTION_SCHEMA_REF =
   "#/components/schemas/ImageSectionContent";
 
-/** Decoded-byte ceiling enforced by the server for ImageSectionContent. */
+/** Hosted ceiling: uploads are shrunk to it, and larger stored images are called out. */
 export const IMAGE_SECTION_MAX_BYTES = 1_000_000;
 
 const SUPPORTED_MIME_TYPES: readonly string[] = Object.values(
@@ -48,7 +52,7 @@ export const readImageSection = (content: unknown): ImageSectionValue => {
     }
   }
   if (typeof value !== "object" || value === null) return { status: "invalid" };
-  const { mimeType, data } = value as Record<string, unknown>;
+  const { mimeType, data, resizedFrom } = value as Partial<ImageSectionContent>;
   if (
     typeof mimeType !== "string" ||
     !SUPPORTED_MIME_TYPES.includes(mimeType) ||
@@ -59,7 +63,7 @@ export const readImageSection = (content: unknown): ImageSectionValue => {
   }
   return {
     status: "valid",
-    image: { mimeType: mimeType as ImageSectionContent["mimeType"], data },
+    image: { mimeType, data, ...(resizedFrom ? { resizedFrom } : {}) },
   };
 };
 
@@ -273,12 +277,13 @@ const shrinkImage = async (
 
 /**
  * Encodes a local file into the generated mimeType/data payload. Files within
- * the limit are stored exactly as supplied; larger ones are shrunk in the
- * browser. These checks give actionable feedback before save; server
+ * the policy's limit are stored exactly as supplied; larger ones are shrunk in
+ * the browser or refused, as the policy says. These checks give actionable feedback before save; server
  * validation remains authoritative and never resizes.
  */
 export const encodeImageFile = async (
   file: Blob & { name?: string },
+  { oversize, maxBytes }: ImageUploadPolicy = HOSTED_IMAGE_UPLOAD_POLICY,
 ): Promise<ImageFileEncoding> => {
   const bytes = await readBytes(file);
   const mimeType = sniffMimeType(bytes);
@@ -294,8 +299,14 @@ export const encodeImageFile = async (
       message: `File is labelled ${file.type} but its contents are ${mimeType}. Re-export the image and try again.`,
     };
   }
-  if (bytes.length > IMAGE_SECTION_MAX_BYTES) {
-    return shrinkImage(file, mimeType);
+  if (bytes.length > maxBytes) {
+    if (oversize === "shrink") {
+      return shrinkImage(file, mimeType);
+    }
+    return {
+      status: "error",
+      message: `This image is ${formatBytes(bytes.length)}. Choose one up to ${formatBytes(maxBytes)}.`,
+    };
   }
   return {
     status: "ok",
@@ -315,6 +326,29 @@ const FORMAT_NAMES: Record<string, string> = {
   [PNG]: "PNG",
   [JPEG]: "JPEG",
   [WEBP]: "WebP",
+};
+
+const decodedLength = (data: string): number =>
+  (data.length / 4) * 3 -
+  (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+
+/** "Resized from 2.1 MB PNG to 840 KB WebP", for an image shrunk before it was proposed. */
+export const describeImageResize = ({
+  mimeType,
+  data,
+  resizedFrom,
+}: ImageSectionContent): string | undefined =>
+  resizedFrom &&
+  `Resized from ${formatBytes(resizedFrom.bytes)} ${FORMAT_NAMES[resizedFrom.mimeType]} to ${formatBytes(decodedLength(data))} ${FORMAT_NAMES[mimeType]}`;
+
+/** "Large image (5.0 MB)", for a stored image kept at full size. */
+export const describeLargeImage = ({
+  data,
+}: ImageSectionContent): string | undefined => {
+  const bytes = decodedLength(data);
+  return bytes > IMAGE_SECTION_MAX_BYTES
+    ? `Large image (${formatBytes(bytes)})`
+    : undefined;
 };
 
 /** "Shrunk from 3.2 MB PNG to 840 KB WebP" */

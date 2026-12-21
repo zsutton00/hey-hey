@@ -169,6 +169,12 @@ export const FEATURE_REQUIREMENT_CONCISION_GUIDANCE = [
   'Keep each requirement as concise as possible. Make its first sentence a self-contained summary of the promised behavior, and keep further detail only where it changes what is delivered. Cite the owning task, design doc or Contract instead of restating its content. Split a requirement that bundles several independent rules into separate requirements, or move the detail to the fulfilling task.',
 ].join('\n');
 
+export const FEATURE_REQUIREMENT_VISUALS_GUIDANCE = [
+  '## Visuals in requirements',
+  '',
+  'Prefer a brief outcome citing a Mockup or Diagram in `designedBy` over describing what it shows. Offer one when showing is much simpler; if declined, write the detail. Behavior the visual does not show stays written.',
+].join('\n');
+
 export const FEATURE_SPLIT_CUE_GUIDANCE = [
   '## Oversized features',
   '',
@@ -638,6 +644,7 @@ function buildWorkItemGuidanceBody(
       ? [
           FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE[mode],
           FEATURE_REQUIREMENT_CONCISION_GUIDANCE,
+          FEATURE_REQUIREMENT_VISUALS_GUIDANCE,
           FEATURE_SPLIT_CUE_GUIDANCE,
         ].flatMap((block) =>
           cfg.writingStandards[mode].includes(block) ? [] : ['', block],
@@ -1053,9 +1060,12 @@ export const TOOL_GUIDANCE = {
         '  definition-owned size profiles, and keep item content as the single editable authority.',
         '  An image section is available to every project: declare it as `kind: json`',
         '  with `schemaRef: #/components/schemas/ImageSectionContent`. It holds one',
-        '  PNG, JPEG or WebP image of up to 1,000,000 bytes stored in the item, and an',
-        '  item may have no image. Propose the section on the type; people upload the',
-        '  image itself in the editor, where larger files are shrunk to fit.',
+        '  PNG, JPEG or WebP image stored in the item, and an item may have no image.',
+        '  Propose the section on the type; people upload the image itself in the',
+        '  editor, or an agent fills it on an item by sending the section content',
+        '  `{ "imageFile": { "path": "/absolute/file.png" } }` (or `attachmentId` for a',
+        '  file attached to the session). Hosted Hey Hey shrinks uploads over 1,000,000 bytes to fit; a local',
+        '  install keeps them as supplied.',
         '- **Scalar policy:** choose `requiredScalars` and `forbiddenScalars` only',
         '  from the closed `WorkItemTypeScalarField` vocabulary. A scalar in',
         '  neither list is optional; do not invent scalar keys or a per-section',

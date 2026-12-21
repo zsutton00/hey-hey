@@ -1,14 +1,13 @@
 import type { ImageSectionContent } from '@hey-hey/contracts/api/models';
+import { imageSizeLimits } from './image-size-limits';
 
 export const IMAGE_SECTION_CONTENT_SCHEMA_REF =
   '#/components/schemas/ImageSectionContent';
 
-export const IMAGE_SECTION_MAX_DECODED_BYTES = 1_000_000;
-
 type ImageMimeType = ImageSectionContent['mimeType'];
 
-const BASE64_PATTERN =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// Paired with a length check. A grouped pattern is a risk on multi-megabyte strings.
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
 
 const matchesSignature: Record<ImageMimeType, (bytes: Buffer) => boolean> = {
   'image/png': (bytes) =>
@@ -28,6 +27,30 @@ const matchesSignature: Record<ImageMimeType, (bytes: Buffer) => boolean> = {
 
 function isImageMimeType(value: unknown): value is ImageMimeType {
   return typeof value === 'string' && Object.hasOwn(matchesSignature, value);
+}
+
+function isResizedFrom(
+  value: unknown,
+): value is NonNullable<ImageSectionContent['resizedFrom']> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.keys(value).length === 2 &&
+    'mimeType' in value &&
+    isImageMimeType(value.mimeType) &&
+    'bytes' in value &&
+    Number.isInteger(value.bytes) &&
+    Number(value.bytes) > 0
+  );
+}
+
+/**
+ * The form an image section is stored in: without `resizedFrom`, which only a
+ * proposal keeps. Any other content is returned as it is.
+ */
+export function storedImageContent<T>(content: T): T | string {
+  const validation = validateImageSectionContent(content);
+  return validation.success ? validation.canonicalContent : content;
 }
 
 /**
@@ -53,7 +76,7 @@ export function validateImageSectionContent(
 
   const record = value as Record<string, unknown>;
   const extraKeys = Object.keys(record).filter(
-    (key) => key !== 'mimeType' && key !== 'data',
+    (key) => key !== 'mimeType' && key !== 'data' && key !== 'resizedFrom',
   );
   if (extraKeys.length > 0) {
     return {
@@ -62,7 +85,13 @@ export function validateImageSectionContent(
     };
   }
 
-  const { mimeType, data } = record;
+  const { mimeType, data, resizedFrom } = record;
+  if (resizedFrom !== undefined && !isResizedFrom(resizedFrom)) {
+    return {
+      success: false,
+      message: 'resizedFrom: expected an image mimeType and a byte count',
+    };
+  }
   if (!isImageMimeType(mimeType)) {
     return {
       success: false,
@@ -73,21 +102,22 @@ export function validateImageSectionContent(
     return { success: false, message: 'data: must be a non-empty string' };
   }
   // Reject on encoded length first so oversized payloads are never decoded.
-  if (data.length > Math.ceil(IMAGE_SECTION_MAX_DECODED_BYTES / 3) * 4) {
+  const { maxImageBytes } = imageSizeLimits();
+  if (data.length > Math.ceil(maxImageBytes / 3) * 4) {
     return {
       success: false,
-      message: `data: image exceeds ${IMAGE_SECTION_MAX_DECODED_BYTES} bytes`,
+      message: `data: image exceeds ${maxImageBytes} bytes`,
     };
   }
-  if (!BASE64_PATTERN.test(data)) {
+  if (data.length % 4 !== 0 || !BASE64_PATTERN.test(data)) {
     return { success: false, message: 'data: must be valid padded base64' };
   }
 
   const bytes = Buffer.from(data, 'base64');
-  if (bytes.length > IMAGE_SECTION_MAX_DECODED_BYTES) {
+  if (bytes.length > maxImageBytes) {
     return {
       success: false,
-      message: `data: image exceeds ${IMAGE_SECTION_MAX_DECODED_BYTES} bytes`,
+      message: `data: image exceeds ${maxImageBytes} bytes`,
     };
   }
   if (!matchesSignature[mimeType](bytes)) {
