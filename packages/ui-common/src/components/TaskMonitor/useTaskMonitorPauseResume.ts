@@ -3,14 +3,16 @@ import {
   SubmitTaskMonitorCommandResponseDtoStatusEnum,
   TaskMonitorPauseCommandCauseEnum,
   TaskMonitorResumeCommandCauseEnum,
+  TaskMonitorStopCommandCauseEnum,
   type SubmitTaskMonitorCommandResponseDto,
   type TaskMonitorPauseCommand,
   type TaskMonitorResumeCommand,
+  type TaskMonitorStopCommand,
 } from "../../api";
 import { useSubmitTaskMonitorCommand } from "../../data/hooks";
 import type { SubmitTaskMonitorCommandVariables } from "../../data/hooks/useSubmitTaskMonitorCommand";
 
-export type TaskMonitorPauseResumeAction = "PAUSE" | "RESUME";
+export type TaskMonitorPauseResumeAction = "PAUSE" | "RESUME" | "STOP";
 
 export interface UseTaskMonitorPauseResumeOptions {
   organizationId: string;
@@ -26,14 +28,15 @@ export interface UseTaskMonitorPauseResumeResult {
   commandOutcome: SubmitTaskMonitorCommandResponseDto | null;
   pause: () => Promise<boolean>;
   resume: () => Promise<boolean>;
+  stop: () => Promise<boolean>;
 }
 
 const isCommandAcknowledgement = (
-  value: SubmitTaskMonitorCommandResponseDto
+  value: SubmitTaskMonitorCommandResponseDto,
 ): boolean =>
   typeof value.commandId === "string" &&
   Object.values(SubmitTaskMonitorCommandResponseDtoStatusEnum).includes(
-    value.status
+    value.status,
   );
 
 interface BuildPauseResumeCommandVariablesOptions {
@@ -52,6 +55,10 @@ const buildResumeCommand = (): TaskMonitorResumeCommand => ({
   cause: TaskMonitorResumeCommandCauseEnum.Resume,
 });
 
+const buildStopCommand = (): TaskMonitorStopCommand => ({
+  cause: TaskMonitorStopCommandCauseEnum.Stop,
+});
+
 const buildPauseResumeCommandVariables = ({
   action,
   organizationId,
@@ -59,25 +66,35 @@ const buildPauseResumeCommandVariables = ({
   monitorId,
   machineId,
 }: BuildPauseResumeCommandVariablesOptions): SubmitTaskMonitorCommandVariables => {
+  const target = { organizationId, projectId, monitorId };
   const requestId = crypto.randomUUID();
-  if (action === "PAUSE") {
-    return {
-      organizationId,
-      projectId,
-      monitorId,
-      request: { requestId, machineId, command: buildPauseCommand() },
-    };
+  switch (action) {
+    case "PAUSE":
+      return {
+        ...target,
+        request: { requestId, machineId, command: buildPauseCommand() },
+      };
+    case "RESUME":
+      return {
+        ...target,
+        request: { requestId, machineId, command: buildResumeCommand() },
+      };
+    case "STOP":
+      return {
+        ...target,
+        request: { requestId, machineId, command: buildStopCommand() },
+      };
   }
-  return {
-    organizationId,
-    projectId,
-    monitorId,
-    request: { requestId, machineId, command: buildResumeCommand() },
-  };
+};
+
+const ACTION_VERBS: Record<TaskMonitorPauseResumeAction, string> = {
+  PAUSE: "pausing",
+  RESUME: "resuming",
+  STOP: "stopping",
 };
 
 const actionVerb = (action: TaskMonitorPauseResumeAction): string =>
-  action === "PAUSE" ? "pausing" : "resuming";
+  ACTION_VERBS[action];
 
 export const useTaskMonitorPauseResume = ({
   organizationId,
@@ -106,8 +123,8 @@ export const useTaskMonitorPauseResume = ({
         if (!machineId) {
           throw new Error(
             `Select a connected, controller-authorized CLI machine before ${actionVerb(
-              action
-            )} the Task Monitor.`
+              action,
+            )} the Task Monitor.`,
           );
         }
         const outcome = await submitMonitorCommand.mutate(
@@ -117,11 +134,11 @@ export const useTaskMonitorPauseResume = ({
             projectId,
             monitorId,
             machineId,
-          })
+          }),
         );
         if (!isCommandAcknowledgement(outcome)) {
           throw new Error(
-            "The platform returned a malformed Task Monitor command acknowledgement."
+            "The platform returned a malformed Task Monitor command acknowledgement.",
           );
         }
 
@@ -141,7 +158,7 @@ export const useTaskMonitorPauseResume = ({
           setErrorMessage(
             error instanceof Error
               ? `The ${action} command was acknowledged, but canonical Task Monitor data could not be refreshed. ${error.message}`
-              : `The ${action} command was acknowledged, but canonical Task Monitor data could not be refreshed.`
+              : `The ${action} command was acknowledged, but canonical Task Monitor data could not be refreshed.`,
           );
           return false;
         }
@@ -149,7 +166,7 @@ export const useTaskMonitorPauseResume = ({
         setErrorMessage(
           error instanceof Error
             ? error.message
-            : `Task Monitor ${action} failed.`
+            : `Task Monitor ${action} failed.`,
         );
         return false;
       } finally {
@@ -164,11 +181,12 @@ export const useTaskMonitorPauseResume = ({
       projectId,
       reconcileProjection,
       submitMonitorCommand,
-    ]
+    ],
   );
 
   const pause = useCallback(() => submit("PAUSE"), [submit]);
   const resume = useCallback(() => submit("RESUME"), [submit]);
+  const stop = useCallback(() => submit("STOP"), [submit]);
 
-  return { pendingAction, errorMessage, commandOutcome, pause, resume };
+  return { pendingAction, errorMessage, commandOutcome, pause, resume, stop };
 };

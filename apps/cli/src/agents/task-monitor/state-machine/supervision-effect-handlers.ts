@@ -1,8 +1,6 @@
 import { matchesAppliedDecisionStatus } from '../task-monitor-coordination';
-import { z } from 'zod';
 import {
   AgentSessionStatus,
-  MachineEffectHttpMethod,
   TaskMonitorReviewMode,
   WorkStatus,
   type UpdateAgentSessionDto,
@@ -31,7 +29,6 @@ import {
   unsavedFollowUpRefusal,
   type TaskMonitorFollowUpCoverage,
 } from '../task-monitor-follow-up';
-import { MachineEffectProofSigner } from '../../../auth/machine-effect-proof';
 import type { RunStore } from '../../../run-store';
 import type { RunRegistry } from '../../../run/run-registry';
 import type { MessagePoster } from '../../../run/message-poster';
@@ -57,11 +54,8 @@ import type {
 } from './effects';
 import type { TaskMonitorMachineEffectOutcome } from './events';
 import { toExecutionPlan } from './monitor-effect-handlers';
+import { TaskMonitorGuidanceEffect } from './task-monitor-guidance-effect';
 import type { TaskMonitorKind } from '../kinds/task-monitor-kind';
-
-const guidanceEffectResponseSchema = z
-  .object({ data: z.object({ messageId: z.string().uuid() }).passthrough() })
-  .passthrough();
 
 export interface TaskMonitorSettledRunEvaluationEffectHandlerDependencies {
   readonly apiBaseUrl: string;
@@ -101,11 +95,17 @@ type TaskMonitorSupervisionEffect =
 /** Owns the canonical provider and platform calls made by settled-Run supervision. */
 class TaskMonitorSupervisionOwners {
   private readonly baseUrl: string;
+  private readonly guidanceEffect: TaskMonitorGuidanceEffect;
 
   public constructor(
     private readonly dependencies: TaskMonitorSettledRunEvaluationEffectHandlerDependencies,
   ) {
     this.baseUrl = dependencies.apiBaseUrl.replace(/\/$/u, '');
+    this.guidanceEffect = new TaskMonitorGuidanceEffect(
+      dependencies.apiBaseUrl,
+      dependencies.fetchImpl,
+      dependencies.keyPairStore,
+    );
   }
 
   /** The kind the monitor recorded, resolved from its project's effective definition. */
@@ -159,7 +159,7 @@ class TaskMonitorSupervisionOwners {
     });
   }
 
-  public async sendGuidance(
+  public sendGuidance(
     auth: PlatformAuth,
     effect: Pick<
       TaskMonitorSupervisionEffect,
@@ -169,45 +169,7 @@ class TaskMonitorSupervisionOwners {
     guidance: string,
     effectId: string,
   ): Promise<string> {
-    const machineId = await this.dependencies.keyPairStore.loadCurrentMachineId();
-    if (!machineId) {
-      throw new Error('Task Monitor guidance requires the current paired machine.');
-    }
-    if (!effect.authorityCommandId) {
-      throw new Error('Task Monitor guidance is missing its admitted START command identity.');
-    }
-    const route =
-      `/organizations/${encodeURIComponent(auth.organizationId)}` +
-      `/projects/${encodeURIComponent(auth.projectId)}` +
-      `/machines/${encodeURIComponent(machineId)}` +
-      `/task-monitors/${encodeURIComponent(effect.taskMonitorId)}` +
-      `/commands/${encodeURIComponent(effect.authorityCommandId)}` +
-      `/agent-sessions/${encodeURIComponent(effect.agentSessionId)}` +
-      `/conversations/${encodeURIComponent(conversationId)}/guidance-effects`;
-    const payload = { guidance } as const;
-    const signed = await new MachineEffectProofSigner(this.dependencies.keyPairStore).sign({
-      operationId: 'submitTaskMonitorGuidanceEffect',
-      method: MachineEffectHttpMethod.Post,
-      path: new URL(`${this.baseUrl}${route}`).pathname,
-      payload,
-      organizationId: auth.organizationId,
-      effectId,
-    });
-    const response = await this.dependencies.fetchImpl(`${this.baseUrl}${route}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${signed.machineCredential}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ ...payload, proof: signed.proof }),
-    });
-    if (!response.ok) {
-      throw new Error(
-        `Task Monitor guidance effect failed with status ${String(response.status)}.`,
-      );
-    }
-    const responseBody: unknown = await response.json();
-    return guidanceEffectResponseSchema.parse(responseBody).data.messageId;
+    return this.guidanceEffect.send(auth, effect, conversationId, guidance, effectId);
   }
 
   public async publishDecision(

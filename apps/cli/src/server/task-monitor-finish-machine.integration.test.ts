@@ -277,6 +277,7 @@ describe('Task Monitor durable finish machine', () => {
         owners.machineStore,
         owners.taskMonitorStateMachineInputAdapter,
         NOOP_LOGGER,
+        owners.monitorRuntime.taskMonitorMachineOwner.usageLimitWaits,
       );
       const settledTurn = {
         kind: 'settled_turn' as const,

@@ -53,6 +53,8 @@ import {
 import { TaskMonitorConversationInputEffectHandler } from './conversation-input-effect-handlers';
 import { TaskMonitorNodeServices } from '../kinds/task-monitor-node-services';
 import type { RepoMappingStore } from '../../../repo/index';
+import { UsageLimitWaitOwner } from '../usage-limit-wait-owner';
+import { TaskMonitorGuidanceEffect } from './task-monitor-guidance-effect';
 
 export type TaskMonitorEffectHandlers = Readonly<
   Record<
@@ -76,6 +78,8 @@ export interface TaskMonitorMachineOwnerDependencies {
   readonly fetchImpl: typeof fetch;
   readonly logger: ServerLogger;
   readonly taskMonitorLaunchFailureRuntime?: TaskMonitorLaunchFailureRuntime;
+  /** Where each monitor's usage-limit wait is saved, beside the machine store. */
+  readonly usageLimitWaitDirectory: string;
 }
 
 /** Owns the cohesive Task Monitor machine handler graph and its private leaves. */
@@ -87,8 +91,20 @@ export class TaskMonitorMachineOwner {
   public readonly reviewDeliveryEffectHandler: TaskMonitorReviewDeliveryEffectHandler;
   public readonly effectHandler: TaskMonitorMachineEffectHandler;
   public readonly effectHandlers: TaskMonitorEffectHandlers;
+  public readonly usageLimitWaits: UsageLimitWaitOwner;
 
   public constructor(private readonly dependencies: TaskMonitorMachineOwnerDependencies) {
+    this.usageLimitWaits = new UsageLimitWaitOwner({
+      directory: dependencies.usageLimitWaitDirectory,
+      agentService: dependencies.agentService,
+      authContext: dependencies.authContext,
+      guidanceEffect: new TaskMonitorGuidanceEffect(
+        dependencies.apiBaseUrl,
+        dependencies.fetchImpl,
+        dependencies.keyPairStore,
+      ),
+      logger: dependencies.logger.child({ component: 'task-monitor.usage-limit' }),
+    });
     this.runtime = new TaskMonitorStartRuntime({
       apiBaseUrl: dependencies.apiBaseUrl,
       fetchImpl: dependencies.fetchImpl,
@@ -315,6 +331,7 @@ export class TaskMonitorMachineOwner {
       websocket,
       this.dependencies.keyPairStore,
       this.dependencies.logger.child({ component: 'task-monitor.state' }),
+      this.usageLimitWaits,
     );
     return this.statePublication;
   }

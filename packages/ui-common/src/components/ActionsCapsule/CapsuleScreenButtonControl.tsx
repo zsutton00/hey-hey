@@ -44,6 +44,7 @@ export function CapsuleScreenButtonControl({
   const chipSize = gridCell ? GRID_ICON_CHIP_SIZE : CAPSULE_CHIP_SIZE;
   const statusColors = {
     running: theme.palette.info.main,
+    waiting: theme.palette.warning.main,
     paused: theme.palette.warning.main,
     "needs-you": theme.palette.warning.main,
     done: theme.palette.success.main,

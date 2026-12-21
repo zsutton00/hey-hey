@@ -109,11 +109,21 @@ TaskMonitorLifecycleAction:
     kind:
       type: string
       enum:
-        [INITIAL_START, PAUSED_CONTINUATION, RETRYABLE_RECOVERY, PAUSE, STOP]
+        [
+          INITIAL_START,
+          PAUSED_CONTINUATION,
+          RETRYABLE_RECOVERY,
+          USAGE_LIMIT_CONTINUATION,
+          PAUSE,
+          STOP,
+        ]
     command:
       type: string
       enum: [START, RESUME, PAUSE, STOP]
-  description: The owner advertises only currently admitted command mappings; clients retain Start/Pause presentation and use existing signed command admission.
+  description: >-
+    The owner advertises only currently admitted command mappings; clients retain Start/Pause
+    presentation and use existing signed command admission. USAGE_LIMIT_CONTINUATION (RESUME) is
+    offered while the monitor waits for a usage limit to reset and continues the session at once.
 
 TaskMonitorPendingJudgmentAnswer:
   type: object
@@ -261,7 +271,45 @@ TaskMonitorStateProjection:
       type: array
       items:
         $ref: "#/TaskMonitorNodeAction"
-  description: Complete replacement snapshot. Omitted failure means the owner has no current failure, and omitted pendingJudgment means it awaits no judgment; freshness updates never remove a retained failure.
+    usageLimitWait:
+      $ref: "#/TaskMonitorUsageLimitWait"
+  description: Complete replacement snapshot. Omitted usageLimitWait means the monitor is not waiting on a usage limit. Omitted failure means the owner has no current failure, and omitted pendingJudgment means it awaits no judgment; freshness updates never remove a retained failure.
+
+TaskMonitorUsageLimitWait:
+  type: object
+  additionalProperties: false
+  required: [status, provider, taskId, agentSessionId, stoppedAt]
+  properties:
+    status:
+      type: string
+      enum: [WAITING, PAUSED_NO_RESET_TIME]
+      description: >-
+        WAITING: the monitor continues the session at continueAt. PAUSED_NO_RESET_TIME: the
+        provider reported no reset time, so the monitor paused and continues only when resumed.
+        Neither is a failure.
+    provider:
+      type: string
+      enum: [claude, codex, opencode]
+      description: The provider whose usage limit stopped the session.
+    taskId:
+      type: string
+      format: uuid
+      description: The task whose session stopped on the limit.
+    agentSessionId:
+      type: string
+      format: uuid
+      description: The session the monitor continues; no new session is started.
+    stoppedAt:
+      type: string
+      format: date-time
+      description: When the session stopped on the limit.
+    continueAt:
+      type: string
+      format: date-time
+      description: When the monitor sends the session "please continue", from the provider's reported reset. Present only while WAITING.
+  description: >-
+    A node's session stopped on a provider usage limit. The node is not failed and its dependents
+    are not blocked; the monitor waits for the reset and continues the same session.
 
 TaskMonitorNodeAction:
   type: object

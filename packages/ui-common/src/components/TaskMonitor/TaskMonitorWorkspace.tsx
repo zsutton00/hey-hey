@@ -91,6 +91,7 @@ import { TaskMonitorResponsePresentationContext } from "./TaskMonitorResponsePre
 import { TaskMonitorReviewModeControl } from "./TaskMonitorReviewModeControl";
 import { TaskMonitorRuntimeGroup } from "./TaskMonitorRuntimeGroup";
 import { TaskMonitorStepsPane } from "./TaskMonitorStepsPane";
+import { TaskMonitorUsageLimitCard } from "./TaskMonitorUsageLimitCard";
 import {
   resolveTaskMonitorStartReadiness,
   type TaskMonitorStartReadiness,
@@ -100,8 +101,10 @@ import {
   NO_TASK_MONITOR_CHOICES,
   isCurrentExecution,
   resolveTaskMonitorWorkspaceState,
+  type TaskMonitorCommandInFlight,
   type TaskMonitorLifecycleCommand,
   type TaskMonitorPane,
+  type TaskMonitorUsageLimitCommand,
   type TaskMonitorWorkspaceChoices,
   type TaskMonitorWorkspaceState,
 } from "./taskMonitorWorkspaceState";
@@ -135,8 +138,8 @@ export interface TaskMonitorWorkspaceProps {
   excludedNodes: readonly TaskMonitorProjectedNode[];
   onSetTaskIncluded: (taskId: string, included: boolean) => Promise<void>;
   executionState: WorkItemExecutionStateResult;
-  /** A lifecycle command the container is submitting, if any. */
-  commandInFlight: TaskMonitorLifecycleCommand | null;
+  /** A command the container is submitting, if any. */
+  commandInFlight: TaskMonitorCommandInFlight | null;
   /** Start was accepted and the monitor has not reported starting yet. */
   startAccepted: boolean;
   operationalErrorMessage: string | null;
@@ -146,6 +149,10 @@ export interface TaskMonitorWorkspaceProps {
   onSelectMachine: (machineId: string) => void;
   /** Sends a lifecycle command; resolves whether it was accepted. */
   onCommand: (command: TaskMonitorLifecycleCommand) => Promise<boolean>;
+  /** Sends Continue now, Pause or Stop while a session waits out a usage limit. */
+  onUsageLimitCommand: (
+    command: TaskMonitorUsageLimitCommand,
+  ) => Promise<boolean>;
   isStartCatalogLoading: boolean;
   isSavingLaunchConfiguration: boolean;
   onSaveTestDecisions: React.ComponentProps<
@@ -275,7 +282,11 @@ function TaskMonitorStatusBanner({
           {paused ? " The monitor is also paused." : ""}
         </Alert>,
       );
-    } else if (paused) {
+    } else if (
+      paused &&
+      status.kind === "running" &&
+      status.usageLimitWait?.status !== "PAUSED_NO_RESET_TIME"
+    ) {
       notices.push(
         <Alert key="paused" severity="info" data-testid="task-monitor-paused">
           The monitor is paused.
@@ -372,6 +383,7 @@ export const TaskMonitorWorkspace = ({
   selectedMachineId: pickedMachineId,
   onSelectMachine,
   onCommand,
+  onUsageLimitCommand,
   isStartCatalogLoading,
   isSavingLaunchConfiguration,
   onSaveTestDecisions,
@@ -515,6 +527,14 @@ export const TaskMonitorWorkspace = ({
     resultsPane,
   });
   const { status, layoutKey } = state;
+  const usageLimitWait =
+    status.kind === "running" ? status.usageLimitWait : null;
+  const usageLimitDisabledReason =
+    bindingCommand !== null || commandInFlight !== null
+      ? "Waiting for the monitor to confirm the command."
+      : isCurrentExecution(executionState)
+        ? null
+        : "Updates from the monitor's machine are unavailable, so its controls are off until they return.";
   const setup = status.kind === "setup";
   const editableSetup = setup && !status.starting;
   const results = status.kind === "completed" || status.kind === "halted";
@@ -1149,6 +1169,22 @@ export const TaskMonitorWorkspace = ({
           )}
         </Stack>
         <TaskMonitorStatusBanner state={state} />
+        {status.kind === "running" && usageLimitWait ? (
+          <TaskMonitorUsageLimitCard
+            wait={usageLimitWait}
+            paused={status.paused}
+            taskLabel={taskLabel(nodes, usageLimitWait.taskId)}
+            disabledReason={usageLimitDisabledReason}
+            onCommand={(command) => {
+              // Resuming a paused monitor binds its coordinator like the header Resume.
+              if (command === "RESUME" && status.paused) {
+                runCommand("RESUME");
+                return;
+              }
+              void onUsageLimitCommand(command);
+            }}
+          />
+        ) : null}
         {coordinatorError || operationalErrorMessage ? (
           <Alert severity="error" data-testid="task-monitor-start-error">
             {coordinatorError ?? operationalErrorMessage}
@@ -1333,6 +1369,7 @@ export const TaskMonitorWorkspace = ({
                   projectId={projectId}
                   activeTaskId={activeTaskId}
                   waitingTaskId={state.waitingTaskId}
+                  usageLimitTaskId={usageLimitWait?.taskId ?? null}
                   selectedTaskId={choices.clickedTaskId}
                   onSelectTask={selectNode}
                   taskSetup={taskSetup}

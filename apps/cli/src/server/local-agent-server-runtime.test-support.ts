@@ -123,6 +123,7 @@ export const createTestLocalAgentServerRuntimeOwners = (
     agentOutputEvents,
   );
   const monitorRuntime = new MonitorApplicationRuntime({
+    dataDirectory: dataDir,
     apiBaseUrl: infrastructure.normalizedApiBaseUrl,
     apiRuntime: infrastructure.apiRuntime,
     authContext: infrastructure.platformAuthContext,
@@ -175,6 +176,7 @@ export const createTestLocalAgentServerRuntimeOwners = (
     agentOutputEvents,
     taskMonitorStateMachineInputAdapter,
     machineStore,
+    machineRuntime,
   );
   const platformRuntime = new PlatformApplicationRuntime({
     apiBaseUrl: infrastructure.normalizedApiBaseUrl,

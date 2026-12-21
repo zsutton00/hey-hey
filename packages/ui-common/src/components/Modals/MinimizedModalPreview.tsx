@@ -31,9 +31,11 @@ function copyFormValues(source: Element, clone: Element) {
     }
     if (field instanceof HTMLInputElement) {
       target.setAttribute("value", field.value);
-      field.checked
-        ? target.setAttribute("checked", "")
-        : target.removeAttribute("checked");
+      if (field.checked) {
+        target.setAttribute("checked", "");
+      } else {
+        target.removeAttribute("checked");
+      }
     }
   });
 }

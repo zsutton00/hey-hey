@@ -2619,6 +2619,10 @@ const taskMonitorMachine = setup({
           guard: 'matchesTaskMonitor',
           actions: 'storeGuidance',
         },
+        // The usage-limit wait lives beside the machine; accepting its change republishes the state.
+        USAGE_LIMIT_WAIT_CHANGED: { guard: 'matchesTaskMonitor' },
+        // Outside ACTIVE control the monitor is already paused or resuming by the user's choice.
+        USAGE_LIMIT_PAUSE: { guard: 'matchesTaskMonitor' },
         STOP: [
           {
             guard: and(['matchesTaskMonitor', 'hasMonitorHeldProviderRequest']),
@@ -2664,6 +2668,15 @@ const taskMonitorMachine = setup({
                     params: pausedStatusProjectionParameters,
                   },
                 },
+                // A usage limit with no known reset time pauses the monitor as a user's Pause would.
+                USAGE_LIMIT_PAUSE: {
+                  guard: 'matchesTaskMonitor',
+                  target: 'PAUSING',
+                  actions: {
+                    type: 'projectTaskMonitorControlStatus',
+                    params: pausedStatusProjectionParameters,
+                  },
+                },
               },
             },
             PAUSING: {
@@ -2686,6 +2699,18 @@ const taskMonitorMachine = setup({
                   target: 'RESUMING',
                   actions: [
                     'admitResumeCoordination',
+                    {
+                      type: 'projectTaskMonitorControlStatus',
+                      params: activeStatusProjectionParameters,
+                    },
+                  ],
+                },
+                // Continues without asking the coordinator to re-assess, as from PAUSED.
+                CONTINUE: {
+                  guard: 'matchesTaskMonitor',
+                  target: 'RESUMING',
+                  actions: [
+                    'clearCoordinationAdmission',
                     {
                       type: 'projectTaskMonitorControlStatus',
                       params: activeStatusProjectionParameters,

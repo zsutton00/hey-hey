@@ -286,6 +286,7 @@ const workspace = (
       selectedMachineId={machine.machineId}
       onSelectMachine={vi.fn()}
       onCommand={vi.fn().mockResolvedValue(true)}
+      onUsageLimitCommand={vi.fn().mockResolvedValue(true)}
       isSavingLaunchConfiguration={false}
       onSaveLaunchConfiguration={vi.fn()}
       onSaveCoordinatorRuntime={vi.fn()}

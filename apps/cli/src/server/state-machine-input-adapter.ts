@@ -33,6 +33,7 @@ import type {
 import { AddressedMachineAdmission } from '../state-machine';
 import type { CommittedEffect } from '../state-machine/types';
 import { NOOP_LOGGER, type ServerLogger } from './logger';
+import type { UsageLimitWaitOwner } from '../agents/task-monitor/usage-limit-wait-owner';
 
 export { AddressedMachineAdmission } from '../state-machine';
 
@@ -132,13 +133,38 @@ const deliveryUncertain = {
 
 /** Owns Task Monitor transport translation and acknowledgement mapping. */
 export class TaskMonitorStateMachineInputAdapter {
+  private usageLimitWaits: UsageLimitWaitOwner | null = null;
+
   public constructor(
     private readonly admission: TaskMonitorAddressedAdmission,
     private readonly logger: ServerLogger = NOOP_LOGGER,
     private readonly stateStore?: TaskMonitorStateStore,
   ) {}
 
+  /** Resume is answered by the usage-limit wait while a monitor waits on one. */
+  public connectUsageLimitWaits(waits: UsageLimitWaitOwner): void {
+    this.usageLimitWaits = waits;
+  }
+
   public async admit(input: MonitorCommandBody): Promise<MonitorCommandAcknowledgement> {
+    if (input.command.cause === 'RESUME' && this.usageLimitWaits) {
+      const resume = await this.usageLimitWaits.resume(input);
+      if (resume.kind === 'CONTINUING') {
+        this.logger.info('task_monitor.state_machine_input.usage_limit_resume', {
+          instanceId: input.target.workItemId,
+          commandId: input.commandId,
+        });
+        return { status: 'ADMITTED', commandId: input.commandId, replayed: false };
+      }
+      if (resume.kind === 'ADMIT_CONTINUE') {
+        return this.admitCommand(resume.command);
+      }
+    }
+
+    return this.admitCommand(input);
+  }
+
+  private async admitCommand(input: MonitorCommandBody): Promise<MonitorCommandAcknowledgement> {
     const identity = {
       machineType: input.target.workItemType,
       instanceId: input.target.workItemId,

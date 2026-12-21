@@ -62,6 +62,7 @@ const STATUS_PRESENTATION: Record<
   stopped,
   halted: stopped,
   paused: { Icon: PauseIcon, color: "text.secondary" },
+  waiting_usage_limit: { Icon: ScheduleIcon, color: "warning.main" },
   needs_feedback: waitingOnUser,
   awaiting_approval: waitingOnUser,
 };

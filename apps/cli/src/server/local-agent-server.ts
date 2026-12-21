@@ -388,6 +388,7 @@ export class LocalAgentServerBootstrap {
         agentOutputEvents,
         taskMonitorStateMachineInputAdapter,
         machineStore,
+        machineRuntime,
       );
       infrastructure.logger.debug('local.bootstrap.task_monitor_admission.started');
       await platformRuntime.start();

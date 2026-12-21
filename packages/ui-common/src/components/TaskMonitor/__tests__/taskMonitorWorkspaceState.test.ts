@@ -1,14 +1,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkStatus, type TaskMonitorStateProjection } from "../../../api";
 import type { WorkItemExecutionStateResult } from "../../../data/hooks/useWorkItemExecutionState";
 import {
   NO_TASK_MONITOR_CHOICES,
   resolveTaskMonitorWorkspaceState,
+  usageLimitContinueTime,
   type TaskMonitorWorkspaceInput,
   type TaskMonitorWorkspaceState,
 } from "../taskMonitorWorkspaceState";
+import { taskMonitorRowStatus } from "../taskMonitorRowSignal";
 import type { TaskMonitorProjectedNode } from "../useTaskMonitorProjection";
 import {
   createSession,
@@ -137,6 +139,7 @@ const running = (paused: boolean, extra: object = {}) => ({
   attention: null,
   failure: null,
   awaitingApproval: false,
+  usageLimitWait: null,
   ...extra,
 });
 
@@ -636,5 +639,86 @@ describe("resolveTaskMonitorWorkspaceState", () => {
 
     expect(seen(during).open).toEqual(["tasks"]);
     expect(seen(after).open).toEqual(["followUps"]);
+  });
+});
+
+describe("a session stopped on a provider usage limit", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const continueAt = "2026-11-29T15:40:00.000Z";
+  const usageLimitWait = {
+    taskId: secondTaskId,
+    agentSessionId: sessionId,
+    provider: "claude",
+    stoppedAt: "2026-11-29T14:02:00.000Z",
+  } as const;
+  const waiting: TaskMonitorStateProjection = {
+    ...reporting(captured.running),
+    usageLimitWait: { ...usageLimitWait, status: "WAITING", continueAt },
+    availableActions: [
+      ...captured.running.availableActions,
+      { kind: "USAGE_LIMIT_CONTINUATION", command: "RESUME" },
+    ],
+  };
+  const pausedWithoutReset: TaskMonitorStateProjection = {
+    ...reporting(captured.paused),
+    usageLimitWait: { ...usageLimitWait, status: "PAUSED_NO_RESET_TIME" },
+  };
+
+  it("waits with an amber capsule that says when the session continues, and nothing has failed", () => {
+    const state = resolveTaskMonitorWorkspaceState(
+      input({ execution: retained(waiting) }),
+    );
+
+    expect(state.status).toEqual(
+      running(false, { usageLimitWait: waiting.usageLimitWait }),
+    );
+    expect(state.lifecycle?.command).toBe("PAUSE");
+    expect(state.capsule).toMatchObject({
+      state: "waiting",
+      summary: expect.stringContaining(
+        `waiting for the Claude usage limit to reset. Continues at ${usageLimitContinueTime(continueAt)}.`,
+      ),
+    });
+    expect(taskMonitorRowStatus(waiting)).toBe("waiting_usage_limit");
+  });
+
+  it("names the day in the capsule when a weekly limit resets days away", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 21, 9, 0) });
+    const weeklyReset = new Date(2026, 11, 28, 15, 40).toISOString();
+    const state = resolveTaskMonitorWorkspaceState(
+      input({
+        execution: retained({
+          ...waiting,
+          usageLimitWait: {
+            ...usageLimitWait,
+            status: "WAITING",
+            continueAt: weeklyReset,
+          },
+        }),
+      }),
+    );
+
+    expect(state.capsule?.summary).toMatch(/Continues at .*\b28\b.*\b40\b/);
+  });
+
+  it("is paused, not failed, when the reset time is unknown", () => {
+    const state = resolveTaskMonitorWorkspaceState(
+      input({ execution: retained(pausedWithoutReset) }),
+    );
+
+    expect(state.status).toEqual(
+      running(true, { usageLimitWait: pausedWithoutReset.usageLimitWait }),
+    );
+    expect(state.lifecycle?.command).toBe("RESUME");
+    expect(state.capsule).toMatchObject({
+      state: "paused",
+      summary: expect.stringContaining(
+        "paused: Claude usage limit with no known reset time.",
+      ),
+    });
+    expect(taskMonitorRowStatus(pausedWithoutReset)).toBe("paused");
   });
 });

@@ -26,6 +26,8 @@ export interface TaskMonitorStepsPaneProps {
   activeTaskId: string | null;
   /** The task waiting on the user's judgment. */
   waitingTaskId: string | null;
+  /** The task whose session stopped on a provider usage limit. */
+  usageLimitTaskId: string | null;
   /** The task the user chose to look at. */
   selectedTaskId: string | null;
   onSelectTask: (taskId: string) => void;
@@ -53,6 +55,7 @@ export const TaskMonitorStepsPane = ({
   projectId,
   activeTaskId,
   waitingTaskId,
+  usageLimitTaskId,
   selectedTaskId,
   onSelectTask,
   taskSetup,
@@ -234,6 +237,20 @@ export const TaskMonitorStepsPane = ({
                   >
                     Waiting on your judgment
                   </Typography>
+                ) : null}
+                {node.taskId === usageLimitTaskId ? (
+                  <Chip
+                    size="small"
+                    label="Waiting for usage limit"
+                    data-testid="task-waiting-chip"
+                    sx={{
+                      mx: 1.25,
+                      mb: 1,
+                      bgcolor: "warning.light",
+                      color: "warning.contrastText",
+                      fontWeight: 600,
+                    }}
+                  />
                 ) : null}
                 {taskSetup ? (
                   <Box sx={{ px: 1.25, pb: 1.25 }}>
