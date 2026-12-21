@@ -7,10 +7,11 @@ ordering: 1
 demos: []
 ---
 
-- This takes you from a new project to your first agent session in a few short steps.
-- Everything here has more detail in the Help tab, so skim now and dig in later.
-- Contents:
-  - [What are features](#help-topic-getting-started--features-ready)
-  - [Turn a question into work](#help-topic-getting-started--turn-question-into-work)
-  - [Create a task](#help-topic-getting-started--create-a-task)
-  - [Run your first agent session](#help-topic-getting-started--first-agent-session)
+Welcome to Hey Hey. Here's one way to go from a new project to your first finished piece of work. It's not the only path, but it covers each of the main ideas once.
+
+1. [What are features](#help-topic-getting-started--features-ready): how Hey Hey organizes your project.
+2. [Build out your project](#help-topic-getting-started--build-out-your-project): grow and refine your features by talking with Hey Hey.
+3. [Create a task](#help-topic-getting-started--create-a-task): describe one piece of work.
+4. [Run your first coding session](#help-topic-getting-started--first-coding-session): an agent makes the change on your machine.
+
+Each step is a short read. The rest of Help has the detail when you want it.

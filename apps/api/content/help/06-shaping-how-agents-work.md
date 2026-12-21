@@ -16,5 +16,5 @@ This section will explain each of these, when to reach for one, and how they com
 These articles are being written:
 
 - Standards
-- Agent modes
+- [Agent modes](#help-topic-shaping-how-agents-work--agent-modes)
 - Hints
