@@ -274,9 +274,13 @@ export function summarizeProposalUpdates(
 export function projectContextProposalSummaries(
   visibleProposals: readonly TypedProposalResponse[],
   comparisonProposals: readonly HistoricalProposal[],
+  summarizedUpdates: (proposal: TypedProposalResponse) => unknown = (
+    proposal,
+  ) => proposal.updates,
 ): ContextProposalSummaryDto[] {
   return visibleProposals.map((proposal) => {
-    const { updates, ...metadata } = proposal;
+    const { updates: _stored, ...metadata } = proposal;
+    const updates = summarizedUpdates(proposal);
     const position = comparisonProposals.findIndex(
       (candidate) => candidate.id === proposal.id,
     );

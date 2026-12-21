@@ -383,6 +383,73 @@ describe('EntityContextService', () => {
       },
     );
 
+    it('keeps image bytes out of proposal previews and diffs across first upload, replacement and removal', async () => {
+      const png = (marker: string) =>
+        JSON.stringify({
+          mimeType: 'image/png',
+          data: Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+            Buffer.from(marker),
+            Buffer.alloc(1_500, 1),
+          ]).toString('base64'),
+        });
+      const firstMarker = Buffer.from('FIRSTMARKER!').toString('base64');
+      const replacementMarker = Buffer.from('REPLACEMARK!').toString('base64');
+      const registry = (service as any)
+        .workItemTypeRegistry as WorkItemTypeRegistryService;
+      jest.spyOn(registry, 'getRulesForProject').mockReturnValue({
+        sectionDefinitions: [
+          { key: 'description', label: 'Description' },
+          {
+            key: 'screenshot',
+            label: 'Screenshot',
+            kind: 'json',
+            schemaRef: '#/components/schemas/ImageSectionContent',
+          },
+        ],
+      } as never);
+      (mockPrisma.db.task.findUnique as jest.Mock).mockResolvedValue({
+        createdAt: entityCreatedAt,
+        name: 'Test Task',
+        type: 'custom_image',
+      });
+      const update = (id: string, day: number, sections: unknown[]) =>
+        makeStoredProposal({
+          id,
+          createdAt: new Date(`2026-03-0${day}T10:00:00Z`),
+          updatedAt: new Date(`2026-03-0${day}T10:00:00Z`),
+          updates: { sections },
+        });
+      (mockPrisma.db as any).proposal.findMany.mockResolvedValue([
+        update(proposalIdB, 3, [
+          { key: 'description', content: 'Neighbouring text, removed image.' },
+          { key: 'screenshot', content: null },
+        ]),
+        update('123e4567-e89b-42d3-a456-426614174052', 2, [
+          { key: 'description', content: 'Neighbouring text, replaced image.' },
+          { key: 'screenshot', content: png('REPLACEMARK!') },
+        ]),
+        update(proposalIdA, 1, [
+          { key: 'description', content: 'Neighbouring text, first upload.' },
+          { key: 'screenshot', content: png('FIRSTMARKER!') },
+        ]),
+      ]);
+
+      const result = await service.getEntityContext(
+        testIds.organization,
+        'TASK' as EntityType,
+        entityId,
+      );
+
+      const text = JSON.stringify(result.proposals);
+      expect(text).not.toContain(firstMarker);
+      expect(text).not.toContain(replacementMarker);
+      expect(text).not.toContain('iVBORw0KGgo');
+      expect(text).toContain('[Image: PNG');
+      expect(text).toContain('Neighbouring text, first upload.');
+      expect(text).toContain('Neighbouring text, replaced image.');
+    });
+
     it('should return proposals for a TASK entity via reverse lookup', async () => {
       const proposals = [
         makeStoredProposal({
