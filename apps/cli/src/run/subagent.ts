@@ -720,13 +720,22 @@ export class SubAgent {
       const childTools = config.submissionToolNames
         ? availableTools.filter((tool) => config.submissionToolNames?.includes(tool.name))
         : availableTools;
+      // The child may call the parent's tools that are active now, plus its own tool.
+      const parentActiveToolNames =
+        runRegistration.activeToolNames ?? runRegistration.tools.map((tool) => tool.name);
+      const childActiveToolNames = childTools
+        .map((tool) => tool.name)
+        .filter(
+          (name) =>
+            name === this.args.childSubmissionTool?.name || parentActiveToolNames.includes(name),
+        );
       const childRegistration =
         this.args.usageExecution || this.args.childSubmissionTool
           ? submissionToolRegistry.registerChild(
               {
                 ...runRegistration,
                 tools: childTools,
-                activeToolNames: childTools.map((tool) => tool.name),
+                activeToolNames: childActiveToolNames,
               },
               this.args.usageExecution?.executionId,
             )

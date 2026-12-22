@@ -1891,6 +1891,86 @@ describe('createSubmissionToolsHttpHandler', () => {
     );
   });
 
+  it("accepts a child agent's own tool while the parent's implement turn is active, and still refuses the parent a tool its turn does not own", async () => {
+    const poster = makePoster();
+    const logger = makeLogger();
+    const checkExecute = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ready' }] });
+    const CHECK_TOOL: PassThroughSubmissionToolDeclaration = {
+      kind: 'pass_through',
+      name: 'check_test_drafts',
+      description: "The drafter's own check.",
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      execute: checkExecute,
+    };
+    const DRAFT_TOOL: SubmissionToolDeclaration = {
+      kind: 'pass_through',
+      name: 'draft_requirement_tests',
+      description: 'Implement turn tool.',
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      execute: vi.fn(),
+    };
+    const OTHER_HANDLER_TOOL: SubmissionToolDeclaration = {
+      name: 'submit_revised',
+      description: 'Another handler owns this.',
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      execute: vi.fn(),
+    };
+    const parent = submissionToolRegistry.register({
+      runId: 'run-with-drafter',
+      organizationId: 'org-1',
+      projectId: 'proj-1',
+      conversationId: 'conv-1',
+      externalAgentNodeId: null,
+      triggerMessageId: null,
+      tools: [DRAFT_TOOL, OTHER_HANDLER_TOOL],
+      activeToolNames: ['draft_requirement_tests'],
+    });
+    const child = submissionToolRegistry.registerChild({
+      ...parent,
+      tools: [CHECK_TOOL],
+      activeToolNames: ['check_test_drafts'],
+    });
+    const run = makeRun(vi.fn(), {
+      runId: 'run-with-drafter',
+      activeHandler: {
+        promptType: LocalPromptType.Implement,
+        submissionTools: [DRAFT_TOOL],
+      },
+    });
+    const handler = createSubmissionToolsHttpHandler({ poster, logger, getRun: () => run });
+
+    const childCall = makeReqRes(child.token, {
+      jsonrpc: '2.0',
+      id: 500,
+      method: 'tools/call',
+      params: { name: 'check_test_drafts', arguments: {} },
+    });
+    await handler(childCall.req, childCall.res);
+
+    expect(checkExecute).toHaveBeenCalledTimes(1);
+    expect(childCall.captured.body).toMatchObject({
+      result: { content: [{ type: 'text', text: 'ready' }] },
+    });
+
+    const parentCall = makeReqRes(parent.token, {
+      jsonrpc: '2.0',
+      id: 501,
+      method: 'tools/call',
+      params: { name: 'submit_revised', arguments: {} },
+    });
+    await handler(parentCall.req, parentCall.res);
+
+    expect(parentCall.captured.body).toMatchObject({ result: { isError: true } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'local.submission_tools.tool_surface_mismatch',
+      expect.objectContaining({
+        toolName: 'submit_revised',
+        availability: 'mounted_but_inactive',
+        activeToolSetSource: 'active_turn_handler_submissionTools',
+      }),
+    );
+  });
+
   it('rejects Proposal inclusion when a non-visual handler is active', async () => {
     const poster = makePoster();
     const logger = makeLogger();

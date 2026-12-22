@@ -12,7 +12,9 @@ import type { MessagePoster } from '../../run/message-poster';
 import type { Run } from '../../run/run';
 import { formatTestsNotWanted } from '../entity-context/feature-requirements';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
+import { taskIdFromSession } from '../run-entity';
 import { ReviewFulfilledRequirementsResolver } from '../review-subagent/review-fulfilled-requirements';
+import { ReviewRequirementTestsResolver } from '../review-subagent/review-requirement-tests';
 import { TestAuthoringContextReader } from '../test-authoring/test-authoring-context';
 import type { ExistingTest } from '../test-authoring/test-drafts';
 import { OFFER_TEST_SETUP_TOOL_NAME } from '../test-setup/test-setup';
@@ -21,21 +23,41 @@ import {
   RequirementCoverageReader,
   isChecked,
   messageOf,
-  type FulfilledRequirement,
   type ServiceExclusions,
 } from './requirement-coverage';
+import {
+  readNamedRequirements,
+  refKey,
+  uniqueRefs,
+  type NamedRequirement,
+  type NamedRequirements,
+  type RequirementRef,
+} from './named-requirements';
 import {
   REQUIREMENT_TEST_DRAFTER_ID,
   type RequirementTestDrafterPayload,
   type RequirementToDraft,
 } from './requirement-test-drafter.handler';
+import { DRAFT_REQUIREMENT_TESTS_TOOL_NAME } from './coding-session-tools';
 import { TestProposalReader, type TestProposal } from './test-proposal-reader';
 import { TestsCard } from './tests-card';
+import { TestsCardHistory } from './tests-card-history';
 
 export type DraftRequest = Pick<RequirementTestDrafterPayload, 'howToReach' | 'plannedTests'> & {
+  /** Every requirement the agent judges the session has delivered. Replaces the session's list. */
+  requirements?: RequirementRef[] | undefined;
   /** Draft only for these, as a person asked from the Tests card. The list still covers all. */
-  requirementIds?: string[] | undefined;
+  draftOnly?: RequirementRef[] | undefined;
 };
+
+/** The requirements the session's list covers. */
+interface SessionList {
+  refs: RequirementRef[];
+  /** Features an earlier list could not read, so their requirements are unknown here. */
+  unreadableFeatureIds: string[];
+  /** Why the list saved before a restart could not be read back. */
+  earlierListUnreadable?: string;
+}
 
 /** What checks the project's requirements: live Tests, and Test proposals nobody rejected. */
 interface Coverage {
@@ -65,6 +87,29 @@ const newestUpdates = (proposals: readonly TestProposal[]) => {
   return [...newest.values()];
 };
 
+const refOf = ({
+  featureId,
+  requirement,
+}: {
+  featureId: string;
+  requirement: { id: string };
+}): RequirementRef => ({ featureId, requirementId: requirement.id });
+
+const describeLink = ({
+  featureId,
+  featureName,
+  requirement,
+}: {
+  featureId: string;
+  featureName: string;
+  requirement: { id: string; statement: string };
+}) => ({
+  featureId,
+  feature: featureName,
+  requirementId: requirement.id,
+  requirement: requirement.statement,
+});
+
 const plural = (count: number, one: string): string =>
   `${String(count)} ${one}${count === 1 ? '' : 's'}`;
 
@@ -75,6 +120,8 @@ const plural = (count: number, one: string): string =>
  */
 export class RequirementTests {
   private inFlight: Promise<string> | null = null;
+  /** Null until this process has drafted: after a restart the list is rebuilt from the platform. */
+  private judged: RequirementRef[] | null = null;
   /** Shows the person the newest list once the session's work finishes. */
   public readonly card: TestsCard;
 
@@ -88,77 +135,197 @@ export class RequirementTests {
 
   /** Returns what the coding agent should tell the person. Overlapping calls share one pass. */
   public draft(request: DraftRequest, signal: AbortSignal): Promise<string> {
+    if (!request.requirements && !request.draftOnly) {
+      return this.describeRecordedLinks();
+    }
     this.inFlight ??= this.draftOnce(request, signal).finally(() => {
       this.inFlight = null;
     });
     return this.inFlight;
   }
 
-  private async draftOnce(request: DraftRequest, signal: AbortSignal): Promise<string> {
-    const fulfilled = await new ReviewFulfilledRequirementsResolver(this.deps).resolve(
+  /** What Tests and recorded choices stand behind the requirements Review names. */
+  public async readForReview(refs: readonly RequirementRef[]): Promise<string> {
+    const taskId = taskIdFromSession(this.run.session);
+    if (!taskId) {
+      return 'This session has no task, so there are no Requirement Tests to check.';
+    }
+    const named = await readNamedRequirements(refs, this.scope(), this.deps);
+    const facts = await new ReviewRequirementTestsResolver(this.deps).read(
+      this.run.session,
+      taskId,
+      named.requirements,
+    );
+    return JSON.stringify(
+      {
+        ...facts,
+        notFound: named.notFound,
+        unreadableFeatures: named.unreadable.map(({ featureId, reason }) => ({
+          featureId,
+          reason,
+        })),
+      },
+      null,
+      2,
+    );
+  }
+
+  /** The requirements that name the task, as a starting point. Drafts and saves nothing. */
+  private async describeRecordedLinks(): Promise<string> {
+    const linked = await new ReviewFulfilledRequirementsResolver(this.deps).resolve(
       this.run.session,
     );
-    if (!fulfilled) {
+    if (!linked) {
       return 'This session has no task, so there are no requirements to draft Tests for.';
     }
-    const { taskId } = fulfilled;
-    const services = await this.readServices(taskId);
-    if (fulfilled.status === 'unavailable') {
-      return this.finish({
-        taskId,
-        wanted: [],
-        notWanted: [],
-        unreadableFeatureIds: [],
-        coverage: null,
-        notDrafted: new Map(),
-        end: {
-          status: 'failed',
-          reason: `The requirements this task fulfils could not be read: ${fulfilled.cause}.`,
-        },
-        services,
-      });
-    }
 
-    const unreadableFeatureIds = fulfilled.unreadableFeatures.map(({ featureId }) => featureId);
-    if (fulfilled.requirements.length === 0 && unreadableFeatureIds.length === 0) {
+    return JSON.stringify(
+      {
+        ...(linked.status === 'loaded'
+          ? {
+              recordedLinks: linked.requirements.map(describeLink),
+              unreadableFeatureIds: linked.unreadableFeatures.map(({ featureId }) => featureId),
+            }
+          : { recordedLinksUnreadable: linked.cause }),
+        next: `Nothing was drafted. Judge which requirements the work delivers, then call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} with them as \`requirements\`.`,
+      },
+      null,
+      2,
+    );
+  }
+
+  private async draftOnce(request: DraftRequest, signal: AbortSignal): Promise<string> {
+    const taskId = taskIdFromSession(this.run.session);
+    if (!taskId) {
+      return 'This session has no task, so there are no requirements to draft Tests for.';
+    }
+    const services = await this.readServices(taskId);
+    const list = await this.sessionList(request);
+    const named = await readNamedRequirements(list.refs, this.scope(), this.deps);
+    this.judged = [
+      ...named.requirements.map(refOf),
+      ...named.unreadable.flatMap(({ refs }) => refs),
+    ];
+
+    if (named.requirements.length === 0 && named.unreadable.length === 0) {
       return [
-        'No Feature requirement names this task as fulfilling it, so there are no Tests to draft.',
+        list.refs.length === 0
+          ? 'The work delivers no requirement, so there are no Tests to draft.'
+          : `None of the requirements were found, so nothing was drafted or saved. Correct these and call again: ${JSON.stringify(named.notFound)}`,
         ...this.setupStep(services),
       ].join(' ');
     }
 
-    const unmarked = fulfilled.requirements.filter(
-      ({ requirement }) => !requirement.testsNotWanted,
-    );
+    const unmarked = named.requirements.filter(({ requirement }) => !requirement.testsNotWanted);
+    const sessionServiceIds = this.run.session.services.map(({ id }) => id);
     const { excluded, notWantedServiceIds } = await this.coverage().readServiceExclusions({
       taskId,
       requirements: unmarked,
-      sessionServiceIds: this.run.session.services.map(({ id }) => id),
+      sessionServiceIds,
       services: services ?? [],
     });
     const wanted = unmarked.filter(({ requirement }) => !excluded.has(requirement.id));
-    const notWanted = fulfilled.requirements.flatMap(({ requirement }) => {
+    const notWanted = named.requirements.flatMap(({ requirement }) => {
       const choice = requirement.testsNotWanted
         ? formatTestsNotWanted(requirement.testsNotWanted)
         : excluded.get(requirement.id);
       return choice ? [{ statement: requirement.statement, choice }] : [];
     });
-    const asked = request.requirementIds ? new Set(request.requirementIds) : null;
-    const toDraft = asked ? wanted.filter(({ requirement }) => asked.has(requirement.id)) : wanted;
-    const drafted = await this.runDrafter(toDraft, notWantedServiceIds, request, signal);
+    const asked = request.draftOnly ? new Set(request.draftOnly.map(refKey)) : null;
+    const toDraft = asked ? wanted.filter((entry) => asked.has(refKey(refOf(entry)))) : wanted;
+    const drafted = await this.runDrafter(
+      toDraft,
+      notWantedServiceIds,
+      { taskId, serviceIds: sessionServiceIds },
+      request,
+      signal,
+    );
     return this.finish({
       taskId,
       wanted,
       notWanted,
-      unreadableFeatureIds,
+      unreadableFeatureIds: [
+        ...new Set([
+          ...list.unreadableFeatureIds.filter(
+            (id) => !named.requirements.some(({ featureId }) => featureId === id),
+          ),
+          ...named.unreadable.map(({ featureId }) => featureId),
+        ]),
+      ],
       services,
+      feedback: await this.feedback(named, list),
       ...drafted,
     });
   }
 
+  /**
+   * The agent's list when it gives one. Otherwise the list already covered, rebuilt after a restart
+   * from the newest saved list and the requirements this session's proposed Tests cite.
+   */
+  private async sessionList({ requirements, draftOnly = [] }: DraftRequest): Promise<SessionList> {
+    const known = requirements ?? this.judged;
+    if (known) {
+      return { refs: uniqueRefs([...known, ...draftOnly]), unreadableFeatureIds: [] };
+    }
+
+    try {
+      const { organizationId, projectId, conversationId, agentSessionId } = this.run;
+      if (!organizationId || !projectId || !conversationId) {
+        throw new Error('the session has no organization, project or conversation');
+      }
+      const saved = await new TestsCardHistory(
+        { organizationId, projectId, conversationId, agentSessionId },
+        this.deps,
+      ).newestList();
+      const { fromSession } = await this.readCoverage();
+      const gaps = (saved?.payload.requirementsWithoutTests ?? []).map(
+        ({ featureId, requirementId }) => ({ featureId, requirementId }),
+      );
+      const cited = fromSession
+        .filter(({ status }) => status !== ProposalStatus.Rejected)
+        .flatMap(({ citations }) => citations ?? []);
+      return {
+        refs: uniqueRefs([...gaps, ...cited, ...draftOnly]),
+        unreadableFeatureIds: saved?.payload.unreadableFeatureIds ?? [],
+      };
+    } catch (error) {
+      const reason = messageOf(error);
+      this.deps.logger.warn('requirement_tests.earlier_list_unreadable', {
+        runId: this.run.runId,
+        reason,
+      });
+      return { refs: draftOnly, unreadableFeatureIds: [], earlierListUnreadable: reason };
+    }
+  }
+
+  /** What the agent should know about the names it gave. */
+  private async feedback(
+    named: NamedRequirements,
+    { earlierListUnreadable }: SessionList,
+  ): Promise<Record<string, unknown>> {
+    const linked = await new ReviewFulfilledRequirementsResolver(this.deps).resolve(
+      this.run.session,
+    );
+    const covered = new Set((this.judged ?? []).map(refKey));
+    const leftOut =
+      linked?.status === 'loaded'
+        ? linked.requirements.filter((entry) => !covered.has(refKey(refOf(entry))))
+        : [];
+    return {
+      ...(named.notFound.length > 0 ? { notFound: named.notFound } : {}),
+      ...(leftOut.length > 0 ? { recordedLinksNotNamed: leftOut.map(describeLink) } : {}),
+      ...(earlierListUnreadable
+        ? {
+            earlierListUnreadable: `${earlierListUnreadable}. The saved list may be missing earlier requirements: call again with every requirement the work delivers as \`requirements\`.`,
+          }
+        : {}),
+    };
+  }
+
   private async runDrafter(
-    wanted: readonly FulfilledRequirement[],
+    wanted: readonly NamedRequirement[],
     notWantedServiceIds: ServiceExclusions['notWantedServiceIds'],
+    sessionWork: RequirementTestDrafterPayload['sessionWork'],
     request: DraftRequest,
     signal: AbortSignal,
   ): Promise<{
@@ -169,6 +336,7 @@ export class RequirementTests {
     let coverage: Coverage | null = null;
     let check: DraftCheckTool | null = null;
     let end: DraftingEnd = { status: 'finished' };
+    let drafterSaid: string | null = null;
     try {
       coverage = await this.readCoverage();
       if (wanted.length > 0) {
@@ -178,7 +346,14 @@ export class RequirementTests {
           readLiveItemTypes: (ids) => this.contextReader().readLiveItemTypes(ids),
           notWantedServiceIds,
         });
-        await this.launch(requirements, coverage, check, request, signal);
+        drafterSaid = await this.launch(
+          requirements,
+          coverage,
+          check,
+          sessionWork,
+          request,
+          signal,
+        );
       }
     } catch (error) {
       end = { status: 'failed', reason: messageOf(error) };
@@ -204,21 +379,58 @@ export class RequirementTests {
         };
       }
     }
-    return { coverage, notDrafted: check?.notDrafted ?? new Map<string, NotDrafted>(), end };
+
+    const notDrafted = check?.notDrafted ?? new Map<string, NotDrafted>();
+    if (end.status === 'finished' && coverage) {
+      end = this.explainUnexplainedGaps(wanted, coverage, notDrafted, drafterSaid);
+    }
+    return { coverage, notDrafted, end };
+  }
+
+  /**
+   * A drafter that finished but left a requirement it was given with no Test and no recorded reason
+   * did not do what was asked. Its last message is the only account of why, so drafting counts as
+   * failed with that message as the reason, which the card shows as a warning.
+   */
+  private explainUnexplainedGaps(
+    asked: readonly NamedRequirement[],
+    coverage: Coverage,
+    notDrafted: ReadonlyMap<string, NotDrafted>,
+    drafterSaid: string | null,
+  ): DraftingEnd {
+    const unexplained = asked.filter(
+      (entry) => !isChecked(entry, coverage.tests) && !notDrafted.has(entry.requirement.id),
+    );
+    if (unexplained.length === 0) {
+      return { status: 'finished' };
+    }
+
+    const said = drafterSaid?.trim();
+    const reason = said
+      ? `The drafting agent proposed no Test and recorded no reason. Its last message: ${said}`
+      : 'The drafting agent finished without proposing a Test or saying why.';
+    this.deps.logger.warn('requirement_tests.drafted_without_reason', {
+      runId: this.run.runId,
+      requirementIds: unexplained.map(({ requirement }) => requirement.id),
+      drafterExplained: Boolean(said),
+    });
+    return { status: 'failed', reason };
   }
 
   private async launch(
     requirements: RequirementToDraft[],
     coverage: Coverage,
     check: DraftCheckTool,
+    sessionWork: RequirementTestDrafterPayload['sessionWork'],
     request: DraftRequest,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const { howToReach, plannedTests } = request;
     const payload: RequirementTestDrafterPayload = {
       ...(howToReach ? { howToReach } : {}),
       ...(plannedTests ? { plannedTests } : {}),
       requirements,
+      sessionWork,
       rejectedTests: coverage.fromSession
         .filter(({ status }) => status === ProposalStatus.Rejected)
         .map(({ name }) => name),
@@ -237,14 +449,17 @@ export class RequirementTests {
       serviceIds: [],
     });
     if (!result.assistantCompleted) {
-      throw new Error('Drafting the Tests stopped before it finished.');
+      const said = result.outputText?.trim();
+      throw new Error(
+        said
+          ? `Drafting the Tests stopped before it finished. The drafting agent's last message: ${said}`
+          : 'Drafting the Tests stopped before it finished.',
+      );
     }
+    return result.outputText ?? null;
   }
 
-  private toDraft(
-    wanted: readonly FulfilledRequirement[],
-    { tests }: Coverage,
-  ): RequirementToDraft[] {
+  private toDraft(wanted: readonly NamedRequirement[], { tests }: Coverage): RequirementToDraft[] {
     return wanted.map((entry) => ({
       ...entry.requirement,
       featureId: entry.featureId,
@@ -293,13 +508,14 @@ export class RequirementTests {
 
   private async finish(input: {
     taskId: string;
-    wanted: readonly FulfilledRequirement[];
+    wanted: readonly NamedRequirement[];
     notWanted: readonly NotWantedRequirement[];
     unreadableFeatureIds: string[];
     coverage: Coverage | null;
     notDrafted: ReadonlyMap<string, NotDrafted>;
     end: DraftingEnd;
     services: ServiceDto[] | null;
+    feedback: Record<string, unknown>;
   }): Promise<string> {
     const { wanted, coverage, notDrafted, end } = input;
     const proposed = (coverage?.fromSession ?? []).filter(
@@ -351,6 +567,7 @@ export class RequirementTests {
         })),
         unreadableFeatureIds: input.unreadableFeatureIds,
         listSaved: reportSaved,
+        ...input.feedback,
         next: [
           'In your reply, mention each proposed Test and name each requirement without one and why. Mention a testsNotWanted choice only when it looks out of date against the requirement; never change it yourself.',
           ...this.setupStep(input.services),

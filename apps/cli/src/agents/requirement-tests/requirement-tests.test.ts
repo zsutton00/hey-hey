@@ -81,6 +81,14 @@ const fulfilled = (feature: { id: string; name: string }, requirement: Requireme
   requirement: { designedBy: [], fulfilledBy: [], contracts: [], ...requirement },
 });
 
+const named = ({ featureId, requirement }: ReturnType<typeof fulfilled>) => ({
+  featureId,
+  requirementId: requirement.id,
+});
+
+const locks = named(fulfilled(lockout, requirements.locks));
+const unlocks = named(fulfilled(lockout, requirements.unlocks));
+
 const citing = (...pairs: [{ id: string }, { id: string }][]) => ({
   citations: pairs.map(([feature, requirement]) => ({
     featureId: feature.id,
@@ -134,7 +142,32 @@ interface Platform {
   messages?: object[];
   /** Test results, served by id. */
   results?: { id: string; payload: object }[];
+  /** Features that fail to load. */
+  brokenFeatures?: string[];
 }
+
+const features = [lockout, search];
+
+/** A Feature holding every requirement of these tests that belongs to it, as the platform serves it. */
+const featureItem = (platform: Platform, feature: { id: string; name: string }) => {
+  const own =
+    feature.id === lockout.id
+      ? [requirements.locks, requirements.unlocks]
+      : [requirements.finds, requirements.internal];
+  const records = own.map((entry) => {
+    const linked = platform.fulfilled?.find(({ requirement }) => requirement.id === entry.id);
+    return linked?.requirement ?? fulfilled(feature, entry).requirement;
+  });
+  return {
+    id: feature.id,
+    name: feature.name,
+    type: 'FEATURE',
+    status: 'ACTIVE',
+    archivedAt: null,
+    projectId: 'test-project-id',
+    sections: [{ key: 'requirements', materializedMarkdown: JSON.stringify({ records }) }],
+  };
+};
 
 const serve = (platform: Platform) =>
   vi.fn<typeof fetch>(async (input) => {
@@ -145,6 +178,12 @@ const serve = (platform: Platform) =>
     );
     if (result) {
       return Response.json({ data: { id: result.id, payload: result.payload } });
+    }
+    const feature = features.find(({ id }) => url.pathname.endsWith(`/work-items/${id}`));
+    if (feature) {
+      return platform.brokenFeatures?.includes(feature.id)
+        ? new Response('unavailable', { status: 503 })
+        : Response.json({ data: featureItem(platform, feature) });
     }
     if (url.pathname.endsWith('/reports')) {
       const newest = (platform.savedLists ?? []).at(-1);
@@ -191,7 +230,11 @@ const serve = (platform: Platform) =>
   });
 
 type Check = (args: object) => Promise<{ status: string; problems: { code: string }[] }>;
-type Drafter = (check: Check, payload: RequirementTestDrafterPayload) => void | Promise<void>;
+/** Returns the drafter's last message, if it says anything. */
+type Drafter = (
+  check: Check,
+  payload: RequirementTestDrafterPayload,
+) => void | string | Promise<void | string>;
 
 const toolNamed = (name: string) => {
   const tool = requirementTestTools.find((candidate) => candidate.name === name);
@@ -204,10 +247,20 @@ const toolNamed = (name: string) => {
 const textOf = (content: readonly { [key: string]: unknown }[]) =>
   z.string().parse(content[0]?.['text']);
 
+/** A drafter that drafts nothing and, as it must, records why for every requirement it was given. */
+const draftsNothing: Drafter = async (check, payload) => {
+  for (const featureId of new Set(payload.requirements.map(({ featureId }) => featureId))) {
+    const notDrafted = payload.requirements
+      .filter((requirement) => requirement.featureId === featureId)
+      .map(({ id }) => ({ requirementId: id, reason: 'Nothing a person can see changes.' }));
+    await check({ featureId, notDrafted });
+  }
+};
+
 /** A coding session on the task, whose drafter does what `drafter` says. */
 const startSession = (
   platform: Platform,
-  drafter: Drafter = () => undefined,
+  drafter: Drafter = draftsNothing,
   questionsDirectory = join(tmpdir(), 'no-saved-questions'),
 ) => {
   const launches: { handlerId: string; request: RegisteredChildLaunchRequest }[] = [];
@@ -226,8 +279,8 @@ const startSession = (
           });
           return JSON.parse(textOf(result.content));
         };
-        await drafter(check, request.payload as RequirementTestDrafterPayload);
-        return { assistantCompleted: true };
+        const said = await drafter(check, request.payload as RequirementTestDrafterPayload);
+        return { assistantCompleted: true, ...(said ? { outputText: said } : {}) };
       },
     },
   } as unknown as PromptTypeHandlerDeps;
@@ -269,7 +322,10 @@ const startSession = (
     saved.push(args['payload'] as RequirementTestsReportPayload);
     return uuid(700 + saved.length);
   });
-  const draft = async (args: Record<string, unknown> = {}) => {
+  /** Calls the tool naming the linked requirements, unless the test names others. */
+  const draft = async (
+    args: Record<string, unknown> = { requirements: (platform.fulfilled ?? []).map(named) },
+  ) => {
     const result = await toolNamed(DRAFT_REQUIREMENT_TESTS_TOOL_NAME).execute({
       run,
       runId: run.runId,
@@ -452,6 +508,25 @@ describe('Tests for the requirements a coding session delivers', () => {
     });
   });
 
+  it("gives the drafter's own words as the reason when it finishes without a Test or a recorded reason", async () => {
+    const said = 'check_test_drafts was refused, so I could not propose the Test I wrote.';
+    const { draft, run, saved, cards } = startSession(emptyPlatform(), () => said);
+
+    const reply = await draft();
+    await run.requirementTests.card.showAfterTurn(codingTurn);
+
+    expect(saved[0]).toMatchObject({
+      outcome: 'FAILED',
+      failureReason: expect.stringContaining(said),
+      requirementsWithoutTests: [
+        { requirementId: requirements.locks.id, reason: expect.stringContaining(said) },
+        { requirementId: requirements.unlocks.id, reason: expect.stringContaining(said) },
+      ],
+    });
+    expect(reply).toContain(said);
+    expect(cards()).toEqual([expect.objectContaining({ outcome: 'FAILED' })]);
+  });
+
   it('keeps work wholly in a Service that wants no Tests off the gaps when drafting stops early', async () => {
     const { draft, launches, saved } = startSession(apiAndWebPlatform(), () => {
       throw new Error('The provider stopped.');
@@ -472,6 +547,21 @@ describe('Tests for the requirements a coding session delivers', () => {
     expect(reply).toContain('Prototype');
   });
 
+  it('applies a Service choice to work no link records', async () => {
+    const platform = emptyPlatform({
+      fulfilled: [],
+      services: [withoutTests(apiService)],
+      work: [workTask(taskId, [apiService])],
+    });
+    const { draft, launches, saved } = startSession(platform);
+
+    const reply = await draft({ requirements: [locks] });
+
+    expect(launches).toEqual([]);
+    expect(saved[0]?.requirementsWithoutTests).toEqual([]);
+    expect(reply).toContain('Prototype');
+  });
+
   it.each([
     ['all of API', undefined],
     ['the parts of API a scope names', 'The sign-in prototype'],
@@ -489,25 +579,111 @@ describe('Tests for the requirements a coding session delivers', () => {
       await draft();
 
       expect(refused).toEqual([requirements.unlocks.id]);
-      expect(saved[0]).toMatchObject({ outcome: 'DRAFTED' });
-      expect(saved[0]?.requirementsWithoutTests).toEqual([
+      // The drafter recorded no accepted reason for it, so drafting counts as failed.
+      expect(saved[0]).toMatchObject({ outcome: 'FAILED' });
+      expect(saved[0]?.requirementsWithoutTests).toMatchObject([
         { featureId: lockout.id, requirementId: requirements.unlocks.id },
       ]);
     },
   );
 
-  it('still reports when the requirements or the report itself cannot be handled', async () => {
-    const unread = startSession(emptyPlatform({ fulfilled: null }));
-    await unread.draft();
-    expect(unread.launches).toEqual([]);
-    expect(unread.saved[0]).toMatchObject({ outcome: 'FAILED', requirementsWithoutTests: [] });
+  it('drafts and shows the card for a task no requirement lists', async () => {
+    const platform = emptyPlatform({ fulfilled: [] });
+    const { run, draft, saved, cards } = startSession(platform);
 
+    await draft({ requirements: [locks] });
+    await run.requirementTests.card.showAfterTurn(codingTurn);
+
+    expect(saved[0]?.requirementsWithoutTests).toMatchObject([locks]);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('gives only the recorded links when nothing is named', async () => {
+    const { draft, launches, saved } = startSession(emptyPlatform());
+
+    const reply = await draft({});
+
+    expect(reply).toContain(requirements.locks.id);
+    expect(launches).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
+  it('drafts the named requirements when the recorded links cannot be read', async () => {
+    const { draft, saved } = startSession(emptyPlatform({ fulfilled: null }));
+
+    await draft({ requirements: [locks] });
+
+    expect(saved[0]).toMatchObject({ outcome: 'DRAFTED', requirementsWithoutTests: [locks] });
+  });
+
+  it('keeps going past an unknown requirement and an unreadable Feature', async () => {
+    const platform = emptyPlatform({ brokenFeatures: [search.id] });
+    const { draft, saved, logger } = startSession(platform);
+    const unknown = { featureId: lockout.id, requirementId: uuid(99) };
+
+    const reply = await draft({
+      requirements: [
+        unknown,
+        locks,
+        { featureId: search.id, requirementId: requirements.finds.id },
+      ],
+    });
+
+    expect(saved[0]).toMatchObject({
+      requirementsWithoutTests: [locks],
+      unreadableFeatureIds: [search.id],
+    });
+    expect(reply).toContain(unknown.requirementId);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'requirement_tests.requirement_not_found',
+      expect.objectContaining(unknown),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      'requirement_tests.feature_unreadable',
+      expect.objectContaining({ featureId: search.id }),
+    );
+  });
+
+  it('takes a requirement off the list when the agent sends a corrected one', async () => {
+    const { draft, saved } = startSession(emptyPlatform());
+
+    await draft();
+    await draft({ requirements: [locks] });
+
+    expect(saved.at(-1)?.requirementsWithoutTests).toMatchObject([locks]);
+  });
+
+  it('keeps the earlier gaps when Add a Test follows a restart', async () => {
+    const platform = emptyPlatform({
+      savedLists: [
+        {
+          id: uuid(750),
+          payload: {
+            reportType: 'REQUIREMENT_TESTS',
+            summary: 'Two gaps.',
+            outcome: 'DRAFTED',
+            testsAdded: [],
+            testsUpdated: [],
+            requirementsWithoutTests: [locks, unlocks],
+            unreadableFeatureIds: [],
+          },
+        },
+      ],
+    });
+    const { draft, saved } = startSession(platform);
+
+    await draft({ draftOnly: [unlocks] });
+
+    expect(saved[0]?.requirementsWithoutTests).toMatchObject([locks, unlocks]);
+  });
+
+  it('still reports when the report itself cannot be saved', async () => {
     const unsaved = startSession(emptyPlatform());
     unsaved.saveReport.mockRejectedValue(new Error('HTTP 500'));
     expect(await unsaved.draft()).toContain('"listSaved": false');
   });
 
-  it('drafts and saves nothing when no requirement names the task, but still offers setup', async () => {
+  it('drafts and saves nothing when the work delivers no requirement, but still offers setup', async () => {
     const { draft, launches, saved } = startSession(emptyPlatform({ fulfilled: [] }));
     const reply = await draft();
     expect(launches).toEqual([]);
@@ -523,7 +699,11 @@ describe('Tests for the requirements a coding session delivers', () => {
 
   it('gives the drafter the requirements and the plan, but no way to see the code', async () => {
     const { draft, launches } = startSession(emptyPlatform());
-    await draft({ howToReach: 'Open /sign-in.', plannedTests: 'Lockout Test' });
+    await draft({
+      requirements: [locks],
+      howToReach: 'Open /sign-in.',
+      plannedTests: 'Lockout Test',
+    });
 
     const [launch] = launches;
     expect(launch?.handlerId).toBe(REQUIREMENT_TEST_DRAFTER_ID);
@@ -632,6 +812,8 @@ describe('The Tests card shown when coding work finishes', () => {
     });
     const { run, draft, cards } = startSession(platform, async (check) => {
       await check({ featureId: lockout.id, drafts: [leaf('lockout', [requirements.locks.id])] });
+      const gap = { requirementId: requirements.finds.id, reason: 'Covered elsewhere.' };
+      await check({ featureId: search.id, notDrafted: [gap] });
       platform.proposals.push(testProposal(uuid(60), {}, citing([lockout, requirements.locks])));
     });
 
@@ -764,7 +946,7 @@ describe('The Tests card shown when coding work finishes', () => {
     });
   });
 
-  it('shows no card when no requirement names the task', async () => {
+  it('shows no card when the work delivers no requirement', async () => {
     const { run, draft, cards } = startSession(emptyPlatform({ fulfilled: [] }));
 
     await draft();
@@ -794,12 +976,13 @@ describe('The Tests card shown when coding work finishes', () => {
       [{ payload: { agentInput: { userMessage: string } } }],
     ];
     expect(admission.payload.agentInput.userMessage).toContain(requirements.unlocks.statement);
-    expect(admission.payload.agentInput.userMessage).toContain(requirements.unlocks.id);
+    expect(admission.payload.agentInput.userMessage).toContain(JSON.stringify([unlocks]));
 
     // The coding agent's next turn calls the drafting step as the answer asks.
-    await draft({ requirementIds: [requirements.unlocks.id] });
+    await draft();
+    await draft({ draftOnly: [unlocks] });
 
-    const drafted = launches[0]?.request.payload as RequirementTestDrafterPayload;
+    const drafted = launches.at(-1)?.request.payload as RequirementTestDrafterPayload;
     expect(drafted.requirements.map(({ id }) => id)).toEqual([requirements.unlocks.id]);
     expect(
       saved.at(-1)?.requirementsWithoutTests.map(({ requirementId }) => requirementId),
