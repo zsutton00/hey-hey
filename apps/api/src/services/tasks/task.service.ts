@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { DiagramElementLookupService } from './diagram-element-lookup.service';
 import type { WorkItemStatusMeaningKind } from '@hey-hey/contracts/api/models';
 import {
@@ -172,6 +171,7 @@ import { TaskDraft } from './types';
 import { FeatureRequirementAuthoringService } from './feature-requirement-authoring.service';
 import { EMPTY_FEATURE_REQUIREMENTS_CONTENT } from './feature-requirements-reader';
 import { WorkItemTypeRegistryService } from './work-item-type-registry.service';
+import { taskStatusTransition } from './task-status-transition';
 import {
   isFinishedMeaning,
   isInProgressMeaning,
@@ -374,11 +374,6 @@ import {
   testWordingFingerprint,
   checkedItemKey,
 } from './test-checked-items';
-
-const taskCompletionTransition = z.object({
-  previousStatus: z.string(),
-  newStatus: z.string(),
-});
 
 @Injectable()
 export class TaskService {
@@ -7658,7 +7653,7 @@ export class TaskService {
         if (!row || completed.has(row.id)) {
           continue;
         }
-        const status = taskCompletionTransition.safeParse(event.payload);
+        const status = taskStatusTransition.safeParse(event.payload);
         if (!status.success) {
           this.logger.warn('Unreadable task status transition', {
             taskId: row.id,

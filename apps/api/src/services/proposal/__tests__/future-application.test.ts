@@ -105,7 +105,8 @@ describe('manual future application', () => {
         requestorId: otherUserId,
         requestorContext: { source: 'agent', toolName: 'edit_work_item' },
         updates: {},
-        approvalRecords: [{ userId, type: 'APPROVAL' }],
+        createdAt: timestamp,
+        approvalRecords: [{ userId, type: 'APPROVAL', createdAt: timestamp }],
         groupMembership: null,
       },
       refinements: [],
@@ -126,6 +127,7 @@ describe('manual future application', () => {
       dependencies: [],
     };
     db = {
+      outboxEvent: { findMany: jest.fn().mockResolvedValue([]) },
       proposalGroupMember: { findUnique: jest.fn().mockResolvedValue(null) },
       proposalReconciliationRevision: {
         findFirst: jest.fn(async () => ({ id: 'authored', bases: [] })),
@@ -630,7 +632,7 @@ describe('manual future application', () => {
       }),
     );
     expect(state.proposal.approvalRecords).toEqual([
-      { userId, type: 'APPROVAL' },
+      { userId, type: 'APPROVAL', createdAt: timestamp },
     ]);
     expect(state.target.status).toBe('ACTIVE');
   });
@@ -739,7 +741,7 @@ describe('manual future application', () => {
         changeEvidence,
       ]);
       expect(state.proposal.approvalRecords).toEqual([
-        { userId, type: 'APPROVAL' },
+        { userId, type: 'APPROVAL', createdAt: timestamp },
       ]);
     });
 
@@ -921,6 +923,66 @@ describe('manual future application', () => {
         where: { organizationId, projectId, outcome: 'STAGED' },
       }),
     );
+  });
+
+  it('orders ready futures by when their last condition was met, before paging', async () => {
+    dependent();
+    state.proposal.title = 'Reviewed knowledge';
+    state.work.status = 'COMPLETED';
+    const at = (hour: number) => new Date(Date.UTC(2026, 9, 1, hour));
+    const reopened = { ...state.work, id: randomUUID() };
+    const [approvedLate, workLate, readyAgain] = [1, 2, 3].map((n) => ({
+      ...state.future,
+      id: `00000000-0000-4000-8000-00000000000${n}`,
+      latestProposalId: randomUUID(),
+    }));
+    readyAgain.dependencies = [
+      { ...state.future.dependencies[0], targetEntityId: reopened.id },
+    ];
+    const list = readyList([approvedLate, workLate, readyAgain]);
+    db.proposal.findMany.mockImplementation(async () =>
+      (
+        [
+          [approvedLate, at(5)],
+          [workLate, at(1)],
+          [readyAgain, at(1)],
+        ] as const
+      ).map(([future, createdAt]) => ({
+        ...state.proposal,
+        id: future.latestProposalId,
+        approvalRecords: [{ userId, type: 'APPROVAL', createdAt }],
+      })),
+    );
+    db.task.findMany.mockImplementation(async () => [
+      state.target,
+      state.work,
+      reopened,
+    ]);
+    const moved = (
+      id: string,
+      hour: number,
+      previousStatus: string,
+      newStatus: string,
+    ) => ({
+      aggregateId: id,
+      createdAt: at(hour),
+      payload: { previousStatus, newStatus },
+    });
+    db.outboxEvent.findMany.mockResolvedValue([
+      moved(reopened.id, 2, 'ACTIVE', 'VERIFYING'),
+      moved(workId, 4, 'ACTIVE', 'VERIFYING'),
+      moved(reopened.id, 6, 'ACTIVE', 'VERIFYING'),
+      // Already ready, so this does not count as becoming ready again.
+      moved(workId, 7, 'VERIFYING', 'COMPLETED'),
+    ]);
+
+    const pages = [await list(1, 0), await list(1, 1), await list(1, 2)];
+
+    expect(pages.map((page) => page.items[0]?.futureId)).toEqual([
+      readyAgain.id,
+      approvedLate.id,
+      workLate.id,
+    ]);
   });
 
   it('isolates an unreadable future while keeping healthy futures reachable', async () => {
