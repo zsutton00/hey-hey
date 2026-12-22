@@ -104,14 +104,18 @@ const isRequestedPlace = async (
   return expected === actual;
 };
 
-const summarizeResult = (commitCount: number, leftCount: number): string => {
+const summarizeResult = (commitCount: number, clearedCount: number, leftCount: number): string => {
   const commits =
     commitCount === 0 ? 'No commits were recorded' : `${String(commitCount)} commit(s) recorded`;
   const left =
     leftCount === 0
       ? 'nothing was left uncommitted'
       : `${String(leftCount)} item(s) left uncommitted`;
-  return `Commit request finished: ${commits}; ${left}.`;
+  const cleared =
+    clearedCount === 0
+      ? ''
+      : `; ${String(clearedCount)} record(s) marked committed without a commit link`;
+  return `Commit request finished: ${commits}${cleared}; ${left}.`;
 };
 
 /**
@@ -139,9 +143,10 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
   private readonly store = new ChangesCommitStateStore();
 
   public constructor(createReportProxy: CreateReportProxy) {
+    const commitReportTool = new CommitReportTool(createReportProxy);
     this.submissionTools = [
-      createRecordCommitTool(this.store, new CommitReportTool(createReportProxy)),
-      createFinishCommitRequestTool(this.store),
+      createRecordCommitTool(this.store, commitReportTool),
+      createFinishCommitRequestTool(this.store, commitReportTool),
     ];
     this.subagentConfig = {
       includePriorReports: false,
@@ -214,17 +219,22 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
       );
     }
 
-    const token = await deps.auth.getAccessToken();
-    const allowedRecordIds = await new ChangeRecordScopeReader(deps.logger).read({
-      apiBaseUrl: deps.apiBaseUrl,
-      fetchImpl: deps.fetchImpl,
-      token,
-      organizationId: run.contextMetadata.organizationId,
-      projectId: run.contextMetadata.projectId,
-      agentSessionId: runId,
-      serviceId: service.id,
-      checkout,
-    });
+    const reader = new ChangeRecordScopeReader(deps.logger);
+    const readRecords = async (filter?: { uncommittedOnly: boolean }) =>
+      reader.read(
+        {
+          apiBaseUrl: deps.apiBaseUrl,
+          fetchImpl: deps.fetchImpl,
+          token: await deps.auth.getAccessToken(),
+          organizationId: run.contextMetadata.organizationId,
+          projectId: run.contextMetadata.projectId,
+          agentSessionId: runId,
+          serviceId: service.id,
+          checkout,
+        },
+        filter,
+      );
+    const allowedRecordIds = new Set((await readRecords()).map((record) => record.id));
 
     this.store.set(runId, {
       requestId: request.requestId,
@@ -233,7 +243,9 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
       checkout,
       baselineHead: await readHead(repoRoot),
       allowedRecordIds,
-      recordedHashes: new Set(),
+      readUncommittedRecords: () => readRecords({ uncommittedOnly: true }),
+      clearedRecordIds: new Set(),
+      recordedCommits: new Map(),
       leftUncommitted: null,
       refusedCommands: [],
       logger: deps.logger,
@@ -294,7 +306,11 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
         createdAt: new Date().toISOString(),
         data: {
           type: SystemMessageDataTypeEnum.Agent,
-          response: summarizeResult(state.recordedHashes.size, state.leftUncommitted.length),
+          response: summarizeResult(
+            state.recordedCommits.size,
+            state.clearedRecordIds.size,
+            state.leftUncommitted.length,
+          ),
           detectedIntent: 'agent_response',
           intentConfidence: 1,
           presentation: SystemMessageDataPresentationEnum.Notice,
@@ -352,7 +368,7 @@ export class ChangesCommitHandler implements PromptTypeHandler<ChangesCommitPayl
       ctx.logger.warn('local.changes_commit.unfinished', {
         runId: ctx.run.runId,
         requestId: state.requestId,
-        recordedCommitCount: state.recordedHashes.size,
+        recordedCommitCount: state.recordedCommits.size,
       });
       throw new ChangesCommitUnfinishedError(
         'The commit agent stopped without finishing the request. Commits it already reported are kept.',

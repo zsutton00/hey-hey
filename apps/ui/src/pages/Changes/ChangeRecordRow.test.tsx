@@ -126,6 +126,7 @@ const record = {
       branch: "main",
     },
   ],
+  committed: true,
 } satisfies ProjectChangeRecord;
 
 describe("change record places", () => {
@@ -435,11 +436,26 @@ describe("change records", () => {
     expect(screen.getByText("changes.viewSession")).toBeInTheDocument();
   });
 
+  it("shows a record committed without a commit link as committed, with no hash", () => {
+    render(
+      <MemoryRouter>
+        <ChangeRecordRow
+          projectId="project"
+          record={{ ...record, commits: [] }}
+          onSelect={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("changes.committed")).toBeInTheDocument();
+    expect(screen.queryByText(/9f1cf02/u)).not.toBeInTheDocument();
+  });
+
   it("marks uncommitted records and exact edits, and lists unrecorded edits without opening them", () => {
     const select = vi.fn();
     const mixed = {
       ...record,
       commits: [],
+      committed: false,
       report: {
         ...record.report,
         payload: {

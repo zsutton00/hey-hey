@@ -9,6 +9,7 @@ export const CommitReport: ReportRenderer<CommitReportPayload> = ({
 }) => {
   const files = payload.files;
   const hashes = payload.hashes;
+  const clearedCount = payload.unlinked?.implementReportIds.length ?? 0;
 
   return (
     <Stack data-testid={`${reportTestId}-commit`} spacing={1.5}>
@@ -19,7 +20,11 @@ export const CommitReport: ReportRenderer<CommitReportPayload> = ({
         value={payload.summary}
       />
       <ReportPanel
-        emptyMessage="No commit hashes were recorded."
+        emptyMessage={
+          clearedCount > 0
+            ? `Change records marked committed without a commit link: ${clearedCount}`
+            : "No commit hashes were recorded."
+        }
         isEmpty={hashes.length === 0}
         testId={`${reportTestId}-commit-hashes`}
         title="Commits"

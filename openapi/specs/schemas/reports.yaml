@@ -1203,6 +1203,24 @@ CommitReportPayload:
           description: Paths of files included in the commit.
           items:
             type: string
+        unlinked:
+          type: object
+          additionalProperties: false
+          description: >-
+            Change records a Changes page commit marked committed without a commit link, because none of their
+            files had pending changes. A report that only clears records has empty `hashes` and `files`.
+          required: [requestId, implementReportIds]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: The Changes page commit request (`ChangesCommitRequest.requestId`) that cleared them.
+            implementReportIds:
+              type: array
+              uniqueItems: true
+              items:
+                type: string
+                format: uuid
         hashes:
           type: array
           description: Short commit SHAs produced in each repository, paired with their session service id.
@@ -1760,9 +1778,9 @@ ReviewReportRequirementCheck:
   type: object
   additionalProperties: false
   description: >
-    One current Feature requirement that names the originating task in
-    fulfilledBy, judged on this task's contribution. A requirement can have
-    other fulfillers, and the citation alone is not evidence.
+    One current Feature requirement the reviewer judges the work delivers,
+    judged on this task's contribution. A requirement can have other
+    fulfillers, and a fulfilledBy citation alone is not evidence.
   required:
     - featureId
     - featureName
@@ -1826,8 +1844,10 @@ ReviewReportRequirementAssessment:
     featureRequirements:
       type: array
       description: >
-        One row per Feature requirement that names the originating task in
-        fulfilledBy. Empty when none does. Other governing requirements and
+        One row per Feature requirement the reviewer judges the work delivers,
+        whether or not it names the originating task in fulfilledBy. Empty when
+        the work delivers none. A requirement the reviewer cannot tell about is
+        raised as a question instead. Other governing requirements and
         Contracts get no row here.
       items:
         $ref: "#/ReviewReportRequirementCheck"
@@ -3235,7 +3255,7 @@ RequirementTestsUncoveredRequirement:
 RequirementTestsReportPayload:
   description: >
     Payload for REQUIREMENT_TESTS reports: the Tests a coding session added and
-    updated for the requirements its task fulfils, and the requirements that
+    updated for the requirements its work delivers, and the requirements that
     still have none. Saved whether or not the session changed files. Each report
     covers the whole session so far, so readers use the newest one. It refers to
     Tests and requirements by ID only; readers look up the wording.
@@ -4571,10 +4591,14 @@ ReportUsageTrends:
 
 ProjectChangeRecord:
   type: object
-  required: [report, commits]
+  required: [report, commits, committed]
   properties:
     report:
       $ref: "#/ReportDto"
+    committed:
+      type: boolean
+      description: >-
+        True when a commit is linked to this record, or a Changes page commit marked it committed without a link.
     commits:
       type: array
       items:
@@ -4743,6 +4767,18 @@ ProjectChangeCommitRequestCommit:
       items:
         $ref: "#/ProjectChangeCommitEntityRef"
 
+ProjectChangeCommitUnlinkedRecord:
+  type: object
+  additionalProperties: false
+  required: [implementReportId]
+  properties:
+    implementReportId:
+      type: string
+      format: uuid
+    title:
+      type: string
+      description: The record's task or other focal item. Absent when it cannot be read.
+
 ProjectChangeCommitRequest:
   type: object
   additionalProperties: false
@@ -4758,6 +4794,7 @@ ProjectChangeCommitRequest:
     - createdAt
     - status
     - commits
+    - unlinkedRecords
     - leftUncommitted
   description: >-
     One Changes page commit request and its current result. `running` while its session has not settled and no
@@ -4805,6 +4842,11 @@ ProjectChangeCommitRequest:
       description: Commits made, and records linked to existing commits, so far.
       items:
         $ref: "#/ProjectChangeCommitRequestCommit"
+    unlinkedRecords:
+      type: array
+      description: Change records the request marked committed without a commit link.
+      items:
+        $ref: "#/ProjectChangeCommitUnlinkedRecord"
     leftUncommitted:
       type: array
       items:

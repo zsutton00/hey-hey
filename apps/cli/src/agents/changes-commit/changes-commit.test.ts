@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -14,6 +14,7 @@ import { makeCreateReportProxy } from '../submission-tools/create-report-proxy.t
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import { decideChangesCommitPermission } from './changes-commit-permission';
 import { ChangesCommitHandler, CHANGES_COMMIT_MCP_ALLOWED_TOOLS } from './changes-commit.handler';
+import { ChangeRecordScopeReader } from './changes-commit-records';
 import { ChangesCommitStateStore, type ChangesCommitRequestState } from './changes-commit-state';
 import { createFinishCommitRequestTool, createRecordCommitTool } from './changes-commit-tools';
 import { CommitReportTool } from '../submission-tools/create-commit-report-tool';
@@ -189,7 +190,9 @@ describe('Changes page commit reporting', () => {
       checkout: { kind: 'MAIN_FOLDER', branch: 'dev' },
       baselineHead: existingHash,
       allowedRecordIds: new Set([RECORD_IN_CHECKOUT]),
-      recordedHashes: new Set(),
+      readUncommittedRecords: () => Promise.resolve([]),
+      clearedRecordIds: new Set(),
+      recordedCommits: new Map(),
       leftUncommitted: null,
       refusedCommands: [],
       logger: NOOP_LOGGER,
@@ -202,7 +205,7 @@ describe('Changes page commit reporting', () => {
       .spyOn(proxy, 'create')
       .mockResolvedValue({ content: [], reportId: 'report-1' });
     recordCommit = createRecordCommitTool(store, new CommitReportTool(proxy));
-    finish = createFinishCommitRequestTool(store);
+    finish = createFinishCommitRequestTool(store, new CommitReportTool(proxy));
   });
 
   const call = (tool: PassThroughSubmissionToolDeclaration, args: Record<string, unknown>) =>
@@ -222,6 +225,8 @@ describe('Changes page commit reporting', () => {
     const hash = git(repo, 'rev-parse', 'HEAD');
 
     await call(recordCommit, { hash: hash.slice(0, 10), implementReportIds: [RECORD_IN_CHECKOUT] });
+    expect(emittedHash()).toMatchObject({ hash, implementReportIds: [] });
+    await call(finish, { leftUncommitted: [] });
 
     expect(emittedHash()).toEqual({
       service: SERVICE_ID,
@@ -241,6 +246,7 @@ describe('Changes page commit reporting', () => {
       implementReportIds: [RECORD_IN_CHECKOUT, RECORD_ELSEWHERE],
       existing: true,
     });
+    await call(finish, { leftUncommitted: [] });
 
     expect(emittedHash()).toMatchObject({
       hash: existingHash,
@@ -272,6 +278,153 @@ describe('Changes page commit reporting', () => {
     expect(proxyCreate).toHaveBeenCalledTimes(1);
   });
 
+  /** Serves the Changes list as the API would, so records are read by the real reader. */
+  const serveRecords = (payloads: Record<string, Record<string, unknown>>) => {
+    const fetchImpl = ((input: string) =>
+      Promise.resolve(
+        Response.json({
+          success: true,
+          data: input.includes('/places?')
+            ? { places: [{ key: 'none', notRecorded: true }] }
+            : {
+                records: Object.entries(payloads).map(([id, payload]) => ({
+                  report: { id, payload },
+                })),
+                hasMore: false,
+              },
+        }),
+      )) as typeof fetch;
+    state.readUncommittedRecords = () =>
+      new ChangeRecordScopeReader(NOOP_LOGGER).read(
+        {
+          apiBaseUrl: 'http://api.test',
+          fetchImpl,
+          token: 'token',
+          organizationId: 'organization-1',
+          projectId: 'project-1',
+          agentSessionId: 'run-1',
+          serviceId: SERVICE_ID,
+          checkout: state.checkout,
+        },
+        { uncommittedOnly: true },
+      );
+  };
+
+  const record = (suffix: number) => `00000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`;
+  const edited = (...paths: string[]) => ({ edits: paths.map((file) => ({ path: file })) });
+
+  const emittedPayload = () => proxyCreate.mock.calls.at(-1)?.[0].args['payload'];
+
+  it('marks every record committed without a link on a clean checkout', async () => {
+    serveRecords({
+      [record(1)]: edited('old.ts', 'never-kept.ts'),
+      // Records from before edits were recorded list only their files.
+      [record(2)]: { filesChanged: ['base.ts'] },
+      [record(3)]: { filesChanged: [] },
+    });
+
+    await call(finish, { leftUncommitted: [] });
+
+    expect(emittedPayload()).toMatchObject({
+      files: [],
+      hashes: [],
+      unlinked: {
+        requestId: REQUEST_ID,
+        implementReportIds: [record(1), record(2), record(3)],
+      },
+    });
+    expect(state.leftUncommitted).toEqual([]);
+  });
+
+  it('keeps records with pending or unreadable files and still clears the others', async () => {
+    writeFileSync(path.join(repo, 'base.ts'), 'changed\n');
+    mkdirSync(path.join(repo, 'new'));
+    writeFileSync(path.join(repo, 'new', 'untracked.ts'), 'new\n');
+    mkdirSync(path.join(repo, 'build'));
+    writeFileSync(path.join(repo, 'build', 'out.js'), 'ignored\n');
+    serveRecords({
+      [record(1)]: edited('old.ts', 'base.ts'),
+      [record(2)]: edited('new/untracked.ts'),
+      [record(3)]: { summary: 'no file list' },
+      [record(4)]: edited('../elsewhere.ts'),
+      // Ignored files can never be committed, so nothing is pending on them.
+      [record(5)]: edited('old.ts', 'build/out.js'),
+    });
+
+    await call(finish, {
+      leftUncommitted: [
+        { kind: 'record', implementReportId: record(1), reason: 'Half done' },
+        { kind: 'record', implementReportId: record(5), reason: 'No commit holds it' },
+      ],
+    });
+
+    expect(emittedPayload()).toMatchObject({ unlinked: { implementReportIds: [record(5)] } });
+    expect(state.leftUncommitted).toEqual([
+      { kind: 'record', implementReportId: record(1), reason: 'Half done' },
+      {
+        kind: 'record',
+        implementReportId: record(2),
+        reason: expect.stringContaining('new/untracked.ts') as string,
+      },
+      { kind: 'record', implementReportId: record(3), reason: expect.any(String) as string },
+      {
+        kind: 'record',
+        implementReportId: record(4),
+        reason: expect.stringContaining('outside') as string,
+      },
+    ]);
+  });
+
+  it('links a clean record to its commit without also clearing it', async () => {
+    serveRecords({ [RECORD_IN_CHECKOUT]: edited('old.ts') });
+    await call(recordCommit, {
+      hash: existingHash,
+      implementReportIds: [RECORD_IN_CHECKOUT],
+      existing: true,
+    });
+
+    await call(finish, { leftUncommitted: [] });
+
+    expect(proxyCreate).toHaveBeenCalledTimes(2);
+    expect(emittedPayload()).toMatchObject({
+      hashes: [{ hash: existingHash, implementReportIds: [RECORD_IN_CHECKOUT] }],
+    });
+    expect(emittedPayload()).not.toHaveProperty('unlinked');
+    expect(state.leftUncommitted).toEqual([]);
+  });
+
+  it.each([
+    ['later pending edits', () => writeFileSync(path.join(repo, 'old.ts'), 'later work\n')],
+    ['a folder git cannot open', () => chmodSync(path.join(repo, 'locked'), 0o000)],
+  ])('keeps a record linked to a commit uncommitted with %s', async (_case, block) => {
+    mkdirSync(path.join(repo, 'locked'));
+    writeFileSync(path.join(repo, 'locked', 'kept.ts'), 'kept\n');
+    git(repo, 'add', 'locked');
+    git(repo, 'commit', '-q', '-m', 'locked work');
+    const hash = git(repo, 'rev-parse', 'HEAD');
+    state.baselineHead = hash;
+    serveRecords({ [RECORD_IN_CHECKOUT]: edited('old.ts', 'locked/kept.ts') });
+    await call(recordCommit, { hash, implementReportIds: [RECORD_IN_CHECKOUT], existing: true });
+
+    block();
+    try {
+      await call(finish, { leftUncommitted: [] });
+    } finally {
+      chmodSync(path.join(repo, 'locked'), 0o755);
+    }
+
+    // Only the commit itself was reported; the record was never attached to it.
+    expect(proxyCreate).toHaveBeenCalledTimes(1);
+    expect(emittedHash()).toMatchObject({ hash, implementReportIds: [] });
+    expect(state.leftUncommitted).toEqual([
+      {
+        kind: 'record',
+        implementReportId: RECORD_IN_CHECKOUT,
+        reason: expect.any(String) as string,
+      },
+    ]);
+  });
+
   it('fails a request whose agent stopped without finishing, and accepts one that finished', async () => {
     const handler = new ChangesCommitHandler(makeCreateReportProxy());
     const unfinished = handler as unknown as { store: ChangesCommitStateStore };
@@ -293,7 +446,7 @@ describe('Changes page commit reporting', () => {
     expect(state.leftUncommitted).toEqual([
       { kind: 'file', path: '.env.local', reason: 'Looks like credentials' },
     ]);
-    expect(() => call(finish, { leftUncommitted: [] })).toThrow(/already finished/u);
+    await expect(call(finish, { leftUncommitted: [] })).rejects.toThrow(/already finished/u);
   });
 
   it('keeps each command the machine refused, with its reason, and carries them on a request that never finished', async () => {

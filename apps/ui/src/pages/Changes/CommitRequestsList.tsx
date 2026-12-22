@@ -53,7 +53,7 @@ export function CommitRequestsList({
     }
     const records = request.commits.reduce(
       (total, commit) => total + commit.implementReportIds.length,
-      0,
+      request.unlinkedRecords.length,
     );
     return t("changes.commitAgent.requestDone", {
       commits,

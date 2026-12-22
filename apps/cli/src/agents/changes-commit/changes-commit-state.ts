@@ -1,10 +1,20 @@
 import type {
   CommitLeftUncommittedItem,
+  CommitReportPayload,
   CommitRefusedCommand,
 } from '@hey-hey/contracts/api/models';
 
 import type { CheckedOutPlace } from '../../git/worktree';
 import type { ServerLogger } from '../../server/logger';
+import type { UncommittedRecord } from './changes-commit-records';
+
+/** A commit this run reported, with the change records the agent says it includes. */
+export interface RecordedCommit {
+  files: string[];
+  subject: string;
+  /** `implementReportIds` are candidates, attached only after the final git check. */
+  entry: CommitReportPayload['hashes'][number] & { implementReportIds: string[] };
+}
 
 /** What one Changes page commit request knows on the machine while its agent runs. */
 export interface ChangesCommitRequestState {
@@ -18,8 +28,12 @@ export interface ChangesCommitRequestState {
   baselineHead: string | null;
   /** Change records of this Service that may belong to the checkout. */
   allowedRecordIds: ReadonlySet<string>;
-  /** Full hashes already recorded by this run, so one commit is reported once. */
-  recordedHashes: Set<string>;
+  /** Reads the records of this checkout that are uncommitted now. */
+  readUncommittedRecords: () => Promise<UncommittedRecord[]>;
+  /** Records finish_commit_request marked, or tried to mark, committed without a link. */
+  clearedRecordIds: ReadonlySet<string>;
+  /** By full hash, so one commit is reported once. */
+  recordedCommits: Map<string, RecordedCommit>;
   /** Set by finish_commit_request. */
   leftUncommitted: CommitLeftUncommittedItem[] | null;
   /** Commands the machine refused during the run, in order. */

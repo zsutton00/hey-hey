@@ -19,6 +19,7 @@ import {
 } from "@hey-hey/ui-common/api";
 import { CommitAgentProgress } from "./CommitAgentProgress";
 import { CommitLeftUncommittedList } from "./CommitLeftUncommittedList";
+import { CommitUnlinkedList } from "./CommitUnlinkedList";
 
 const SHORT_HASH_LENGTH = 8;
 /** The table scrolls inside this height so what follows it stays in view. */
@@ -87,7 +88,11 @@ export function CommitRequestResults({
 
       {request.commits.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
-          {t("changes.commitAgent.noCommitsYet")}
+          {t(
+            request.status === ProjectChangeCommitRequestStatusEnum.Done
+              ? "changes.commitAgent.noCommits"
+              : "changes.commitAgent.noCommitsYet",
+          )}
         </Typography>
       ) : (
         <Box
@@ -164,6 +169,8 @@ export function CommitRequestResults({
           </Table>
         </Box>
       )}
+
+      <CommitUnlinkedList records={request.unlinkedRecords} />
 
       <CommitLeftUncommittedList items={request.leftUncommitted} />
 

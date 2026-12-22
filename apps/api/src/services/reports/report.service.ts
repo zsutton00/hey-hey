@@ -363,8 +363,10 @@ export class ReportService {
       SELECT 1 FROM reports c
       WHERE c.organization_id = ${organizationId} AND c.project_id = ${projectId}
         AND c.report_type = 'COMMIT'
-        AND c.payload @> jsonb_build_object('hashes', jsonb_build_array(
-          jsonb_build_object('implementReportIds', jsonb_build_array(reports.id))))
+        AND (c.payload @> jsonb_build_object('hashes', jsonb_build_array(
+            jsonb_build_object('implementReportIds', jsonb_build_array(reports.id))))
+          OR c.payload @> jsonb_build_object('unlinked',
+            jsonb_build_object('implementReportIds', jsonb_build_array(reports.id))))
     )`;
     return committed ? exists : Prisma.sql`NOT ${exists}`;
   }
@@ -484,7 +486,20 @@ export class ReportService {
               projectId: dto.projectId ?? null,
               sourceExecutionId: dto.sourceExecutionId,
               reportType: PrismaReportType.COMMIT,
-              payload: { path: ['hashes'], equals: dto.payload.hashes },
+              AND: [
+                { payload: { path: ['hashes'], equals: dto.payload.hashes } },
+                // Reports that only clear records all have empty hashes.
+                ...(dto.payload.unlinked
+                  ? [
+                      {
+                        payload: {
+                          path: ['unlinked'],
+                          equals: { ...dto.payload.unlinked },
+                        },
+                      },
+                    ]
+                  : []),
+              ],
             },
           });
           if (existing) {
@@ -997,7 +1012,15 @@ export class ReportService {
       projectId,
       filters,
     );
-    const columns = [Prisma.sql`reports.id`];
+    const committed = this.implementCommitStatePredicate(
+      organizationId,
+      projectId,
+      true,
+    );
+    const columns = [
+      Prisma.sql`reports.id`,
+      Prisma.sql`${committed} AS committed`,
+    ];
     if (filters.placeKey !== undefined) {
       conditions.push(this.implementPlacePredicate(filters.placeKey));
       columns.push(
@@ -1005,7 +1028,7 @@ export class ReportService {
       );
     }
     const ids = await this.prisma.db.$queryRaw<
-      Array<{ id: string; matchedPlaceKeys?: string[] }>
+      Array<{ id: string; committed: boolean; matchedPlaceKeys?: string[] }>
     >(Prisma.sql`
       SELECT ${Prisma.join(columns)} FROM reports
       WHERE ${Prisma.join(conditions, ' AND ')}
@@ -1030,11 +1053,15 @@ export class ReportService {
     const matchedKeysById = new Map(
       ids.map((row) => [row.id, row.matchedPlaceKeys]),
     );
+    const committedIds = new Set(
+      ids.filter((row) => row.committed).map((row) => row.id),
+    );
     const records = reports.map((report) => {
       const matchedPlaceKeys = matchedKeysById.get(report.id);
       return {
         report: this.toDto(report, names),
         commits: commitsByReport.get(report.id) ?? [],
+        committed: committedIds.has(report.id),
         ...(matchedPlaceKeys && { matchedPlaceKeys }),
       };
     });

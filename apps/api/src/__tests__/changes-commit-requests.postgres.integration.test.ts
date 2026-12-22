@@ -296,6 +296,31 @@ describe('Changes page commit requests', () => {
         audience: 'PROJECT_VISIBLE',
         payload: {
           reportType: 'COMMIT',
+          summary: 'Found an existing commit',
+          files: ['src/tax.ts'],
+          hashes: [
+            {
+              service: serviceId,
+              hash: 'f'.repeat(40),
+              branch: 'feature/billing',
+              implementReportIds: [],
+              requestId: requests.done,
+              origin: 'existing',
+              subject: 'Add tax rates',
+              agentSessionIds: [laptopSessionId],
+            },
+          ],
+        } satisfies CommitReportPayload,
+      },
+    });
+    await prisma.db.report.create({
+      data: {
+        organizationId,
+        projectId,
+        reportType: 'COMMIT',
+        audience: 'PROJECT_VISIBLE',
+        payload: {
+          reportType: 'COMMIT',
           summary: 'Linked an existing commit',
           files: ['src/tax.ts'],
           hashes: [
@@ -401,6 +426,7 @@ describe('Changes page commit requests', () => {
     ]);
 
     const done = listed[1];
+    expect(done?.unlinkedRecords).toEqual([]);
     expect(done?.commits).toEqual([
       expect.objectContaining({
         hash: 'f'.repeat(40),
@@ -471,5 +497,79 @@ describe('Changes page commit requests', () => {
       branch: 'feature/other',
     });
     expect(unknownBranch.records).toEqual([]);
+  });
+
+  it('reads records marked committed without a link as committed everywhere', async () => {
+    const [first, second] = [randomUUID(), randomUUID()];
+    const sourceExecutionId = randomUUID();
+    const cleared = new Set<string>([first, second]);
+    for (const [id, file] of [
+      [first, 'src/notes.ts'],
+      [second, 'src/labels.ts'],
+    ] as const) {
+      await createRecord({
+        id,
+        sessionId: laptopSessionId,
+        place: worktree,
+        createdAt: '2026-11-04T10:00:00.000Z',
+        file,
+      });
+    }
+    const clear = (implementReportId: string) =>
+      reports.create(organizationId, {
+        reportType: 'COMMIT',
+        audience: 'PROJECT_VISIBLE',
+        projectId,
+        sourceExecutionId,
+        payload: {
+          reportType: 'COMMIT',
+          summary: 'Marked records committed',
+          files: [],
+          hashes: [],
+          unlinked: {
+            requestId: requests.running,
+            implementReportIds: [implementReportId],
+          },
+        },
+      });
+    const saved = await clear(first);
+    // A retry is one report; different records are not the same report.
+    expect((await clear(first)).id).toBe(saved.id);
+    expect((await clear(second)).id).not.toBe(saved.id);
+
+    const uncommitted = await callGetChanges({ committed: false });
+    expect(uncommitted.records.map(({ id }) => id)).not.toEqual(
+      expect.arrayContaining([first]),
+    );
+    const committed = await reports.listProjectChanges(
+      organizationId,
+      projectId,
+      { committed: true, limit: 50, offset: 0 },
+    );
+    expect(
+      committed.records
+        .filter(({ report }) => cleared.has(report.id))
+        .map((record) => [record.committed, record.commits]),
+    ).toEqual([
+      [true, []],
+      [true, []],
+    ]);
+    const laptop = await reports.listProjectChangeCommitPlaces(
+      organizationId,
+      projectId,
+      laptopId,
+    );
+    expect(laptop.places[0]?.uncommittedRecordCount).toBe(1);
+
+    const { requests: listed } = await commitRequests.listRecent(
+      organizationId,
+      projectId,
+      userId,
+      1,
+      requests.running,
+    );
+    expect(
+      listed[0]?.unlinkedRecords.map((record) => record.implementReportId),
+    ).toEqual(expect.arrayContaining([first, second]));
   });
 });

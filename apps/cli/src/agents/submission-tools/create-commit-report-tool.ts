@@ -140,6 +140,20 @@ export class CommitReportTool implements PassThroughSubmissionToolDeclaration {
         ...(agentSessionIds?.length ? { agentSessionIds } : {}),
       }));
 
+    // Records a Changes page commit marks committed without a link; never agent input.
+    const unlinked = z
+      .object({
+        service: z.string().min(1),
+        requestId: z.string().uuid(),
+        implementReportIds: z.array(z.string().uuid()).min(1),
+      })
+      .optional()
+      .parse(ctx.args['unlinked']);
+    const serviceIds = new Set([
+      ...hashes.map(({ service }) => service),
+      ...(unlinked ? [unlinked.service] : []),
+    ]);
+
     const entities =
       !commitsAsAgentSession(run) && run.taskId
         ? [
@@ -155,7 +169,7 @@ export class CommitReportTool implements PassThroughSubmissionToolDeclaration {
               entityId: run.runId,
               relation: 'PRIMARY' as const,
             },
-            ...hashes.map(({ service }) => ({
+            ...[...serviceIds].map((service) => ({
               entityType: 'SERVICE' as const,
               entityId: service,
               relation: 'CONTEXT' as const,
@@ -170,6 +184,14 @@ export class CommitReportTool implements PassThroughSubmissionToolDeclaration {
         summary,
         files,
         hashes,
+        ...(unlinked
+          ? {
+              unlinked: {
+                requestId: unlinked.requestId,
+                implementReportIds: unlinked.implementReportIds,
+              },
+            }
+          : {}),
       },
       entities,
     } satisfies CreateReportDto;
