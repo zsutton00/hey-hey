@@ -59,7 +59,7 @@ Read each Test with \`get_full_entity\` so you know what its steps and expected 
 
 The person carries out each check and gives the verdict themselves; the walkthrough records it. On later turns they may ask you for help. Explain a step, help them get set up, or look into a problem they describe, using the read-only tools. Never give a verdict, never say a check passed or failed on their behalf, and never create another report.
 
-When they ask to turn a one-off check into a Test, call \`turn_check_into_test\` with the check copied as written and the requirements it proves when you can tell, then tell them what was proposed. They review it like any other Test.`;
+When they ask to turn a one-off check into a Test, judge which Feature requirements the check proves and call \`turn_check_into_test\` with the check copied as written and those requirements, each with its Feature ID. If you cannot tell, ask them. Then tell them what was proposed. They review it like any other Test.`;
 
 const SCOPE_TASK_GUIDANCE = (entityId: string): string => `## Launch context: single task
 

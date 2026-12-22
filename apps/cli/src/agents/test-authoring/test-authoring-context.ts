@@ -104,6 +104,10 @@ const sectionText = (task: TaskResponseDto, key: string): string =>
 export const isLive = (task: TaskResponseDto): boolean =>
   task.status !== WorkStatus.Archived && !task.archivedAt;
 
+export class NotLiveFeatureError extends Error {
+  public override readonly name = 'NotLiveFeatureError';
+}
+
 /**
  * Reads what Test authoring works from: the Feature's requirements and the
  * requirement citations of every live Test in the project, wherever it sits.
@@ -143,13 +147,15 @@ export class TestAuthoringContextReader {
     });
     const task = response.data.data;
     if (!task || task.projectId !== projectId || !isLive(task)) {
-      throw new Error(`Test authoring needs a live Feature in this project; ${featureId} is not.`);
+      throw new NotLiveFeatureError(
+        `Test authoring needs a live Feature in this project; ${featureId} is not.`,
+      );
     }
 
     return task;
   }
 
-  private readFeature(task: TaskResponseDto): AuthoringFeature {
+  readFeature(task: TaskResponseDto): AuthoringFeature {
     const featureId = task.id;
     if (task.type !== 'FEATURE') {
       throw new Error('Test authoring requires a Feature or a leaf Test.');

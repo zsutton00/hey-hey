@@ -1,8 +1,4 @@
-import {
-  ServiceTestingChoiceKind,
-  type FulfilledRequirementsResponseDto,
-  type ServiceDto,
-} from '@hey-hey/contracts/api/models';
+import { ServiceTestingChoiceKind, type ServiceDto } from '@hey-hey/contracts/api/models';
 import { formatTestsNotWanted } from '../entity-context/feature-requirements';
 import {
   TestAuthoringContextReader,
@@ -11,9 +7,8 @@ import {
   type TestAuthoringScope,
 } from '../test-authoring/test-authoring-context';
 import type { ExistingTest } from '../test-authoring/test-drafts';
+import type { NamedRequirement } from './named-requirements';
 import { TestProposalReader, type TestProposal } from './test-proposal-reader';
-
-export type FulfilledRequirement = FulfilledRequirementsResponseDto['requirements'][number];
 
 /** What the Services behind each requirement say about wanting Tests, by requirement id. */
 export interface ServiceExclusions {
@@ -44,7 +39,7 @@ export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 export const isChecked = (
-  { featureId, requirement }: FulfilledRequirement,
+  { featureId, requirement }: NamedRequirement,
   tests: readonly ExistingTest[],
 ): boolean =>
   tests.some(({ citations }) =>
@@ -96,7 +91,7 @@ export class RequirementCoverageReader {
     services,
   }: {
     taskId: string;
-    requirements: readonly FulfilledRequirement[];
+    requirements: readonly NamedRequirement[];
     sessionServiceIds: readonly string[];
     services: readonly ServiceDto[];
   }): Promise<ServiceExclusions> {

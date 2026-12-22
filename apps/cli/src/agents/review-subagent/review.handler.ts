@@ -15,6 +15,10 @@ import type {
 import { HINT_REVIEW_MCP_TOOLS } from '../mcp-server-config';
 import { buildReviewPrompt } from '../prompts/review';
 import { buildStartingMessage as buildStartingMessageForPromptType } from '../prompts/starting-message';
+import {
+  READ_REQUIREMENT_TESTS_TOOL_NAME,
+  readRequirementTestsTool,
+} from '../requirement-tests/coding-session-tools';
 import { CREATE_REPORT_TOOL_NAME } from '../submission-tools/create-report-tool';
 import { RAISE_UNCERTAINTY_TOOL_NAME } from '../submission-tools/raise-uncertainty-tool';
 import {
@@ -122,10 +126,14 @@ export const reviewHandler: UserLaunchablePromptTypeHandler<LocalCodeReviewPromp
     },
     { reportType: ReportType.Review, audience: ReportAudience.ProjectVisible, required: true },
   ],
-  submissionTools: [],
+  submissionTools: [readRequirementTestsTool],
   subagentConfig: {
     submissionTools: 'run-registered',
-    submissionToolNames: [CREATE_REPORT_TOOL_NAME, RAISE_UNCERTAINTY_TOOL_NAME],
+    submissionToolNames: [
+      CREATE_REPORT_TOOL_NAME,
+      RAISE_UNCERTAINTY_TOOL_NAME,
+      READ_REQUIREMENT_TESTS_TOOL_NAME,
+    ],
     mcpAllowedTools: REVIEW_SUBAGENT_MCP_ALLOWED_TOOLS,
     builtinAllowedTools: REVIEW_SUBAGENT_BUILTIN_ALLOWED_TOOLS,
     adapterId: 'review-subagent',

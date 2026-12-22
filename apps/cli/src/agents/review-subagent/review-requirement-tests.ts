@@ -5,10 +5,10 @@ import {
   RequirementCoverageReader,
   isChecked,
   messageOf,
-  type FulfilledRequirement,
   type ServiceExclusions,
   type TestCoverage,
 } from '../requirement-tests/requirement-coverage';
+import type { NamedRequirement } from '../requirement-tests/named-requirements';
 import {
   TestAuthoringContextReader,
   type TestAuthoringDeps,
@@ -42,26 +42,32 @@ export interface ReviewRequirementTests {
   failures: string[];
 }
 
-/** Gathers the Tests and recorded choices behind each requirement the reviewed task fulfils. */
+/** Gathers the Tests and recorded choices behind the requirements Review checks. */
 export class ReviewRequirementTestsResolver {
   public constructor(private readonly deps: PromptTypeHandlerDeps) {}
 
-  /** Null when no listed requirement names the task. A failed read never blocks Review. */
-  public async resolve(
+  /** The facts for the recorded links. Null when there are none. */
+  public resolve(
     run: AgenticSession,
     fulfilled: ReviewFulfilledRequirements | null,
   ): Promise<ReviewRequirementTests | null> {
     if (fulfilled?.status !== 'loaded' || fulfilled.requirements.length === 0) {
-      return null;
+      return Promise.resolve(null);
     }
+    return this.read(run, fulfilled.taskId, fulfilled.requirements);
+  }
 
-    // The requirements only load for a session that has both.
+  /** A failed read never blocks Review. Null for a session with no organization or project. */
+  public async read(
+    run: AgenticSession,
+    taskId: string,
+    requirements: readonly NamedRequirement[],
+  ): Promise<ReviewRequirementTests | null> {
     const { organizationId, projectId } = run.contextMetadata;
     if (!organizationId || !projectId) {
       return null;
     }
 
-    const { taskId, requirements } = fulfilled;
     const scope = { runId: run.agentic_session_id, organizationId, projectId };
     const deps: TestAuthoringDeps = this.deps;
     const reader = new RequirementCoverageReader(scope, deps);
@@ -123,7 +129,7 @@ const testMention = (id: string, name: string): string => `@[task:${id}|${name}]
 const proposalMention = (id: string, name: string): string => `@[proposal:${id}|${name}]`;
 
 const testsChecking = (
-  entry: FulfilledRequirement,
+  entry: NamedRequirement,
   { tests, pending }: TestCoverage,
 ): ReviewRequirementTest[] =>
   tests
@@ -148,7 +154,7 @@ const testsChecking = (
     });
 
 const factsFor = (
-  entry: FulfilledRequirement,
+  entry: NamedRequirement,
   coverage: TestCoverage | null,
   exclusions: ServiceExclusions | null,
 ): ReviewRequirementTestFacts => {

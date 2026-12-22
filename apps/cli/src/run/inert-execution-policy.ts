@@ -87,6 +87,7 @@ const INERT_SAFE_SUBMISSIONS = new Set([
   'search_session',
   'submit_session_name',
   'submit_eval_assessment',
+  'read_requirement_tests',
 ]);
 
 export const isInertSubmissionToolAllowed = (name: string): boolean =>

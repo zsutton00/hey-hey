@@ -58,7 +58,9 @@ describe('reviewHandler', () => {
   });
 
   it('has no individual-file approval tool', () => {
-    expect(reviewHandler.submissionTools?.map((tool) => tool.name)).toEqual([]);
+    expect(reviewHandler.submissionTools?.map((tool) => tool.name)).toEqual([
+      'read_requirement_tests',
+    ]);
   });
   it('requires the change walkthrough and the REVIEW report', () => {
     expect(reviewHandler.reports).toEqual([

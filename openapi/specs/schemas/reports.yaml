@@ -1811,19 +1811,19 @@ ReviewReportRequirementCheck:
         - $ref: "#/ReviewReportCriterionResult"
       description: >
         MET when evidence shows this task delivers its part, NOT_MET when
-        evidence establishes its part is missing or wrong, or when no
-        Requirement Test checks the requirement and nobody chose to go without
-        one, NO_EVIDENCE when it could not be verified. Parts other work
-        supplies do not count against this task.
+        evidence establishes its part is missing or wrong, NO_EVIDENCE when it
+        could not be verified. A missing Requirement Test never changes the
+        result. Parts other work supplies do not count against this task.
     evidence:
       type: string
       minLength: 1
       pattern: '\S'
       description: >
         What this task contributes and what shows the result, naming any part
-        other work supplies. When a Requirement Test is missing, says so and
-        whether the behavior itself is delivered. For NO_EVIDENCE, what was
-        inspected and what is missing.
+        other work supplies. When a Requirement Test is missing and nobody
+        chose to go without one, notes it; on a NOT_MET row, after what is
+        missing or wrong. For NO_EVIDENCE, what was inspected and what is
+        missing.
 
 ReviewReportRequirementAssessment:
   type: object

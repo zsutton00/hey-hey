@@ -10,7 +10,7 @@ import { TEST_TYPE_KEY, type AuthoringRequirement } from '../test-authoring/test
 
 export const REQUIREMENT_TEST_DRAFTER_ID = 'requirement_test_drafter';
 
-/** A requirement the session's task fulfils and that wants Tests. */
+/** A requirement the session's work delivers and that wants Tests. */
 export interface RequirementToDraft extends AuthoringRequirement {
   featureId: string;
   featureName: string;
@@ -20,6 +20,8 @@ export interface RequirementToDraft extends AuthoringRequirement {
 
 export interface RequirementTestDrafterPayload {
   requirements: RequirementToDraft[];
+  /** This session's task and the Services it worked in, which no link may record. */
+  sessionWork: { taskId: string; serviceIds: string[] };
   howToReach?: string | undefined;
   plannedTests?: string | undefined;
   /** Names of Tests from this session that the person rejected. */
@@ -59,13 +61,14 @@ const optionalSection = (heading: string, body: string | undefined): string =>
 
 export const buildRequirementTestDrafterPrompt = ({
   requirements,
+  sessionWork,
   howToReach,
   plannedTests,
   rejectedTests,
   unreadableTests,
 }: RequirementTestDrafterPayload): string => `# Draft Tests for delivered requirements
 
-A coding session has finished work that fulfils the requirements below. Propose the Tests that check them, for a person to review. You cannot ask anyone a question, and you cannot see the code. Change nothing except by proposing Tests.
+A coding session has finished work that delivers the requirements below. Propose the Tests that check them, for a person to review. You cannot ask anyone a question, and you cannot see the code. Change nothing except by proposing Tests.
 
 ${testWritingRules({
   unobservable: 'list it in `notDrafted` with that reason',
@@ -79,7 +82,11 @@ Never add a second Test for a requirement a Test already checks. Read that Test.
 
 ## Services that don't want Tests
 
-Read \`testingByService\` with \`get_edges\` for the Services behind this work: \`edgeType: "TESTED_BY"\`, with those Services as seeds. Find them from the tasks that fulfil each requirement. When a requirement's work falls wholly inside a Service marked \`not_wanted\`, or inside the parts its scope names, list it in \`notDrafted\` with that \`serviceId\`. Draft as usual when work is only partly inside, when you cannot tell, or when nothing tests the Service yet.
+Read \`testingByService\` with \`get_edges\` for the Services behind this work: \`edgeType: "TESTED_BY"\`, with those Services as seeds. Find them from the tasks that fulfil each requirement, and from this session's task \`${sessionWork.taskId}\`${
+  sessionWork.serviceIds.length
+    ? `, whose work was also in Services ${sessionWork.serviceIds.map((id) => `\`${id}\``).join(', ')}`
+    : ''
+}. When a requirement's work falls wholly inside a Service marked \`not_wanted\`, or inside the parts its scope names, list it in \`notDrafted\` with that \`serviceId\`. Draft as usual when work is only partly inside, when you cannot tell, or when nothing tests the Service yet.
 
 ## Checking and proposing
 

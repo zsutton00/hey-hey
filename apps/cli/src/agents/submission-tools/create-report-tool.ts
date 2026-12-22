@@ -371,7 +371,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
               code: 'schemaVersion',
               reason: `schemaVersion ${String(args['schemaVersion'])} is not the version Review writes`,
               correction:
-                'Set schemaVersion to 4 with the assessment, findings and questions payload, including assessment.featureRequirements (empty when no requirement names the task) and rating each finding by behaviorMismatch, frequency and productImpact, then submit again.',
+                'Set schemaVersion to 4 with the assessment, findings and questions payload, including assessment.featureRequirements (empty when the work delivers no requirement) and rating each finding by behaviorMismatch, frequency and productImpact, then submit again.',
             },
           ],
         });

@@ -362,7 +362,7 @@ export class TestsCard {
       return this.sendBack(input, answer.data.testReportIds);
     }
 
-    const { requirementId, statement } = answer.data;
+    const { featureId, requirementId, statement } = answer.data;
     try {
       await this.run.admitQuestionAnswer({
         requestId: input.requestId,
@@ -370,7 +370,7 @@ export class TestsCard {
         round: `${requirementId}:${input.idempotencyToken}`,
         userMessage: [
           `Add a Test for this requirement: “${statement}”`,
-          `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} with requirementIds ["${requirementId}"], then tell me what was drafted.`,
+          `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} with draftOnly ${JSON.stringify([{ featureId, requirementId }])}, then tell me what was drafted.`,
         ].join('\n\n'),
       });
       return { outcome: 'delivered' };

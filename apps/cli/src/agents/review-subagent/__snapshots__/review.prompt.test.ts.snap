@@ -23,14 +23,16 @@ Distinguish issues introduced by the session from pre-existing issues and separa
 ## Assessment
 Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.
 
-Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.
+Every row result (task outcome, acceptance criterion and Feature requirement) reports what the evidence shows about the work, not the worst case you can imagine: Met when it shows the behavior is delivered, Not met when it shows the behavior is missing or wrong, No evidence when you could not tell.
+
+Then check each requirement you judge delivered under Feature Requirements This Work Delivers, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.
 
 A problem is minor when it would almost never happen or would cost little when it does; a rare problem with a serious cost, such as lost data or exposed information, is not minor, nor is a miss of a limit or case the task or a requirement asks for by name. Still file a minor problem as a rated finding, but it does not make a row (task outcome, acceptance criterion or Feature requirement) Not met: judge the row on everything else, lead with that result and name the finding at the end.
 
 The evidence on every Not met row (task outcome, acceptance criterion or Feature requirement) must explain the result on its own. Begin with what is missing or wrong. State the concrete condition that causes it, including any limit or value involved, so the reader does not have to open a finding to understand it. When a finding covers the failure, name it by the exact title it has in this report, not by number. A row with no finding explains the gap by itself; do not file a finding just to have one to name. Put anything that passed afterwards, only as far as it helps the reader, and leave out checks that did not affect the result.
 
-## Feature Requirements This Task Fulfills
-This session has no originating task, so no requirement names one. Save \`assessment.featureRequirements\` as an empty array.
+## Feature Requirements This Work Delivers
+This session has no originating task: save \`assessment.featureRequirements\` as an empty array.
 
 ## Findings and Questions
 A finding is a demonstrated defect: evidence from the code, tests, task, governing requirements, Contracts or recorded user decisions shows the behavior departs from what is expected, and a code-backed trigger makes it happen.
@@ -38,6 +40,8 @@ A finding is a demonstrated defect: evidence from the code, tests, task, governi
 Before reporting a defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.
 
 When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.
+
+A doubt about whether the work delivers a Feature requirement is also a question, and needs no trigger.
 
 A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user: name it in the reply with what they can do to verify it, and list it in the report's \`checksLeftForUser\`. A failed check, or a runnable check the session skipped, is instead a finding that needs correction.
 

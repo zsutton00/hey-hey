@@ -9,6 +9,9 @@ import {
   createPromptTypeHandlerTestAuth,
   createPromptTypeHandlerTestDeps,
 } from '../prompt-type-handler.test-support';
+import { RequirementTests } from '../requirement-tests/requirement-tests';
+import type { Run } from '../../run/run';
+import { createTestMessagePoster } from '../../run/run.test-support';
 import { reviewHandler } from './review.handler';
 
 const TASK_ID = '11111111-1111-4111-8111-111111111111';
@@ -39,9 +42,14 @@ interface Project {
   proposals?: object[];
   services?: object[];
   work?: object[];
+  features?: { id: string }[];
 }
 
-const answerFrom = (project: Project, url: URL): object[] | undefined => {
+const answerFrom = (project: Project, url: URL): object | undefined => {
+  const feature = project.features?.find(({ id }) => url.pathname.endsWith(`/work-items/${id}`));
+  if (feature) {
+    return feature;
+  }
   if (url.pathname.endsWith('/proposals')) {
     return project.proposals;
   }
@@ -74,7 +82,7 @@ const reviewPrompt = async (
     const items = answerFrom(project, url);
     if (items) {
       const data = url.pathname.endsWith('/proposals')
-        ? { data: items, total: items.length }
+        ? { data: items, total: (items as object[]).length }
         : items;
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify({ success: true, data }));
@@ -101,18 +109,15 @@ const reviewPrompt = async (
     fetchImpl: fetch,
   });
 
-  const prepared = await reviewHandler.prepare!(
-    {
-      agentic_session_id: '55555555-5555-4555-8555-555555555555',
-      entity,
-      contextMetadata: { organizationId: 'org-1', projectId: 'project-1' },
-      services: [],
-    } as unknown as AgenticSession,
-    {},
-    deps,
-  );
+  const session = {
+    agentic_session_id: '55555555-5555-4555-8555-555555555555',
+    entity,
+    contextMetadata: { organizationId: 'org-1', projectId: 'project-1' },
+    services: [],
+  } as unknown as AgenticSession;
+  const prepared = await reviewHandler.prepare!(session, {}, deps);
 
-  return { prompt: reviewHandler.buildPrompt(prepared.payload), requested, warn };
+  return { prompt: reviewHandler.buildPrompt(prepared.payload), requested, warn, session, deps };
 };
 
 describe('Review requirements the originating task fulfills', () => {
@@ -143,14 +148,15 @@ describe('Review requirements the originating task fulfills', () => {
     expect(prompt).toContain('whether or not it cites the task');
   });
 
-  it('asks for no rows when nothing names the task, still checking other requirements', async () => {
+  it('has Review judge what was delivered when nothing names the task', async () => {
     const { prompt } = await reviewPrompt({
       status: 200,
       data: { requirements: [], unreadableFeatures: [] },
     });
 
     expect(prompt).toContain('No current Feature requirement names the originating task');
-    expect(prompt).toContain('as an empty array');
+    expect(prompt).toContain('Judge which Feature requirements this work delivers');
+    expect(prompt).toContain('read_requirement_tests');
     expect(prompt).toContain('whether or not it cites the task');
   });
 
@@ -253,6 +259,52 @@ const workIn = (id: string, serviceId: string) => ({
   serviceRelations: [{ serviceId }],
 });
 
+const featureHolding = ({
+  featureId,
+  featureName,
+  requirement: record,
+}: ReturnType<typeof requirement>) => ({
+  id: featureId,
+  name: featureName,
+  type: 'FEATURE',
+  status: 'ACTIVE',
+  archivedAt: null,
+  projectId: 'project-1',
+  sections: [{ key: 'requirements', materializedMarkdown: JSON.stringify({ records: [record] }) }],
+});
+
+/** What Review's read tool returns for requirements it names on a task no requirement lists. */
+const readTests = async (project: Project, named: ReturnType<typeof requirement>[]) => {
+  const { session, deps } = await reviewPrompt(
+    { status: 200, data: { requirements: [], unreadableFeatures: [] } },
+    undefined,
+    project,
+  );
+  const run = {
+    session,
+    runId: session.agentic_session_id,
+    ...session.contextMetadata,
+  } as unknown as Run;
+  const requirementTests = new RequirementTests(run, deps, createTestMessagePoster());
+  const [tool] = reviewHandler.submissionTools ?? [];
+  if (tool?.kind !== 'pass_through') {
+    throw new Error('Review has no tool to read Requirement Tests.');
+  }
+  const result = await tool.execute({
+    run: { requirementTests } as unknown as Run,
+    runId: session.agentic_session_id,
+    args: {
+      requirements: named.map(({ featureId, requirement: { id } }) => ({
+        featureId,
+        requirementId: id,
+      })),
+    },
+  });
+  return JSON.parse(String(result.content[0]?.['text'])) as {
+    byRequirementId?: Record<string, { tests?: object[] }>;
+  };
+};
+
 const [order, visible, marked] = [
   requirement('Exports', '1', 'Exports keep the paging order'),
   requirement('Records', '2', 'Loaded records stay visible'),
@@ -348,9 +400,21 @@ describe('Review of the Tests behind those requirements', () => {
     );
   });
 
-  it('says nothing about Tests when the task fulfils no requirement', async () => {
-    const { prompt } = await review({ tests: [], proposals: [], services: [] }, []);
+  it('reads Tests and choices for a requirement Review names with no recorded link', async () => {
+    const platform: Project = {
+      tests: [liveTest('1', 'Paging', checking(order))],
+      proposals: [proposedTest('2', 'Records', checking(visible))],
+      services: [],
+      features: [featureHolding(order), featureHolding(visible)],
+    };
 
-    expect(prompt).not.toContain('### Requirement Tests');
+    const facts = await readTests(platform, [order, visible]);
+
+    expect(facts.byRequirementId?.[order.requirement.id]?.tests).toEqual([
+      expect.objectContaining({ awaitingApproval: false }),
+    ]);
+    expect(facts.byRequirementId?.[visible.requirement.id]?.tests).toEqual([
+      expect.objectContaining({ awaitingApproval: true }),
+    ]);
   });
 });
