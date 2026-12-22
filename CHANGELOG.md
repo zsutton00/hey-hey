@@ -1,5 +1,114 @@
 # Changelog
 
+## v1.9.1
+
+### Tests (beta)
+
+- Updated coding agents to propose Tests for the requirements they implement. On the Tests card, you can choose which requirements to cover, review the drafts or opt out per requirement.
+- Added a guided walkthrough for checking work yourself. Send a failed Test back for a fix or file a Bug.
+- Fixed missing explanations when Test drafting fails.
+
+### Images
+
+- Added image sections to custom work item types. You can now include screenshots, mockups or other images alongside the text in your work items.
+- Fixed large image handling on local and self-hosted installs.
+
+### Diagrams
+
+- Removed Workflow and Workflow Step from the built-in choices for new work. Use Diagram and Diagram Element instead. Existing items, links and history remain accessible.
+
+### Coding sessions
+
+- Added automatic resumption of monitored sessions after usage limits reset.
+- Updated Claude permission requests to show full commands and remember session approvals across restarts.
+- Fixed reopening sessions started from cards and saving Task Monitor runtime choices.
+
+### Getting Hey Hey
+
+- Removed ARM64 Docker images from new releases. `heyhey local` now supports AMD64 (x86-64) Docker hosts. On Apple Silicon, use the native Mac app. This change does not affect the CLI for hosted workspaces.
+- Updated the Docker images used by `heyhey local`. Once published, install the matching CLI with `npm install -g @hey-hey/cli`. Hosted availability follows a separate deployment.
+
+## v1.9.0
+
+### Tests from requirements (beta)
+
+Tests are in beta. Their authoring, runs and results may still change.
+
+- Added Tests that check delivered work against a Feature's requirements. An authoring mode writes Tests from those requirements, and each Test records what it checks, along with a snapshot of the checked items.
+- Added test runs. Run a single Test with the test runner your Service is configured to use, including Playwright, or run whole suites with the new Test monitor. Suite pages show results rolled up from their Tests, each Test's run history, and which Tests have not run yet.
+- Added freshness tracking. A Test or its script is flagged when the requirements or items it checks change after it last ran.
+- Added a limit of 500 Tests per suite. The suite page shows how close a suite is to the limit.
+
+### Test setup for Services
+
+- Added guided test setup in one card that ends with a real run. The setup is recorded only after that run succeeds. You can retry the run, and answers to the runner's questions carry across agent turns.
+- Added a way to record which Service tests another Service, and to mark a Service's tests as not wanted or not set up yet. Test runs and authoring respect these choices and the project's scope.
+
+### Goal automation
+
+- Added **Automate** to a goal's Action Capsule. It starts a new Task Monitor from the goal's tracked tasks and bugs. Finished items are skipped, and the work is ordered by its dependencies, then by the goal's own order. The monitor takes a snapshot, so later changes to the goal do not change a running monitor.
+- Added an Automation card to the goal page that lists every monitor started from the goal, with its state and progress and a link to open it.
+- Updated the Goal page with pane controls and a single page scroll. Agents can now add and remove a goal's work from any conversation.
+
+### Task Monitor
+
+- Updated monitors to record a failed item and carry on with work that does not depend on it, and to keep their progress when you add work.
+- Added monitor setup by kind. Task monitors offer only executable work items and skip completed and superseded tasks, and you can deselect tasks during setup.
+- Updated Follow-ups. Actions now appear directly on each card, with Select all. You can review proposals from task sessions, update follow-ups across tasks, and return to a discussion you started from a follow-up.
+
+### Proposals and review
+
+- Added compare and merge for proposal versions. Compare sections side by side, choose per item, or ask an agent to merge them.
+- Added Standard and Future Revisions subtabs to the project's Proposals page, and a future-revision filter for proposal lists.
+- Updated Reviews to show where the reviewed work fits, and to let you return to a session you started from a finding.
+- Updated change walkthroughs to include design context and recent implementation tasks.
+- Fixed acceptance criteria rendering in proposals, and inline conversation proposals going stale.
+
+### Quick access
+
+- Updated the Search modal into Quick access, with Work (Tasks | Bugs), Changes, Sessions and Usage tabs beside Search and the feature tree.
+- Added a speed-dial Quick access button. Minimized dialogs now show a preview on hover or focus.
+
+### Diagrams and mockups
+
+- Updated UX flows into user flows, adding decision steps and steps without a screen. User flows and Process Diagrams can now be read as numbered steps.
+- Updated linked views to refresh live when a link between items is created, changed or removed.
+- Updated Mockups and Diagrams to use only the Active and Archived statuses.
+- Removed the Sketch style toggle from Mockups.
+- Fixed mouse-wheel zoom in expanded diagrams and links on sequence diagram participants.
+
+### Settings
+
+- Added section navigation to Settings and a personal default for sharing new conversation transcripts.
+- Updated the desktop account menu to open at full height with a close button.
+
+### Coding sessions
+
+- Added committing from the Changes page with an agent that groups your working-tree changes and attributes them to tasks.
+- Updated Open Items Cleanup, formerly Triage, so it closes without a separate discard step.
+- Fixed context and cost reporting to follow the session's provider.
+- Fixed the readiness review in CLI Plan Mode, which had stopped appearing.
+- Fixed queued messages so they appear below the agent's current activity.
+
+### Performance and fixes
+
+- Updated task and feature pages to load faster and to refresh less after ordinary edits.
+- Fixed hover previews so they stay inside the window and appear beside the row they belong to.
+- Fixed the Future Revisions tab order, which now holds steady and moves to the next revision after you apply one.
+- Fixed a resolved proposal conflict step so it shows as complete.
+- Fixed graph proposal headers so they show the work item type.
+- Fixed search so statuses keep their original capitalization.
+- Fixed the contrast of the Quick access button.
+
+### Help and blog
+
+- Added Hey Hey Help as a public site at `/help/`, reorganized into reference sections with a single Getting started guide.
+- Added a public blog at `/blog/`.
+
+### Getting Hey Hey
+
+- Updated the CLI to 4.10.0. After publication, install it with `npm install -g @hey-hey/cli@4.10.0`. For local use, `heyhey local` uses the matching application images. Hosted availability follows a separate deployment.
+
 ## v1.8.0
 
 ### Hey Hey for Windows

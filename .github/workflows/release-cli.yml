@@ -207,7 +207,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - { platform: linux/arm64, runner: ubuntu-24.04-arm }
           - { platform: linux/amd64, runner: ubuntu-latest }
     steps:
       - uses: actions/download-artifact@v4

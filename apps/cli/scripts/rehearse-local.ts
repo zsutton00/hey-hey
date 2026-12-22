@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod/v4';
-import { parseManifestForVersion, RELEASE_PLATFORMS } from '../src/release/release-manifest';
+import { parseManifestForVersion } from '../src/release/release-manifest';
 
 // macOS AirPlay Receiver owns 5000 by default, so publish the registry on an uncommon loopback port.
 const REGISTRY_PORT = 5055;
@@ -91,15 +91,13 @@ async function main(): Promise<void> {
     const available = index.manifests.flatMap((item) =>
       item.platform ? [`${item.platform.os}/${item.platform.architecture}`] : [],
     );
-    if (!RELEASE_PLATFORMS.every((platform) => available.includes(platform))) {
-      throw new Error(
-        `${name} must contain real linux/amd64 and linux/arm64 manifests; do not label a single-platform image as multiarch.`,
-      );
+    if (!available.includes('linux/amd64')) {
+      throw new Error(`${name} must contain a linux/amd64 manifest.`);
     }
     const digest = createHash('sha256').update(raw).digest('hex');
     images[name] = {
       reference: `${destination.split(':rehearsal')[0]}@sha256:${digest}`,
-      platforms: [...RELEASE_PLATFORMS],
+      platforms: ['linux/amd64'],
     };
   }
   const packageJson = JSON.parse(readFileSync(join(cliRoot, 'package.json'), 'utf8'));

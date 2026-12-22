@@ -4,7 +4,7 @@
  *
  *   tsx scripts/write-release-manifest.ts <digests.json> [outfile]
  *
- * digests.json maps each image name to its multi-arch manifest-list reference:
+ * digests.json maps each image name to its manifest-list reference:
  *   { "api": "ghcr.io/zsutton00/api-service@sha256:…", "ui": …, "graphSearch": …, "postgres": …, "redis": … }
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -39,7 +39,7 @@ const references = z
 
 const platforms = process.env.RELEASE_IMAGE_PLATFORMS
   ? z.array(z.enum(RELEASE_PLATFORMS)).parse(JSON.parse(process.env.RELEASE_IMAGE_PLATFORMS))
-  : [...RELEASE_PLATFORMS];
+  : ['linux/amd64'];
 
 const withPlatforms = (reference: string) => ({ reference, platforms });
 
