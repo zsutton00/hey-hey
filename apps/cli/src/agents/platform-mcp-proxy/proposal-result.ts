@@ -22,6 +22,10 @@ const PROPOSAL_AUTHORING_TOOLS: ReadonlySet<string> = new Set([
   'move_step',
 ]);
 
+/** Proposal tools whose arguments can carry work-item section content. */
+export const carriesSectionContent = (toolName: string): boolean =>
+  toolName === 'update_proposal' || PROPOSAL_AUTHORING_TOOLS.has(toolName);
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>

@@ -43,7 +43,11 @@ import {
 import { createdProposalTargetType } from '../../services/proposal/proposal-validation.engine';
 import type { StampedCreateProposalDto } from '../../services/proposal/proposal.types';
 import { readFutureRevision } from '../../services/proposal/future-revision';
-import { withAgentFutureRevisionText } from '../../services/tasks/agent-section-text';
+import {
+  keepNotedImages,
+  withAgentFutureRevisionText,
+  withoutImageData,
+} from '../../services/tasks/agent-section-text';
 import { parseFutureRevisionAuthoring } from '../../services/proposal/future-revision-materializer';
 import { TaskService } from '../../services/tasks/task.service';
 import { TestSuiteFullException } from '../../services/tasks/test-suite';
@@ -193,6 +197,11 @@ const AUTHORING_ROOT_PROOF_FIELD_DESCRIBE =
   'It demonstrates that the shared topology guidance was read; it is not ' +
   'authorization and does not replace semantic validation.';
 
+const IMAGE_FILE_CONTENT_DESCRIPTION =
+  'For an image section, set content to { "imageFile": { "path": "/absolute/file.png" } } ' +
+  'or, for a file attached to this session, { "imageFile": { "attachmentId": "..." } }; ' +
+  'the image is filled in before the proposal is sent.';
+
 const workItemSectionContentSchema = z
   .unknown()
   .refine((content) => content !== undefined, 'Section content is required.');
@@ -260,7 +269,9 @@ const diagramElementInputSchema = z.object({
   name: z.string().min(1).describe('Name/title for the Diagram Element'),
   sections: z
     .preprocess(repairSections, z.array(workItemSectionInputSchema).optional())
-    .describe('Registry-declared sections for the Diagram Element.'),
+    .describe(
+      `Registry-declared sections for the Diagram Element. ${IMAGE_FILE_CONTENT_DESCRIPTION}`,
+    ),
   status: z
     .string()
     .min(1)
@@ -510,7 +521,9 @@ const createWorkItemFields = {
   sections: z
     .preprocess(repairSections, z.array(workItemSectionInputSchema).optional())
     .describe(
-      'Work-item sections. Allowed keys depend on the work-item type — ' +
+      'Work-item sections. ' +
+        IMAGE_FILE_CONTENT_DESCRIPTION +
+        ' Allowed keys depend on the work-item type — ' +
         'see get_tool_guidance({ toolName: "create_work_item", ' +
         'workItemType }) for the per-type contract.',
     ),
@@ -611,7 +624,9 @@ const updateWorkItemFields = {
   sections: z
     .preprocess(repairSections, z.array(workItemSectionInputSchema).optional())
     .describe(
-      "Updated work-item sections. Allowed keys depend on the target's " +
+      'Updated work-item sections. ' +
+        IMAGE_FILE_CONTENT_DESCRIPTION +
+        " Allowed keys depend on the target's " +
         'type — see get_tool_guidance({ toolName: "edit_work_item", ' +
         'workItemType }) for the per-type contract. ' +
         LIFECYCLE_AWARE_TASK_EDIT_SAFETY_SUMMARY,
@@ -930,6 +945,13 @@ export const editWorkItemParameters = z.object({
     ),
 });
 
+const imageNoticesField = z
+  .array(z.string())
+  .optional()
+  .describe(
+    'Images that were shrunk to fit before this was proposed. Tell the user.',
+  );
+
 export const createWorkItemOutput = z.discriminatedUnion('status', [
   invalidProposalChangeSetOutputSchema,
   z.object({
@@ -971,6 +993,7 @@ export const createWorkItemOutput = z.discriminatedUnion('status', [
       .describe(
         'Non-blocking warnings from initial requirement preparation, such as a record with no citations.',
       ),
+    imageNotices: imageNoticesField,
     groupedAuthoring: groupedAuthoringResultSchema.optional(),
   }),
 ]);
@@ -1036,6 +1059,7 @@ export const editWorkItemOutput = z.discriminatedUnion('status', [
           'Present when requirementOps was supplied so later operations can ' +
           'address the exact reviewed IDs.',
       ),
+    imageNotices: imageNoticesField,
     groupedAuthoring: groupedAuthoringResultSchema.optional(),
   }),
 ]);
@@ -1295,6 +1319,7 @@ export const proposeFutureRevisionOutput = z.discriminatedUnion('status', [
     targetEntityType: z.enum(['TASK', 'DESIGN_DOC']),
     targetEntityId: z.string(),
     createdAt: z.string().describe('When the proposal was created'),
+    imageNotices: imageNoticesField,
     groupedAuthoring: groupedAuthoringResultSchema.optional(),
   }),
 ]);
@@ -1317,7 +1342,7 @@ const entityProposalUpdatesSchema = z
           )
           .optional(),
       )
-      .describe('Updated sections array'),
+      .describe(`Updated sections array. ${IMAGE_FILE_CONTENT_DESCRIPTION}`),
     status: z
       .string()
       .optional()
@@ -1393,6 +1418,7 @@ const updatedProposalOutput = z.object({
     .describe('Target entity type (TASK, DESIGN_DOC)'),
   targetEntityId: z.string().describe('ID of the target entity'),
   updatedAt: z.string().describe('When the proposal was last updated'),
+  imageNotices: imageNoticesField,
   groupedAuthoring: groupedAuthoringResultSchema.optional(),
 });
 
@@ -1953,8 +1979,8 @@ export class ProposalToolsProvider {
     return {
       groupId: snapshot.groupId,
       currentRevision: snapshot.currentRevision,
-      member,
-      authoringSnapshot: snapshot,
+      member: withoutImageData(member),
+      authoringSnapshot: withoutImageData(snapshot),
     };
   }
 
@@ -2016,8 +2042,9 @@ export class ProposalToolsProvider {
       targetEntityType: proposal.targetEntityType,
       title: proposal.title ?? undefined,
       eli5,
-      updates:
-        args.updates ?? (proposal.updates as CreateProposalDto['updates']),
+      updates: args.updates
+        ? keepNotedImages(args.updates, proposal.updates)
+        : (proposal.updates as CreateProposalDto['updates']),
       requestorContext: args.requestorContext,
       influences:
         args.influences ??
@@ -4354,6 +4381,18 @@ export class ProposalToolsProvider {
           updatedAt: proposal.updatedAt,
           groupedAuthoring,
         };
+      }
+
+      if (
+        dto.updates &&
+        JSON.stringify(dto.updates).includes('[Image section')
+      ) {
+        const noted = await this.proposalService.findOne(
+          params.proposalId,
+          auth.organizationId,
+          projectId as ProjectId,
+        );
+        dto.updates = keepNotedImages(dto.updates, noted.updates);
       }
 
       if (

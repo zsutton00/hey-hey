@@ -1243,3 +1243,46 @@ describe("Eval Case proposal inputs", () => {
     },
   );
 });
+
+describe("TaskCreateRenderer — resized images", () => {
+  it("says a proposed image was resized", () => {
+    registryState.definitions.STANDARD.sections = [
+      {
+        key: "screenshot",
+        label: "Screenshot",
+        kind: "json",
+        schemaRef: "#/components/schemas/ImageSectionContent",
+      },
+    ];
+    const proposal = makeTaskProposal() as ProposalResponseDto & {
+      updates: CreateTaskProposalUpdates;
+    };
+    proposal.updates = {
+      ...proposal.updates,
+      sections: [
+        {
+          key: "screenshot",
+          content: {
+            mimeType: "image/webp",
+            data: "A".repeat(1_120_000),
+            resizedFrom: { mimeType: "image/png", bytes: 2_100_000 },
+          },
+        },
+      ],
+    };
+
+    render(
+      <MemoryRouter>
+        <TaskCreateRenderer
+          proposal={proposal}
+          status={{ state: "pending" }}
+          onApply={() => {}}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("image-section-resized")).toHaveTextContent(
+      "Resized from 2.1 MB PNG to 840 KB WebP",
+    );
+  });
+});

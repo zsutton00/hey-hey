@@ -107,7 +107,7 @@ import { isPlanStageWorkType } from '../tasks/work-item-type-keys';
 import { projectContextProposalSummaries } from './proposal-history-projection';
 import {
   withAgentSectionText,
-  withAgentUpdateSectionText,
+  withoutImageData,
 } from '../tasks/agent-section-text';
 
 export type {
@@ -577,13 +577,11 @@ export class EntityContextService {
             creatingProposal,
           )
         : rawProposals;
-    const agentSafeUpdates = includeProposals
-      ? await this.agentSafeUpdatesResolver(
-          comparisonProposals,
-          entityId,
-          taskType,
-        )
-      : undefined;
+    // Proposal values reach agents as previews and diffs, so images become the
+    // same note the item body shows.
+    const agentSafeUpdates = <T extends { updates: unknown }>(
+      proposal: T,
+    ): T['updates'] => withoutImageData(proposal.updates);
     const projectPolicies = includeProposals
       ? await resolveProjectApprovalPolicies(
           this.projectApprovalPolicyService,
@@ -617,7 +615,7 @@ export class EntityContextService {
           nonCreateProposals.length > DEFAULT_PROPOSAL_COUNT
         : undefined,
       proposals:
-        mappedProposals === undefined || agentSafeUpdates === undefined
+        mappedProposals === undefined
           ? undefined
           : proposalDetail === 'full'
             ? mappedProposals.map((proposal) =>
@@ -3329,66 +3327,6 @@ export class EntityContextService {
     }
 
     return entries;
-  }
-
-  /**
-   * Proposal values reach agents as previews and diffs, so image content is
-   * replaced by the same note the item body shows. Image sections are found
-   * from the target's resolved section definitions, never from the content.
-   */
-  private async agentSafeUpdatesResolver(
-    proposals: readonly ProposalWithApprovals[],
-    focalEntityId: string,
-    focalTypeKey: string | undefined,
-  ): Promise<
-    <
-      T extends {
-        targetEntityId: string;
-        projectId: string;
-        updates: unknown;
-      },
-    >(
-      proposal: T,
-    ) => T['updates']
-  > {
-    const typeByTarget = new Map<string, string>();
-    if (focalTypeKey !== undefined) {
-      typeByTarget.set(focalEntityId, focalTypeKey);
-    }
-    const otherTargetIds = [
-      ...new Set(
-        proposals
-          .filter(
-            (proposal) =>
-              !typeByTarget.has(proposal.targetEntityId) &&
-              Array.isArray(
-                (proposal.updates as { sections?: unknown })?.sections,
-              ),
-          )
-          .map((proposal) => proposal.targetEntityId as TaskId),
-      ),
-    ];
-    if (otherTargetIds.length > 0) {
-      const targets = await this.prisma.db.task.findMany({
-        where: { id: { in: otherTargetIds } },
-        select: { id: true, type: true },
-      });
-      targets.forEach((target) => typeByTarget.set(target.id, target.type));
-    }
-
-    return (proposal) => {
-      const createdType = (proposal.updates as { type?: unknown } | null)?.type;
-      const typeKey =
-        typeByTarget.get(proposal.targetEntityId) ??
-        (typeof createdType === 'string' ? createdType : undefined);
-      const definitions = typeKey
-        ? (this.workItemTypeRegistry.getRulesForProject(
-            typeKey,
-            proposal.projectId,
-          )?.sectionDefinitions ?? [])
-        : [];
-      return withAgentUpdateSectionText(proposal.updates, definitions);
-    };
   }
 
   private async findProposalsByEntities(

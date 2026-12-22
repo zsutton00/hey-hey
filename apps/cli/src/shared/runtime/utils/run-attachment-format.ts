@@ -63,12 +63,24 @@ export function runAttachmentFormat(fileName: string): 'text' | RunAttachmentIma
   return extension && textExtensions.has(extension) ? 'text' : null;
 }
 
+export type RunAttachmentTextContent = { kind: 'text'; fileName: string; text: string };
+
+export type RunAttachmentImageFileContent = {
+  kind: 'image';
+  fileName: string;
+  mediaType: RunAttachmentImageMime;
+  data: string;
+};
+
 /** Transient provider input only; never put these values in platform messages or Run records. */
 export type RunAttachmentContent =
-  | { kind: 'text'; fileName: string; text: string }
-  | {
-      kind: 'image';
-      fileName: string;
-      mediaType: RunAttachmentImageMime;
-      data: string;
-    };
+  | RunAttachmentTextContent
+  | (RunAttachmentImageFileContent & { attachmentId: string });
+
+/** Sent ahead of an image so a later proposal can name it by its attachment id. */
+export function runAttachmentImageLabel(content: {
+  fileName: string;
+  attachmentId: string;
+}): string {
+  return `File: ${content.fileName} (attachment ${content.attachmentId})`;
+}

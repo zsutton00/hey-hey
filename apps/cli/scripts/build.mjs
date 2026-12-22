@@ -14,6 +14,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { builtinModules } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { embeddedImageCodecs } from './embedded-image-codecs.mjs';
 import { writeOfflineDocs } from './offline-docs.mjs';
 import { resolveSharedContract, SHARED_CONTRACTS_PATTERN } from './shared-contracts.mjs';
 
@@ -83,7 +84,7 @@ const buildOptions = {
   // playwright-core resolves its own assets relative to its install directory
   // at runtime, so it stays external like the keyring addon.
   external: ['@napi-rs/keyring', 'playwright-core', ...nodeBuiltins],
-  plugins: [omitReactDevtools, sharedContracts],
+  plugins: [omitReactDevtools, sharedContracts, embeddedImageCodecs],
   logLevel: 'info',
 };
 

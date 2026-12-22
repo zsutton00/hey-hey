@@ -233,6 +233,12 @@ it.each(['claude', 'codex', 'opencode'] as const)(
       expect(frames).toHaveLength(2);
       expect(JSON.stringify(frames)).toContain('private file contents');
       expect(JSON.stringify(frames)).toContain('image/png');
+      // Both the first message and the follow-up name the image ahead of its bytes.
+      for (const frame of frames) {
+        expect(JSON.stringify(frame)).toContain(
+          `File: image.png (attachment ${image.attachmentId})`,
+        );
+      }
       expect(JSON.stringify(frames)).not.toContain(root);
       expect(JSON.stringify(frames)).not.toContain('Attached files:');
       expect(send.mock.calls[0]![0].prompt?.startsWith(prompt)).toBe(true);

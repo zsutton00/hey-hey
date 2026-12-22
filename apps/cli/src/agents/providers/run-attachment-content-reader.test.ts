@@ -37,6 +37,7 @@ describe('uploaded attachment content', () => {
       { kind: 'text', fileName: 'notes.md', text },
       {
         kind: 'image',
+        attachmentId: b.attachmentId,
         fileName: 'image.png',
         mediaType: 'image/png',
         data: png.toString('base64'),
@@ -46,6 +47,7 @@ describe('uploaded attachment content', () => {
     expect(claudeTurnContent(prompt, contents)).toEqual([
       { type: 'text', text: prompt },
       { type: 'text', text: 'File: notes.md\n' + text },
+      { type: 'text', text: `File: image.png (attachment ${b.attachmentId})` },
       {
         type: 'image',
         source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') },
@@ -53,10 +55,12 @@ describe('uploaded attachment content', () => {
     ]);
     expect(codexAttachmentInput(contents)).toEqual([
       { type: 'text', text: 'File: notes.md\n' + text, text_elements: [] },
+      { type: 'text', text: `File: image.png (attachment ${b.attachmentId})`, text_elements: [] },
       { type: 'image', url: 'data:image/png;base64,' + png.toString('base64') },
     ]);
     expect(opencodeAttachmentParts(contents)).toEqual([
       { type: 'text', text: 'File: notes.md\n' + text },
+      { type: 'text', text: `File: image.png (attachment ${b.attachmentId})` },
       {
         type: 'file',
         mime: 'image/png',

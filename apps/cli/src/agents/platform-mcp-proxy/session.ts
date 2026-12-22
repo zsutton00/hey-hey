@@ -13,6 +13,9 @@ import {
   readMcpPayload,
 } from './proposal-group-finalization-guard';
 import { SECTION_ASSET_TOOL, type SectionAssetStore } from './section-asset-store';
+import { resolveImageFiles, withImageNotices } from './image-file/resolve-image-files';
+import { carriesSectionContent } from './proposal-result';
+import type { RunAttachmentStore } from '../../server/run-attachment-store';
 
 type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -56,6 +59,8 @@ export interface PlatformMcpProxyRuntime {
   graphResultNarrower?: DecisionModelResultNarrower;
   /** Writes `get_section_asset` images to private files; absent where no Run owns the proxy. */
   sectionAssets?: SectionAssetStore;
+  /** Resolves image references that name a file attached to this Run. */
+  attachments?: RunAttachmentStore;
 }
 
 const INERT_PROPOSAL_TOOLS = new Set([
@@ -505,6 +510,27 @@ export class PlatformMcpProxySession {
         return { statusCode: 200, body: refusal };
       }
     }
+    let imageNotices: string[] = [];
+    if (carriesSectionContent(normalizedName) && params['arguments'] !== undefined) {
+      const resolution = await resolveImageFiles(params['arguments'], {
+        runId: this.runtime.runId,
+        turnId: this.runtime.turnId,
+        toolName: normalizedName,
+        attachments: this.runtime.attachments,
+        logger: this.runtime.logger,
+      });
+      if (resolution.status === 'rejected') {
+        return {
+          statusCode: 200,
+          body: success(request.id, {
+            content: [{ type: 'text', text: resolution.message }],
+            isError: true,
+          }),
+        };
+      }
+      params['arguments'] = resolution.args;
+      imageNotices = resolution.notices;
+    }
     const startedAt = Date.now();
     this.runtime.logger?.debug('local.platform_mcp_proxy.tool_call.forwarding', {
       runId: this.runtime.runId,
@@ -571,6 +597,9 @@ export class PlatformMcpProxySession {
             content: [{ type: 'text', text: 'Images cannot be opened here.' }],
           } satisfies JsonObject);
       response = { ...response, result: materialized };
+    }
+    if ('result' in response) {
+      response = { ...response, result: withImageNotices(response.result, imageNotices) };
     }
     if (this.hiddenEntityIds && 'result' in response) {
       response = {

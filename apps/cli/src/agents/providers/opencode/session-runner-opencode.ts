@@ -1,5 +1,6 @@
 import type { TokenUsage } from '../../../session/types';
 import type { RunAttachmentContent } from '../../../agent-runtime/index';
+import { runAttachmentImageLabel } from '../../../shared/runtime/utils/run-attachment-format';
 import { RunAttachmentStore } from '../../../server/run-attachment-store';
 import { isRunSectionAssetPath } from '../../platform-mcp-proxy/section-asset-store';
 import { RunAttachmentContentReader } from '../run-attachment-content-reader';
@@ -2547,14 +2548,17 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
 export function opencodeAttachmentParts(
   attachments: readonly RunAttachmentContent[],
 ): OpencodePromptRequest['parts'] {
-  return attachments.map((content) =>
+  return attachments.flatMap((content): OpencodePromptRequest['parts'] =>
     content.kind === 'text'
-      ? { type: 'text', text: 'File: ' + content.fileName + '\n' + content.text }
-      : {
-          type: 'file',
-          mime: content.mediaType,
-          filename: content.fileName,
-          url: 'data:' + content.mediaType + ';base64,' + content.data,
-        },
+      ? [{ type: 'text', text: 'File: ' + content.fileName + '\n' + content.text }]
+      : [
+          { type: 'text', text: runAttachmentImageLabel(content) },
+          {
+            type: 'file',
+            mime: content.mediaType,
+            filename: content.fileName,
+            url: 'data:' + content.mediaType + ';base64,' + content.data,
+          },
+        ],
   );
 }

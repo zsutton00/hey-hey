@@ -70,3 +70,53 @@ export const withAgentSectionText = (
       : section,
   );
 };
+
+const imageValueSchema = storedImageSchema
+  .extend({
+    resizedFrom: z.object({ mimeType: z.string(), bytes: z.number() }).strict().optional(),
+  })
+  .strict();
+
+const readImageValue = (value: unknown) => {
+  let candidate = value;
+  if (typeof value === 'string') {
+    if (!value.startsWith('{') || !value.includes('"mimeType"')) {
+      return null;
+    }
+    try {
+      candidate = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  const parsed = imageValueSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+};
+
+/**
+ * Swaps every image value inside proposal content for a short note before it
+ * reaches a prompt. Recognised by its exact shape, so it covers section
+ * patches, change-set operations and custom types without their definitions.
+ */
+export function withoutImageData<T>(value: T, sectionKey?: unknown): T;
+export function withoutImageData(value: unknown, sectionKey?: unknown): unknown {
+  const image = readImageValue(value);
+  if (image) {
+    const label = typeof sectionKey === 'string' ? ` "${sectionKey}"` : '';
+    const bytes = Buffer.byteLength(image.data, 'base64');
+    return `[Image section${label}: ${IMAGE_FORMAT_NAMES[image.mimeType]}, ${formatBytes(bytes)}]`;
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) => withoutImageData(entry));
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const key = 'key' in value ? value.key : undefined;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, child]) => [
+      name,
+      withoutImageData(child, name === 'content' ? key : undefined),
+    ]),
+  );
+}

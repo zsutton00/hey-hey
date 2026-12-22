@@ -282,4 +282,75 @@ describe('ProposalToolsProvider grouped routing', () => {
       },
     });
   });
+
+  it('keeps image data out of a grouped revision and keeps the image its note stands for', async () => {
+    const image = {
+      mimeType: 'image/png',
+      data: Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ]).toString('base64'),
+      resizedFrom: { mimeType: 'image/png', bytes: 2_000_000 },
+    };
+    const updates = {
+      name: 'Grouped task',
+      type: 'STANDARD',
+      sections: [{ key: 'screenshot', content: image }],
+    };
+    const stored = makeSnapshot();
+    stored.members[0].proposal.updates = updates;
+    const updateMember = jest.fn().mockResolvedValue(stored);
+    const provider = new ProposalToolsProvider(
+      {} as any,
+      {} as any,
+      {
+        markNeedsRevision: jest.fn(),
+        consumeRecovery: jest.fn().mockResolvedValue(false),
+      } as any,
+      await createWarmWorkItemTypeRegistry(),
+      {
+        db: {
+          proposalGroupMember: {
+            findFirst: jest.fn().mockResolvedValue({
+              id: MEMBER_ID,
+              proposal: {
+                ...stored.members[0].proposal,
+                id: PROPOSAL_ID,
+                status: 'DRAFT',
+                requestorContext: { source: 'agent' },
+                influences: [],
+                edges: [],
+              },
+            }),
+          },
+        },
+      } as any,
+      undefined,
+      { updateMember } as any,
+    );
+
+    const result = await provider.updateProposal(
+      {
+        groupContext: { groupId: GROUP_ID, expectedRevision: 1 },
+        authoringRootProof: AUTHORING_ROOT_PROOF,
+        proposalId: PROPOSAL_ID,
+        updates: {
+          name: 'Renamed',
+          sections: [
+            {
+              key: 'screenshot',
+              content: '[Image section "screenshot": PNG, 1 KB]',
+            },
+          ],
+        },
+      },
+      {} as any,
+      makeRequest(),
+    );
+
+    expect(
+      updateMember.mock.calls[0][5].proposal.updates.sections[0].content,
+    ).toEqual(image);
+    expect(JSON.stringify(result)).not.toContain(image.data);
+    expect(JSON.stringify(result)).toContain('Image section');
+  });
 });

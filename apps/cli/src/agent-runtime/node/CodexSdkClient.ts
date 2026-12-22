@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import type { RunAttachmentContent } from '../../shared/runtime/utils/run-attachment-format';
+import {
+  runAttachmentImageLabel,
+  type RunAttachmentContent,
+} from '../../shared/runtime/utils/run-attachment-format';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { ToolExecutionHookLaunch } from '../tool-execution-hooks';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
@@ -1194,16 +1197,21 @@ export class CodexSdkClient {
 }
 
 export function codexAttachmentInput(attachments: readonly RunAttachmentContent[]) {
-  return attachments.map((content) =>
+  return attachments.flatMap((content) =>
     content.kind === 'text'
-      ? {
-          type: 'text' as const,
-          text: 'File: ' + content.fileName + '\n' + content.text,
-          text_elements: [],
-        }
-      : {
-          type: 'image' as const,
-          url: 'data:' + content.mediaType + ';base64,' + content.data,
-        },
+      ? [
+          {
+            type: 'text' as const,
+            text: 'File: ' + content.fileName + '\n' + content.text,
+            text_elements: [],
+          },
+        ]
+      : [
+          { type: 'text' as const, text: runAttachmentImageLabel(content), text_elements: [] },
+          {
+            type: 'image' as const,
+            url: 'data:' + content.mediaType + ';base64,' + content.data,
+          },
+        ],
   );
 }

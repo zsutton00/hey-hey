@@ -80,6 +80,7 @@ describe('CodexSdkClient', () => {
           },
           {
             kind: 'image' as const,
+            attachmentId: 'image-attachment',
             fileName: 'image.png',
             mediaType: 'image/png' as const,
             data: 'aW1hZ2U=',
@@ -94,6 +95,11 @@ describe('CodexSdkClient', () => {
           {
             type: 'text',
             text: 'File: notes.md\n  file contents\n',
+            text_elements: [],
+          },
+          {
+            type: 'text',
+            text: 'File: image.png (attachment image-attachment)',
             text_elements: [],
           },
           { type: 'image', url: 'data:image/png;base64,aW1hZ2U=' },

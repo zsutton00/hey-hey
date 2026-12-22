@@ -68,6 +68,7 @@ describe('ClaudeCodeSdkClient', () => {
         },
         {
           kind: 'image' as const,
+          attachmentId: 'image-attachment',
           fileName: 'image.png',
           mediaType: 'image/png' as const,
           data: 'aW1hZ2U=',
@@ -91,6 +92,7 @@ describe('ClaudeCodeSdkClient', () => {
           expect(message.message.content).toEqual([
             { type: 'text', text: index === 0 ? '  first\n' : '  follow-up\n' },
             { type: 'text', text: 'File: notes.md\n  file contents\n' },
+            { type: 'text', text: 'File: image.png (attachment image-attachment)' },
             {
               type: 'image',
               source: {

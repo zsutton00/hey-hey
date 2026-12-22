@@ -137,6 +137,30 @@ describe('ProposalGroupToolsProvider', () => {
     );
   });
 
+  it('notes images in the group snapshot instead of returning their bytes', async () => {
+    const { provider, groups } = createProvider();
+    const image = { mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+    groups.findCanonical.mockResolvedValue({
+      ...snapshot(3),
+      members: [
+        {
+          proposal: {
+            updates: { sections: [{ key: 'screenshot', content: image }] },
+          },
+        },
+      ],
+    });
+
+    const result = await provider.getAuthoringSnapshot(
+      { groupId: GROUP_ID },
+      {} as any,
+      makeRequest(),
+    );
+
+    expect(JSON.stringify(result)).not.toContain(image.data);
+    expect(JSON.stringify(result)).toContain('Image section');
+  });
+
   it('passes the explicit group identity and current revision to mutations', async () => {
     const { provider, authoring } = createProvider();
     authoring.replacePrerequisites.mockResolvedValue(snapshot(5));

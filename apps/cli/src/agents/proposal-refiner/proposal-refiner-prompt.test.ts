@@ -46,6 +46,25 @@ describe('buildProposalRefinerPrompt', () => {
     expect(result).toContain('automatic JWT rotation');
   });
 
+  it('notes proposed images instead of putting their bytes in the prompt', () => {
+    const base = makeInput();
+    const result = buildProposalRefinerPrompt(
+      makeInput({
+        proposal: {
+          ...base.proposal,
+          updates: {
+            sections: [
+              { key: 'screenshot', content: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(result).not.toContain('iVBORw0KGgo=');
+    expect(result).toContain('Image section');
+  });
+
   it('includes influences', () => {
     const result = buildProposalRefinerPrompt(makeInput());
     expect(result).toContain('dd-auth-456');

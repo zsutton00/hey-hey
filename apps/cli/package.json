@@ -107,6 +107,10 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/png": "^3.1.1",
+    "@jsquash/resize": "^2.1.1",
+    "@jsquash/webp": "^1.5.0",
     "@openapitools/openapi-generator-cli": "2.29.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.19.19",
@@ -138,6 +142,7 @@
     "typescript-eslint": "^8.59.4",
     "vite": "6.4.2",
     "vitest": "^4.1.7",
+    "wasm-feature-detect": "^1.10.1",
     "zod": "^3.25.76",
     "@modelcontextprotocol/sdk": "^1.26.0"
   }

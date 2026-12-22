@@ -25,6 +25,7 @@ import { RunAttachmentNotFoundError } from '../server/run-attachment-store';
 import { RunAttachmentContentReader } from '../agents/providers/run-attachment-content-reader';
 import type { BrowserMcpAccess } from '../agents/browser-tools/browser-mcp-access';
 import type { SectionAssetStore } from '../agents/platform-mcp-proxy/section-asset-store';
+import { RunAttachmentStore } from '../server/run-attachment-store';
 import {
   formatBrowserAnnotations,
   type BrowserAnnotationDelivery,
@@ -6520,6 +6521,7 @@ export class Run {
       inlineResultAllowance,
       ...(graphResultNarrower ? { graphResultNarrower } : {}),
       ...(this.sectionAssetStore ? { sectionAssets: this.sectionAssetStore } : {}),
+      attachments: new RunAttachmentStore(this.runStore.getDataDirectory()),
     });
     this.logger.debug('local.run.platform_mcp_proxy_registered', {
       turnId,

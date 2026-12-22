@@ -1,4 +1,5 @@
 import { reconciliationPatch } from './proposal-reconciliation-content';
+import { storedImageContent } from '../tasks/image-section-content.validator';
 import { isEqual } from 'lodash';
 import { readProjectReadyCandidates } from './project-ready-futures';
 import {
@@ -2485,7 +2486,8 @@ export class ProposalApprovalService {
           for (const section of sections as Array<Record<string, unknown>>) {
             if (
               typeof section.key !== 'string' ||
-              storedSections.get(section.key) !== section.content
+              storedSections.get(section.key) !==
+                storedImageContent(section.content)
             ) {
               mismatches.push(`sections.${String(section.key)}`);
             }

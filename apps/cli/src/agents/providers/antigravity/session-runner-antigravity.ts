@@ -26,6 +26,7 @@ import {
 import type { ExecutionRecorder } from '../execution-recorder/execution-recorder';
 import { IsolatedProviderWorkingDirectory } from '../isolated-provider-working-directory';
 import { RunAttachmentContentReader } from '../run-attachment-content-reader';
+import { runAttachmentImageLabel } from '../../../shared/runtime/utils/run-attachment-format';
 import type { ToolRuleStore } from '../../../session/tool-rules';
 import { nativeProviderSessionId, recordPermissionDecisionSubmitted } from '../runner-common';
 import {
@@ -613,11 +614,17 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
         );
         const content: AcpPromptContent[] = [{ type: 'text', text: args.prompt }];
         for (const attachment of attachments) {
-          content.push(
-            attachment.kind === 'image'
-              ? { type: 'image', data: attachment.data, mimeType: attachment.mediaType }
-              : { type: 'text', text: `Attachment (${attachment.fileName}):\n${attachment.text}` },
-          );
+          if (attachment.kind === 'image') {
+            content.push(
+              { type: 'text', text: runAttachmentImageLabel(attachment) },
+              { type: 'image', data: attachment.data, mimeType: attachment.mediaType },
+            );
+          } else {
+            content.push({
+              type: 'text',
+              text: `Attachment (${attachment.fileName}):\n${attachment.text}`,
+            });
+          }
         }
         args.signal?.throwIfAborted();
         const prompt: ActivePrompt = {

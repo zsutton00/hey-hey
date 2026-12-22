@@ -15,6 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
+// @ts-expect-error -- the build plugin is plain JavaScript.
+import { embeddedImageCodecs } from '../../scripts/embedded-image-codecs.mjs';
 import { OFFLINE_DOC_FILES, findOfflineDocs } from '../local-app/offline-docs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -263,5 +265,35 @@ describe('default command without a terminal', () => {
     // No Ink frame, cursor control or alternate screen.
     expect(result.stdout + result.stderr).not.toContain(ESC);
     expect(result.stdout).not.toContain('SESSIONS ON THIS MACHINE');
+  });
+});
+
+describe('bundled image codecs', () => {
+  it('shrink an image from a bundle with no codec package installed', async () => {
+    const outfile = path.join(sandbox, 'shrink.mjs');
+    await build({
+      entryPoints: [path.join(cliRoot, 'src/agents/platform-mcp-proxy/image-file/shrink-image.ts')],
+      bundle: true,
+      platform: 'node',
+      // As the published build: an older target decodes the bytes without newer APIs.
+      target: 'node22.13',
+      format: 'esm',
+      outfile,
+      plugins: [embeddedImageCodecs],
+      logLevel: 'silent',
+    });
+    const script = path.join(sandbox, 'run-shrink.mjs');
+    // A 1x1 PNG, shrunk through every codec: decode, encode and the size check.
+    await writeFile(
+      script,
+      `import { shrinkImage } from './shrink.mjs';
+       const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+       const shrunk = await shrinkImage(png, 'image/png', 1000);
+       process.stdout.write(Buffer.from(shrunk).toString('ascii', 8, 12));`,
+    );
+
+    const { stdout } = await execFileAsync(process.execPath, [script], { cwd: sandbox });
+
+    expect(stdout).toBe('WEBP');
   });
 });

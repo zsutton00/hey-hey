@@ -469,6 +469,7 @@ describe('session-runner-opencode parity', () => {
         { kind: 'text' as const, fileName: 'notes.md', text: 'private attachment contents' },
         {
           kind: 'image' as const,
+          attachmentId: 'stored-image',
           fileName: 'image.png',
           mediaType: 'image/png' as const,
           data: 'aW1hZ2U=',
@@ -514,6 +515,7 @@ describe('session-runner-opencode parity', () => {
         expect(JSON.parse(String(call.init!.body)).parts).toEqual([
           { type: 'text', text: '  Read this.\n' },
           { type: 'text', text: 'File: notes.md\nprivate attachment contents' },
+          { type: 'text', text: 'File: image.png (attachment stored-image)' },
           {
             type: 'file',
             filename: 'image.png',

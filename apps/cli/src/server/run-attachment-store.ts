@@ -152,6 +152,25 @@ export class RunAttachmentStore {
     }
   }
 
+  /** The file one of this Run's attachments holds, or undefined when the Run has no such attachment. */
+  public async findById(runId: string, attachmentId: string): Promise<string | undefined> {
+    if (!isAttachmentRunId(runId) || !isAttachmentRunId(attachmentId)) {
+      return undefined;
+    }
+    const directory = path.join(this.baseDir, 'run-attachments', runId, attachmentId);
+    try {
+      const entries = await fs.readdir(directory, { withFileTypes: true });
+      const file = entries.find((entry) => entry.isFile());
+      return file ? path.join(directory, file.name) : undefined;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
   // References arrive on a signed but externally authored frame, so each one is
   // checked to name a plain file inside this Run's own attachment directory.
   public async resolvePaths(
