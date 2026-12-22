@@ -135,21 +135,20 @@ const parseEditToolPermissionDetails = (
 const isRedundantReason = (
   reason: string | null,
   permissionType: string,
-  targetFile: string | null,
+  target: string | null,
 ): boolean => {
-  if (!reason || !targetFile) {
+  if (!reason || !target) {
     return false;
   }
 
   const normalizedReason = reason.trim().toLowerCase();
   const normalizedPermissionType = permissionType.trim().toLowerCase();
-  const normalizedTargetFile = targetFile.trim().toLowerCase();
+  const normalizedTarget = target.trim().toLowerCase();
 
   return (
-    normalizedReason === normalizedTargetFile ||
-    normalizedReason ===
-      `${normalizedPermissionType}: ${normalizedTargetFile}` ||
-    normalizedReason === `${normalizedPermissionType} ${normalizedTargetFile}`
+    normalizedReason === normalizedTarget ||
+    normalizedReason === `${normalizedPermissionType}: ${normalizedTarget}` ||
+    normalizedReason === `${normalizedPermissionType} ${normalizedTarget}`
   );
 };
 
@@ -217,12 +216,17 @@ const SinglePermissionRequestField: React.FC<
     : targetFile
       ? `${permissionRequest.permissionType} request for ${targetFile}`
       : `${permissionRequest.permissionType} request`;
-  const shouldShowReason =
-    !isRedundantReason(
+  // The command is already shown in full, so a reason that only repeats it adds
+  // nothing.
+  const repeatsShownTarget = [command, targetFile].some((target) =>
+    isRedundantReason(
       permissionRequest.reason ?? null,
       permissionRequest.permissionType,
-      targetFile,
-    ) && Boolean(permissionRequest.reason);
+      target,
+    ),
+  );
+  const shouldShowReason =
+    !repeatsShownTarget && Boolean(permissionRequest.reason);
   const additionalReferencedFiles = React.useMemo(() => {
     const uniqueFiles = dedupeStrings(permissionRequest.referencedFiles);
     if (!targetFile) {
@@ -642,12 +646,12 @@ const GroupedPermissionRequestField: React.FC<
         </Typography>
       </Stack>
 
-      {rows.map((row) => {
+      {rows.map((row, rowIndex) => {
         const decision = decisionFor(row);
         const rowState = rowStates[row.requestId];
         return (
           <React.Fragment key={row.requestId}>
-            <Divider />
+            {rowIndex > 0 && <Divider />}
             <Stack
               spacing={1}
               sx={{ p: 2 }}

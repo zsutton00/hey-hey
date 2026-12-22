@@ -257,9 +257,9 @@ describe("CodingResearchReport", () => {
       entityId: "session-1",
       entityType: EntityType.AgentSession,
       contextPreview: [
-        "The user wants to discuss an uncertainty an agent raised.",
-        "Severity: medium. Category: Conflict.",
-        "Uncertainty: Two project sources give incompatible behavior.",
+        "The user wants to discuss something an agent raised.",
+        "Severity: medium.",
+        "Conflict: Two project sources give incompatible behavior.",
         `Related: @[task:${FOCAL_TASK_ID}|Improve CODING_RESEARCH renderer]`,
       ].join("\n\n"),
       uncertaintyCard: {
@@ -313,7 +313,9 @@ describe("CodingResearchReport", () => {
     expect(section).toHaveTextContent("Lack of evidence");
     expect(section).toHaveTextContent("Ambiguity");
     expect(section).toHaveTextContent("Not implemented");
-    expect(section).toHaveTextContent("medium");
+    expect(
+      within(section).getAllByRole("img", { name: "medium severity" }),
+    ).not.toHaveLength(0);
     expect(section).toHaveTextContent(
       "Two project sources give incompatible behavior.",
     );
@@ -351,8 +353,10 @@ describe("CodingResearchReport", () => {
       screen.getByTestId("written-coding-research-uncertainties"),
     ).toHaveTextContent("A source supports two readings.");
     expect(
-      screen.getByTestId("written-coding-research-uncertainties"),
-    ).toHaveTextContent("high");
+      within(
+        screen.getByTestId("written-coding-research-uncertainties"),
+      ).getByRole("img", { name: "high severity" }),
+    ).toBeInTheDocument();
     const analysis = screen.getByTestId("written-coding-research-analysis");
     const openQuestions = screen.getByTestId(
       "written-coding-research-uncertainties",

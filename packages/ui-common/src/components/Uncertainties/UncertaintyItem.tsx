@@ -50,43 +50,40 @@ export const SeverityChip: React.FC<SeverityChipProps> = ({ severity }) => (
   <Chip label={severity} size="small" sx={severityChipSx(severity)} />
 );
 
-const QuestionBadge: React.FC = () => (
+const HeaderBadge: React.FC<{
+  symbol: "?" | "!";
+  /** Colors the badge by severity; without it the badge takes the card color. */
+  severity?: Severity;
+}> = ({ symbol, severity }) => (
   <Box
-    aria-hidden
-    sx={{
-      width: 20,
-      height: 20,
-      borderRadius: "50%",
-      display: "inline-flex",
-      alignItems: "center",
-      justifyContent: "center",
-      fontSize: 13,
-      fontWeight: 700,
-      backgroundColor: "var(--card-main)",
-      color: "var(--card-contrast)",
-    }}
-  >
-    ?
-  </Box>
-);
+    {...(severity
+      ? { role: "img", "aria-label": `${severity} severity` }
+      : { "aria-hidden": true })}
+    sx={(theme) => {
+      const tone = severity
+        ? theme.palette.conversationCard.severities[severity]
+        : null;
+      // A light glyph would wash out on grey, so grey takes the card surface.
+      const glyph =
+        severity === "low"
+          ? theme.palette.background.paper
+          : tone?.contrastText;
 
-const UncertaintyBadge: React.FC = () => (
-  <Box
-    aria-hidden
-    sx={{
-      width: 20,
-      height: 20,
-      borderRadius: "50%",
-      display: "inline-flex",
-      alignItems: "center",
-      justifyContent: "center",
-      fontSize: 13,
-      fontWeight: 700,
-      backgroundColor: "var(--card-main)",
-      color: "var(--card-contrast)",
+      return {
+        width: 20,
+        height: 20,
+        borderRadius: "50%",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: 13,
+        fontWeight: 700,
+        backgroundColor: tone?.main ?? "var(--card-main)",
+        color: glyph ?? "var(--card-contrast)",
+      };
     }}
   >
-    !
+    {symbol}
   </Box>
 );
 
@@ -119,7 +116,7 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
       <ConversationCard
         data-testid={testId}
         tone={{ role: "needsAnswer" }}
-        icon={<QuestionBadge />}
+        icon={<HeaderBadge symbol="?" />}
         kindLabel={showAnswerBand ? NEEDS_YOUR_ANSWER_LABEL : "Question"}
         chips={
           <>
@@ -145,25 +142,21 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
   return (
     <ConversationCard
       data-testid={testId}
-      tone={isFeatureSync ? { role: "projectSync" } : { severity }}
-      icon={<UncertaintyBadge />}
-      kindLabel={
-        isFeatureSync ? UNCERTAINTY_CATEGORY_LABELS.feature_sync : "Uncertainty"
+      tone={{ role: isFeatureSync ? "projectSync" : "uncertainty" }}
+      icon={
+        isFeatureSync ? (
+          <HeaderBadge symbol="!" />
+        ) : (
+          <HeaderBadge symbol="?" severity={severity} />
+        )
       }
-      headerDivider={false}
+      kindLabel={UNCERTAINTY_CATEGORY_LABELS[category]}
       chips={
-        <>
+        isFeatureSync ? (
           <Box component="span" sx={visuallyHidden}>
             {`${severity} severity`}
           </Box>
-          {!isFeatureSync && (
-            <Chip
-              label={UNCERTAINTY_CATEGORY_LABELS[category]}
-              size="small"
-              variant="outlined"
-            />
-          )}
-        </>
+        ) : null
       }
       lead={
         <>
@@ -175,7 +168,7 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
             />
           ) : onDiscuss ? (
             <DiscussCircleControl
-              label="Discuss this uncertainty"
+              label="Discuss this"
               testId="uncertainty-discuss-control"
               onDiscuss={onDiscuss}
             />

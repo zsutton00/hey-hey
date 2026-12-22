@@ -1,6 +1,5 @@
 import {
   Chip,
-  Divider,
   Paper,
   Stack,
   Typography,
@@ -166,8 +165,6 @@ export const ReportViewerFrame: React.FC<ReportViewerFrameProps> = ({
               >
                 Created {formatActivityTimestamp(report.createdAt)}
               </Typography>
-
-              <Divider />
             </>
           ) : titleLink ? (
             <Typography

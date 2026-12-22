@@ -38,8 +38,6 @@ export interface ConversationCardProps {
   lead?: React.ReactNode;
   /** Sections and related rows. */
   children?: React.ReactNode;
-  /** Thin divider under the header; defaults to on. */
-  headerDivider?: boolean;
   footer?: ConversationCardFooter;
   "data-testid"?: string;
 }
@@ -56,7 +54,6 @@ export const ConversationCard: React.FC<ConversationCardProps> = ({
   chips,
   lead,
   children,
-  headerDivider = true,
   footer,
   "data-testid": dataTestId,
 }) => {
@@ -97,16 +94,13 @@ export const ConversationCard: React.FC<ConversationCardProps> = ({
     >
       <Box
         data-testid="conversation-card-header"
-        sx={(theme) => ({
+        sx={{
           display: "flex",
           alignItems: "center",
           gap: 1,
           px: 1.5,
-          py: 1,
-          borderBottom: headerDivider
-            ? `1px solid ${theme.palette.divider}`
-            : "none",
-        })}
+          pt: 1,
+        }}
       >
         <Box sx={{ display: "inline-flex", color: "text.primary" }}>{icon}</Box>
         <Typography

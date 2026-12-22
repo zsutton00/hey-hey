@@ -18,7 +18,12 @@ import {
  * Discuss control. Agent messages are plain text on the page.
  */
 export type ConversationCardRole =
-  "projectSync" | "needsAnswer" | "yourMessage" | "informational" | "tests";
+  | "projectSync"
+  | "needsAnswer"
+  | "yourMessage"
+  | "informational"
+  | "tests"
+  | "uncertainty";
 
 /** Magenta marks Tests everywhere; green and red stay reserved for their results. */
 const TEST_MAIN = "#B83280";
@@ -304,6 +309,7 @@ const buildConversationPalette = (isDark: boolean) => {
       yourMessage: tone("rgb(60, 114, 160)", "#ffffff"),
       informational: tone(neutralMain, isDark ? "#ffffff" : "#1a1a1a"),
       tests: tone(TEST_MAIN, "#ffffff"),
+      uncertainty: tone("#6F86A8", "#1a1a1a"),
     },
     severities: {
       high: tone("#e07a2e", "#1a1a1a"),

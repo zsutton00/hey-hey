@@ -416,7 +416,7 @@ describe("ConversationMessage", () => {
       entityId: "session-1",
       entityType: "AGENT_SESSION",
       contextPreview: expect.stringContaining(
-        "Uncertainty: Nothing confirms this detail.",
+        "Lack of evidence: Nothing confirms this detail.",
       ),
       uncertaintyCard: expect.objectContaining({
         suggestionId: `uncertainty:${conversationMessage.message.id}`,

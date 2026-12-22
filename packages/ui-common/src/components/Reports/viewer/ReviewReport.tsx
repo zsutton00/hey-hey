@@ -72,7 +72,6 @@ const FindingCard = <F extends RatedFinding>({
   return (
     <ConversationCard
       data-testid="review-finding"
-      headerDivider={false}
       icon={<FindInPageOutlinedIcon fontSize="small" />}
       kindLabel={t("reviewReport.findingNumber", { position })}
       lead={<ReviewProse text={finding.title} />}
@@ -163,7 +162,6 @@ const QuestionCard: React.FC<{
         />
       }
       data-testid="review-question"
-      headerDivider={false}
       icon={<HelpOutlineIcon fontSize="small" />}
       kindLabel={t("reviewReport.questionNumber", { position })}
       lead={<ReviewProse text={question.unknown} />}

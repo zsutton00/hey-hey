@@ -26,9 +26,9 @@ export const buildUncertaintyDiscussContext = ({
   references = [],
 }: UncertaintyDiscussSubject): string => {
   const lines = [
-    "The user wants to discuss an uncertainty an agent raised.",
-    `Severity: ${severity}. Category: ${UNCERTAINTY_CATEGORY_LABELS[category]}.`,
-    `Uncertainty: ${statement}`,
+    "The user wants to discuss something an agent raised.",
+    `Severity: ${severity}.`,
+    `${UNCERTAINTY_CATEGORY_LABELS[category]}: ${statement}`,
   ];
 
   if (references.length > 0) {
