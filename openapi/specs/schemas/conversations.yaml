@@ -6940,8 +6940,9 @@ TestsCardPayload:
     requestId:
       type: string
       description: >
-        Stable for the session's card. Add a Test answers it through the
-        controller question answer path.
+        Stable for the session's card. Submit answers it through the controller
+        question answer path with a TestsCardAddTestsAnswer, or a
+        TestsCardNotWantedAnswer when every choice was Not wanted.
     sessionId:
       type: string
     agentType:
@@ -6965,6 +6966,11 @@ TestsCardPayload:
       type: array
       items:
         $ref: "./reports.yaml#/RequirementTestsUpdatedTest"
+    requirementsWithTests:
+      type: array
+      description: Absent on cards posted before coverage was recorded.
+      items:
+        $ref: "./reports.yaml#/RequirementTestsCoveredRequirement"
     requirementsWithoutTests:
       type: array
       items:
@@ -6982,6 +6988,49 @@ TestsCardPayload:
         keeps its Failed result until it is checked again.
       items:
         $ref: "#/TestsCardFailureSentBack"
+
+TestsCardAddTestsAnswer:
+  type: object
+  additionalProperties: false
+  description: >
+    The Tests card's Submit: draft Tests for every requirement the person chose,
+    in one turn. Question answers are string to string, so the requirements are
+    one comma-separated string.
+  required: [action, requirements]
+  properties:
+    action:
+      type: string
+      enum: [add_tests]
+    requirements:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 requirements, each `<featureId>:<requirementId>`, separated by
+        commas.
+    guidance:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: What the person wants from the drafted Tests, in their words.
+
+TestsCardNotWantedAnswer:
+  type: object
+  additionalProperties: false
+  description: >
+    The Tests card's Submit when every choice was Not wanted: one turn that
+    acknowledges them and drafts nothing. The card has already saved the
+    choices as the person's own requirement updates.
+  required: [action, requirements]
+  properties:
+    action:
+      type: string
+      enum: [not_wanted]
+    requirements:
+      type: string
+      minLength: 1
+      description: >
+        The requirements whose choice was saved, each
+        `<featureId>:<requirementId>`, separated by commas.
 
 TestsCardFailureSentBack:
   type: object

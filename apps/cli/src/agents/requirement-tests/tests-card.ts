@@ -13,7 +13,13 @@ import type { ManagedTurnTerminalOutcome } from '../../turn/turn';
 import { MessageStatus, MessageType, SystemMessageDataTypeEnum } from '../../shared/api/index';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
-import { DRAFT_REQUIREMENT_TESTS_TOOL_NAME } from './coding-session-tools';
+import { DRAFT_REQUIREMENT_TESTS_TOOL_NAME, MAX_GUIDANCE_LENGTH } from './coding-session-tools';
+import {
+  refKey,
+  requirementRefSchema,
+  uniqueRefs,
+  type RequirementRef,
+} from './named-requirements';
 import { messageOf } from './requirement-coverage';
 import {
   TestsCardHistory,
@@ -23,12 +29,29 @@ import {
 
 export const TESTS_CARD_REQUEST_PREFIX = 'tests-card:';
 
-/** Add a Test on a gap: the person asks for a Test for one requirement. */
-const addTestAnswer = z.object({
-  action: z.literal('add_test'),
-  featureId: z.uuid(),
-  requirementId: z.uuid(),
-  statement: z.string().trim().min(1).max(4000),
+/** Requirements as `<featureId>:<requirementId>`, comma-separated. */
+const requirementList = z
+  .string()
+  .transform((refs) =>
+    refs.split(',').map((ref) => {
+      const [featureId, requirementId] = ref.trim().split(':');
+      return { featureId, requirementId };
+    }),
+  )
+  .pipe(z.array(requirementRefSchema).min(1).max(100))
+  .transform(uniqueRefs);
+
+/** Submit: Tests for every requirement the person chose, as a TestsCardAddTestsAnswer. */
+const addTestsAnswer = z.object({
+  action: z.literal('add_tests'),
+  requirements: requirementList,
+  guidance: z.string().trim().min(1).max(MAX_GUIDANCE_LENGTH).optional(),
+});
+
+/** Submit with only Not wanted, already saved by the card, as a TestsCardNotWantedAnswer. */
+const notWantedAnswer = z.object({
+  action: z.literal('not_wanted'),
+  requirements: requirementList,
 });
 
 /** Send back to be fixed: one or more failed Test results, by result ID, comma-separated. */
@@ -40,7 +63,11 @@ const sendBackAnswer = z.object({
     .pipe(z.array(z.uuid()).min(1).max(50)),
 });
 
-const testsCardAnswer = z.discriminatedUnion('action', [addTestAnswer, sendBackAnswer]);
+const testsCardAnswer = z.discriminatedUnion('action', [
+  addTestsAnswer,
+  notWantedAnswer,
+  sendBackAnswer,
+]);
 
 /** Ends the message that sends failures back, so the turn that works on them can be recognised. */
 const SENT_BACK_MARKER = 'Tests card results sent back:';
@@ -84,6 +111,21 @@ const sendBackMessage = (failures: readonly FailedTestResult[]): string =>
     `${SENT_BACK_MARKER} ${failures.map(({ testReportId }) => testReportId).join(', ')}`,
   ].join('\n\n');
 
+/** What the coding agent receives when the person submits their choices. */
+const addTestsMessage = (
+  requirements: readonly RequirementRef[],
+  guidance: string | undefined,
+): string =>
+  [
+    `Add Tests for ${requirements.length === 1 ? 'the requirement' : `the ${String(requirements.length)} requirements`} I chose on the Tests card.`,
+    ...(guidance ? [`My guidance:\n\n${guidance}`] : []),
+    `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with requirements ${JSON.stringify(requirements)}${guidance ? ' and my guidance word for word' : ''}. Then tell me what was drafted, and why any of them still has no Test.`,
+  ].join('\n\n');
+
+/** What the coding agent receives when the person only chose Not wanted. */
+const notWantedMessage = (requirements: readonly RequirementRef[]): string =>
+  `I chose Not wanted on the Tests card for ${requirements.length === 1 ? 'one requirement' : `${String(requirements.length)} requirements`}: ${JSON.stringify(requirements)}. My choice is already submitted, so just acknowledge it briefly. Do not draft Tests or change anything.`;
+
 interface SavedList {
   reportId: string;
   taskId: string;
@@ -94,6 +136,7 @@ interface SavedList {
 const hasContent = ({ payload }: SavedList): boolean =>
   payload.testsAdded.length > 0 ||
   payload.testsUpdated.length > 0 ||
+  (payload.requirementsWithTests ?? []).length > 0 ||
   payload.requirementsWithoutTests.length > 0 ||
   payload.unreadableFeatureIds.length > 0 ||
   payload.outcome === RequirementTestsOutcome.Failed;
@@ -115,7 +158,7 @@ export interface SettledTurn {
  *
  * An ordinary session shows it at the end of the turn that saved the list. A Task Monitor session
  * waits for the monitor's decision: the card follows a completed Review turn, or the monitor's
- * acceptance when no Review ran. Once the monitor has accepted, later turns (such as Add a Test)
+ * acceptance when no Review ran. Once the monitor has accepted, later turns (such as drafting Tests)
  * show it at their end like an ordinary session.
  */
 export class TestsCard {
@@ -238,6 +281,7 @@ export class TestsCard {
         reportId: latest.reportId,
         trigger,
         tests: latest.payload.testsAdded.length + latest.payload.testsUpdated.length,
+        tested: latest.payload.requirementsWithTests?.length ?? 0,
         gaps: latest.payload.requirementsWithoutTests.length,
         failuresSentBack: this.sentBack.size,
       });
@@ -344,7 +388,7 @@ export class TestsCard {
     return [reportId, ...states].join('|');
   }
 
-  /** Add a Test or Send back to be fixed, answered on the card; each starts a new turn. */
+  /** Submitted choices or Send back to be fixed, answered on the card; each starts one new turn. */
   public async accept(input: QuestionAnswerInput): Promise<QuestionAcceptance> {
     if (input.requestId !== this.requestId) {
       return { outcome: 'stale', reason: 'tests_card_from_another_run' };
@@ -362,26 +406,36 @@ export class TestsCard {
       return this.sendBack(input, answer.data.testReportIds);
     }
 
-    const { featureId, requirementId, statement } = answer.data;
+    const { requirements } = answer.data;
+    const guidance = answer.data.action === 'add_tests' ? answer.data.guidance : undefined;
+    const context = {
+      runId: this.run.runId,
+      action: answer.data.action,
+      requirementIds: requirements.map(({ requirementId }) => requirementId),
+      hasGuidance: guidance !== undefined,
+    };
     try {
       await this.run.admitQuestionAnswer({
         requestId: input.requestId,
         userId: input.userId,
-        round: `${requirementId}:${input.idempotencyToken}`,
-        userMessage: [
-          `Add a Test for this requirement: “${statement}”`,
-          `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} with draftOnly ${JSON.stringify([{ featureId, requirementId }])}, then tell me what was drafted.`,
-        ].join('\n\n'),
+        round: `${requirements.map(refKey).sort().join(',')}:${input.idempotencyToken}`,
+        userMessage:
+          answer.data.action === 'add_tests'
+            ? addTestsMessage(requirements, guidance)
+            : notWantedMessage(requirements),
       });
-      return { outcome: 'delivered' };
     } catch (error) {
-      this.logger.error('requirement_tests.card.add_test_failed', {
-        runId: this.run.runId,
-        requirementId,
+      this.logger.error('requirement_tests.card.choices_failed', {
+        ...context,
         reason: messageOf(error),
       });
-      return { outcome: 'failed', reason: 'tests_card_add_test_not_admitted' };
+      return { outcome: 'failed', reason: 'tests_card_choices_not_admitted' };
     }
+
+    this.logger.info('requirement_tests.card.choices_admitted', context);
+    // The card was shown, since the person answered it: a Task Monitor no longer holds it.
+    this.monitorAccepted = true;
+    return { outcome: 'delivered' };
   }
 
   /**
@@ -478,6 +532,9 @@ export class TestsCard {
       outcome: payload.outcome,
       testsAdded: payload.testsAdded,
       testsUpdated: payload.testsUpdated,
+      ...(payload.requirementsWithTests
+        ? { requirementsWithTests: payload.requirementsWithTests }
+        : {}),
       requirementsWithoutTests: payload.requirementsWithoutTests,
       unreadableFeatureIds: payload.unreadableFeatureIds,
       ...(this.sentBack.size > 0 ? { failuresSentBack: [...this.sentBack.values()] } : {}),

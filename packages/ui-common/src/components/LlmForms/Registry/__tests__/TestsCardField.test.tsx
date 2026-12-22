@@ -268,9 +268,9 @@ function renderCard(cardPayload: TestsCardPayload = payload) {
 }
 
 const testNamed = async (name: string) =>
-  (await screen.findByText(new RegExp(`\\|${name}\\]`))).closest(
-    "[data-testid='tests-card-test']",
-  ) as HTMLElement;
+  (await screen.findAllByText(new RegExp(`\\|${name}\\]`)))
+    .map((link) => link.closest("[data-testid='tests-card-test']"))
+    .find((row) => row !== null) as HTMLElement;
 
 beforeEach(() => {
   hooks.notWanted.clear();
@@ -660,43 +660,218 @@ it("keeps the card when the walkthrough is not opened, naming the Test that fail
   expect(requests.approvals).toEqual([ids.waitingNew]);
 });
 
-it("asks the session for a Test, or records Not wanted on the requirement", async () => {
-  const user = renderCard();
-  const [unlocks, audit] = await screen.findAllByTestId("tests-card-gap");
+/** What the card shows when work finishes: one existing Test, one waiting elsewhere, two gaps. */
+const listedPayload: TestsCardPayload = {
+  ...payload,
+  outcome: "LISTED",
+  testsAdded: [],
+  testsUpdated: [],
+  requirementsWithTests: [
+    {
+      featureId: ids.feature,
+      requirementId: ids.locks,
+      tests: [{ testId: ids.approvedTest }, { proposalId: ids.waitingNew }],
+    },
+  ],
+};
 
-  await user.click(within(unlocks!).getByTestId("tests-card-add-test"));
+const radio = (row: HTMLElement, name: string) =>
+  within(row).getByRole("radio", { name });
+
+const answersSent = () => requests.answers.map(({ answers }) => answers);
+
+it("lists each delivered requirement as tested, with its Tests, or untested with nothing picked", async () => {
+  renderCard(listedPayload);
+
+  await testNamed("Lockout after five failures");
+  const covered = screen.getByTestId("tests-card-covered");
+  expect(covered).toHaveTextContent("Five failed sign-ins lock the account.");
+  expect(covered).toHaveTextContent(`@[task:${ids.approvedTest}|`);
+  expect(covered).toHaveTextContent(`@[proposal:${ids.waitingNew}|`);
+  expect(covered).toHaveTextContent("Waiting for approval");
+  expect(screen.getByTestId("tests-card-coverage")).toHaveTextContent(
+    "1 of 3 requirements covered",
+  );
+
+  // A Test that was there before can be run from here too.
+  const existing = screen
+    .getAllByTestId("tests-card-test")
+    .find((row) => row.textContent?.includes("Show the account unlocks."));
   expect(
-    await within(unlocks!).findByTestId("tests-card-gap-asked"),
+    within(existing!).getByTestId("tests-card-run-test"),
   ).toBeInTheDocument();
-  expect(requests.answers).toEqual([
-    expect.objectContaining({
-      requestId: "tests-card:run",
-      answers: {
-        action: "add_test",
-        featureId: ids.feature,
-        requirementId: ids.unlocks,
-        statement: "A locked account unlocks after 15 minutes.",
-      },
-    }),
-  ]);
 
-  await user.click(within(audit!).getByTestId("tests-card-not-wanted"));
+  expect(screen.getAllByTestId("tests-card-gap")).toHaveLength(2);
+  for (const option of screen.getAllByRole("radio")) {
+    expect(option).not.toBeChecked();
+  }
+  expect(screen.getByTestId("tests-card-submit")).toBeDisabled();
+});
+
+it("sends every Add a Test with the guidance in one answer, and leaves the rest to choose later", async () => {
+  const user = renderCard({
+    ...listedPayload,
+    requirementsWithTests: [],
+    requirementsWithoutTests: [ids.locks, ids.unlocks, ids.audit].map(
+      (requirementId) => ({ featureId: ids.feature, requirementId }),
+    ),
+  });
+  const [locks, unlocks, audit] =
+    await screen.findAllByTestId("tests-card-gap");
+
+  await user.click(radio(locks!, "Add a Test"));
+  await user.click(radio(unlocks!, "Add a Test"));
+  expect(screen.getByTestId("tests-card-choice-summary")).toHaveTextContent(
+    "2 to test",
+  );
+  await user.type(
+    screen.getByTestId("tests-card-guidance"),
+    "One simple Test for both.",
+  );
+  await user.click(screen.getByTestId("tests-card-submit"));
+
+  for (const row of [locks!, unlocks!]) {
+    expect(
+      await within(row).findByTestId("tests-card-gap-submitted"),
+    ).toHaveAttribute("data-submitted", "asked");
+  }
+  expect(answersSent()).toEqual([
+    {
+      action: "add_tests",
+      requirements: `${ids.feature}:${ids.locks},${ids.feature}:${ids.unlocks}`,
+      guidance: "One simple Test for both.",
+    },
+  ]);
+  expect(requests.requirementUpdates).toEqual([]);
+
+  expect(radio(audit!, "Add a Test")).toBeEnabled();
+  expect(screen.getByTestId("tests-card-submit")).toBeDisabled();
+});
+
+it("records every Not wanted as the person's own change to the Feature, then tells the session once", async () => {
+  const user = renderCard(listedPayload);
+  const gaps = await screen.findAllByTestId("tests-card-gap");
+
+  for (const gap of gaps) {
+    await user.click(radio(gap, "Not wanted"));
+  }
+  await user.click(screen.getByTestId("tests-card-submit"));
+
   await waitFor(() =>
-    expect(requests.requirementUpdates).toEqual([
+    expect(answersSent()).toEqual([
       {
-        requirementOps: [
-          { op: "update", targetId: ids.audit, testsNotWanted: {} },
-        ],
+        action: "not_wanted",
+        requirements: `${ids.feature}:${ids.unlocks},${ids.feature}:${ids.audit}`,
       },
     ]),
   );
+  expect(requests.requirementUpdates).toEqual([
+    {
+      requirementOps: [ids.unlocks, ids.audit].map((targetId) => ({
+        op: "update",
+        targetId,
+        testsNotWanted: {},
+      })),
+    },
+  ]);
 });
 
-it("says why drafting left a requirement without a Test", async () => {
+it("starts only the drafting turn when choices are mixed", async () => {
+  const user = renderCard(listedPayload);
+  const [unlocks, audit] = await screen.findAllByTestId("tests-card-gap");
+
+  await user.click(radio(unlocks!, "Not wanted"));
+  await user.click(radio(audit!, "Add a Test"));
+  await user.click(screen.getByTestId("tests-card-submit"));
+
+  await waitFor(() =>
+    expect(answersSent()).toEqual([
+      { action: "add_tests", requirements: `${ids.feature}:${ids.audit}` },
+    ]),
+  );
+  expect(requests.requirementUpdates).toHaveLength(1);
+});
+
+it("keeps a choice that failed to save, names the error, and still sends the others", async () => {
+  globalThis.mswServer.use(
+    http.patch("*/organizations/org/projects/project/work-items/:taskId", () =>
+      HttpResponse.json({ message: "Feature is locked" }, { status: 503 }),
+    ),
+  );
+  const user = renderCard(listedPayload);
+  const [unlocks, audit] = await screen.findAllByTestId("tests-card-gap");
+
+  await user.click(radio(unlocks!, "Not wanted"));
+  await user.click(radio(audit!, "Add a Test"));
+  await user.click(screen.getByTestId("tests-card-submit"));
+
+  expect(
+    await within(unlocks!).findByTestId("tests-card-gap-error"),
+  ).toBeInTheDocument();
+  expect(radio(unlocks!, "Not wanted")).toBeChecked();
+  expect(
+    await within(audit!).findByTestId("tests-card-gap-submitted"),
+  ).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.getByTestId("tests-card-submit")).toBeEnabled(),
+  );
+});
+
+it("offers a requirement again when the person rejects its only Test", async () => {
+  const user = renderCard({
+    ...listedPayload,
+    testsAdded: [{ proposalId: ids.waitingNew }],
+    requirementsWithTests: [
+      {
+        featureId: ids.feature,
+        requirementId: ids.locks,
+        tests: [{ proposalId: ids.waitingNew }],
+      },
+    ],
+    requirementsWithoutTests: [],
+  });
+  const waiting = await testNamed("Lockout after five failures");
+  expect(screen.queryByTestId("tests-card-gap")).toBeNull();
+
+  await user.click(within(waiting).getByTestId("tests-card-reject"));
+
+  expect(await screen.findByTestId("tests-card-gap")).toHaveTextContent(
+    "Five failed sign-ins lock the account.",
+  );
+});
+
+it("keeps a requirement tested when the person rejects a change to its existing Test", async () => {
+  const user = renderCard({
+    ...payload,
+    testsAdded: [],
+    requirementsWithTests: [
+      {
+        featureId: ids.feature,
+        requirementId: ids.locks,
+        tests: [{ testId: ids.updatedTest }],
+      },
+    ],
+    requirementsWithoutTests: [],
+  });
+  const updated = await testNamed("Locked message");
+
+  await user.click(within(updated).getByTestId("tests-card-reject"));
+  await waitFor(() =>
+    expect(
+      within(updated).getByTestId("tests-card-decision"),
+    ).toHaveTextContent("Rejected"),
+  );
+
+  expect(screen.getByTestId("tests-card-covered")).toHaveTextContent(
+    `@[task:${ids.updatedTest}|`,
+  );
+  expect(screen.queryByTestId("tests-card-gap")).toBeNull();
+});
+
+it("says why a requirement the person chose still has no Test", async () => {
   const refusal = "check_test_drafts was refused: not active for this turn.";
   renderCard({
     ...payload,
-    outcome: "FAILED",
     requirementsWithoutTests: [
       { featureId: ids.feature, requirementId: ids.unlocks, reason: refusal },
     ],

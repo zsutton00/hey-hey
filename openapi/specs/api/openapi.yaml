@@ -34709,6 +34709,8 @@ components:
       $ref: "../schemas/reports.yaml#/RequirementTestsReportPayload"
     TestsCardAddTestsAnswer:
       $ref: "../schemas/conversations.yaml#/TestsCardAddTestsAnswer"
+    TestsCardNotWantedAnswer:
+      $ref: "../schemas/conversations.yaml#/TestsCardNotWantedAnswer"
     TestReportCheckedBy:
       $ref: "../schemas/reports.yaml#/TestReportCheckedBy"
     TestReportFailedStep:
