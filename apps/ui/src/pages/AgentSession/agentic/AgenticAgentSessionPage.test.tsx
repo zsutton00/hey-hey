@@ -80,7 +80,7 @@ vi.mock("@hey-hey/ui-common/components", () => ({
     loading || !fetched ? <div>Loading required data...</div> : <>{children}</>,
   LocalRuntimeUnavailableAlert: () => <div />,
   ValidationSession: () => <div />,
-  useValidationLauncher: () => ({ launch: vi.fn() }),
+  StartValidationDialog: () => null,
 }));
 
 vi.mock("@hey-hey/ui-common/context", () => ({

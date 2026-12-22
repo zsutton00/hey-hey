@@ -555,7 +555,15 @@ describe("shared composer to subagent transport", () => {
       ) : (
         <ValidationSession
           {...scope}
-          agentSession={session}
+          agentSession={{
+            ...session,
+            config: {
+              type: "VALIDATION",
+              version: "v1",
+              model: "model",
+              target: { scope: "task", entityId: "task" },
+            },
+          }}
           taskData={null}
           onFinish={() => undefined}
         />

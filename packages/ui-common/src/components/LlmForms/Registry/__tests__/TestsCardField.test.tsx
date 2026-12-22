@@ -18,6 +18,12 @@ import type {
 } from "../../../../api";
 import type { ControllerAuthorizedActionVariables } from "../../../../data/hooks/useControllerAuthorizedAction";
 import { WebPathService } from "../../../../services/webPathService";
+import {
+  installAgentStartPlatform,
+  readyMachine,
+} from "../../../../test/agentStartPlatform";
+import { TEST_CAPABILITY_CATALOG } from "../../../../test/capabilityCatalogFixture";
+import { setCapabilityCatalogForTests } from "../../../AgentSession/capabilityCatalog";
 import { FIELD_REGISTRY } from "../Registry";
 import { getRegistryType } from "../fieldResponseMetadata";
 
@@ -51,23 +57,26 @@ const hooks = vi.hoisted(() => ({
   newerCopy: false,
 }));
 
-vi.mock("../../../../data/hooks/useControllerAuthorizedAction", () => ({
-  useControllerAuthorizedAction: () => ({
-    mutate: async ({
-      submit,
-    }: ControllerAuthorizedActionVariables<unknown>) => ({
-      outcome: "ADMITTED",
-      data: await submit({
-        authorization: { kind: "bounded_grant", grantId: "grant-1" },
+vi.mock(
+  "../../../../data/hooks/useControllerAuthorizedAction",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../../../data/hooks/useControllerAuthorizedAction")
+    >()),
+    useControllerAuthorizedAction: () => ({
+      mutate: async ({
+        submit,
+      }: ControllerAuthorizedActionVariables<unknown>) => ({
+        outcome: "ADMITTED",
+        data: await submit({
+          authorization: { kind: "bounded_grant", grantId: "grant-1" },
+        }),
       }),
     }),
   }),
-}));
+);
 vi.mock("../../../../data/hooks/useAgentSession", () => ({
   useAgentSession: () => ({ agentSession: { machineId: "machine-1" } }),
-}));
-vi.mock("../../../../data/hooks/useUserPairedMachines", () => ({
-  useUserPairedMachines: () => ({ machines: [{ machineId: "machine-1" }] }),
 }));
 // GraphQL-backed reads: the live Tests, the Feature's requirements and the thread.
 vi.mock("../../../../data/hooks/useProposalWorkItemTargets", () => ({
@@ -206,12 +215,12 @@ const payload: TestsCardPayload = {
 };
 
 let proposals: Map<string, ReturnType<typeof proposal>>;
+let platform: ReturnType<typeof installAgentStartPlatform>;
 const requests = {
   approvals: [] as string[],
   rejections: [] as string[],
   answers: [] as Omit<QuestionAnswerRequestDto, "authorization">[],
   requirementUpdates: [] as unknown[],
-  sessions: [] as unknown[],
 };
 const failingApprovals = new Set<string>();
 /** Latest result per Test, newest first; a Test not named here has none. */
@@ -436,14 +445,10 @@ beforeEach(() => {
         return new HttpResponse(null, { status: 204 });
       },
     ),
-    http.post(
-      "*/organizations/org/projects/project/agent-sessions",
-      async ({ request }) => {
-        requests.sessions.push(await request.json());
-        return HttpResponse.json({ data: { id: "walkthrough-session" } });
-      },
-    ),
   );
+  platform = installAgentStartPlatform();
+  platform.machines = [readyMachine("machine-1")];
+  setCapabilityCatalogForTests(TEST_CAPABILITY_CATALOG);
 });
 
 it("shows each Test with what it proves, its decision and its latest result", async () => {
@@ -591,14 +596,16 @@ it("approves every waiting Test, names one that fails, and opens the walkthrough
   expect(await screen.findByTestId("location")).toHaveTextContent(
     WebPathService.agentSession({
       projectId: "project",
-      agentSessionId: "walkthrough-session",
+      agentSessionId: "started-session-1",
     }),
   );
   expect(requests.approvals).toEqual([ids.waitingNew]);
-  expect(requests.sessions).toEqual([
+  expect(platform.starts).toEqual([
     expect.objectContaining({
-      type: "VALIDATION",
-      validationLaunchContext: { scope: "task", entityId: ids.task },
+      agentSessionId: "started-session-1",
+      machineId: "machine-1",
+      handlerPromptType: "validation_walkthrough",
+      payload: expect.objectContaining({ scope: "task", entityId: ids.task }),
     }),
   ]);
 });
@@ -612,16 +619,18 @@ it("runs one approved Test by opening the walkthrough at that Test", async () =>
   expect(await screen.findByTestId("location")).toHaveTextContent(
     WebPathService.agentSession({
       projectId: "project",
-      agentSessionId: "walkthrough-session",
+      agentSessionId: "started-session-1",
     }),
   );
   expect(screen.getByTestId("location-search")).toHaveTextContent(
     `?check=${ids.approvedTest}`,
   );
-  expect(requests.sessions).toEqual([
+  expect(platform.starts).toEqual([
     expect.objectContaining({
-      type: "VALIDATION",
-      validationLaunchContext: { scope: "task", entityId: ids.task },
+      agentSessionId: "started-session-1",
+      machineId: "machine-1",
+      handlerPromptType: "validation_walkthrough",
+      payload: expect.objectContaining({ scope: "task", entityId: ids.task }),
     }),
   ]);
 });
@@ -644,19 +653,20 @@ it("still names the Tests that failed to approve after the walkthrough opens and
 
 it("keeps the card when the walkthrough is not opened, naming the Test that failed to approve", async () => {
   failingApprovals.add(ids.updatedProposal);
-  globalThis.mswServer.use(
-    http.post("*/organizations/org/projects/project/agent-sessions", () =>
-      HttpResponse.json({ message: "No machine" }, { status: 503 }),
-    ),
-  );
+  platform.reachable = false;
   const user = renderCard();
   await testNamed("Lockout after five failures");
 
   await user.click(screen.getByTestId("tests-card-approve-and-run-all"));
 
+  expect(await screen.findByTestId("start-validation-error")).toHaveTextContent(
+    "not reachable",
+  );
+  await user.click(screen.getByTestId("start-validation-cancel"));
   expect(
     await screen.findByTestId("tests-card-run-all-failures"),
   ).toHaveTextContent("Locked message");
+  expect(platform.starts).toEqual([]);
   expect(requests.approvals).toEqual([ids.waitingNew]);
 });
 

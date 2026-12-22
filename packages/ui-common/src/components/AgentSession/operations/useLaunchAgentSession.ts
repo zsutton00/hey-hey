@@ -98,7 +98,7 @@ export const useLaunchAgentSession = (
       if (!current) {
         throw new Error("A launch needs a binding.");
       }
-      attemptRef.current ??= newAgentSessionLaunchAttempt();
+      attemptRef.current ??= newAgentSessionLaunchAttempt(request.session);
       return launchAgentSession(
         dependencies,
         current,

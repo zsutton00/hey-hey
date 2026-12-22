@@ -84,6 +84,9 @@ export const REVIEW_FINDING_SURFACE_ID = "review-finding";
 /** Stable memory id for the Quick session started from Task Monitor follow-ups. */
 export const FOLLOW_UP_SESSION_SURFACE_ID = "follow-up-session";
 
+/** Stable memory id for the runtime last chosen to run a validation. */
+export const VALIDATION_SURFACE_ID = "validation-session";
+
 /** Stable memory id for generic entity-conversation route setup. */
 export const ENTITY_CONVERSATION_SURFACE_ID = "entity-conversation";
 

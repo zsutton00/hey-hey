@@ -9,6 +9,7 @@ import {
   ReportType,
   RequirementTestsOutcome,
   ValidationLaunchContextScopeEnum,
+  type AgentSessionDto,
   type ProposalResponseDto,
   type ReportDto,
   type RequirementTestsUncoveredRequirement,
@@ -20,6 +21,7 @@ import {
   proposalQueryOptions,
 } from "../../../data/collections/proposals";
 import { reportsQueryOptions } from "../../../data/collections/reports";
+import { useAgentSession } from "../../../data/hooks/useAgentSession";
 import { useFeatureDocumentContent } from "../../../data/hooks/useFeatureDocumentContent";
 import { useInvalidateProposalReview } from "../../../data/hooks/useInvalidateProposalReview";
 import { useProposalWorkItemTargets } from "../../../data/hooks/useProposalWorkItemTargets";
@@ -32,7 +34,7 @@ import {
 } from "../../../utils/featureRequirementsSection";
 import { log } from "../../../utils/logger";
 import { readTestReport, testOutcomeColor } from "../../../utils/testResults";
-import { useValidationLauncher } from "../../AgentSession/useValidationLauncher";
+import { StartValidationDialog } from "../../AgentSession/StartValidationDialog";
 import { VERIFY_CHECK_PARAM } from "../../VerifyWalkthrough/verifyWalkthroughModel";
 import { ConversationCard } from "../../Conversation/Card/ConversationCard";
 import { ConversationCardSection } from "../../Conversation/Card/ConversationCardSection";
@@ -68,6 +70,7 @@ import {
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
 import { useTestsCardChoices } from "./useTestsCardChoices";
+import { useProjectAccess } from "../../ProjectAccess";
 
 interface TestsCardFieldProps extends Omit<FieldComponentProps, "config"> {
   config: FieldConfig & { payload: TestsCardPayload };
@@ -156,6 +159,7 @@ function TestsCard({
   payload: TestsCardPayload;
   context: TestsCardFieldProps["context"];
 }) {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const { organizationId, projectId } = context;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -527,7 +531,16 @@ function TestsCard({
   }
   const [loggingBug, setLoggingBug] = useState<TestFailure>();
 
-  const launcher = useValidationLauncher({ organizationId, projectId });
+  // The computer that did the work is offered first for checking it.
+  const { agentSession: codingSession } = useAgentSession(
+    organizationId,
+    projectId,
+    context.agentSessionId,
+  );
+  // The walkthrough being started: at one Test, or from the first when null.
+  const [startingWalkthrough, setStartingWalkthrough] = useState<{
+    testId: string | null;
+  }>();
   const [runningAll, setRunningAll] = useState(false);
   // Kept in the shared cache, not component state: the walkthrough opens right after, which
   // unmounts this card, and the names must still be here when the person comes back.
@@ -546,7 +559,7 @@ function TestsCard({
   const setRunAllFailures = (names: string[]) =>
     queryClient.setQueryData(runAllFailuresKey, names);
 
-  /** Approves every waiting Test, then opens the walkthrough with the rest. */
+  /** Approves every waiting Test, then starts the walkthrough with the rest. */
   async function approveAndRunAll() {
     setRunningAll(true);
     setRunAllFailures([]);
@@ -557,21 +570,12 @@ function TestsCard({
       }
     }
     setRunAllFailures(failures);
-    await openWalkthrough(null);
     setRunningAll(false);
+    setStartingWalkthrough({ testId: null });
   }
 
-  /** Opens the walkthrough for this work, at one Test when given. */
-  async function openWalkthrough(testId: string | null) {
-    const session = await launcher.launch({
-      scope: ValidationLaunchContextScopeEnum.Task,
-      entityId: payload.taskId,
-      taskId: payload.taskId,
-    });
-    if (!session) {
-      return;
-    }
-
+  /** Opens the started walkthrough, at one Test when given. */
+  function openWalkthrough(session: AgentSessionDto, testId: string | null) {
     const path = WebPathService.agentSession({
       projectId,
       agentSessionId: session.id,
@@ -599,8 +603,12 @@ function TestsCard({
         : `${gapCount} ${has} no Test. Choose the ones you want tested.`;
 
   // Choosing what to test comes first; running takes over once there are Tests to run.
-  const canRunAll = runnable.length > 0 && (hasOwnTests || gaps.length === 0);
-  const submitIsPrimary = choices.hasOpen && !canRunAll;
+  const canRunAll =
+    startAgentSessions &&
+    runnable.length > 0 &&
+    (hasOwnTests || gaps.length === 0);
+  const canAnswerGaps = changeContent && choices.hasOpen;
+  const submitIsPrimary = canAnswerGaps && !canRunAll;
   const alerts = [
     sendError ? (
       <Alert key="send" severity="error" data-testid="tests-card-send-error">
@@ -615,15 +623,6 @@ function TestsCard({
         data-testid="tests-card-run-all-failures"
       >
         Could not approve {runAllFailures.join(", ")}. The others went ahead.
-      </Alert>
-    ) : null,
-    launcher.error ? (
-      <Alert
-        key="launch"
-        severity="error"
-        data-testid="tests-card-launch-error"
-      >
-        The walkthrough did not open: {launcher.error}
       </Alert>
     ) : null,
   ].filter(Boolean);
@@ -746,8 +745,8 @@ function TestsCard({
           }
           error={decisionErrors[view.entry.proposalId ?? ""]}
           onDecide={(proposal, approve) => void decide(proposal, approve)}
-          running={runningAll || launcher.isPending}
-          onRun={(testId) => void openWalkthrough(testId)}
+          running={runningAll}
+          onRun={(testId) => setStartingWalkthrough({ testId })}
           failure={failureOf(view.state === "ready" ? view.testId : null)}
           sending={(failure) => sending.includes(failure.reportId)}
           readRequirement={readRequirement}
@@ -800,9 +799,28 @@ function TestsCard({
           </Stack>
         </ConversationCardSection>
       ) : null}
-      {choices.hasOpen ? <GuidanceField choices={choices} /> : null}
-      {choices.hasOpen && !submitIsPrimary ? (
+      {canAnswerGaps ? <GuidanceField choices={choices} /> : null}
+      {canAnswerGaps && !submitIsPrimary ? (
         <SubmitChoices choices={choices} primary={false} />
+      ) : null}
+
+      {startingWalkthrough ? (
+        <StartValidationDialog
+          organizationId={organizationId}
+          projectId={projectId}
+          target={{
+            scope: ValidationLaunchContextScopeEnum.Task,
+            entityId: payload.taskId,
+            taskId: payload.taskId,
+          }}
+          preferredMachineId={codingSession?.machineId ?? null}
+          session={null}
+          onStarted={(session) => {
+            openWalkthrough(session, startingWalkthrough.testId);
+            setStartingWalkthrough(undefined);
+          }}
+          onClose={() => setStartingWalkthrough(undefined)}
+        />
       ) : null}
 
       {loggingBug ? (
@@ -901,6 +919,7 @@ function TestSection({
   onSendBack: (failure: TestFailure) => void;
   onLogBug: (failure: TestFailure) => void;
 }) {
+  const { startAgentSessions, takePartInApproval } = useProjectAccess();
   const kindLabel = KIND_LABEL[view.entry.kind];
 
   if (view.state === "loading") {
@@ -947,31 +966,33 @@ function TestSection({
           <Chip size="small" variant="outlined" label={kindLabel} />
         ) : null}
         {proposal && view.decision === "waiting" ? (
-          <>
-            <Button
-              size="small"
-              variant="outlined"
-              data-testid="tests-card-approve"
-              disabled={deciding}
-              onClick={() => onDecide(proposal, true)}
-              sx={{
-                borderColor: "var(--card-main)",
-                color: "var(--card-main)",
-              }}
-            >
-              Approve
-            </Button>
-            <Button
-              size="small"
-              variant="text"
-              data-testid="tests-card-reject"
-              disabled={deciding}
-              onClick={() => onDecide(proposal, false)}
-              sx={{ color: "text.secondary" }}
-            >
-              Reject
-            </Button>
-          </>
+          takePartInApproval && (
+            <>
+              <Button
+                size="small"
+                variant="outlined"
+                data-testid="tests-card-approve"
+                disabled={deciding}
+                onClick={() => onDecide(proposal, true)}
+                sx={{
+                  borderColor: "var(--card-main)",
+                  color: "var(--card-main)",
+                }}
+              >
+                Approve
+              </Button>
+              <Button
+                size="small"
+                variant="text"
+                data-testid="tests-card-reject"
+                disabled={deciding}
+                onClick={() => onDecide(proposal, false)}
+                sx={{ color: "text.secondary" }}
+              >
+                Reject
+              </Button>
+            </>
+          )
         ) : (
           <Typography
             variant="caption"
@@ -981,7 +1002,7 @@ function TestSection({
             {view.decision === "approved" ? "Approved" : "Rejected"}
           </Typography>
         )}
-        {view.decision === "approved" && view.testId ? (
+        {startAgentSessions && view.decision === "approved" && view.testId ? (
           <Button
             size="small"
             variant="outlined"
@@ -1065,6 +1086,7 @@ function FailureNextStep({
   onSendBack: (failure: TestFailure) => void;
   onLogBug: (failure: TestFailure) => void;
 }) {
+  const { startAgentSessions } = useProjectAccess();
   if (failure.sentBack === "READY_TO_CHECK_AGAIN") {
     return (
       <Typography
@@ -1086,6 +1108,10 @@ function FailureNextStep({
         Sent back to be fixed.
       </Typography>
     );
+  }
+
+  if (!startAgentSessions) {
+    return null;
   }
 
   return (

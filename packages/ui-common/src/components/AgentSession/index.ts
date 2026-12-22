@@ -37,6 +37,7 @@ export * from "./CommitCapsuleAction";
 export * from "./runtime/RunBrowserContext";
 export * from "./ValidationSession";
 export * from "./useValidationLauncher";
+export * from "./StartValidationDialog";
 export * from "./CompleteSessionPanel";
 export * from "./LoadingPanel";
 export * from "./LocalRuntimeUnavailableAlert";

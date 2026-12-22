@@ -27587,6 +27587,8 @@ components:
       $ref: "../schemas/project-reports.yaml#/AgentSessionConfigProjectReportV1"
     AgentSessionConfigChangesCommitV1:
       $ref: "../schemas/coding-sessions.yaml#/AgentSessionConfigChangesCommitV1"
+    AgentSessionConfigValidationV1:
+      $ref: "../schemas/coding-sessions.yaml#/AgentSessionConfigValidationV1"
     # =============================================
     # Shared Schema References
     # =============================================

@@ -1,11 +1,10 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import { CapsuleAction } from "../CapsuleAction";
-import {
-  useValidationLauncher,
-  type ValidationScope,
-} from "../../AgentSession/useValidationLauncher";
-import type { AgentSessionDto } from "../../../api";
+import { usePathService } from "../../../contexts/PathServiceContext";
+import { StartValidationDialog } from "../../AgentSession/StartValidationDialog";
+import type { ValidationScope } from "../../AgentSession/useValidationLauncher";
 
 export interface ValidationCapsuleActionProps {
   scope: ValidationScope;
@@ -16,8 +15,6 @@ export interface ValidationCapsuleActionProps {
   taskId?: string;
   /** Optional plan id stored on the agent session row. */
   planId?: string;
-  /** Optional service id. */
-  serviceId?: string;
   /** Override the action id (defaults to `validation-<scope>`). */
   actionId?: string;
   /** Override the displayed label. */
@@ -28,8 +25,6 @@ export interface ValidationCapsuleActionProps {
   enabled?: boolean;
   /** Relative order within the page tier; defaults to 95 (after Discuss). */
   order?: number;
-  /** Invoked once the validation agent session is successfully created. */
-  onSessionCreated?: (session: AgentSessionDto) => void;
 }
 
 const DEFAULT_ORDER = 95;
@@ -57,47 +52,59 @@ export const ValidationCapsuleAction: React.FC<
   projectId,
   taskId,
   planId,
-  serviceId,
   actionId,
   label,
   sessionTitle,
   enabled = true,
   order = DEFAULT_ORDER,
-  onSessionCreated,
 }) => {
-  const launcher = useValidationLauncher({
-    organizationId,
-    projectId,
-    ...(onSessionCreated ? { onSessionCreated } : {}),
-  });
-
-  const handleClick = useCallback(() => {
-    void launcher.launch({
-      scope,
-      entityId,
-      ...(taskId ? { taskId } : {}),
-      ...(planId ? { planId } : {}),
-      ...(serviceId ? { serviceId } : {}),
-      ...(sessionTitle ? { title: sessionTitle } : {}),
-    });
-  }, [launcher, scope, entityId, taskId, planId, serviceId, sessionTitle]);
+  const navigate = useNavigate();
+  const pathService = usePathService();
+  const [starting, setStarting] = useState(false);
+  const handleClick = useCallback(() => setStarting(true), []);
 
   if (!enabled || !organizationId || !projectId || !entityId) {
     return null;
   }
 
   return (
-    <CapsuleAction
-      id={actionId ?? defaultActionId(scope)}
-      label={label ?? defaultLabel(scope)}
-      icon={FactCheckIcon}
-      actionGroup="page"
-      tier="page"
-      order={order}
-      behavior="click"
-      onClick={handleClick}
-      inProgress={launcher.isPending}
-      title={label ?? defaultLabel(scope)}
-    />
+    <>
+      <CapsuleAction
+        id={actionId ?? defaultActionId(scope)}
+        label={label ?? defaultLabel(scope)}
+        icon={FactCheckIcon}
+        actionGroup="page"
+        tier="page"
+        order={order}
+        behavior="click"
+        onClick={handleClick}
+        title={label ?? defaultLabel(scope)}
+      />
+      {starting ? (
+        <StartValidationDialog
+          organizationId={organizationId}
+          projectId={projectId}
+          target={{
+            scope,
+            entityId,
+            ...(taskId ? { taskId } : {}),
+            ...(planId ? { planId } : {}),
+            ...(sessionTitle ? { title: sessionTitle } : {}),
+          }}
+          preferredMachineId={null}
+          session={null}
+          onStarted={(session) => {
+            setStarting(false);
+            void navigate(
+              pathService.agentSession({
+                projectId,
+                agentSessionId: session.id,
+              }),
+            );
+          }}
+          onClose={() => setStarting(false)}
+        />
+      ) : null}
+    </>
   );
 };

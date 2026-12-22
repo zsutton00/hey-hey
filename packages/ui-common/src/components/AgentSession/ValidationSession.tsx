@@ -1,25 +1,27 @@
-import { Stack } from "@mui/material";
-import { useCallback, useMemo, useRef } from "react";
-import { type AgentSessionDto } from "../../api";
-import type { WorkItemResponseDto } from "../../data/collections/workItems";
+import { Alert, Button, Paper, Stack, Typography } from "@mui/material";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
+import {
+  AgentSessionStatus,
+  EntityType,
+  LocalPromptType,
+  ValidationLaunchContextScopeEnum,
+  type AgentSessionConfigValidationV1,
+  type AgentSessionDto,
+} from "../../api";
 import { apiClient } from "../../clients/client.js";
-import { LocalPromptType } from "../../api";
-import type { RunCreatePayloadValidationWalkthrough } from "../../api";
+import type { WorkItemResponseDto } from "../../data/collections/workItems";
+import { VERIFY_CHECK_PARAM, VerifyWalkthrough } from "../VerifyWalkthrough";
 import { AgentConversationView } from "./AgentConversationView";
-import { LoadingPanel } from "./LoadingPanel";
-import { LocalRuntimeUnavailableAlert } from "./LocalRuntimeUnavailableAlert";
+import { StartValidationDialog } from "./StartValidationDialog";
 import { useAgentRunLifecycle } from "./useAgentRunLifecycle";
 import { useLaunchRunOrchestration } from "./useLaunchRunOrchestration";
-import { SessionErrorAlert } from "./SessionErrorAlert";
-import { useSurfaceCatalogNotice } from "./useSurfaceCatalogNotice";
-import { useSurfaceSelection } from "./useSurfaceSelection";
-import { useSearchParams } from "react-router-dom";
-import { VERIFY_CHECK_PARAM, VerifyWalkthrough } from "../VerifyWalkthrough";
-
-// Stable per-surface id for the provider/model/effort triple. No picker UI on
-// this surface, so the selection silently defaults from the catalog of the CLI on
-// the session's machine.
-const VALIDATION_SESSION_SURFACE_ID = "validation-session";
+import {
+  buildValidationWalkthroughPayload,
+  type ValidationTarget,
+} from "./useValidationLauncher";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ValidationSessionProps {
   organizationId: string;
@@ -30,17 +32,111 @@ export interface ValidationSessionProps {
   onFinish: () => void;
 }
 
-export const ValidationSession = ({
+const readValidationConfig = (
+  agentSession: AgentSessionDto,
+): AgentSessionConfigValidationV1 | null =>
+  agentSession.config?.type === "VALIDATION" ? agentSession.config : null;
+
+/**
+ * What a session that never started would validate. Sessions created before the
+ * target was saved carry only the Task they are attached to.
+ */
+const readUnstartedTarget = (
+  agentSession: AgentSessionDto,
+): ValidationTarget | null => {
+  const config = readValidationConfig(agentSession);
+  if (config) {
+    return config.target;
+  }
+  const { entityType, entityId } = agentSession;
+  return entityType === EntityType.Task && entityId
+    ? {
+        scope: ValidationLaunchContextScopeEnum.Task,
+        entityId,
+        taskId: entityId,
+      }
+    : null;
+};
+
+const TargetMissingAlert = () => {
+  const { t } = useTranslation();
+  return (
+    <Alert severity="error" data-testid="validation-session-target-missing">
+      {t("startValidation.targetMissing")}
+    </Alert>
+  );
+};
+
+/** A session that was created but never started: offers to start this same session. */
+const UnstartedValidation = ({
+  organizationId,
+  projectId,
+  agentSession,
+  target,
+}: {
+  organizationId: string;
+  projectId: string;
+  agentSession: AgentSessionDto;
+  target: ValidationTarget;
+}) => {
+  const { startAgentSessions } = useProjectAccess();
+  const { t } = useTranslation();
+  const [starting, setStarting] = useState(false);
+
+  return (
+    <Paper
+      variant="outlined"
+      data-testid="validation-session-not-started"
+      sx={{ p: 3 }}
+    >
+      <Stack spacing={1.5} alignItems="flex-start">
+        <Typography variant="subtitle1">
+          {t("startValidation.notStarted")}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {t("startValidation.notStartedDetail")}
+        </Typography>
+        {startAgentSessions && (
+          <Button
+            variant="contained"
+            data-testid="validation-session-start"
+            onClick={() => setStarting(true)}
+          >
+            {t("startValidation.submit")}
+          </Button>
+        )}
+      </Stack>
+      {starting ? (
+        <StartValidationDialog
+          organizationId={organizationId}
+          projectId={projectId}
+          target={target}
+          preferredMachineId={agentSession.machineId ?? null}
+          session={agentSession}
+          onStarted={() => setStarting(false)}
+          onClose={() => setStarting(false)}
+        />
+      ) : null}
+    </Paper>
+  );
+};
+
+/** A started session: the walkthrough above its conversation. */
+const StartedValidation = ({
   organizationId,
   projectId,
   agentSession,
   taskData,
   onFinish,
-}: ValidationSessionProps) => {
+  config,
+  conversationId,
+}: ValidationSessionProps & {
+  config: AgentSessionConfigValidationV1;
+  conversationId: string;
+}) => {
   // The Tests card links here with the Test the person chose to run.
   const [searchParams] = useSearchParams();
   const focusTestId = searchParams.get(VERIFY_CHECK_PARAM);
-  const conversationId = agentSession.conversationId;
   const agentSessionId = agentSession.id;
 
   const launch = useLaunchRunOrchestration({
@@ -48,7 +144,7 @@ export const ValidationSession = ({
     apiClient,
     projectId,
     agentSessionId,
-    ...(conversationId ? { conversationId } : {}),
+    conversationId,
   });
 
   const context = useMemo(
@@ -73,51 +169,18 @@ export const ValidationSession = ({
     [organizationId, projectId, agentSessionId],
   );
 
-  // Silent catalog-default provider/model/reasoningEffort — no picker on this
-  // surface, but all three are required on the start-run envelope. They exist
-  // only once the session's CLI has reported its catalog.
-  const catalogSource = useMemo(
-    () =>
-      agentSession.machineId
-        ? { organizationId, projectId, machineId: agentSession.machineId }
-        : null,
-    [organizationId, projectId, agentSession.machineId],
+  const arm = useMemo(
+    () => ({
+      kind: "handler" as const,
+      promptType: LocalPromptType.ValidationWalkthrough,
+      payload: buildValidationWalkthroughPayload(config.target),
+    }),
+    [config.target],
   );
-  const { selection } = useSurfaceSelection({
-    surfaceId: VALIDATION_SESSION_SURFACE_ID,
-    catalogSource,
-    resetKey: null,
-  });
-  const catalogNotice = useSurfaceCatalogNotice(
-    catalogSource,
-    "validation-session",
-  );
-
-  // Turn-firing arm: the walkthrough's scope + in-scope entity are bound at
-  // start-run from the session's validationLaunchContext (set by
-  // useValidationLauncher); follow-up turns then post the validation_walkthrough
-  // routing arm only.
-  const startRunPayload = useMemo<
-    RunCreatePayloadValidationWalkthrough | undefined
-  >(() => {
-    const ctx = agentSession.validationLaunchContext;
-    if (!ctx) return undefined;
-    return {
-      entity: {
-        entityType:
-          ctx.scope === "plan_stage" ? ("TASK" as const) : ("TASK" as const),
-        entityId: ctx.entityId,
-      },
-      scope: ctx.scope,
-      entityId: ctx.entityId,
-      promptType: "validation_walkthrough",
-    };
-  }, [agentSession.validationLaunchContext]);
 
   const lifecycle = useAgentRunLifecycle({
     apiClient,
-    // The start-run needs the CLI's provider/model, so it waits for them.
-    enabled: Boolean(conversationId) && selection !== null,
+    enabled: true,
     organizationId,
     projectId,
     agentSessionId,
@@ -125,21 +188,12 @@ export const ValidationSession = ({
     agentSessionConversationId: conversationId,
     context,
     contextMetadata,
-    ...(selection
-      ? {
-          provider: selection.provider,
-          model: selection.model,
-          ...(selection.reasoningEffort
-            ? { reasoningEffort: selection.reasoningEffort }
-            : {}),
-        }
-      : {}),
-    ...(startRunPayload
-      ? {
-          promptType: LocalPromptType.ValidationWalkthrough,
-          payload: startRunPayload,
-        }
-      : {}),
+    arm,
+    config,
+    model: config.model,
+    ...(agentSession.machineId ? { machineId: agentSession.machineId } : {}),
+    // The start window starts the session; opening the page never does.
+    deferInitialDispatch: true,
     launch,
   });
 
@@ -153,27 +207,6 @@ export const ValidationSession = ({
     },
     [sendUserMessage],
   );
-
-  if (!conversationId) {
-    return <LoadingPanel label="Preparing validation session..." />;
-  }
-
-  if (catalogNotice) {
-    return <>{catalogNotice}</>;
-  }
-
-  if (lifecycle.error) {
-    return (
-      <Stack spacing={2}>
-        <SessionErrorAlert
-          error={lifecycle.error}
-          errorCode={lifecycle.errorCode}
-          onRetry={lifecycle.retryInit}
-        />
-        <LocalRuntimeUnavailableAlert error={lifecycle.error} />
-      </Stack>
-    );
-  }
 
   return (
     <Stack spacing={2}>
@@ -197,5 +230,37 @@ export const ValidationSession = ({
         stoppingRun={lifecycle.stoppingRun}
       />
     </Stack>
+  );
+};
+
+export const ValidationSession = (props: ValidationSessionProps) => {
+  const { organizationId, projectId, agentSession } = props;
+
+  if (agentSession.status === AgentSessionStatus.NotStarted) {
+    const target = readUnstartedTarget(agentSession);
+    return target ? (
+      <UnstartedValidation
+        organizationId={organizationId}
+        projectId={projectId}
+        agentSession={agentSession}
+        target={target}
+      />
+    ) : (
+      <TargetMissingAlert />
+    );
+  }
+
+  const config = readValidationConfig(agentSession);
+  const { conversationId } = agentSession;
+  if (!config || !conversationId) {
+    return <TargetMissingAlert />;
+  }
+
+  return (
+    <StartedValidation
+      {...props}
+      config={config}
+      conversationId={conversationId}
+    />
   );
 };
