@@ -2,6 +2,7 @@ import {
   conversationFixture,
   fixtureMessages,
 } from "../../../test/conversationFixtures";
+import { savedPlanFindings } from "../../../test/codingPlanFindingFixtures";
 import React from "react";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, it, expect, vi } from "vitest";
@@ -355,6 +356,47 @@ describe("ConversationContext Timeline Calculation", () => {
     expect(getByTestId("timeline-ids").textContent).toBe(
       "d447b059-bd58-4163-a070-1fd3aff6d281",
     );
+  });
+  it("leaves no standalone message behind for an answered plan warning", () => {
+    const root = fixtureMessages(testConversationData)[0];
+    if (!root || root.type !== "SYSTEM")
+      throw new Error("Missing fixture SYSTEM message");
+    // The shape older planners saved: one message per finding, with no text.
+    const warning = (id: string, payload: Record<string, unknown>) => ({
+      ...root,
+      id,
+      responses: [],
+      data: {
+        type: "AGENT" as const,
+        response: "",
+        detectedIntent: "coding_plan_conversation",
+        intentConfidence: 1,
+        uiElements: [
+          {
+            id,
+            type: "coding_plan_discrepancy" as const,
+            label: "Planning issue",
+            influences: [],
+            payload,
+          },
+        ],
+      },
+    });
+    const conversation = conversationFixture(testConversationData, [
+      warning("answered", savedPlanFindings.accepted),
+      warning("unanswered", savedPlanFindings.open),
+    ]);
+    const { getByTestId } = render(
+      <ConversationProvider
+        conversation={withCanonicalMessages(conversation)}
+        project={mockProject}
+        animationType="minimal"
+        suggestionDecisions={suggestionDecisions}
+      >
+        <TestTimelineIdsComponent />
+      </ConversationProvider>,
+    );
+    expect(getByTestId("timeline-ids").textContent).toBe("unanswered");
   });
   it("should create a timeline with 2 messages from nested conversation data", () => {
     const { getByTestId } = render(

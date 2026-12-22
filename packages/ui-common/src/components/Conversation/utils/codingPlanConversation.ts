@@ -1,6 +1,7 @@
 import {
   MessageStatus,
   MessageType,
+  type CodingPlanDiscrepancy,
   type MessageResponseDto,
 } from "../../../api";
 import type { ConversationMessage } from "../../../types/conversation";
@@ -19,6 +20,60 @@ const isPlannerClosingMessage = (item: ConversationMessage): boolean =>
   !!item.message.data.response?.trim() &&
   !item.message.data.uiElements?.length &&
   !item.message.reports?.length;
+
+/**
+ * Whether a plan finding still waits for the user. Older plans recorded some
+ * answers as a change to existing behavior, so their direction settles those.
+ */
+export function isUnansweredDiscrepancy({
+  disposition,
+  userDirection,
+}: CodingPlanDiscrepancy): boolean {
+  if (disposition === "accepted" || disposition === "withdrawn") {
+    return false;
+  }
+
+  const changesBehavior =
+    disposition === "changes_existing_behavior" ||
+    disposition === "repair_planned";
+
+  return !(changesBehavior && userDirection);
+}
+
+/**
+ * Older conversations hold each finding as its own element. Drop the answered
+ * ones, and drop the message too when nothing else is left to show.
+ */
+export function withoutAnsweredDiscrepancies(
+  message: MessageResponseDto,
+): MessageResponseDto | null {
+  if (message.type !== MessageType.System) {
+    return message;
+  }
+
+  const elements = message.data.uiElements ?? [];
+  const remaining = elements.filter(
+    (element) =>
+      element.type !== "coding_plan_discrepancy" ||
+      isUnansweredDiscrepancy(element.payload as CodingPlanDiscrepancy),
+  );
+
+  if (remaining.length === elements.length) {
+    return message;
+  }
+
+  const hasOtherContent =
+    remaining.length > 0 ||
+    Boolean(message.data.response?.trim()) ||
+    Boolean(message.proposals?.length) ||
+    Boolean(message.reports?.length);
+
+  if (!hasOtherContent) {
+    return null;
+  }
+
+  return { ...message, data: { ...message.data, uiElements: remaining } };
+}
 
 /**
  * Show the planner's closing message, then the plan it introduces. Progress

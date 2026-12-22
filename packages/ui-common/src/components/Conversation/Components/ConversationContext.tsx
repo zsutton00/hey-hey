@@ -64,7 +64,10 @@ import {
   isRoutingMessage,
 } from "../utils";
 import { determineMessageState } from "../utils/messageStateUtils";
-import { placeCodingPlanReviewMessage } from "../utils/codingPlanConversation";
+import {
+  placeCodingPlanReviewMessage,
+  withoutAnsweredDiscrepancies,
+} from "../utils/codingPlanConversation";
 import { applyVisualPreviewPresentationState } from "../utils/visualPreviewPresentation";
 import type { SuggestionDecisionState } from "../hooks/useSuggestionDecisions";
 import type {
@@ -381,10 +384,14 @@ const appendMessageTreeToTimeline = (
       isEmptyExternalAgentCompletionMessage(message) ||
       isHiddenQuestionsMessage(message);
 
-    if (!isWorkflowPlumbing) {
+    const shown = isWorkflowPlumbing
+      ? null
+      : withoutAnsweredDiscrepancies(message);
+
+    if (shown) {
       timeline.push({
-        message,
-        state: determineMessageState(message),
+        message: shown,
+        state: determineMessageState(shown),
         canEdit: !hasUserResponse,
       });
     }

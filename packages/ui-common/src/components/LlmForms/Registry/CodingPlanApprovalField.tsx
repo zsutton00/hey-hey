@@ -12,6 +12,7 @@ import {
 import { useSurfaceSelection } from "../../AgentSession/useSurfaceSelection";
 import { SmarterTextAreaEditor } from "../../SmarterTextAreaCard/SmarterTextAreaEditor";
 import { getInputBorderSx } from "../../../contexts/ThemeContext";
+import { isUnansweredDiscrepancy } from "../../Conversation/utils/codingPlanConversation";
 import { CodingPlanDiscrepancyCard } from "./CodingPlanDiscrepancyField";
 import { MarkdownRenderer } from "../../shared/MarkdownRenderer";
 import {
@@ -35,6 +36,9 @@ export function CodingPlanApprovalField({
     value.versionMessageId === context.messageId
       ? value
       : undefined;
+  const discrepancies = (planning.discrepancies ?? []).filter(
+    isUnansweredDiscrepancy,
+  );
   const [feedback, setFeedback] = useState("");
   const [approvedMessageId, setApproved] = useState<string | null>(null);
   const approved =
@@ -140,13 +144,13 @@ export function CodingPlanApprovalField({
         >
           {planning.markdown}
         </MarkdownRenderer>
-        {Boolean(planning.discrepancies?.length) && (
+        {discrepancies.length > 0 && (
           <Stack
             spacing={2}
             sx={{ mt: 3 }}
             data-testid="coding-plan-discrepancies"
           >
-            {planning.discrepancies?.map((issue, index) => (
+            {discrepancies.map((issue, index) => (
               <CodingPlanDiscrepancyCard key={index} issue={issue} />
             ))}
           </Stack>
