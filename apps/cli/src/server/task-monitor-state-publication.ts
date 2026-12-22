@@ -326,6 +326,16 @@ export const taskMonitorStateProjection = (
   };
 };
 
+/** The projection without the usage-limit wait, for a platform that would reject the report. */
+const withoutUsageLimitWait = ({
+  usageLimitWait: _usageLimitWait,
+  availableActions,
+  ...projection
+}: TaskMonitorStateProjection): TaskMonitorStateProjection => ({
+  ...projection,
+  availableActions: availableActions.filter(({ kind }) => kind !== 'USAGE_LIMIT_CONTINUATION'),
+});
+
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 const MAX_TRANSIENT_ATTEMPTS = 6;
@@ -372,6 +382,8 @@ export class TaskMonitorStatePublication {
   }
 
   public async replay(): Promise<void> {
+    // A replay ahead of the saved waits would report a waiting monitor as not waiting.
+    await this.usageLimitWaits?.restored();
     const instances = await this.store.listInstances();
     this.logger.debug('task_monitor.state.replay.started', { instances: instances.length });
     await Promise.all(instances.map(({ snapshot }) => this.publish(snapshot)));
@@ -462,16 +474,14 @@ export class TaskMonitorStatePublication {
         });
         return 'SETTLED';
       }
+      // No await from here to the emit, so the form always matches the connection it goes on.
       observation = {
         workItemId: taskMonitorId,
         machineId,
         sourceRevision,
         state: {
           type: 'TASK_MONITOR',
-          projection: taskMonitorStateProjection(
-            snapshot,
-            this.usageLimitWaits?.waitFor(taskMonitorId) ?? null,
-          ),
+          projection: this.supportedProjection(snapshot),
         },
       };
     } catch (error) {
@@ -486,6 +496,29 @@ export class TaskMonitorStatePublication {
 
     const report = await this.websocket.reportWorkItemExecutionStateObservation(observation);
     return this.logReport(report, taskMonitorId, sourceRevision);
+  }
+
+  /** The committed projection, less any detail the connected platform does not list. */
+  private supportedProjection(snapshot: Snapshot): TaskMonitorStateProjection {
+    const taskMonitorId = snapshot.identity.instanceId;
+    const projection = taskMonitorStateProjection(
+      snapshot,
+      this.usageLimitWaits?.waitFor(taskMonitorId) ?? null,
+    );
+    if (
+      !projection.usageLimitWait ||
+      this.websocket.supportsExecutionStateDetail('TASK_MONITOR_USAGE_LIMIT_WAIT')
+    ) {
+      return projection;
+    }
+
+    this.logger.info('task_monitor.state.publication.detail_omitted', {
+      taskMonitorId,
+      sourceRevision: snapshot.revision,
+      detail: 'TASK_MONITOR_USAGE_LIMIT_WAIT',
+      reason: 'PLATFORM_DOES_NOT_LIST_IT',
+    });
+    return withoutUsageLimitWait(projection);
   }
 
   private logReport(

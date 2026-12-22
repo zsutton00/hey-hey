@@ -119,6 +119,9 @@ export const machineChallengeFrameSchema = z
  * fails the parse and is treated as a generic, non-terminal rejection that
  * re-authenticates and reconnects normally.
  */
+/** Names are read as strings so ones added by a later platform are ignored, not rejected. */
+export const supportedExecutionStateDetailsSchema = z.array(z.string());
+
 export const authResponseRevokedReasonSchema = z.literal(
   WebSocketMachineAuthenticationErrorResponseReasonEnum.MachineRevoked,
 );
