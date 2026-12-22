@@ -658,7 +658,7 @@ function TestsCard({
       {gaps.length > 0 ? (
         <ConversationCardSection label="No Test yet">
           <Stack spacing={1.5}>
-            {gaps.map(({ featureId, requirementId }) => {
+            {gaps.map(({ featureId, requirementId, reason }) => {
               const { entry, record } = requirementOf(featureId, requirementId);
               return (
                 <GapRow
@@ -669,6 +669,11 @@ function TestsCard({
                   featureName={entry?.data?.name}
                   requirementId={requirementId}
                   statement={record?.statement}
+                  failureReason={
+                    payload.outcome === RequirementTestsOutcome.Failed
+                      ? reason
+                      : undefined
+                  }
                   loading={entry === undefined || entry.status === "loading"}
                   mentionConfig={mentionConfig}
                   onRecorded={() => void rereadFeature(featureId)}
@@ -991,6 +996,7 @@ function GapRow({
   featureName,
   requirementId,
   statement,
+  failureReason,
   loading,
   mentionConfig,
   onRecorded,
@@ -1001,6 +1007,8 @@ function GapRow({
   featureName: string | undefined;
   requirementId: string;
   statement: string | undefined;
+  /** Why drafting failed to give this requirement a Test. */
+  failureReason: string | undefined;
   loading: boolean;
   mentionConfig: MarkdownRendererMentionConfig;
   onRecorded: () => void;
@@ -1094,6 +1102,13 @@ function GapRow({
             {`@[feature:${featureId}|${featureName}]`}
           </MarkdownRenderer>
         </Box>
+      ) : null}
+      {failureReason ? (
+        <Alert severity="warning" data-testid="tests-card-gap-reason">
+          <MarkdownRenderer mentionConfig={mentionConfig}>
+            {failureReason}
+          </MarkdownRenderer>
+        </Alert>
       ) : null}
       <Stack
         direction="row"

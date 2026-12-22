@@ -692,6 +692,22 @@ it("asks the session for a Test, or records Not wanted on the requirement", asyn
   );
 });
 
+it("says why drafting left a requirement without a Test", async () => {
+  const refusal = "check_test_drafts was refused: not active for this turn.";
+  renderCard({
+    ...payload,
+    outcome: "FAILED",
+    requirementsWithoutTests: [
+      { featureId: ids.feature, requirementId: ids.unlocks, reason: refusal },
+    ],
+  });
+
+  const gap = await screen.findByTestId("tests-card-gap");
+  expect(within(gap).getByTestId("tests-card-gap-reason")).toHaveTextContent(
+    refusal,
+  );
+});
+
 it("shows an older copy as a pointer to the newest card", () => {
   hooks.newerCopy = true;
   renderCard();
